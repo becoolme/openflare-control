@@ -9,6 +9,7 @@ import {
 } from '../../admin/config.js'
 import { workerEnvironmentInput } from '../../admin/environments.js'
 import { logQuery } from '../../admin/logs.js'
+import { activateVersionInput } from '../../admin/workerTrafficSplit.js'
 import { cellOpsInput } from '../../admin/ops.js'
 import {
   createEnvironmentInput,
@@ -309,18 +310,35 @@ export const workersContracts: Record<string, OperationContract> = {
     response: z.looseObject({ digest: assetDigest, files: z.number().int().nonnegative() }),
   },
   [`POST ${W}/versions/:versionId/activate`]: {
-    summary: 'Activate (roll back to) an existing version',
+    summary: 'Activate (roll back to) an existing version, optionally as a weighted traffic split',
     description:
       'The path identifier may be the `versionId` (for example v-...) or the immutable `rowId` UUID. The response always returns the canonical versionId. ' +
+      'An empty body activates the version at 100% of traffic — also the rollback operation, since it always clears any weighted split in the same transaction. ' +
+      'A `versions` body creates a gradual deployment: every entry needs a `versionId` and an integer `percentage`, the percentages must total exactly 100, ' +
+      'and the path version must be a member. In this iteration every member must share one runtime configuration (bindings, vars, crons, quotas); ' +
+      'publication requires cells reporting the `versionTrafficSplits` capability. ' +
       'The request waits up to a bounded window for the cell controller to acknowledge the publication. ' +
       '200 means every pod loaded the publication with no tenant failure targeting this Worker; failures of other Workers leave `ackStatus` at `PARTIAL`. ' +
       '202 means the wait expired before the verdict: `activated` is false and `publication` carries the current ACK state; poll `deploymentState.path`. ' +
       '409 `OF_ACTIVATION_REJECTED` means the cell rejected the publication or reported a tenant failure targeting this Worker, with the reason in the error message. ' +
       '409 `OF_WORKER_VARS_REVISION_CONFLICT` means the worker variables changed after a `keepVars: false` version recorded its creation-time `expectedVarsRevision`; nothing was activated or overwritten.',
+    body: activateVersionInput,
+    bodyOptional: true,
     alsoStatus: [202],
     response: z.looseObject({
       workerId: z.string(),
       versionId: z.string(),
+      trafficSplit: z
+        .array(
+          z.object({
+            versionId: z.string(),
+            percentage: z.number().int().min(1).max(100),
+          })
+        )
+        .nullable()
+        .describe(
+          'The weighted versions now sharing traffic, or null in the single-version model.'
+        ),
       activated: z
         .boolean()
         .describe(
@@ -837,7 +855,9 @@ export const workersContracts: Record<string, OperationContract> = {
       'sampling freshness: `sampledAt` is when the newest contributing sample was taken ' +
       '(the newest per-minute meter bucket for traffic, the newest runtime report for ' +
       'latency), `sampleIntervalMs` is the source cadence, and `nextExpectedSampleAt` is ' +
-      'when the next sample is due; `null` means not yet observed.',
+      'when the next sample is due; `null` means not yet observed. Traffic points also ' +
+      'carry per-worker `cpuMs` and `coldStarts`; `null` means no contributing meter sample ' +
+      'reported the measurement, distinct from a reported zero.',
     response: z.union([
       z.looseObject({
         windowMs: z.number(),
@@ -854,6 +874,8 @@ export const workersContracts: Record<string, OperationContract> = {
             responseBytes: z.number(),
             cronInvocations: z.number(),
             subrequests: z.record(z.string(), z.number()),
+            cpuMs: z.number().nullable(),
+            coldStarts: z.number().nullable(),
           })
         ),
       }),

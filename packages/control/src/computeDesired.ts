@@ -36,6 +36,8 @@ import {
 } from './standaloneDesired.js'
 import {
   isLowerHex,
+  validContainerImageName,
+  validContainerImageReference,
   validOfBindingName,
   validOfBucketName,
   validOfCronExpression,
@@ -98,6 +100,7 @@ import {
   type OfWorkflowView,
 } from './domainTypes.js'
 import { flagshipConfigIsValid } from './flagshipConfig.js'
+import { validatedTrafficSplit, type OfTrafficSplitMember } from './ofTrafficSplit.js'
 
 export type {
   OfBindingRecord,
@@ -217,34 +220,13 @@ export interface WorkerDesired {
    * for deterministic "most recently changed first" budget eviction
    * (T11/F1). Optional only so legacy test fixtures keep compiling. */
   readonly changedAt?: Date
-}
-
-function validContainerImageReference(value: string): boolean {
-  if (
-    value.length === 0 ||
-    Buffer.byteLength(value, 'utf8') > 512 ||
-    value.includes('://') ||
-    [...value].some((ch) => {
-      const c = ch.charCodeAt(0)
-      return c <= 0x20 || c === 0x7f || ch === '"' || ch === '\\'
-    })
-  ) {
-    return false
-  }
-  const parts = value.split('@')
-  if (parts.length !== 2 || parts[0]!.length === 0) return false
-  return /^sha256:[0-9a-f]{64}$/.test(parts[1]!)
-}
-
-function validContainerImageName(value: string): boolean {
-  return (
-    value.length > 0 &&
-    Buffer.byteLength(value, 'utf8') <= 128 &&
-    [...value].every((ch) => {
-      const c = ch.charCodeAt(0)
-      return c >= 0x20 && c !== 0x7f
-    })
-  )
+  /** Gradual deployment: weighted versions sharing this worker's traffic,
+   * digests resolved control-side. Omitted when the worker is unsplit so
+   * unsplit snapshots stay byte-identical for old cells
+   * (`deny_unknown_fields`); a split worker requires a cell reporting the
+   * `versionTrafficSplits` capability (gated at projection time). Always
+   * contains `activeVersion.versionId` with a matching digest. */
+  readonly trafficSplit?: readonly OfTrafficSplitMember[]
 }
 
 function validContainerInstance(
@@ -1629,6 +1611,11 @@ export function buildComputeDesiredPayload(input: {
           ...(durableObjectClasses.length ? { durableObjectClasses } : {}),
           ...(containers.length ? { containers } : {}),
           ...(workflows.length ? { workflows } : {}),
+          // Gradual deployments — emitted only while a split is active so
+          // unsplit snapshots stay byte-identical (same wire-compat rule as
+          // durableObjectClasses). The weights are validated against the
+          // primary pointer: a corrupt row excludes just this worker.
+          ...(worker.trafficSplit?.length ? { trafficSplit: validatedTrafficSplit(worker) } : {}),
         })
         for (const claimKey of pendingQueueClaims)
           queueConsumerClaims.set(claimKey, worker.workerId)

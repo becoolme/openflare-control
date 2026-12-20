@@ -1,5 +1,6 @@
 <script setup lang="ts">
 const props = defineProps<{ cell: string; team: string; worker: string }>()
+const { t } = useI18n()
 const windowMs = ref(86_400_000)
 const metric = ref<'traffic' | 'latency'>('traffic')
 const url = computed(
@@ -21,6 +22,8 @@ interface Point {
   responseBytes: number
   cronInvocations: number
   subrequests: Record<string, number>
+  cpuMs: number | null
+  coldStarts: number | null
 }
 interface LatencyPoint {
   startMs: number
@@ -126,8 +129,15 @@ const logs = (since: number, until: number) => ({
         ><caption>Reported intervals · {{ data.stepMs / 60000 }} minutes · UTC</caption>
         <thead
           ><tr
-            ><th>Start</th><th>Requests</th><th>Errors</th><th>Egress</th><th>Subrequests</th
-            ><th>Cron</th><th>Logs</th></tr
+            ><th>{{ t('workerTraffic.start') }}</th
+            ><th>{{ t('workerTraffic.requests') }}</th
+            ><th>{{ t('workerTraffic.errors') }}</th
+            ><th>{{ t('workerTraffic.egress') }}</th
+            ><th>{{ t('workerTraffic.subrequests') }}</th
+            ><th>{{ t('workerTraffic.cron') }}</th
+            ><th>{{ t('workerTraffic.cpu') }}</th
+            ><th>{{ t('workerTraffic.coldStarts') }}</th
+            ><th>{{ t('workerTraffic.logs') }}</th></tr
           ></thead
         >
         <tbody
@@ -139,6 +149,8 @@ const logs = (since: number, until: number) => ({
             ><td><UiNum :value="p.errors" /></td
             ><td><UiNum :value="p.responseBytes" kind="bytes" /></td><td>{{ subrequests(p) }}</td
             ><td><UiNum :value="p.cronInvocations" /></td
+            ><td>{{ p.cpuMs === null ? '—' : duration(p.cpuMs) }}</td
+            ><td>{{ p.coldStarts === null ? '—' : formatCount(p.coldStarts) }}</td
             ><td
               ><NuxtLink :to="logs(p.startMs, p.startMs + data.stepMs - 1)">View logs</NuxtLink></td
             ></tr

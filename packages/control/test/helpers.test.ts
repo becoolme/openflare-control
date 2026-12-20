@@ -64,6 +64,7 @@ describe('capability bits', () => {
       serviceProps: false,
       standaloneContainers: false,
       queueDeliveryDelay: false,
+      queueMessageRetention: false,
       analyticsEngine: false,
       flagship: false,
       email: false,
@@ -95,6 +96,7 @@ describe('capability bits', () => {
       containerVolumeRestore: false,
       containerStoppedState: false,
       containerStopTimeout: false,
+      versionTrafficSplits: false,
     })
     expect(normalizeOfCellCapabilities(null)).toBeNull()
     expect(normalizeOfCellCapabilities([])).toBeNull()

@@ -530,7 +530,10 @@ p.pnl-sub {
   background-size: 220% 100%;
   animation: sk-shimmer 1.4s ease-in-out infinite;
 }
+/* Anchor the sr-only label here: positioned against an ancestor outside a
+   scroll region, it escapes the region's clipping and widens the page. */
 .sk-stack {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 9px;

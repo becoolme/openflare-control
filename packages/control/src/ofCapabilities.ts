@@ -51,6 +51,10 @@ export const OF_CELL_CAPABILITY_KEYS = [
   'serviceProps',
   /** Queue-level `deliveryDelaySeconds` is understood by this cell generation. */
   'queueDeliveryDelay',
+  /** Queue-level `messageRetentionPeriod` is understood by this cell
+   * generation. An older cell rejects the unknown field and refuses the whole
+   * snapshot, so the field may only be published to cells that report it. */
+  'queueMessageRetention',
   // Runtime generations may understand features this control plane does not
   // emit yet. They MUST still be accepted in an ACK: a strict schema that
   // rejects a newer cell's capability bit would fail the whole publication
@@ -148,6 +152,10 @@ export const OF_CELL_CAPABILITY_KEYS = [
    * plane omits the field for cells that do not report it and the cell
    * default grace applies instead. */
   'containerStopTimeout',
+  /** Gradual/percentage deployments: the cell router understands
+   * `WorkerDesired.trafficSplit` and picks a version per request by weight.
+   * Absent ⇒ only the single `activeVersion` model is safe to publish. */
+  'versionTrafficSplits',
 ] as const
 
 /** Body of the non-boolean `standaloneContainersPublicTcp` capability: the

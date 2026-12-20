@@ -1,6 +1,7 @@
 import type { PoolClient } from 'pg'
 import {
   OfControlError,
+  parseStoredTrafficSplit,
   type OfBindingRecord,
   type OfCellCapabilities,
   type OfCellWorkerView,
@@ -158,6 +159,48 @@ export async function buildPlaneCellView(
       doClassesByWorker.set(wid, doClasses)
     }
   }
+  // Gradual deployments: resolve every split member's artifact digest in
+  // one lateral batch. The control plane signs digests it looked up itself
+  // — a client-supplied or stored digest on the worker row is never trusted.
+  const splitsByWorker = new Map<
+    string,
+    { versionId: string; artifactDigest: string; percentage: number }[]
+  >()
+  if (workerIds.length > 0) {
+    const memberCount = new Map<string, number>()
+    for (const row of await queryRows(
+      `select w.id as worker_id, entry.value->>'versionId' as version_id,
+              (entry.value->>'percentage')::int as percentage, entry.ordinality as ord,
+              v.row as version_row
+         from plane_workers w
+         cross join lateral jsonb_array_elements(
+           case when jsonb_typeof(w.traffic_split) = 'array' then w.traffic_split else '[]'::jsonb end
+         ) with ordinality as entry(value, ordinality)
+         join plane_versions v on v.worker_id=w.id and v.version_id=entry.value->>'versionId'
+        where w.id = any($1::text[])
+        order by w.id, entry.ordinality`,
+      [workerIds]
+    )) {
+      const wid = String(row.worker_id)
+      const members = splitsByWorker.get(wid) ?? []
+      members.push({
+        versionId: String(row.version_id),
+        artifactDigest: String((row.version_row as OfStoreVersion).bundleSha256),
+        percentage: Number(row.percentage),
+      })
+      splitsByWorker.set(wid, members)
+      memberCount.set(wid, (memberCount.get(wid) ?? 0) + 1)
+    }
+    // A member version row gone missing (manual database damage — the write
+    // path validates membership in the activation transaction) must never
+    // silently publish a partial weight set: drop the split projection and
+    // serve the primary version whole instead of misrouting traffic.
+    const rowsById = new Map(rows.map((r) => [String(r.id), r]))
+    for (const wid of [...splitsByWorker.keys()]) {
+      const declared = parseStoredTrafficSplit(rowsById.get(wid)?.traffic_split)
+      if (!declared || declared.length !== (memberCount.get(wid) ?? 0)) splitsByWorker.delete(wid)
+    }
+  }
   const out: OfCellWorkerView[] = []
   for (const r of rows) {
     const version = r.version_row as OfStoreVersion
@@ -170,6 +213,17 @@ export async function buildPlaneCellView(
       throw new OfControlError(
         409,
         `Worker ${r.id} requires cell capability jsonBindings`,
+        'OF_CELL_CAPABILITY_MISSING'
+      )
+
+    const trafficSplit = splitsByWorker.get(String(r.id))
+    if (
+      trafficSplit &&
+      (r.capabilities as OfCellCapabilities | null)?.versionTrafficSplits !== true
+    )
+      throw new OfControlError(
+        409,
+        `Worker ${r.id} requires cell capability versionTrafficSplits`,
         'OF_CELL_CAPABILITY_MISSING'
       )
     const hostnames = hostnamesByWorker.get(String(r.id)) ?? []
@@ -249,6 +303,7 @@ export async function buildPlaneCellView(
       assetsRunWorkerFirst: version.assetsRunWorkerFirst ?? [],
       assetsBasePath: version.assetsBasePath ?? null,
       ...(version.containers?.length ? { containers: version.containers } : {}),
+      ...(trafficSplit ? { trafficSplit } : {}),
       changedAt: r.version_created_at as Date,
     } as OfCellWorkerView)
   }

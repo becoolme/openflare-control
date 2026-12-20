@@ -650,8 +650,8 @@
         "PUT /api/v1/teams/{teamId}/mtls-certificates/{certificateId}"
       ],
       "bindings": [],
-      "runtime": [],
-      "inventory": [],
+      "runtime": ["MtlsCertificate"],
+      "inventory": ["mtls-certificates"],
       "runtimeSchemas": []
     },
     {
@@ -1111,7 +1111,8 @@
         "VersionDesired",
         "BindingPermissions",
         "RouteDesired",
-        "WorkerQuotas"
+        "WorkerQuotas",
+        "TrafficSplitDesired"
       ]
     },
     {
@@ -1168,6 +1169,7 @@
       "binding-examples": ["vectorize", "service-bindings", "teams"],
       "d1-insights-typed": ["d1"],
       "d1-query-idempotency": ["d1"],
+      "d1-sessions-typed": ["d1"],
       "domains-tls-typed": ["domains-tls"],
       "env-batch-writes": ["containers", "secrets", "vars"],
       "extended-binding-smokes": [
@@ -1266,6 +1268,7 @@
       "team-config-typed": ["flagship", "secrets-store", "containers", "domains-tls"],
       "worker-admin-typed": ["workers", "durable-objects", "browser", "workflows", "projects"],
       "worker-version-previews": ["workers", "teams"],
+      "worker-traffic-splits": ["workers"],
       "cli-auth-typed": ["cli-auth"],
       "container-env-typed": ["containers"],
       "worker-git-deploy-typed": ["git-deploy"],
@@ -1282,7 +1285,8 @@
       "runtime.logs.fastDrain": ["cells", "workers"],
       "runtime.metrics.live-state": ["workflows", "queues", "durable-objects"],
       "runtime.meter.sources": ["cells", "workers"],
-      "runtime-queue-delay": ["queues"]
+      "runtime-queue-delay": ["queues"],
+      "runtime.ack.queueMessageRetention": ["cells", "queues"]
     }
   }
 }

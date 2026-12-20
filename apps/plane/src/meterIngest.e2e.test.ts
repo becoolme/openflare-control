@@ -147,6 +147,21 @@ maybe('meter ingest e2e', () => {
     expect(badEntry.status).toBe(400)
     const badWindow = await post({ ...batch(10), windowStart: 'not-a-date' })
     expect(badWindow.status).toBe(400)
+    const badCpu = await post({
+      ...batch(12),
+      entries: [{ ...batch(12).entries[0], cpuMs: -1 }],
+    })
+    expect(badCpu.status).toBe(400)
+    const fractionalCpu = await post({
+      ...batch(13),
+      entries: [{ ...batch(13).entries[0], cpuMs: 1.5 }],
+    })
+    expect(fractionalCpu.status).toBe(400)
+    const badColdStarts = await post({
+      ...batch(14),
+      entries: [{ ...batch(14).entries[0], coldStarts: -1 }],
+    })
+    expect(badColdStarts.status).toBe(400)
     const n = await pool.query(
       'select count(*)::int as n from plane_meter_batches where cell_id=$1',
       [cell]
@@ -214,6 +229,8 @@ maybe('meter ingest e2e', () => {
         responseBytes: 12288,
         cronInvocations: 0,
         subrequests: { kv: 9 },
+        cpuMs: null,
+        coldStarts: null,
       },
     ])
     const filtered = await app.request(
@@ -225,6 +242,89 @@ maybe('meter ingest e2e', () => {
     const filteredBody = await filtered.json()
     expect(filteredBody.data.workers.map((w: { workerId: string }) => w.workerId)).toEqual([WORKER])
   })
+  it('folds per-worker CPU milliseconds and cold starts and keeps unreported buckets null', async () => {
+    const team = `mxcpu-${suffix}`
+    const workerId = `${team}:app`
+    const nowMinute = Math.floor(Date.now() / 60_000) * 60_000
+    const bucketA = new Date(nowMinute - 2 * 60_000)
+    const bucketB = new Date(nowMinute - 60_000)
+    const bucketC = new Date(nowMinute)
+    await pool.query('insert into plane_teams (team_id, name, created_at) values ($1, $1, $2)', [
+      team,
+      new Date(nowMinute - 10 * 60_000),
+    ])
+    await place(workerId, cell)
+    const postEntry = async (
+      seq: number,
+      bucket: Date,
+      fields: { cpuMs?: number; coldStarts?: number } = {}
+    ) => {
+      const b = batch(seq)
+      b.windowStart = bucket.toISOString()
+      b.windowEnd = new Date(bucket.getTime() + 30_000).toISOString()
+      Object.assign(b.entries[0]!, {
+        workerId,
+        requests: 1,
+        requestBytes: 10,
+        responseBytes: 20,
+        subrequests: {},
+        cronInvocations: 0,
+        errors: 0,
+        ...fields,
+      })
+      expect((await post(b)).status).toBe(200)
+    }
+    await postEntry(5001, bucketA, { cpuMs: 1250, coldStarts: 2 })
+    // A retried batch dedupes and must not sum the measurements twice.
+    await postEntry(5001, bucketA, { cpuMs: 1250, coldStarts: 2 })
+    // Later batches in the same bucket add reported values; an entry that
+    // omits the fields leaves the reported totals intact.
+    await postEntry(5002, bucketA, { cpuMs: 500, coldStarts: 1 })
+    await postEntry(5003, bucketA)
+    // Older runtime entries without the fields keep the bucket null.
+    await postEntry(5004, bucketB)
+    // A reported zero is a measurement, never confused with missing.
+    await postEntry(5005, bucketC, { cpuMs: 0, coldStarts: 0 })
+    const res = await app.request(
+      `/api/v1/cells/${cell}/teams/${team}/workers/app/usage/series?windowMs=3600000`,
+      { headers: json }
+    )
+    expect(res.status).toBe(200)
+    const data = (await res.json()).data
+    expect(data.points).toEqual([
+      {
+        startMs: bucketA.getTime(),
+        requests: 3,
+        errors: 0,
+        responseBytes: 60,
+        cronInvocations: 0,
+        subrequests: {},
+        cpuMs: 1750,
+        coldStarts: 3,
+      },
+      {
+        startMs: bucketB.getTime(),
+        requests: 1,
+        errors: 0,
+        responseBytes: 20,
+        cronInvocations: 0,
+        subrequests: {},
+        cpuMs: null,
+        coldStarts: null,
+      },
+      {
+        startMs: bucketC.getTime(),
+        requests: 1,
+        errors: 0,
+        responseBytes: 20,
+        cronInvocations: 0,
+        subrequests: {},
+        cpuMs: 0,
+        coldStarts: 0,
+      },
+    ])
+  })
+
   it('bounds the usage series by the team created_at so a recycled team id cannot read the previous owner buckets', async () => {
     // Buckets the previous owner of this team id left behind predate the new
     // team row; the series must start at the new team's created_at (the same
@@ -268,6 +368,8 @@ maybe('meter ingest e2e', () => {
           responseBytes: 0,
           cronInvocations: 0,
           subrequests: {},
+          cpuMs: null,
+          coldStarts: null,
         },
       ])
       expect(await series(ghost)).toEqual([])
@@ -661,6 +763,8 @@ maybe('meter ingest e2e', () => {
         responseBytes: 170,
         cronInvocations: 0,
         subrequests: { kv: 2 },
+        cpuMs: null,
+        coldStarts: null,
       },
     ])
     const plan = await pool.query(

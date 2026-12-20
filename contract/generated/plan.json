@@ -6115,6 +6115,44 @@
     },
     {
       "schemaVersion": 1,
+      "id": "d1-sessions-typed",
+      "version": 1,
+      "owner": "d1",
+      "inputCoverage": [
+        {
+          "operation": "d1.session.query",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/query",
+          "io": "body",
+          "fields": [
+            "session"
+          ],
+          "owner": "d1",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production d1QueryInput in apps/plane/src/admin/services/d1.ts is shared with the OpenAPI registry; the zod field uses d1SessionConstraint (1-512 visible ASCII token). apps/plane/src/d1Sessions.e2e.test.ts validates accepted constraints/bookmarks and rejects empty, overlong, whitespace, non-ASCII, control-character and wrong-type values through real HTTP, and verifies the token reaches the cell op payload."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "d1.session.poll",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/ops/{id}",
+          "fields": [
+            "bookmark"
+          ],
+          "owner": "d1",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "mapOp in apps/plane/src/admin/context.ts returns the stored D1 op bookmark and apps/plane/src/openapi/resourceSchemas.ts models it as an optional nullable field. apps/plane/src/d1Sessions.e2e.test.ts polls the real unified op route after a cell ACK and proves the bookmark is returned and usable as the next query's session pin."
+        }
+      ],
+      "file": "d1-sessions-typed.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "deploy-hook",
       "version": 1,
       "owner": "workers",
@@ -10668,6 +10706,7 @@
           "method": "GET",
           "path": "/api/v1/cells/{cellId}/d1-ops",
           "fields": [
+            "ops[].bookmark",
             "ops[].createdAt",
             "ops[].databaseId",
             "ops[].error",
@@ -10710,6 +10749,7 @@
             "applied[].appliedAt",
             "applied[].name",
             "applied[].opId",
+            "failed[].bookmark",
             "failed[].createdAt",
             "failed[].databaseId",
             "failed[].error",
@@ -10721,6 +10761,7 @@
             "failed[].seq",
             "failed[].status",
             "failed[].workerId",
+            "pending[].bookmark",
             "pending[].createdAt",
             "pending[].databaseId",
             "pending[].error",
@@ -10744,6 +10785,7 @@
           "method": "GET",
           "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/ops",
           "fields": [
+            "ops[].bookmark",
             "ops[].createdAt",
             "ops[].databaseId",
             "ops[].error",
@@ -20858,6 +20900,103 @@
         }
       ],
       "file": "worker-git-deploy-typed.v1.json"
+    },
+    {
+      "schemaVersion": 1,
+      "id": "worker-traffic-splits",
+      "version": 1,
+      "owner": "workers",
+      "inputCoverage": [
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate",
+          "io": "body",
+          "fields": [
+            "strategy",
+            "versions[].percentage",
+            "versions[].versionId"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production schema activateVersionInput in apps/plane/src/admin/workerTrafficSplit.ts is shared by the handler and OpenAPI registry; apps/plane/src/workerTrafficSplit.e2e.test.ts activates weighted sets, rejects malformed percentages/unknown versions/outsider versions with 400 and divergent runtime configurations with 409, and advances weights mid-rollout."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate",
+          "fields": [
+            "trafficSplit[].percentage",
+            "trafficSplit[].versionId"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The activation route in apps/plane/src/admin/workers.ts returns the persisted weighted set; apps/plane/src/workerTrafficSplit.e2e.test.ts asserts the exact entries on split creation and null on single-version promotion and rollback."
+        },
+        {
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+          "fields": [
+            "worker.trafficSplit[].percentage",
+            "worker.trafficSplit[].versionId"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "mapWorker in apps/plane/src/admin/context.ts always emits trafficSplit from the worker row; apps/plane/src/workerTrafficSplit.e2e.test.ts asserts the exact split entries on the worker detail readback and null before the split starts and after rollback."
+        },
+        {
+          "operation": "GET /api/v1/cells/{cellId}/workers",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/workers",
+          "fields": [
+            "workers[].trafficSplit[].percentage",
+            "workers[].trafficSplit[].versionId"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The worker list in apps/plane/src/admin/workerLifecycleRoutes.ts projects every row through the shared mapWorker in apps/plane/src/admin/context.ts; apps/plane/src/workerTrafficSplit.e2e.test.ts asserts the listed worker carries the exact split entries."
+        },
+        {
+          "operation": "PATCH /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+          "method": "PATCH",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+          "fields": [
+            "worker.trafficSplit[].percentage",
+            "worker.trafficSplit[].versionId"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The patch response in apps/plane/src/admin/workerLifecycleRoutes.ts projects the mutated row through the shared mapWorker in apps/plane/src/admin/context.ts, the same projection whose trafficSplit emission apps/plane/src/workerTrafficSplit.e2e.test.ts asserts on detail and list reads; settings patches never mutate the split."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/workers",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/workers",
+          "fields": [
+            "worker.trafficSplit[].percentage",
+            "worker.trafficSplit[].versionId"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The create response in apps/plane/src/admin/workerLifecycleRoutes.ts projects the new row through the shared mapWorker in apps/plane/src/admin/context.ts; a freshly created worker has no versions yet, so the field is always null here, the same null shape apps/plane/src/workerTrafficSplit.e2e.test.ts asserts on unsplit workers."
+        }
+      ],
+      "file": "worker-traffic-splits.v1.json"
     },
     {
       "schemaVersion": 1,
@@ -170412,6 +170551,7 @@
         "params": [
           "contract-param"
         ],
+        "session": "valid",
         "sql": "valid"
       },
       "input": {
@@ -170462,6 +170602,7 @@
         "params": [
           "contract-param"
         ],
+        "session": "valid",
         "sql": "valid"
       },
       "input": {
@@ -170512,6 +170653,7 @@
         "params": [
           "contract-param"
         ],
+        "session": "valid",
         "sql": "valid"
       },
       "input": {
@@ -170561,6 +170703,7 @@
         "params": [
           "contract-param"
         ],
+        "session": "valid",
         "sql": "valid"
       },
       "input": {
@@ -170610,6 +170753,7 @@
         "params": [
           "contract-param"
         ],
+        "session": "valid",
         "sql": "valid"
       },
       "input": {
@@ -170657,6 +170801,7 @@
         "params": [
           "contract-param"
         ],
+        "session": "valid",
         "sql": "valid"
       },
       "input": {
@@ -170704,6 +170849,7 @@
         "params": [
           "contract-param"
         ],
+        "session": "valid",
         "sql": "valid"
       },
       "input": {
@@ -170750,6 +170896,7 @@
         "params": [
           "contract-param"
         ],
+        "session": "valid",
         "sql": "valid"
       },
       "input": {
@@ -170796,6 +170943,7 @@
         "params": [
           "contract-param"
         ],
+        "session": "valid",
         "sql": "valid"
       },
       "input": {
@@ -170842,6 +170990,7 @@
         "params": [
           "contract-param"
         ],
+        "session": "valid",
         "sql": "valid"
       },
       "input": {
@@ -170887,6 +171036,7 @@
         "params": [
           "contract-param"
         ],
+        "session": "valid",
         "sql": "valid"
       },
       "input": {
@@ -170932,6 +171082,7 @@
         "params": [
           "contract-param"
         ],
+        "session": "valid",
         "sql": "valid"
       },
       "input": {
@@ -170975,6 +171126,7 @@
         "params": [
           "contract-param"
         ],
+        "session": "valid",
         "sql": "valid"
       },
       "input": {
@@ -171018,6 +171170,7 @@
         "params": [
           "contract-param"
         ],
+        "session": "valid",
         "sql": "valid"
       },
       "input": {
@@ -171060,6 +171213,7 @@
         "params": [
           "contract-param"
         ],
+        "session": "valid",
         "sql": "valid"
       },
       "input": {
@@ -171099,6 +171253,7 @@
         "params": [
           "contract-param"
         ],
+        "session": "valid",
         "sql": "valid"
       },
       "input": {
@@ -171108,6 +171263,334 @@
       "expect": {
         "outcome": "accept",
         "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.session.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/query",
+      "operationPart": "body",
+      "path": "session",
+      "derivedField": {
+        "path": "session",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "expiresAt": 0,
+        "idempotencyKey": "valid",
+        "params": [
+          "contract-param"
+        ],
+        "session": "valid",
+        "sql": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.session.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/query",
+      "operationPart": "body",
+      "path": "session",
+      "derivedField": {
+        "path": "session",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "expiresAt": 0,
+        "idempotencyKey": "valid",
+        "params": [
+          "contract-param"
+        ],
+        "session": "valid",
+        "sql": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.session.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/query",
+      "operationPart": "body",
+      "path": "session",
+      "derivedField": {
+        "path": "session",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "expiresAt": 0,
+        "idempotencyKey": "valid",
+        "params": [
+          "contract-param"
+        ],
+        "session": "valid",
+        "sql": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.session.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/query",
+      "operationPart": "body",
+      "path": "session",
+      "derivedField": {
+        "path": "session",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "expiresAt": 0,
+        "idempotencyKey": "valid",
+        "params": [
+          "contract-param"
+        ],
+        "session": "valid",
+        "sql": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.session.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/query",
+      "operationPart": "body",
+      "path": "session",
+      "derivedField": {
+        "path": "session",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "expiresAt": 0,
+        "idempotencyKey": "valid",
+        "params": [
+          "contract-param"
+        ],
+        "session": "valid",
+        "sql": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.session.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/query",
+      "operationPart": "body",
+      "path": "session",
+      "derivedField": {
+        "path": "session",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "expiresAt": 0,
+        "idempotencyKey": "valid",
+        "params": [
+          "contract-param"
+        ],
+        "session": "valid",
+        "sql": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.session.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/query",
+      "operationPart": "body",
+      "path": "session",
+      "derivedField": {
+        "path": "session",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "expiresAt": 0,
+        "idempotencyKey": "valid",
+        "params": [
+          "contract-param"
+        ],
+        "session": "valid",
+        "sql": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
       },
       "basis": {
         "kind": "approved-derived-snapshot",
@@ -171142,6 +171625,7 @@
         "params": [
           "contract-param"
         ],
+        "session": "valid",
         "sql": "valid"
       },
       "input": {
@@ -171188,6 +171672,7 @@
         "params": [
           "contract-param"
         ],
+        "session": "valid",
         "sql": "valid"
       },
       "input": {
@@ -171234,6 +171719,7 @@
         "params": [
           "contract-param"
         ],
+        "session": "valid",
         "sql": "valid"
       },
       "input": {
@@ -171279,6 +171765,7 @@
         "params": [
           "contract-param"
         ],
+        "session": "valid",
         "sql": "valid"
       },
       "input": {
@@ -171324,6 +171811,7 @@
         "params": [
           "contract-param"
         ],
+        "session": "valid",
         "sql": "valid"
       },
       "input": {
@@ -171367,6 +171855,7 @@
         "params": [
           "contract-param"
         ],
+        "session": "valid",
         "sql": "valid"
       },
       "input": {
@@ -171410,6 +171899,7 @@
         "params": [
           "contract-param"
         ],
+        "session": "valid",
         "sql": "valid"
       },
       "input": {
@@ -406223,6 +406713,874 @@
       },
       "base": {
         "attemptId": "00000000-0000-0000-0000-000000000000"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions_versionId_activate.body.strategy.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate",
+      "operationPart": "body",
+      "path": "strategy",
+      "derivedField": {
+        "path": "strategy",
+        "type": "literal",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "literalValues": [
+            "percentage"
+          ]
+        },
+        "values": [
+          "percentage"
+        ]
+      },
+      "base": {
+        "strategy": "percentage",
+        "versions": [
+          {
+            "percentage": 1,
+            "versionId": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions_versionId_activate.body.strategy.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate",
+      "operationPart": "body",
+      "path": "strategy",
+      "derivedField": {
+        "path": "strategy",
+        "type": "literal",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "literalValues": [
+            "percentage"
+          ]
+        },
+        "values": [
+          "percentage"
+        ]
+      },
+      "base": {
+        "strategy": "percentage",
+        "versions": [
+          {
+            "percentage": 1,
+            "versionId": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions_versionId_activate.body.strategy.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate",
+      "operationPart": "body",
+      "path": "strategy",
+      "derivedField": {
+        "path": "strategy",
+        "type": "literal",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "literalValues": [
+            "percentage"
+          ]
+        },
+        "values": [
+          "percentage"
+        ]
+      },
+      "base": {
+        "strategy": "percentage",
+        "versions": [
+          {
+            "percentage": 1,
+            "versionId": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions_versionId_activate.body.strategy.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate",
+      "operationPart": "body",
+      "path": "strategy",
+      "derivedField": {
+        "path": "strategy",
+        "type": "literal",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "literalValues": [
+            "percentage"
+          ]
+        },
+        "values": [
+          "percentage"
+        ]
+      },
+      "base": {
+        "strategy": "percentage",
+        "versions": [
+          {
+            "percentage": 1,
+            "versionId": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions_versionId_activate.body.versions[].percentage.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate",
+      "operationPart": "body",
+      "path": "versions[].percentage",
+      "derivedField": {
+        "path": "versions[].percentage",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 100,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "strategy": "percentage",
+        "versions": [
+          {
+            "percentage": 1,
+            "versionId": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 101,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions_versionId_activate.body.versions[].percentage.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate",
+      "operationPart": "body",
+      "path": "versions[].percentage",
+      "derivedField": {
+        "path": "versions[].percentage",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 100,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "strategy": "percentage",
+        "versions": [
+          {
+            "percentage": 1,
+            "versionId": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": 0,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions_versionId_activate.body.versions[].percentage.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate",
+      "operationPart": "body",
+      "path": "versions[].percentage",
+      "derivedField": {
+        "path": "versions[].percentage",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 100,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "strategy": "percentage",
+        "versions": [
+          {
+            "percentage": 1,
+            "versionId": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 100
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 100
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions_versionId_activate.body.versions[].percentage.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate",
+      "operationPart": "body",
+      "path": "versions[].percentage",
+      "derivedField": {
+        "path": "versions[].percentage",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 100,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "strategy": "percentage",
+        "versions": [
+          {
+            "percentage": 1,
+            "versionId": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 1
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 1
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions_versionId_activate.body.versions[].percentage.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate",
+      "operationPart": "body",
+      "path": "versions[].percentage",
+      "derivedField": {
+        "path": "versions[].percentage",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 100,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "strategy": "percentage",
+        "versions": [
+          {
+            "percentage": 1,
+            "versionId": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions_versionId_activate.body.versions[].percentage.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate",
+      "operationPart": "body",
+      "path": "versions[].percentage",
+      "derivedField": {
+        "path": "versions[].percentage",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 100,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "strategy": "percentage",
+        "versions": [
+          {
+            "percentage": 1,
+            "versionId": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions_versionId_activate.body.versions[].percentage.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate",
+      "operationPart": "body",
+      "path": "versions[].percentage",
+      "derivedField": {
+        "path": "versions[].percentage",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 100,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "strategy": "percentage",
+        "versions": [
+          {
+            "percentage": 1,
+            "versionId": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions_versionId_activate.body.versions[].versionId.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate",
+      "operationPart": "body",
+      "path": "versions[].versionId",
+      "derivedField": {
+        "path": "versions[].versionId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "base": {
+        "strategy": "percentage",
+        "versions": [
+          {
+            "percentage": 1,
+            "versionId": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions_versionId_activate.body.versions[].versionId.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate",
+      "operationPart": "body",
+      "path": "versions[].versionId",
+      "derivedField": {
+        "path": "versions[].versionId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "base": {
+        "strategy": "percentage",
+        "versions": [
+          {
+            "percentage": 1,
+            "versionId": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions_versionId_activate.body.versions[].versionId.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate",
+      "operationPart": "body",
+      "path": "versions[].versionId",
+      "derivedField": {
+        "path": "versions[].versionId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "base": {
+        "strategy": "percentage",
+        "versions": [
+          {
+            "percentage": 1,
+            "versionId": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions_versionId_activate.body.versions[].versionId.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate",
+      "operationPart": "body",
+      "path": "versions[].versionId",
+      "derivedField": {
+        "path": "versions[].versionId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "base": {
+        "strategy": "percentage",
+        "versions": [
+          {
+            "percentage": 1,
+            "versionId": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions_versionId_activate.body.versions[].versionId.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate",
+      "operationPart": "body",
+      "path": "versions[].versionId",
+      "derivedField": {
+        "path": "versions[].versionId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "base": {
+        "strategy": "percentage",
+        "versions": [
+          {
+            "percentage": 1,
+            "versionId": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions_versionId_activate.body.versions[].versionId.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate",
+      "operationPart": "body",
+      "path": "versions[].versionId",
+      "derivedField": {
+        "path": "versions[].versionId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "base": {
+        "strategy": "percentage",
+        "versions": [
+          {
+            "percentage": 1,
+            "versionId": "valid"
+          }
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions_versionId_activate.body.versions[].versionId.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate",
+      "operationPart": "body",
+      "path": "versions[].versionId",
+      "derivedField": {
+        "path": "versions[].versionId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "base": {
+        "strategy": "percentage",
+        "versions": [
+          {
+            "percentage": 1,
+            "versionId": "valid"
+          }
+        ]
       },
       "input": {
         "kind": "invalid",

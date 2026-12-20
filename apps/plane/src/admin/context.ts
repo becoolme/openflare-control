@@ -10,6 +10,7 @@ import { z } from 'zod'
 import { DEFAULT_ADVISORY_LOCK_TIMEOUT_MS } from '../dbPool.js'
 import {
   OfControlError,
+  parseStoredTrafficSplit,
   type BundleStore,
   type SnapshotSigningContext,
   type OfControlStore,
@@ -747,6 +748,11 @@ export const mapWorker = (r: Row) => {
     compatibilityDate: s(r.compatibility_date),
     statusReason: nullableString(r.status_reason),
     deployedAt: iso(r.deployed_at),
+    // Gradual deployment: the weighted versions sharing this worker's
+    // traffic; null in the single-active-version model. Write paths
+    // validate the shape inside the activation transaction, so an
+    // unparsable row means manual database damage and is not trusted.
+    trafficSplit: parseStoredTrafficSplit(r.traffic_split),
     ...(pendingTemplate ? { pendingTemplate } : {}),
   }
 }
@@ -845,6 +851,7 @@ export const mapOp = (r: Row) => {
     kind: s(r.kind),
     status,
     result: decodeKvResult(s(r.kind), r.result),
+    ...('bookmark' in r ? { bookmark: nullableString(r.bookmark) } : {}),
     error:
       status === 'EXPIRED' && s(r.status) === 'PENDING'
         ? (nullableString(r.error) ?? OP_EXPIRED_BEFORE_DELIVERY_ERROR)

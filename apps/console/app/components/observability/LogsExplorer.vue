@@ -61,7 +61,7 @@ type LogPageResult =
  *  and the invocation drawer) to one worker, as the worker Logs tab does; the
  *  Workers and Apps filters are then hidden and their URL values ignored. */
 const props = defineProps<{ lockedWorkerId?: string; title?: string }>()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const { activeTeam } = useTeamSelection()
@@ -149,7 +149,7 @@ const drawer = ref<{ invocationId: string; logs: LogRow[] } | null>(null)
 const drawerPending = ref(false)
 const drawerError = ref('')
 const bodyCopied = ref(false)
-const bodyCopyError = ref('')
+const bodyCopyError = ref(false)
 let bodyCopyTimer: ReturnType<typeof setTimeout> | undefined
 
 /* Sequence guards: a slow response for an older filter (or an older drawer
@@ -312,7 +312,7 @@ async function setView(value: string) {
 }
 async function loadInvocation(invocationId: string) {
   bodyCopied.value = false
-  bodyCopyError.value = ''
+  bodyCopyError.value = false
   const seq = ++drawerSeq
   drawerError.value = ''
   drawer.value = { invocationId, logs: [] }
@@ -663,7 +663,7 @@ async function copyRequestBody() {
   const text = requestBodyView.value?.text
   if (!text) return
   bodyCopied.value = false
-  bodyCopyError.value = ''
+  bodyCopyError.value = false
   try {
     await navigator.clipboard.writeText(text)
     bodyCopied.value = true
@@ -671,7 +671,7 @@ async function copyRequestBody() {
     bodyCopyTimer = setTimeout(() => (bodyCopied.value = false), 3000)
   } catch {
     bodyCopied.value = false
-    bodyCopyError.value = 'Copy failed — select the body and copy manually.'
+    bodyCopyError.value = true
   }
 }
 
@@ -684,7 +684,7 @@ function requestTarget(url: string | null) {
     return url
   }
 }
-const fmt = (ms: number) => new Date(ms).toLocaleString()
+const fmt = (ms: number) => new Date(ms).toLocaleString(locale.value)
 const hint = computed(() => t('logsExplorer.ipHint'))
 const metaOf = (row: LogRow | InvocationRow) =>
   [
@@ -1186,7 +1186,7 @@ const timelineMetaOf = (row: LogRow) => {
               >
             </span>
             <span v-if="bodyCopyError" role="alert" style="color: var(--err); margin-left: auto">{{
-              bodyCopyError
+              t('logsExplorer.requestBody.copyFailed')
             }}</span>
             <UiButton
               v-if="requestBodyView.state === 'captured'"

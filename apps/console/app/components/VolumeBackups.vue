@@ -32,7 +32,7 @@ const fmtUsed = (v: BackupableVolume) => (v.usedBytes == null ? '—' : formatBy
  * manages per-volume policies, manual runs and the backup history.
  */
 const action = useAction()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const { copy } = useCopy()
 const { data, pending, error, refresh } = useLazyAsyncData('volume-backups', () =>
   consoleApi<{ volumes: BackupableVolume[]; readiness: VolumeBackupReadiness }>(
@@ -70,7 +70,8 @@ watch(volumes, (list) => {
   selected.value = selected.value.filter((id) => live.has(id))
 })
 
-const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString() : '—')
+const fmtDate = (iso: string | null | undefined) =>
+  iso ? new Date(iso).toLocaleString(locale.value) : '—'
 const fmtBytes = (n: number | null | undefined) => {
   if (n == null) return '—'
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KiB`
@@ -125,7 +126,7 @@ function closePolicy() {
   policyOpen.value = false
 }
 async function savePolicy() {
-  const res = policyPayload(form, [...selected.value])
+  const res = policyPayload(form, [...selected.value], t)
   clearPolicyFieldErrors()
   Object.assign(policyFieldErrors, res.fieldErrors)
   const attached = new Set(Object.values(res.fieldErrors))
@@ -139,11 +140,14 @@ async function savePolicy() {
     () =>
       consoleApi('/api/v1/backups/volumes/policies', { method: 'PUT', body: JSON.stringify(body) }),
     {
-      success: `backup policy saved for ${selected.value.length} volume${selected.value.length === 1 ? '' : 's'}`,
+      success:
+        selected.value.length === 1
+          ? t('volumeBackups.policySavedOne', { count: selected.value.length })
+          : t('volumeBackups.policySavedMany', { count: selected.value.length }),
     }
   )
   if (done === undefined) {
-    policyErrors.value = [action.error.value ?? 'Save failed']
+    policyErrors.value = [action.error.value ?? t('volumeBackups.saveFailed')]
     return
   }
   policyOpen.value = false
@@ -158,10 +162,10 @@ async function removePolicy() {
         method: 'DELETE',
         body: JSON.stringify({ volumeIds: ids }),
       }),
-    { success: 'backup policy removed — existing backups are kept' }
+    { success: t('volumeBackups.policyRemoved') }
   )
   if (done === undefined) {
-    policyErrors.value = [action.error.value ?? 'Remove failed']
+    policyErrors.value = [action.error.value ?? t('volumeBackups.removeFailed')]
     return
   }
   policyOpen.value = false
@@ -178,7 +182,7 @@ async function runNow(v: BackupableVolume) {
         method: 'POST',
         body: JSON.stringify({}),
       }),
-    { success: `backup of ${v.containerName}/${v.name} started` }
+    { success: t('volumeBackups.runStarted', { volume: `${v.containerName}/${v.name}` }) }
   )
   if (done === undefined) runError.value = action.error.value
   await refresh()
@@ -280,7 +284,11 @@ async function toggleProtected(b: VolumeBackup) {
         `/api/v1/backups/volumes/${encodeURIComponent(v.volumeId)}/backups/${encodeURIComponent(b.id)}/protection`,
         { method: 'PUT', body: JSON.stringify({ protected: !b.protected }) }
       ),
-    { success: b.protected ? 'backup unprotected' : 'backup protected from retention' }
+    {
+      success: b.protected
+        ? t('volumeBackups.unprotected')
+        : t('volumeBackups.protectedFromRetention'),
+    }
   )
   if (done === undefined) {
     protectError.value = action.error.value
@@ -451,10 +459,12 @@ async function applyRestore() {
     icon="lock"
     data-not-ready="encryption"
   >
-    Volume backups are off: no age recipients are configured. Set
-    <span class="mono">OPENFLARE_BACKUP_AGE_RECIPIENTS</span> to your public key (<span class="mono"
-      >age1…</span
-    >) and restart the plane — cells encrypt every archive to it, and the private key stays offline.
+    <I18nText keypath="volumeBackups.notReady.encryption">
+      <template #env>
+        <span class="mono">OPENFLARE_BACKUP_AGE_RECIPIENTS</span>
+      </template>
+      <template #example><span class="mono">age1…</span></template>
+    </I18nText>
   </UiBanner>
   <UiBanner
     v-if="readiness && readiness.destinations.length === 0"
@@ -462,26 +472,35 @@ async function applyRestore() {
     icon="warn"
     data-not-ready="destination"
   >
-    Volume backups need an S3 destination — cells upload archives straight to it. Add one under
-    <NuxtLink :to="{ query: { tab: 'destinations' } }">Destinations</NuxtLink>.
+    <I18nText keypath="volumeBackups.notReady.destination">
+      <template #destinations>
+        <NuxtLink :to="{ query: { tab: 'destinations' } }">{{
+          t('backups.tab.destinations')
+        }}</NuxtLink>
+      </template>
+    </I18nText>
   </UiBanner>
   <UiBanner v-if="runError" tone="err" icon="warn">{{ runError }}</UiBanner>
 
   <section class="card" style="padding: 0">
     <div class="vb-head">
       <div>
-        <span class="sec-t" style="font-size: 14px">Container volumes</span>
-        <span class="muted" style="font-size: 12px; margin-left: 8px"
-          >archived on the cell (tar → zstd → age) and uploaded to S3</span
-        >
+        <span class="sec-t" style="font-size: 14px">{{ t('volumeBackups.sectionTitle') }}</span>
+        <span class="muted" style="font-size: 12px; margin-left: 8px">{{
+          t('volumeBackups.sectionSubtitle')
+        }}</span>
       </div>
       <UiButton
         variant="primary"
         size="sm"
         :disabled="selected.length === 0 || !ready"
-        :title="ready ? undefined : 'Configure encryption and an S3 destination first'"
+        :title="ready ? undefined : t('volumeBackups.configureFirst')"
         @click="openPolicy"
-        >Set backup policy{{ selected.length ? ` (${selected.length})` : '' }}</UiButton
+        >{{
+          selected.length
+            ? t('volumeBackups.setPolicyCount', { count: selected.length })
+            : t('volumeBackups.setPolicy')
+        }}</UiButton
       >
     </div>
     <div style="overflow-x: auto">
@@ -491,17 +510,23 @@ async function applyRestore() {
             <th style="width: 32px">
               <input
                 type="checkbox"
-                aria-label="Select all volumes"
+                :aria-label="t('volumeBackups.selectAll')"
                 :checked="allSelected"
                 :disabled="selectableIds.length === 0"
                 @change="toggleAll(($event.target as HTMLInputElement).checked)"
               />
             </th>
-            <th>Team</th><th>Container</th><th>Volume</th><th>Mount path</th
-            ><th title="Allocated quota">Capacity</th
-            ><th title="On-disk usage last reported by the cell">Used</th><th>Cell</th
-            ><th>Capability</th><th>Policy</th><th>Last backup</th
-            ><th style="text-align: right"></th>
+            <th>{{ t('volumeBackups.col.team') }}</th>
+            <th>{{ t('volumeBackups.col.container') }}</th>
+            <th>{{ t('volumeBackups.col.volume') }}</th>
+            <th>{{ t('volumeBackups.col.mountPath') }}</th>
+            <th :title="t('volumeBackups.capacityTitle')">{{ t('volumeBackups.col.capacity') }}</th>
+            <th :title="t('volumeBackups.usedTitle')">{{ t('volumeBackups.col.used') }}</th>
+            <th>{{ t('volumeBackups.col.cell') }}</th>
+            <th>{{ t('volumeBackups.col.capability') }}</th>
+            <th>{{ t('volumeBackups.col.policy') }}</th>
+            <th>{{ t('volumeBackups.col.lastBackup') }}</th>
+            <th style="text-align: right"></th>
           </tr>
         </thead>
         <tbody>
@@ -515,20 +540,22 @@ async function applyRestore() {
                 style="margin-left: 10px"
                 :disabled="pending"
                 @click="refresh()"
-                >Retry</UiButton
+                >{{ t('common.retry') }}</UiButton
               ></td
             >
           </tr>
           <tr v-else-if="volumes.length === 0">
             <td colspan="12" class="muted" style="padding: 18px">
-              No container volumes. Volumes are declared when a container is created.
+              {{ t('volumeBackups.empty') }}
             </td>
           </tr>
           <tr v-for="v in volumes" v-else :key="v.volumeId" :data-volume="v.volumeId">
             <td>
               <input
                 type="checkbox"
-                :aria-label="`Select ${v.containerName}/${v.name}`"
+                :aria-label="
+                  t('volumeBackups.selectVolume', { name: `${v.containerName}/${v.name}` })
+                "
                 :checked="selected.includes(v.volumeId)"
                 :disabled="!selectable(v)"
                 @change="toggle(v.volumeId, ($event.target as HTMLInputElement).checked)"
@@ -541,35 +568,36 @@ async function applyRestore() {
             <td class="mono">
               {{ v.name }}
               <span v-if="v.deleted" class="st err vb-deleted" style="font-size: 11.5px"
-                ><i></i>Volume deleted</span
+                ><i></i>{{ t('volumeBackups.volumeDeleted') }}</span
               >
             </td>
             <td class="sm mono">{{ v.mountPath ?? '—' }}</td>
-            <td class="num" :title="v.sizeGb ? `${v.sizeGb} GB allocated` : undefined">{{
-              v.sizeGb ? `${v.sizeGb} GB` : '—'
-            }}</td>
+            <td
+              class="num"
+              :title="v.sizeGb ? t('volumeBackups.allocated', { size: v.sizeGb }) : undefined"
+              >{{ v.sizeGb ? t('volumeBackups.capacityValue', { size: v.sizeGb }) : '—' }}</td
+            >
             <td
               class="num"
               data-used
               :title="
                 v.usedBytesAt
-                  ? `Reported ${new Date(v.usedBytesAt).toLocaleString()}`
-                  : 'Not reported yet'
+                  ? t('volumeBackups.reported', { time: fmtDate(v.usedBytesAt) })
+                  : t('volumeBackups.notReported')
               "
             >
               {{ fmtUsed(v) }}
             </td>
             <td class="sm mono">{{ v.cellId }}</td>
             <td class="sm">
-              <span v-if="v.capability" style="color: var(--ok)">supported</span>
-              <span
-                v-else
-                class="muted"
-                title="The cell has not enabled volume backups (cell-init sets [standalone] volume_backup = true)"
-                >unsupported</span
-              >
+              <span v-if="v.capability" style="color: var(--ok)">{{
+                t('volumeBackups.supported')
+              }}</span>
+              <span v-else class="muted" :title="t('volumeBackups.unsupportedTitle')">{{
+                t('volumeBackups.unsupported')
+              }}</span>
             </td>
-            <td class="sm" data-policy>{{ policySummary(v.policy) }}</td>
+            <td class="sm" data-policy>{{ policySummary(v.policy, t) }}</td>
             <td class="sm" data-last>
               <template v-if="v.lastBackup">
                 <span
@@ -582,7 +610,8 @@ async function applyRestore() {
                   fmtDate(v.lastBackup.finishedAt ?? v.lastBackup.createdAt)
                 }}</div>
                 <div v-if="v.lastBackup.bytes != null" class="muted" data-last-bytes>
-                  archive <UiNum :value="v.lastBackup.bytes" kind="bytes" />
+                  {{ t('volumeBackups.archive') }}
+                  <UiNum :value="v.lastBackup.bytes" kind="bytes" />
                 </div>
                 <div
                   v-if="backupFailure(v.lastBackup)"
@@ -595,20 +624,22 @@ async function applyRestore() {
                   {{ backupFailure(v.lastBackup)!.message }}
                 </div>
               </template>
-              <span v-else class="muted">never</span>
+              <span v-else class="muted">{{ t('volumeBackups.never') }}</span>
             </td>
             <td style="text-align: right; white-space: nowrap">
               <UiButton
                 size="sm"
-                :disabled="!!unavailableReason(v, readiness) || v.active || action.pending.value"
+                :disabled="!!unavailableReason(v, readiness, t) || v.active || action.pending.value"
                 :title="
-                  unavailableReason(v, readiness) ??
-                  (v.active ? 'A backup is running' : 'Back up now')
+                  unavailableReason(v, readiness, t) ??
+                  (v.active ? t('volumeBackups.runningTitle') : t('volumeBackups.runNowTitle'))
                 "
                 @click="runNow(v)"
-                >{{ v.active ? 'Running…' : 'Run now' }}</UiButton
+                >{{ v.active ? t('volumeBackups.running') : t('volumeBackups.runNow') }}</UiButton
               >
-              <UiButton size="sm" variant="secondary" @click="openHistory(v)">History</UiButton>
+              <UiButton size="sm" variant="secondary" @click="openHistory(v)">{{
+                t('volumeBackups.history')
+              }}</UiButton>
             </td>
           </tr>
         </tbody>
@@ -618,14 +649,16 @@ async function applyRestore() {
 
   <UiDialog
     :open="policyOpen"
-    label="Set backup policy"
+    :label="t('volumeBackups.setPolicy')"
     width="min(560px, 100%)"
     :static="action.pending.value"
     @close="closePolicy"
   >
-    <template #title
-      >Backup policy · {{ selected.length }} volume{{ selected.length === 1 ? '' : 's' }}</template
-    >
+    <template #title>{{
+      selected.length === 1
+        ? t('volumeBackups.dialog.titleOne', { count: selected.length })
+        : t('volumeBackups.dialog.titleMany', { count: selected.length })
+    }}</template>
     <form
       ref="policyFormEl"
       class="dlg-body"
@@ -634,30 +667,34 @@ async function applyRestore() {
       @submit.prevent="savePolicy"
     >
       <label class="chk-inline">
-        <input v-model="form.enabled" type="checkbox" aria-label="Scheduled backups enabled" />
-        <span>Scheduled backups enabled</span>
+        <input
+          v-model="form.enabled"
+          type="checkbox"
+          :aria-label="t('volumeBackups.policy.enabled')"
+        />
+        <span>{{ t('volumeBackups.policy.enabled') }}</span>
       </label>
       <div class="dlg-row">
         <label class="dlg-field"
-          >Schedule
+          >{{ t('volumeBackups.policy.schedule') }}
           <UiSelect
             v-model="form.cadence"
-            aria-label="Schedule kind"
+            :aria-label="t('volumeBackups.policy.scheduleKindAria')"
             @update:model-value="clearCadenceErrors"
           >
-            <option value="interval">Every N hours</option>
-            <option value="daily">Daily at (UTC)</option>
+            <option value="interval">{{ t('volumeBackups.policy.everyHours') }}</option>
+            <option value="daily">{{ t('volumeBackups.policy.dailyOption') }}</option>
           </UiSelect>
         </label>
         <label v-if="form.cadence === 'interval'" class="dlg-field"
-          >Hours
+          >{{ t('volumeBackups.policy.hours') }}
           <input
             v-model.number="form.intervalHours"
             class="inp mono"
             type="number"
             min="1"
             max="720"
-            aria-label="Interval hours"
+            :aria-label="t('volumeBackups.policy.intervalHoursAria')"
             :aria-invalid="!!policyFieldErrors.intervalHours"
             :aria-describedby="
               policyFieldErrors.intervalHours ? 'volume-policy-interval-error' : undefined
@@ -673,14 +710,14 @@ async function applyRestore() {
           >
         </label>
         <label v-else class="dlg-field"
-          >Hour (UTC)
+          >{{ t('volumeBackups.policy.hourUtc') }}
           <input
             v-model.number="form.dailyAtUtc"
             class="inp mono"
             type="number"
             min="0"
             max="23"
-            aria-label="Daily hour UTC"
+            :aria-label="t('volumeBackups.policy.dailyHourAria')"
             :aria-invalid="!!policyFieldErrors.dailyAtUtc"
             :aria-describedby="
               policyFieldErrors.dailyAtUtc ? 'volume-policy-daily-error' : undefined
@@ -700,32 +737,32 @@ async function applyRestore() {
         <input
           v-model="form.stopContainer"
           type="checkbox"
-          aria-label="Stop the container during backup"
+          :aria-label="t('volumeBackups.policy.stopContainerAria')"
         />
-        <span>Stop the container during the backup</span>
+        <span>{{ t('volumeBackups.policy.stopContainer') }}</span>
       </label>
-      <p class="dlg-hint" style="margin: 0">
-        A running database writes while its files are copied, so the archive may not be consistent.
-        Stopping gives a clean copy at the cost of a short outage — on by default for Postgres and
-        Redis. Leave it off for files that are only appended or rarely change.
-      </p>
+      <p class="dlg-hint" style="margin: 0">{{ t('volumeBackups.policy.stopContainerHint') }}</p>
       <label class="chk-inline">
-        <input v-model="form.beforeDeploy" type="checkbox" aria-label="Back up before deploys" />
-        <span>Back up before a deploy and make the deploy wait for it</span>
+        <input
+          v-model="form.beforeDeploy"
+          type="checkbox"
+          :aria-label="t('volumeBackups.policy.beforeDeployAria')"
+        />
+        <span>{{ t('volumeBackups.policy.beforeDeploy') }}</span>
       </label>
       <label v-if="form.beforeDeploy" class="dlg-field">
-        When
+        {{ t('volumeBackups.policy.when') }}
         <UiSelect
           v-model="form.beforeDeployMode"
-          aria-label="Pre-deploy backup mode"
+          :aria-label="t('volumeBackups.policy.beforeDeployModeAria')"
           :aria-invalid="!!policyFieldErrors.beforeDeployMode"
           :aria-describedby="
             policyFieldErrors.beforeDeployMode ? 'volume-policy-deploy-mode-error' : undefined
           "
           @update:model-value="policyFieldErrors.beforeDeployMode = ''"
         >
-          <option value="always">Every deploy</option>
-          <option value="image-major">Only when the image major version changes</option>
+          <option value="always">{{ t('volumeBackups.policy.modeAlways') }}</option>
+          <option value="image-major">{{ t('volumeBackups.policy.modeImageMajor') }}</option>
         </UiSelect>
         <span
           v-if="policyFieldErrors.beforeDeployMode"
@@ -735,20 +772,17 @@ async function applyRestore() {
           >{{ policyFieldErrors.beforeDeployMode }}</span
         >
       </label>
-      <p class="dlg-hint" style="margin: 0">
-        A failed or timed-out pre-deploy backup blocks the deploy instead of starting it on an
-        unprotected volume. The deploy history records the backups it waited for.
-      </p>
+      <p class="dlg-hint" style="margin: 0">{{ t('volumeBackups.policy.beforeDeployHint') }}</p>
       <div class="dlg-row">
         <label class="dlg-field"
-          >Keep at most (backups)
+          >{{ t('volumeBackups.policy.retentionCount') }}
           <input
             v-model.number="form.retentionCount"
             class="inp mono"
             type="number"
             min="1"
             max="1000"
-            aria-label="Keep count"
+            :aria-label="t('volumeBackups.policy.retentionCountAria')"
             :aria-invalid="!!policyFieldErrors.retentionCount"
             :aria-describedby="
               policyFieldErrors.retentionCount ? 'volume-policy-retention-count-error' : undefined
@@ -764,14 +798,14 @@ async function applyRestore() {
           >
         </label>
         <label class="dlg-field"
-          >Keep for (days, 0 = no limit)
+          >{{ t('volumeBackups.policy.retentionDays') }}
           <input
             v-model.number="form.retentionDays"
             class="inp mono"
             type="number"
             min="0"
             max="3650"
-            aria-label="Keep days"
+            :aria-label="t('volumeBackups.policy.retentionDaysAria')"
             :aria-invalid="!!policyFieldErrors.retentionDays"
             :aria-describedby="
               policyFieldErrors.retentionDays ? 'volume-policy-retention-days-error' : undefined
@@ -787,14 +821,11 @@ async function applyRestore() {
           >
         </label>
       </div>
-      <p class="dlg-hint" style="margin: 0">
-        Either rule deletes old archives; the newest successful backup is always kept. Manual
-        backups of a volume without a policy are never pruned automatically.
-      </p>
+      <p class="dlg-hint" style="margin: 0">{{ t('volumeBackups.policy.retentionHint') }}</p>
       <label class="dlg-field"
-        >Destination
-        <UiSelect v-model="form.destinationId" aria-label="Destination">
-          <option value="">First enabled destination</option>
+        >{{ t('volumeBackups.policy.destination') }}
+        <UiSelect v-model="form.destinationId" :aria-label="t('volumeBackups.policy.destination')">
+          <option value="">{{ t('volumeBackups.policy.firstDestination') }}</option>
           <option v-for="d in readiness?.destinations ?? []" :key="d.id" :value="d.id">{{
             d.name
           }}</option>
@@ -807,18 +838,20 @@ async function applyRestore() {
         v-if="confirmRemovePolicy"
         class="pnl-note"
         role="alertdialog"
-        aria-label="Confirm remove backup policy"
+        :aria-label="t('volumeBackups.policy.confirmRemoveAria')"
       >
-        Remove the backup policy from {{ selected.length }} volume{{
-          selected.length === 1 ? '' : 's'
-        }}? Scheduled backups stop for them; existing backups are kept.
+        {{
+          selected.length === 1
+            ? t('volumeBackups.policy.confirmRemoveOne', { count: selected.length })
+            : t('volumeBackups.policy.confirmRemoveMany', { count: selected.length })
+        }}
         <UiButton
           size="sm"
           type="button"
           class="danger"
           :disabled="action.pending.value"
           @click="removePolicy"
-          >Confirm remove policy</UiButton
+          >{{ t('volumeBackups.policy.confirmRemoveAction') }}</UiButton
         >
         <UiButton
           size="sm"
@@ -826,7 +859,7 @@ async function applyRestore() {
           type="button"
           :disabled="action.pending.value"
           @click="confirmRemovePolicy = false"
-          >Cancel</UiButton
+          >{{ t('common.cancel') }}</UiButton
         >
       </div>
       <div class="dlg-acts">
@@ -837,40 +870,47 @@ async function applyRestore() {
           style="margin-right: auto"
           :disabled="action.pending.value"
           @click="confirmRemovePolicy = true"
-          >Remove policy</UiButton
+          >{{ t('volumeBackups.policy.removeAction') }}</UiButton
         >
         <UiButton
           variant="secondary"
           type="button"
           :disabled="action.pending.value"
           @click="closePolicy"
-          >Cancel</UiButton
+          >{{ t('common.cancel') }}</UiButton
         >
-        <UiButton variant="primary" type="submit" :disabled="action.pending.value">Save</UiButton>
+        <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{
+          t('common.save')
+        }}</UiButton>
       </div>
     </form>
   </UiDialog>
 
   <UiDialog
     :open="historyFor"
-    label="Backup history"
+    :label="t('volumeBackups.historyLabel')"
     width="min(820px, 100%)"
     :static="action.pending.value"
     @close="closeHistory"
   >
-    <template #title>History · {{ historyFor?.containerName }}/{{ historyFor?.name }}</template>
+    <template #title>{{
+      t('volumeBackups.historyTitle', {
+        container: historyFor?.containerName ?? '',
+        volume: historyFor?.name ?? '',
+      })
+    }}</template>
     <div class="dlg-body vb-history" data-history>
       <div class="vb-history-bar">
         <label class="vb-history-filter"
-          >Show
+          >{{ t('volumeBackups.history.show') }}
           <UiSelect
             :model-value="historyFilter"
-            aria-label="Filter backup history"
+            :aria-label="t('volumeBackups.history.filterAria')"
             @update:model-value="changeHistoryFilter"
           >
-            <option value="all">All attempts</option>
-            <option value="recoverable">Recoverable only</option>
-            <option value="protected">Protected only</option>
+            <option value="all">{{ t('volumeBackups.history.filterAll') }}</option>
+            <option value="recoverable">{{ t('volumeBackups.history.filterRecoverable') }}</option>
+            <option value="protected">{{ t('volumeBackups.history.filterProtected') }}</option>
           </UiSelect>
         </label>
       </div>
@@ -880,9 +920,13 @@ async function applyRestore() {
       <p v-if="protectError" role="alert" style="color: var(--err); margin: 0">{{
         protectError
       }}</p>
-      <p v-if="!history && !historyError" class="muted" style="margin: 0">Loading…</p>
+      <p v-if="!history && !historyError" class="muted" style="margin: 0">
+        {{ t('common.loading') }}
+      </p>
       <p v-else-if="history && history.length === 0" class="muted" style="margin: 0">{{
-        historyFilter === 'all' ? 'No backups yet.' : 'No backups match this filter.'
+        historyFilter === 'all'
+          ? t('volumeBackups.history.empty')
+          : t('volumeBackups.history.emptyFiltered')
       }}</p>
       <div v-for="b in history ?? []" :key="b.id" class="vb-entry" :data-backup="b.id">
         <div class="vb-entry-h">
@@ -892,11 +936,15 @@ async function applyRestore() {
           <span class="sm">{{ fmtDate(b.createdAt) }}</span>
           <span class="sm muted">{{ b.kind }}</span>
           <span class="sm mono">{{ fmtBytes(b.bytes) }}</span>
-          <span v-if="b.stoppedContainer" class="sm muted">container stopped</span>
+          <span v-if="b.stoppedContainer" class="sm muted">{{
+            t('volumeBackups.history.containerStopped')
+          }}</span>
           <span v-if="b.protected" class="st ok" style="font-size: 12px" data-protected
-            ><i></i>protected</span
+            ><i></i>{{ t('volumeBackups.history.protected') }}</span
           >
-          <span v-if="b.deletedAt" class="sm muted">pruned {{ fmtDate(b.deletedAt) }}</span>
+          <span v-if="b.deletedAt" class="sm muted">{{
+            t('volumeBackups.history.pruned', { date: fmtDate(b.deletedAt) })
+          }}</span>
         </div>
         <div v-if="backupFailure(b)" class="vb-err">
           <span v-if="b.errorCode" class="mono">{{ b.errorCode }}</span>
@@ -904,13 +952,15 @@ async function applyRestore() {
         </div>
         <dl v-if="b.objectKey || b.sha256 || b.protectedBy" class="vb-kv">
           <template v-if="b.objectKey"
-            ><dt>S3 key</dt><dd class="mono">{{ b.objectKey }}</dd></template
+            ><dt>{{ t('volumeBackups.history.s3Key') }}</dt
+            ><dd class="mono">{{ b.objectKey }}</dd></template
           >
           <template v-if="b.sha256"
             ><dt>sha256</dt><dd class="mono">{{ b.sha256 }}</dd></template
           >
           <template v-if="b.protectedBy"
-            ><dt>protected by</dt><dd class="mono">{{ b.protectedBy }}</dd></template
+            ><dt>{{ t('volumeBackups.history.protectedBy') }}</dt
+            ><dd class="mono">{{ b.protectedBy }}</dd></template
           >
         </dl>
         <div v-if="b.status === 'DONE' && !b.deletedAt" class="vb-protect">
@@ -930,25 +980,29 @@ async function applyRestore() {
             type="button"
             :disabled="action.pending.value"
             @click="toggleProtected(b)"
-            >{{ b.protected ? 'Unprotect' : 'Protect from retention' }}</UiButton
+            >{{
+              b.protected
+                ? t('volumeBackups.history.unprotect')
+                : t('volumeBackups.history.protect')
+            }}</UiButton
           >
         </div>
         <div v-if="restoreCommand(b)" class="vb-restore">
-          <strong class="sm">1. Prepare (safe: writes only a staging volume)</strong>
+          <strong class="sm">{{ t('volumeBackups.history.prepareStep') }}</strong>
           <pre class="mono">{{ restoreCommand(b) }}</pre>
           <UiButton size="sm" variant="secondary" type="button" @click="copy(restoreCommand(b)!)"
-            ><UiIcon name="copy" :size="12" />Copy prepare command</UiButton
+            ><UiIcon name="copy" :size="12" />{{ t('volumeBackups.history.copyPrepare') }}</UiButton
           >
-          <strong class="sm" style="margin-top: 8px"
-            >2. Apply (stop the container first; explicit confirmation)</strong
-          >
+          <strong class="sm" style="margin-top: 8px">{{
+            t('volumeBackups.history.applyStep')
+          }}</strong>
           <pre class="mono">{{ restoreApplyCommand(b) }}</pre>
           <UiButton
             size="sm"
             variant="secondary"
             type="button"
             @click="copy(restoreApplyCommand(b))"
-            ><UiIcon name="copy" :size="12" />Copy apply command</UiButton
+            ><UiIcon name="copy" :size="12" />{{ t('volumeBackups.history.copyApply') }}</UiButton
           >
         </div>
       </div>
@@ -959,7 +1013,11 @@ async function applyRestore() {
           type="button"
           :disabled="historyLoadingMore"
           @click="loadMoreHistory"
-          >{{ historyLoadingMore ? 'Loading older backups…' : 'Load older backups' }}</UiButton
+          >{{
+            historyLoadingMore
+              ? t('volumeBackups.history.loadingOlder')
+              : t('volumeBackups.history.loadOlder')
+          }}</UiButton
         >
       </div>
       <p
@@ -967,11 +1025,7 @@ async function applyRestore() {
         class="dlg-hint"
         style="margin: 0"
       >
-        Offline/disaster-recovery fallback: run both commands on the cell host that owns the volume.
-        Prepare leaves the live volume untouched; apply requires the container to be stopped, keeps
-        the old volume as an automatic pre-restore backup, and rolls back if the swap fails. Each
-        loaded page carries its own download links, which expire after an hour; reload or reopen
-        this history for fresh ones.
+        {{ t('volumeBackups.history.fallbackHint') }}
       </p>
     </div>
   </UiDialog>

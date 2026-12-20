@@ -2083,6 +2083,11 @@
       "grandfathered": true
     },
     {
+      "code": "OF_MAX_TRAFFIC_SPLIT_VERSIONS",
+      "meaning": "Control-plane intake bound on the number of versions in one weighted traffic split; a limit constant surfaced in validation messages, not an error code.",
+      "stability": "internal"
+    },
+    {
       "code": "OF_MAX_WORKER_ENV_ENTRIES",
       "meaning": "",
       "stability": "undecided",
@@ -2943,6 +2948,16 @@
       "meaning": "",
       "stability": "undecided",
       "grandfathered": true
+    },
+    {
+      "code": "OF_VERSION_TRAFFIC_CONFIG_MISMATCH",
+      "meaning": "Traffic-split versions must share one runtime configuration (bindings, vars, crons, quotas) because the snapshot renders worker-level configuration once per worker.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_VERSION_TRAFFIC_INVALID",
+      "meaning": "A weighted version set is malformed: percentages must be integers 1..100 totalling exactly 100, versionIds unique, and the activated path version must be a member.",
+      "stability": "contract"
     },
     {
       "code": "OF_VOLUME_BACKUP_BUSY",

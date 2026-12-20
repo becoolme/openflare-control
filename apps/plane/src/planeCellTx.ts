@@ -43,6 +43,7 @@ import {
 } from './planeCellHostnames.js'
 import {
   planeCellActivateVersion,
+  planeCellActivateVersionSet,
   planeCellApplyVersionVars,
   planeCellAssertVersionReferences,
   planeCellWorkerEnvState,
@@ -156,6 +157,13 @@ class PlaneCellTx {
 
   async activateVersion(workerId: string, versionId: string): Promise<void> {
     return planeCellActivateVersion(this.client, workerId, versionId)
+  }
+
+  async activateVersionSet(
+    workerId: string,
+    entries: readonly { versionId: string; percentage: number }[]
+  ): Promise<void> {
+    return planeCellActivateVersionSet(this.client, workerId, entries)
   }
 
   /** Reference-plane-only: revalidate catalog-backed binding targets plus

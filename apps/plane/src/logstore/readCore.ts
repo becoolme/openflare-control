@@ -662,6 +662,7 @@ export function invocationPageLogs(
   // per candidate invocation. Candidate ids are passed as one JSON array so
   // SQLite's bound-variable limit never forces extra passes over a day.
   const groups = new Map<string, InvocationSummary>()
+  const outcomeTsByKey = new Map<string, number>()
   const candidateJson = JSON.stringify([...candidateIds])
   for (const day of days) {
     const db = access.existing(day)
@@ -720,15 +721,35 @@ export function invocationPageLogs(
         logCount: Number(row.log_count),
         exceptions: Number(row.exceptions ?? 0),
       }
+      const currentOutcomeTs = outcome && outcomeTs !== null ? outcomeTs : null
       const existing = groups.get(key)
-      if (!existing) groups.set(key, current)
-      else {
+      if (!existing) {
+        groups.set(key, current)
+        if (currentOutcomeTs !== null) outcomeTsByKey.set(key, currentOutcomeTs)
+      } else {
         existing.startedAtMs = Math.min(existing.startedAtMs, current.startedAtMs)
         existing.finishedAtMs = Math.max(existing.finishedAtMs, current.finishedAtMs)
         existing.logCount += current.logCount
         existing.exceptions += current.exceptions
-        if (current.outcome && current.finishedAtMs >= existing.finishedAtMs)
-          Object.assign(existing, current)
+        if (currentOutcomeTs !== null) {
+          const existingOutcomeTs = outcomeTsByKey.get(key)
+          if (existingOutcomeTs === undefined || currentOutcomeTs >= existingOutcomeTs) {
+            Object.assign(existing, {
+              trigger: current.trigger,
+              method: current.method,
+              url: current.url,
+              status: current.status,
+              outcome: current.outcome,
+              cpuMs: current.cpuMs,
+              wallMs: current.wallMs,
+              scriptVersion: current.scriptVersion,
+              clientIp: current.clientIp,
+              country: current.country,
+              asn: current.asn,
+            })
+            outcomeTsByKey.set(key, currentOutcomeTs)
+          }
+        }
       }
     }
   }

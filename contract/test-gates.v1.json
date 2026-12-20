@@ -423,6 +423,12 @@
       "reason": "requires a real isolated Postgres database because row locking and concurrent transaction semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
     },
     {
+      "file": "apps/plane/src/d1Sessions.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because the D1 session op payload, ACK bookmark persistence and idempotency replay are control-plane state; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
       "file": "apps/plane/src/d1TimeTravel.e2e.test.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres",
@@ -907,6 +913,12 @@
       "owner": "control-plane",
       "environment": "scratch-postgres",
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
+      "file": "apps/plane/src/workerTrafficSplit.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because weighted activation transaction semantics, capability gating and snapshot publication are SQL transaction behavior; run with DATABASE_URL in CI or a disposable local container"
     },
     {
       "file": "apps/plane/src/workerVars.e2e.test.ts",
