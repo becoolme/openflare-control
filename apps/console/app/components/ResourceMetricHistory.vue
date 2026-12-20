@@ -138,21 +138,61 @@ const areaPath = computed(() =>
 )
 const dots = computed(() => runs.value.filter((r) => r.length === 1).map((r) => r[0]!))
 
-/* hover: nearest interval to the pointer */
+/* hover / keyboard inspection: nearest interval */
 const plot = ref<HTMLElement | null>(null)
 const hover = ref<number | null>(null)
+const keyboardInspect = ref(false)
+const readoutId = `rh-values-${Math.random().toString(36).slice(2, 9)}`
+const instructionsId = `${readoutId}-instructions`
 function onMove(e: PointerEvent) {
+  keyboardInspect.value = false
   const el = plot.value
   if (!el || points.value.length === 0) return
   const box = el.getBoundingClientRect()
+  if (box.width <= 0) return
   const t = t0.value + ((e.clientX - box.left) / box.width) * span.value
   let best = 0
   for (let i = 1; i < points.value.length; i++)
     if (Math.abs(points.value[i]!.startMs - t) < Math.abs(points.value[best]!.startMs - t)) best = i
   hover.value = best
 }
+function onLeave() {
+  keyboardInspect.value = false
+  hover.value = null
+}
+function onKeydown(event: KeyboardEvent) {
+  const count = points.value.length
+  if (!count) return
+  if (event.key === 'Escape') {
+    if (hover.value !== null) {
+      event.preventDefault()
+      event.stopPropagation()
+      keyboardInspect.value = false
+      hover.value = null
+    }
+    return
+  }
+  const from = hover.value === null ? null : Math.min(hover.value, count - 1)
+  let next: number | null = null
+  if (event.key === 'ArrowLeft') next = from === null ? count - 1 : Math.max(0, from - 1)
+  else if (event.key === 'ArrowRight') next = from === null ? 0 : Math.min(count - 1, from + 1)
+  else if (event.key === 'Home') next = 0
+  else if (event.key === 'End') next = count - 1
+  if (next === null) return
+  event.preventDefault()
+  keyboardInspect.value = true
+  hover.value = next
+}
 const hovered = computed(() => (hover.value === null ? null : (points.value[hover.value] ?? null)))
 const pct = (t: number) => (100 * x(t)) / W + '%'
+const readout = computed(() => {
+  const current = hover.value === null || !keyboardInspect.value ? null : hovered.value
+  if (!current) return ''
+  return t('resourceHistory.keyboardReadout', {
+    time: utc(current.startMs) + ' UTC',
+    value: label(current),
+  })
+})
 </script>
 
 <template>
@@ -207,7 +247,26 @@ const pct = (t: number) => (100 * x(t)) / W + '%'
         }}</span></div
       >
       <div class="rh-chart">
-        <div ref="plot" class="rh-plot" @pointermove="onMove" @pointerleave="hover = null">
+        <div
+          ref="plot"
+          class="rh-plot"
+          tabindex="0"
+          role="group"
+          :aria-label="
+            t('resourceHistory.interactiveAria', {
+              metric: options.find(([k]) => k === selected)?.[1] ?? selected,
+            })
+          "
+          :aria-describedby="`${instructionsId} ${readoutId}`"
+          @pointermove="onMove"
+          @pointerleave="onLeave"
+          @blur="onLeave"
+          @keydown="onKeydown"
+        >
+          <span :id="instructionsId" class="sr-only">{{
+            t('resourceHistory.keyboardInstructions')
+          }}</span>
+          <span :id="readoutId" class="sr-only" aria-live="polite">{{ readout }}</span>
           <svg
             :viewBox="`0 0 ${W} ${H}`"
             preserveAspectRatio="none"
@@ -342,6 +401,10 @@ const pct = (t: number) => (100 * x(t)) / W + '%'
   position: relative;
   height: 120px;
   cursor: crosshair;
+}
+.rh-plot:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
 }
 .rh-svg {
   display: block;
