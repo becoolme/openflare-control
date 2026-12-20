@@ -65,9 +65,9 @@ import type {
   TeamInfo,
   VersionPreviewInfo,
   WorkerInfo,
-  WorkflowInfo,
 } from '~/composables/useConsoleApi'
 import type { QueueInfo } from '~/composables/queueApiTypes'
+import type { WorkflowInfo } from '~/composables/workflowApiTypes'
 
 /** `true` only when every value of `From` is assignable to `To`. */
 type Assignable<From, To> = [From] extends [To] ? true : false

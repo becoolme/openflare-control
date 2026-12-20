@@ -301,18 +301,6 @@ export interface KvNamespaceInfo {
   createdAt: string
 }
 
-export interface WorkflowInfo {
-  workflow_id: string
-  worker_id: string
-  team_id: string
-  cluster_id: string
-  name: string
-  class_name: string
-  created_at: string
-  admission_mode: 'reject' | 'queue' | null
-  queue_depth_limit: number | null
-}
-
 export interface ServiceCatalog {
   d1: { databaseId: string; teamId: string; name: string; binding: Record<string, unknown> }[]
   r2: { bucketName: string; bucketId: string; teamId: string; binding: Record<string, unknown> }[]
@@ -488,23 +476,6 @@ export interface R2StatsInfo {
   stale: boolean | null
   pending: boolean
   error: string | null
-  note: string
-}
-
-export interface WorkflowStatsInfo {
-  runningInstances: number | null
-  waitingInstances: number | null
-  completedInstances: number | null
-  erroredInstances: number | null
-  workflow: string
-  className: string
-  ops: number
-  pendingOps: number
-  failedOps: number
-  instances: number | null
-  storageBytes: number | null
-  truncated: boolean | null
-  sampledAt: string | null
   note: string
 }
 

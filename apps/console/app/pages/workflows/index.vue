@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import type { ServiceCatalog, WorkflowStatsInfo } from '../../composables/useConsoleApi'
+import type { ServiceCatalog } from '../../composables/useConsoleApi'
+import type { WorkflowStatsInfo } from '../../composables/workflowApiTypes'
 import { useI18n } from '~/composables/useI18n'
 definePageMeta({
   nav: 'Workflows',
