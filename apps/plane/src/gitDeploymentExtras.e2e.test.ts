@@ -673,6 +673,11 @@ maybe('trusted-runner resource resolution API', () => {
     })
     expect(conflict.status).toBe(409)
     expect(conflict.body.error.code).toBe('OF_HOSTNAME_TAKEN')
+    const routeConflict = await resolve(fixture.jobId, {
+      hostnames: { hostnames: [], routeHostnames: [foreignHostname], customDomains: [] },
+    })
+    expect(routeConflict.status).toBe(409)
+    expect(routeConflict.body.error.code).toBe('OF_HOSTNAME_TAKEN')
 
     const bundle = makeBundle(`host-${fixture.suffix}`)
     expect((await uploadBundle(fixture.jobId, bundle)).status).toBe(201)

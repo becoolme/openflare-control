@@ -171,27 +171,8 @@ export async function resolveHostnameArchive(
   const custom = new Set(
     rows.filter((row) => row.kind !== 'MANAGED').map((row) => String(row.hostname))
   )
-  for (const hostname of requireExisting) {
-    if (!verified.has(hostname)) {
-      invalid(`route hostname '${hostname}' is not already attached and verified on this worker`)
-    }
-  }
-  for (const hostname of desired) {
-    if (all.has(hostname) && statusByHostname.get(hostname) !== 'VERIFIED') {
-      invalid(
-        `hostname '${hostname}' exists but is not VERIFIED; resolve or remove that row explicitly before deploying`
-      )
-    }
-  }
-  const drift = [...custom].filter((hostname) => !desired.has(hostname))
-  if (drift.length > 0) {
-    invalid(
-      `worker has custom hostnames not declared in config: ${drift.join(', ')}; remove them or declare them in config`
-    )
-  }
-
-  const missing = autoClaim.filter((hostname) => !all.has(hostname))
-  if (missing.length > 0) {
+  const desiredList = [...desired]
+  if (desiredList.length > 0) {
     const occupying = (
       await client.query(
         `select hostname, worker_id, container_id, team_id
@@ -202,7 +183,7 @@ export async function resolveHostnameArchive(
               and verification_expires_at is not null
               and verification_expires_at <= now()
             )`,
-        [missing]
+        [desiredList]
       )
     ).rows as {
       hostname: string
@@ -225,6 +206,25 @@ export async function resolveHostnameArchive(
       throw new OfControlError(409, message, 'OF_HOSTNAME_TAKEN')
     }
   }
+  for (const hostname of requireExisting) {
+    if (!verified.has(hostname)) {
+      invalid(`route hostname '${hostname}' is not already attached and verified on this worker`)
+    }
+  }
+  for (const hostname of desired) {
+    if (all.has(hostname) && statusByHostname.get(hostname) !== 'VERIFIED') {
+      invalid(
+        `hostname '${hostname}' exists but is not VERIFIED; resolve or remove that row explicitly before deploying`
+      )
+    }
+  }
+  const drift = [...custom].filter((hostname) => !desired.has(hostname))
+  if (drift.length > 0) {
+    invalid(
+      `worker has custom hostnames not declared in config: ${drift.join(', ')}; remove them or declare them in config`
+    )
+  }
+  const missing = autoClaim.filter((hostname) => !all.has(hostname))
   return { autoClaim: missing, archive }
 }
 
