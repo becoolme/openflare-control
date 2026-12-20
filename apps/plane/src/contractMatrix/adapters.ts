@@ -202,6 +202,9 @@ function bindingBase(entryId: string): Record<string, unknown> {
   if (entryId.startsWith('binding.service.')) {
     return { name: 'S', type: 'SERVICE', resourceId: 'team-a:worker-a' }
   }
+  if (entryId.startsWith('binding.mtlsCertificate.')) {
+    return { name: 'M', type: 'MTLS_CERTIFICATE', resourceId: 'a'.repeat(26) }
+  }
   throw new Error(`no binding base fixture for ${entryId}`)
 }
 

@@ -9,7 +9,7 @@
     },
     {
       "file": "apps/build-runner/lib/buildkit.mjs",
-      "lines": 2921
+      "lines": 2920
     },
     {
       "file": "apps/build-runner/lib/cacheSlots.mjs",
@@ -21,11 +21,11 @@
     },
     {
       "file": "apps/console/app/composables/useConsoleApi.ts",
-      "lines": 1965
+      "lines": 1961
     },
     {
       "file": "apps/console/app/utils/standaloneContainers.ts",
-      "lines": 1780
+      "lines": 1775
     },
     {
       "file": "apps/console/test/e2e.backend.test.ts",
@@ -81,7 +81,7 @@
     },
     {
       "file": "apps/plane/src/gitPreviews.ts",
-      "lines": 2204
+      "lines": 2203
     },
     {
       "file": "apps/plane/src/imageBuilds.e2e.test.ts",
@@ -93,7 +93,7 @@
     },
     {
       "file": "apps/plane/src/logstore.test.ts",
-      "lines": 1572
+      "lines": 1571
     },
     {
       "file": "apps/plane/src/main.ts",
@@ -105,7 +105,7 @@
     },
     {
       "file": "apps/plane/src/mcp/oauth.ts",
-      "lines": 1982
+      "lines": 1981
     },
     {
       "file": "apps/plane/src/openapi/schemas.ts",
@@ -117,7 +117,7 @@
     },
     {
       "file": "apps/plane/src/services.e2e.test.ts",
-      "lines": 2019
+      "lines": 2018
     },
     {
       "file": "apps/plane/src/standaloneContainers.e2e.test.ts",
@@ -133,7 +133,7 @@
     },
     {
       "file": "apps/updater/lib/update.mjs",
-      "lines": 2703
+      "lines": 2652
     },
     {
       "file": "apps/updater/test/update.test.mjs",
@@ -141,7 +141,7 @@
     },
     {
       "file": "packages/control/src/computeDesired.ts",
-      "lines": 2037
+      "lines": 1592
     },
     {
       "file": "scripts/all-in-one-reconcile.mjs",
@@ -149,7 +149,7 @@
     },
     {
       "file": "scripts/of-k8s-check.mjs",
-      "lines": 2895
+      "lines": 2894
     },
     {
       "file": "scripts/test/all-in-one-compose.test.mjs",

@@ -7592,7 +7592,12 @@
           "typed": true
         }
       ],
-      "bindings": [],
+      "bindings": [
+        {
+          "type": "MTLS_CERTIFICATE",
+          "schema": "apps/plane/src/admin/bindingSchema.ts#bindingRecordSchema"
+        }
+      ],
       "runtime": [],
       "runtimeSchemas": [],
       "inventory": [],
@@ -7612,6 +7617,24 @@
       ],
       "bindingScenarios": [],
       "parserCases": [
+        "derived.binding.MTLS_CERTIFICATE.name.null",
+        "derived.binding.MTLS_CERTIFICATE.name.omit",
+        "derived.binding.MTLS_CERTIFICATE.name.pattern-negative",
+        "derived.binding.MTLS_CERTIFICATE.name.wrong-type",
+        "derived.binding.MTLS_CERTIFICATE.permissionRead.null",
+        "derived.binding.MTLS_CERTIFICATE.permissionRead.omit",
+        "derived.binding.MTLS_CERTIFICATE.permissionRead.wrong-type",
+        "derived.binding.MTLS_CERTIFICATE.permissionWrite.null",
+        "derived.binding.MTLS_CERTIFICATE.permissionWrite.omit",
+        "derived.binding.MTLS_CERTIFICATE.permissionWrite.wrong-type",
+        "derived.binding.MTLS_CERTIFICATE.resourceId.null",
+        "derived.binding.MTLS_CERTIFICATE.resourceId.omit",
+        "derived.binding.MTLS_CERTIFICATE.resourceId.pattern-negative",
+        "derived.binding.MTLS_CERTIFICATE.resourceId.wrong-type",
+        "derived.binding.MTLS_CERTIFICATE.type.invalid-choice",
+        "derived.binding.MTLS_CERTIFICATE.type.null",
+        "derived.binding.MTLS_CERTIFICATE.type.omit",
+        "derived.binding.MTLS_CERTIFICATE.type.wrong-type",
         "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.certificatePem.above-max-length",
         "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.certificatePem.below-min-length",
         "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.certificatePem.max-length",

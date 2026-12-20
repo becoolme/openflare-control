@@ -1548,6 +1548,41 @@
             "kind": "status-quo"
           },
           "owner": "service-bindings"
+        },
+        "binding.name": {
+          "id": "binding.name",
+          "type": "binding-name",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "owner": "mtls-certificates"
+        },
+        "binding.permissionFlag": {
+          "id": "binding.permissionFlag",
+          "type": "boolean",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "owner": "mtls-certificates"
+        },
+        "mtlsCertificate.certificateId": {
+          "id": "mtlsCertificate.certificateId",
+          "type": "resource-id26",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "owner": "mtls-certificates"
+        },
+        "mtlsCertificate.type": {
+          "id": "mtlsCertificate.type",
+          "type": "enum",
+          "values": [
+            "MTLS_CERTIFICATE"
+          ],
+          "basis": {
+            "kind": "status-quo"
+          },
+          "owner": "mtls-certificates"
         }
       },
       "entries": [
@@ -1616,6 +1651,73 @@
           },
           "owner": "teams",
           "operation": "team.create"
+        },
+        {
+          "id": "binding.mtlsCertificate.name",
+          "adapter": "bindingRecord",
+          "layer": "structure",
+          "domain": "binding.name",
+          "path": "name",
+          "onOmit": "reject",
+          "onNull": "reject",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "owner": "mtls-certificates"
+        },
+        {
+          "id": "binding.mtlsCertificate.type",
+          "adapter": "bindingRecord",
+          "layer": "structure",
+          "domain": "mtlsCertificate.type",
+          "path": "type",
+          "onOmit": "reject",
+          "onNull": "reject",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "owner": "mtls-certificates"
+        },
+        {
+          "id": "binding.mtlsCertificate.resourceId",
+          "adapter": "bindingRecord",
+          "layer": "structure",
+          "domain": "mtlsCertificate.certificateId",
+          "path": "resourceId",
+          "onOmit": "reject",
+          "onNull": "reject",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "owner": "mtls-certificates"
+        },
+        {
+          "id": "binding.mtlsCertificate.permissionRead",
+          "adapter": "bindingRecord",
+          "layer": "structure",
+          "domain": "binding.permissionFlag",
+          "path": "permissionRead",
+          "onOmit": "default",
+          "onNull": "reject",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "owner": "mtls-certificates",
+          "defaultValue": true
+        },
+        {
+          "id": "binding.mtlsCertificate.permissionWrite",
+          "adapter": "bindingRecord",
+          "layer": "structure",
+          "domain": "binding.permissionFlag",
+          "path": "permissionWrite",
+          "onOmit": "default",
+          "onNull": "reject",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "owner": "mtls-certificates",
+          "defaultValue": true
         }
       ],
       "operations": [
@@ -23099,6 +23201,1032 @@
       "status": "supported"
     },
     {
+      "id": "binding.mtlsCertificate.name.empty",
+      "kind": "field-input",
+      "layer": "structure",
+      "adapter": "bindingRecord",
+      "entryId": "binding.mtlsCertificate.name",
+      "operationId": null,
+      "path": "name",
+      "domain": {
+        "id": "binding.name",
+        "type": "binding-name",
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "mtls-certificates"
+      },
+      "input": {
+        "label": "empty",
+        "kind": "invalid",
+        "value": "",
+        "reason": "empty"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "empty",
+        "valueType": "string"
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates",
+      "status": "supported"
+    },
+    {
+      "id": "binding.mtlsCertificate.name.hyphen",
+      "kind": "field-input",
+      "layer": "structure",
+      "adapter": "bindingRecord",
+      "entryId": "binding.mtlsCertificate.name",
+      "operationId": null,
+      "path": "name",
+      "domain": {
+        "id": "binding.name",
+        "type": "binding-name",
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "mtls-certificates"
+      },
+      "input": {
+        "label": "hyphen",
+        "kind": "invalid",
+        "value": "MY-BINDING",
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern",
+        "valueType": "string"
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates",
+      "status": "supported"
+    },
+    {
+      "id": "binding.mtlsCertificate.name.leading-digit",
+      "kind": "field-input",
+      "layer": "structure",
+      "adapter": "bindingRecord",
+      "entryId": "binding.mtlsCertificate.name",
+      "operationId": null,
+      "path": "name",
+      "domain": {
+        "id": "binding.name",
+        "type": "binding-name",
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "mtls-certificates"
+      },
+      "input": {
+        "label": "leading-digit",
+        "kind": "invalid",
+        "value": "1A",
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern",
+        "valueType": "string"
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates",
+      "status": "supported"
+    },
+    {
+      "id": "binding.mtlsCertificate.name.null",
+      "kind": "field-input",
+      "layer": "structure",
+      "adapter": "bindingRecord",
+      "entryId": "binding.mtlsCertificate.name",
+      "operationId": null,
+      "path": "name",
+      "domain": {
+        "id": "binding.name",
+        "type": "binding-name",
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "mtls-certificates"
+      },
+      "input": {
+        "label": "null",
+        "kind": "null"
+      },
+      "expect": {
+        "outcome": "reject"
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates",
+      "status": "supported"
+    },
+    {
+      "id": "binding.mtlsCertificate.name.omit",
+      "kind": "field-input",
+      "layer": "structure",
+      "adapter": "bindingRecord",
+      "entryId": "binding.mtlsCertificate.name",
+      "operationId": null,
+      "path": "name",
+      "domain": {
+        "id": "binding.name",
+        "type": "binding-name",
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "mtls-certificates"
+      },
+      "input": {
+        "label": "omit",
+        "kind": "omit"
+      },
+      "expect": {
+        "outcome": "reject"
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates",
+      "status": "supported"
+    },
+    {
+      "id": "binding.mtlsCertificate.name.too-long",
+      "kind": "field-input",
+      "layer": "structure",
+      "adapter": "bindingRecord",
+      "entryId": "binding.mtlsCertificate.name",
+      "operationId": null,
+      "path": "name",
+      "domain": {
+        "id": "binding.name",
+        "type": "binding-name",
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "mtls-certificates"
+      },
+      "input": {
+        "label": "too-long",
+        "kind": "invalid",
+        "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long",
+        "valueType": "string"
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates",
+      "status": "supported"
+    },
+    {
+      "id": "binding.mtlsCertificate.name.valid-full",
+      "kind": "field-input",
+      "layer": "structure",
+      "adapter": "bindingRecord",
+      "entryId": "binding.mtlsCertificate.name",
+      "operationId": null,
+      "path": "name",
+      "domain": {
+        "id": "binding.name",
+        "type": "binding-name",
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "mtls-certificates"
+      },
+      "input": {
+        "label": "valid-full",
+        "kind": "valid",
+        "value": "MY_BINDING_1"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "MY_BINDING_1"
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates",
+      "status": "supported"
+    },
+    {
+      "id": "binding.mtlsCertificate.name.valid-short",
+      "kind": "field-input",
+      "layer": "structure",
+      "adapter": "bindingRecord",
+      "entryId": "binding.mtlsCertificate.name",
+      "operationId": null,
+      "path": "name",
+      "domain": {
+        "id": "binding.name",
+        "type": "binding-name",
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "mtls-certificates"
+      },
+      "input": {
+        "label": "valid-short",
+        "kind": "valid",
+        "value": "A"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "A"
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates",
+      "status": "supported"
+    },
+    {
+      "id": "binding.mtlsCertificate.name.wrong-type",
+      "kind": "field-input",
+      "layer": "structure",
+      "adapter": "bindingRecord",
+      "entryId": "binding.mtlsCertificate.name",
+      "operationId": null,
+      "path": "name",
+      "domain": {
+        "id": "binding.name",
+        "type": "binding-name",
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "mtls-certificates"
+      },
+      "input": {
+        "label": "wrong-type",
+        "kind": "invalid",
+        "value": 1,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type",
+        "valueType": "number"
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates",
+      "status": "supported"
+    },
+    {
+      "id": "binding.mtlsCertificate.permissionRead.null",
+      "kind": "field-input",
+      "layer": "structure",
+      "adapter": "bindingRecord",
+      "entryId": "binding.mtlsCertificate.permissionRead",
+      "operationId": null,
+      "path": "permissionRead",
+      "domain": {
+        "id": "binding.permissionFlag",
+        "type": "boolean",
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "mtls-certificates"
+      },
+      "input": {
+        "label": "null",
+        "kind": "null"
+      },
+      "expect": {
+        "outcome": "reject"
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates",
+      "status": "supported"
+    },
+    {
+      "id": "binding.mtlsCertificate.permissionRead.omit",
+      "kind": "field-input",
+      "layer": "structure",
+      "adapter": "bindingRecord",
+      "entryId": "binding.mtlsCertificate.permissionRead",
+      "operationId": null,
+      "path": "permissionRead",
+      "domain": {
+        "id": "binding.permissionFlag",
+        "type": "boolean",
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "mtls-certificates"
+      },
+      "input": {
+        "label": "omit",
+        "kind": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "default",
+        "value": true
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates",
+      "status": "supported"
+    },
+    {
+      "id": "binding.mtlsCertificate.permissionRead.valid-false",
+      "kind": "field-input",
+      "layer": "structure",
+      "adapter": "bindingRecord",
+      "entryId": "binding.mtlsCertificate.permissionRead",
+      "operationId": null,
+      "path": "permissionRead",
+      "domain": {
+        "id": "binding.permissionFlag",
+        "type": "boolean",
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "mtls-certificates"
+      },
+      "input": {
+        "label": "valid-false",
+        "kind": "valid",
+        "value": false
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": false
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates",
+      "status": "supported"
+    },
+    {
+      "id": "binding.mtlsCertificate.permissionRead.valid-true",
+      "kind": "field-input",
+      "layer": "structure",
+      "adapter": "bindingRecord",
+      "entryId": "binding.mtlsCertificate.permissionRead",
+      "operationId": null,
+      "path": "permissionRead",
+      "domain": {
+        "id": "binding.permissionFlag",
+        "type": "boolean",
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "mtls-certificates"
+      },
+      "input": {
+        "label": "valid-true",
+        "kind": "valid",
+        "value": true
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": true
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates",
+      "status": "supported"
+    },
+    {
+      "id": "binding.mtlsCertificate.permissionRead.wrong-type",
+      "kind": "field-input",
+      "layer": "structure",
+      "adapter": "bindingRecord",
+      "entryId": "binding.mtlsCertificate.permissionRead",
+      "operationId": null,
+      "path": "permissionRead",
+      "domain": {
+        "id": "binding.permissionFlag",
+        "type": "boolean",
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "mtls-certificates"
+      },
+      "input": {
+        "label": "wrong-type",
+        "kind": "invalid",
+        "value": 1,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type",
+        "valueType": "number"
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates",
+      "status": "supported"
+    },
+    {
+      "id": "binding.mtlsCertificate.permissionWrite.null",
+      "kind": "field-input",
+      "layer": "structure",
+      "adapter": "bindingRecord",
+      "entryId": "binding.mtlsCertificate.permissionWrite",
+      "operationId": null,
+      "path": "permissionWrite",
+      "domain": {
+        "id": "binding.permissionFlag",
+        "type": "boolean",
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "mtls-certificates"
+      },
+      "input": {
+        "label": "null",
+        "kind": "null"
+      },
+      "expect": {
+        "outcome": "reject"
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates",
+      "status": "supported"
+    },
+    {
+      "id": "binding.mtlsCertificate.permissionWrite.omit",
+      "kind": "field-input",
+      "layer": "structure",
+      "adapter": "bindingRecord",
+      "entryId": "binding.mtlsCertificate.permissionWrite",
+      "operationId": null,
+      "path": "permissionWrite",
+      "domain": {
+        "id": "binding.permissionFlag",
+        "type": "boolean",
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "mtls-certificates"
+      },
+      "input": {
+        "label": "omit",
+        "kind": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "default",
+        "value": true
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates",
+      "status": "supported"
+    },
+    {
+      "id": "binding.mtlsCertificate.permissionWrite.valid-false",
+      "kind": "field-input",
+      "layer": "structure",
+      "adapter": "bindingRecord",
+      "entryId": "binding.mtlsCertificate.permissionWrite",
+      "operationId": null,
+      "path": "permissionWrite",
+      "domain": {
+        "id": "binding.permissionFlag",
+        "type": "boolean",
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "mtls-certificates"
+      },
+      "input": {
+        "label": "valid-false",
+        "kind": "valid",
+        "value": false
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": false
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates",
+      "status": "supported"
+    },
+    {
+      "id": "binding.mtlsCertificate.permissionWrite.valid-true",
+      "kind": "field-input",
+      "layer": "structure",
+      "adapter": "bindingRecord",
+      "entryId": "binding.mtlsCertificate.permissionWrite",
+      "operationId": null,
+      "path": "permissionWrite",
+      "domain": {
+        "id": "binding.permissionFlag",
+        "type": "boolean",
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "mtls-certificates"
+      },
+      "input": {
+        "label": "valid-true",
+        "kind": "valid",
+        "value": true
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": true
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates",
+      "status": "supported"
+    },
+    {
+      "id": "binding.mtlsCertificate.permissionWrite.wrong-type",
+      "kind": "field-input",
+      "layer": "structure",
+      "adapter": "bindingRecord",
+      "entryId": "binding.mtlsCertificate.permissionWrite",
+      "operationId": null,
+      "path": "permissionWrite",
+      "domain": {
+        "id": "binding.permissionFlag",
+        "type": "boolean",
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "mtls-certificates"
+      },
+      "input": {
+        "label": "wrong-type",
+        "kind": "invalid",
+        "value": 1,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type",
+        "valueType": "number"
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates",
+      "status": "supported"
+    },
+    {
+      "id": "binding.mtlsCertificate.resourceId.null",
+      "kind": "field-input",
+      "layer": "structure",
+      "adapter": "bindingRecord",
+      "entryId": "binding.mtlsCertificate.resourceId",
+      "operationId": null,
+      "path": "resourceId",
+      "domain": {
+        "id": "mtlsCertificate.certificateId",
+        "type": "resource-id26",
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "mtls-certificates"
+      },
+      "input": {
+        "label": "null",
+        "kind": "null"
+      },
+      "expect": {
+        "outcome": "reject"
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates",
+      "status": "supported"
+    },
+    {
+      "id": "binding.mtlsCertificate.resourceId.omit",
+      "kind": "field-input",
+      "layer": "structure",
+      "adapter": "bindingRecord",
+      "entryId": "binding.mtlsCertificate.resourceId",
+      "operationId": null,
+      "path": "resourceId",
+      "domain": {
+        "id": "mtlsCertificate.certificateId",
+        "type": "resource-id26",
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "mtls-certificates"
+      },
+      "input": {
+        "label": "omit",
+        "kind": "omit"
+      },
+      "expect": {
+        "outcome": "reject"
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates",
+      "status": "supported"
+    },
+    {
+      "id": "binding.mtlsCertificate.resourceId.too-long",
+      "kind": "field-input",
+      "layer": "structure",
+      "adapter": "bindingRecord",
+      "entryId": "binding.mtlsCertificate.resourceId",
+      "operationId": null,
+      "path": "resourceId",
+      "domain": {
+        "id": "mtlsCertificate.certificateId",
+        "type": "resource-id26",
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "mtls-certificates"
+      },
+      "input": {
+        "label": "too-long",
+        "kind": "invalid",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern",
+        "valueType": "string"
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates",
+      "status": "supported"
+    },
+    {
+      "id": "binding.mtlsCertificate.resourceId.too-short",
+      "kind": "field-input",
+      "layer": "structure",
+      "adapter": "bindingRecord",
+      "entryId": "binding.mtlsCertificate.resourceId",
+      "operationId": null,
+      "path": "resourceId",
+      "domain": {
+        "id": "mtlsCertificate.certificateId",
+        "type": "resource-id26",
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "mtls-certificates"
+      },
+      "input": {
+        "label": "too-short",
+        "kind": "invalid",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaa",
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern",
+        "valueType": "string"
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates",
+      "status": "supported"
+    },
+    {
+      "id": "binding.mtlsCertificate.resourceId.uppercase",
+      "kind": "field-input",
+      "layer": "structure",
+      "adapter": "bindingRecord",
+      "entryId": "binding.mtlsCertificate.resourceId",
+      "operationId": null,
+      "path": "resourceId",
+      "domain": {
+        "id": "mtlsCertificate.certificateId",
+        "type": "resource-id26",
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "mtls-certificates"
+      },
+      "input": {
+        "label": "uppercase",
+        "kind": "invalid",
+        "value": "AAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern",
+        "valueType": "string"
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates",
+      "status": "supported"
+    },
+    {
+      "id": "binding.mtlsCertificate.resourceId.valid-alpha",
+      "kind": "field-input",
+      "layer": "structure",
+      "adapter": "bindingRecord",
+      "entryId": "binding.mtlsCertificate.resourceId",
+      "operationId": null,
+      "path": "resourceId",
+      "domain": {
+        "id": "mtlsCertificate.certificateId",
+        "type": "resource-id26",
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "mtls-certificates"
+      },
+      "input": {
+        "label": "valid-alpha",
+        "kind": "valid",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates",
+      "status": "supported"
+    },
+    {
+      "id": "binding.mtlsCertificate.resourceId.valid-numeric",
+      "kind": "field-input",
+      "layer": "structure",
+      "adapter": "bindingRecord",
+      "entryId": "binding.mtlsCertificate.resourceId",
+      "operationId": null,
+      "path": "resourceId",
+      "domain": {
+        "id": "mtlsCertificate.certificateId",
+        "type": "resource-id26",
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "mtls-certificates"
+      },
+      "input": {
+        "label": "valid-numeric",
+        "kind": "valid",
+        "value": "00000000000000000000000000"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "00000000000000000000000000"
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates",
+      "status": "supported"
+    },
+    {
+      "id": "binding.mtlsCertificate.resourceId.wrong-type",
+      "kind": "field-input",
+      "layer": "structure",
+      "adapter": "bindingRecord",
+      "entryId": "binding.mtlsCertificate.resourceId",
+      "operationId": null,
+      "path": "resourceId",
+      "domain": {
+        "id": "mtlsCertificate.certificateId",
+        "type": "resource-id26",
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "mtls-certificates"
+      },
+      "input": {
+        "label": "wrong-type",
+        "kind": "invalid",
+        "value": 1,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type",
+        "valueType": "number"
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates",
+      "status": "supported"
+    },
+    {
+      "id": "binding.mtlsCertificate.type.invalid-choice",
+      "kind": "field-input",
+      "layer": "structure",
+      "adapter": "bindingRecord",
+      "entryId": "binding.mtlsCertificate.type",
+      "operationId": null,
+      "path": "type",
+      "domain": {
+        "id": "mtlsCertificate.type",
+        "type": "enum",
+        "values": [
+          "MTLS_CERTIFICATE"
+        ],
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "mtls-certificates"
+      },
+      "input": {
+        "label": "invalid-choice",
+        "kind": "invalid",
+        "value": "__invalid__",
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice",
+        "valueType": "string"
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates",
+      "status": "supported"
+    },
+    {
+      "id": "binding.mtlsCertificate.type.null",
+      "kind": "field-input",
+      "layer": "structure",
+      "adapter": "bindingRecord",
+      "entryId": "binding.mtlsCertificate.type",
+      "operationId": null,
+      "path": "type",
+      "domain": {
+        "id": "mtlsCertificate.type",
+        "type": "enum",
+        "values": [
+          "MTLS_CERTIFICATE"
+        ],
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "mtls-certificates"
+      },
+      "input": {
+        "label": "null",
+        "kind": "null"
+      },
+      "expect": {
+        "outcome": "reject"
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates",
+      "status": "supported"
+    },
+    {
+      "id": "binding.mtlsCertificate.type.numeric-wrong-type",
+      "kind": "field-input",
+      "layer": "structure",
+      "adapter": "bindingRecord",
+      "entryId": "binding.mtlsCertificate.type",
+      "operationId": null,
+      "path": "type",
+      "domain": {
+        "id": "mtlsCertificate.type",
+        "type": "enum",
+        "values": [
+          "MTLS_CERTIFICATE"
+        ],
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "mtls-certificates"
+      },
+      "input": {
+        "label": "numeric-wrong-type",
+        "kind": "invalid",
+        "value": 0,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type",
+        "valueType": "number"
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates",
+      "status": "supported"
+    },
+    {
+      "id": "binding.mtlsCertificate.type.omit",
+      "kind": "field-input",
+      "layer": "structure",
+      "adapter": "bindingRecord",
+      "entryId": "binding.mtlsCertificate.type",
+      "operationId": null,
+      "path": "type",
+      "domain": {
+        "id": "mtlsCertificate.type",
+        "type": "enum",
+        "values": [
+          "MTLS_CERTIFICATE"
+        ],
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "mtls-certificates"
+      },
+      "input": {
+        "label": "omit",
+        "kind": "omit"
+      },
+      "expect": {
+        "outcome": "reject"
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates",
+      "status": "supported"
+    },
+    {
+      "id": "binding.mtlsCertificate.type.valid-MTLS_CERTIFICATE",
+      "kind": "field-input",
+      "layer": "structure",
+      "adapter": "bindingRecord",
+      "entryId": "binding.mtlsCertificate.type",
+      "operationId": null,
+      "path": "type",
+      "domain": {
+        "id": "mtlsCertificate.type",
+        "type": "enum",
+        "values": [
+          "MTLS_CERTIFICATE"
+        ],
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "mtls-certificates"
+      },
+      "input": {
+        "label": "valid-MTLS_CERTIFICATE",
+        "kind": "valid",
+        "value": "MTLS_CERTIFICATE"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "MTLS_CERTIFICATE"
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates",
+      "status": "supported"
+    },
+    {
       "id": "binding.queue.deliveryDelaySeconds.above-max",
       "kind": "field-input",
       "layer": "structure",
@@ -32613,6 +33741,768 @@
         "permissionWrite": true,
         "resourceId": "valid",
         "type": "KV"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.binding.MTLS_CERTIFICATE.name.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedBindingParser",
+      "surface": "zod-binding",
+      "bindingType": "MTLS_CERTIFICATE",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z_$][A-Za-z0-9_$]{0,63}$"
+        }
+      },
+      "base": {
+        "name": "valid",
+        "permissionRead": true,
+        "permissionWrite": true,
+        "resourceId": "aaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "type": "MTLS_CERTIFICATE"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.binding.MTLS_CERTIFICATE.name.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedBindingParser",
+      "surface": "zod-binding",
+      "bindingType": "MTLS_CERTIFICATE",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z_$][A-Za-z0-9_$]{0,63}$"
+        }
+      },
+      "base": {
+        "name": "valid",
+        "permissionRead": true,
+        "permissionWrite": true,
+        "resourceId": "aaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "type": "MTLS_CERTIFICATE"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.binding.MTLS_CERTIFICATE.name.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedBindingParser",
+      "surface": "zod-binding",
+      "bindingType": "MTLS_CERTIFICATE",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z_$][A-Za-z0-9_$]{0,63}$"
+        }
+      },
+      "base": {
+        "name": "valid",
+        "permissionRead": true,
+        "permissionWrite": true,
+        "resourceId": "aaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "type": "MTLS_CERTIFICATE"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.binding.MTLS_CERTIFICATE.name.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedBindingParser",
+      "surface": "zod-binding",
+      "bindingType": "MTLS_CERTIFICATE",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z_$][A-Za-z0-9_$]{0,63}$"
+        }
+      },
+      "base": {
+        "name": "valid",
+        "permissionRead": true,
+        "permissionWrite": true,
+        "resourceId": "aaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "type": "MTLS_CERTIFICATE"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.binding.MTLS_CERTIFICATE.permissionRead.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedBindingParser",
+      "surface": "zod-binding",
+      "bindingType": "MTLS_CERTIFICATE",
+      "path": "permissionRead",
+      "derivedField": {
+        "path": "permissionRead",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": true
+      },
+      "base": {
+        "name": "valid",
+        "permissionRead": true,
+        "permissionWrite": true,
+        "resourceId": "aaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "type": "MTLS_CERTIFICATE"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.binding.MTLS_CERTIFICATE.permissionRead.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedBindingParser",
+      "surface": "zod-binding",
+      "bindingType": "MTLS_CERTIFICATE",
+      "path": "permissionRead",
+      "derivedField": {
+        "path": "permissionRead",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": true
+      },
+      "base": {
+        "name": "valid",
+        "permissionRead": true,
+        "permissionWrite": true,
+        "resourceId": "aaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "type": "MTLS_CERTIFICATE"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "default",
+        "value": true
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.binding.MTLS_CERTIFICATE.permissionRead.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedBindingParser",
+      "surface": "zod-binding",
+      "bindingType": "MTLS_CERTIFICATE",
+      "path": "permissionRead",
+      "derivedField": {
+        "path": "permissionRead",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": true
+      },
+      "base": {
+        "name": "valid",
+        "permissionRead": true,
+        "permissionWrite": true,
+        "resourceId": "aaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "type": "MTLS_CERTIFICATE"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.binding.MTLS_CERTIFICATE.permissionWrite.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedBindingParser",
+      "surface": "zod-binding",
+      "bindingType": "MTLS_CERTIFICATE",
+      "path": "permissionWrite",
+      "derivedField": {
+        "path": "permissionWrite",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": true
+      },
+      "base": {
+        "name": "valid",
+        "permissionRead": true,
+        "permissionWrite": true,
+        "resourceId": "aaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "type": "MTLS_CERTIFICATE"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.binding.MTLS_CERTIFICATE.permissionWrite.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedBindingParser",
+      "surface": "zod-binding",
+      "bindingType": "MTLS_CERTIFICATE",
+      "path": "permissionWrite",
+      "derivedField": {
+        "path": "permissionWrite",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": true
+      },
+      "base": {
+        "name": "valid",
+        "permissionRead": true,
+        "permissionWrite": true,
+        "resourceId": "aaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "type": "MTLS_CERTIFICATE"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "default",
+        "value": true
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.binding.MTLS_CERTIFICATE.permissionWrite.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedBindingParser",
+      "surface": "zod-binding",
+      "bindingType": "MTLS_CERTIFICATE",
+      "path": "permissionWrite",
+      "derivedField": {
+        "path": "permissionWrite",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": true
+      },
+      "base": {
+        "name": "valid",
+        "permissionRead": true,
+        "permissionWrite": true,
+        "resourceId": "aaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "type": "MTLS_CERTIFICATE"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.binding.MTLS_CERTIFICATE.resourceId.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedBindingParser",
+      "surface": "zod-binding",
+      "bindingType": "MTLS_CERTIFICATE",
+      "path": "resourceId",
+      "derivedField": {
+        "path": "resourceId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9]{26}$"
+        }
+      },
+      "base": {
+        "name": "valid",
+        "permissionRead": true,
+        "permissionWrite": true,
+        "resourceId": "aaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "type": "MTLS_CERTIFICATE"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.binding.MTLS_CERTIFICATE.resourceId.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedBindingParser",
+      "surface": "zod-binding",
+      "bindingType": "MTLS_CERTIFICATE",
+      "path": "resourceId",
+      "derivedField": {
+        "path": "resourceId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9]{26}$"
+        }
+      },
+      "base": {
+        "name": "valid",
+        "permissionRead": true,
+        "permissionWrite": true,
+        "resourceId": "aaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "type": "MTLS_CERTIFICATE"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.binding.MTLS_CERTIFICATE.resourceId.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedBindingParser",
+      "surface": "zod-binding",
+      "bindingType": "MTLS_CERTIFICATE",
+      "path": "resourceId",
+      "derivedField": {
+        "path": "resourceId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9]{26}$"
+        }
+      },
+      "base": {
+        "name": "valid",
+        "permissionRead": true,
+        "permissionWrite": true,
+        "resourceId": "aaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "type": "MTLS_CERTIFICATE"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.binding.MTLS_CERTIFICATE.resourceId.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedBindingParser",
+      "surface": "zod-binding",
+      "bindingType": "MTLS_CERTIFICATE",
+      "path": "resourceId",
+      "derivedField": {
+        "path": "resourceId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9]{26}$"
+        }
+      },
+      "base": {
+        "name": "valid",
+        "permissionRead": true,
+        "permissionWrite": true,
+        "resourceId": "aaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "type": "MTLS_CERTIFICATE"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.binding.MTLS_CERTIFICATE.type.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedBindingParser",
+      "surface": "zod-binding",
+      "bindingType": "MTLS_CERTIFICATE",
+      "path": "type",
+      "derivedField": {
+        "path": "type",
+        "type": "literal",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "literalValues": [
+            "MTLS_CERTIFICATE"
+          ]
+        },
+        "values": [
+          "MTLS_CERTIFICATE"
+        ]
+      },
+      "base": {
+        "name": "valid",
+        "permissionRead": true,
+        "permissionWrite": true,
+        "resourceId": "aaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "type": "MTLS_CERTIFICATE"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.binding.MTLS_CERTIFICATE.type.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedBindingParser",
+      "surface": "zod-binding",
+      "bindingType": "MTLS_CERTIFICATE",
+      "path": "type",
+      "derivedField": {
+        "path": "type",
+        "type": "literal",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "literalValues": [
+            "MTLS_CERTIFICATE"
+          ]
+        },
+        "values": [
+          "MTLS_CERTIFICATE"
+        ]
+      },
+      "base": {
+        "name": "valid",
+        "permissionRead": true,
+        "permissionWrite": true,
+        "resourceId": "aaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "type": "MTLS_CERTIFICATE"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.binding.MTLS_CERTIFICATE.type.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedBindingParser",
+      "surface": "zod-binding",
+      "bindingType": "MTLS_CERTIFICATE",
+      "path": "type",
+      "derivedField": {
+        "path": "type",
+        "type": "literal",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "literalValues": [
+            "MTLS_CERTIFICATE"
+          ]
+        },
+        "values": [
+          "MTLS_CERTIFICATE"
+        ]
+      },
+      "base": {
+        "name": "valid",
+        "permissionRead": true,
+        "permissionWrite": true,
+        "resourceId": "aaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "type": "MTLS_CERTIFICATE"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.binding.MTLS_CERTIFICATE.type.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedBindingParser",
+      "surface": "zod-binding",
+      "bindingType": "MTLS_CERTIFICATE",
+      "path": "type",
+      "derivedField": {
+        "path": "type",
+        "type": "literal",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "literalValues": [
+            "MTLS_CERTIFICATE"
+          ]
+        },
+        "values": [
+          "MTLS_CERTIFICATE"
+        ]
+      },
+      "base": {
+        "name": "valid",
+        "permissionRead": true,
+        "permissionWrite": true,
+        "resourceId": "aaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "type": "MTLS_CERTIFICATE"
       },
       "input": {
         "kind": "invalid",

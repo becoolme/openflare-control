@@ -35,6 +35,7 @@ export interface OfBindingRecord {
     | 'BROWSER'
     | 'AI'
     | 'CONTAINER_SERVICE'
+    | 'MTLS_CERTIFICATE'
   readonly resourceId: string
   readonly permissionRead: boolean
   readonly permissionWrite: boolean
@@ -72,6 +73,12 @@ export interface OfBindingRecord {
   /** CONTAINER_SERVICE only: target port name on the standalone container
    * (`resourceId` is the containerId). Absent = first http port. */
   readonly portName?: string
+  /** MTLS_CERTIFICATE only: rotation fence injected from
+   * `plane_mtls_certificates` during publication (never trusted from a
+   * deploy request — same injection shape as the D1 writer epoch). The
+   * signed revision must match the render-inputs credential payload or the
+   * provider fails the binding closed. */
+  readonly certificateRevision?: number
 }
 
 /** P3c-1: a DO class DECLARED by the worker — the rowset member the

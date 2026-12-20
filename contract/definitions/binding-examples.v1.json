@@ -47,6 +47,39 @@
         "kind": "status-quo"
       },
       "owner": "service-bindings"
+    },
+    "binding.name": {
+      "id": "binding.name",
+      "type": "binding-name",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates"
+    },
+    "binding.permissionFlag": {
+      "id": "binding.permissionFlag",
+      "type": "boolean",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates"
+    },
+    "mtlsCertificate.certificateId": {
+      "id": "mtlsCertificate.certificateId",
+      "type": "resource-id26",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates"
+    },
+    "mtlsCertificate.type": {
+      "id": "mtlsCertificate.type",
+      "type": "enum",
+      "values": ["MTLS_CERTIFICATE"],
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates"
     }
   },
   "entries": [
@@ -115,6 +148,73 @@
       },
       "owner": "teams",
       "operation": "team.create"
+    },
+    {
+      "id": "binding.mtlsCertificate.name",
+      "adapter": "bindingRecord",
+      "layer": "structure",
+      "domain": "binding.name",
+      "path": "name",
+      "onOmit": "reject",
+      "onNull": "reject",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates"
+    },
+    {
+      "id": "binding.mtlsCertificate.type",
+      "adapter": "bindingRecord",
+      "layer": "structure",
+      "domain": "mtlsCertificate.type",
+      "path": "type",
+      "onOmit": "reject",
+      "onNull": "reject",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates"
+    },
+    {
+      "id": "binding.mtlsCertificate.resourceId",
+      "adapter": "bindingRecord",
+      "layer": "structure",
+      "domain": "mtlsCertificate.certificateId",
+      "path": "resourceId",
+      "onOmit": "reject",
+      "onNull": "reject",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates"
+    },
+    {
+      "id": "binding.mtlsCertificate.permissionRead",
+      "adapter": "bindingRecord",
+      "layer": "structure",
+      "domain": "binding.permissionFlag",
+      "path": "permissionRead",
+      "onOmit": "default",
+      "onNull": "reject",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates",
+      "defaultValue": true
+    },
+    {
+      "id": "binding.mtlsCertificate.permissionWrite",
+      "adapter": "bindingRecord",
+      "layer": "structure",
+      "domain": "binding.permissionFlag",
+      "path": "permissionWrite",
+      "onOmit": "default",
+      "onNull": "reject",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "mtls-certificates",
+      "defaultValue": true
     }
   ],
   "operations": [

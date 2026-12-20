@@ -371,3 +371,252 @@ maybe('team mTLS certificates', () => {
     expect(stored.rows[0].n).toBe(0)
   })
 })
+
+maybe('mTLS certificate worker bindings', () => {
+  let pool: Pool
+  let app: ReturnType<typeof createApp>
+  const suffix = randomBytes(4).toString('hex')
+  const cell = `mtlsb-cell-${suffix}`
+  const team = `mtlsb-team-${suffix}`
+  const otherTeam = `mtlsb-other-${suffix}`
+  const worker = 'w'
+
+  async function call(
+    method: string,
+    path: string,
+    payload?: unknown
+  ): Promise<{ status: number; body: any; text: string }> {
+    const res = await app.request(path, {
+      method,
+      headers: {
+        authorization: `Bearer ${TOKEN}`,
+        ...(payload === undefined ? {} : { 'content-type': 'application/json' }),
+      },
+      body: payload === undefined ? undefined : JSON.stringify(payload),
+    })
+    const text = await res.text()
+    return { status: res.status, body: text ? JSON.parse(text) : null, text }
+  }
+
+  async function deploySource(bindings: unknown[], publish = true) {
+    return call('POST', `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/deploy-source`, {
+      modules: [{ name: 'index.js', text: 'export default { fetch: () => new Response("ok") }' }],
+      bindings,
+      publish,
+    })
+  }
+
+  async function latestEnvelope() {
+    const result = await pool.query(
+      `select revision, envelope from plane_publications
+        where cell_id=$1 order by revision desc limit 1`,
+      [cell]
+    )
+    return result.rows[0] as { revision: string | number; envelope: any } | undefined
+  }
+
+  async function renderInputs() {
+    const res = await app.request(`/api/internal/clusters/${cell}/of/render-inputs`, {
+      headers: { authorization: `Bearer ${TOKEN}` },
+    })
+    expect(res.status).toBe(200)
+    return (await res.json()) as any
+  }
+
+  const mtlsBinding = (certificateId: string, name = 'MTLS') => ({
+    type: 'MTLS_CERTIFICATE',
+    name,
+    resourceId: certificateId,
+    permissionRead: true,
+    permissionWrite: true,
+  })
+
+  async function uploadCert(
+    name: string,
+    targetTeam = team,
+    input?: { certificatePem: string; privateKeyPem: string }
+  ) {
+    const material =
+      input ?? (await generateClientCertificate(`cn-${name}-${randomBytes(3).toString('hex')}`))
+    const created = await call('POST', `/api/v1/teams/${targetTeam}/mtls-certificates`, {
+      name,
+      ...material,
+    })
+    expect(created.status).toBe(201)
+    return { certificateId: created.body.data.certificateId as string, input: material }
+  }
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: url })
+    await applySchema(pool)
+    app = createApp({
+      metrics: testMetricsStore(),
+      store: createPlaneStore(pool),
+      pool,
+      bundleStore: new MemoryBundles(),
+      adminToken: TOKEN,
+      signing: resolvePlaneSigningKey('test-mtls-certificates-signing-key-0123456789'),
+      secrets: createSecretsCipher(SECRETS_KEY),
+    })
+    await pool.query(
+      'insert into plane_cells (cell_id, cluster_id) values ($1,$1) on conflict (cell_id) do nothing',
+      [cell]
+    )
+    await pool.query(
+      `insert into plane_cell_tokens (cell_id, token_hash) values ($1,$2)
+         on conflict (cell_id) do update set token_hash=excluded.token_hash`,
+      [cell, createHash('sha256').update(TOKEN).digest('hex')]
+    )
+    for (const id of [team, otherTeam]) {
+      const created = await call('POST', '/api/v1/teams', { teamId: id, name: id })
+      expect(created.status).toBe(201)
+    }
+    expect(
+      (await call('POST', `/api/v1/cells/${cell}/workers`, { teamId: team, name: worker })).status
+    ).toBe(201)
+  })
+
+  afterAll(async () => {
+    await pool.end()
+  })
+
+  it('refuses admission on a cell that never claimed the mtlsCertificates capability', async () => {
+    const { certificateId } = await uploadCert('binding-capability')
+    const denied = await deploySource([mtlsBinding(certificateId)], false)
+    expect(denied.status).toBe(409)
+    expect(denied.body.error.code).toBe('OF_CELL_CAPABILITY_MISSING')
+    expect(denied.body.error.message).toContain('mtlsCertificates')
+    // The exact distinction the bit exists for: a cell that reported an
+    // inventory without the bit fails the same way as a silent cell.
+    await pool.query('update plane_cells set capabilities=$1 where cluster_id=$2', [
+      JSON.stringify({ kv: true, secretsStore: true }),
+      cell,
+    ])
+    const deniedAgain = await deploySource([mtlsBinding(certificateId)], false)
+    expect(deniedAgain.status).toBe(409)
+    expect(deniedAgain.body.error.message).toContain('mtlsCertificates')
+  })
+
+  it('rejects bindings to missing or foreign certificates at admission', async () => {
+    await pool.query('update plane_cells set capabilities=$1 where cluster_id=$2', [
+      JSON.stringify({ mtlsCertificates: true }),
+      cell,
+    ])
+    const missing = await deploySource([mtlsBinding('f'.repeat(26))], false)
+    expect(missing.status).toBe(400)
+    expect(missing.body.error.message).toContain('mTLS certificate is not declared')
+
+    const { certificateId: foreignId } = await uploadCert('foreign-cert', otherTeam)
+    const foreign = await deploySource([mtlsBinding(foreignId)], false)
+    expect(foreign.status).toBe(400)
+    expect(foreign.body.error.message).toContain('mTLS certificate is not declared')
+
+    const malformed = await deploySource([mtlsBinding('not-a-cert-id')], false)
+    expect(malformed.status).toBe(400)
+  })
+
+  it('signs the certificate reference and revision, delivers key material only through render inputs', async () => {
+    const { certificateId, input } = await uploadCert('binding-serving')
+    const deployed = await deploySource([mtlsBinding(certificateId)])
+    expect(deployed.status).toBe(201)
+
+    const publication = await latestEnvelope()
+    expect(publication).toBeTruthy()
+    const tenant = publication!.envelope.payload.tenants.find((row: any) => row.tenantId === team)
+    const serving = tenant.workers.find((row: any) => row.workerId === `${team}:${worker}`)
+    const binding = serving.bindings.find((row: any) => row.type === 'mtlsCertificate')
+    expect(binding).toMatchObject({
+      name: 'MTLS',
+      certificateId,
+      certificateRevision: 1,
+      permissions: { read: true, write: true },
+    })
+    const envelopeText = JSON.stringify(publication!.envelope)
+    expect(envelopeText).not.toContain('BEGIN CERTIFICATE')
+    expect(envelopeText).not.toContain('BEGIN PRIVATE KEY')
+    expect(envelopeText).not.toContain(keyFragment(input.privateKeyPem))
+
+    const inputs = await renderInputs()
+    const payload = inputs.tenants[team].mtls[certificateId]
+    expect(payload).toMatchObject({ revision: 1 })
+    expect(payload.certificatePem).toContain('BEGIN CERTIFICATE')
+    expect(payload.privateKeyPem).toBe(input.privateKeyPem.trim())
+
+    // Certificate rotation republishes the serving worker with the new
+    // revision fence — no redeploy, no version change.
+    const beforeRevision = Number(publication!.revision)
+    const rotatedInput = await generateClientCertificate('cn-rotated')
+    const rotated = await call('PUT', `/api/v1/teams/${team}/mtls-certificates/${certificateId}`, {
+      name: 'binding-serving',
+      ...rotatedInput,
+    })
+    expect(rotated.status).toBe(200)
+    expect(rotated.body.data.revision).toBe(2)
+
+    const after = await latestEnvelope()
+    expect(Number(after!.revision)).toBeGreaterThan(beforeRevision)
+    const afterTenant = after!.envelope.payload.tenants.find((row: any) => row.tenantId === team)
+    const afterServing = afterTenant.workers.find(
+      (row: any) => row.workerId === `${team}:${worker}`
+    )
+    expect(afterServing.bindings.find((row: any) => row.type === 'mtlsCertificate')).toMatchObject({
+      certificateId,
+      certificateRevision: 2,
+    })
+    expect(JSON.stringify(after!.envelope)).not.toContain('BEGIN PRIVATE KEY')
+
+    const inputsAfter = await renderInputs()
+    expect(inputsAfter.tenants[team].mtls[certificateId].revision).toBe(2)
+    expect(inputsAfter.tenants[team].mtls[certificateId].privateKeyPem).toBe(
+      rotatedInput.privateKeyPem.trim()
+    )
+
+    const audit = await pool.query(
+      `select details from plane_audit_events where resource_id=$1 and action='mtls_certificate.rotate'`,
+      [certificateId]
+    )
+    expect(JSON.stringify(audit.rows)).not.toContain('BEGIN PRIVATE KEY')
+    expect(JSON.stringify(audit.rows)).not.toContain(keyFragment(rotatedInput.privateKeyPem))
+  })
+
+  it('refuses deletion while an active version references the certificate', async () => {
+    const { certificateId } = await uploadCert('binding-delete')
+    expect((await deploySource([mtlsBinding(certificateId)])).status).toBe(201)
+
+    const denied = await call('DELETE', `/api/v1/teams/${team}/mtls-certificates/${certificateId}`)
+    expect(denied.status).toBe(409)
+    expect(denied.body.error.code).toBe('OF_MTLS_CERTIFICATE_IN_USE')
+
+    // Activating a version without the binding releases the certificate.
+    expect((await deploySource([])).status).toBe(201)
+    const allowed = await call('DELETE', `/api/v1/teams/${team}/mtls-certificates/${certificateId}`)
+    expect(allowed.status).toBe(200)
+
+    const inputs = await renderInputs()
+    expect(inputs.tenants[team]?.mtls?.[certificateId]).toBeUndefined()
+  })
+
+  it('keeps certificate material out of every management read on the binding path', async () => {
+    const { certificateId, input } = await uploadCert('binding-reads')
+    expect((await deploySource([mtlsBinding(certificateId)])).status).toBe(201)
+
+    const versionList = await call(
+      'GET',
+      `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/versions`
+    )
+    expect(versionList.status).toBe(200)
+    for (const text of [versionList.text]) {
+      expect(text).not.toContain('BEGIN PRIVATE KEY')
+      expect(text).not.toContain(keyFragment(input.privateKeyPem))
+    }
+    const catalog = await call('GET', `/api/v1/cells/${cell}/services?teamId=${team}`)
+    expect(catalog.status).toBe(200)
+    const entry = catalog.body.data.mtlsCertificates.find(
+      (row: any) => row.certificateId === certificateId
+    )
+    expect(entry).toBeTruthy()
+    expect(entry.binding).toMatchObject({ type: 'MTLS_CERTIFICATE', resourceId: certificateId })
+    expect(catalog.text).not.toContain('BEGIN CERTIFICATE')
+    expect(catalog.text).not.toContain('BEGIN PRIVATE KEY')
+  })
+})

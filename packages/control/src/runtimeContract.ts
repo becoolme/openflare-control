@@ -168,6 +168,17 @@ export const OF_PENDING_RUNTIME_CAPABILITIES: readonly OfPendingRuntimeCapabilit
     name: 'versionTrafficSplits',
     issue: 'becoolme/openflare#1234',
   },
+  {
+    // The pinned runtime understands `mtlsCertificate` bindings
+    // (becoolme/openflare#1241) but does not report an ACK capability bit
+    // for them yet (becoolme/openflare#1292). Until a pin bump first
+    // reports the bit every cell lacks it, so deploys carrying an
+    // MTLS_CERTIFICATE binding fail closed with OF_CELL_CAPABILITY_MISSING
+    // — the only safe answer while the plane cannot distinguish a
+    // post-1241 cell from one that would reject the whole snapshot.
+    name: 'mtlsCertificates',
+    issue: 'becoolme/openflare#1292',
+  },
 ]
 
 /**

@@ -2638,6 +2638,64 @@
       ]
     },
     {
+      "type": "MTLS_CERTIFICATE",
+      "fields": [
+        {
+          "path": "name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[A-Za-z_$][A-Za-z0-9_$]{0,63}$"
+          }
+        },
+        {
+          "path": "permissionRead",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": true,
+          "defaultValue": true
+        },
+        {
+          "path": "permissionWrite",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": true,
+          "defaultValue": true
+        },
+        {
+          "path": "resourceId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-z0-9]{26}$"
+          }
+        },
+        {
+          "path": "type",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [
+              "MTLS_CERTIFICATE"
+            ]
+          },
+          "values": [
+            "MTLS_CERTIFICATE"
+          ]
+        }
+      ]
+    },
+    {
       "type": "PG",
       "fields": [
         {

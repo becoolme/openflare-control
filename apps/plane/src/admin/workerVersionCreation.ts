@@ -284,7 +284,7 @@ export async function createVersionInTransaction(
     clusterId: owner.cluster_id,
     bindings: body.bindings,
     phase: 'creation',
-    types: ['D1', 'QUEUE', 'HYPERDRIVE'],
+    types: ['D1', 'QUEUE', 'HYPERDRIVE', 'MTLS_CERTIFICATE'],
   })
 
   for (const binding of body.bindings) {

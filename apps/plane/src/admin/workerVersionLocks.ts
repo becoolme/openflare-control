@@ -54,6 +54,12 @@ export function versionAdmissionLockKeys(
     ) {
       keys.add(`secrets-store:${teamIdPrefix}:${binding.storeId}:${binding.secretName}`)
     }
+    // mTLS certificate rotate/delete holds the team-wide certificate lock
+    // across its reference scan and write; admission holds the same key
+    // across target validation and publication so a deletion cannot remove
+    // a certificate a version is about to publish, and a rotation cannot
+    // commit between the target check and the signed snapshot.
+    if (binding.type === 'MTLS_CERTIFICATE') keys.add(`mtls-certificates:${teamIdPrefix}`)
     if (binding.type === 'ASSETS') keys.add(`plane-assets:${teamIdPrefix}`)
     // Flagship app delete/upsert holds this key across its reference/cap
     // check and write; admission and activation hold it across the app
@@ -89,6 +95,11 @@ export function versionActivationLockKeys(
   for (const binding of version.bindings ?? []) {
     if (binding.type === 'ASSETS') keys.add(`plane-assets:${teamIdValue}`)
     if (binding.type === 'FLAGSHIP') keys.add(flagshipLockKey(teamIdValue))
+    // Activation republishes the certificate reference under the same
+    // team-wide lock the lifecycle routes hold — same serialization as
+    // admission, because an inactive version does not pin a certificate
+    // forever.
+    if (binding.type === 'MTLS_CERTIFICATE') keys.add(`mtls-certificates:${teamIdValue}`)
     if (binding.type !== 'DO' || typeof binding.resourceId !== 'string') continue
     const sep = binding.resourceId.lastIndexOf(':')
     keys.add(doClassLockKey(binding.resourceId))

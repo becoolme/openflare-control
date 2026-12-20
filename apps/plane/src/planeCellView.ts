@@ -61,6 +61,20 @@ export async function buildPlaneCellView(
       insights: row.query_insights === true,
     })
   }
+  // mTLS certificate rotation fences: the signed binding carries the
+  // certificate row's live revision, so a rotation changes the signed bytes
+  // and republishes every referencing Worker. Keyed by team+certificate —
+  // certificates are team-scoped and never shared across teams.
+  const mtlsRevisions = new Map<string, number>()
+  for (const row of await queryRows(
+    `select certificate_id, team_id, revision from plane_mtls_certificates
+      where team_id in (select distinct team_id from plane_workers where cluster_id=$1)`,
+    [clusterId]
+  ))
+    mtlsRevisions.set(
+      `${String(row.team_id)}\u0000${String(row.certificate_id)}`,
+      Number(row.revision)
+    )
   // SERVICE bindings to a same-environment standalone container become
   // CONTAINER_SERVICE (admission already refused cross-environment ones).
   const containerTargets = new Map<string, string>()
@@ -95,6 +109,23 @@ export async function buildPlaneCellView(
             ...(typeof entrypoint === 'string' && entrypoint ? { portName: entrypoint } : {}),
           }
         }
+      }
+      if (binding.type === 'MTLS_CERTIFICATE') {
+        const revision = mtlsRevisions.get(
+          `${workerId.slice(0, workerId.indexOf(':'))}\u0000${binding.resourceId}`
+        )
+        // Admission, activation and delete-refusal all pin the certificate
+        // under the team lock, so a missing row here means corruption or a
+        // write that bypassed the lifecycle routes. Signing a wrong revision
+        // would fail the binding closed provider-side anyway — refuse the
+        // publication loudly instead of serving a broken generation.
+        if (revision === undefined) {
+          throw new OfControlError(
+            409,
+            `mTLS certificate ${binding.resourceId} referenced by binding ${binding.name} no longer exists`
+          )
+        }
+        return { ...binding, certificateRevision: revision }
       }
       if (binding.type === 'VAR' || binding.type === 'SECRET')
         return { ...binding, resourceId: workerEnvRef(workerId, binding.resourceId) }
@@ -216,6 +247,18 @@ export async function buildPlaneCellView(
         'OF_CELL_CAPABILITY_MISSING'
       )
 
+    // Same fail-closed shape as jsonBindings: a cell that predates the
+    // mtlsCertificate wire variant rejects the whole snapshot on parse, so
+    // publishing must refuse rather than poison every tenant on the cell.
+    if (
+      (version.bindings ?? []).some((binding) => binding.type === 'MTLS_CERTIFICATE') &&
+      (r.capabilities as OfCellCapabilities | null)?.mtlsCertificates !== true
+    )
+      throw new OfControlError(
+        409,
+        `Worker ${r.id} requires cell capability mtlsCertificates`,
+        'OF_CELL_CAPABILITY_MISSING'
+      )
     const trafficSplit = splitsByWorker.get(String(r.id))
     if (
       trafficSplit &&

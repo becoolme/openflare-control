@@ -188,7 +188,8 @@ const catalogs = {
   HYPERDRIVE: 'hyperdrive',
   K2: 'k2',
 } as const
-type CatalogType = keyof typeof catalogs | 'DO' | 'SERVICE' | 'SECRETS_STORE' | 'FLAGSHIP'
+type CatalogType =
+  keyof typeof catalogs | 'DO' | 'SERVICE' | 'SECRETS_STORE' | 'FLAGSHIP' | 'MTLS_CERTIFICATE'
 const runtimeTypes = [
   'RATELIMIT',
   'ANALYTICS_ENGINE',
@@ -214,6 +215,7 @@ const types: BindingType[] = [
   'SERVICE',
   'SECRETS_STORE',
   'FLAGSHIP',
+  'MTLS_CERTIFICATE',
   ...runtimeTypes,
 ]
 const type = ref<BindingType>('KV')
@@ -270,6 +272,17 @@ async function getOptions(kind: CatalogType): Promise<BindingOption[]> {
       base + '/teams/' + team + '/flagship/apps'
     )
     return apps.map(({ appId }) => ({ label: appId, binding: { type: kind, resourceId: appId } }))
+  }
+  if (kind === 'MTLS_CERTIFICATE') {
+    // Team-scoped certificates live outside the cell-scoped service catalog:
+    // fetch them from their own lifecycle API, metadata only.
+    const { certificates } = await consoleApi<{
+      certificates: { certificateId: string; name: string; status: string }[]
+    }>('/api/v1/teams/' + team + '/mtls-certificates')
+    return certificates.map(({ certificateId, name, status }) => ({
+      label: `${name} (${certificateId})${status === 'active' ? '' : ' · ' + status}`,
+      binding: { type: kind, resourceId: certificateId },
+    }))
   }
   const catalog = await consoleApi<
     Record<
