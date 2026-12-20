@@ -115,3 +115,18 @@ usage series 的 `points[].subrequests` 则按场景内精确账本总数严格�
 已覆盖，并由 `contract/metrics.v1.json` 的 `coveredBy` 指回各自场景。
 本地 Docker 未注册 `runsc` 时仍按既有口径报告 blocked 并由本地 gate 明确保留，不计为通过；
 上文“完整统计实测结果”中的历史数字仍对应其记录的旧目标，不回写。
+
+## Per-worker CPU time and cold starts
+
+usage series（`GET .../workers/{name}/usage/series`）会把 meter batch 中可选的
+`cpuMs` 与 `coldStarts` 按分钟桶聚合。`cpuMs` 是该 Worker 的 CPU 时间（毫秒）；
+`coldStarts` 统计没有热代可复用的 generation 启动次数。Plane schema 将两个字段
+定义为可选的非负整数；桶内没有任何 entry 上报该字段时，`plane_meter_usage_rollups`
+保持 `NULL`，序列点也返回 `null`，已上报的零仍为 `0`。同一桶累加后续 batch 时
+只累加已上报值，不会把缺失测量变成零；按更大的 step 合并多个分钟桶时同样只累加已上报值，全部缺失仍返回 `null`。
+
+契约场景 `metrics.worker.cpu-and-cold-starts` 部署一个消耗 CPU 的 Worker，等 usage
+series 出现真实请求后读回这两个字段。当前固定的 Runtime 契约版本尚未上报这些按 Worker
+指标（其 meter batch 文档明确省略 `cpuMs`），因此两个字段以 `runtime-gap` 登记，场景用
+`gteOrNull` 接受 `null`，但字段缺失或非法值仍判失败。Runtime 测量落地并更新契约版本后，
+应改用 `someGte` 要求真实的正值。

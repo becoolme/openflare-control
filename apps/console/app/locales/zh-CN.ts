@@ -3862,6 +3862,15 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'deployments.activating': '激活中…',
   'projects.noEnvironments': '此项目还没有环境。',
   'projects.teamsFailed': '无法加载团队：{error}',
+  'workerTraffic.start': '开始时间',
+  'workerTraffic.requests': '请求数',
+  'workerTraffic.errors': '错误数',
+  'workerTraffic.egress': '出站流量',
+  'workerTraffic.subrequests': '子请求',
+  'workerTraffic.cron': 'Cron',
+  'workerTraffic.cpu': 'CPU',
+  'workerTraffic.coldStarts': '冷启动',
+  'workerTraffic.logs': '日志',
   'volumeBackups.notReady.encryption':
     '卷备份已关闭：未配置 age 接收方。请将 {env} 设置为你的公钥（{example}）并重启平面 — 单元会将每个归档加密到该公钥，私钥始终离线保存。',
   'volumeBackups.notReady.destination':

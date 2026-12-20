@@ -104,9 +104,9 @@ async function run() {
     out.push(
       {
         feature: 'Per-worker CPU / cold starts',
-        endpoint: `${base}/teams/{team}/workers/{name}/metrics`,
+        endpoint: `${base}/teams/{team}/workers/{name}/usage/series`,
         status: 'partial',
-        note: 'null by design: CPU is per tenant process, launches are per pod',
+        note: 'usage series exposes optional cpuMs/coldStarts; null until the runtime meters them per worker',
       },
       {
         feature: 'Team/user profile',

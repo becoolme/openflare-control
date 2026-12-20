@@ -3871,6 +3871,15 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'workerEnvironments.createConfirmBody':
     '將此 Worker 移動到 {project}/{environment} 時，會先建立缺少的目標。請確認輸入的名稱無誤後再繼續。',
   'workerEnvironments.createConfirm': '建立並移動',
+  'workerTraffic.start': '開始時間',
+  'workerTraffic.requests': '請求數',
+  'workerTraffic.errors': '錯誤數',
+  'workerTraffic.egress': '輸出流量',
+  'workerTraffic.subrequests': '子請求',
+  'workerTraffic.cron': 'Cron',
+  'workerTraffic.cpu': 'CPU',
+  'workerTraffic.coldStarts': '冷啟動',
+  'workerTraffic.logs': '日誌',
   'volumeBackups.notReady.encryption':
     '磁碟區備份已關閉：未設定 age 接收者。請將 {env} 設為你的公鑰（{example}）並重新啟動控制平面 — 單元會將每個歸檔加密到該公鑰，私密金鑰始終離線保存。',
   'volumeBackups.notReady.destination':

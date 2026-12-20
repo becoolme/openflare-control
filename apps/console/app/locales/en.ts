@@ -4048,6 +4048,15 @@ export const en = {
   'deployments.activating': 'Activating…',
   'projects.noEnvironments': 'No environments in this project yet.',
   'projects.teamsFailed': 'Could not load teams: {error}',
+  'workerTraffic.start': 'Start',
+  'workerTraffic.requests': 'Requests',
+  'workerTraffic.errors': 'Errors',
+  'workerTraffic.egress': 'Egress',
+  'workerTraffic.subrequests': 'Subrequests',
+  'workerTraffic.cron': 'Cron',
+  'workerTraffic.cpu': 'CPU',
+  'workerTraffic.coldStarts': 'Cold starts',
+  'workerTraffic.logs': 'Logs',
   'volumeBackups.notReady.encryption':
     'Volume backups are off: no age recipients are configured. Set {env} to your public key ({example}) and restart the plane — cells encrypt every archive to it, and the private key stays offline.',
   'volumeBackups.notReady.destination':
