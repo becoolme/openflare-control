@@ -19,6 +19,10 @@ const githubWebhookTemplate = readFileSync(
   new URL('./github-webhook.template.yml', import.meta.url),
   'utf8'
 )
+const buildRegistryTemplate = readFileSync(
+  new URL('./build-registry.template.yml', import.meta.url),
+  'utf8'
+)
 const renderCases = JSON.parse(
   readFileSync(new URL('./test-fixtures/render-cases.json', import.meta.url), 'utf8')
 )
@@ -224,6 +228,35 @@ function assertValidInput(input) {
       assert.fail('webhook host must not be a multi-level name below the worker base domain')
     }
   }
+  const buildRegistryHost = input.buildRegistryHost ?? ''
+  if (buildRegistryHost) {
+    assert.ok(
+      isValidHostname(buildRegistryHost),
+      `invalid build registry host: ${buildRegistryHost}`
+    )
+    assert.notEqual(buildRegistryHost, input.consoleHost, 'registry and console hosts must differ')
+    if (input.apiHost) {
+      assert.notEqual(buildRegistryHost, input.apiHost, 'registry and API hosts must differ')
+    }
+    if (githubWebhookHost) {
+      assert.notEqual(
+        buildRegistryHost,
+        githubWebhookHost,
+        'registry and webhook hosts must differ'
+      )
+    }
+    assert.notEqual(
+      buildRegistryHost,
+      input.workerBaseDomain,
+      'registry host must not be the worker base domain'
+    )
+    if (
+      buildRegistryHost.endsWith(`.${input.workerBaseDomain}`) &&
+      !hostSingleLabelUnderDomain(buildRegistryHost, input.workerBaseDomain)
+    ) {
+      assert.fail('registry host must not be a multi-level name below the worker base domain')
+    }
+  }
   assert.ok(
     isValidHostname(input.workerBaseDomain),
     `invalid worker base domain: ${input.workerBaseDomain}`
@@ -252,6 +285,7 @@ function tenantHostExclusions(input) {
   add(input.consoleHost)
   add(input.apiHost)
   add(input.githubWebhookHost ?? '')
+  add(input.buildRegistryHost ?? '')
   for (const label of input.reservedWorkerLabels) {
     add(`${label}.${input.workerBaseDomain}`)
   }
@@ -274,6 +308,7 @@ function templateValues(input) {
     OPENFLARE_CONSOLE_HOST: input.consoleHost,
     OPENFLARE_API_HOST: input.apiHost,
     OPENFLARE_GITHUB_WEBHOOK_HOST: input.githubWebhookHost ?? '',
+    PLANE_BUILD_REGISTRY_HOST: input.buildRegistryHost ?? '',
     OPENFLARE_WORKER_BASE_DOMAIN: input.workerBaseDomain,
     OPENFLARE_TENANT_HOST_EXCLUSIONS: tenantHostExclusions(input),
   }
@@ -417,6 +452,46 @@ function validateGithubWebhookConfig(config, input) {
   validateService(services['plane-github-webhook'], 'http://plane:8787')
 }
 
+function validateBuildRegistryConfig(config, input) {
+  const host = input.buildRegistryHost ?? ''
+  assert.ok(host, 'build registry config requires an exact host')
+  const routers = config.http?.routers ?? {}
+  const services = config.http?.services ?? {}
+  const transports = config.http?.serversTransports ?? {}
+  assert.deepEqual(Object.keys(routers), ['build-registry'])
+  assert.deepEqual(Object.keys(services), ['build-registry'])
+  assert.deepEqual(Object.keys(transports), ['build-registry-tls'])
+
+  const router = routers['build-registry']
+  assert.equal(router?.rule, `Host(\`${host}\`) && (Path(\`/v2\`) || PathPrefix(\`/v2/\`))`)
+  assert.equal(router.rule.includes('/api/v1'), false, 'management API must not be exposed')
+  assert.deepEqual(router.entryPoints, ['websecure'])
+  assert.equal(router.service, 'build-registry')
+  assert.equal(router.tls?.certResolver, 'le')
+  assert.equal(router.tls?.domains, undefined, 'registry exact certificate is inferred from Host()')
+
+  // The shim re-terminates TLS with the exported edge certificate, so the
+  // upstream hop verifies the public registry identity instead of trusting
+  // plain HTTP on the internal network.
+  const loadBalancer = services['build-registry']?.loadBalancer
+  assert.equal(loadBalancer?.passHostHeader, true)
+  assert.equal(loadBalancer?.serversTransport, 'build-registry-tls')
+  assert.deepEqual(loadBalancer?.servers, [{ url: 'https://build-registry:5000' }])
+
+  const transport = transports['build-registry-tls']
+  assert.equal(transport?.serverName, host)
+  assert.equal(transport?.insecureSkipVerify, undefined, 'upstream verification must stay on')
+  if (input.acmeCaCertificates.length > 0) {
+    assert.deepEqual(
+      transport?.rootCAs,
+      input.acmeCaCertificates,
+      'private ACME CA trusts the same installer-managed bundle upstream'
+    )
+  } else {
+    assert.equal(transport?.rootCAs, undefined, 'public CA uses the system roots upstream')
+  }
+}
+
 function validateDynamicConfig(config, input) {
   const routers = config.http?.routers ?? {}
   const services = config.http?.services ?? {}
@@ -509,6 +584,9 @@ function renderCase(input) {
     githubWebhookConfig: input.githubWebhookHost
       ? renderTemplate(githubWebhookTemplate, values)
       : null,
+    buildRegistryConfig: input.buildRegistryHost
+      ? renderTemplate(buildRegistryTemplate, values)
+      : null,
   }
 }
 
@@ -522,6 +600,9 @@ async function emitRenderedCases(outputRoot) {
     await writeFile(new URL('./edge-routes.yml', directory), rendered.dynamicConfig)
     if (rendered.githubWebhookConfig !== null) {
       await writeFile(new URL('./github-webhook.yml', directory), rendered.githubWebhookConfig)
+    }
+    if (rendered.buildRegistryConfig !== null) {
+      await writeFile(new URL('./build-registry.yml', directory), rendered.buildRegistryConfig)
     }
   }
 }
@@ -549,6 +630,16 @@ if (emitIndex !== -1) {
       } else {
         validateRenderedText(rendered.githubWebhookConfig, `${caseName} GitHub webhook`)
         validateGithubWebhookConfig(parseYaml(rendered.githubWebhookConfig), input)
+      }
+      if (rendered.buildRegistryConfig === null) {
+        assert.equal(
+          input.buildRegistryHost ?? '',
+          '',
+          'build registry render must be absent without an exact host'
+        )
+      } else {
+        validateRenderedText(rendered.buildRegistryConfig, `${caseName} build registry`)
+        validateBuildRegistryConfig(parseYaml(rendered.buildRegistryConfig), input)
       }
     })
   }
@@ -591,6 +682,7 @@ if (emitIndex !== -1) {
     assert.ok(parseYaml(staticTemplate)?.entryPoints)
     assert.ok(parseYaml(edgeTemplate)?.http)
     assert.ok(parseYaml(githubWebhookTemplate)?.http)
+    assert.ok(parseYaml(buildRegistryTemplate)?.http)
   })
 
   test('every entrypoint pins sanitizePath instead of trusting the Traefik default', () => {

@@ -49,6 +49,11 @@ INSTALLER_ENV_KNOWN_KEY_LIST=(
   OPENFLARE_REGISTRY OPENFLARE_UPDATER_URL
   OPENFLARE_ENABLE_CONTAINERS OF_CONTAINER_INTERCEPTOR_IMAGE OF_CONTAINER_RUNTIME
   OPENFLARE_ENABLE_BUILDS BUILD_RUNNER_RUNTIME
+  PLANE_IMAGE_BUILDS PLANE_BUILD_REGISTRY_HOST PLANE_BUILD_REGISTRY_HOSTNAME
+  PLANE_BUILD_RUNNER_TOKEN_FILE PLANE_BUILD_REGISTRY_CREDENTIAL_SECRET_FILE
+  OPENFLARE_BUILD_RUNNER_TOKEN_SOURCE OPENFLARE_BUILD_REGISTRY_CREDENTIAL_SECRET_SOURCE
+  OPENFLARE_BUILD_REGISTRY_TLS_CERT_SOURCE OPENFLARE_BUILD_REGISTRY_TLS_KEY_SOURCE
+  BUILD_REGISTRY_TEAM_STORAGE_QUOTA_BYTES
   OF_CONTAINER_ALLOW_RUNC_DEV OF_DOCKER_SOCKET_GID
   OPENFLARE_ENABLE_STANDALONE_CONTAINERS OF_STANDALONE_RUNTIME
   OF_STANDALONE_RUNTIME_FALLBACK
@@ -319,6 +324,7 @@ reconfigure_load_existing_nonsecrets() {
   reconfigure_load_env_key OPENFLARE_UPDATER_URL OPENFLARE_UPDATER_URL
   reconfigure_load_env_key OPENFLARE_ENABLE_CONTAINERS OPENFLARE_ENABLE_CONTAINERS
   reconfigure_load_env_key OPENFLARE_ENABLE_BUILDS OPENFLARE_ENABLE_BUILDS
+  reconfigure_load_env_key PLANE_BUILD_REGISTRY_HOST PLANE_BUILD_REGISTRY_HOST
   if ! input_is_explicit OPENFLARE_ENABLE_BUILDS && \
      ! dotenv_get "$OPENFLARE_ENV_FILE" OPENFLARE_ENABLE_BUILDS && \
      dotenv_get "$OPENFLARE_ENV_FILE" COMPOSE_PROFILES && \
@@ -1261,6 +1267,15 @@ render_env_content() {
     else
       content+='BUILD_RUNNER_RUNTIME=auto'$'\n'
     fi
+    content+='PLANE_IMAGE_BUILDS=1'$'\n'
+    content+="PLANE_BUILD_REGISTRY_HOST=$PLANE_BUILD_REGISTRY_HOST"$'\n'
+    content+="PLANE_BUILD_REGISTRY_HOSTNAME=$PLANE_BUILD_REGISTRY_HOST"$'\n'
+    content+="OPENFLARE_BUILD_RUNNER_TOKEN_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/build_runner_token"$'\n'
+    content+='PLANE_BUILD_RUNNER_TOKEN_FILE=/run/secrets/build_runner_token'$'\n'
+    content+="OPENFLARE_BUILD_REGISTRY_CREDENTIAL_SECRET_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/build_registry_credential_secret"$'\n'
+    content+='PLANE_BUILD_REGISTRY_CREDENTIAL_SECRET_FILE=/run/secrets/build_registry_credential_secret'$'\n'
+    content+="OPENFLARE_BUILD_REGISTRY_TLS_CERT_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_cert"$'\n'
+    content+="OPENFLARE_BUILD_REGISTRY_TLS_KEY_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_key"$'\n'
   fi
   # Containers keys exist only when enabled: the default env stays unchanged.
   # OPENFLARE_ENABLE_CONTAINERS=1 also tells the updater and reconcile hook to
@@ -1497,7 +1512,13 @@ validate_rendered_env_or_die() {
     )
   fi
   if [[ ${OPENFLARE_ENABLE_BUILDS:-0} == 1 ]]; then
-    required_keys+=(OPENFLARE_ENABLE_BUILDS BUILD_RUNNER_RUNTIME)
+    required_keys+=(
+      OPENFLARE_ENABLE_BUILDS BUILD_RUNNER_RUNTIME
+      PLANE_IMAGE_BUILDS PLANE_BUILD_REGISTRY_HOST PLANE_BUILD_REGISTRY_HOSTNAME
+      OPENFLARE_BUILD_RUNNER_TOKEN_SOURCE PLANE_BUILD_RUNNER_TOKEN_FILE
+      OPENFLARE_BUILD_REGISTRY_CREDENTIAL_SECRET_SOURCE PLANE_BUILD_REGISTRY_CREDENTIAL_SECRET_FILE
+      OPENFLARE_BUILD_REGISTRY_TLS_CERT_SOURCE OPENFLARE_BUILD_REGISTRY_TLS_KEY_SOURCE
+    )
   fi
 
   for key in "${required_keys[@]}"; do
@@ -1751,6 +1772,175 @@ write_git_runner_token_file() {
   chown_secret_for_plane "$path"
 }
 
+# Builds use two independent secret values. The runner token authenticates
+# build-runner control calls, while the registry credential secret is the
+# shared HMAC key the plane and the registry auth shim use to sign and verify
+# short-lived registry credentials. They are deployment secrets, not operator
+# input, so the installer generates them and treats existing files exactly
+# like the git-runner token: never rotate silently, never overwrite different
+# material, and refuse obviously weak or conflicting values before start.
+validate_build_secret_material_or_die() {
+  local label=$1 value=$2
+
+  if [[ $value =~ [[:space:]] ]]; then
+    die_input 'E_BUILDS_INPUT' "$label must not contain whitespace"
+  fi
+  if [[ ${#value} -lt 32 ]]; then
+    die_input 'E_BUILDS_INPUT' "$label must be at least 32 characters"
+  fi
+  if [[ ! $value =~ ^[!-~]+$ ]]; then
+    die_input 'E_BUILDS_INPUT' "$label must contain printable ASCII only"
+  fi
+}
+
+collect_builds_secrets() {
+  local token_path credential_path existing
+
+  [[ ${OPENFLARE_ENABLE_BUILDS:-0} == 1 ]] || return 0
+
+  token_path="$OPENFLARE_CONFIG_ROOT/secrets/build_runner_token"
+  credential_path="$OPENFLARE_CONFIG_ROOT/secrets/build_registry_credential_secret"
+  SECRET_BUILD_RUNNER_TOKEN=''
+  SECRET_BUILD_REGISTRY_CREDENTIAL_SECRET=''
+
+  existing=''
+  if [[ -e $token_path || -L $token_path ]]; then
+    [[ ! -L $token_path ]] || die_input 'E_CONFIG_PATH' "refusing symlink secret file: $token_path"
+    [[ -f $token_path && -r $token_path ]] || \
+      die_input 'E_SECRET_FILE' "secret path is not a readable regular file: $token_path"
+    existing=$(cat "$token_path") || \
+      die_unavailable 'E_SECRET_FILE' "unable to read existing secret file: $token_path"
+  fi
+  if [[ -n $existing ]]; then
+    validate_build_secret_material_or_die 'the existing build runner token file' "$existing"
+  else
+    existing=$(random_hex 32)
+    log_verbose 'generated missing secret: build runner token file'
+  fi
+  SECRET_BUILD_RUNNER_TOKEN=$existing
+  register_secret_value "$SECRET_BUILD_RUNNER_TOKEN"
+
+  existing=''
+  if [[ -e $credential_path || -L $credential_path ]]; then
+    [[ ! -L $credential_path ]] || die_input 'E_CONFIG_PATH' "refusing symlink secret file: $credential_path"
+    [[ -f $credential_path && -r $credential_path ]] || \
+      die_input 'E_SECRET_FILE' "secret path is not a readable regular file: $credential_path"
+    existing=$(cat "$credential_path") || \
+      die_unavailable 'E_SECRET_FILE' "unable to read existing secret file: $credential_path"
+  fi
+  if [[ -n $existing ]]; then
+    validate_build_secret_material_or_die 'the existing build registry credential secret file' "$existing"
+  else
+    existing=$(random_hex 32)
+    log_verbose 'generated missing secret: build registry credential secret file'
+  fi
+  SECRET_BUILD_REGISTRY_CREDENTIAL_SECRET=$existing
+  register_secret_value "$SECRET_BUILD_REGISTRY_CREDENTIAL_SECRET"
+
+  if [[ $SECRET_BUILD_RUNNER_TOKEN == "$SECRET_BUILD_REGISTRY_CREDENTIAL_SECRET" ]]; then
+    die_input 'E_BUILDS_INPUT' 'the build runner token and registry credential secret must be distinct'
+  fi
+  if [[ -n ${SECRET_PLANE_ADMIN_TOKEN:-} && $SECRET_BUILD_RUNNER_TOKEN == "$SECRET_PLANE_ADMIN_TOKEN" ]]; then
+    die_input 'E_BUILDS_INPUT' 'the build runner token must be distinct from the plane admin token'
+  fi
+  if [[ -n ${INSTALLER_GIT_RUNNER_TOKEN:-} && $SECRET_BUILD_RUNNER_TOKEN == "$INSTALLER_GIT_RUNNER_TOKEN" ]]; then
+    die_input 'E_BUILDS_INPUT' 'the build runner token must be distinct from the git runner token'
+  fi
+  if [[ -n ${SECRET_PLANE_BACKUP_TOKEN:-} && $SECRET_BUILD_RUNNER_TOKEN == "$SECRET_PLANE_BACKUP_TOKEN" ]]; then
+    die_input 'E_BUILDS_INPUT' 'the build runner token must be distinct from the plane backup token'
+  fi
+}
+
+preflight_build_secret_file() {
+  local label=$1 path=$2
+
+  if [[ -L $path ]]; then
+    die_input 'E_BUILDS_INPUT' "$label path is a symlink; refusing to write through it"
+  fi
+  if [[ -e $path && ! -f $path ]]; then
+    die_input 'E_BUILDS_INPUT' "$label path exists but is not a regular file"
+  fi
+  if [[ -f $path && ! -r $path ]]; then
+    die_input 'E_BUILDS_INPUT' "$label exists but is not readable"
+  fi
+  if [[ -f $path && ! -w $path ]]; then
+    die_input 'E_BUILDS_INPUT' "$label exists but is not writable"
+  fi
+}
+
+preflight_builds_secret_files_or_die() {
+  [[ ${OPENFLARE_ENABLE_BUILDS:-0} == 1 ]] || return 0
+
+  preflight_build_secret_file 'build runner token'     "$OPENFLARE_CONFIG_ROOT/secrets/build_runner_token"
+  preflight_build_secret_file 'build registry credential secret'     "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_credential_secret"
+}
+
+write_build_secret_file_or_die() {
+  local label=$1 path=$2 value=$3
+
+  secret_file_must_match_if_present "$path" "$value" "$label"
+  write_secret_atomically "$path" "$value" 0640
+  # The plane reads the token mount as uid 1000; the auth shim and runner read
+  # through the shared state group. Keep the same ownership shape as the
+  # git-runner token so Linux hosts do not depend on Docker Desktop semantics.
+  chown_secret_for_plane "$path"
+}
+
+write_builds_secret_files() {
+  [[ ${OPENFLARE_ENABLE_BUILDS:-0} == 1 ]] || return 0
+
+  write_build_secret_file_or_die 'build runner token'     "$OPENFLARE_CONFIG_ROOT/secrets/build_runner_token"     "$SECRET_BUILD_RUNNER_TOKEN"
+  write_build_secret_file_or_die 'build registry credential secret'     "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_credential_secret"     "$SECRET_BUILD_REGISTRY_CREDENTIAL_SECRET"
+}
+
+# The auth shim cannot start until TLS material exists. Fresh installs create
+# empty placeholders with stable ownership; tls-materializer then exports the
+# ACME certificate into them in place. Existing non-empty operator files are
+# configuration and are only validated here.
+preflight_build_registry_tls_file_or_die() {
+  local label=$1 path=$2
+
+  if [[ -L $path ]]; then
+    die_input 'E_BUILDS_INPUT' "$label path is a symlink; refusing to write through it"
+  fi
+  if [[ -e $path && ! -f $path ]]; then
+    die_input 'E_BUILDS_INPUT' "$label path exists but is not a regular file"
+  fi
+  if [[ -f $path && ! -r $path ]]; then
+    die_input 'E_BUILDS_INPUT' "$label exists but is not readable"
+  fi
+  if [[ -f $path && ! -w $path ]]; then
+    die_input 'E_BUILDS_INPUT' "$label exists but is not writable"
+  fi
+}
+
+preflight_build_registry_tls_files_or_die() {
+  [[ ${OPENFLARE_ENABLE_BUILDS:-0} == 1 ]] || return 0
+
+  preflight_build_registry_tls_file_or_die 'build registry TLS certificate'     "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_cert"
+  preflight_build_registry_tls_file_or_die 'build registry TLS key'     "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_key"
+}
+
+write_build_registry_tls_file_placeholders() {
+  local path
+  [[ ${OPENFLARE_ENABLE_BUILDS:-0} == 1 ]] || return 0
+
+  if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+    installer_log 'dry-run: would create empty build registry TLS placeholders when absent'
+    return 0
+  fi
+
+  for path in     "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_cert"     "$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_key"; do
+    if [[ -e $path ]]; then
+      continue
+    fi
+    : >"$path" || die_input 'E_BUILDS_INPUT' "cannot create empty TLS placeholder $(basename "$path")"
+    chmod 0640 "$path" 2>/dev/null || true
+    chgrp_state_gid "$path" 2>/dev/null || true
+    chown_secret_for_plane "$path"
+  done
+}
+
 github_secret_copy_must_match_if_present() {
   local source=$1
   local target=$2
@@ -1901,6 +2091,7 @@ write_env_configuration() {
   local content
   collect_or_generate_secrets
   collect_git_runner_token
+  collect_builds_secrets
   content=$(render_env_content)
   validate_rendered_env_or_die "$content"
   preflight_cloudflare_secret_files
@@ -1908,6 +2099,8 @@ write_env_configuration() {
   preflight_postgres_password_secret_file
   preflight_github_secret_files
   preflight_git_runner_token_file
+  preflight_builds_secret_files_or_die
+  preflight_build_registry_tls_files_or_die
 
   if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
     log_info "dry-run: would write $OPENFLARE_ENV_FILE (mode 0640, group $OPENFLARE_STATE_GID)"
@@ -1921,6 +2114,8 @@ write_env_configuration() {
   write_postgres_password_secret_file
   write_github_secret_files
   write_git_runner_token_file
+  write_builds_secret_files
+  write_build_registry_tls_file_placeholders
   write_acme_ca_certificate_files
 }
 

@@ -32,7 +32,8 @@
 #     2. one exclusion for OPENFLARE_API_HOST when the API router is enabled;
 #     3. one exclusion for OPENFLARE_GITHUB_WEBHOOK_HOST when gitdeploy
 #        ingress preparation is enabled;
-#     4. one exclusion for every normalized PLANE_RESERVED_WORKER_LABELS
+#     4. one exclusion for PLANE_BUILD_REGISTRY_HOST when builds are enabled;
+#     5. one exclusion for every normalized PLANE_RESERVED_WORKER_LABELS
 #        entry, rendered as <label>.<worker-base-domain> in configured order.
 #   Each item is exactly the following rule text, including the leading
 #   separator space:

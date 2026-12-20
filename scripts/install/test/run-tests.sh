@@ -157,6 +157,7 @@ set_valid_inputs() {
   OPENFLARE_UPDATER_URL=http://updater:8790
   OPENFLARE_ENABLE_CONTAINERS=0
   OPENFLARE_ENABLE_BUILDS=0
+  PLANE_BUILD_REGISTRY_HOST=''
   INSTALLER_ALLOW_DISABLE_CONTAINERS_WITH_ACTIVE_WORKERS=0
   OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE=$INSTALLER_DEFAULT_CONTAINER_INTERCEPTOR_IMAGE
   OPENFLARE_CONTAINER_RUNTIME=runsc
@@ -909,8 +910,8 @@ test_containers_inputs_env_and_compose() {
     test_fail 'enabling containers errored while retiring plane-loopback'
     return 1
   fi
-  assert_eq $'rm -f -- ctr-plane-loopback \nrm -f -- ctr-of-container-runner \nrm -f -- ctr-of-container-gateway \nrm -f -- ctr-of-tcp-ingress ' "$(cat "$log")" \
-    'enable removes only plane-loopback (and the runner, gateway and TCP ingress while Standalone is off)' || return 1
+  assert_eq $'stop --time 50 -- ctr-build-runner \nrm -- ctr-build-runner \nrm -f -- ctr-build-registry \nrm -f -- ctr-build-registry-upstream \nrm -f -- ctr-plane-loopback \nrm -f -- ctr-of-container-runner \nrm -f -- ctr-of-container-gateway \nrm -f -- ctr-of-tcp-ingress ' "$(cat "$log")" \
+    'enable retires disabled builds containers gracefully, then plane-loopback (and the runner, gateway and TCP ingress while Standalone is off)' || return 1
   set_valid_inputs
 }
 
@@ -1575,6 +1576,7 @@ test_builds_runtime_inputs_env_and_compose() {
   set_valid_inputs
   use_isolated_install_paths builds-shared
   OPENFLARE_ENABLE_BUILDS=1
+  PLANE_BUILD_REGISTRY_HOST=registry.example.com
   OPENFLARE_TRUST_MODE=shared
   validate_input_configuration
   mkdir -p "$OPENFLARE_CONFIG_ROOT"
@@ -1590,6 +1592,7 @@ test_builds_runtime_inputs_env_and_compose() {
   set_valid_inputs
   use_isolated_install_paths builds-single
   OPENFLARE_ENABLE_BUILDS=1
+  PLANE_BUILD_REGISTRY_HOST=registry.example.com
   validate_input_configuration
   mkdir -p "$OPENFLARE_CONFIG_ROOT"
   collect_or_generate_secrets
@@ -1644,6 +1647,395 @@ test_builds_runtime_inputs_env_and_compose() {
     test_fail "disabled builds profile was passed to compose: $(cat "$log")"
     return 1
   fi
+  set_valid_inputs
+}
+
+
+test_builds_bootstrap_inputs_and_validation() {
+  test_begin 'builds bootstrap: registry host input validation and conflict refusals'
+  installer_init_defaults
+  installer_parse_args --enable-builds --build-registry-host registry.example.com --
+  assert_eq registry.example.com "$PLANE_BUILD_REGISTRY_HOST" 'space-form registry host parsing' || return 1
+  installer_init_defaults
+  installer_parse_args --enable-builds --build-registry-host=registry2.example.com --
+  assert_eq registry2.example.com "$PLANE_BUILD_REGISTRY_HOST" 'equals-form registry host parsing' || return 1
+
+  # Missing host is a hard input error only while builds are enabled.
+  set_valid_inputs
+  use_isolated_install_paths builds-inputs
+  OPENFLARE_ENABLE_BUILDS=1
+  expect_failure_with '--enable-builds requires --build-registry-host' validate_input_configuration || return 1
+  OPENFLARE_ENABLE_BUILDS=0
+  validate_input_configuration
+  OPENFLARE_ENABLE_BUILDS=1
+
+  # Shape: ports, schemes and single labels are not registry hostnames.
+  PLANE_BUILD_REGISTRY_HOST=registry.example.com:5000
+  expect_failure_with 'must be a hostname, not a URL or address with a port' validate_input_configuration || return 1
+  PLANE_BUILD_REGISTRY_HOST='https://registry.example.com'
+  expect_failure_with 'PLANE_BUILD_REGISTRY_HOST' validate_input_configuration || return 1
+  PLANE_BUILD_REGISTRY_HOST=registry
+  expect_failure_with 'must be a fully qualified DNS name' validate_input_configuration || return 1
+
+  # Uppercase input normalizes to lowercase.
+  PLANE_BUILD_REGISTRY_HOST=Registry.Example.COM
+  validate_input_configuration
+  assert_eq registry.example.com "$PLANE_BUILD_REGISTRY_HOST" 'registry host normalizes to lowercase' || return 1
+
+  # Conflicts with every other exact management or apex host are refused.
+  PLANE_BUILD_REGISTRY_HOST=example.com
+  expect_failure_with 'must not be an apex or worker base domain' validate_input_configuration || return 1
+  PLANE_BUILD_REGISTRY_HOST=console.example.com
+  expect_failure_with 'must differ from OPENFLARE_CONSOLE_HOST' validate_input_configuration || return 1
+  PLANE_BUILD_REGISTRY_HOST=api.example.com
+  expect_failure_with 'must differ from OPENFLARE_API_HOST' validate_input_configuration || return 1
+
+  # Multi-level names under the worker base domain would be swallowed by the
+  # tenant wildcard; a single label is reserved instead.
+  PLANE_BUILD_REGISTRY_HOST=deep.registry.example.com
+  expect_failure_with 'must not be a multi-level name below OPENFLARE_WORKER_BASE_DOMAIN' validate_input_configuration || return 1
+  PLANE_BUILD_REGISTRY_HOST=registry.example.com
+  PLANE_RESERVED_WORKER_LABELS=console,api
+  validate_input_configuration
+  case ,$PLANE_RESERVED_WORKER_LABELS, in
+    *,registry,*) ;;
+    *)
+      test_fail "single-label registry host was not reserved from the tenant wildcard: $PLANE_RESERVED_WORKER_LABELS"
+      return 1
+      ;;
+  esac
+
+  # A registry host outside the worker base domain needs no reserved label,
+  # but is still a valid input.
+  set_valid_inputs
+  use_isolated_install_paths builds-inputs-outside
+  OPENFLARE_ENABLE_BUILDS=1
+  PLANE_BUILD_REGISTRY_HOST=registry.other-example.com
+  validate_input_configuration
+}
+
+test_builds_secret_generation_and_preservation() {
+  test_begin 'builds bootstrap: secrets are generated once, kept across re-runs, TLS placeholders never overwritten'
+  set_valid_inputs
+  INSTALLER_DRY_RUN=0
+  use_isolated_install_paths builds-secrets
+  OPENFLARE_ENABLE_BUILDS=1
+  PLANE_BUILD_REGISTRY_HOST=registry.example.com
+
+  validate_input_configuration
+  prepare_config_layout
+  write_env_configuration
+
+  # The env file carries the full bootstrap wiring and no raw secret values.
+  assert_file_line "$OPENFLARE_ENV_FILE" 'OPENFLARE_ENABLE_BUILDS=1' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'PLANE_IMAGE_BUILDS=1' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'PLANE_BUILD_REGISTRY_HOST=registry.example.com' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'PLANE_BUILD_REGISTRY_HOSTNAME=registry.example.com' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'PLANE_BUILD_RUNNER_TOKEN_FILE=/run/secrets/build_runner_token' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'PLANE_BUILD_REGISTRY_CREDENTIAL_SECRET_FILE=/run/secrets/build_registry_credential_secret' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" "OPENFLARE_BUILD_RUNNER_TOKEN_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/build_runner_token" || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" "OPENFLARE_BUILD_REGISTRY_CREDENTIAL_SECRET_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/build_registry_credential_secret" || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" "OPENFLARE_BUILD_REGISTRY_TLS_CERT_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_cert" || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" "OPENFLARE_BUILD_REGISTRY_TLS_KEY_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_key" || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'COMPOSE_PROFILES=tls,builds' || return 1
+
+  local token_file="$OPENFLARE_CONFIG_ROOT/secrets/build_runner_token"
+  local credential_file="$OPENFLARE_CONFIG_ROOT/secrets/build_registry_credential_secret"
+  local cert_file="$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_cert"
+  local key_file="$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_key"
+  [[ -f $token_file ]] || { test_fail 'build runner token file missing'; return 1; }
+  [[ -f $credential_file ]] || { test_fail 'build registry credential secret file missing'; return 1; }
+  assert_eq 640 "$(file_mode "$token_file")" 'build runner token file mode' || return 1
+  assert_eq 640 "$(file_mode "$credential_file")" 'credential secret file mode' || return 1
+  local token_value credential_value
+  token_value=$(cat "$token_file")
+  credential_value=$(cat "$credential_file")
+  ((${#token_value} >= 32)) || { test_fail 'generated build runner token is too short'; return 1; }
+  ((${#credential_value} >= 32)) || { test_fail 'generated credential secret is too short'; return 1; }
+  [[ $token_value != "$credential_value" ]] || {
+    test_fail 'build runner token and credential secret must be generated distinct'; return 1; }
+  if grep -Fq "$token_value" "$OPENFLARE_ENV_FILE" || grep -Fq "$credential_value" "$OPENFLARE_ENV_FILE"; then
+    test_fail 'raw builds secret material rendered into the env file'
+    return 1
+  fi
+
+  # Fresh TLS placeholders exist and are empty: tls-materializer fills them in
+  # place once the edge has issued the certificate.
+  [[ -f $cert_file && ! -s $cert_file ]] || { test_fail 'TLS certificate placeholder missing or non-empty'; return 1; }
+  [[ -f $key_file && ! -s $key_file ]] || { test_fail 'TLS key placeholder missing or non-empty'; return 1; }
+
+  # A repeated run preserves the generated secrets byte for byte.
+  cp "$OPENFLARE_ENV_FILE" "$TEST_TMP/builds-env-before-repeat"
+  write_env_configuration
+  assert_eq "$token_value" "$(cat "$token_file")" 'build runner token preserved across re-run' || return 1
+  assert_eq "$credential_value" "$(cat "$credential_file")" 'credential secret preserved across re-run' || return 1
+  cmp -s "$TEST_TMP/builds-env-before-repeat" "$OPENFLARE_ENV_FILE" || {
+    test_fail 'repeated builds env write was not idempotent'; return 1; }
+
+  # Operator-supplied TLS material is never overwritten by the placeholder writer.
+  printf '%s\n' 'operator-cert-material' >"$cert_file"
+  printf '%s\n' 'operator-key-material' >"$key_file"
+  write_env_configuration
+  assert_eq 'operator-cert-material' "$(cat "$cert_file")" 'operator TLS certificate preserved' || return 1
+  assert_eq 'operator-key-material' "$(cat "$key_file")" 'operator TLS key preserved' || return 1
+
+  # Reconfigure reloads the stored registry host instead of dropping it.
+  INSTALLER_RECONFIGURE=1
+  PLANE_BUILD_REGISTRY_HOST=''
+  OPENFLARE_ENABLE_BUILDS=0
+  reconfigure_load_existing_nonsecrets
+  assert_eq registry.example.com "$PLANE_BUILD_REGISTRY_HOST" 'reconfigure reloads the stored registry host' || return 1
+  assert_eq 1 "$OPENFLARE_ENABLE_BUILDS" 'reconfigure keeps the builds profile enabled' || return 1
+  INSTALLER_RECONFIGURE=0
+
+  # A credential secret identical to the runner token is refused even when
+  # both files pre-exist: distinctness is validated, not just generated.
+  set_valid_inputs
+  INSTALLER_DRY_RUN=0
+  use_isolated_install_paths builds-secrets-identical
+  OPENFLARE_ENABLE_BUILDS=1
+  PLANE_BUILD_REGISTRY_HOST=registry.example.com
+  validate_input_configuration
+  prepare_config_layout
+  local identical='0123456789abcdef0123456789abcdef'
+  printf '%s' "$identical" >"$OPENFLARE_CONFIG_ROOT/secrets/build_runner_token"
+  printf '%s' "$identical" >"$OPENFLARE_CONFIG_ROOT/secrets/build_registry_credential_secret"
+  expect_failure_with 'must be distinct' write_env_configuration || return 1
+
+  # A symlinked secret path is never written through.
+  set_valid_inputs
+  INSTALLER_DRY_RUN=0
+  use_isolated_install_paths builds-secrets-symlink
+  OPENFLARE_ENABLE_BUILDS=1
+  PLANE_BUILD_REGISTRY_HOST=registry.example.com
+  validate_input_configuration
+  prepare_config_layout
+  printf '%s' 'real-target-0123456789abcdef0123456789' >"$TEST_TMP/builds-symlink-target"
+  ln -s "$TEST_TMP/builds-symlink-target" "$OPENFLARE_CONFIG_ROOT/secrets/build_runner_token"
+  expect_failure_with 'symlink' write_env_configuration || return 1
+  assert_eq 'real-target-0123456789abcdef0123456789' "$(cat "$TEST_TMP/builds-symlink-target")" 'symlink target never written' || return 1
+  set_valid_inputs
+}
+
+test_build_registry_route_rendering_and_disable_cleanup() {
+  test_begin 'build registry route is exact-host /v2-only with a verified TLS upstream and is removed when disabled'
+  set_valid_inputs
+  INSTALLER_DRY_RUN=0
+  INSTALLER_TMPDIR="$TEST_TMP/build-registry-render-tmp"
+  mkdir -p "$INSTALLER_TMPDIR"
+  use_isolated_install_paths build-registry-render
+  OPENFLARE_INSTALL_DIR=$(cd "$INSTALLER_ROOT/.." && pwd -P)
+  mkdir -p "$OPENFLARE_CONFIG_ROOT/config" "$OPENFLARE_TRAEFIK_DYNAMIC_DIR"
+  OPENFLARE_ENABLE_BUILDS=1
+  PLANE_BUILD_REGISTRY_HOST=registry.example.com
+
+  render_traefik_configuration
+  local route_file="$OPENFLARE_TRAEFIK_DYNAMIC_DIR/build-registry.yml"
+  local edge_file="$OPENFLARE_TRAEFIK_DYNAMIC_DIR/edge-routes.yml"
+  [[ -f $route_file ]] || { test_fail 'enabled build registry route was not rendered'; return 1; }
+  grep -Fq 'Host(`registry.example.com`) && (Path(`/v2`) || PathPrefix(`/v2/`))' "$route_file" || {
+    test_fail 'build registry route is not exact-host limited to the /v2 API'; return 1; }
+  grep -Fq '/api/v1' "$route_file" && {
+    test_fail 'build registry route exposes the management API path'; return 1; }
+  grep -Fq 'certResolver: le' "$route_file" || {
+    test_fail 'build registry route does not request the edge certificate'; return 1; }
+  # The shim re-terminates TLS with the exported edge certificate, so the
+  # upstream hop must verify that exact public identity rather than trusting
+  # the in-network service name or skipping verification.
+  grep -Fq "url: 'https://build-registry:5000'" "$route_file" || {
+    test_fail 'build registry upstream is not HTTPS'; return 1; }
+  grep -Fq 'serversTransport: build-registry-tls' "$route_file" || {
+    test_fail 'build registry upstream does not use the pinning TLS transport'; return 1; }
+  grep -Fq "serverName: 'registry.example.com'" "$route_file" || {
+    test_fail 'build registry upstream TLS does not pin the registry hostname'; return 1; }
+  grep -Fq 'insecureSkipVerify' "$route_file" && {
+    test_fail 'build registry upstream skips certificate verification'; return 1; }
+  grep -Fq '&& !Host(`registry.example.com`)' "$edge_file" || {
+    test_fail 'tenant wildcard does not exclude the exact registry host'; return 1; }
+
+  OPENFLARE_ENABLE_BUILDS=0
+  render_traefik_configuration
+  [[ ! -e $route_file ]] || { test_fail 'disabled build registry route was not removed'; return 1; }
+  set_valid_inputs
+}
+
+test_build_registry_validation_failure_does_not_partially_publish_traefik() {
+  test_begin 'invalid build registry renders fail before static or dynamic Traefik config is published'
+  set_valid_inputs
+  INSTALLER_DRY_RUN=0
+  INSTALLER_TMPDIR="$TEST_TMP/build-registry-atomicity-tmp"
+  mkdir -p "$INSTALLER_TMPDIR"
+  use_isolated_install_paths build-registry-atomicity
+  mkdir -p "$OPENFLARE_CONFIG_ROOT/config" "$OPENFLARE_TRAEFIK_DYNAMIC_DIR"
+
+  local release="$TEST_TMP/build-registry-atomicity-release"
+  local template_dir="$release/deploy/docker/all-in-one/traefik"
+  mkdir -p "$template_dir"
+  cp "$INSTALLER_ROOT/../deploy/docker/all-in-one/traefik/traefik.template.yml" "$template_dir/traefik.template.yml"
+  cp "$INSTALLER_ROOT/../deploy/docker/all-in-one/traefik/edge-routes.template.yml" "$template_dir/edge-routes.template.yml"
+  printf 'broken build registry render\n' >"$template_dir/build-registry.template.yml"
+  OPENFLARE_INSTALL_DIR=$release
+  OPENFLARE_ENABLE_BUILDS=1
+  PLANE_BUILD_REGISTRY_HOST=registry.example.com
+
+  printf 'previous static config\n' >"$OPENFLARE_TRAEFIK_STATIC_CONFIG"
+  printf 'previous dynamic config\n' >"$OPENFLARE_TRAEFIK_DYNAMIC_DIR/edge-routes.yml"
+  printf 'previous build registry config\n' >"$OPENFLARE_TRAEFIK_DYNAMIC_DIR/build-registry.yml"
+
+  expect_failure_with 'build registry route' render_traefik_configuration || return 1
+  assert_eq 'previous static config' "$(cat "$OPENFLARE_TRAEFIK_STATIC_CONFIG")" 'static config remains unpublished after build registry validation failure' || return 1
+  assert_eq 'previous dynamic config' "$(cat "$OPENFLARE_TRAEFIK_DYNAMIC_DIR/edge-routes.yml")" 'dynamic config remains unpublished after build registry validation failure' || return 1
+  assert_eq 'previous build registry config' "$(cat "$OPENFLARE_TRAEFIK_DYNAMIC_DIR/build-registry.yml")" 'build registry config remains unchanged after validation failure' || return 1
+
+  rm -f -- "$template_dir/build-registry.template.yml"
+  printf 'second previous static config\n' >"$OPENFLARE_TRAEFIK_STATIC_CONFIG"
+  printf 'second previous dynamic config\n' >"$OPENFLARE_TRAEFIK_DYNAMIC_DIR/edge-routes.yml"
+  printf 'second previous build registry config\n' >"$OPENFLARE_TRAEFIK_DYNAMIC_DIR/build-registry.yml"
+  expect_failure_with 'build-registry.template.yml' render_traefik_configuration || return 1
+  assert_eq 'second previous static config' "$(cat "$OPENFLARE_TRAEFIK_STATIC_CONFIG")" 'static config remains unpublished when the build registry template is missing' || return 1
+  assert_eq 'second previous dynamic config' "$(cat "$OPENFLARE_TRAEFIK_DYNAMIC_DIR/edge-routes.yml")" 'dynamic config remains unpublished when the build registry template is missing' || return 1
+  assert_eq 'second previous build registry config' "$(cat "$OPENFLARE_TRAEFIK_DYNAMIC_DIR/build-registry.yml")" 'build registry config remains unchanged when the template is missing' || return 1
+  set_valid_inputs
+}
+
+
+# Builds variant of the single-zone DNS-only mock. The registry host carries
+# one exact A record (or none, or a wrong one) so both the inspect-time state
+# validation and the live resolution probe are exercised; the mutation-less
+# stage would otherwise skip the probe of a wildcard-covered name.
+run_cloudflare_mock_builds() {
+  cf_mock_prepare_common_inputs
+  OPENFLARE_ENABLE_BUILDS=1
+  PLANE_BUILD_REGISTRY_HOST=registry.example.com
+  sleep() { :; }
+  curl() {
+    cf_mock_curl_common_args "$@" || return 2
+    if cf_mock_write_probe_endpoint; then return 0; fi
+    case $CF_MOCK_URL in
+      *'/user/tokens/verify') cf_mock_verify_response ;;
+      *'/zones?name=example.com') cf_mock_write_json "$(cf_mock_zone_json 11111111111111111111111111111111 example.com)" ;;
+      *'/dns_records?type=AAAA'*|*'/dns_records?type=CNAME'*|*'/dns_records?type=CAA'*) cf_mock_dns_empty ;;
+      *'/dns_records?type=A&name.exact=%2A.example.com'*)
+        cf_mock_write_json "$(cf_mock_a_record_json aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa '*.example.com' 8.8.8.8 false)" ;;
+      *'/dns_records?type=A&name.exact=console.example.com'*)
+        cf_mock_write_json "$(cf_mock_a_record_json bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb console.example.com 8.8.8.8 false)" ;;
+      *'/dns_records?type=A&name.exact=registry.example.com'*)
+        case ${CF_MOCK_REGISTRY_RECORD:-exact} in
+          exact)
+            cf_mock_write_json "$(cf_mock_a_record_json cccccccccccccccccccccccccccccccc registry.example.com 8.8.8.8 false)" ;;
+          wrongip)
+            cf_mock_write_json "$(cf_mock_a_record_json cccccccccccccccccccccccccccccccc registry.example.com 9.9.9.9 false)" ;;
+          *)
+            cf_mock_dns_empty ;;
+        esac ;;
+      *'/settings/ssl')
+        cf_mock_write_json '{"success":true,"errors":[],"result":{"value":"strict"}}' ;;
+      *'cloudflare-dns.com/dns-query?'*)
+        if [[ ${CF_MOCK_REGISTRY_NXDOMAIN:-0} == 1 && $CF_MOCK_URL == *registry.example.com* ]]; then
+          cf_mock_write_json '{"Status":3}'
+        else
+          cf_mock_write_json '{"Status":0,"Answer":[{"type":1,"data":"8.8.8.8"}]}'
+        fi ;;
+      *) printf 'unexpected curl URL: %s\n' "$CF_MOCK_URL" >&2; return 2 ;;
+    esac
+  }
+  dig() {
+    if [[ ${CF_MOCK_REGISTRY_NXDOMAIN:-0} == 1 && $1 == registry.example.com* ]]; then
+      # An authoritative answer that never carries the validated record.
+      return 0
+    fi
+    printf '%s. 300 IN A 8.8.8.8\n' "$1"
+  }
+  cloudflare_validate_and_verify
+  cloudflare_zone_records_ssl_hook
+  printf 'mode=%s registry-proxied=%s registry-source=%s\n' \
+    "$INSTALLER_CLOUDFLARE_EDGE_MODE" "$CF_BUILD_REGISTRY_PROXIED" "$CF_BUILD_REGISTRY_DNS_SOURCE"
+  dns_validation_hook
+  printf 'dns-probe-ok\n'
+}
+
+test_builds_dns_preflight() {
+  test_begin 'builds DNS preflight passes a resolving registry host and fails wrong or unresolvable state'
+  local out="$TEST_TMP/cf-builds.out"
+  local err="$TEST_TMP/cf-builds.err"
+  local rc
+
+  # Happy path: exact record matches the host and the name resolves.
+  INSTALLER_TMPDIR="$TEST_TMP/cf-builds-ok"
+  mkdir -p "$INSTALLER_TMPDIR"
+  if ! ( run_cloudflare_mock_builds ) >"$out" 2>"$err"; then
+    test_fail "builds DNS-only mock failed: $(cat "$err")"
+    return 1
+  fi
+  assert_content_line "$(cat "$out")" 'mode=dns-only registry-proxied=false registry-source=exact' || return 1
+  assert_content_line "$(cat "$out")" 'dns-probe-ok' || return 1
+
+  # Wrong address: the exact registry record points somewhere else, which is
+  # precisely the state an operator typo produces. Inspection fails before any
+  # mutation.
+  INSTALLER_TMPDIR="$TEST_TMP/cf-builds-wrongip"
+  mkdir -p "$INSTALLER_TMPDIR"
+  rc=0
+  ( CF_MOCK_REGISTRY_RECORD=wrongip run_cloudflare_mock_builds ) >"$out" 2>"$err" || rc=$?
+  if ((rc == 0)); then
+    test_fail 'builds preflight passed with a wrong-IP registry record'
+    return 1
+  fi
+  grep -Fq 'registry.example.com' "$err" || {
+    test_fail "wrong-IP failure did not name the registry host: $(cat "$err")"
+    return 1
+  }
+
+  # Unresolvable: Cloudflare state is correct but neither the authoritative
+  # probe nor the recursive resolver ever answers the registry name.
+  INSTALLER_TMPDIR="$TEST_TMP/cf-builds-nxdomain"
+  mkdir -p "$INSTALLER_TMPDIR"
+  rc=0
+  ( CF_MOCK_REGISTRY_NXDOMAIN=1 run_cloudflare_mock_builds ) >"$out" 2>"$err" || rc=$?
+  if ((rc == 0)); then
+    test_fail 'builds preflight passed with an unresolvable registry host'
+    return 1
+  fi
+  grep -Eq 'E_DNS_PROBE|registry\.example\.com' "$err" || {
+    test_fail "unresolvable failure did not surface the registry probe error: $(cat "$err")"
+    return 1
+  }
+
+  # Missing record: below the worker base domain a wildcard can cover the
+  # registry host, but a registry name outside it has no such fallback. The
+  # inspect then refuses the missing exact record before anything mutates.
+  INSTALLER_TMPDIR="$TEST_TMP/cf-builds-missing"
+  mkdir -p "$INSTALLER_TMPDIR"
+  rc=0
+  (
+    cf_mock_prepare_common_inputs
+    OPENFLARE_WORKER_BASE_DOMAIN=workers.example.com
+    sleep() { :; }
+    curl() {
+      cf_mock_curl_common_args "$@" || return 2
+      case $CF_MOCK_URL in
+        *'/dns_records?type=AAAA'*|*'/dns_records?type=CNAME'*) cf_mock_dns_empty ;;
+        *'/dns_records?type=A&name.exact=registry.example.com'*) cf_mock_dns_empty ;;
+        *) printf 'unexpected curl URL: %s\n' "$CF_MOCK_URL" >&2; return 2 ;;
+      esac
+    }
+    CF_WILDCARD_PROXIED=false
+    CF_BASE_ZONE_ID=11111111111111111111111111111111
+    CF_BASE_ZONE_NAME=example.com
+    CF_BASE_ZONE_NAME_SERVERS=$'ada.ns.cloudflare.com\nbob.ns.cloudflare.com'
+    CF_WORKER_ZONE_ID=22222222222222222222222222222222
+    CF_WORKER_ZONE_NAME=workers.example.com
+    CF_WORKER_ZONE_NAME_SERVERS=$'ada.ns.cloudflare.com\nbob.ns.cloudflare.com'
+    cloudflare_inspect_exact_host_or_die registry.example.com
+  ) >"$out" 2>"$err" || rc=$?
+  if ((rc == 0)); then
+    test_fail 'registry host without any covering record passed inspection'
+    return 1
+  fi
+  grep -Fq 'missing required A record for registry.example.com' "$err" || {
+    test_fail "missing-record refusal did not name the registry host: $(cat "$err")"
+    return 1
+  }
   set_valid_inputs
 }
 
@@ -1793,7 +2185,7 @@ test_standalone_containers_inputs_env_and_compose() {
     installer_controlled_docker() { printf '%s ' "$@" >>"$TEST_TMP/standalone-compose.log"; echo >>"$TEST_TMP/standalone-compose.log"; }
     compose_remove_disabled_feature_services_or_die
   ) || { test_fail 'standalone removal errored'; return 1; }
-  assert_eq 'rm -f -- ctr-plane-loopback ' "$(cat "$log")" 'standalone keeps the runner' || return 1
+  assert_eq 'stop --time 50 -- ctr-build-runner \nrm -- ctr-build-runner \nrm -f -- ctr-build-registry \nrm -f -- ctr-build-registry-upstream \nrm -f -- ctr-plane-loopback ' "$(cat "$log")" 'standalone keeps the runner' || return 1
 
   # Preflight: an explicitly selected standalone runtime is an expert
   # override and must be registered even when the Containers dev runtime is
@@ -4168,6 +4560,12 @@ render_fixture_case() {
         INSTALLER_ACME_CA_CERTIFICATES=(/acme-ca/ca-0.pem)
         OPENFLARE_ACME_CA_SERVER_NAME=pebble
         TRAEFIK_LOG_LEVEL=DEBUG
+        OPENFLARE_ENABLE_BUILDS=1
+        PLANE_BUILD_REGISTRY_HOST=registry.example.com
+        ;;
+      buildsRegistry)
+        OPENFLARE_ENABLE_BUILDS=1
+        PLANE_BUILD_REGISTRY_HOST=registry.example.com
         ;;
       *)
         return 2
@@ -4192,19 +4590,19 @@ test_traefik_renderer_fixture_parity() {
   fi
 
   local case_name file_pair expected actual
-  for case_name in proxiedWithApi dnsOnlyNoApiIndependentWorkerZone gitDeployWebhook pebbleTestCa; do
+  for case_name in proxiedWithApi dnsOnlyNoApiIndependentWorkerZone gitDeployWebhook pebbleTestCa buildsRegistry; do
     mkdir -p "$bash_out/$case_name"
     if ! render_fixture_case "$case_name" "$bash_out/$case_name" 2>"$TEST_TMP/render-$case_name.err"; then
       test_fail "Bash renderer failed for $case_name: $(cat "$TEST_TMP/render-$case_name.err")"
       return 1
     fi
     local relative_output
-    for relative_output in traefik.yml edge-routes.yml github-webhook.yml; do
+    for relative_output in traefik.yml edge-routes.yml github-webhook.yml build-registry.yml; do
       case $relative_output in
         traefik.yml)
           actual="$bash_out/$case_name/traefik.yml"
           ;;
-        edge-routes.yml|github-webhook.yml)
+        edge-routes.yml|github-webhook.yml|build-registry.yml)
           actual="$bash_out/$case_name/dynamic/$relative_output"
           ;;
       esac
@@ -5968,9 +6366,11 @@ test_compose_feature_removal_and_traefik_recreate() {
     test_fail 'feature removal errored for enabled features'
     return 1
   fi
-  # With containers on, the only removals are the retired plane-loopback and
-  # the Standalone runner, gateway and TCP ingress (Standalone stays off).
-  [[ $(cat "$log") == $'rm -f -- ctr-plane-loopback\nrm -f -- ctr-of-container-runner\nrm -f -- ctr-of-container-gateway\nrm -f -- ctr-of-tcp-ingress' ]] || {
+  # With containers on, the remaining removals are the disabled builds
+  # profile (the runner is stopped gracefully before removal), the retired
+  # plane-loopback and the Standalone runner, gateway and TCP ingress
+  # (Standalone stays off).
+  [[ $(cat "$log") == $'stop --time 50 -- ctr-build-runner\nrm -- ctr-build-runner\nrm -f -- ctr-build-registry\nrm -f -- ctr-build-registry-upstream\nrm -f -- ctr-plane-loopback\nrm -f -- ctr-of-container-runner\nrm -f -- ctr-of-container-gateway\nrm -f -- ctr-of-tcp-ingress' ]] || {
     test_fail "enabled feature containers were touched: $(cat "$log")"
     return 1
   }
@@ -11346,6 +11746,8 @@ INSTALLER_TESTS=(
   test_release_generated_secrets_fail_closed
   test_containers_inputs_env_and_compose
   test_builds_runtime_inputs_env_and_compose
+  test_builds_bootstrap_inputs_and_validation
+  test_builds_secret_generation_and_preservation
   test_standalone_trust_preflight
   test_trust_tightening_preflight_leaves_env_untouched
   test_trust_switch_confirmation_and_noop_derivation
@@ -11388,6 +11790,8 @@ INSTALLER_TESTS=(
   test_traefik_renderer_fixture_parity
   test_github_webhook_route_rendering_and_disable_cleanup
   test_github_webhook_validation_failure_does_not_partially_publish_traefik
+  test_build_registry_route_rendering_and_disable_cleanup
+  test_build_registry_validation_failure_does_not_partially_publish_traefik
   test_template_renderer_escaping_and_fail_closed
   test_traefik_exclusion_suffix_order_and_dedupe
   test_cloudflare_mocked_dns_only_and_proxied_preflight
@@ -11404,6 +11808,7 @@ INSTALLER_TESTS=(
   test_dns_mutation_happens_after_release_runnability_verification
   test_cloudflare_mutation_retry_re_reads_state
   test_cloudflare_dns_probe_propagation_polling
+  test_builds_dns_preflight
   test_edge_postcheck_success_and_cleanup
   test_edge_postcheck_probe_failure_still_cleans_up
   test_edge_postcheck_api_exposure_fails_closed

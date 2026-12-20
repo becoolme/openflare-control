@@ -1287,6 +1287,15 @@ services:
       # references in the rendered dynamic config must use that path.
       TRAEFIK_DYNAMIC_CONTAINER_DIR: /dynamic
       TLS_MATERIALIZER_FAILURE_FILE: /tmp/openflare-tls-materializer.failed
+      # Optional first-party build-registry TLS export. Empty when the builds
+      # profile is off; the materializer then performs only its route and
+      # imported-certificate convergence. When builds are on it reads the
+      # edge-issued exact-host certificate directly from Traefik's ACME store
+      # and exports it into the two single-file bind mounts below in place.
+      ACME_JSON_PATH: /acme/acme.json
+      BUILD_REGISTRY_TLS_HOSTNAME: ${PLANE_BUILD_REGISTRY_HOSTNAME:-${PLANE_BUILD_REGISTRY_HOST:-}}
+      BUILD_REGISTRY_TLS_CERT_FILE: /build-registry-tls/cert.pem
+      BUILD_REGISTRY_TLS_KEY_FILE: /build-registry-tls/key.pem
     secrets:
       - plane_admin_token
     volumes:
@@ -1295,6 +1304,27 @@ services:
       - source: ${OPENFLARE_TRAEFIK_DYNAMIC_DIR:-/var/lib/openflare/config/traefik-dynamic}
         target: /dynamic-out
         type: bind
+      # Read-only view of the same ACME store Traefik writes. The exporter
+      # never mutates acme.json; it copies the registry certificate out.
+      - type: volume
+        source: traefik-acme
+        target: /acme
+        read_only: true
+      # The auth shim consumes these as compose file secrets, which are
+      # single-file bind mounts outside swarm. They must therefore be updated
+      # in place (never atomically renamed) or a running shim would keep the
+      # old inode. Empty installer placeholders make first bootstrap possible;
+      # non-marker operator material is never overwritten.
+      - type: bind
+        source: ${OPENFLARE_BUILD_REGISTRY_TLS_CERT_SOURCE:-./scripts/install/builds-disabled-empty-secret}
+        target: /build-registry-tls/cert.pem
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${OPENFLARE_BUILD_REGISTRY_TLS_KEY_SOURCE:-./scripts/install/builds-disabled-empty-secret}
+        target: /build-registry-tls/key.pem
+        bind:
+          create_host_path: false
     healthcheck:
       # The plane image's Dockerfile healthcheck probes :8787/healthz, but this
       # entrypoint is the materializer poller — it serves no HTTP, so the
