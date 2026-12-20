@@ -137,7 +137,7 @@ const CLOUD_METADATA_HOSTNAMES = new Set([
 
 /** @param {string} hostname */
 export function normalizeHostname(hostname) {
-  return unbracketIpLiteral(hostname.toLowerCase().replace(/\.+$/, ''))
+  return unbracketIpLiteral(hostname.toLowerCase().replace(/(?<!\.)\.+$/, ''))
 }
 
 /** @param {string} hostname */
