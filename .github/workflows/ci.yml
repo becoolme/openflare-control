@@ -620,7 +620,10 @@ jobs:
     needs: [changes, quality]
     if: ${{ !cancelled() && needs.quality.result == 'success' && needs.changes.outputs.cache_e2e != 'false' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # The first run after an OPENFLARE_CONTRACT_REV bump has no layer cache and
+    # compiles every Rust image here, which takes close to an hour. Warm runs
+    # take a few minutes.
+    timeout-minutes: 90
     env:
       PLANE_ADMIN_TOKEN: ctr-e2e-admin-token-0123456789abcdef
       PLANE_SIGNING_SECRET: ctr-e2e-signing-secret-0123456789ab
