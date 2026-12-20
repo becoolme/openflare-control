@@ -67,6 +67,16 @@ function containerFor(base: Record<string, unknown>, segments: PathSegment[]) {
 
 function withField(base: Record<string, unknown>, path: string, input: MatrixCase['input']) {
   const out = cloneValue(base) ?? {}
+  // Each [] selects the first fixture element, including nested arrays.
+  if (path.includes('[][]') || (path.includes('[].') && path.endsWith('[]'))) {
+    const keys = path.replaceAll('[]', '.0').split('.')
+    const lastKey = keys.pop()!
+    let parent = out
+    for (const key of keys) parent = parent[key] as Record<string, unknown>
+    if (input?.kind === 'omit') delete parent[lastKey]
+    else parent[lastKey] = input?.kind === 'null' ? null : input?.value
+    return out
+  }
   const segments = parseFieldPath(path)
   const last = segments[segments.length - 1]
   if (!last) return out
@@ -96,6 +106,15 @@ function withField(base: Record<string, unknown>, path: string, input: MatrixCas
 }
 
 function getDeepValue(value: Record<string, unknown>, path: string) {
+  if (path.includes('[][]') || (path.includes('[].') && path.endsWith('[]'))) {
+    let current: unknown = value
+    for (const key of path.replaceAll('[]', '.0').split('.')) {
+      if (!current || typeof current !== 'object' || !Object.hasOwn(current, key))
+        return { existed: false }
+      current = (current as Record<string, unknown>)[key]
+    }
+    return { existed: true, value: current }
+  }
   const segments = parseFieldPath(path)
   let node: unknown = value
   let existed = true

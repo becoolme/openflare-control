@@ -1,7 +1,7 @@
 import type { Hono } from 'hono'
 import { OfControlError } from 'openflare-control'
 import { z } from 'zod'
-import { type AdminDeps, mapLog, parse, readJsonOrEmpty, rows } from './context.js'
+import { type AdminDeps, mapLog, parse, readJsonOrEmpty, rows, workerId } from './context.js'
 import { pruneRetention, retentionFromEnv } from '../retention.js'
 import { createBuildRegistryPushCredentialProvider } from '../buildRegistryCredentialIssuer.js'
 import { createBuildRegistryTagDeleter } from '../imageResolver.js'
@@ -74,7 +74,7 @@ export type LogQuery = z.infer<typeof logQuery>
 /** HTTP query values arrive as strings; convert the numeric members before
  * the zod schema so bounds (and `null` rejection) stay authoritative. The
  * conversion is wire-equivalent to coercion for every string input. */
-export function numericLogQuery(raw: Record<string, string>): Record<string, unknown> {
+export function numericLogQuery(raw: Record<string, string | undefined>): Record<string, unknown> {
   const out: Record<string, unknown> = { ...raw }
   for (const key of ['limit', 'since', 'until'] as const) {
     if (raw[key] !== undefined) out[key] = Number(raw[key])
@@ -96,7 +96,7 @@ export async function listLogs(
   if (deps.logstore) {
     let page: LogPage
     try {
-      page = deps.logstore.query({
+      page = await deps.logstore.query({
         cellId: cell,
         workerIds: owner ? [owner] : undefined,
         level: q.level,
@@ -209,6 +209,23 @@ export function registerLogs(app: Hono, deps: AdminDeps): void {
     return c.json({ data: await listLogs(deps, c.req.param('cellId'), owner, q) })
   })
 
+  // The per-worker shape of the cell log route above: the owner is pinned to
+  // the named worker (a `workerId` query param is ignored), so this is the
+  // route a `logs:read` worker token reads its own logs from without having
+  // to restate its scoped worker id. It serves the same store and response
+  // shape as the cell route narrowed to one worker.
+  app.get('/api/v1/cells/:cellId/teams/:teamId/workers/:name/logs', async (c) => {
+    const { cellId, teamId, name } = c.req.param()
+    const id = workerId(teamId!, name!)
+    const q = parse(logQuery, numericLogQuery(c.req.query()))
+    const [worker] = await rows(deps, 'select 1 from plane_workers where id=$1 and cluster_id=$2', [
+      id,
+      cellId,
+    ])
+    if (!worker) throw new OfControlError(404, 'Worker not found', 'OF_WORKER_NOT_FOUND')
+    return c.json({ data: await listLogs(deps, cellId!, id, q) })
+  })
+
   app.post('/api/v1/maintenance/prune', async (c) => {
     const body = parse(maintenancePruneInput, await readJsonOrEmpty(c))
     const base = deps.retention ?? retentionFromEnv()
@@ -229,6 +246,7 @@ export function registerLogs(app: Hono, deps: AdminDeps): void {
       {
         metrics: deps.metrics,
         bundleStore: deps.bundleStore,
+        logstore: deps.logstore,
         ...(deps.imageBuilds?.buildRegistry
           ? {
               buildImages: {

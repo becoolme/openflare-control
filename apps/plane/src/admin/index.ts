@@ -26,6 +26,9 @@ import { registerContainerUploads } from './containerUploads.js'
 import { registerContainerBuildEnvironment } from './containerBuildEnvironment.js'
 import { registerImageBuilds } from './imageBuilds.js'
 import { registerContainerMigrations } from './containerMigrations.js'
+import { registerContainerMove } from './containerMove.js'
+import { registerEdgeSecurity } from './edgeSecurity.js'
+import { registerCloudflareDns } from './cloudflareDns.js'
 import { registerRegistryCredentials } from './registryCredentials.js'
 import { Hono } from 'hono'
 import { OfControlError } from 'openflare-control'
@@ -46,11 +49,13 @@ import { registerSecretsStore } from './secretsStore.js'
 import { registerCells } from './cells.js'
 import { registerConfig } from './config.js'
 import { registerCertificates } from './certificates.js'
+import { registerMtlsCertificates } from './mtlsCertificates.js'
 import { registerLogs } from './logs.js'
 import { registerObservability } from './observability.js'
 import { registerOps } from './ops.js'
 import { registerPublications } from './publications.js'
 import { registerServices } from './services/index.js'
+import { registerR2S3Tokens } from './r2S3Tokens.js'
 import { registerDoAlarmService } from './doAlarms.js'
 import { registerContainers } from './containers.js'
 import { registerCronRun } from './cronRun.js'
@@ -61,12 +66,14 @@ import { registerTeamUsage } from './teamUsage.js'
 import { registerTeams } from './teams.js'
 import { registerWorkers } from './workers.js'
 import { registerGitDeployments } from './gitDeployments.js'
+import { registerVersionPreviews } from './versionPreviews.js'
 import { registerGitHubApps } from './githubApps.js'
 import { registerGitDetectionPreview } from './gitDetectionPreview.js'
 import { registerEdge } from './edge.js'
 import { registerBackups } from './backups.js'
 import { registerVolumeBackups } from './volumeBackups.js'
 import { registerNotifications } from './notifications.js'
+import { registerLogExports } from './logExports.js'
 import { registerBrowserRun } from './browserRun.js'
 import { assertGitRunnerTokenIsDistinct } from '../gitRunnerAuth.js'
 import { assertBuildRunnerTokenIsDistinct } from '../buildRunnerAuth.js'
@@ -91,6 +98,16 @@ import {
 export type { AdminDeps } from './context.js'
 
 const SIGN_IN_PATH = '/api/v1/auth/sign-in'
+
+/** True when a raw (still percent-encoded) path carries an escape for an
+ * RFC 3986 unreserved character. Escapes for reserved or non-ASCII bytes
+ * (`%2F`, `%20`, UTF-8) stay legitimate: object keys and names use them. */
+export function encodesUnreservedCharacter(rawPath: string): boolean {
+  for (const [, hex] of rawPath.matchAll(/%([0-9A-Fa-f]{2})/g)) {
+    if (/^[A-Za-z0-9._~-]$/.test(String.fromCharCode(parseInt(hex!, 16)))) return true
+  }
+  return false
+}
 
 /**
  * Management API router. Each resource module registers its own routes on the
@@ -163,6 +180,10 @@ export function createAdminApp(deps: AdminDeps): Hono {
   )
   app.use('/api/v1/*', async (c, next) => {
     c.header('Cache-Control', 'no-store')
+    // Clients never percent-encode unreserved characters; a path that does
+    // would be decoded by the router, so it is refused instead of routed.
+    if (encodesUnreservedCharacter(new URL(c.req.url).pathname))
+      throw new OfControlError(400, 'Request path percent-encodes an unreserved character')
     // Login-code exchange is authenticated by the PKCE verifier, not a bearer.
     if (c.req.method === 'POST' && c.req.path === CLI_AUTH_EXCHANGE_PATH) return next()
     // The CLI has no credential before login; registration only records the
@@ -233,6 +254,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerProjects(app, normalizedDeps)
   registerConfig(app, normalizedDeps)
   registerCertificates(app, normalizedDeps)
+  registerMtlsCertificates(app, normalizedDeps)
   registerAssets(app, normalizedDeps)
   registerBundles(app, normalizedDeps)
   registerDoClasses(app, normalizedDeps)
@@ -240,6 +262,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerSecretsStore(app, normalizedDeps)
   registerPublications(app, normalizedDeps)
   registerServices(app, normalizedDeps)
+  registerR2S3Tokens(app, normalizedDeps)
   registerDoAlarmService(app, normalizedDeps)
   registerContainers(app, normalizedDeps)
   registerStandaloneContainers(app, normalizedDeps)
@@ -247,15 +270,20 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerContainerUploads(app, normalizedDeps)
   registerContainerBuildEnvironment(app, normalizedDeps)
   registerContainerMigrations(app, normalizedDeps)
+  registerContainerMove(app, normalizedDeps)
+  registerEdgeSecurity(app, normalizedDeps)
+  registerCloudflareDns(app, normalizedDeps)
   registerRegistryCredentials(app, normalizedDeps)
   registerStats(app, normalizedDeps)
   registerNotifications(app, normalizedDeps)
+  registerLogExports(app, normalizedDeps)
   registerMetricsRoutes(app, normalizedDeps)
   registerTrafficRoutes(app, normalizedDeps)
   registerOps(app, normalizedDeps)
   registerLogs(app, normalizedDeps)
   registerObservability(app, normalizedDeps)
   registerGitDeployments(app, normalizedDeps)
+  registerVersionPreviews(app, normalizedDeps)
   registerWorkerDeployHook(app, normalizedDeps)
   registerGitHubApps(app, normalizedDeps)
   registerImageBuilds(app, normalizedDeps)

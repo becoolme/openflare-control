@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 /** Notification channels: signed webhooks, Slack, Discord, Gotify, Telegram, ntfy,
  *  Pushover, Lark, Mattermost and email, per team or
  *  installation-wide. Events fan out through the plane's outbox with retries;
@@ -98,7 +99,8 @@ const { data: catalog, pending: catalogPending, error: catalogError, refresh: re
   )
 )
 const { data, pending, error, refresh } = useLazyAsyncData(
-  'notification-channels',
+  // Keyed per scope, so one scope's channels never stand in for another's.
+  () => `notification-channels:${scope.value}`,
   () => consoleApi<Channel[]>(base.value),
   { watch: [base] }
 )
@@ -116,6 +118,16 @@ const url = ref('')
 const recipients = ref('')
 const picked = reactive<Record<string, boolean>>({})
 const createError = ref<string | null>(null)
+const createDirty = computed(
+  () =>
+    showCreate.value &&
+    (kind.value !== 'webhook' ||
+      name.value !== '' ||
+      url.value !== '' ||
+      recipients.value !== '' ||
+      Object.values(picked).some(Boolean))
+)
+useDirtyGuard(createDirty, { contextSensitive: false })
 const revealed = ref<{ name: string; secret: string } | null>(null)
 
 const URL_PLACEHOLDERS: Record<string, string> = {
@@ -217,17 +229,80 @@ async function sendTest(channel: Channel) {
   await refresh()
 }
 
-async function rotate(channel: Channel) {
+type ChannelConfirm = { kind: 'rotate' | 'delete'; channel: Channel }
+const channelConfirm = ref<ChannelConfirm | null>(null)
+const channelConfirmCopy = computed(() => {
+  const pending = channelConfirm.value
+  if (!pending) return null
+  const name = pending.channel.name
+  if (pending.kind === 'rotate') {
+    return {
+      title: t('notifications.rotateSecretTitle'),
+      body: t('notifications.rotateSecretConfirm', { name }),
+      confirm: t('notifications.confirmRotateAction'),
+    }
+  }
+  return {
+    title: t('notifications.deleteTitle'),
+    body: t('notifications.deleteConfirm', { name }),
+    confirm: t('notifications.confirmDeleteAction'),
+  }
+})
+const channelConfirmPending = computed(() => {
+  const pending = channelConfirm.value
+  if (!pending) return false
+  return (
+    channelBusy(pending.channel) ||
+    (pending.kind === 'rotate' ? rotateAction.pending.value : removeAction.pending.value)
+  )
+})
+function requestRotate(channel: Channel) {
   if (channelBusy(channel)) return
-  if (!window.confirm(t('notifications.rotateSecretConfirm', { name: channel.name }))) return
-  const result = await withChannelBusy(channel, () =>
-    rotateAction.run(
-      () =>
-        consoleApi<{ secret: string }>(`${channelPath(channel)}/rotate-secret`, { method: 'POST' }),
-      { success: t('notifications.secretRotated') }
+  channelConfirm.value = { kind: 'rotate', channel }
+}
+
+function requestRemove(channel: Channel) {
+  if (channelBusy(channel)) return
+  channelConfirm.value = { kind: 'delete', channel }
+}
+
+function cancelChannelConfirm() {
+  if (channelConfirmPending.value) return
+  channelConfirm.value = null
+}
+
+async function confirmChannelAction() {
+  const pending = channelConfirm.value
+  if (!pending || channelConfirmPending.value) return
+  const channel = pending.channel
+  if (pending.kind === 'rotate') {
+    const result = await withChannelBusy(channel, () =>
+      rotateAction.run(
+        () =>
+          consoleApi<{ secret: string }>(`${channelPath(channel)}/rotate-secret`, {
+            method: 'POST',
+          }),
+        { success: t('notifications.secretRotated') }
+      )
+    )
+    if (result === undefined) return
+    channelConfirm.value = null
+    revealed.value = { name: channel.name, secret: result.secret }
+    return
+  }
+  const done = await withChannelBusy(channel, () =>
+    removeAction.run(
+      async () => {
+        await consoleApi(channelPath(channel), { method: 'DELETE' })
+        return true
+      },
+      { success: t('notifications.channelDeleted', { name: channel.name }) }
     )
   )
-  if (result !== undefined) revealed.value = { name: channel.name, secret: result.secret }
+  if (done === undefined) return
+  channelConfirm.value = null
+  if (openDeliveries.value === channel.id) openDeliveries.value = null
+  await refresh()
 }
 
 async function revealSecret(channel: Channel) {
@@ -237,18 +312,6 @@ async function revealSecret(channel: Channel) {
     )
   )
   if (result !== undefined) revealed.value = { name: channel.name, secret: result.secret }
-}
-
-async function remove(channel: Channel) {
-  if (channelBusy(channel)) return
-  if (!window.confirm(t('notifications.deleteConfirm', { name: channel.name }))) return
-  await withChannelBusy(channel, () =>
-    removeAction.run(() => consoleApi(channelPath(channel), { method: 'DELETE' }), {
-      success: t('notifications.channelDeleted', { name: channel.name }),
-    })
-  )
-  if (openDeliveries.value === channel.id) openDeliveries.value = null
-  await refresh()
 }
 
 const openDeliveries = ref<string | null>(null)
@@ -300,6 +363,7 @@ async function copySecret(secret: string) {
       <span class="muted sm">{{ t('notifications.scope') }}</span>
       <UiSelect v-model="scope" :aria-label="t('notifications.scopeAria')" style="width: 260px">
         <option value="">{{ t('notifications.installationWide') }}</option>
+        <option v-if="teamsPending && !teams.length" disabled value="__loading">{{ t('common.loading') }}</option>
         <option v-for="team in teams" :key="team.teamId" :value="team.teamId">{{ t('notifications.teamOption', { name: team.name || team.teamId }) }}</option>
       </UiSelect>
       <UiButton v-if="!scope && activeTeam" size="sm" @click="scope = activeTeam">{{ t('notifications.useActiveTeam') }}</UiButton>
@@ -335,7 +399,7 @@ async function copySecret(secret: string) {
             <option value="pushover">Pushover</option>
             <option value="lark">Lark</option>
             <option value="mattermost">Mattermost</option>
-            <option value="email" :disabled="!smtpConfigured">{{ t('notifications.email') }}{{ smtpConfigured ? '' : t('notifications.emailNotConfiguredSuffix') }}</option>
+            <option value="email" :disabled="!smtpConfigured">{{ t('notifications.email') }}{{ !catalog || smtpConfigured ? '' : t('notifications.emailNotConfiguredSuffix') }}</option>
           </UiSelect>
         </label>
         <label class="control-field">{{ t('common.name') }}<input v-model="name" required maxlength="80" class="inp" placeholder="ops-alerts"></label>
@@ -402,8 +466,8 @@ async function copySecret(secret: string) {
                 <UiButton size="sm" :disabled="channelBusy(channel) || deliveriesAction.pending.value" :loading="channelBusy(channel) && deliveriesAction.pending.value" @click="showDeliveries(channel)">{{ t('notifications.history') }}</UiButton>
                 <UiButton size="sm" :disabled="channelBusy(channel) || toggleAction.pending.value" :loading="channelBusy(channel) && toggleAction.pending.value" @click="toggle(channel)">{{ channel.enabled ? t('common.disable') : t('common.enable') }}</UiButton>
                 <UiButton v-if="channel.kind === 'webhook'" size="sm" :disabled="channelBusy(channel) || revealAction.pending.value" :loading="channelBusy(channel) && revealAction.pending.value" @click="revealSecret(channel)">{{ t('notifications.revealSecret') }}</UiButton>
-                <UiButton v-if="channel.kind === 'webhook'" size="sm" :disabled="channelBusy(channel) || rotateAction.pending.value" :loading="channelBusy(channel) && rotateAction.pending.value" @click="rotate(channel)">{{ t('notifications.rotateSecret') }}</UiButton>
-                <UiButton size="sm" class="danger" :disabled="channelBusy(channel) || removeAction.pending.value" :loading="channelBusy(channel) && removeAction.pending.value" @click="remove(channel)">{{ t('common.delete') }}</UiButton>
+                <UiButton v-if="channel.kind === 'webhook'" size="sm" :disabled="channelBusy(channel) || rotateAction.pending.value" :loading="channelBusy(channel) && rotateAction.pending.value" @click="requestRotate(channel)">{{ t('notifications.rotateSecret') }}</UiButton>
+                <UiButton size="sm" class="danger" :disabled="channelBusy(channel) || removeAction.pending.value" :loading="channelBusy(channel) && removeAction.pending.value" @click="requestRemove(channel)">{{ t('common.delete') }}</UiButton>
               </div></td>
             </tr>
             <tr v-if="openDeliveries === channel.id" class="tbl-sub">
@@ -429,5 +493,33 @@ async function copySecret(secret: string) {
         </template>
       </table>
     </section>
+
+    <UiDialog
+      :open="!!channelConfirm && !!channelConfirmCopy"
+      :title="channelConfirmCopy?.title"
+      width="420px"
+      alert
+      :static="channelConfirmPending"
+      @close="cancelChannelConfirm"
+    >
+      <div v-if="channelConfirmCopy" class="dlg-body">
+        <p class="muted" style="font-size: 13px; margin: 0">{{ channelConfirmCopy.body }}</p>
+        <div class="dlg-acts">
+          <UiButton
+            variant="secondary"
+            :disabled="channelConfirmPending"
+            @click="cancelChannelConfirm"
+            >{{ t('common.cancel') }}</UiButton
+          >
+          <UiButton
+            variant="primary"
+            style="background: var(--err)"
+            :disabled="channelConfirmPending"
+            @click="confirmChannelAction"
+            >{{ channelConfirmCopy.confirm }}</UiButton
+          >
+        </div>
+      </div>
+    </UiDialog>
   </div>
 </template>

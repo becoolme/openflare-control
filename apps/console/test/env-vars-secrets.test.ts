@@ -2,9 +2,11 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computed, nextTick, ref } from 'vue'
 import EnvVarsSecrets from '~/components/EnvVarsSecrets.vue'
+import UiBanner from '~/components/ui/Banner.vue'
 import UiButton from '~/components/ui/Button.vue'
 import UiIcon from '~/components/ui/Icon.vue'
 import { useAction } from '~/composables/useAction'
+import { dirtyGuardActive } from '~/composables/useDirtyGuard'
 
 const api = vi.fn()
 
@@ -31,6 +33,14 @@ function dialogElement() {
 }
 function dialogButton(text: string) {
   return Array.from(dialogElement()?.querySelectorAll('button') ?? []).find(
+    (button) => button.textContent?.trim() === text
+  )
+}
+function alertDialogElement() {
+  return document.body.querySelector<HTMLElement>('[role="alertdialog"]')
+}
+function alertDialogButton(text: string) {
+  return Array.from(alertDialogElement()?.querySelectorAll('button') ?? []).find(
     (button) => button.textContent?.trim() === text
   )
 }
@@ -86,14 +96,58 @@ async function openPaste(wrapper: ReturnType<typeof mount>) {
   await nextTick()
 }
 
-describe('EnvVarsSecrets paste dialog', () => {
-  it('confirms before discarding pasted entries on Cancel', async () => {
-    const confirmDialog = vi.fn().mockReturnValue(false)
-    Object.defineProperty(window, 'confirm', {
-      configurable: true,
-      writable: true,
-      value: confirmDialog,
+describe('EnvVarsSecrets worker variable guidance', () => {
+  it('renders the runtime title, description and CLI deploy notice supplied by the worker page', () => {
+    const wrapper = mount(EnvVarsSecrets, {
+      props: {
+        path: '/api/v1/x',
+        vars: [],
+        secretKeys: [],
+        title: 'Runtime variables',
+        varsHint: 'Available to the worker as env at runtime.',
+        varsNotice:
+          'The next CLI deploy replaces plain variables with the vars in the project config (keep_vars is ignored); secrets are kept.',
+      },
+      global: { components: { UiBanner, UiButton, UiIcon } },
     })
+
+    expect(wrapper.text()).toContain('Runtime variables')
+    expect(wrapper.text()).toContain('Available to the worker as env at runtime.')
+    expect(wrapper.get('.vars-notice').text()).toContain(
+      'The next CLI deploy replaces plain variables with the vars in the project config (keep_vars is ignored); secrets are kept.'
+    )
+    expect(wrapper.text()).not.toContain('Environment variables')
+    wrapper.unmount()
+  })
+})
+
+describe('EnvVarsSecrets dirty state', () => {
+  it('tracks inline variable input and reverted edits', async () => {
+    const wrapper = mount(EnvVarsSecrets, {
+      props: { path: '/api/v1/x', vars: [{ key: 'TOKEN', value: 'one' }], secretKeys: [] },
+      global: { components: { UiButton, UiIcon } },
+    })
+    await flushPromises()
+    expect(dirtyGuardActive.value).toBe(false)
+
+    await inputByLabel(wrapper, 'Variable value').setValue('draft')
+    expect(dirtyGuardActive.value).toBe(true)
+    await inputByLabel(wrapper, 'Variable value').setValue('')
+    expect(dirtyGuardActive.value).toBe(false)
+
+    await buttonByText(wrapper, 'Edit').trigger('click')
+    expect(dirtyGuardActive.value).toBe(false)
+    await inputByLabel(wrapper, 'New value for TOKEN').setValue('two')
+    expect(dirtyGuardActive.value).toBe(true)
+    await inputByLabel(wrapper, 'New value for TOKEN').setValue('one')
+    expect(dirtyGuardActive.value).toBe(false)
+    wrapper.unmount()
+    expect(dirtyGuardActive.value).toBe(false)
+  })
+})
+
+describe('EnvVarsSecrets paste dialog', () => {
+  it('confirms in an alert dialog before discarding pasted entries on Cancel', async () => {
     const wrapper = mount(EnvVarsSecrets, {
       props: { path: '/api/v1/x', vars: [], secretKeys: [] },
       global: { components: { UiButton, UiIcon } },
@@ -112,13 +166,22 @@ describe('EnvVarsSecrets paste dialog', () => {
     await nextTick()
     dialogButton('Cancel')!.click()
     await nextTick()
-    expect(confirmDialog).toHaveBeenCalledWith('Discard the pasted entries?')
+    expect(alertDialogElement()?.textContent).toContain('Discard unsaved changes?')
+    expect(alertDialogElement()?.textContent).toContain('pasted entries have not been saved')
     expect(dialogElement()).toBeTruthy()
     expect(dialogElement()!.querySelector('textarea')!.value).toBe('TOKEN=secret')
 
-    confirmDialog.mockReturnValue(true)
+    alertDialogButton('Cancel')!.click()
+    await nextTick()
+    expect(alertDialogElement()).toBeNull()
+    expect(dialogElement()!.querySelector('textarea')!.value).toBe('TOKEN=secret')
+
     dialogButton('Cancel')!.click()
     await nextTick()
+    expect(alertDialogElement()).toBeTruthy()
+    alertDialogButton('Discard entries')!.click()
+    await nextTick()
+    expect(alertDialogElement()).toBeNull()
     expect(dialogElement()).toBeNull()
     wrapper.unmount()
   })

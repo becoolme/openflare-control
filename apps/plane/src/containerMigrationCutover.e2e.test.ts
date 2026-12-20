@@ -393,6 +393,28 @@ maybe('container migration cutover/rollback e2e', () => {
       hostPort: 40003,
       sourceRetentionHours: 1,
     })
+    await pool.query(
+      `update plane_cells set capabilities=capabilities||'{"edgeSecurity":true}'::jsonb where cell_id=any($1::text[])`,
+      [[source, target]]
+    )
+    const security = '/api/v1/teams/' + team + '/edge-security'
+    const rule = {
+      id: 'port',
+      name: 'Protect app',
+      resource: fixture.containerId,
+      host: '',
+      port: 'http',
+      action: 'block',
+      enabled: true,
+      simulate: true,
+      rate: 1,
+      burst: 1,
+      period: 60,
+      groups: [],
+    }
+    expect((await call('PUT', security, { revision: 0, rules: [rule], lists: [] })).status).toBe(
+      200
+    )
     const preCutoverSource = await publishStoppedSource(fixture)
     await confirmCutover(fixture)
 
@@ -515,6 +537,20 @@ maybe('container migration cutover/rollback e2e', () => {
     )
     expect(retainedSource.stopped).toBe(true)
     expect(retainedSource.publicTcp).toBeUndefined()
+    for (const publication of [sourcePublications[0], applied]) {
+      expect(
+        publication.envelope.payload.tenants.find((t: any) => t.tenantId === team).edgeSecurity
+          .rules[0]
+      ).toMatchObject({ id: 'port', resource: fixture.containerId })
+    }
+    expect((await call('PUT', security, { revision: 1, rules: [], lists: [] })).status).toBe(200)
+    for (const cellId of [source, target]) {
+      expect(
+        (await latestPublication(cellId)).envelope.payload.tenants.find(
+          (t: any) => t.tenantId === team
+        ).edgeSecurity
+      ).toBeUndefined()
+    }
 
     // The source runner remains in reporting scope while the stopped shadow
     // is retained, so control-plane evidence can distinguish a retained

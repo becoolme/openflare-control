@@ -210,6 +210,70 @@ maybe('build image GC and build-row retention e2e', () => {
     }
   }
 
+  async function seedSucceededBuildForDeployment(
+    container: { containerId: string },
+    name: string,
+    input: { label: string; deploymentId: string; digest: string; ageHours: number }
+  ): Promise<SeededBuild> {
+    counter += 1
+    const buildId = `bld_${createHash('sha256')
+      .update(`${suffix}:${input.label}:${counter}:${randomBytes(4).toString('hex')}`)
+      .digest('hex')
+      .slice(0, 24)}`
+    const tag = `build-${buildId}`
+    const imageRef = `${REGISTRY}/${team}/${name}:${tag}`
+    await pool.query(
+      `insert into plane_image_builds
+         (build_id, team_id, cell_id, container_id, deployment_id, strategy, strategy_version,
+          dockerfile_path, source_kind, source_ref, source_bytes, status, digest, image_ref,
+          attempt_count, claimed_at, finished_at, created_at)
+       values ($1,$2,$3,$4,$5,'dockerfile','dockerfile-v1','Dockerfile','upload',$6,128,'SUCCEEDED',
+               $7,$8,1, now() - ($9::int * interval '1 hour') - interval '1 hour',
+               now() - ($9::int * interval '1 hour'),
+               now() - ($9::int * interval '1 hour') - interval '2 hours')`,
+      [
+        buildId,
+        team,
+        cell,
+        container.containerId,
+        input.deploymentId,
+        'c'.repeat(64),
+        input.digest,
+        imageRef,
+        input.ageHours,
+      ]
+    )
+    await pool.query('update plane_container_deployments set build_id=$2 where deployment_id=$1', [
+      input.deploymentId,
+      buildId,
+    ])
+    return { buildId, deploymentId: input.deploymentId, digest: input.digest, tag }
+  }
+
+  function deferred<T>() {
+    let resolve!: (value: T | PromiseLike<T>) => void
+    let reject!: (error: unknown) => void
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res
+      reject = rej
+    })
+    return { promise, resolve, reject }
+  }
+
+  async function waitForAdvisoryWaiter(lockKey: string): Promise<void> {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const { rows: lockRows } = await pool.query(
+        `select count(*)::int as n from pg_locks
+           where locktype='advisory' and not granted and objsubid=1
+             and ((classid::bigint << 32) | objid::bigint) = hashtext($1)::bigint`,
+        [lockKey]
+      )
+      if (Number(lockRows[0]?.n ?? 0) > 0) return
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    throw new Error('timed out waiting for the rollback to block on the container lock')
+  }
+
   async function collectedDigests(containerId: string): Promise<string[]> {
     const { rows } = await pool.query(
       'select digest from plane_collected_build_images where container_id=$1 order by digest',
@@ -352,6 +416,374 @@ maybe('build image GC and build-row retention e2e', () => {
       builds[2]!.tag,
       builds[3]!.tag,
     ])
+  })
+
+  it('deletes sibling tags for one digest across separate pages before collecting it', async () => {
+    const container = await createContainer('gcdup')
+    const sharedDigest = digestFor('dup-shared')
+    const older = await seedDeploymentBuild(container, 'gcdup', {
+      label: 'dup1',
+      ageHours: 96,
+      digest: sharedDigest,
+    })
+    const newer = await seedDeploymentBuild(container, 'gcdup', {
+      label: 'dup2',
+      ageHours: 72,
+      digest: sharedDigest,
+    })
+    await seedDeploymentBuild(container, 'gcdup', { label: 'dup3', ageHours: 24, active: true })
+    const blobDigest = digestFor('dup-layer')
+    await pool.query(
+      `insert into plane_team_image_blobs
+         (team_id, registry, repository, image_digest, digest, bytes)
+       values ($1,$2,$3,$4,$5,256)`,
+      [team, REGISTRY, `${team}/gcdup`, sharedDigest, blobDigest]
+    )
+    const blobRows = async () =>
+      (
+        await pool.query(
+          `select count(*)::int as n from plane_team_image_blobs
+            where registry=$1 and repository=$2 and image_digest=$3`,
+          [REGISTRY, `${team}/gcdup`, sharedDigest]
+        )
+      ).rows[0].n as number
+    const recordedTags = async () =>
+      (
+        await pool.query(
+          `select tag from plane_collected_build_image_tags
+            where registry=$1 and repository=$2 order by tag`,
+          [REGISTRY, `${team}/gcdup`]
+        )
+      ).rows.map((row: any) => row.tag as string)
+
+    const firstFake = fakeDeleter()
+    const first = await pruneBuildImageTags(pool, { keep: 0 }, firstFake.deps, { batchSize: 1 })
+    expect(first.buildImagesDeleted).toBe(1)
+    expect(first.truncated).toBe(true)
+    expect(firstFake.calls.map((entry) => entry.tag)).toEqual([older.tag])
+    expect(await collectedDigests(container.containerId)).not.toContain(sharedDigest)
+    expect((await recordedTags()).sort()).toEqual([older.tag])
+    expect(await blobRows()).toBe(1)
+
+    const secondFake = fakeDeleter()
+    const second = await pruneBuildImageTags(pool, { keep: 0 }, secondFake.deps, { batchSize: 1 })
+    expect(second.buildImagesDeleted).toBe(1)
+    expect(secondFake.calls.map((entry) => entry.tag)).toEqual([newer.tag])
+    expect(await collectedDigests(container.containerId)).toContain(sharedDigest)
+    expect((await recordedTags()).sort()).toEqual([older.tag, newer.tag].sort())
+    expect(await blobRows()).toBe(0)
+
+    const thirdFake = fakeDeleter()
+    const third = await pruneBuildImageTags(pool, { keep: 0 }, thirdFake.deps, { batchSize: 1 })
+    expect(third.buildImagesDeleted).toBe(0)
+    expect(thirdFake.calls).toEqual([])
+  })
+
+  it('keeps a digest and its blobs referenced when a sibling tag fails, then retries', async () => {
+    const container = await createContainer('gcretry')
+    const sharedDigest = digestFor('retry-shared')
+    const first = await seedDeploymentBuild(container, 'gcretry', {
+      label: 'retry1',
+      ageHours: 96,
+      digest: sharedDigest,
+    })
+    const second = await seedDeploymentBuild(container, 'gcretry', {
+      label: 'retry2',
+      ageHours: 72,
+      digest: sharedDigest,
+    })
+    await seedDeploymentBuild(container, 'gcretry', { label: 'retry3', ageHours: 24, active: true })
+    await pool.query(
+      `insert into plane_team_image_blobs
+         (team_id, registry, repository, image_digest, digest, bytes)
+       values ($1,$2,$3,$4,$5,512)`,
+      [team, REGISTRY, `${team}/gcretry`, sharedDigest, digestFor('retry-layer')]
+    )
+    const blobRows = async () =>
+      (
+        await pool.query(
+          `select count(*)::int as n from plane_team_image_blobs
+            where registry=$1 and repository=$2 and image_digest=$3`,
+          [REGISTRY, `${team}/gcretry`, sharedDigest]
+        )
+      ).rows[0].n as number
+
+    const failing = fakeDeleter((tag) =>
+      tag === second.tag ? new Error('registry unavailable') : 'deleted'
+    )
+    const report = await pruneBuildImageTags(pool, { keep: 0 }, failing.deps)
+    expect(report.buildImagesDeleted).toBe(1)
+    expect(report.buildImageDeleteFailures).toBe(1)
+    expect(failing.calls.map((entry) => entry.tag)).toEqual([first.tag, second.tag])
+    expect(await collectedDigests(container.containerId)).not.toContain(sharedDigest)
+    expect(await blobRows()).toBe(1)
+
+    const retryFake = fakeDeleter()
+    const retry = await pruneBuildImageTags(pool, { keep: 0 }, retryFake.deps)
+    expect(retry.buildImagesDeleted).toBe(1)
+    expect(retryFake.calls.map((entry) => entry.tag)).toEqual([second.tag])
+    expect(await collectedDigests(container.containerId)).toContain(sharedDigest)
+    expect(await blobRows()).toBe(0)
+  })
+
+  it('protects a shared digest across all sibling tags with idempotent sweeps', async () => {
+    const container = await createContainer('gcprot')
+    const sharedDigest = digestFor('prot-shared')
+    const first = await seedDeploymentBuild(container, 'gcprot', {
+      label: 'prot1',
+      ageHours: 96,
+      digest: sharedDigest,
+      active: true,
+    })
+    const second = await seedDeploymentBuild(container, 'gcprot', {
+      label: 'prot2',
+      ageHours: 72,
+      digest: sharedDigest,
+    })
+    await pool.query(
+      `insert into plane_team_image_blobs
+         (team_id, registry, repository, image_digest, digest, bytes)
+       values ($1,$2,$3,$4,$5,1024)`,
+      [team, REGISTRY, `${team}/gcprot`, sharedDigest, digestFor('prot-layer')]
+    )
+    for (let pass = 0; pass < 2; pass++) {
+      const fake = fakeDeleter()
+      const report = await pruneBuildImageTags(pool, { keep: 0 }, fake.deps)
+      expect(report.buildImagesDeleted).toBe(0)
+      expect(fake.calls).toEqual([])
+    }
+    expect(first.digest).toBe(sharedDigest)
+    expect(second.digest).toBe(sharedDigest)
+    expect(await collectedDigests(container.containerId)).not.toContain(sharedDigest)
+    const tags = (
+      await pool.query(
+        `select count(*)::int as n from plane_collected_build_image_tags
+          where registry=$1 and repository=$2`,
+        [REGISTRY, `${team}/gcprot`]
+      )
+    ).rows[0].n
+    expect(tags).toBe(0)
+    const blobs = (
+      await pool.query(
+        `select count(*)::int as n from plane_team_image_blobs
+          where registry=$1 and repository=$2 and image_digest=$3`,
+        [REGISTRY, `${team}/gcprot`, sharedDigest]
+      )
+    ).rows[0].n
+    expect(blobs).toBe(1)
+  })
+
+  it('skips deletion when activation commits during credential lookup', async () => {
+    const name = 'gcactrace'
+    const container = await createContainer(name)
+    const older = await seedDeploymentBuild(container, name, { label: 'act-old', ageHours: 96 })
+    const newer = await seedDeploymentBuild(container, name, {
+      label: 'act-new',
+      ageHours: 12,
+      active: true,
+    })
+    const calls: string[] = []
+    const deleteTag: BuildImageTagDeleter = async (input) => {
+      calls.push(input.tag)
+      return 'deleted'
+    }
+    const activationCommitted = deferred<void>()
+    const finishCredentials = deferred<void>()
+    const gc = pruneBuildImageTags(
+      pool,
+      { keep: 0 },
+      {
+        registry: REGISTRY,
+        deleteTag,
+        pushCredentialProvider: async (input) => {
+          if (input.buildId === older.buildId) {
+            await pool.query(
+              'update plane_containers set active_deployment_id=$2 where container_id=$1',
+              [container.containerId, older.deploymentId]
+            )
+            activationCommitted.resolve()
+            await finishCredentials.promise
+          }
+          return { registry: REGISTRY, username: 'gc-push-user', password: 'gc-push-password' }
+        },
+      },
+      { batchSize: 1 }
+    )
+    await activationCommitted.promise
+    finishCredentials.resolve()
+    const report = await gc
+    expect(newer.deploymentId).not.toBe(older.deploymentId)
+    expect(calls).toEqual([])
+    expect(report).toMatchObject({
+      buildImagesDeleted: 0,
+      buildImagesAlreadyGone: 0,
+      buildImageDeleteFailures: 0,
+    })
+    expect(await collectedDigests(container.containerId)).toEqual([])
+  })
+
+  it('serializes a winning delete with a concurrent rollback validation', async () => {
+    const name = 'gcdelrace'
+    const created = await call('POST', base, {
+      name,
+      image: `${REGISTRY}/${team}/${name}:base`,
+      ports: [{ name: 'http', containerPort: 8080 }],
+      instance: 'basic',
+    })
+    expect(created.status).toBe(201)
+    const containerId = created.body.data.container.containerId as string
+    createdContainers.push(containerId)
+    const firstDeploymentId = created.body.data.deployment.deploymentId as string
+    const firstDigest = digestFor('api-image')
+    const collected = await seedSucceededBuildForDeployment({ containerId }, name, {
+      label: 'del-old',
+      deploymentId: firstDeploymentId,
+      digest: firstDigest,
+      ageHours: 96,
+    })
+    const secondDigest = digestFor('del-new')
+    const patched = await call('PATCH', `${base}/${name}`, {
+      image: `${REGISTRY}/${team}/${name}@${secondDigest}`,
+    })
+    expect(patched.status).toBe(200)
+    const secondDeploymentId = patched.body.data.deployment.deploymentId as string
+
+    const planned = await call('GET', `${base}/${name}/rollback/${firstDeploymentId}/plan`)
+    expect(planned.status).toBe(200)
+    expect(planned.body.data.plan).toMatchObject({
+      rollbackable: true,
+      mode: 're-pull-digest',
+    })
+
+    const deleteEntered = deferred<void>()
+    const finishDelete = deferred<void>()
+    const calls: string[] = []
+    const deleteTag: BuildImageTagDeleter = async (input) => {
+      calls.push(input.tag)
+      deleteEntered.resolve()
+      await finishDelete.promise
+      return 'deleted'
+    }
+    const gc = pruneBuildImageTags(
+      pool,
+      { keep: 0 },
+      {
+        registry: REGISTRY,
+        deleteTag,
+        pushCredentialProvider: () => ({
+          registry: REGISTRY,
+          username: 'gc-push-user',
+          password: 'gc-push-password',
+        }),
+      },
+      { batchSize: 1 }
+    )
+    await deleteEntered.promise
+    const rollback = call('POST', `${base}/${name}/rollback`, {
+      deploymentId: firstDeploymentId,
+      confirmation: {
+        activeDeploymentId: planned.body.data.plan.activeDeploymentId,
+        mode: planned.body.data.plan.mode,
+        envDiff: planned.body.data.envDiff,
+      },
+    })
+    try {
+      await waitForAdvisoryWaiter(`plane-container:${team}:${cell}:${name}`)
+    } finally {
+      finishDelete.resolve()
+    }
+    const [report, refused] = await Promise.all([gc, rollback])
+    expect(calls).toEqual([collected.tag])
+    expect(report.buildImagesDeleted).toBe(1)
+    expect(await collectedDigests(containerId)).toEqual([firstDigest])
+    expect(refused.status).toBe(409)
+    expect(refused.body.error?.code ?? refused.body.code).toBe('OF_DEPLOYMENT_IMAGE_GONE')
+    const active = (
+      await pool.query('select active_deployment_id from plane_containers where container_id=$1', [
+        containerId,
+      ])
+    ).rows[0]
+    expect(active.active_deployment_id).toBe(secondDeploymentId)
+    const published = (
+      await pool.query(
+        `select count(*)::int as n from plane_container_deployments
+          where container_id=$1 and image_digest=$2 and deployment_id <> $3`,
+        [containerId, firstDigest, firstDeploymentId]
+      )
+    ).rows[0]
+    expect(published.n).toBe(0)
+  })
+
+  it('reaches later eligible tags past a protected first page within a fixed budget', async () => {
+    const container = await createContainer('gcprog')
+    // Protected oldest row: the active deployment is kept with keep=0.
+    const active = await seedDeploymentBuild(container, 'gcprog', {
+      label: 'prog-active',
+      ageHours: 96,
+      active: true,
+    })
+    // Four eligible builds share a finish time; build_id breaks the tie.
+    const eligible: SeededBuild[] = []
+    for (let i = 0; i < 4; i++) {
+      eligible.push(
+        await seedDeploymentBuild(container, 'gcprog', {
+          label: `prog-${i}`,
+          ageHours: 72,
+        })
+      )
+    }
+    eligible.sort((a, b) => (a.buildId < b.buildId ? -1 : a.buildId > b.buildId ? 1 : 0))
+    await pool.query(
+      `update plane_image_builds
+          set finished_at = now() - interval '72 hours'
+        where build_id = any($1::text[])`,
+      [eligible.map((build) => build.buildId)]
+    )
+    const fake = fakeDeleter()
+
+    const first = await pruneBuildImageTags(pool, { keep: 0 }, fake.deps, { batchSize: 1 })
+    expect(first.buildImagesDeleted).toBe(1)
+    expect(first.truncated).toBe(true)
+    expect(fake.calls.map((entry) => entry.tag)).toEqual([eligible[0]!.tag])
+
+    const second = await pruneBuildImageTags(pool, { keep: 0 }, fake.deps, { batchSize: 1 })
+    expect(second.buildImagesDeleted).toBe(1)
+    expect(fake.calls.map((entry) => entry.tag)).toEqual([eligible[0]!.tag, eligible[1]!.tag])
+
+    // Exit on the time budget after the first row of a two-row page.
+    const clock = [0, 2]
+    let tick = 0
+    const third = await pruneBuildImageTags(pool, { keep: 0 }, fake.deps, {
+      batchSize: 2,
+      budgetMs: 1,
+      now: () => clock[Math.min(tick++, clock.length - 1)]!,
+    })
+    expect(third.buildImagesDeleted).toBe(1)
+    expect(third.truncated).toBe(true)
+    expect(fake.calls.map((entry) => entry.tag)).toEqual([
+      eligible[0]!.tag,
+      eligible[1]!.tag,
+      eligible[2]!.tag,
+    ])
+
+    const fourth = await pruneBuildImageTags(pool, { keep: 0 }, fake.deps, { batchSize: 1 })
+    expect(fourth.buildImagesDeleted).toBe(1)
+    expect(fake.calls.map((entry) => entry.tag)).toEqual([
+      eligible[0]!.tag,
+      eligible[1]!.tag,
+      eligible[2]!.tag,
+      eligible[3]!.tag,
+    ])
+
+    // A further sweep finds nothing and never touches the active image.
+    const settled = await pruneBuildImageTags(pool, { keep: 0 }, fake.deps, { batchSize: 1 })
+    expect(settled.buildImagesDeleted).toBe(0)
+    expect(settled.truncated).toBe(false)
+    expect(fake.calls.map((entry) => entry.tag)).not.toContain(active.tag)
+    expect(await collectedDigests(container.containerId)).not.toContain(active.digest)
+    expect((await collectedDigests(container.containerId)).sort()).toEqual(
+      eligible.map((build) => build.digest).sort()
+    )
   })
 
   it('records already-gone tags as collected and leaves failures for retry', async () => {

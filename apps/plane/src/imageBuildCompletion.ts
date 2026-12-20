@@ -256,7 +256,7 @@ export function createImageBuildManifestVerifier(options: {
   const readCredentialProvider =
     options.readCredentialProvider ?? defaultImageBuildReadCredentialProvider
   return async (input) => {
-    let issuedCredentials: ImageBuildRegistryCredentials | null = null
+    let issuedCredentials: ImageBuildRegistryCredentials | null
     try {
       issuedCredentials = await readCredentialProvider({
         buildId: input.buildId,
@@ -345,7 +345,7 @@ export function createImageBuildManifestDeleter(options: {
   pushCredentialProvider?: ImageBuildPushCredentialProvider
 }): ImageBuildManifestDeleter {
   return async (input) => {
-    let issuedCredentials: ImageBuildRegistryCredentials | null = null
+    let issuedCredentials: ImageBuildRegistryCredentials | null
     try {
       issuedCredentials = await (options.pushCredentialProvider ?? (async () => null))({
         buildId: input.buildId,

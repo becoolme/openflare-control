@@ -104,7 +104,7 @@ it.skipIf(!hasApp)(
       const kv = (await create(base + '/kv/namespaces', {
         teamId: 'design',
         title: 'shop-kv',
-      })) as unknown as { namespace: { namespace_id: string } }
+      })) as unknown as { namespace: { namespaceId: string } }
       await create(worker + '/durable-object-classes', { className: 'Cart', enableSql: true })
       await create(worker + '/deploy-source', {
         modules: [
@@ -139,7 +139,7 @@ it.skipIf(!hasApp)(
       await signedOut.getByRole('button', { name: 'Sign in' }).waitFor()
       await checkThemes(signedOut)
       await signedOut.context().close()
-      for (const path of consoleRoutes(kv.namespace.namespace_id)) {
+      for (const path of consoleRoutes(kv.namespace.namespaceId)) {
         if (path === '/sign-in') continue
         await page.goto(origin + path, { waitUntil: 'domcontentloaded' })
         await page.getByRole('main').first().waitFor()

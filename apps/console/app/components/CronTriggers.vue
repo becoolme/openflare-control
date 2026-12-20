@@ -131,7 +131,7 @@ function remove(trigger: Trigger) {
           :aria-invalid="expressionError ? true : undefined"
           :aria-describedby="expressionError ? expressionErrorId : undefined"
         />
-        <UiButton size="sm" :disabled="busy || !expression.trim()" @click="preview"
+        <UiButton size="sm" :loading="busy" :disabled="!expression.trim()" @click="preview"
           >Preview UTC</UiButton
         >
         <UiButton

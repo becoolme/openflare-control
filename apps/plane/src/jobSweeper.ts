@@ -129,6 +129,20 @@ export async function expireUndeliveredOps(pool: Pool): Promise<OpExpiryResult> 
       )`,
     [OP_EXPIRY_BATCH]
   )
+  // An op that expired before delivery never reaches the ack path that
+  // normally collapses periodic R2 scan failures. Keep the same one-row
+  // bound here so an offline cell cannot grow the ledger every interval.
+  if ((cell.rowCount ?? 0) > 0) {
+    await pool.query(
+      `delete from plane_cell_ops o
+       using (
+         select id, row_number() over(partition by cell_id,resource_key order by seq desc) as rn
+           from plane_cell_ops
+          where kind='R2_STATS' and status in ('FAILED','EXPIRED')
+       ) ranked
+       where o.id=ranked.id and ranked.rn>1`
+    )
+  }
   return { cellOps: cell.rowCount ?? 0, d1Ops: d1.rowCount ?? 0 }
 }
 

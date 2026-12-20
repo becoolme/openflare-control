@@ -26,6 +26,7 @@ import {
   isExecutableJob,
   packEncrypted,
   packPlaintext,
+  pgDumpEnv,
   publishArtifact,
   shareArtifactWithReader,
   sweepRetention,
@@ -210,7 +211,6 @@ test('executeBackup refuses a hostile id or kind before touching the filesystem'
 test('executeBackup stages in a locally named work dir, never one derived from the id', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'br-job-work-'))
   const prevPath = process.env.PATH
-  const prevRecord = process.env.BR_RECORD
   try {
     const backupDir = join(dir, 'backups')
     const bin = join(dir, 'bin')
@@ -224,7 +224,7 @@ test('executeBackup stages in a locally named work dir, never one derived from t
       `#!/bin/sh
 for a in "$@"; do
   case "$a" in
-    --file=*) printf '%s' "\${a#--file=}" > "$BR_RECORD" ;;
+    --file=*) printf '%s' "\${a#--file=}" > ${JSON.stringify(record)} ;;
   esac
 done
 exit 1
@@ -232,7 +232,6 @@ exit 1
     )
     await chmod(join(bin, 'pg_dump'), 0o755)
     process.env.PATH = `${bin}:${prevPath}`
-    process.env.BR_RECORD = record
     const jobId = 'ab12cd34ef56ab78cd90ef1234'
     const config = {
       backupDir,
@@ -262,8 +261,6 @@ exit 1
   } finally {
     if (prevPath === undefined) delete process.env.PATH
     else process.env.PATH = prevPath
-    if (prevRecord === undefined) delete process.env.BR_RECORD
-    else process.env.BR_RECORD = prevRecord
     await rm(dir, { recursive: true, force: true })
   }
 })
@@ -335,7 +332,6 @@ printf 'dump' > "$out"
 test('pg_dump receives the connect and lock fast-fail budgets', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'br-pg-budgets-'))
   const prevPath = process.env.PATH
-  const prevRecord = process.env.BR_RECORD
   try {
     const backupDir = join(dir, 'backups')
     const bin = join(dir, 'bin')
@@ -348,7 +344,8 @@ test('pg_dump receives the connect and lock fast-fail budgets', async () => {
 {
   echo "args:$*"
   echo "connect:$PGCONNECT_TIMEOUT"
-} > "$BR_RECORD"
+  echo "password:$PGPASSWORD"
+} > ${JSON.stringify(record)}
 out=''
 for a in "$@"; do
   case "$a" in
@@ -361,7 +358,6 @@ printf 'dump' > "$out"
     )
     await chmod(join(bin, 'pg_dump'), 0o755)
     process.env.PATH = `${bin}:${prevPath}`
-    process.env.BR_RECORD = record
 
     await executeBackup({
       config: {
@@ -382,11 +378,128 @@ printf 'dump' > "$out"
     const invocation = await readFile(record, 'utf8')
     assert.match(invocation, /--lock-wait-timeout=120000/, 'lock budget reaches pg_dump in ms')
     assert.match(invocation, /^connect:11$/m, 'connect budget rounds up to whole libpq seconds')
+    assert.match(invocation, /^password:p$/m, 'pg_dump receives the password in its child env only')
   } finally {
     if (prevPath === undefined) delete process.env.PATH
     else process.env.PATH = prevPath
-    if (prevRecord === undefined) delete process.env.BR_RECORD
-    else process.env.BR_RECORD = prevRecord
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('the pg_dump environment builder copies only allowlisted keys', () => {
+  const sourceEnv = {
+    PATH: '/usr/bin',
+    HOME: '/home/runner',
+    LANG: 'C.UTF-8',
+    LC_ALL: 'C.UTF-8',
+    LC_CTYPE: 'C.UTF-8',
+    TZ: 'UTC',
+    PGSSLMODE: 'verify-full',
+    PGSSLROOTCERT: '/etc/ssl/ca.pem',
+    PGSSLCERT: '/etc/ssl/client.pem',
+    PGSSLKEY: '/etc/ssl/client.key',
+    PGSSLCRL: '/etc/ssl/crl.pem',
+    RANDOM_RUNNER_SETTING: 'must-not-leak',
+    PGHOST: 'stray-host',
+    PGPORT: '6543',
+    PGUSER: 'stray-user',
+    PGDATABASE: 'stray-db',
+    PGOPTIONS: '-c search_path=evil',
+    PGSERVICE: 'stray-service',
+    PGPASSFILE: '/stray/pass',
+    PGSSLPASSWORD: 'stray-ssl-password',
+  }
+  const env = pgDumpEnv({ pg: { password: 'secret' } }, 30, sourceEnv)
+  assert.deepEqual(env, {
+    PATH: '/usr/bin',
+    HOME: '/home/runner',
+    LANG: 'C.UTF-8',
+    LC_ALL: 'C.UTF-8',
+    LC_CTYPE: 'C.UTF-8',
+    TZ: 'UTC',
+    PGSSLMODE: 'verify-full',
+    PGSSLROOTCERT: '/etc/ssl/ca.pem',
+    PGSSLCERT: '/etc/ssl/client.pem',
+    PGSSLKEY: '/etc/ssl/client.key',
+    PGSSLCRL: '/etc/ssl/crl.pem',
+    PGPASSWORD: 'secret',
+    PGCONNECT_TIMEOUT: '30',
+  })
+})
+
+test('pg_dump receives only the allowlisted environment plus its connection settings', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'br-pg-env-'))
+  const prevPath = process.env.PATH
+  const injected = {
+    RANDOM_RUNNER_SETTING: 'must-not-leak',
+    BR_RECORD: 'must-not-leak',
+    PGHOST: 'stray-host',
+    PGPORT: '6543',
+    PGUSER: 'stray-user',
+    PGDATABASE: 'stray-db',
+    PGOPTIONS: '-c search_path=evil',
+    PGSERVICE: 'stray-service',
+    PGPASSFILE: '/stray/pass',
+    PGSSLPASSWORD: 'stray-ssl-password',
+    PGSSLROOTCERT: '/etc/ssl/custom-ca.pem',
+    PGSSLMODE: 'verify-full',
+  }
+  const previous = new Map()
+  for (const [name, value] of Object.entries(injected)) {
+    previous.set(name, process.env[name])
+    process.env[name] = value
+  }
+  try {
+    const backupDir = join(dir, 'backups')
+    const bin = join(dir, 'bin')
+    const record = join(dir, 'pg-env.json')
+    await mkdir(backupDir)
+    await mkdir(bin)
+    await writeFile(
+      join(bin, 'pg_dump'),
+      `#!/usr/bin/env node
+require('node:fs').writeFileSync(${JSON.stringify(record)}, JSON.stringify(process.env))
+process.exit(1)
+`
+    )
+    await chmod(join(bin, 'pg_dump'), 0o755)
+    process.env.PATH = `${bin}:${prevPath}`
+
+    await assert.rejects(
+      () =>
+        executeBackup({
+          config: {
+            backupDir,
+            stateDir: join(dir, 'state'),
+            pg: { host: 'db', port: 5432, user: 'u', database: 'd', password: 'pw' },
+            ageRecipients: [],
+            allowPlaintext: true,
+            ageBin: 'age',
+          },
+          kind: 'manual',
+          jobId: 'ab12cd34ef56ab78cd90ef1234',
+          logger: { log() {} },
+        }),
+      /pg_dump failed/
+    )
+
+    const childEnv = JSON.parse(await readFile(record, 'utf8'))
+    assert.equal(childEnv.PGPASSWORD, 'pw')
+    assert.equal(childEnv.PGCONNECT_TIMEOUT, '30')
+    assert.equal(childEnv.PGSSLMODE, 'verify-full')
+    assert.equal(childEnv.PGSSLROOTCERT, '/etc/ssl/custom-ca.pem')
+    assert.equal(childEnv.PATH, process.env.PATH)
+    for (const key of Object.keys(injected)) {
+      if (key === 'PGSSLMODE' || key === 'PGSSLROOTCERT') continue
+      assert.equal(childEnv[key], undefined, `pg_dump received stray variable ${key}`)
+    }
+  } finally {
+    if (prevPath === undefined) delete process.env.PATH
+    else process.env.PATH = prevPath
+    for (const [name, value] of previous) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
     await rm(dir, { recursive: true, force: true })
   }
 })
@@ -446,6 +559,45 @@ test('config fails loudly on missing credentials and keeps upload destinations o
     S3_SECRET_KEY: 'sk',
   })
   assert.equal('s3' in withLegacyS3Env, false)
+})
+
+test('config reads the Postgres password from BACKUP_PG_PASSWORD_FILE first', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'br-pg-secret-'))
+  try {
+    const file = join(dir, 'postgres_password')
+    await writeFile(file, 'file-secret\n', { mode: 0o600 })
+    const fromFile = loadConfig({
+      BACKUP_TOKEN: 'x'.repeat(32),
+      BACKUP_PG_PASSWORD_FILE: file,
+      PGPASSWORD: 'env-secret',
+    })
+    assert.equal(fromFile.pg.password, 'file-secret', 'the file secret wins over legacy env')
+    assert.equal('PGPASSWORD' in fromFile, false)
+
+    await writeFile(file, '\n')
+    assert.throws(
+      () =>
+        loadConfig({
+          BACKUP_TOKEN: 'x'.repeat(32),
+          BACKUP_PG_PASSWORD_FILE: file,
+          PGPASSWORD: 'env-secret',
+        }),
+      /BACKUP_PG_PASSWORD_FILE is empty/
+    )
+
+    const legacyFile = join(dir, 'legacy_password')
+    await writeFile(legacyFile, 'legacy-file-secret', { mode: 0o600 })
+    assert.equal(
+      loadConfig({ BACKUP_TOKEN: 'x'.repeat(32), PGPASSWORD_FILE: legacyFile }).pg.password,
+      'legacy-file-secret'
+    )
+    assert.equal(
+      loadConfig({ BACKUP_TOKEN: 'x'.repeat(32), PGPASSWORD: 'legacy-env' }).pg.password,
+      'legacy-env'
+    )
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })
 
 test('config integer ranges reject garbage', () => {

@@ -1,15 +1,21 @@
 <script setup lang="ts">
 import { nextTick, useTemplateRef } from 'vue'
 import { useVisiblePolling } from '~/composables/useVisiblePolling'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { sameVersionValue } from '~/utils/versionDiff'
 import { formatBytes } from '~/utils/format'
+import type { VolumeRestore } from '~/types/generated/plane-openapi.v1'
+import { useI18n } from '~/composables/useI18n'
 import {
   backupFailure,
   backupStatusTone,
   policyFormFrom,
   policyPayload,
   policySummary,
+  restorableBackup,
   restoreApplyCommand,
   restoreCommand,
+  restoreEvidence,
   unavailableReason,
   type BackupableVolume,
   type PolicyFieldErrorKey,
@@ -26,6 +32,7 @@ const fmtUsed = (v: BackupableVolume) => (v.usedBytes == null ? '—' : formatBy
  * manages per-volume policies, manual runs and the backup history.
  */
 const action = useAction()
+const { t } = useI18n()
 const { copy } = useCopy()
 const { data, pending, error, refresh } = useLazyAsyncData('volume-backups', () =>
   consoleApi<{ volumes: BackupableVolume[]; readiness: VolumeBackupReadiness }>(
@@ -75,6 +82,11 @@ const fmtBytes = (n: number | null | undefined) => {
 const policyOpen = ref(false)
 const policyFormEl = useTemplateRef<HTMLFormElement>('policyFormEl')
 const form = reactive<PolicyForm>(policyFormFrom([]))
+const policyBaseline = ref<PolicyForm>(policyFormFrom([]))
+const policyDirty = computed(
+  () => policyOpen.value && !sameVersionValue(form, policyBaseline.value)
+)
+useDirtyGuard(policyDirty, { contextSensitive: false })
 const policyErrors = ref<string[]>([])
 const policyFieldErrors = reactive<Record<PolicyFieldErrorKey, string>>({
   intervalHours: '',
@@ -102,6 +114,7 @@ const confirmRemovePolicy = ref(false)
 function openPolicy() {
   confirmRemovePolicy.value = false
   Object.assign(form, policyFormFrom(selectedVolumes.value))
+  policyBaseline.value = JSON.parse(JSON.stringify(form)) as PolicyForm
   policyErrors.value = []
   clearPolicyFieldErrors()
   policyOpen.value = true
@@ -172,9 +185,13 @@ async function runNow(v: BackupableVolume) {
 }
 
 // ---- history ----
+type HistoryFilter = 'all' | 'recoverable' | 'protected'
 const historyFor = shallowRef<BackupableVolume | null>(null)
 const history = ref<VolumeBackup[] | null>(null)
 const historyError = ref<string | null>(null)
+const historyNextCursor = ref<string | null>(null)
+const historyFilter = ref<HistoryFilter>('all')
+const historyLoadingMore = ref(false)
 let historySeq = 0
 function closeHistory() {
   if (action.pending.value) return
@@ -184,16 +201,59 @@ function closeHistory() {
 function historyRequestCurrent(volumeId: string, seq: number) {
   return seq === historySeq && historyFor.value?.volumeId === volumeId
 }
-async function fetchHistory(volumeId: string, seq: number) {
+function historyPath(volumeId: string, cursor?: string) {
+  const query = new URLSearchParams()
+  if (historyFilter.value !== 'all') query.set('filter', historyFilter.value)
+  if (cursor) query.set('cursor', cursor)
+  const suffix = query.toString()
+  return `/api/v1/backups/volumes/${encodeURIComponent(volumeId)}/history${suffix ? `?${suffix}` : ''}`
+}
+async function fetchHistory(volumeId: string, seq: number, cursor?: string) {
+  const append = cursor !== undefined
+  if (append) historyLoadingMore.value = true
   try {
-    const res = await consoleApi<{ backups: VolumeBackup[] }>(
-      `/api/v1/backups/volumes/${encodeURIComponent(volumeId)}/history`
+    const res = await consoleApi<{ backups: VolumeBackup[]; nextCursor?: string | null }>(
+      historyPath(volumeId, cursor)
     )
-    if (historyRequestCurrent(volumeId, seq)) history.value = res.backups
+    if (!historyRequestCurrent(volumeId, seq)) return
+    if (append) {
+      const loaded = history.value ?? []
+      const seen = new Set(loaded.map((entry) => entry.id))
+      history.value = [...loaded, ...res.backups.filter((entry) => !seen.has(entry.id))]
+    } else {
+      history.value = res.backups
+    }
+    historyNextCursor.value = res.nextCursor ?? null
   } catch (e) {
     if (historyRequestCurrent(volumeId, seq))
       historyError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    if (historyRequestCurrent(volumeId, seq)) historyLoadingMore.value = false
   }
+}
+function reloadHistory() {
+  const v = historyFor.value
+  if (!v) return
+  const seq = ++historySeq
+  history.value = null
+  historyError.value = null
+  historyNextCursor.value = null
+  historyLoadingMore.value = false
+  protectError.value = null
+  void fetchHistory(v.volumeId, seq)
+}
+function changeHistoryFilter(value: unknown) {
+  const next: HistoryFilter = value === 'recoverable' || value === 'protected' ? value : 'all'
+  if (next === historyFilter.value) return
+  historyFilter.value = next
+  reloadHistory()
+}
+function loadMoreHistory() {
+  const v = historyFor.value
+  const cursor = historyNextCursor.value
+  if (!v || !cursor || historyLoadingMore.value) return
+  historyError.value = null
+  void fetchHistory(v.volumeId, historySeq, cursor)
 }
 function openHistory(v: BackupableVolume) {
   const volumeId = v.volumeId
@@ -201,6 +261,9 @@ function openHistory(v: BackupableVolume) {
   historyFor.value = v
   history.value = null
   historyError.value = null
+  historyNextCursor.value = null
+  historyFilter.value = 'all'
+  historyLoadingMore.value = false
   protectError.value = null
   void fetchHistory(volumeId, seq)
 }
@@ -226,6 +289,158 @@ async function toggleProtected(b: VolumeBackup) {
   const item = history.value?.find((entry) => entry.id === b.id)
   if (item) Object.assign(item, done.backup)
   await refresh()
+}
+
+// ---- cell-executed staged restore ----
+const RESTORE_RESUMABLE_STATUSES = new Set<VolumeRestore['status']>([
+  'PREPARE_PENDING',
+  'PREPARING',
+  'READY',
+  'APPLY_PENDING',
+  'APPLYING',
+])
+const RESTORE_POLL_STATUSES = new Set<VolumeRestore['status']>([
+  'PREPARE_PENDING',
+  'PREPARING',
+  'APPLY_PENDING',
+  'APPLYING',
+])
+const restoreBackup = shallowRef<VolumeBackup | null>(null)
+const restore = ref<VolumeRestore | null>(null)
+const restoreLoading = ref(false)
+const restoreError = ref<string | null>(null)
+const restoreRecipient = ref('')
+const applyStageInput = ref('')
+let restoreSeq = 0
+let restoreFetchSeq = 0
+
+const restoreVolumePath = (volumeId: string) =>
+  `/api/v1/backups/volumes/${encodeURIComponent(volumeId)}`
+const restoreErrorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e))
+const restoreStageMatches = computed(
+  () => !!restore.value?.stageId && applyStageInput.value.trim() === restore.value.stageId
+)
+const restoreForOtherBackup = computed(
+  () =>
+    !!restore.value &&
+    !!restoreBackup.value &&
+    restore.value.backupId !== restoreBackup.value.id &&
+    RESTORE_RESUMABLE_STATUSES.has(restore.value.status)
+)
+const restorePolling = computed(
+  () => !!restore.value && RESTORE_POLL_STATUSES.has(restore.value.status)
+)
+useVisiblePolling(() => void refreshRestore(), 1500, restorePolling)
+
+function closeRestore() {
+  if (action.pending.value) return
+  ++restoreSeq
+  ++restoreFetchSeq
+  restoreBackup.value = null
+  restore.value = null
+  restoreLoading.value = false
+  restoreError.value = null
+  restoreRecipient.value = ''
+  applyStageInput.value = ''
+}
+
+function resetRestoreForm() {
+  restore.value = null
+  restoreError.value = null
+  restoreRecipient.value = ''
+  applyStageInput.value = ''
+}
+
+async function openRestore(b: VolumeBackup) {
+  const seq = ++restoreSeq
+  restoreBackup.value = b
+  resetRestoreForm()
+  restoreLoading.value = true
+  try {
+    const res = await consoleApi<{ restores: VolumeRestore[] }>(
+      `${restoreVolumePath(b.volumeId)}/restores`
+    )
+    if (seq !== restoreSeq || restoreBackup.value?.id !== b.id) return
+    const swapRestores = res.restores.filter((entry) => entry.applyMode === 'swap-existing')
+    restore.value =
+      swapRestores.find((entry) => RESTORE_RESUMABLE_STATUSES.has(entry.status)) ??
+      swapRestores.find((entry) => entry.backupId === b.id) ??
+      null
+  } catch (e) {
+    if (seq === restoreSeq && restoreBackup.value?.id === b.id)
+      restoreError.value = restoreErrorMessage(e)
+  } finally {
+    if (seq === restoreSeq) restoreLoading.value = false
+  }
+}
+
+async function refreshRestore() {
+  const backup = restoreBackup.value
+  const current = restore.value
+  if (!backup || !current) return
+  const seq = restoreSeq
+  const fetchSeq = ++restoreFetchSeq
+  try {
+    const res = await consoleApi<{ restore: VolumeRestore }>(
+      `${restoreVolumePath(backup.volumeId)}/restores/${encodeURIComponent(current.id)}`
+    )
+    if (fetchSeq === restoreFetchSeq && seq === restoreSeq && restore.value?.id === current.id) {
+      restore.value = res.restore
+      restoreError.value = null
+    }
+  } catch (e) {
+    if (fetchSeq === restoreFetchSeq && seq === restoreSeq && restore.value?.id === current.id)
+      restoreError.value = restoreErrorMessage(e)
+  }
+}
+
+async function prepareRestore() {
+  const backup = restoreBackup.value
+  if (!backup || action.pending.value) return
+  restoreError.value = null
+  const done = await action.run(
+    () =>
+      consoleApi<{ restore: VolumeRestore }>(
+        `${restoreVolumePath(backup.volumeId)}/backups/${encodeURIComponent(backup.id)}/restore`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ recipientPublicKey: restoreRecipient.value.trim() }),
+        }
+      ),
+    { success: t('volumeRestore.prepareStarted') }
+  )
+  if (done === undefined) {
+    restoreError.value = action.error.value
+    return
+  }
+  restore.value = done.restore
+  applyStageInput.value = ''
+  void refreshRestore()
+}
+
+async function applyRestore() {
+  const backup = restoreBackup.value
+  const current = restore.value
+  if (!backup || !current?.stageId || !restoreStageMatches.value || action.pending.value) return
+  restoreError.value = null
+  const done = await action.run(
+    () =>
+      consoleApi<{ restore: VolumeRestore }>(
+        `${restoreVolumePath(backup.volumeId)}/restores/${encodeURIComponent(current.id)}/apply`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ confirm: true, stageId: current.stageId }),
+        }
+      ),
+    { success: t('volumeRestore.applyStarted') }
+  )
+  if (done === undefined) {
+    restoreError.value = action.error.value
+    return
+  }
+  restore.value = done.restore
+  applyStageInput.value = ''
+  void refreshRestore()
 }
 </script>
 
@@ -269,131 +484,136 @@ async function toggleProtected(b: VolumeBackup) {
         >Set backup policy{{ selected.length ? ` (${selected.length})` : '' }}</UiButton
       >
     </div>
-    <table class="tbl vb-tbl">
-      <thead>
-        <tr>
-          <th style="width: 32px">
-            <input
-              type="checkbox"
-              aria-label="Select all volumes"
-              :checked="allSelected"
-              :disabled="selectableIds.length === 0"
-              @change="toggleAll(($event.target as HTMLInputElement).checked)"
-            />
-          </th>
-          <th>Team</th><th>Container</th><th>Volume</th><th>Mount path</th
-          ><th title="Allocated quota">Capacity</th
-          ><th title="On-disk usage last reported by the cell">Used</th><th>Cell</th
-          ><th>Capability</th><th>Policy</th><th>Last backup</th><th style="text-align: right"></th>
-        </tr>
-      </thead>
-      <tbody>
-        <UiSkeletonRows v-if="pending && !data" :cols="11" />
-        <tr v-else-if="error">
-          <td colspan="12" style="padding: 18px; color: var(--err)"
-            ><span role="alert">{{ error.message }}</span
-            ><UiButton
-              variant="secondary"
-              size="sm"
-              style="margin-left: 10px"
-              :disabled="pending"
-              @click="refresh()"
-              >Retry</UiButton
-            ></td
-          >
-        </tr>
-        <tr v-else-if="volumes.length === 0">
-          <td colspan="12" class="muted" style="padding: 18px">
-            No container volumes. Volumes are declared when a container is created.
-          </td>
-        </tr>
-        <tr v-for="v in volumes" v-else :key="v.volumeId" :data-volume="v.volumeId">
-          <td>
-            <input
-              type="checkbox"
-              :aria-label="`Select ${v.containerName}/${v.name}`"
-              :checked="selected.includes(v.volumeId)"
-              :disabled="!selectable(v)"
-              @change="toggle(v.volumeId, ($event.target as HTMLInputElement).checked)"
-            />
-          </td>
-          <td class="sm mono">{{ v.teamId }}</td>
-          <td
-            ><span class="nm">{{ v.containerName }}</span></td
-          >
-          <td class="mono">
-            {{ v.name }}
-            <span v-if="v.deleted" class="st err vb-deleted" style="font-size: 11.5px"
-              ><i></i>Volume deleted</span
+    <div style="overflow-x: auto">
+      <table class="tbl vb-tbl">
+        <thead>
+          <tr>
+            <th style="width: 32px">
+              <input
+                type="checkbox"
+                aria-label="Select all volumes"
+                :checked="allSelected"
+                :disabled="selectableIds.length === 0"
+                @change="toggleAll(($event.target as HTMLInputElement).checked)"
+              />
+            </th>
+            <th>Team</th><th>Container</th><th>Volume</th><th>Mount path</th
+            ><th title="Allocated quota">Capacity</th
+            ><th title="On-disk usage last reported by the cell">Used</th><th>Cell</th
+            ><th>Capability</th><th>Policy</th><th>Last backup</th
+            ><th style="text-align: right"></th>
+          </tr>
+        </thead>
+        <tbody>
+          <UiSkeletonRows v-if="pending && !data" :cols="12" />
+          <tr v-else-if="error">
+            <td colspan="12" style="padding: 18px; color: var(--err)"
+              ><span role="alert">{{ error.message }}</span
+              ><UiButton
+                variant="secondary"
+                size="sm"
+                style="margin-left: 10px"
+                :disabled="pending"
+                @click="refresh()"
+                >Retry</UiButton
+              ></td
             >
-          </td>
-          <td class="sm mono">{{ v.mountPath ?? '—' }}</td>
-          <td class="num" :title="v.sizeGb ? `${v.sizeGb} GB allocated` : undefined">{{
-            v.sizeGb ? `${v.sizeGb} GB` : '—'
-          }}</td>
-          <td
-            class="num"
-            data-used
-            :title="
-              v.usedBytesAt
-                ? `Reported ${new Date(v.usedBytesAt).toLocaleString()}`
-                : 'Not reported yet'
-            "
-          >
-            {{ fmtUsed(v) }}
-          </td>
-          <td class="sm mono">{{ v.cellId }}</td>
-          <td class="sm">
-            <span v-if="v.capability" style="color: var(--ok)">supported</span>
-            <span
-              v-else
-              class="muted"
-              title="The cell has not enabled volume backups (cell-init sets [standalone] volume_backup = true)"
-              >unsupported</span
+          </tr>
+          <tr v-else-if="volumes.length === 0">
+            <td colspan="12" class="muted" style="padding: 18px">
+              No container volumes. Volumes are declared when a container is created.
+            </td>
+          </tr>
+          <tr v-for="v in volumes" v-else :key="v.volumeId" :data-volume="v.volumeId">
+            <td>
+              <input
+                type="checkbox"
+                :aria-label="`Select ${v.containerName}/${v.name}`"
+                :checked="selected.includes(v.volumeId)"
+                :disabled="!selectable(v)"
+                @change="toggle(v.volumeId, ($event.target as HTMLInputElement).checked)"
+              />
+            </td>
+            <td class="sm mono">{{ v.teamId }}</td>
+            <td
+              ><span class="nm">{{ v.containerName }}</span></td
             >
-          </td>
-          <td class="sm" data-policy>{{ policySummary(v.policy) }}</td>
-          <td class="sm" data-last>
-            <template v-if="v.lastBackup">
-              <span
-                class="st"
-                :class="backupStatusTone(v.lastBackup.status)"
-                style="font-size: 12px"
-                ><i></i>{{ v.lastBackup.status.toLowerCase() }}</span
+            <td class="mono">
+              {{ v.name }}
+              <span v-if="v.deleted" class="st err vb-deleted" style="font-size: 11.5px"
+                ><i></i>Volume deleted</span
               >
-              <div class="muted">{{
-                fmtDate(v.lastBackup.finishedAt ?? v.lastBackup.createdAt)
-              }}</div>
-              <div v-if="v.lastBackup.bytes != null" class="muted" data-last-bytes>
-                archive <UiNum :value="v.lastBackup.bytes" kind="bytes" />
-              </div>
-              <div
-                v-if="backupFailure(v.lastBackup)"
-                class="vb-err"
-                :title="v.lastBackup.error ?? ''"
-              >
-                <span v-if="v.lastBackup.errorCode" class="mono">{{ v.lastBackup.errorCode }}</span>
-                {{ backupFailure(v.lastBackup)!.message }}
-              </div>
-            </template>
-            <span v-else class="muted">never</span>
-          </td>
-          <td style="text-align: right; white-space: nowrap">
-            <UiButton
-              size="sm"
-              :disabled="!!unavailableReason(v, readiness) || v.active || action.pending.value"
+            </td>
+            <td class="sm mono">{{ v.mountPath ?? '—' }}</td>
+            <td class="num" :title="v.sizeGb ? `${v.sizeGb} GB allocated` : undefined">{{
+              v.sizeGb ? `${v.sizeGb} GB` : '—'
+            }}</td>
+            <td
+              class="num"
+              data-used
               :title="
-                unavailableReason(v, readiness) ??
-                (v.active ? 'A backup is running' : 'Back up now')
+                v.usedBytesAt
+                  ? `Reported ${new Date(v.usedBytesAt).toLocaleString()}`
+                  : 'Not reported yet'
               "
-              @click="runNow(v)"
-              >{{ v.active ? 'Running…' : 'Run now' }}</UiButton
             >
-            <UiButton size="sm" variant="secondary" @click="openHistory(v)">History</UiButton>
-          </td>
-        </tr>
-      </tbody>
-    </table>
+              {{ fmtUsed(v) }}
+            </td>
+            <td class="sm mono">{{ v.cellId }}</td>
+            <td class="sm">
+              <span v-if="v.capability" style="color: var(--ok)">supported</span>
+              <span
+                v-else
+                class="muted"
+                title="The cell has not enabled volume backups (cell-init sets [standalone] volume_backup = true)"
+                >unsupported</span
+              >
+            </td>
+            <td class="sm" data-policy>{{ policySummary(v.policy) }}</td>
+            <td class="sm" data-last>
+              <template v-if="v.lastBackup">
+                <span
+                  class="st"
+                  :class="backupStatusTone(v.lastBackup.status)"
+                  style="font-size: 12px"
+                  ><i></i>{{ v.lastBackup.status.toLowerCase() }}</span
+                >
+                <div class="muted">{{
+                  fmtDate(v.lastBackup.finishedAt ?? v.lastBackup.createdAt)
+                }}</div>
+                <div v-if="v.lastBackup.bytes != null" class="muted" data-last-bytes>
+                  archive <UiNum :value="v.lastBackup.bytes" kind="bytes" />
+                </div>
+                <div
+                  v-if="backupFailure(v.lastBackup)"
+                  class="vb-err"
+                  :title="v.lastBackup.error ?? ''"
+                >
+                  <span v-if="v.lastBackup.errorCode" class="mono">{{
+                    v.lastBackup.errorCode
+                  }}</span>
+                  {{ backupFailure(v.lastBackup)!.message }}
+                </div>
+              </template>
+              <span v-else class="muted">never</span>
+            </td>
+            <td style="text-align: right; white-space: nowrap">
+              <UiButton
+                size="sm"
+                :disabled="!!unavailableReason(v, readiness) || v.active || action.pending.value"
+                :title="
+                  unavailableReason(v, readiness) ??
+                  (v.active ? 'A backup is running' : 'Back up now')
+                "
+                @click="runNow(v)"
+                >{{ v.active ? 'Running…' : 'Run now' }}</UiButton
+              >
+              <UiButton size="sm" variant="secondary" @click="openHistory(v)">History</UiButton>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
   </section>
 
   <UiDialog
@@ -640,6 +860,20 @@ async function toggleProtected(b: VolumeBackup) {
   >
     <template #title>History · {{ historyFor?.containerName }}/{{ historyFor?.name }}</template>
     <div class="dlg-body vb-history" data-history>
+      <div class="vb-history-bar">
+        <label class="vb-history-filter"
+          >Show
+          <UiSelect
+            :model-value="historyFilter"
+            aria-label="Filter backup history"
+            @update:model-value="changeHistoryFilter"
+          >
+            <option value="all">All attempts</option>
+            <option value="recoverable">Recoverable only</option>
+            <option value="protected">Protected only</option>
+          </UiSelect>
+        </label>
+      </div>
       <p v-if="historyError" role="alert" style="color: var(--err); margin: 0">{{
         historyError
       }}</p>
@@ -647,9 +881,9 @@ async function toggleProtected(b: VolumeBackup) {
         protectError
       }}</p>
       <p v-if="!history && !historyError" class="muted" style="margin: 0">Loading…</p>
-      <p v-else-if="history && history.length === 0" class="muted" style="margin: 0"
-        >No backups yet.</p
-      >
+      <p v-else-if="history && history.length === 0" class="muted" style="margin: 0">{{
+        historyFilter === 'all' ? 'No backups yet.' : 'No backups match this filter.'
+      }}</p>
       <div v-for="b in history ?? []" :key="b.id" class="vb-entry" :data-backup="b.id">
         <div class="vb-entry-h">
           <span class="st" :class="backupStatusTone(b.status)" style="font-size: 12.5px"
@@ -681,6 +915,16 @@ async function toggleProtected(b: VolumeBackup) {
         </dl>
         <div v-if="b.status === 'DONE' && !b.deletedAt" class="vb-protect">
           <UiButton
+            v-if="restorableBackup(b)"
+            size="sm"
+            variant="primary"
+            type="button"
+            :disabled="action.pending.value"
+            :data-restore-open="b.id"
+            @click="openRestore(b)"
+            >{{ t('volumeRestore.open') }}</UiButton
+          >
+          <UiButton
             size="sm"
             variant="secondary"
             type="button"
@@ -708,16 +952,240 @@ async function toggleProtected(b: VolumeBackup) {
           >
         </div>
       </div>
+      <div v-if="history && historyNextCursor" class="vb-history-pager">
+        <UiButton
+          size="sm"
+          variant="secondary"
+          type="button"
+          :disabled="historyLoadingMore"
+          @click="loadMoreHistory"
+          >{{ historyLoadingMore ? 'Loading older backups…' : 'Load older backups' }}</UiButton
+        >
+      </div>
       <p
         v-if="history && history.some((b) => restoreCommand(b))"
         class="dlg-hint"
         style="margin: 0"
       >
-        Run both commands on the cell host that owns the volume. Prepare leaves the live volume
-        untouched; apply requires the container to be stopped, keeps the old volume as an automatic
-        pre-restore backup, and rolls back if the swap fails. The download link expires after an
-        hour; reopen this history for a fresh one.
+        Offline/disaster-recovery fallback: run both commands on the cell host that owns the volume.
+        Prepare leaves the live volume untouched; apply requires the container to be stopped, keeps
+        the old volume as an automatic pre-restore backup, and rolls back if the swap fails. Each
+        loaded page carries its own download links, which expire after an hour; reload or reopen
+        this history for fresh ones.
       </p>
+    </div>
+  </UiDialog>
+
+  <UiDialog
+    :open="restoreBackup"
+    width="min(620px, 100%)"
+    :static="action.pending.value"
+    @close="closeRestore"
+  >
+    <template #title>{{
+      t('volumeRestore.title', {
+        container: restoreBackup?.containerName ?? '',
+        volume: restoreBackup?.volumeName ?? '',
+      })
+    }}</template>
+    <div class="vb-restore-dialog" data-restore-dialog>
+      <p v-if="restoreLoading" class="dlg-body muted" style="margin: 0; padding-bottom: 18px">{{
+        t('common.loading')
+      }}</p>
+      <p
+        v-if="restoreError"
+        class="dlg-body"
+        role="alert"
+        data-restore-error
+        style="color: var(--err); font-size: 12.5px; margin: 0"
+        >{{ restoreError }}</p
+      >
+
+      <template v-if="!restoreLoading && restore">
+        <div class="dlg-body">
+          <div class="vb-restore-status" :data-restore-status="restore.status">
+            <span class="st" :class="backupStatusTone(restore.status)" style="font-size: 12.5px"
+              ><i></i>{{ restore.status.toLowerCase().replaceAll('_', ' ') }}</span
+            >
+            <span class="sm mono muted">{{ restore.id }}</span>
+            <span class="sm muted"
+              >{{ t('volumeRestore.backup') }}
+              <span class="mono">{{ restore.backupId }}</span></span
+            >
+            <span class="sm muted"
+              >{{ t('common.cell') }} <span class="mono">{{ restore.targetCellId }}</span></span
+            >
+          </div>
+          <p v-if="restoreForOtherBackup" class="dlg-hint" data-restore-other-backup>
+            {{ t('volumeRestore.otherBackup', { backup: restore.backupId }) }}
+          </p>
+        </div>
+
+        <template v-if="restore.status === 'READY'">
+          <div class="dlg-body">
+            <dl class="vb-kv" data-restore-evidence>
+              <template v-if="restore.stageId"
+                ><dt>{{ t('volumeRestore.stageId') }}</dt
+                ><dd class="mono" data-restore-stage-id>{{ restore.stageId }}</dd></template
+              >
+              <template v-if="restoreEvidence(restore.prepareResult).fileCount != null"
+                ><dt>{{ t('volumeRestore.files') }}</dt
+                ><dd data-restore-prepare-file-count>{{
+                  restoreEvidence(restore.prepareResult).fileCount
+                }}</dd></template
+              >
+              <template v-if="restoreEvidence(restore.prepareResult).bytes != null"
+                ><dt>{{ t('volumeRestore.bytes') }}</dt
+                ><dd
+                  ><UiNum
+                    :value="restoreEvidence(restore.prepareResult).bytes!"
+                    kind="bytes"
+                    data-restore-prepare-bytes /></dd
+              ></template>
+            </dl>
+            <p class="muted" style="font-size: 13px; margin: 0" data-restore-ready-copy>
+              {{ t('volumeRestore.readyCopy') }}
+            </p>
+          </div>
+          <form class="dlg-body" data-restore-apply-form @submit.prevent="applyRestore">
+            <label class="dlg-field"
+              >{{ t('volumeRestore.confirmStage') }}
+              <input
+                v-model="applyStageInput"
+                class="inp mono"
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                required
+                autofocus
+                data-restore-stage-input
+              />
+            </label>
+            <div class="dlg-acts">
+              <UiButton
+                variant="secondary"
+                type="button"
+                :disabled="action.pending.value"
+                @click="closeRestore"
+                >{{ t('common.cancel') }}</UiButton
+              >
+              <UiButton
+                variant="primary"
+                type="submit"
+                :disabled="action.pending.value || !restoreStageMatches"
+                data-restore-apply-submit
+                >{{ t('volumeRestore.apply') }}</UiButton
+              >
+            </div>
+          </form>
+        </template>
+
+        <p
+          v-else-if="restore.status === 'PREPARE_PENDING' || restore.status === 'PREPARING'"
+          class="dlg-body muted"
+          style="margin: 0; padding-bottom: 18px"
+          data-restore-progress
+          >{{ t('volumeRestore.preparing') }}</p
+        >
+        <p
+          v-else-if="restore.status === 'APPLY_PENDING' || restore.status === 'APPLYING'"
+          class="dlg-body muted"
+          style="margin: 0; padding-bottom: 18px"
+          data-restore-progress
+          >{{ t('volumeRestore.applying') }}</p
+        >
+
+        <div v-else-if="restore.status === 'DONE'" class="dlg-body">
+          <p style="margin: 0" data-restore-done
+            ><strong>{{ t('volumeRestore.done') }}</strong></p
+          >
+          <dl class="vb-kv" data-restore-apply-evidence>
+            <template v-if="restoreEvidence(restore.applyResult).fileCount != null"
+              ><dt>{{ t('volumeRestore.files') }}</dt
+              ><dd data-restore-file-count>{{
+                restoreEvidence(restore.applyResult).fileCount
+              }}</dd></template
+            >
+            <template v-if="restoreEvidence(restore.applyResult).bytes != null"
+              ><dt>{{ t('volumeRestore.bytes') }}</dt
+              ><dd
+                ><UiNum
+                  :value="restoreEvidence(restore.applyResult).bytes!"
+                  kind="bytes"
+                  data-restore-bytes /></dd
+            ></template>
+            <template v-if="restoreEvidence(restore.applyResult).preRestoreVolume"
+              ><dt>{{ t('volumeRestore.preRestoreVolume') }}</dt
+              ><dd class="mono" data-restore-prerestore-volume>{{
+                restoreEvidence(restore.applyResult).preRestoreVolume
+              }}</dd></template
+            >
+          </dl>
+          <div class="dlg-acts">
+            <UiButton variant="secondary" type="button" @click="resetRestoreForm">{{
+              t('volumeRestore.prepareAnother')
+            }}</UiButton>
+            <UiButton variant="primary" type="button" @click="closeRestore">{{
+              t('common.close')
+            }}</UiButton>
+          </div>
+        </div>
+
+        <div v-else class="dlg-body">
+          <p style="margin: 0; color: var(--err)" data-restore-failed>{{
+            restore.error ?? t('volumeRestore.endedWithoutResult')
+          }}</p>
+          <div class="dlg-acts">
+            <UiButton variant="secondary" type="button" @click="resetRestoreForm">{{
+              t('volumeRestore.prepareAnother')
+            }}</UiButton>
+            <UiButton variant="primary" type="button" @click="closeRestore">{{
+              t('common.close')
+            }}</UiButton>
+          </div>
+        </div>
+      </template>
+
+      <form
+        v-if="!restoreLoading && !restore"
+        class="dlg-body"
+        data-restore-prepare-form
+        @submit.prevent="prepareRestore"
+      >
+        <p class="muted" style="font-size: 13px; margin: 0">
+          {{ t('volumeRestore.prepareIntro') }}
+        </p>
+        <label class="dlg-field"
+          >{{ t('volumeRestore.recipientKey') }}
+          <input
+            v-model="restoreRecipient"
+            class="inp mono"
+            type="text"
+            autocomplete="off"
+            spellcheck="false"
+            required
+            autofocus
+            data-restore-recipient
+          />
+        </label>
+        <p class="dlg-hint" style="margin: 0">{{ t('volumeRestore.recipientHint') }}</p>
+        <div class="dlg-acts">
+          <UiButton
+            variant="secondary"
+            type="button"
+            :disabled="action.pending.value"
+            @click="closeRestore"
+            >{{ t('common.cancel') }}</UiButton
+          >
+          <UiButton
+            variant="primary"
+            type="submit"
+            :disabled="action.pending.value || !restoreRecipient.trim()"
+            data-restore-prepare-submit
+            >{{ t('volumeRestore.prepare') }}</UiButton
+          >
+        </div>
+      </form>
     </div>
   </UiDialog>
 </template>
@@ -730,9 +1198,6 @@ async function toggleProtected(b: VolumeBackup) {
   gap: 12px;
   padding: 12px 16px;
   border-bottom: 1px solid var(--b1);
-}
-.vb-tbl {
-  overflow-x: auto;
 }
 .vb-deleted {
   margin-left: 6px;
@@ -762,6 +1227,24 @@ async function toggleProtected(b: VolumeBackup) {
   max-height: 70vh;
   overflow-y: auto;
 }
+.vb-history-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.vb-history-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--t3);
+  font-size: 12px;
+}
+.vb-history-pager {
+  display: flex;
+  justify-content: center;
+  padding-top: 2px;
+}
 .vb-entry {
   border: 1px solid var(--b1);
   border-radius: 8px;
@@ -788,6 +1271,12 @@ async function toggleProtected(b: VolumeBackup) {
 .vb-kv dd {
   margin: 0;
   word-break: break-all;
+}
+.vb-restore-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
 }
 .vb-restore pre {
   margin: 0 0 6px;

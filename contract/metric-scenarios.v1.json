@@ -1585,6 +1585,13 @@
           "proof": "event"
         },
         {
+          "endpoint": "workflowWorkerInstances",
+          "path": "truncated",
+          "op": "equal",
+          "value": false,
+          "proof": "observation"
+        },
+        {
           "endpoint": "workflowCellInstances",
           "path": "workflow",
           "op": "equal",
@@ -1844,6 +1851,12 @@
               "path": "instances[].lastSeen",
               "op": "iso",
               "proof": "event"
+            },
+            {
+              "path": "truncated",
+              "op": "equal",
+              "value": false,
+              "proof": "observation"
             }
           ],
           "wait": true,
@@ -2813,7 +2826,7 @@
               "name": "KV",
               "type": "KV",
               "resourceId": {
-                "$ref": "kv.namespace.namespace_id"
+                "$ref": "kv.namespace.namespaceId"
               }
             }
           ],

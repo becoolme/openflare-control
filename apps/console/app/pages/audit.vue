@@ -114,7 +114,14 @@ onMounted(() => load())
         <label class="control-field">{{ t('ops.since') }}<input v-model="filters.since" type="datetime-local" class="inp" name="since"></label>
         <label class="control-field">{{ t('ops.until') }}<input v-model="filters.until" type="datetime-local" class="inp" name="until"></label>
         <label class="control-field">{{ t('audit.team') }}<input v-model="filters.team" class="inp" name="team" :placeholder="t('audit.teamIdPlaceholder')"></label>
-        <label class="control-field">{{ t('audit.action') }}<input v-model="filters.action" class="inp" name="action" placeholder="api_key.* or worker.deploy"></label>
+        <label class="control-field">{{ t('audit.action') }}<input v-model="filters.action" class="inp" name="action" list="audit-actions" placeholder="api_key.* or worker.deploy"></label>
+        <datalist id="audit-actions">
+          <option value="security.*" />
+          <option value="cloudflare.*" />
+          <option value="cloudflare.token.*" />
+          <option value="cloudflare.zone.*" />
+          <option value="cloudflare.dns.*" />
+        </datalist>
         <label class="control-field">{{ t('audit.actor') }}<input v-model="filters.actor" class="inp" name="actor" placeholder="member:alice, api_key, admin"></label>
         <label class="control-field">{{ t('audit.resource') }}<input v-model="filters.resource" class="inp" name="resource" placeholder="mcp_access_request:…, worker:team:name"></label>
         <label class="control-field">{{ t('audit.outcome') }}
@@ -125,7 +132,7 @@ onMounted(() => load())
         </label>
         <div class="pnl-form-acts span-all">
           <UiButton size="sm" type="button" @click="reset">{{ t('common.clear') }}</UiButton>
-          <UiButton variant="primary" size="sm" type="submit" :disabled="pending">{{ t('common.apply') }}</UiButton>
+          <UiButton variant="primary" size="sm" type="submit" :loading="pending">{{ t('common.apply') }}</UiButton>
         </div>
       </form>
     </section>
@@ -179,7 +186,7 @@ onMounted(() => load())
     </section>
 
     <div v-if="nextCursor" style="display: flex; justify-content: center">
-      <UiButton size="sm" :disabled="pending" data-more @click="load(true)">{{ t('common.loadMore') }}</UiButton>
+      <UiButton size="sm" :loading="pending" data-more @click="load(true)">{{ t('common.loadMore') }}</UiButton>
     </div>
   </div>
 </template>

@@ -205,7 +205,7 @@ watch([() => props.path, window, sort, source], () => void load(), { immediate: 
         </span>
         <span>Latency percentiles are histogram approximations.</span>
       </div>
-      <div v-if="loading" class="muted" style="font-size: 13px">Loading insights…</div>
+      <UiSkeleton v-if="loading" :lines="3" label="Loading insights…" />
       <div v-else-if="rows.length === 0" class="ins-empty">
         No attributed query shapes in this window yet. Capture starts only after the signed desired
         revision reaches the cell; traffic before enabling is never backfilled.
@@ -286,9 +286,7 @@ watch([() => props.path, window, sort, source], () => void load(), { immediate: 
         </table>
       </div>
     </template>
-    <div v-else-if="!meta && !error" role="status" class="muted" style="font-size: 13px">
-      Loading insights…
-    </div>
+    <UiSkeleton v-else-if="!meta && !error" :lines="3" label="Loading insights…" />
     <div v-else-if="meta" class="ins-empty">
       Query Insights is disabled for this database. Enabling it authorizes literal-free shape
       capture through signed desired state; it never captures past traffic. Shapes can still reveal

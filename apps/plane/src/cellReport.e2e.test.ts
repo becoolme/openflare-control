@@ -85,6 +85,7 @@ maybe('cell report e2e', () => {
       secrets: TEST_SECRETS_CIPHER,
       signing: resolvePlaneSigningKey('cell-report-signing-secret-0123456789abcdef'),
       metrics: metricsStore,
+      activationAckTimeoutMs: 0,
     })
     await provisionCellToken(cell)
   })
@@ -237,7 +238,7 @@ maybe('cell report e2e', () => {
           {}
         )
       ).status
-    ).toBe(200)
+    ).toBe(202)
     // An inactive version must not inflate the queue consumer count.
     expect(
       (
@@ -278,7 +279,7 @@ maybe('cell report e2e', () => {
           {}
         )
       ).status
-    ).toBe(200)
+    ).toBe(202)
     // A pending migration is real control-plane state (not in the report).
     expect(
       (
@@ -709,6 +710,33 @@ maybe('cell report e2e', () => {
       pending: false,
       stale: false,
     })
+
+    // A pre-rename physical id cannot be addressed by the current cell. The
+    // read reports the migration gap instead of enqueueing a scan that can
+    // only fail with "invalid bucket scope".
+    const legacyName = `legacy-${suffix}`
+    const legacyId = `vrt-${'a'.repeat(26)}`
+    await pool.query(
+      `insert into plane_r2_buckets (bucket_name,bucket_id,team_id,cluster_id)
+       values ($1,$2,$3,$4)`,
+      [legacyName, legacyId, team, cell]
+    )
+    const legacyStats = await call(
+      'GET',
+      `${base}/r2/buckets/${legacyName}/stats?refresh=1&waitMs=100`
+    )
+    expect(legacyStats.status).toBe(200)
+    expect(legacyStats.body.data).toMatchObject({
+      objects: null,
+      sizeBytes: null,
+      pending: false,
+    })
+    expect(legacyStats.body.data.error).toContain('not supported by this cell runtime')
+    const { rows: legacyOps } = await pool.query(
+      "select count(*)::int as n from plane_cell_ops where resource_key=$1 and kind='R2_STATS'",
+      [legacyId]
+    )
+    expect(legacyOps[0].n).toBe(0)
 
     // Class A/B counters are a 24h window, not all-time.
     await pool.query(

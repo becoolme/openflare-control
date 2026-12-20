@@ -126,9 +126,80 @@ answers `127.0.0.1`. It is not a general resolver and does not affect other
 domains. See [the all-in-one guide](deploy/docker/all-in-one/README.md#local-worker-hostnames)
 for ports, verification, removal and custom-domain setup.
 
+Two or three minutes later:
+
+```sh
+node scripts/hello-all-in-one.mjs
+```
+
+This runs inside the plane image, so it needs nothing on the host: it
+creates a team, worker and hostname, uploads a real bundle, deploys and
+publishes it, waits for the cell to apply the signed snapshot, then invokes
+the worker through the tenant ingress. You should end with:
+
+```
+worker response: hello from openflare: one click works
+```
+
+Invoke it yourself — the ingress routes on the Host header. With the local
+resolver installed, use the printed hostname directly. The default ingress
+port is `8080`; if `.env` sets `OF_PORT`, use that port instead:
+
+```sh
+curl http://<hostname-printed-by-hello>:8080/
+```
+
+Without the resolver, the same check works through an explicit Host header:
+
+```sh
+curl -H "Host: <hostname-printed-by-hello>" http://127.0.0.1:8080/
+```
+
+The console is on [http://127.0.0.1:8788](http://127.0.0.1:8788)
+(sign in as `admin` with the `CONSOLE_AUTH_PASSWORD` in `.env`); the management API on
+`127.0.0.1:8787`. Run the same Compose command with `down -v` to remove
+everything including the volumes.
+
 A Chinese quickstart is available at
 [docs/quickstart.zh-CN.md](docs/quickstart.zh-CN.md), with the full
 [one-click installation guide](docs/one-click-installation.zh-CN.md).
+
+Details:
+
+- **Images** come from `ghcr.io/becoolme/openflare-*`. The direct-compose
+  quickstart uses the `openflare-compose.tar.gz` release bundle, whose
+  first-party defaults are stamped as exact `release-tag@sha256` references
+  and whose archive hash is pinned in signed `image-digests.txt`; the
+  installer/updater paths authenticate that same signed evidence after pull.
+  The `v*` tag trigger
+  publishes the whole release train — cell images build from the _pinned_
+  openflare contract revision, so the wire bytes always match the plane.
+  Releases are multi-arch manifest lists for **`linux/amd64` and
+  `linux/arm64`**, built on native runners and signed per platform. On either
+  architecture Compose pulls the matching image automatically; no emulation
+  or local build is required. Verify a manifest list with
+  `docker buildx imagetools inspect ghcr.io/becoolme/openflare-plane:<tag>`.
+- **In-panel updates**: the console has a read/write updater integration,
+  but the privileged updater sidecar is opt-in and requires the external
+  config contract (`OPENFLARE_ENV_FILE` and `OPENFLARE_CONFIG_ROOT`, normally
+  under `/var/lib/openflare`). The console never mounts the Docker socket;
+  only the narrow internal updater service does. See
+  [docs/upgrades.md](docs/upgrades.md) for setup, upgrades, rollback and
+  recovery.
+- **Public exposure**: `--profile tls` adds Traefik on :80/:443 as a
+  file-provider edge. Routes and Cloudflare DNS-01 certificate configuration
+  must be rendered first; see
+  [the all-in-one TLS guide](deploy/docker/all-in-one/README.md#tls-file-provider).
+  Without it everything stays on loopback (trusted-network dev mode).
+- **Building from source** instead of pulling: layer the dev override —
+  `docker compose -f docker-compose.all-in-one.yml -f docker-compose.all-in-one.dev.yml up -d --build`
+  — which needs the sibling openflare checkout (`OPENFLARE_DIR`) and the
+  pinned workerd binary (`node scripts/of-fetch-workerd.mjs --arch linux-x64`).
+  CI exercises that path on every PR so it cannot rot.
+- The **plane-only** compose (`docker-compose.yml`) is a development and
+  smoke-test stack without a cell — snapshots are signed but nothing executes
+  them. It requires `POSTGRES_PASSWORD` and ships no database credential.
+  Prefer the all-in-one for evaluation.
 
 ### Developer CLI vs operator CLI
 
@@ -182,77 +253,6 @@ The historical `install.sh` asset remains as a compatibility shim: it forwards
 and `uninstall` to `ofctl`, and a flag-only invocation still runs the install
 flow. See [operations](docs/operations.md#operator-cli-ofctl) and
 [upgrades](docs/upgrades.md#terminal-upgrades-with-ofctl).
-
-Two or three minutes later:
-
-```sh
-node scripts/hello-all-in-one.mjs
-```
-
-This runs inside the plane image, so it needs nothing on the host: it
-creates a team, worker and hostname, uploads a real bundle, deploys and
-publishes it, waits for the cell to apply the signed snapshot, then invokes
-the worker through the tenant ingress. You should end with:
-
-```
-worker response: hello from openflare: one click works
-```
-
-Invoke it yourself — the ingress routes on the Host header. With the local
-resolver installed, use the printed hostname directly. The default ingress
-port is `8080`; if `.env` sets `OF_PORT`, use that port instead:
-
-```sh
-curl http://<hostname-printed-by-hello>:8080/
-```
-
-Without the resolver, the same check works through an explicit Host header:
-
-```sh
-curl -H "Host: <hostname-printed-by-hello>" http://127.0.0.1:8080/
-```
-
-The console is on [http://127.0.0.1:8788](http://127.0.0.1:8788)
-(sign in as `admin` with the `CONSOLE_AUTH_PASSWORD` in `.env`); the management API on
-`127.0.0.1:8787`. Run the same Compose command with `down -v` to remove
-everything including the volumes.
-
-Details:
-
-- **Images** come from `ghcr.io/becoolme/openflare-*`. The direct-compose
-  quickstart uses the `openflare-compose.tar.gz` release bundle, whose
-  first-party defaults are stamped as exact `release-tag@sha256` references
-  and whose archive hash is pinned in signed `image-digests.txt`; the
-  installer/updater paths authenticate that same signed evidence after pull.
-  The `v*` tag trigger
-  publishes the whole release train — cell images build from the _pinned_
-  openflare contract revision, so the wire bytes always match the plane.
-  Releases are multi-arch manifest lists for **`linux/amd64` and
-  `linux/arm64`**, built on native runners and signed per platform. On either
-  architecture Compose pulls the matching image automatically; no emulation
-  or local build is required. Verify a manifest list with
-  `docker buildx imagetools inspect ghcr.io/becoolme/openflare-plane:<tag>`.
-- **In-panel updates**: the console has a read/write updater integration,
-  but the privileged updater sidecar is opt-in and requires the external
-  config contract (`OPENFLARE_ENV_FILE` and `OPENFLARE_CONFIG_ROOT`, normally
-  under `/var/lib/openflare`). The console never mounts the Docker socket;
-  only the narrow internal updater service does. See
-  [docs/upgrades.md](docs/upgrades.md) for setup, upgrades, rollback and
-  recovery.
-- **Public exposure**: `--profile tls` adds Traefik on :80/:443 as a
-  file-provider edge. Routes and Cloudflare DNS-01 certificate configuration
-  must be rendered first; see
-  [the all-in-one TLS guide](deploy/docker/all-in-one/README.md#tls-file-provider).
-  Without it everything stays on loopback (trusted-network dev mode).
-- **Building from source** instead of pulling: layer the dev override —
-  `docker compose -f docker-compose.all-in-one.yml -f docker-compose.all-in-one.dev.yml up -d --build`
-  — which needs the sibling openflare checkout (`OPENFLARE_DIR`) and the
-  pinned workerd binary (`node scripts/of-fetch-workerd.mjs --arch linux-x64`).
-  CI exercises that path on every PR so it cannot rot.
-- The **plane-only** compose (`docker-compose.yml`) is a development and
-  smoke-test stack without a cell — snapshots are signed but nothing executes
-  them. It requires `POSTGRES_PASSWORD` and ships no database credential.
-  Prefer the all-in-one for evaluation.
 
 ## Deploy on Kubernetes
 

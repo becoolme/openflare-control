@@ -28,7 +28,7 @@ The supported system backup is the shipped `backup-runner` service (console **Ba
 | System backup artifacts | Volume `backup-data` (`/backups`) | Age-encrypted system backup archives and `.sha256` sidecars written by `backup-runner` | The shipped system backup (offsite S3 copies are managed as destinations, not env vars) |
 | Plane metrics / logs | Volumes `plane-metrics`, `plane-logs` | Derived plane metrics store and log store | `plane-metrics` is deliberately **not** part of backups — it rebuilds from fresh cell reports after a restore |
 | Vectorize / edge state | Volumes `cell-vectorize-data`, `edge-secrets` | Vectorize index files; edge token material | Volume archive (cell-local state, see below) |
-| Operator configuration | `/var/lib/openflare` | `.env` (mode 0600), the `secrets/` directory, rendered Traefik config, `image-digests.txt` | File copy, preserving permissions |
+| Operator configuration | `/var/lib/openflare` | `.env` (mode `0640`, group `10002`), the `secrets/` directory, rendered Traefik config, `image-digests.txt` | File copy, preserving permissions |
 | Secrets | `PLANE_SECRETS_KEY`, `PLANE_SIGNING_SECRET`, `PLANE_ADMIN_TOKEN`, `CONSOLE_AUTH_PASSWORD` and others | See [Security](/operations/security/) | Part of the configuration copy, and also store the first two separately |
 
 The shipped system backup covers **control-plane state only** (database, bundles, assets, installer state). Cell-local state (D1, KV, R2, queues, Durable Objects, Vectorize) is excluded by design — after a system restore, worker configuration is re-published but cell-side data starts empty, so cover it with the volume procedures below or application-level persistence.
@@ -111,6 +111,10 @@ The shipped `backup-runner` fails every system backup job before writing anythin
 
 For the encrypted form you need that age **identity** (private key) file before you can restore it — decrypt first, then load: `age -d -i <identity-file> <job-id>-postgres.sql.age | $DC exec -T postgres psql -U of -d of_plane`, where `<identity-file>` is your offline age key and `<job-id>` is the upgrade job that wrote the dump (same-version database only). Treat that dump as a safety point taken just before an upgrade, not as your regular backup.
 
+## Pre-upgrade orphaned KV/R2 bytes
+
+Releases before asynchronous KV/R2 deletion removed the catalog row first, so an upgraded installation can contain bytes that no management API resource represents. To clean those pre-fix orphans, first establish the exact owning team and physical storage id from a database backup or runtime evidence, then confirm that the current database has no catalog row, version binding, or pending `STORAGE_PURGE` for that id; never infer the prefix from a mutable KV title or bucket display name. Quiesce writers (or stop the cell) and use the storage backend's own tooling to delete only the exact physical scope: KV keys under `of:kv:<team>:<physical-namespace>:` together with that namespace's `of:kx`/`of:ke` indexes, or cell-local R2 objects under `of/<team>/<physical-bucket>/` in the S3-compatible layout (the equivalent `<tenant>/<bucket>/` directory in the filesystem backend). Remote `ofp-` proxy prefixes are customer-owned and are never purge targets. If the exact physical identity cannot be proven, leave the bytes in place and investigate from a backup rather than deleting a broader prefix.
+
 ## Volumes
 
 ### Generic archive and restore
@@ -181,7 +185,7 @@ sudo ./scripts/restore.sh /path/to/openflare-backup-....tar.gz.age \
 
 The manual sequence below is the fallback (for example when only a `pg_dump` and volume archives survived):
 
-1. Install Docker and restore `/var/lib/openflare` from your configuration archive, preserving ownership and modes (the `secrets/` files are mode 0600 and the database URL is owned by uid 1000).
+1. Install Docker and restore `/var/lib/openflare` from your configuration archive, preserving ownership and modes (the `secrets/` files are mode `0640` with state group `10002`, and the database URL is owned by uid 1000); `storage-init` re-normalizes them on the next `compose up`.
 2. Check out the same release tag in `/opt/openflare` and keep `OPENFLARE_IMAGE_TAG` pinned to it.
 3. Create the volumes by running `$DC create`, or restore the archives into volumes you create with `docker volume create`. Restore `traefik-acme` early.
 4. Start only Postgres (`$DC up -d postgres`), then restore the dump as described above.

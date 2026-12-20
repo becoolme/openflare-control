@@ -93,7 +93,13 @@ const serviceStateSummary = (state) =>
 function curlEdge(
   host,
   path,
-  { headers = [], cacert = issuanceRootPath, method, data, withHeaders = false } = {}
+  {
+    headers = [],
+    cacert = issuanceRootPath,
+    method = undefined,
+    data = undefined,
+    withHeaders = false,
+  } = {}
 ) {
   const marker = '__OPENFLARE_CURL_STATUS__:'
   const args = [
@@ -116,7 +122,9 @@ function curlEdge(
   try {
     output = execFileSync('curl', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
   } catch (error) {
-    throw new Error(`curl https://${host}${path} failed: ${error.stderr || error.message}`)
+    throw new Error(`curl https://${host}${path} failed: ${error.stderr || error.message}`, {
+      cause: error,
+    })
   }
   const index = output.lastIndexOf(`\n${marker}`)
   if (index < 0) throw new Error(`curl status marker missing for ${host}${path}`)
@@ -155,7 +163,7 @@ await waitFor(
   () => {
     const current = readComposeStates()
     if (current.length === 0) throw new Error('no compose containers found')
-    const oneShots = new Set(['cell-init', 'silo-init'])
+    const oneShots = new Set(['cell-init', 'silo-init', 'storage-init'])
     const notReady = current
       .filter((state) => {
         if (oneShots.has(state.Service)) {

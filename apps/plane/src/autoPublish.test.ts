@@ -51,6 +51,7 @@ maybe('auto-publish on lifecycle mutations', () => {
       adminToken: TOKEN,
       secrets: createSecretsCipher('test-secrets-cipher-key-0001'),
       signing: resolvePlaneSigningKey('e2e-signing-secret-0123456789abcdef'),
+      activationAckTimeoutMs: 0,
     })
     // A signing context whose key cannot sign gives a deterministic publication
     // failure after the mutation write, letting the tests prove rollback rather

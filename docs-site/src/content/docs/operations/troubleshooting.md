@@ -137,7 +137,7 @@ Hosts behind NAT fall back to an origin-only check. The summary then prints `EDG
 | Worker hostname rejected on create | The label is reserved. Defaults are `console`, `api`, `www`, `mail`, `smtp`, `imap`, `pop`, `auth`, `admin`, `status`, `traefik`, `dashboard`, `hooks` | Pick another label, or adjust `PLANE_RESERVED_WORKER_LABELS` |
 | Cloudflare 5xx errors (for example 521 or 525) in proxied mode | Origin unreachable, SSL mode not Full (strict), or origin certificate missing | Allow Cloudflare addresses on 80 and 443, set Full (strict) |
 | Wrong client IPs in logs in proxied mode | Cloudflare ranges missing from the trusted list | Check `OPENFLARE_CLOUDFLARE_EDGE_MODE` and `OPENFLARE_TRAEFIK_TRUSTED_IPS` |
-| Certificate renewal fails after a token change | The DNS Edit token is invalid or lost its permission | Replace `secrets/cloudflare_dns_api_token` (mode 0600) and restart `traefik` |
+| Certificate renewal fails after a token change | The DNS Edit token is invalid or lost its permission | Replace `secrets/cloudflare_dns_api_token` (mode 0640, state group 10002) and restart `traefik` |
 | ACME rate limit errors | The `traefik-acme` volume was deleted and certificates were reissued repeatedly | Wait for the limit to clear. Do not delete `traefik-acme`. See [Backups](/operations/backups/) |
 
 Rendered edge configuration lives in `/var/lib/openflare/config/traefik.yml` and `/var/lib/openflare/config/traefik-dynamic/edge-routes.yml`. See [TLS certificates](/docker/tls-certificates/).

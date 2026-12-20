@@ -415,7 +415,7 @@ export type Cell = {
   clusterId: string
   revision: number
   capabilities: Record<string, unknown> | null
-  status?: string
+  status?: 'ACTIVE' | 'DRAINING'
   endpoints?: Array<string> | null
   endpointsUpdatedAt?: string | null
   workerCount?: number
@@ -481,6 +481,7 @@ export type Container = {
       cli: string
     } | null
   } | null
+  stack: ContainerStackMembership | null
   secrets: Array<string>
   runtime: Record<string, unknown> | null
   createdAt: string | null
@@ -546,6 +547,10 @@ export type ContainerBuild = {
     hasPublicDir: boolean
   } | null
   evidence: Array<string>
+  baseImages: Array<{
+    image: string
+    digest: string
+  }>
   overrides: {
     framework?: string | null
     install?: string | null
@@ -674,6 +679,10 @@ export type ContainerBuildSummary = {
     hasPublicDir: boolean
   } | null
   evidence: Array<string>
+  baseImages: Array<{
+    image: string
+    digest: string
+  }>
   overrides: {
     framework?: string | null
     install?: string | null
@@ -1210,6 +1219,43 @@ export type ContainerSourceInput = {
   }
 }
 
+export type ContainerStackMembership = {
+  id: string
+  sourceKind: 'catalog' | 'compose'
+  source: string
+  serviceKey: string
+  primary: boolean
+  dependsOn: Array<string>
+  sharedValues: Array<{
+    valueId: string
+    helper: string
+    sensitive: boolean
+    references: Array<{
+      kind: 'env' | 'secret'
+      key: string
+    }>
+  }>
+}
+
+export type ContainerStackSharedValueRotation = {
+  stackId: string
+  valueId: string
+  generated: boolean
+  value?: string
+  rotated: Array<{
+    service: string
+    name: string
+    cellId: string
+    containerId: string
+    deploymentId: string
+    revision: number | null
+    references: Array<{
+      kind: 'env' | 'secret'
+      key: string
+    }>
+  }>
+}
+
 export type ContainerUpload = {
   uploadId: string
   sha256: string
@@ -1260,6 +1306,10 @@ export type ContainerUploadDetectionPreview = {
       } | null
       evidence: Array<string>
       port: number | null
+      baseImages: Array<{
+        image: string
+        digest: string
+      }>
     }
     error?: {
       code:
@@ -1388,12 +1438,12 @@ export type GitCommitStatus = {
 
 export type GitConnection = {
   connectionId: string
-  provider: string
+  provider: 'gitlab' | 'gitea'
   displayName: string
   baseUrl: string
   tokenUsername: string | null
   hasAccessToken: true
-  status: string
+  status: 'ACTIVE' | 'SUSPENDED' | 'REMOVED'
   webhookPath: string
   createdAt: string | null
   updatedAt: string | null
@@ -1454,6 +1504,10 @@ export type GitDetectionPreview = {
       } | null
       evidence: Array<string>
       port: number | null
+      baseImages: Array<{
+        image: string
+        digest: string
+      }>
     }
     error?: {
       code:
@@ -1475,9 +1529,9 @@ export type GitHubApp = {
   appId: string
   slug: string | null
   ownerLogin: string | null
-  ownerType: string | null
-  credentialSource: string
-  status: string
+  ownerType: 'User' | 'Organization' | null
+  credentialSource: 'MANIFEST' | 'CONNECTED' | 'LEGACY'
+  status: 'ACTIVE' | 'REMOVED'
   hasPrivateKey: boolean
   hasWebhookSecret: boolean
   hasClientSecret: boolean
@@ -1492,8 +1546,8 @@ export type GitHubInstallation = {
   appSlug?: string | null
   appOwnerLogin?: string | null
   accountLogin: string
-  accountType: string
-  status: string
+  accountType: 'User' | 'Organization'
+  status: 'ACTIVE' | 'SUSPENDED' | 'REMOVED'
   privateKeySecretRef: string | null
   webhookSecretRef: string | null
   createdAt: string | null
@@ -1571,12 +1625,13 @@ export type K2Subscription = {
 }
 
 export type KvNamespace = {
-  namespace_id: string
-  physical_id: string
-  team_id: string
-  cluster_id: string
+  namespaceId: string
+  physicalId: string
+  teamId: string
+  clusterId: string
   title: string
-  created_at: string
+  sharedStorage: boolean
+  createdAt: string
 }
 
 export type ListedCertificate = {
@@ -1606,6 +1661,49 @@ export type LogEntry = {
   code: string | null
   truncated: boolean
 }
+
+export type LogExport = {
+  exportId: string
+  teamId: string
+  workerId: string | null
+  workerName: string | null
+  name: string
+  enabled: boolean
+  destination: LogExportDestination
+  format: 'ndjson'
+  batchIntervalMs: number
+  batchSize: number
+  startAtMs: number
+  cursor: string | null
+  cursorTsMs: number | null
+  nextAttemptAt: string | null
+  leaseExpiresAt: string | null
+  consecutiveFailures: number
+  lastError: string | null
+  lastErrorAt: string | null
+  lastSuccessAt: string | null
+  lastDeliveryId: string | null
+  lastBatchRecords: number | null
+  lastBatchBytes: number | null
+  createdAt: string | null
+  updatedAt: string | null
+}
+
+export type LogExportDestination =
+  | {
+      type: 'webhook'
+      url: string
+      secretConfigured: true
+    }
+  | {
+      type: 's3'
+      endpoint: string
+      bucket: string
+      accessKeyId: string
+      region: string
+      prefix: string
+      secretAccessKeyConfigured: true
+    }
 
 export type LogPage = {
   logs: Array<LogEntry>
@@ -1689,6 +1787,22 @@ export type MetricsAggregate = {
   }>
 }
 
+export type MtlsCertificate = {
+  certificateId: string
+  name: string
+  fingerprint: string
+  subject: string
+  issuer: string
+  serialNumber: string
+  chainCertificates: number
+  notBefore: string
+  notAfter: string
+  status: 'not-yet-valid' | 'active' | 'expired'
+  revision: number
+  createdAt: string
+  updatedAt: string
+}
+
 export type NotificationChannel = {
   id: string
   teamId: string | null
@@ -1733,10 +1847,16 @@ export type NotificationDelivery = {
 
 export type Op = {
   id: string
+  seq: number
+  databaseId: string | null
+  workerId: string | null
+  resourceKey: string | null
   kind: string
   status: string
   result: unknown
   error: string | null
+  expiresAt: string | null
+  createdAt: string | null
   bookmark?: string | null
 }
 
@@ -1798,7 +1918,17 @@ export type Preview = {
   hostname: string
   url: string
   accessMode: 'TOKEN' | 'PUBLIC'
-  status: string
+  status:
+    | 'AWAITING_APPROVAL'
+    | 'QUOTA_BLOCKED'
+    | 'BLOCKED'
+    | 'ACTIVE'
+    | 'IDLE_STOPPED'
+    | 'TEARDOWN_PENDING'
+    | 'CLOSED'
+    | 'EXPIRED'
+    | 'DELETED'
+    | 'ORPHANED'
   statusReason: string | null
   lastDeploymentId: string | null
   expiresAt: string | null
@@ -1815,6 +1945,8 @@ export type PreviewSettings = {
   allowResourceBindings: boolean
   environment: Array<{
     name: string
+    secret: boolean
+    value?: string
   }>
   previewDomain: string | null
 }
@@ -1888,7 +2020,29 @@ export type R2Bucket = {
   team_id: string
   cluster_id: string
   bucket_name: string
+  bucket_id: string
   created_at: string
+  shared_storage: boolean
+  public_access: boolean
+  backend:
+    | {
+        type: 's3'
+        bucket: string
+        prefix: string
+        region: string
+      }
+    | {
+        type: 'cloudflare-r2'
+        bucket: string
+        prefix: string
+        accountId: string
+        jurisdiction: string
+      }
+    | null
+  backend_state: 'pending' | 'ready' | 'failed' | 'detaching' | null
+  last_probe?: string | null
+  checked_at?: string | null
+  domains?: Array<string>
 }
 
 export type RegistryCredential = {
@@ -2080,6 +2234,27 @@ export type VectorizeIndex = {
   created_at: string
 }
 
+export type VersionPreview = {
+  previewId: string
+  teamId: string
+  cellId: string
+  baseWorkerId: string
+  baseWorkerName: string
+  versionId: string
+  previewWorkerId: string
+  previewWorkerName: string
+  previewVersionId: string
+  hostname: string
+  url: string
+  accessMode: 'TOKEN' | 'PUBLIC'
+  status: 'ACTIVE' | 'TEARDOWN_PENDING' | 'DELETED' | 'EXPIRED' | 'ORPHANED'
+  statusReason: string | null
+  expiresAt: string | null
+  createdAt: string | null
+  updatedAt: string | null
+  closedAt: string | null
+}
+
 export type VolumeBackup = {
   id: string
   volumeId: string
@@ -2177,6 +2352,8 @@ export type Worker = {
   runtime: string
   status: 'ACTIVE' | 'PENDING_TEMPLATE' | 'SUSPENDED' | 'DELETED'
   activeVersionId: string | null
+  projectName: string | null
+  environmentName: string | null
   entrypoint: string
   compatibilityDate: string
   statusReason: string | null
@@ -2501,6 +2678,7 @@ export type WorkerVersion = {
   status: 'UPLOADED' | 'ACTIVE' | 'SUPERSEDED' | 'FAILED'
   statusReason: string | null
   createdAt: string
+  keepVars?: boolean
   bindings: Array<Record<string, unknown>>
 }
 
@@ -2517,6 +2695,7 @@ export type WorkerVersionState = {
   status: 'UPLOADED' | 'ACTIVE' | 'SUPERSEDED' | 'FAILED'
   statusReason: string | null
   createdAt: string
+  keepVars?: boolean
   bindings: Array<Record<string, unknown>>
   isActive: boolean
 }

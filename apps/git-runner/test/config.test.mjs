@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DEFAULT_DNS_SERVERS } from 'openflare-runner-core'
 import { loadConfig } from '../lib/config.mjs'
 import { envSecret } from '../lib/secrets.mjs'
 import { testToken } from './helpers.mjs'
@@ -11,6 +12,7 @@ import { testToken } from './helpers.mjs'
 function baseEnv(overrides = {}) {
   return {
     GIT_RUNNER_TOKEN: testToken,
+    GIT_RUNNER_ID: 'runner-test',
     GITHUB_APP_ID: '12345',
     GITHUB_APP_PRIVATE_KEY: 'pem-placeholder',
     GIT_BUILDER_IMAGE: 'openflare-git-builder:test',
@@ -56,6 +58,26 @@ test('secret files fail closed when unreadable or empty', async () => {
     )
   } finally {
     await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('runner identity is required explicitly and keeps its validated shape', () => {
+  assert.equal(loadConfig(baseEnv()).runnerId, 'runner-test')
+  assert.equal(
+    loadConfig(baseEnv({ GIT_RUNNER_ID: 'runner:colo-1_a' })).runnerId,
+    'runner:colo-1_a'
+  )
+  assert.equal(loadConfig(baseEnv({ GIT_RUNNER_ID: 'a'.repeat(128) })).runnerId, 'a'.repeat(128))
+
+  const missing = { ...baseEnv(), GIT_RUNNER_ID: undefined }
+  assert.throws(() => loadConfig(missing), /GIT_RUNNER_ID is required.*stable/)
+  assert.throws(() => loadConfig(baseEnv({ GIT_RUNNER_ID: '' })), /GIT_RUNNER_ID is required/)
+  for (const runnerId of ['-runner', 'runner name', 'runner/name', 'a'.repeat(129)]) {
+    assert.throws(
+      () => loadConfig(baseEnv({ GIT_RUNNER_ID: runnerId })),
+      /GIT_RUNNER_ID has an invalid shape/,
+      `runner id ${runnerId} must be rejected`
+    )
   }
 })
 
@@ -174,7 +196,39 @@ test('heartbeat interval and lease margin are configurable with bounded validati
 test('config validates security-relevant build and URL inputs', () => {
   const config = loadConfig(baseEnv())
   assert.equal(config.build.networkEgress, 'internal')
+  assert.equal(config.networkImage, null)
+  assert.deepEqual(config.dnsServers, [...DEFAULT_DNS_SERVERS])
+  assert.deepEqual(config.denyCidrs, [])
   assert.equal(config.githubApiUrl, 'https://api.github.com')
+
+  const network = loadConfig(
+    baseEnv({
+      GIT_RUNNER_NETWORK_IMAGE: 'openflare-git-runner:test',
+      GIT_RUNNER_DNS_SERVERS: '1.1.1.1, 2606:4700:4700::1111',
+      GIT_RUNNER_DENY_CIDRS: '203.0.113.0/24,2001:db8:42::/48',
+    })
+  )
+  assert.equal(network.networkImage, 'openflare-git-runner:test')
+  assert.deepEqual(network.dnsServers, ['1.1.1.1', '2606:4700:4700::1111'])
+  assert.deepEqual(network.denyCidrs, ['203.0.113.0/24', '2001:db8:42::/48'])
+  assert.throws(
+    () => loadConfig(baseEnv({ GIT_RUNNER_DNS_SERVERS: '10.0.0.1' })),
+    /GIT_RUNNER_DNS_SERVERS.*public resolver/
+  )
+  assert.deepEqual(
+    loadConfig(baseEnv({ GIT_RUNNER_DNS_SERVERS: '' })).dnsServers,
+    [...DEFAULT_DNS_SERVERS],
+    'an empty compose expansion means the defaults rather than a validation failure'
+  )
+  assert.deepEqual(loadConfig(baseEnv({ GIT_RUNNER_DENY_CIDRS: '' })).denyCidrs, [])
+  assert.throws(
+    () => loadConfig(baseEnv({ GIT_RUNNER_DENY_CIDRS: '10.0.0.0' })),
+    /invalid build-network CIDR/
+  )
+  assert.throws(
+    () => loadConfig(baseEnv({ GIT_RUNNER_NETWORK_IMAGE: '-bad' })),
+    /network holder image/
+  )
 
   assert.throws(() => loadConfig(baseEnv({ GIT_BUILDER_EGRESS: 'host' })), /GIT_BUILDER_EGRESS/)
   assert.throws(() => loadConfig(baseEnv({ PLANE_URL: 'ftp://plane.test' })), /http or https/)

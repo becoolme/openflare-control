@@ -30,7 +30,7 @@ export function createProxy({
   forwardAuthorization = false,
   extraHeaders = {},
   unavailableCode = 'PLANE_UNAVAILABLE',
-  unavailableMessage,
+  unavailableMessage = 'the control plane is unreachable',
   trustProxy = false,
 }) {
   const base = planeUrl.replace(/\/$/, '')
@@ -85,18 +85,23 @@ export function createProxy({
     try {
       upstream = await fetch(`${base}${target}`, init)
     } catch (error) {
+      console.error('[openflare-console] proxied upstream request failed:', error)
       res.writeHead(502, { 'content-type': 'application/json' })
       res.end(
         JSON.stringify({
           data: null,
-          error: { code: unavailableCode, message: unavailableMessage ?? String(error) },
+          error: { code: unavailableCode, message: unavailableMessage },
         })
       )
       return
     }
     const out = {}
     upstream.headers.forEach((value, key) => {
-      if (!HOP_BY_HOP.has(key)) out[key] = value
+      // Console sessions own every cookie on this origin. Headers.forEach
+      // would also collapse multiple Set-Cookie values with ", " into one
+      // invalid header, so never relay an upstream cookie.
+      if (HOP_BY_HOP.has(key) || key === 'set-cookie') return
+      out[key] = value
     })
     // The streamed body no longer matches a negotiated length/encoding —
     // forwarding either desyncs the client's framing.

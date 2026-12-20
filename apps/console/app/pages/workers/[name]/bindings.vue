@@ -45,7 +45,7 @@ const { data: d1List, pending: d1Pending, error: d1Error, refresh: refreshD1List
       ? consoleApi<{ databases: D1DatabaseInfo[] }>(
           `/api/v1/cells/${encodeURIComponent(activeCell.value)}/d1/databases`
         )
-      : Promise.resolve({ databases: [] }),
+      : Promise.resolve(null),
   { watch: [activeCell] }
 )
 const { data: queueList, pending: queuePending, error: queueError, refresh: refreshQueueList } = useLazyAsyncData(
@@ -55,7 +55,7 @@ const { data: queueList, pending: queuePending, error: queueError, refresh: refr
       ? consoleApi<{ queues: { queue_id?: string; queueId?: string; name: string }[] }>(
           `/api/v1/cells/${encodeURIComponent(activeCell.value)}/queues`
         )
-      : Promise.resolve({ queues: [] }),
+      : Promise.resolve(null),
   { watch: [activeCell] }
 )
 
@@ -69,7 +69,7 @@ const { data: bindingSizeData, pending: sizesPending, error: sizesError, refresh
       ? consoleApi<{ versionId: string | null; sizes: Record<string, BindingSizeInfo> }>(
           `/api/v1/cells/${encodeURIComponent(activeCell.value)}/teams/${encodeURIComponent(worker.value.teamId)}/workers/${encodeURIComponent(name.value)}/bindings/sizes`
         )
-      : Promise.resolve({ versionId: null, sizes: {} }),
+      : Promise.resolve(null),
   { watch: [activeCell, name, bindingVersion] }
 )
 const sizes = computed<Record<string, BindingSizeInfo>>(() => {
@@ -164,13 +164,13 @@ const permissions = (b: BindingInfo) =>
             <td><span class="muted" style="font-size: 12.5px">{{ b.type }}</span></td>
             <td>
               <NuxtLink v-if="linkFor(b)" :to="linkFor(b)!" class="bind-res">{{ resourceLabel(b) }}</NuxtLink>
-              <span v-else-if="listStateFor(b) === 'loading'" class="muted" style="font-size: 12.5px">{{ resourceLabel(b) }} (loading)</span>
+              <span v-else-if="listStateFor(b) === 'loading'" class="muted inline-row" style="font-size: 12.5px">{{ resourceLabel(b) }} <UiSkeleton width="60px" /></span>
               <span v-else-if="listStateFor(b) === 'unavailable'" class="muted" style="font-size: 12.5px" :title="listErrorMessageFor(b)">{{ resourceLabel(b) }} — unavailable</span>
               <span v-else class="mono" style="font-size: 12.5px">{{ resourceLabel(b) }}</span>
             </td>
             <td>
               <span v-if="sizeFor(b)" :title="bindingSizeTitle(sizeFor(b), t)">{{ bindingSizeLabel(sizeFor(b)) }}</span>
-              <span v-else-if="sizesPending" class="muted" style="font-size: 12.5px">{{ t('worker.bindings.sizeLoading') }}</span>
+              <UiSkeleton v-else-if="sizesPending" width="60px" :label="t('worker.bindings.sizeLoading')" />
               <span v-else-if="sizesError" class="muted" style="font-size: 12.5px" :title="sizesError.message">{{ t('common.unavailable') }}</span>
               <span v-else class="muted" style="font-size: 12.5px">—</span>
             </td>

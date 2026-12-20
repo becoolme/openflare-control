@@ -832,18 +832,21 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
       `select id, seq, database_id, kind, status, result, error, created_at
          from plane_d1_ops
         where cell_id=$1 and database_id=$2 and kind='PROMOTE'
-        order by seq desc limit 50`,
+        order by seq desc limit 51`,
       [cell, id]
     )
+    const truncated = promotions.length > 50
+    const page = truncated ? promotions.slice(0, 50) : promotions
     return c.json({
       data: {
+        truncated,
         writer: {
           epoch: Number(database.writer_epoch ?? 1),
           addr: database.writer_addr ?? null,
           lsn: database.writer_lsn == null ? null : Number(database.writer_lsn),
           updatedAt: database.writer_updated_at ?? null,
         },
-        promotions: promotions.map(mapOp),
+        promotions: page.map(mapOp),
       },
     })
   })
@@ -1399,12 +1402,15 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
     const list = await rows(
       deps,
       `select id, seq, database_id, kind, status, result, error, bookmark, payload, expires_at, created_at, delivered_at
-         from plane_d1_ops where cell_id=$1 and database_id=$2 order by seq desc limit 100`,
+         from plane_d1_ops where cell_id=$1 and database_id=$2 order by seq desc limit 101`,
       [c.req.param('cellId'), parse(databaseId, c.req.param('databaseId'))]
     )
+    const truncated = list.length > 100
+    const page = truncated ? list.slice(0, 100) : list
     return c.json({
       data: {
-        ops: filterOpsForApiKey(c, 'd1', list).map((op) => {
+        truncated,
+        ops: filterOpsForApiKey(c, 'd1', page).map((op) => {
           const mapped = mapOp(op)
           // TIME_TRAVEL payloads are server-validated target metadata (zod-strict
           // `atMs`/`bookmark`/`dryRun` at enqueue — never user data), and the target

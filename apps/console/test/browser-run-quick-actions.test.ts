@@ -8,6 +8,9 @@ import UiCodeHighlight from '~/components/ui/CodeHighlight.vue'
 import { useAction } from '~/composables/useAction'
 import { ConsoleApiError } from '~/composables/useConsoleApi'
 import { quickActionErrorGuidance } from '~/utils/browserRun'
+import { useI18n } from '~/composables/useI18n'
+import { zhCN } from '~/locales/zh-CN'
+import { en } from '~/locales/en'
 
 /* The component references Nuxt auto-imports bare (house style); wire the
  * real implementations where behavior matters and mock the plane edge. */
@@ -33,7 +36,10 @@ beforeEach(() => {
   }))
     vi.stubGlobal(name, value)
 })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  useI18n().setLocale('en')
+  vi.unstubAllGlobals()
+})
 
 function mountSection(props: {
   supported: boolean
@@ -72,10 +78,31 @@ describe('BrowserRunQuickActions state machine', () => {
     expect(w.findAll('button').some((b) => b.text().includes('Enable runner'))).toBe(false)
   })
 
+  it('renders zh-CN actions while preserving the in-progress URL input', async () => {
+    const { setLocale } = useI18n()
+    const w = mountSection({ supported: true, runnerReady: true })
+    const input = w.get('input')
+    await input.setValue('https://example.com/')
+
+    setLocale('zh-CN')
+    await flushPromises()
+
+    expect((input.element as HTMLInputElement).value).toBe('https://example.com/')
+    expect(w.text()).toContain(zhCN['browserRun.quick.title'])
+    expect(w.text()).toContain(zhCN['browserRun.quick.action'])
+    expect(
+      w.findAll('button').some((b) => b.text().includes(zhCN['browserRun.quick.runAction']))
+    ).toBe(true)
+    expect(
+      w.findAll('button').some((b) => b.text().includes(zhCN['browserRun.quick.redeployRunner']))
+    ).toBe(true)
+  })
+
   it('unsupported state takes precedence over setup: enabling cannot help', () => {
     const w = mountSection({ supported: false, runnerReady: false })
-    expect(w.text()).toContain('has not reported')
-    expect(w.text()).toContain('browserRun')
+    expect(w.text().replace(/\s+/g, ' ')).toContain(
+      `${en['browserRun.quick.unsupportedBefore']} browserRun ${en['browserRun.quick.unsupportedAfter']}`
+    )
     expect(w.find('form').exists()).toBe(false)
     expect(w.findAll('button').some((b) => b.text().includes('Enable runner'))).toBe(false)
     expect(w.text()).not.toContain('The runner is not enabled for this team')
@@ -267,31 +294,31 @@ describe('BrowserRunQuickActions results', () => {
     expect(w.findComponent(UiCodeHighlight).exists()).toBe(false)
   })
 })
+const guidanceMessages = {
+  notProvisioned: en['browserRun.quick.notProvisionedGuidance'],
+  reprovisionSuffix: en['browserRun.quick.reprovisionSuffix'],
+}
+const guidance = (status: number | undefined, message: string) =>
+  quickActionErrorGuidance(status, message, guidanceMessages)
 
 describe('quickActionErrorGuidance', () => {
   it('rewrites the not-provisioned 409 into enable guidance', () => {
-    const mapped = quickActionErrorGuidance(
-      409,
-      'Browser Run runner is not provisioned for this team'
-    )
+    const mapped = guidance(409, 'Browser Run runner is not provisioned for this team')
     expect(mapped).toContain('Enable the runner first')
     expect(mapped).not.toBe('Browser Run runner is not provisioned for this team')
   })
 
   it('points degraded-runner 409s at the runner button', () => {
-    const mapped = quickActionErrorGuidance(
-      409,
-      'Browser Run runner lost its BROWSER binding; reprovision it'
-    )
+    const mapped = guidance(409, 'Browser Run runner lost its BROWSER binding; reprovision it')
     expect(mapped).toContain('runner button')
     expect(mapped).toContain('lost its BROWSER binding')
   })
 
   it('passes capability and non-conflict errors through untouched', () => {
-    expect(quickActionErrorGuidance(409, 'Cell lacks capabilities: browser')).toBe(
+    expect(guidance(409, 'Cell lacks capabilities: browser')).toBe(
       'Cell lacks capabilities: browser'
     )
-    expect(quickActionErrorGuidance(400, 'bad input')).toBe('bad input')
-    expect(quickActionErrorGuidance(undefined, 'network failure')).toBe('network failure')
+    expect(guidance(400, 'bad input')).toBe('bad input')
+    expect(guidance(undefined, 'network failure')).toBe('network failure')
   })
 })

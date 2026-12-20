@@ -3,10 +3,10 @@ export const SCHEMA_VERSION = 1
 /** Pragmas that must run before any table exists: `auto_vacuum` only takes
  * effect on an empty database. */
 export const PRAGMAS = [
+  'pragma busy_timeout = 5000',
   'pragma auto_vacuum = INCREMENTAL',
   'pragma journal_mode = WAL',
   'pragma synchronous = NORMAL',
-  'pragma busy_timeout = 5000',
 ]
 
 const rolled = (table: string) => `

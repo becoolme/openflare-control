@@ -191,7 +191,10 @@ describe('ux feedback: pages', () => {
     expect(s.match(/:disabled="action\.pending\.value"/g)?.length).toBeGreaterThanOrEqual(2)
     // Disabled only: a shared loading prop would spin every row at once.
     expect(s).not.toContain(':loading="action.pending.value" @click="toggle(r)"')
-    expect(s.match(/if \(done !== undefined\) await refreshRules\(\)/g)).toHaveLength(2)
+    expect(s.match(/if \(done !== undefined\) await refreshRules\(\)/g)).toHaveLength(1)
+    const deleteFlow = s.slice(s.indexOf('async function confirmRemoveRule()'))
+    expect(deleteFlow).toContain('if (done === undefined) return')
+    expect(deleteFlow).toContain('await refreshRules()')
   })
 
   it('reports a failed one-time key copy instead of claiming success', () => {
@@ -212,7 +215,7 @@ describe('ux feedback: pages', () => {
 
   it('explains a missing cell/team instead of silently ignoring Create app', () => {
     const s = src('app/pages/apps/new.vue')
-    expect(s.match(/Select a cell and team first/g)?.length).toBeGreaterThanOrEqual(4)
+    expect(s.match(/appsNew\.selectCellTeamFirst/g)?.length).toBeGreaterThanOrEqual(4)
     expect(s).toContain(':disabled="action.pending.value || !activeCell || !team"')
   })
 
@@ -268,7 +271,13 @@ describe('ux feedback: pages', () => {
     expect(s).toContain('workersError')
     expect(s).toContain('runsError')
     expect(s).toContain('async function loadAllWorkers')
-    expect(s).not.toContain('browserRuns.value = []')
+    // Only a cell/team switch may clear the runs, never a failed refresh.
+    const refreshRuns = s.slice(
+      s.indexOf('async function refreshRuns'),
+      s.indexOf('[activeCell, activeTeam],')
+    )
+    expect(refreshRuns).toContain('runsError.value = e instanceof Error')
+    expect(refreshRuns).not.toContain('browserRuns.value = []')
   })
 
   it('disables Deny while an approval is in flight', () => {

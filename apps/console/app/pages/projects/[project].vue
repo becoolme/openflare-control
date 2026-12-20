@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
 import { focusControlById, isFieldValidationStatus } from '~/utils/formValidation'
 import { paramText } from '~/utils/routeParam'
 import { workerPath } from '~/utils/workerPath'
@@ -13,18 +14,19 @@ import {
 } from '~/utils/standaloneContainers'
 /** One project: environment switcher plus the Workers and containers that
  *  belong to the selected environment. */
+const { t } = useI18n()
 definePageMeta({
   nav: 'Projects',
   crumbs: (r) => [{ label: 'projects', to: '/projects' }, { label: paramText(r.params.project), dynamic: true }],
 })
 const route = useRoute()
 const router = useRouter()
-const { activeTeam } = useTeamSelection()
+const { activeTeam, resolving: teamResolving } = useTeamSelection()
 const action = useAction()
 const projectName = computed(() => String((route.params as { project?: string }).project ?? ''))
 const team = computed(() => (typeof route.query.team === 'string' && route.query.team) || activeTeam.value)
 
-const { data: project, error, refresh } = useLazyAsyncData(
+const { data: project, pending: projectPending, error, refresh } = useLazyAsyncData(
   () => `project:${team.value}:${projectName.value}`,
   async () => {
     if (!team.value || !projectName.value) return null
@@ -47,11 +49,74 @@ const { data: graph, pending: graphPending, error: graphError, refresh: refreshG
   () =>
     env.value
       ? consoleApi<EnvironmentGraph>(`${projectsApiPath(team.value, projectName.value)}/environments/${encodeURIComponent(env.value)}/graph`)
-      : Promise.resolve({ nodes: [] } as EnvironmentGraph),
+      : Promise.resolve(null),
   { watch: [env] }
 )
+const projectLoading = computed(() => !project.value && (projectPending.value || (!team.value && Boolean(teamResolving?.value))))
+const graphLoading = computed(() => graphPending.value && !graph.value)
 const workers = computed(() => (graph.value?.nodes ?? []).filter((n) => n.kind === 'worker'))
 const containers = computed(() => (graph.value?.nodes ?? []).filter((n) => n.kind !== 'worker'))
+
+type StackNode = (typeof containers.value)[number]
+interface StackGroup {
+  id: string
+  source: string
+  sourceKind: string
+  members: StackNode[]
+  status: string | null
+}
+
+function sortStackMembers(members: StackNode[]): StackNode[] {
+  const byService = new Map(members.map((member) => [member.stack?.serviceKey ?? '', member]))
+  const state = new Map<string, 'visiting' | 'done'>()
+  const ordered: StackNode[] = []
+  const visit = (member: StackNode) => {
+    const key = member.stack?.serviceKey ?? member.name
+    if (state.get(key) === 'done') return
+    if (state.get(key) === 'visiting') return
+    state.set(key, 'visiting')
+    for (const dependency of [...(member.stack?.dependsOn ?? [])].sort()) {
+      const upstream = byService.get(dependency)
+      if (upstream) visit(upstream)
+    }
+    state.set(key, 'done')
+    ordered.push(member)
+  }
+  for (const member of [...members].sort((a, b) => a.name.localeCompare(b.name))) visit(member)
+  return ordered
+}
+
+function aggregateStackStatus(members: StackNode[]): string | null {
+  const statuses = members.map((member) => member.status).filter((status): status is string => !!status)
+  if (!statuses.length) return null
+  for (const status of ['ERROR', 'BUILDING', 'STOPPED', 'ACTIVE'])
+    if (statuses.includes(status)) return status
+  return statuses[0] ?? null
+}
+
+const containerStacks = computed<StackGroup[]>(() => {
+  const grouped = new Map<string, Omit<StackGroup, 'status'>>()
+  for (const container of containers.value) {
+    const stack = container.stack
+    if (!stack?.id) continue
+    const existing = grouped.get(stack.id) ?? {
+      id: stack.id,
+      source: stack.source,
+      sourceKind: stack.sourceKind,
+      members: [],
+    }
+    existing.members.push(container)
+    grouped.set(stack.id, existing)
+  }
+  return [...grouped.values()]
+    .map((group) => ({
+      ...group,
+      members: sortStackMembers(group.members),
+      status: aggregateStackStatus(group.members),
+    }))
+    .sort((a, b) => a.source.localeCompare(b.source) || a.id.localeCompare(b.id))
+})
+const ungroupedContainers = computed(() => containers.value.filter((container) => !container.stack?.id))
 
 const envOpen = ref(false)
 const envName = ref('')
@@ -97,6 +162,8 @@ async function createEnv() {
     </div>
     <p v-if="error" role="alert" style="color: var(--err); font-size: 13px; margin: 0">{{ error.message }}<UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="refresh()">Retry</UiButton></p>
 
+    <UiSkeletonPage v-if="projectLoading" :tiles="0" :cards="2" />
+    <p v-else-if="!error && !environments.length" class="muted" style="font-size: 13px; margin: 0">{{ t('projects.noEnvironments') }}</p>
     <UiSegmented v-if="environments.length" aria-label="Environment">
       <UiSegment v-for="e in environments" :key="e.name" :pressed="e.name === env" @click="selectEnv(e.name)">{{ e.name }}<span v-if="e.egressMode === 'none'" class="dim" style="margin-left: 6px">no egress</span></UiSegment>
     </UiSegmented>
@@ -104,17 +171,29 @@ async function createEnv() {
     <p v-if="graphError" role="alert" style="color: var(--err); font-size: 13px; margin: 0">{{ graphError.message }}<UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="refreshGraph()">Retry</UiButton></p>
     <div v-if="env" style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px">
       <section class="card" style="padding: 16px" data-env-workers>
-        <div class="ch-h"><span class="t">Workers</span><span class="mono dim" style="font-size: 12px">{{ workers.length }}</span></div>
-        <p v-if="!graphPending && !graphError && !workers.length" class="muted" style="font-size: 13px; margin: 0">No Workers in {{ env }}.</p>
+        <div class="ch-h"><span class="t">Workers</span><span v-if="graph" class="mono dim" style="font-size: 12px">{{ workers.length }}</span></div>
+        <UiSkeleton v-if="graphLoading" :lines="3" />
+        <p v-else-if="!graphPending && !graphError && !workers.length" class="muted" style="font-size: 13px; margin: 0">No Workers in {{ env }}.</p>
         <div v-for="w in workers" :key="w.name" style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; font-size: 13px">
           <NuxtLink :to="workerPath({ name: w.name, teamId: team })" class="mono" style="color: inherit; min-width: 0; overflow-wrap: anywhere"><UiIcon name="zap" :size="12" /> {{ w.name }}</NuxtLink>
           <UiBadge v-if="w.status" :tone="containerStatusTone(w.status)" dot>{{ w.status }}</UiBadge>
         </div>
       </section>
       <section class="card" style="padding: 16px" data-env-containers>
-        <div class="ch-h"><span class="t">Apps</span><span class="mono dim" style="font-size: 12px">{{ containers.length }}</span></div>
-        <p v-if="!graphPending && !graphError && !containers.length" class="muted" style="font-size: 13px; margin: 0">No apps in {{ env }}. <NuxtLink class="lnk" to="/apps/new">New app</NuxtLink></p>
-        <div v-for="c in containers" :key="c.name" style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; font-size: 13px">
+        <div class="ch-h"><span class="t">Apps</span><span v-if="graph" class="mono dim" style="font-size: 12px">{{ containers.length }}</span></div>
+        <UiSkeleton v-if="graphLoading" :lines="3" />
+        <p v-else-if="!graphPending && !graphError && !containers.length" class="muted" style="font-size: 13px; margin: 0">No apps in {{ env }}. <NuxtLink class="lnk" to="/apps/new">New app</NuxtLink></p>
+        <div v-for="stack in containerStacks" :key="stack.id" data-stack-group style="border: 1px solid var(--b1); border-radius: 8px; padding: 8px 10px; margin: 8px 0">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; margin-bottom: 4px">
+            <div style="min-width: 0; overflow-wrap: anywhere"><span style="font-weight: 600">{{ stack.source }}</span> <span class="dim" style="font-size: 12px">{{ stack.sourceKind }} stack · {{ stack.members.length }} services</span></div>
+            <UiBadge v-if="stack.status" :tone="containerStatusTone(stack.status)" dot>{{ stack.status }}</UiBadge>
+          </div>
+          <div v-for="c in stack.members" :key="c.name" data-stack-service style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 0 4px 14px; font-size: 13px">
+            <NuxtLink :to="standalonePath({ name: c.name, teamId: team })" class="mono" style="color: inherit; min-width: 0; overflow-wrap: anywhere"><UiIcon name="layers" :size="12" /> {{ c.name }} <span class="dim" style="font-size: 12px">{{ c.stack?.serviceKey }}{{ c.stack?.primary ? ' · primary' : '' }}</span></NuxtLink>
+            <span style="display: flex; gap: 6px; flex: none"><UiBadge v-if="isInternal(c.hostnames)" tone="neu">Internal</UiBadge><UiBadge v-if="c.status" :tone="containerStatusTone(c.status)" dot>{{ c.status }}</UiBadge></span>
+          </div>
+        </div>
+        <div v-for="c in ungroupedContainers" :key="c.name" style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; font-size: 13px">
           <NuxtLink :to="standalonePath({ name: c.name, teamId: team })" class="mono" style="color: inherit; min-width: 0; overflow-wrap: anywhere"><UiIcon name="layers" :size="12" /> {{ c.name }}</NuxtLink>
           <span style="display: flex; gap: 6px; flex: none"><UiBadge v-if="isInternal(c.hostnames)" tone="neu">Internal</UiBadge><UiBadge v-if="c.status" :tone="containerStatusTone(c.status)" dot>{{ c.status }}</UiBadge></span>
         </div>

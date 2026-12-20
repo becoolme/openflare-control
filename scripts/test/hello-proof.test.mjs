@@ -7,8 +7,9 @@
 //   node --test scripts/test/hello-proof.test.mjs
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -158,6 +159,90 @@ test(
     assert.doesNotMatch(ok.stderr, /hello failed|verification failed/)
   }
 )
+
+test('proof exercises the documented no-DNS Host-header path', async () => {
+  const hostname = 'proof-host.workers.local'
+  const respond = (res, status, body) => {
+    res.writeHead(status, { 'content-type': 'application/json' })
+    res.end(JSON.stringify(body))
+  }
+  const plane = createServer((req, res) => {
+    void (async () => {
+      for await (const _ of req) {
+        void _
+      }
+      const path = new URL(req.url ?? '/', 'http://plane.test').pathname
+      if (req.method === 'POST' && path === '/api/v1/teams') return respond(res, 201, { data: {} })
+      if (req.method === 'POST' && path === '/api/v1/cells/local/workers')
+        return respond(res, 201, { data: {} })
+      if (
+        req.method === 'POST' &&
+        /^\/api\/v1\/cells\/local\/teams\/[^/]+\/workers\/[^/]+\/hostnames$/.test(path)
+      )
+        return respond(res, 201, { data: {} })
+      if (req.method === 'PUT' && path.startsWith('/api/v1/cells/local/bundles/'))
+        return respond(res, 201, { data: {} })
+      if (
+        req.method === 'POST' &&
+        /^\/api\/v1\/cells\/local\/teams\/[^/]+\/workers\/[^/]+\/deploy$/.test(path)
+      )
+        return respond(res, 201, { data: { revision: '7' } })
+      if (req.method === 'GET' && path === '/api/v1/cells/local/publications/7')
+        return respond(res, 200, { data: { publication: { ackStatus: 'APPLIED' } } })
+      respond(res, 404, { error: `${req.method} ${path}` })
+    })()
+  })
+  const ingressHosts = []
+  const ingress = createServer((req, res) => {
+    ingressHosts.push(req.headers.host)
+    if (req.headers.host === hostname) {
+      res.writeHead(200, { 'content-type': 'text/plain' })
+      res.end('hello from openflare: one click works\n')
+    } else {
+      res.writeHead(404, { 'content-type': 'text/plain' })
+      res.end('wrong host')
+    }
+  })
+  const listen = (server) =>
+    new Promise((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(0, '127.0.0.1', () => resolve())
+    })
+  const close = (server) => new Promise((resolve) => server.close(() => resolve()))
+  await Promise.all([listen(plane), listen(ingress)])
+  const child = spawn(
+    process.execPath,
+    [join(root, 'apps/plane/node_modules/tsx/dist/cli.mjs'), join(root, 'apps/plane/src/hello.ts')],
+    {
+      env: {
+        ...process.env,
+        PLANE_API: `http://127.0.0.1:${plane.address().port}`,
+        INGRESS: `http://127.0.0.1:${ingress.address().port}/`,
+        PLANE_ADMIN_TOKEN: 'proof-token',
+        HELLO_HOSTNAME: hostname,
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }
+  )
+  const timeout = setTimeout(() => child.kill('SIGTERM'), 20_000)
+  let stdout = ''
+  let stderr = ''
+  child.stdout.on('data', (chunk) => (stdout += chunk))
+  child.stderr.on('data', (chunk) => (stderr += chunk))
+  const status = await new Promise((resolve) => {
+    child.on('error', () => resolve(null))
+    child.on('close', (code) => resolve(code))
+  })
+  clearTimeout(timeout)
+  await Promise.all([close(plane), close(ingress)])
+  assert.equal(status, 0, `stdout: ${stdout}\nstderr: ${stderr}`)
+  assert.deepEqual(ingressHosts, [hostname])
+  assert.match(stdout, /worker response: hello from openflare: one click works/)
+  assert.match(
+    stdout,
+    new RegExp(`curl -H "Host: ${hostname.replaceAll('.', '\\.')}" http://127\\.0\\.0\\.1:`)
+  )
+})
 
 test('proof resolves the registered cell endpoint instead of hardcoding of-host', () => {
   // No unconditional of-host default remains in the proof...

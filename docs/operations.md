@@ -2,7 +2,18 @@
 
 ## Health
 
-`GET /healthz` is unauthenticated and answers `{"ok":true}`. Everything under
+`GET /healthz` is unauthenticated. Alongside `ok`, it exposes the embedded
+log and metrics ingest writer state under `ingestWriters` and the log
+read/delete worker state under `ingestReaders.logs`, with pending/active
+queue depth, crash count and rejected-overflow count so a stuck, restarting or
+overloaded worker is visible without access to plane internals. When the
+optional Prometheus exporter is enabled, the same writer state is exported as
+`openflare_ingest_writer_*` gauges and the reader state as separate
+`openflare_ingest_reader_*` gauges. Each writer keeps at most 16 ingest write
+requests in flight or queued; overload fails the ingest with a retryable
+`OF_RESOURCE_BUSY` 503 rather than buffering unbounded report payloads. The log
+reader keeps at most 32 reads or deletes queued; overflow fails the request
+with the same retryable `OF_RESOURCE_BUSY` 503. Everything under
 `/api/internal/clusters/<cellId>/*` requires `Authorization: Bearer
 <cell-token>` — a per-cell credential issued (and rotated) by the admin-only
 `POST /api/v1/cells/:cellId/token` endpoint; only the sha256 is stored.
@@ -56,7 +67,8 @@ The plane samples its own append-only tables and every scheduled job into the
 
 `GET /api/v1/metrics/host` returns these series alongside CPU, memory, load and
 disk usage, so a table that only grows or a job whose duration climbs toward
-its cadence is visible before it turns into an incident.
+its cadence is visible before it turns into an incident. Operator API keys
+with `observability:read` may read it; members and worker tokens cannot.
 
 ### Post-install doctor (Docker all-in-one)
 
@@ -75,23 +87,26 @@ exits `1` when any check fails and `0` otherwise (warnings alone keep `0`), so
 it can gate a cron job or a monitoring probe. With `--repair-updater` or
 `--reconfigure` it is a usage error (exit 64).
 
-| Check            | What it verifies                                                                                                                                                                                                                                                                                                                                      |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `config`         | The env file is readable and is a one-click env file.                                                                                                                                                                                                                                                                                                 |
-| `containers`     | Every expected compose service exists and is running. `(unhealthy)`, `restarting` and `exited` fail; `(health: starting)` warns. `git-runner`, `updater` and the `builds`-profile services (`build-registry`, `build-registry-upstream`, `build-runner`) are expected only when their profile is on; `cell-init`/`silo-init` may be `Exited (0)`.     |
-| `standalone-tcp` | With Standalone containers on, reports the public TCP address and host port range, or warns when it is off with the `install.sh --reconfigure --standalone-public-tcp-address <address>` command that enables it. An explicit `off` opt-out passes. The line reminds the operator to allow the TCP range in the host firewall / cloud security group. |
-| `memory`         | `MemTotal` below 1 GiB or `MemAvailable` below 256 MiB fails; below 2 GiB total warns.                                                                                                                                                                                                                                                                |
-| `disk`           | Free space under the config root, install dir and Docker root: below 2 GiB fails, below 10 GiB warns.                                                                                                                                                                                                                                                 |
-| `clock`          | Skew against the `Date` header of `https://github.com/`: over 300 s fails (the installer preflight bound), over 30 s warns.                                                                                                                                                                                                                           |
-| `dns`            | Console, API and webhook hosts and a fixed probe name under the worker wildcard (`openflare-doctor-probe.<worker base>`) resolve to this host: `OPENFLARE_PUBLIC_IPV4` in `dns-only` mode, the Cloudflare ranges in `OPENFLARE_TRAEFIK_TRUSTED_IPS` in `proxied` mode, either in `mixed`. Any other answer fails.                                     |
-| `tls`            | The certificate Traefik serves on `127.0.0.1:443` for each of those names verifies for the name, and does not expire within 14 days. Traefik renews 30 days ahead, so 14 days left means renewal has failed for two weeks.                                                                                                                            |
-| `edge-cell`      | An HTTPS request for the wildcard probe name through the local edge reaches the cell. A `cell-router:` 5xx body (router cannot reach the cell) or a bare Traefik 5xx (edge cannot reach cell-router) fails.                                                                                                                                           |
-| `plane-api`      | The loopback admin API answers with `PLANE_ADMIN_TOKEN`.                                                                                                                                                                                                                                                                                              |
-| `cell-plane`     | The newest publication of `OF_CELL_ID` (system renewals included, so it doubles as a heartbeat) is `ACKED`/`APPLIED`. `PENDING` for more than 10 minutes or `EXPIRED` fails; `PARTIAL`/`REJECTED` warns.                                                                                                                                              |
-| `runner-plane`   | `backup-runner` (and `git-runner` with `gitdeploy`, `build-runner` with `builds`) reach `http://plane:8787/healthz` from inside their containers.                                                                                                                                                                                                     |
-| `backup-jobs`    | The newest backup job is not `pending` for more than 30 minutes (runner not claiming jobs) and not `failed`; the last successful backup is younger than twice `OPENFLARE_BACKUP_SCHEDULE_HOURS`.                                                                                                                                                      |
-| `backup-dest`    | `/backups` is writable inside `backup-runner`; `OPENFLARE_BACKUP_AGE_RECIPIENTS` is set (or `OPENFLARE_BACKUP_ALLOW_PLAINTEXT=1` explicitly accepts unencrypted artifacts); every enabled offsite destination's newest upload report is `done`.                                                                                                       |
-| `builds`         | With the `builds` profile on: `PLANE_BUILD_REGISTRY_HOST` is set, `PLANE_IMAGE_BUILDS=1`, the runner-token/credential-secret/TLS source files are non-empty, and the team quota is a byte count (plain HTTP warns). With the profile off this passes trivially. See [First-party build registry](#first-party-build-registry-builds-profile).         |
+| Check            | What it verifies                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `config`         | The env file is readable and is a one-click env file.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `containers`     | Every expected compose service exists and is running. `(unhealthy)`, `restarting` and `exited` fail; `(health: starting)` warns. `git-runner`, `updater` and the `builds`-profile services (`build-registry`, `build-registry-upstream`, `build-runner`) are expected only when their profile is on; `cell-init`/`silo-init` may be `Exited (0)`.                                                                                                                                                                                                                         |
+| `cell-render`    | The rendered `of-host.toml` in the `cell-config` volume matches the running topology: its trusted proxy CIDRs pin the live cell-router IPv4 address as `/32`, trust the live Traefik IPv4 address, exactly retain the compose-resolved `OF_TRUSTED_CIDR` entries, and contain no other entries; `cellId` matches compose-resolved `OF_CELL_ID`; and `listenAddr` matches the base endpoint or the `OF_CONTAINERS_HOST_ADDR:OF_CONTAINERS_HOST_PORT` endpoint when Containers are enabled. Drift fails with the remedy to re-run cell-init with the container environment. |
+| `render-mtime`   | None of the four rendered cell configs is older than its template in the deployment checkout. A newer template means the checkout moved forward without a cell-init re-render.                                                                                                                                                                                                                                                                                                                                                                                            |
+| `standalone-tcp` | With Standalone containers on, reports the public TCP address and host port range, or warns when it is off with the `install.sh --reconfigure --standalone-public-tcp-address <address>` command that enables it. An explicit `off` opt-out passes. The line reminds the operator to allow the TCP range in the host firewall / cloud security group.                                                                                                                                                                                                                     |
+| `memory`         | `MemTotal` below 1 GiB or `MemAvailable` below 256 MiB fails; below 2 GiB total warns.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `disk`           | Free space under the config root, install dir and Docker root: below 2 GiB fails, below 10 GiB warns.                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `clock`          | Skew against the `Date` header of `https://github.com/`: over 300 s fails (the installer preflight bound), over 30 s warns.                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `dns`            | Console, API and webhook hosts and a fixed probe name under the worker wildcard (`openflare-doctor-probe.<worker base>`) resolve to this host: `OPENFLARE_PUBLIC_IPV4` in `dns-only` mode, the Cloudflare ranges in `OPENFLARE_TRAEFIK_TRUSTED_IPS` in `proxied` mode, either in `mixed`. Any other answer fails.                                                                                                                                                                                                                                                         |
+| `tls`            | The certificate Traefik serves on `127.0.0.1:443` for each of those names verifies for the name, and does not expire within 14 days. Traefik renews 30 days ahead, so 14 days left means renewal has failed for two weeks.                                                                                                                                                                                                                                                                                                                                                |
+| `edge-cell`      | An HTTPS request for the wildcard probe name through the local edge reaches the cell. A `cell-router:` 5xx body (router cannot reach the cell) or a bare Traefik 5xx (edge cannot reach cell-router) fails.                                                                                                                                                                                                                                                                                                                                                               |
+| `plane-api`      | The loopback admin API answers with `PLANE_ADMIN_TOKEN`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `cell-plane`     | The newest publication of `OF_CELL_ID` (system renewals included, so it doubles as a heartbeat) is `ACKED`/`APPLIED`. `PENDING` for more than 10 minutes or `EXPIRED` fails; `PARTIAL`/`REJECTED` warns.                                                                                                                                                                                                                                                                                                                                                                  |
+| `runner-plane`   | `backup-runner` (and `git-runner` with `gitdeploy`, `build-runner` with `builds`) reach `http://plane:8787/healthz` from inside their containers.                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `backup-jobs`    | The newest backup job is not `pending` for more than 30 minutes (runner not claiming jobs) and not `failed`; the last successful backup is younger than twice `OPENFLARE_BACKUP_SCHEDULE_HOURS`.                                                                                                                                                                                                                                                                                                                                                                          |
+| `backup-dest`    | `/backups` is writable inside `backup-runner`; `OPENFLARE_BACKUP_AGE_RECIPIENTS` is set (or `OPENFLARE_BACKUP_ALLOW_PLAINTEXT=1` explicitly accepts unencrypted artifacts); every enabled offsite destination's newest upload report is `done`.                                                                                                                                                                                                                                                                                                                           |
+| `builds`         | With the `builds` profile on: `PLANE_BUILD_REGISTRY_HOST` is set, `PLANE_IMAGE_BUILDS=1`, the runner-token/credential-secret/TLS source files are non-empty, and the team quota is a byte count (plain HTTP warns). With the profile off this passes trivially. See [First-party build registry](#first-party-build-registry-builds-profile).                                                                                                                                                                                                                             |
+| `builds-runtime` | With the `builds` profile on: `BUILD_RUNNER_RUNTIME` is `runsc`, `auto` or `runc`; `shared` trust mode requires `runsc` and fails closed when dockerd lacks gVisor; single-owner without gVisor warns that builds fall back to `runc`.                                                                                                                                                                                                                                                                                                                                    |
 
 Doctor is read-only. It takes no install lock, writes nothing, never creates
 plane resources and never starts, stops or recreates a container. It does not
@@ -247,7 +262,8 @@ drive an installation pinned to a different release, except for `upgrade`,
 run the `ofctl` of that release, or run `ofctl upgrade --to <your-tag>`.
 
 A successful upgrade also replaces the installed CLI with the target release's
-`ofctl` asset after verifying its published sha256 and sigstore signature with
+`ofctl` asset after verifying its published sha256, its `# ofctl-sha256:`
+binding in the tag's signed digest evidence, and its sigstore signature with
 the pinned verifier. The destination is the installer-recorded
 `OPENFLARE_OFCTL_PATH` (default `/usr/local/bin/ofctl`), replaced atomically
 through a dedicated mount. If that step fails, the upgrade still succeeds, the
@@ -529,6 +545,33 @@ hit `PLANE_DB_STATEMENT_TIMEOUT_MS` / `PLANE_DB_LOCK_TIMEOUT_MS`. Clients can
 retry both. Persistent 503s mean the pool is too small for the load or a
 request is holding a lock for too long.
 
+## Git deployment runner service
+
+`apps/git-runner` is the pull-model executor for git deployments. It claims
+leased jobs, checks out the pinned commit, builds and verifies the artifact in
+the isolated builder boundary, deploys it through the plane, and writes commit
+statuses when that integration is enabled.
+
+- `GIT_RUNNER_ID` (required): stable identity of the logical runner. The value
+  is written to every claim, heartbeat and terminal mutation, so it must stay
+  the same when the runner process or container is recreated. It is read at
+  startup, so a deliberate change takes effect only when the runner is
+  recreated. Choose an identity that is unique among the runners sharing a
+  plane or Docker host; when concurrent runners reuse one identity, the plane
+  cannot tell their lease ownership apart and either runner can mutate the
+  other's claimed jobs. The shape is an alphanumeric first character
+  followed by up to 127 letters, digits, underscores, dots, colons or dashes.
+  There is deliberately no hostname/pid fallback: those values change across
+  container recreation, so an unset or empty `GIT_RUNNER_ID` fails startup
+  instead of splitting the logical runner's ownership scope. A standalone
+  runner that previously omitted the variable must therefore be given an
+  explicit stable identity before it can start again. The Docker all-in-one
+  installer persists the stable default `all-in-one` unless
+  `OPENFLARE_GIT_RUNNER_ID` overrides it.
+- `GIT_RUNNER_TOKEN` or `GIT_RUNNER_TOKEN_FILE`: scoped plane credential. The
+  admin token is only the documented transitional fallback for planes that do
+  not yet issue scoped runner tokens.
+
 ## Retention
 
 The plane keeps several kinds of operator data, each with a deployment-level
@@ -543,10 +586,10 @@ window (set these in the plane's Deployment/env):
 | `PLANE_ASSET_RETENTION_DAYS`               | `7`            | asset manifests/objects not referenced by a retained version or publication (referenced ones are never deleted)                                                                                                                                                                                                           |
 | `PLANE_PUBLICATION_KEEP`                   | `20`           | resolved publications (every status except `PENDING`) per cell; a cell's latest publication and its latest `APPLIED` one are always kept                                                                                                                                                                                  |
 | `PLANE_VERSION_KEEP`                       | `20`           | newest non-active version rows per worker; the active version and versions targeted by a non-terminal publication are always kept                                                                                                                                                                                         |
-| `PLANE_BUNDLE_RETENTION_DAYS`              | `7`            | grace window for bundle registry rows and bytes no surviving version or retained publication references; `0` disables bundle GC. Bytes written by a deploy that fails are reclaimed immediately when nothing references them — the sweep is only the backstop for interrupted cleanups                                    |
-| `PLANE_TEAM_BUNDLE_QUOTA_BYTES`            | `4294967296`   | per-team ceiling on distinct bundle bytes held in the shared store (4 GiB). A team's claim on a digest lasts until bundle GC deletes its bytes, so churn cannot refill the quota faster than the store shrinks; `0` disables the check. Direct bundle uploads are bounded separately by `PLANE_STAGED_BUNDLE_QUOTA_BYTES` |
+| `PLANE_BUNDLE_RETENTION_DAYS`              | `7`            | grace window for bundle registry rows and bytes no surviving version or retained publication references; `0` disables new expiry decisions, not cleanup already committed. Bytes written by a deploy that fails are reclaimed immediately when nothing references them — the sweep is only the backstop for interruptions |
+| `PLANE_TEAM_BUNDLE_QUOTA_BYTES`            | `4294967296`   | per-team ceiling on distinct bundle bytes held in the shared store (4 GiB). A claim ends when bundle GC atomically removes the registry row and those claims; unreachable bytes may finish deleting eventually. `0` disables the check. Direct bundle uploads are bounded separately by `PLANE_STAGED_BUNDLE_QUOTA_BYTES` |
 | `PLANE_STAGED_BUNDLE_QUOTA_BYTES`          | `17179869184`  | plane-wide ceiling on staged bundle bytes that no version references yet (16 GiB), which bounds direct bundle `PUT`s before a version charges them to a team; independent of the per-team quota; `0` disables the check                                                                                                   |
-| `PLANE_GIT_DEPLOYMENT_KEEP`                | `50`           | newest terminal Git deployment jobs per worker (events and stage logs cascade with the row)                                                                                                                                                                                                                               |
+| `PLANE_GIT_DEPLOYMENT_KEEP`                | `50`           | newest terminal Git deployment jobs kept per Worker or standalone-app target before the age bound can prune older excess rows; in-flight jobs are never deleted and do not consume this count (events and stage logs cascade with deleted rows)                                                                           |
 | `PLANE_GIT_DEPLOYMENT_RETENTION_DAYS`      | `30`           | age bound for terminal Git deployment jobs beyond the keep count; in-flight jobs are never deleted; `0` disables the age bound                                                                                                                                                                                            |
 | `PLANE_GIT_WEBHOOK_RETENTION_DAYS`         | `30`           | Git webhook delivery receipts (the redelivery idempotency key)                                                                                                                                                                                                                                                            |
 | `PLANE_GIT_WEBHOOK_IGNORED_RETENTION_DAYS` | `7`            | shorter window for ignored and deduplicated delivery receipts                                                                                                                                                                                                                                                             |
@@ -576,7 +619,8 @@ For external scraping, set `PLANE_PROMETHEUS_TOKEN` (at least 32 characters) and
 run. It is intentionally API-only operator automation for an exceptional manual
 sweep; the normal operator entry points are the in-process sweep and the
 `src/maintain.ts` cron command above, and the console does not duplicate that
-destructive action. An operator with the master token invokes it explicitly:
+destructive action. An operator with the master token or an operator API key
+carrying `system:write` invokes it explicitly:
 
 ```sh
 curl -fsS -X POST \
@@ -593,6 +637,20 @@ counts for each table (`expiredD1OpsDeleted`/`expiredCellOpsDeleted` cover
 deadline-passed ops that can never be dispatched;
 `browserRunTokensScrubbed` counts Browser Run rows whose sealed runner token was
 removed before deletion) so the action is observable.
+
+### Worker activation acknowledgement
+
+`POST /api/v1/cells/{cell}/teams/{team}/workers/{name}/versions/{versionId}/activate`
+waits for the cell controller's publication ACK before reporting success.
+`PLANE_ACTIVATION_ACK_TIMEOUT_MS` bounds that wait (default `10000`, clamped to
+`0`–`60000`; `0` performs one status read without waiting). A cell rejection or
+a tenant failure targeting the Worker returns 409 `OF_ACTIVATION_REJECTED`.
+A `PARTIAL` ACK sent while pods are still rolling out keeps the request waiting,
+and failures that belong only to other Workers do not fail the activation.
+When the window expires first the response is 202 with `activated: false` and
+the `deploymentState` pointer for the still-pending publication. The pointer
+read (`GET .../deployment-state?revision=`) exposes the publication's
+`ackStatus`, `ackReason` and targeting `ackTenantFailures`.
 
 ### Container build uploads
 
@@ -826,6 +884,12 @@ plus the lease-release request completes before SIGKILL.
   attempt may finish after a shutdown signal before the runner aborts it and
   releases its lease for requeue. Set the deployment's stop grace above this
   value so the release can complete.
+- `BUILD_RUNNER_RUNTIME` (default `auto`): BuildKit daemon runtime policy.
+  `runsc` requires gVisor to be registered with dockerd and fails closed with
+  `BUILD_INFRASTRUCTURE_FAILED` when it is missing; `auto` prefers `runsc` and
+  logs one warning per process before falling back to `runc`; `runc` is an
+  explicit no-sandbox choice. The installer renders `runsc` for `shared` trust
+  mode and `auto` for `single-owner` when builds are enabled.
 - `BUILD_CACHE_MODE` (default `off`): `per-project` enables one reusable
   rootless BuildKit worker per cache owner. A build only uses it when its
   claim also records a `per-project` policy and a complete owner tuple.
@@ -902,6 +966,7 @@ validates them):
 | `BUILD_REGISTRY_TEAM_STORAGE_QUOTA_BYTES`                                              | per-team referenced-bytes quota, default `10737418240` (10 GiB); `0` disables the registry-side check                                                                                                                                                                                                                                  |
 | `PLANE_BUILD_IMAGE_KEEP`                                                               | build-image GC keep window per container (§12.2), default `10`, at most `1000`; `0` keeps only the active and non-terminal digests. Older tags are deleted on the retention sweep and rollback to a collected digest answers `OF_DEPLOYMENT_IMAGE_GONE`                                                                                |
 | `PLANE_BUILD_RETENTION_DAYS`                                                           | terminal build-row retention (§12.3), default `30`; `0` keeps build rows forever. Stage logs are deleted with their build row                                                                                                                                                                                                          |
+| `BUILD_RUNNER_RUNTIME`                                                                 | BuildKit daemon runtime policy: `runsc` fails closed without gVisor, `auto` warns once and falls back to `runc`, `runc` is explicit. Generated by `--enable-builds` (`runsc` for `shared`, `auto` for `single-owner`) and checked by `ofctl doctor`                                                                                    |
 | `BUILD_RUNNER_REGISTRY_CA_FILE`                                                        | absolute path of a PEM CA bundle when the registry certificate is signed by a private CA. It is not mounted by the stock compose file; add a small read-only override mount at the same absolute path, because both the runner and the host-Docker-started BuildKit daemon must read that path. Empty keeps the system CA bundle       |
 | `BUILD_REGISTRY_BIND` / `BUILD_REGISTRY_PORT`                                          | defaults `127.0.0.1` / `5000`; widen the bind only when remote cells must pull, behind a firewall — TLS is still required                                                                                                                                                                                                              |
 | `OF_DOCKER_SOCKET_GID`                                                                 | gid owning `/var/run/docker.sock` (`stat -c %g /var/run/docker.sock`), granted to the unprivileged runner supervisor                                                                                                                                                                                                                   |
@@ -925,9 +990,12 @@ is mounted in the shim.
 
 Until building is enabled, every secret source defaults to the checked-in
 zero-byte placeholder and each consumer fails closed on it, so a stock
-installation needs no action. To enable builds: write the four secret files
-under the config-root `secrets/` directory, create the workspace/cache host
-directories, set the variables above, add `builds` to `COMPOSE_PROFILES`,
+installation needs no action. `ofctl install --enable-builds` adds the `builds`
+profile and renders `BUILD_RUNNER_RUNTIME` from the trust mode; the remaining
+settings below still come from the env file. To enable builds manually: write
+the four secret files under the config-root `secrets/` directory, create the
+workspace/cache host directories, set the variables above, add `builds` to
+`COMPOSE_PROFILES`,
 recreate `plane`, `build-registry` and `build-runner`, then run
 `ofctl doctor`. Two timing settings must move together: the runner releases
 its in-flight lease after `BUILD_RUNNER_SHUTDOWN_GRACE_MS` (default `30000`),
@@ -987,7 +1055,14 @@ can be leased, pushed and activated, with registry bytes reclaimed later.
    quickstart, with the tarball sha256 bound into the signed digest record as
    `# compose-sha256:`. Strict rc tags publish the same digest and compose assets
    (without the stable installer bundle) so rc updates follow the same
-   enforcement path.
+   enforcement path. Before the release workflow can finish, its final smoke
+   step downloads the just-published quickstart assets as a user would,
+   verifies the digest record's sigstore bundle with the pinned release-workflow
+   identity, checks the exact commit and compose-archive hash bindings, extracts
+   the archive only after those checks, compares the stamped compose files with
+   a fresh stamping of the tagged checkout, and verifies that the compose
+   release tag resolves anonymously to the signed digest on every first-party
+   GHCR image.
    The sha256 asset is a transport/TOFU integrity check, not a supply-chain
    signature. See [image-pinning.md](image-pinning.md) for the enforcement
    model, third-party digest inventory and pin-update procedure.
@@ -997,7 +1072,8 @@ can be leased, pushed and activated, with registry bytes reclaimed later.
    releases upgrading to it) before the release is considered accepted; see
    [upgrades.md](upgrades.md#previous-release-upgrade-e2e).
 
-3. `--verify` anonymously checks that every image carries the tag, then checks
+3. `--verify` remains the operator's independent post-release check. It
+   anonymously checks that every image carries the tag, then checks
    the installer asset contract on the release: `install.sh`, `ofctl` and
    `install` are all present, each published sha256 matches its asset and names
    exactly that asset, the installer's embedded tag equals the release tag, and
@@ -1143,6 +1219,22 @@ restored plane database can never re-sign a revision a cell already applied.
 - Bundles: back up `PLANE_BUNDLE_DIR` (content-addressed; additive).
 - Signing secret: back it up separately; losing it means re-trusting a new key
   on every cell.
+
+Releases before asynchronous KV/R2 deletion removed the catalog row first, so
+an upgraded installation can contain bytes that no management API resource
+represents. To clean those pre-fix orphans, first establish the exact owning
+team and physical storage id from a database backup or runtime evidence, then
+confirm that the current database has no catalog row, version binding, or
+pending `STORAGE_PURGE` for that id; never infer the prefix from a mutable KV
+title or bucket display name. Quiesce writers (or stop the cell) and use the
+storage backend's own tooling to delete only the exact physical scope: KV keys
+under `of:kv:<team>:<physical-namespace>:` together with that namespace's
+`of:kx`/`of:ke` indexes, or cell-local R2 objects under
+`of/<team>/<physical-bucket>/` in the S3-compatible layout (the equivalent
+`<tenant>/<bucket>/` directory in the filesystem backend). Remote `ofp-` proxy
+prefixes are customer-owned and are never purge targets. If the exact physical
+identity cannot be proven, leave the bytes in place and investigate from a
+backup rather than deleting a broader prefix.
 
 ## Disaster recovery
 

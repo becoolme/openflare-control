@@ -62,6 +62,9 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('app domains loading', () => {
+  beforeEach(() => {
+    vi.stubGlobal('useToasts', () => ({ ok: vi.fn(), err: vi.fn() }))
+  })
   it('shows loading until the first domains load completes instead of a false empty state', async () => {
     const pending = deferred<{ domains: unknown[] }>()
     api.mockReturnValue(pending.promise)
@@ -265,7 +268,7 @@ describe('worker analytics loading', () => {
 })
 
 describe('worker overview metrics loading', () => {
-  it('shows a dash instead of zero while metrics load', async () => {
+  it('shows a placeholder instead of zero while metrics load', async () => {
     const metricsData = ref<unknown>(null)
     const metricsPending = ref(true)
     vi.stubGlobal('useWorkerDetail', () => ({
@@ -307,15 +310,19 @@ describe('worker overview metrics loading', () => {
     vi.stubGlobal('hostnameTone', () => 'neu')
     const w = mount(WorkerIndexPage, {
       global: {
-        components: { UiMetricCard, UiMetricFoot, UiNum },
+        components: { UiMetricCard, UiMetricFoot, UiNum, UiSkeleton },
         stubs: { teleport: true },
       },
     })
     await nextTick()
     expect(w.text()).toContain('Loading…')
     expect(w.text()).not.toContain('no traffic yet')
-    const loadingValues = w.findAll('.met .val').map((card) => card.text().trim())
-    expect(loadingValues.slice(0, 3)).toEqual(['—', '—', '—'])
+    const loadingValues = w.findAll('.met .val').slice(0, 3)
+    expect(loadingValues.map((card) => card.find('[aria-busy="true"]').exists())).toEqual([
+      true,
+      true,
+      true,
+    ])
     // A completed load with no metrics payload is unavailable, not zero.
     metricsPending.value = false
     await nextTick()

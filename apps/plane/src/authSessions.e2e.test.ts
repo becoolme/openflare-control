@@ -480,23 +480,32 @@ maybe('console sign-in sessions e2e', () => {
 
   it('sign-in refuses a session or member credential in Authorization', async () => {
     const adminToken = await token('admin', PASSWORD)
-    for (const path of ['/api/v1/auth/sign-in', '/api/v1/auth/sign%2Din']) {
-      for (const authorization of [
-        `Session ${adminToken}`,
-        `Bearer ${viewerCredential}`,
-        `Basic ${Buffer.from(`admin:${PASSWORD}`).toString('base64')}`,
-        'Bearer not-the-admin-token',
-      ]) {
-        const res = await call(
-          'POST',
-          path,
-          { authorization, 'content-type': 'application/json' },
-          { login: 'admin', password: PASSWORD }
-        )
-        expect(res.status, `${path} ${authorization.split(' ')[0]}`).toBe(403)
-        expect(res.body.error.code).toBe('OF_SIGN_IN_AUTHORIZATION_REFUSED')
-        expect(res.body.data).toBeNull()
-      }
+    for (const authorization of [
+      `Session ${adminToken}`,
+      `Bearer ${viewerCredential}`,
+      `Basic ${Buffer.from(`admin:${PASSWORD}`).toString('base64')}`,
+      'Bearer not-the-admin-token',
+    ]) {
+      const scheme = authorization.split(' ')[0]
+      const res = await call(
+        'POST',
+        '/api/v1/auth/sign-in',
+        { authorization, 'content-type': 'application/json' },
+        { login: 'admin', password: PASSWORD }
+      )
+      expect(res.status, `sign-in ${scheme}`).toBe(403)
+      expect(res.body.error.code).toBe('OF_SIGN_IN_AUTHORIZATION_REFUSED')
+      expect(res.body.data).toBeNull()
+      // A percent-encoded spelling of the same route is refused at the API
+      // entry before any credential is evaluated, so it never issues a session.
+      const encoded = await call(
+        'POST',
+        '/api/v1/auth/sign%2Din',
+        { authorization, 'content-type': 'application/json' },
+        { login: 'admin', password: PASSWORD }
+      )
+      expect(encoded.status, `sign%2Din ${scheme}`).toBe(400)
+      expect(encoded.body.data).toBeNull()
     }
     expect((await signIn('admin', PASSWORD, { authorization: `Bearer ${ADMIN}` })).status).toBe(201)
   })

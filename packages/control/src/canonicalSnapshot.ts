@@ -1,7 +1,8 @@
 /**
  * Canonical JSON v2 — byte-identical to the snapshot-protocol crate's
  * `StrictValue::canonical`. Portable: both a hosted control plane and
- * the OSS plane sign the same bytes.
+ * the OSS plane sign the same bytes. Here "v2" names the canonicalization
+ * rule set, not the envelope's `canonicalVersion` wire field value.
  *
  * Strings use JSON escaping after rejecting unpaired UTF-16 surrogates;
  * object keys sort by UTF-16 code units; numbers are safe integers only

@@ -6,7 +6,7 @@ definePageMeta({
   crumbs: () => [{ label: 'durable objects', to: '/durable-objects' }, { label: 'alarms' }],
 })
 
-const { activeCell } = useCellSelection()
+const { activeCell, resolving: cellResolving } = useCellSelection()
 const { data, pending, error, refresh } = useLazyAsyncData(
   () => `do-alarms:${activeCell.value}`,
   async () => {
@@ -21,7 +21,9 @@ const { data, pending, error, refresh } = useLazyAsyncData(
 </script>
 
 <template>
+  <div v-if="cellResolving" class="wrap"><UiSkeletonPage :tiles="4" :cards="1" /></div>
   <DoAlarmsView
+    v-else
     :active-cell="activeCell"
     :data="data ?? null"
     :pending="pending"

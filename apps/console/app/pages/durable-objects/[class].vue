@@ -36,7 +36,7 @@ type ClassMeta = {
 
 const { t } = useI18n()
 const route = useRoute()
-const { activeCell } = useCellSelection()
+const { activeCell, resolving: cellResolving } = useCellSelection()
 const className = computed(() => paramText(route.params.class))
 const queryOwner = computed(() =>
   typeof route.query.workerId === 'string' ? route.query.workerId : ''
@@ -69,6 +69,13 @@ const stats = computed(() => statsQ.data.value ?? null)
 const instances = computed(() => instancesQ.data.value ?? null)
 
 /* Which Worker's class is this? The query pins it; otherwise only an unambiguous declaration. */
+/** No answer yet: "none" and "pick a worker" would both be guesses. */
+const statsLoading = computed(
+  () => (statsQ.pending.value || cellResolving?.value === true) && !stats.value
+)
+const gaugesLoading = computed(
+  () => statsLoading.value || (instancesQ.pending.value && !instances.value)
+)
 const declarations = computed(() => stats.value?.declarations ?? [])
 const owner = computed(
   () => queryOwner.value || (declarations.value.length === 1 ? declarations.value[0]!.workerId : '')
@@ -96,6 +103,9 @@ const metaQ = useLazyAsyncData(
   { watch: [activeCell, className, owner] }
 )
 const meta = computed(() => metaQ.data.value ?? null)
+const metaLoading = computed(
+  () => !meta.value && (owner.value ? metaQ.pending.value : statsLoading.value)
+)
 
 /* Alarm entries are keyed by the class's storage unique key (cell report `class_key`). */
 const alarmsQ = useLazyAsyncData(
@@ -279,18 +289,22 @@ async function copy(text: string) {
 
     <div class="do-metrics">
       <UiMetricCard :label="t('doList.instances')"
-        ><template #value><UiNum :value="instanceCount" /></template
+        ><template #value><UiSkeleton v-if="gaugesLoading && instanceCount === null" width="56px" height="22px" /><UiNum v-else :value="instanceCount" /></template
         ><UiMetricFoot>{{
           instances?.truncated ? t('doClass.truncatedList') : t('doClass.reportedObjects')
         }}</UiMetricFoot></UiMetricCard
       >
       <UiMetricCard :label="t('doList.storage')"
-        ><template #value><UiNum :value="storageBytes" kind="bytes" /></template
+        ><template #value><UiSkeleton v-if="gaugesLoading && storageBytes === null" width="56px" height="22px" /><UiNum v-else :value="storageBytes" kind="bytes" /></template
         ><UiMetricFoot>{{ t('doClass.storageFoot') }}</UiMetricFoot></UiMetricCard
       >
       <UiMetricCard :label="t('doList.sampled')"
         ><template #value
-          ><span style="font-size: 15px">{{ sampled }}</span></template
+          ><UiSkeleton v-if="gaugesLoading && !sampledAt" width="120px" height="22px" /><span
+            v-else
+            style="font-size: 15px"
+            >{{ sampled }}</span
+          ></template
         ><UiMetricFoot>{{ t('doClass.sampledFoot') }}</UiMetricFoot></UiMetricCard
       >
     </div>
@@ -302,9 +316,8 @@ async function copy(text: string) {
       <dl class="do-facts">
         <dt>{{ t('doClass.declaredBy') }}</dt>
         <dd>
-          <span v-if="!declarations.length" class="muted">{{
-            statsQ.pending.value ? '…' : '—'
-          }}</span>
+          <UiSkeleton v-if="statsLoading" width="140px" />
+          <span v-else-if="!declarations.length" class="muted">—</span>
           <span v-else class="do-chips">
             <template v-for="d in declarations" :key="d.workerId">
               <NuxtLink v-if="workerLink(d.workerId)" :to="workerLink(d.workerId)!" class="wk">{{
@@ -317,9 +330,8 @@ async function copy(text: string) {
         <dt>{{ t('doList.storageBackend') }}</dt>
         <dd>
           <template v-if="meta">{{ meta.enableSql ? 'SQLite' : 'KV' }}</template>
-          <span v-else class="muted">{{
-            owner ? (metaQ.pending.value ? '…' : '—') : t('doClass.pickWorker')
-          }}</span>
+          <UiSkeleton v-else-if="metaLoading" width="80px" />
+          <span v-else class="muted">{{ owner ? '—' : t('doClass.pickWorker') }}</span>
         </dd>
         <dt>{{ t('doClass.uniqueKey') }}</dt>
         <dd class="mono">
@@ -333,6 +345,7 @@ async function copy(text: string) {
               >{{ copied === meta.uniqueKey ? t('doClass.copied') : t('doClass.copy') }}</button
             ></template
           >
+          <UiSkeleton v-else-if="metaLoading" width="220px" />
           <span v-else class="muted">—</span>
         </dd>
         <template v-if="meta?.transferFromWorkerId">
@@ -348,7 +361,8 @@ async function copy(text: string) {
         </template>
         <dt>{{ t('doList.bindings') }}</dt>
         <dd>
-          <span v-if="!bindingRefs.length" class="muted">{{ t('doClass.noActiveBindings') }}</span>
+          <UiSkeleton v-if="statsLoading" width="180px" />
+          <span v-else-if="!bindingRefs.length" class="muted">{{ t('doClass.noActiveBindings') }}</span>
           <span v-else class="do-chips">
             <span v-for="b in bindingRefs" :key="b.workerId + ':' + b.name" class="wk"
               ><span class="mono">{{ b.name }}</span> ·
@@ -383,7 +397,7 @@ async function copy(text: string) {
     <section class="card" style="padding: 0">
       <div class="do-bar">
         <span class="gl">{{ t('doList.instances') }}</span>
-        <span class="mono dim"
+        <span v-if="instances" class="mono dim"
           >{{ instances?.instances.length ?? 0 }} of {{ instances?.total ?? 0 }}</span
         >
         <div style="flex: 1"></div>
@@ -420,7 +434,7 @@ async function copy(text: string) {
           >
           <tbody>
             <UiSkeletonRows
-              v-if="instancesQ.pending.value && !instances"
+              v-if="(instancesQ.pending.value || cellResolving) && !instances"
               :cols="3"
               :label="t('doClass.loadingInstances')"
             />
@@ -498,17 +512,21 @@ async function copy(text: string) {
         v-if="alarmsQ.error.value"
         :message="t('doClass.alarmsError', { error: errorMessage(alarmsQ.error.value) })"
       />
+      <UiSkeleton
+        v-else-if="statsLoading || metaLoading || (alarmsQ.pending.value && !alarmsQ.data.value)"
+        :lines="2"
+      />
       <p v-else-if="!owner" class="muted" style="margin: 0; font-size: 13px">{{
         t('doClass.pickDeclaringWorker')
       }}</p>
       <p
-        v-else-if="!alarmsQ.data.value && !alarmsQ.pending.value"
+        v-else-if="!alarmsQ.data.value"
         class="muted"
         style="margin: 0; font-size: 13px"
         >{{ t('doClass.noAlarmSnapshot') }}</p
       >
       <p v-else-if="!classAlarms" class="muted" style="margin: 0; font-size: 13px">{{
-        t('common.loading')
+        t('common.unavailable')
       }}</p>
       <template v-else>
         <UiBanner v-if="alarmScanUnsafe" tone="warn" icon="warn">

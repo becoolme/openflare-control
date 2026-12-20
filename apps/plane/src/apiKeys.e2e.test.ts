@@ -298,7 +298,7 @@ maybe('api keys e2e', () => {
         cell,
         team,
         base,
-        namespaceId: kv.body.data.namespace.namespace_id,
+        namespaceId: kv.body.data.namespace.namespaceId,
         bucket: r2.body.data.bucket.bucket_name,
         databaseId: d1.body.data.database.database_id,
         queueId: queue.body.data.queue.queue_id,
@@ -449,6 +449,76 @@ maybe('api keys e2e', () => {
       expect(
         (await call('GET', `${fixture.base}/ops/${put.body.data.opId}`, undefined, r2Read)).status
       ).toBe(403)
+    })
+
+    it('scopes KV and R2 storage-purge ops to their resource write scopes', async () => {
+      await pool.query(
+        `update plane_cells
+            set capabilities = coalesce(capabilities, '{}'::jsonb) ||
+              '{"storagePurge":true,"kv":true,"r2":true}'::jsonb
+          where cluster_id=$1`,
+        [fixture.cell]
+      )
+      const kvWrite = await mintKey('kv purge writer', ['kv:write'])
+      const kvRead = await mintKey('kv purge reader', ['kv:read'])
+      const r2Write = await mintKey('r2 purge writer', ['r2:write'])
+      const cellsWrite = await mintKey('cells purge writer', ['cells:write'])
+      const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+
+      const kv = await call('POST', `${fixture.base}/kv/namespaces`, {
+        teamId: fixture.team,
+        title: `purge-key-${suffix}`.slice(0, 63),
+      })
+      expect(kv.status).toBe(201)
+      const namespaceId = kv.body.data.namespace.namespaceId as string
+      expect(
+        (
+          await call(
+            'DELETE',
+            `${fixture.base}/kv/namespaces/${namespaceId}`,
+            undefined,
+            cellsWrite
+          )
+        ).status
+      ).toBe(403)
+      const kvPurge = await call(
+        'DELETE',
+        `${fixture.base}/kv/namespaces/${namespaceId}`,
+        undefined,
+        kvWrite
+      )
+      expect(kvPurge.status).toBe(202)
+      const kvPoll = `${fixture.base}/ops/${kvPurge.body.data.opId}`
+      expect((await call('GET', kvPoll, undefined, kvWrite)).status).toBe(200)
+      expect((await call('GET', kvPoll, undefined, kvRead)).status).toBe(403)
+      expect((await call('GET', kvPoll, undefined, r2Write)).status).toBe(403)
+      expect((await call('GET', kvPoll, undefined, cellsWrite)).status).toBe(403)
+
+      const bucketName = `purge-key-${suffix}`.slice(0, 63).toLowerCase()
+      const r2 = await call('POST', `${fixture.base}/r2/buckets`, {
+        teamId: fixture.team,
+        bucketName,
+      })
+      expect(r2.status).toBe(201)
+      expect(
+        (await call('DELETE', `${fixture.base}/r2/buckets/${bucketName}`, undefined, cellsWrite))
+          .status
+      ).toBe(403)
+      const r2Purge = await call(
+        'DELETE',
+        `${fixture.base}/r2/buckets/${bucketName}`,
+        undefined,
+        r2Write
+      )
+      expect(r2Purge.status).toBe(202)
+      const r2Poll = `${fixture.base}/ops/${r2Purge.body.data.opId}`
+      expect((await call('GET', r2Poll, undefined, r2Write)).status).toBe(200)
+      expect((await call('GET', r2Poll, undefined, kvWrite)).status).toBe(403)
+      expect((await call('GET', r2Poll, undefined, cellsWrite)).status).toBe(403)
+
+      const kvLedger = await call('GET', `${fixture.base}/cell-ops`, undefined, kvWrite)
+      expect(kvLedger.body.data.ops.map((op: any) => op.id)).toContain(kvPurge.body.data.opId)
+      expect(kvLedger.body.data.ops.map((op: any) => op.id)).not.toContain(r2Purge.body.data.opId)
     })
 
     it('re-authorizes a waited op result against key revocation and narrowing', async () => {

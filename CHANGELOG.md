@@ -1,5 +1,81 @@
 # Changelog
 
+## 2026-12-18 — 0.19.0: S3-compatible R2, source maps, mTLS and a security sweep
+
+0.19.0 carries 125 reviewed changes since 0.18.1. The headline additions are an S3-compatible R2 endpoint with SigV4 tokens, worker source maps with remapped stack traces, batched log export, team mTLS certificates, managed HTTP firewall rules, and a broad security and correctness sweep driven by review rounds across the plane, console, cell-router and release pipeline. The pinned Runtime moves to OpenFlare `becoolme/openflare#1084`; read the upgrade notes first.
+
+### Upgrade notes
+
+- **Pinned Runtime bump.** The contract the plane validates against now points at OpenFlare `becoolme/openflare#1084`. Deployments that pin the runtime by revision must move together with this release; `chore/contract` fixtures were resynced in the same change.
+- **Node 26 across services, CI and tooling.** Services and CI now run on Node 26 (#2053), and app builds default to Node 26 while accepting `NODE_VERSION` (#2051). Custom build images pinned to an older Node need that pin updated.
+- **Stateful containers run as non-root users.** Container templates that assumed root in their entrypoint must adjust ownership or paths (#2000).
+- **Strict request input schemas are enforced in CI.** New request schemas must be `.strict()`; the gate is shrink-only against the existing baseline (#2098). WebAuthn extension fields remain a documented exception.
+- **Unsaved work is now guarded across every exit path**, including context switches and browser refresh (#2139). Operators who relied on a refresh discarding edits will now be prompted.
+- **Browser `confirm`/`alert` are gone from the console**, replaced by in-app alert dialogs (#2126). Automation that drove the native dialogs needs to target the in-app dialog instead.
+
+### Features
+
+- S3-compatible R2 endpoint with SigV4 tokens and presigned URLs (#2134).
+- Worker source maps are stored with the version and exception traces are remapped before they reach logs (#2135).
+- Batched worker-log exports to operator-controlled destinations (#2143).
+- Team mTLS certificates can be uploaded and bound for outbound worker fetch (#2140).
+- HTTP firewall rules and rate limits are manageable through the API and console (#1954).
+- Saved version preview URLs (#1934).
+- Automated Cloudflare DNS for team-owned domains (#1942).
+- Multi-service stack membership tracking for containers (#2002).
+- Worker variable merge with revisions (#2066).
+- Pagination contract with truncation markers across list endpoints (#2079).
+- Central OF error-code registry gate (#2080).
+
+### Console
+
+- Hard-coded copy is ratcheted down and new app views are localized (#2137, #2030, #1901).
+- Delete confirmations disclose consequences, and same-team hostname conflicts name the owner (#2123, #2106).
+- Platform update card shows one state and hides acknowledged past runs (#1994).
+- Runtime and build variables are distinguished in the editor (#2052).
+- Workers list is scoped and first-team creation is offered (#1998).
+- Truncation is disclosed for workflow stats, Analytics rows and large audit details (#1944, #1938, #2058).
+
+### Security fixes
+
+- Deploy hooks are revoked when their target is deleted (#2114).
+- Binding targets are revalidated on version activation (#2115, #2100).
+- KV absolute expiration is validated at the API boundary (#2133).
+- Member API keys reject unusable scopes, and master-only key fallout maps to resource scopes (#2078, #2082).
+- Edge security rules reject non-canonical CIDRs and audit reordering (#2016, #2057).
+- Cell-router prevents preview open redirects and topology leaks, protects trusted headers and request targets, and bounds the route-index response size (#2018, #2019, #2017).
+- Observability app filtering is scoped to caller teams (#2020).
+- Git-runner requires a stable identity and polices bridge-mode build egress (#2045, #2022).
+- Build-runner requires gVisor for shared builds and validates the registry token realm (#1996, #2033).
+
+### Data and lifecycle
+
+- KV and R2 deletion queue physical purges instead of orphaning data (#2119).
+- Worker logs are purged with the worker (#2122).
+- Volume restore keeps the source backup until it is preparing, and download resolves against the recorded location (#1929, #1923).
+- Bundle quota is released atomically during retention, and build image GC is serialized with activation (#1931, #1936, #1940).
+- D1 duplicate inserts no longer happen and generic D1 ops serialize against pending work (#1807, #1738).
+- R2 public access reuses the publication transaction (#1935).
+
+### Reliability and performance
+
+- Ingest writes moved off the event loop (#2107).
+- Render inputs are cached with ETag/304 and batched into fewer queries (#2092, #2096).
+- Console fetches log rows and stats concurrently (#2091).
+- Updater validates release redirects, narrows helper mounts, and binds refreshed `ofctl` to target release evidence (#2044, #2001).
+- Backup runner scopes cleanup, cancels uploads, and rotates failed upload cleanup past persistent errors (#2038, #1937).
+- Volume backup history paginates with a stable cursor (#1941).
+- All-in-one compose services are hardened (#1999).
+
+### Quality and CI
+
+- Shrink-only file-size budgets are enforced (#2037).
+- Wire replay is a blocking contract gate (#2014).
+- Release-gate scripts are type-checked with tsc (#2035).
+- Security gate and audit run on PRs, with npm watched by dependabot (#1997).
+- Published quickstart contract is verified during release (#1957).
+- Orphaned OpenAPI client types were removed and the registry split into per-domain modules (#2026, #2032).
+
 ## 2026-12-16 — 0.18.1: per-request deploy hooks, a team bundle quota and console fixes
 
 0.18.1 replaces 0.18.0, whose release images were never published: the 0.18.0 release run stopped at its security gate. Everything listed under 0.18.0 ships for the first time in 0.18.1, so read the 0.18.0 upgrade notes below as well as the notes here. 0.18.1 adds 19 reviewed fixes and features on top. The shipped Runtime CLI is still OpenFlare `10e3f08` (`of-v0.1.21`); the contract the plane validates against moved to OpenFlare `d204603` (#1873).

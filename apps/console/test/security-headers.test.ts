@@ -29,16 +29,16 @@ import {
 const THEME_SCRIPT =
   "try{var t=localStorage.getItem('openflare-theme');if(t!=='light'&&t!=='dark')t=matchMedia('(prefers-color-scheme: light)').matches?'light':'dark';document.documentElement.dataset.theme=t}catch(e){document.documentElement.dataset.theme='dark'}"
 const LANG_SCRIPT =
-  "try{var l=null;try{l=localStorage.getItem('openflare-locale')}catch(e){}if(l!=='en'&&l!=='zh-CN'){var ls=navigator.languages&&navigator.languages.length?navigator.languages:[navigator.language];l=ls.some(function(x){return String(x).toLowerCase().indexOf('zh')===0})?'zh-CN':'en'}document.documentElement.lang=l}catch(e){document.documentElement.lang='en'}"
+  "try{var l=null;try{l=localStorage.getItem('openflare-locale')}catch(e){}if(l!=='en'&&l!=='zh-CN'&&l!=='zh-TW'){l='en';var ls=navigator.languages&&navigator.languages.length?navigator.languages:[navigator.language];for(var i=0;i<ls.length;i++){var x=String(ls[i]).toLowerCase();if(x.indexOf('zh')!==0)continue;var p=x.split('-');l=x.indexOf('hant')>=0||p.indexOf('tw')>=0||p.indexOf('hk')>=0||p.indexOf('mo')>=0?'zh-TW':'zh-CN';break}}document.documentElement.lang=l}catch(e){document.documentElement.lang='en'}"
 const IMPORTMAP_SCRIPT = '{"imports":{"#entry":"/_nuxt/entry.js"}}'
 const NUXT_CONFIG_SCRIPT =
   'window.__NUXT__={};window.__NUXT__.config={public:{},app:{baseURL:"/",buildId:"test-build",buildAssetsDir:"/_nuxt/",cdnURL:""}}'
 const DATA_SCRIPT = '[{"prerenderedAt":1,"serverRendered":2},123,false]'
 const EXPECTED_CSP =
   "default-src 'self'; " +
-  "script-src 'self' 'sha256-K6k8ToV357BQonye82jBR7hd7TNJGwMpTQQqaEmn+d8=' 'sha256-YwFLm10551Y8yg/xFi7mxyOQBFPn8NO8Zfzs2vMQ52g=' 'sha256-Z0lRQAl9KCSFUJmTDBTkXOOAAsOiTZMUvYcTIGW1Abk=' 'sha256-qWH3bGSRfSyX3gR4U7oTvNO/jmxeP8+ayoj2IliJmls='; " +
-  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
-  "font-src 'self' https://fonts.gstatic.com; " +
+  "script-src 'self' 'sha256-6Z1TYmzvA5yaX/qxY+fW/2VTsSZzSPh9YKF2//dbfew=' 'sha256-K6k8ToV357BQonye82jBR7hd7TNJGwMpTQQqaEmn+d8=' 'sha256-YwFLm10551Y8yg/xFi7mxyOQBFPn8NO8Zfzs2vMQ52g=' 'sha256-Z0lRQAl9KCSFUJmTDBTkXOOAAsOiTZMUvYcTIGW1Abk='; " +
+  "style-src 'self' 'unsafe-inline'; " +
+  "font-src 'self'; " +
   "img-src 'self' data: blob:; " +
   "connect-src 'self'; " +
   "worker-src 'self'; " +
@@ -385,8 +385,8 @@ describe('securityHeaders module', () => {
     expect(policy).toBe(
       "default-src 'self'; " +
         `script-src 'self' 'sha256-${hash(THEME_SCRIPT)}' 'sha256-${hash(NUXT_CONFIG_SCRIPT)}'; ` +
-        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
-        "font-src 'self' https://fonts.gstatic.com; " +
+        "style-src 'self' 'unsafe-inline'; " +
+        "font-src 'self'; " +
         "img-src 'self' data: blob:; " +
         "connect-src 'self'; " +
         "worker-src 'self'; " +

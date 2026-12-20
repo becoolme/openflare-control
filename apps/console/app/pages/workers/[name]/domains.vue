@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import { useCloudflareDns, type DnsAttachment } from '~/composables/useCloudflareDns'
 /** Domains tab: worker hostname management (managed + custom hostnames). */
+import { workerPath } from '~/utils/workerPath'
 import { paramText } from '~/utils/routeParam'
 import { hasObviousHostnameInputError } from '~/utils/hostnames'
 import type { DomainConnectOffer } from '~/utils/hostnames'
@@ -25,6 +27,11 @@ const wpath = () => {
   return `/api/v1/cells/${encodeURIComponent(activeCell.value)}/teams/${encodeURIComponent(w.teamId)}/workers/${encodeURIComponent(w.name)}`
 }
 
+const domainPath = () => worker.value ? wpath() + '/hostnames' : ''
+const dns = useCloudflareDns(domainPath, async revision => {
+  verificationPublication.value = { cell: activeCell.value, revision }
+  await refresh()
+})
 const { copy } = useCopy()
 const newHostname = ref('')
 const hostError = ref<string | null>(null)
@@ -39,11 +46,13 @@ async function addHostname() {
     hostError.value = t('worker.domains.invalidHostname')
     return
   }
+  const path = domainPath()
   const done = await action.run(
-    () => consoleApi(`${wpath()}/hostnames`, { method: 'POST', body: { hostname: host } }),
-    { success: t('worker.domains.attached', { hostname: host }) }
+    () => consoleApi<DnsAttachment>(path, { method: 'POST', body: { hostname: host } }),
+    { success: result => dns.message(result, t('worker.domains.attached', { hostname: host })) }
   )
   if (done !== undefined) {
+    dns.track(path, done)
     newHostname.value = ''
     await refresh()
   } else {
@@ -104,11 +113,13 @@ async function setRouting(hostname:string,enabled:boolean) {
   }
 }
 async function verifyHostname(host: string) {
+  dns.pause(host)
   const cell = activeCell.value
   setHostError(host, null)
   const done = await action.run(() => consoleApi<{ revision: number | null }>(`${wpath()}/hostnames/${encodeURIComponent(host)}/verify`, { method: 'POST' }))
   if (!action.pending.value) setHostError(host, action.error.value)
   if (done) {
+    dns.clear(host)
     verificationPublication.value = { cell, revision: done.revision }
     await refresh()
   }
@@ -123,14 +134,19 @@ async function checkTls(host: string) {
 }
 async function renew(host: string) {
   setHostError(host, null)
+  const path = domainPath()
   const done = await action.run(
-    () => consoleApi(`${wpath()}/hostnames`, { method: 'POST', body: { hostname: host } }),
-    { success: t('worker.domains.challengeRenewed', { hostname: host }) }
+    () => consoleApi<DnsAttachment>(path, { method: 'POST', body: { hostname: host } }),
+    { success: result => dns.message(result, t('worker.domains.challengeRenewed', { hostname: host })) }
   )
   if (!action.pending.value) setHostError(host, action.error.value)
-  if (done !== undefined) await refresh()
+  if (done !== undefined) {
+    dns.track(path, done)
+    await refresh()
+  }
 }
 async function removeHostname(host: string) {
+  dns.clear(host)
   setHostError(host, null)
   const done = await action.run(
     () => consoleApi(`${wpath()}/hostnames/${encodeURIComponent(host)}`, { method: 'DELETE' }),
@@ -151,8 +167,10 @@ async function copyHostname(host: string) {
     <WorkerHostnames
       v-model:draft="newHostname"
       :hostnames="hostnames"
+      :security-path="worker ? workerPath(worker, '/security') : undefined"
       :default-hostname="detail?.defaultHostname ?? null"
       :domain-connect="domainConnect"
+      :dns-states="dns.states"
       @routing="setRouting"
       :error="hostError"
       :errors="hostErrors"
@@ -164,5 +182,6 @@ async function copyHostname(host: string) {
       @remove="removeHostname"
       @copy="copyHostname"
     />
+    <CloudflareTokens v-if="worker" :key="worker.teamId" :team="worker.teamId" />
   </div>
 </template>

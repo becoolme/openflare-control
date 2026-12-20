@@ -424,6 +424,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       [`DELETE ${CONTAINER}/secrets/:key`],
     ],
     [
+      'containers.stack.shared_value.rotate',
+      'high',
+      'Rotate a generated value shared by a container stack',
+      [`POST ${TEAM}/container-stacks/:stackId/shared-values/:valueId/rotate`],
+    ],
+    [
       'secrets_store.secret.set',
       'high',
       'Set a secrets-store secret',
@@ -434,6 +440,36 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'medium',
       'Delete a secrets-store secret',
       [`DELETE ${TEAM}/secrets-store/:storeId/:secretName`],
+    ],
+    [
+      'security.policy.update',
+      'high',
+      'Change edge security rules',
+      ['PUT /api/v1/teams/:teamId/edge-security'],
+    ],
+    [
+      'cloudflare.create',
+      'high',
+      'Add a Cloudflare DNS token',
+      ['POST /api/v1/teams/:teamId/cloudflare-tokens'],
+    ],
+    [
+      'cloudflare.delete',
+      'high',
+      'Remove a Cloudflare DNS token',
+      ['DELETE /api/v1/teams/:teamId/cloudflare-tokens/:id'],
+    ],
+    [
+      'r2.s3_token.create',
+      'high',
+      'Create an R2 S3 access key',
+      ['POST /api/v1/teams/:teamId/r2/tokens'],
+    ],
+    [
+      'r2.s3_token.revoke',
+      'medium',
+      'Revoke an R2 S3 access key',
+      ['DELETE /api/v1/teams/:teamId/r2/tokens/:tokenId'],
     ],
     [
       'registry_credentials.create',
@@ -452,6 +488,24 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'medium',
       'Delete a container registry credential',
       ['DELETE /api/v1/teams/:teamId/registry-credentials/:ref'],
+    ],
+    [
+      'mtls_certificates.create',
+      'high',
+      'Add an mTLS client certificate',
+      ['POST /api/v1/teams/:teamId/mtls-certificates'],
+    ],
+    [
+      'mtls_certificates.rotate',
+      'high',
+      'Rotate an mTLS client certificate',
+      ['PUT /api/v1/teams/:teamId/mtls-certificates/:certificateId'],
+    ],
+    [
+      'mtls_certificates.delete',
+      'medium',
+      'Delete an mTLS client certificate',
+      ['DELETE /api/v1/teams/:teamId/mtls-certificates/:certificateId'],
     ],
     [
       'git.connection.create',
@@ -523,6 +577,27 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'medium',
       "Rotate a team notification channel's signing secret",
       ['POST /api/v1/teams/:teamId/notifications/channels/:channelId/rotate-secret'],
+    ],
+    // A log export is both destination credential material and a control that
+    // can redirect copies of a team's Worker logs, so changing it is protected
+    // like other secret-bearing destination configuration.
+    [
+      'teams.log_export.create',
+      'high',
+      'Add a team worker-log export',
+      ['POST /api/v1/teams/:teamId/log-exports'],
+    ],
+    [
+      'teams.log_export.update',
+      'high',
+      'Change a team worker-log export',
+      ['PATCH /api/v1/teams/:teamId/log-exports/:exportId'],
+    ],
+    [
+      'teams.log_export.delete',
+      'medium',
+      'Delete a team worker-log export',
+      ['DELETE /api/v1/teams/:teamId/log-exports/:exportId'],
     ],
   ],
   installation: [
@@ -698,6 +773,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'Reveal a standalone app preview access token in a share link',
       [`POST ${CONTAINER}/git-deploy/previews/:previewId/link`],
     ],
+    [
+      'workers.version_preview.link',
+      'critical',
+      'Reveal a saved version preview access token in a share link',
+      [`POST ${WORKER}/version-previews/:previewId/link`],
+    ],
   ],
   workers: [
     ['workers.create', 'low', 'Create a worker', [`POST ${CELL}/workers`]],
@@ -731,6 +812,18 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'medium',
       'Activate (or roll back to) a worker version',
       [`POST ${WORKER}/versions/:versionId/activate`],
+    ],
+    [
+      'workers.version.preview.create',
+      'medium',
+      'Create a preview of a saved worker version',
+      [`POST ${WORKER}/versions/:versionId/preview`],
+    ],
+    [
+      'workers.version_preview.delete',
+      'low',
+      'Delete a saved version preview',
+      [`DELETE ${WORKER}/version-previews/:previewId`],
     ],
     ['bundles.upload', 'low', 'Upload a worker bundle', [`PUT ${CELL}/bundles/:digest`]],
     [
@@ -897,6 +990,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       [`POST ${TEAM}/compose/deploy`],
     ],
     ['containers.update', 'medium', 'Change a container service', [`PATCH ${CONTAINER}`]],
+    [
+      'containers.move',
+      'medium',
+      'Move a container service to another project environment',
+      [`POST ${CONTAINER}/move`],
+    ],
     [
       'containers.deploy',
       'medium',

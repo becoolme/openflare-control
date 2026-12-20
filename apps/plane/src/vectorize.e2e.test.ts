@@ -75,6 +75,7 @@ maybe('vectorize', () => {
       adminToken: TOKEN,
       signing: resolvePlaneSigningKey('vectorize-signing-secret-0123456789abcdef'),
       secrets: createSecretsCipher('vectorize-secrets-key'),
+      activationAckTimeoutMs: 0,
     })
     await provisionCellToken(cell)
   })
@@ -189,8 +190,10 @@ maybe('vectorize', () => {
     await pool.query('update plane_cell_ops set not_before=now() where id=$1', [requeued.id])
     const redelivered = (await (
       await app.request(`/api/internal/clusters/${cell}/of/cell-ops`, { headers: auth })
-    ).json()) as { data: { ops: { id: string }[] } }
-    expect(redelivered.data.ops.some((candidate) => candidate.id === requeued.id)).toBe(true)
+    ).json()) as { data: { ops: { id: string; payload?: Record<string, unknown> }[] } }
+    const retryDelivery = redelivered.data.ops.find((candidate) => candidate.id === requeued.id)
+    expect(retryDelivery).toBeTruthy()
+    expect(retryDelivery!.payload).not.toHaveProperty('purgeAttempt')
     const finalAck = await call('POST', `/api/internal/clusters/${cell}/of/cell-ops/ack`, {
       acks: [{ seq: next!.seq, status: 'DONE', result: { complete: true, deletedKeys: 1 } }],
     })
@@ -231,7 +234,7 @@ maybe('vectorize', () => {
           {}
         )
       ).status
-    ).toBe(200)
+    ).toBe(202)
     expect((await call('POST', `${base}/publish`, { cause: 'VECTORIZE' })).status).toBe(201)
     const desired = await app.request(`/api/internal/clusters/${cell}/of/desired`, {
       headers: auth,

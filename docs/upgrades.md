@@ -128,10 +128,11 @@ The updater remains opt-in behind the `update` profile. Without it, `ofctl
 upgrade` explains how to enable it rather than inventing a direct-compose
 upgrade. After a successful upgrade, the installation is pinned to the target
 tag and the updater replaces the installed CLI with that tag's `ofctl` asset:
-it verifies the published sha256 and the signed sigstore bundle with the
-pinned cosign verifier, then atomically renames the verified bytes over the
-host file through a dedicated mount. Releases that publish no CLI asset (rc
-releases do not) are skipped.
+it verifies the published sha256, requires the binary to match the
+`# ofctl-sha256:` binding in that tag's signed digest evidence, and verifies
+the signed sigstore bundle with the pinned cosign verifier, then atomically
+renames the verified bytes over the host file through a dedicated mount.
+Releases that publish no CLI asset (rc releases do not) are skipped.
 
 If replacement fails, the platform upgrade still succeeds and the reason is
 written to the job log. `ofctl --version` then reports the old embedded tag,
@@ -409,6 +410,17 @@ control boundary because their `of-host.toml` is node-local.
 The Settings page labels the live stage with these exact impact levels rather
 than hiding behind a single opaque progress bar.
 
+### Failure diagnostics
+
+When a stage fails, the updater appends the failing command's captured stderr
+and the last 50 log lines of every exited or restarting service in that stage
+to the job log before automatic rollback starts. The output passes through the
+existing env-file secret redaction, is capped at 120 lines and 64 KiB, and puts
+failed or restarting containers before cleanly completed one-shots. That keeps
+the diagnostics, the rollback section and the failure verdict together inside
+the 500-line job journal instead of letting compose's progress output or a
+noisy init task evict the useful evidence.
+
 ### Release digest admission
 
 The exact release tag is only the update coordinate. Before mutation the
@@ -582,7 +594,8 @@ automatic rollback:
    preflight — the **observed** running container version, not the env pin;
    upgrades refuse to start without one);
 2. external env re-pinned to the previous version, again atomically;
-3. previous release reconcile hook and requirements validation;
+3. a root one-shot restores the legacy config ownership/modes when needed,
+   then the previous release reconcile hook and requirements are validated;
 4. reconcile onto the previous images, which are immutable local tags and
    were never pruned.
 
@@ -1048,6 +1061,7 @@ real release-to-release upgrade:
 
 ```sh
 node scripts/e2e-upgrade.mjs --baseline <previous-tag> --candidate <candidate-tag>
+node scripts/e2e-upgrade.mjs --baseline <previous-tag> --candidate <candidate-tag> --rollback
 ```
 
 It installs the baseline release from its published images, seeds data only
@@ -1065,7 +1079,13 @@ and API-key credentials, secret ciphertext, KV/D1/R2 values, the Worker ingress
 response, row counts/checksums of the seeded tables, and audit-log continuity.
 It also asserts that every release-train container converged to the candidate
 image digest and that the updater left a Postgres backup/rollback point under
-its `/state/backups` volume.
+its `/state/backups` volume. With `--rollback`, it then requests the operator
+rollback through `POST /v1/rollback`, waits for the rollback job to converge,
+re-checks the seeded-data snapshot, baseline image digests and restored
+legacy config permissions when the baseline predates #2000, and verifies the
+rollback survived without data loss. If the plane schema changed between the
+two releases, it records the intentional `ROLLBACK_REQUIRES_BACKUP` refusal
+instead of treating the rollback as available.
 
 Every release publishes `upgrade-fixture.json` next to `image-digests.txt`, so
 a replay uses the exact compose model, configuration manifest, env template and
@@ -1075,7 +1095,8 @@ the tagged checkout plus `image-digests.txt`; see
 
 `.github/workflows/upgrade-e2e.yml` runs on successful release publication and
 nightly on `main`, upgrading the two previous stable releases to the newest
-stable release. Releases are read from the GitHub releases API: only published,
+stable release, plus one `--rollback` leg from the closest previous release.
+Releases are read from the GitHub releases API: only published,
 non-draft, non-prerelease releases that carry `image-digests.txt` are candidates
 or baselines, so an unpublished tag never becomes a test leg. Release-image runs
 for rc tags or branch builds are skipped. It never publishes. The survival comparator has a known-bad

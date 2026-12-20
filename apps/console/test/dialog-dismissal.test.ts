@@ -11,6 +11,7 @@ import Button from '~/components/ui/Button.vue'
 import Icon from '~/components/ui/Icon.vue'
 import Num from '~/components/ui/Num.vue'
 import { useAction } from '~/composables/useAction'
+import { dirtyGuardActive } from '~/composables/useDirtyGuard'
 
 const api = vi.fn()
 
@@ -56,7 +57,7 @@ describe('dialog dismissal while a mutation is in flight', () => {
       async (path: string, options: { method?: string; body?: { kind?: string } } = {}) => {
         if (path.endsWith('/kv/namespaces'))
           return {
-            namespaces: [{ namespace_id: 'ns1', title: 'ns1', created_at: '2026-01-01T00:00:00Z' }],
+            namespaces: [{ namespaceId: 'ns1', title: 'ns1', createdAt: '2026-01-01T00:00:00Z' }],
           }
         if (options.method === 'POST') return { opId: options.body?.kind ?? 'op' }
         return {}
@@ -84,8 +85,10 @@ describe('dialog dismissal while a mutation is in flight', () => {
       .find((b) => b.text().includes('Add key'))!
       .trigger('click')
     await flushPromises()
+    expect(dirtyGuardActive.value).toBe(false)
     await wrapper.get('input[placeholder="key name"]').setValue('greeting')
     await wrapper.get('textarea[placeholder="value"]').setValue('hello')
+    expect(dirtyGuardActive.value).toBe(true)
     const editorForm = () => wrapper.findAll('form').find((f) => f.text().includes('Write key'))!
     const submitting = editorForm().trigger('submit')
     await flushPromises()
@@ -122,6 +125,7 @@ describe('dialog dismissal while a mutation is in flight', () => {
     await settledCancel.trigger('click')
     await flushPromises()
     expect(wrapper.find('input[placeholder="key name"]').exists()).toBe(false)
+    expect(dirtyGuardActive.value).toBe(false)
     wrapper.unmount()
   })
 })

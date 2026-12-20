@@ -84,7 +84,7 @@ Deploy only to a hostname that carries no production traffic. A deploy creates a
 
 Export from Cloudflare is done by the user with Cloudflare's tooling; do not use Cloudflare credentials unless the user explicitly provides them for this purpose. Import with `of`.
 
-- KV: `of kv bulk put <keys.json> --namespace <title>`. Values UTF-8, at most 1 MiB; 1 to 1000 items and at most 8 MiB per call; not atomic, so batch and re-run failures; `expiration_ttl` at least 60 s and not combined with `expiration`.
+- KV: `of kv bulk put <keys.json> --namespace <title>`. Values UTF-8, at most 1 MiB; 1 to 1000 items and at most 8 MiB per call; not atomic, so batch and re-run failures; `expiration_ttl` at least 60 s, `expiration` at least 60 s in the future, and not combined with each other.
 - D1: apply schema with `of d1 migrations apply <db> --config <wrangler-file>` (never applied by deploy; at most 512 migrations per call, 256 KiB each). Load data with `of d1 query <db> --file <part.sql>`, at most 100 KiB per call, so split dumps. Load only into an empty database. Compare row counts afterward.
 - R2: either create a proxy bucket pointing at the existing Cloudflare R2 or S3 storage (no copy; needs a runtime build with proxy backends), or copy objects. `of r2 object put <key> --bucket <name> --file <path>` suits only small objects (the request is capped at 1 MiB after base64); use a worker bound to both buckets for larger ones.
 - Durable Objects: there is no documented import of existing object storage. Tell the user state must be rebuilt or repopulated.

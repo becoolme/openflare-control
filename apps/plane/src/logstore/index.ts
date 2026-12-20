@@ -6,6 +6,7 @@ export {
   LogStore,
   dayForTs,
   LOG_CURSOR_PATTERN,
+  LOG_READER_QUEUE_MAX,
   LogWhereError,
   MAX_AGGREGATION_WINDOW_MS,
   MAX_LOG_DAYS_PER_BATCH,
@@ -24,6 +25,7 @@ export {
 } from './internal.js'
 export { TailHub, tailMatches } from './tail.js'
 export { applyClientIpMode } from './clientIp.js'
+export { observabilityLogRecord, logRecordLine } from './exportRecord.js'
 export { testLogStore } from './testing.js'
 export type * from './types.js'
 

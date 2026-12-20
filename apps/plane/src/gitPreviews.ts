@@ -23,7 +23,7 @@
  *   hostname machinery (tombstones and release cooldown apply), and the
  *   `pr-<n>--` label shape is reserved so users can never claim it.
  */
-import { createHash, randomBytes } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { OfControlError, type SnapshotSigningContext } from 'openflare-control'
 import { assertContainerSpec, type ContainerSpec } from './containerSpec.js'
@@ -47,11 +47,15 @@ import type { GitProviderId, GitWebhookEvent } from './gitProviders/types.js'
 import { claimHostname, validateManagedHostname } from './hostnames.js'
 import { mutateCellAndPublish } from './publish.js'
 import { purgeWorkerMetrics } from './metrics/purge.js'
+import { purgeQueuedWorkerLogs } from './logstore/purge.js'
+import type { LogStore } from './logstore/store.js'
 import type { MetricsStore } from './metrics/store.js'
 import type { SecretsCipher } from './secretsCipher.js'
 import { secretContexts } from './secretContexts.js'
 import { lockTeamWorkerQuota, readTeamWorkerQuota } from './teamQuotas.js'
 import { assertSpecCredentialScope } from './admin/registryCredentials.js'
+import { previewTokenSha256, previewWorkerName } from './previewNaming.js'
+import { deleteWorkerRowAndRevokeDeployHooks } from './workerRowDeletion.js'
 
 export const PREVIEW_LIVE_STATUSES = [
   'AWAITING_APPROVAL',
@@ -108,10 +112,12 @@ const PREVIEW_SETTINGS_COLUMNS = `s.enabled as preview_enabled, s.ttl_seconds, s
             s.instance_preset, s.port_name, s.volume_mode, s.ephemeral_volume_size_gb,
             s.idle_stop_after_seconds`
 
-/** Worker-name / hostname-label shape reserved for previews. */
-export const PREVIEW_LABEL = /^pr-[0-9]+--/
-
-export const isPreviewWorkerName = (name: string): boolean => PREVIEW_LABEL.test(name)
+export {
+  PREVIEW_LABEL,
+  isPreviewWorkerName,
+  previewTokenSha256,
+  previewWorkerName,
+} from './previewNaming.js'
 
 /** Query parameter, cookie and header the edge accepts for protected previews. */
 export const PREVIEW_TOKEN_PARAM = 'openflare_preview_token'
@@ -126,29 +132,12 @@ type SqlRow = Record<string, unknown>
 const text = (value: unknown): string => (value == null ? '' : String(value))
 const nullableText = (value: unknown): string | null => (value == null ? null : String(value))
 
-/**
- * `pr-<n>--<worker>` bounded to one 63-byte DNS label. A long name keeps a
- * prefix of the worker name plus an 8-hex digest of the full name, so two
- * workers sharing a long prefix never collide.
- */
-export function previewWorkerName(prNumber: number, workerName: string): string {
-  const full = `pr-${prNumber}--${workerName}`
-  if (full.length <= 63) return full
-  const digest = createHash('sha256').update(workerName).digest('hex').slice(0, 8)
-  const room = 63 - `pr-${prNumber}--`.length - 1 - digest.length
-  const prefix = workerName.slice(0, Math.max(0, room)).replace(/-+$/, '')
-  return `pr-${prNumber}--${prefix ? `${prefix}-` : ''}${digest}`
-}
-
 /** The provider ref that always points at the pull request head. */
 export function previewRef(provider: GitProviderId, prNumber: number): string {
   return provider === 'gitlab'
     ? `refs/merge-requests/${prNumber}/head`
     : `refs/pull/${prNumber}/head`
 }
-
-export const previewTokenSha256 = (token: string): string =>
-  createHash('sha256').update(token).digest('hex')
 
 export interface PreviewDeps {
   /** Zone previews are served under; undefined disables preview creation. */
@@ -718,9 +707,11 @@ async function upsertAppPreview(
     await client.query(
       `select coalesce((select previews_max from plane_team_quotas where team_id=$1), $2)::int as max,
               coalesce((select app_previews_max from plane_team_quotas where team_id=$1), $3)::int as app_max,
-              (select count(*) from plane_git_previews
-                where team_id=$1 and status in ${LIVE_SQL}
-                  and ${RESOURCE_OWNING_SQL})::int as used,
+              ((select count(*) from plane_git_previews
+                 where team_id=$1 and status in ${LIVE_SQL}
+                   and ${RESOURCE_OWNING_SQL})
+               + (select count(*) from plane_version_previews
+                   where team_id=$1 and status in ('ACTIVE','TEARDOWN_PENDING')))::int as used,
               (select count(*) from plane_git_previews
                 where team_id=$1 and status in ${LIVE_SQL}
                   and target_type='app' and preview_container_id is not null)::int as app_used`,
@@ -759,7 +750,6 @@ async function upsertAppPreview(
       return { outcome: 'PREVIEW_BLOCKED', previewId, deploymentId: null, supersededIds: [] }
     }
     created = result.created
-    live = await readLive()
   }
 
   const previewContainerId =
@@ -1087,9 +1077,11 @@ async function createPreviewWorker(
   const quota = (
     await client.query(
       `select coalesce((select previews_max from plane_team_quotas where team_id=$1), $2)::int as max,
-              (select count(*) from plane_git_previews
-                where team_id=$1 and status in ${LIVE_SQL}
-                  and ${RESOURCE_OWNING_SQL})::int as used`,
+              ((select count(*) from plane_git_previews
+                 where team_id=$1 and status in ${LIVE_SQL}
+                   and ${RESOURCE_OWNING_SQL})
+               + (select count(*) from plane_version_previews
+                   where team_id=$1 and status in ('ACTIVE','TEARDOWN_PENDING')))::int as used`,
       [target.teamId, DEFAULT_PREVIEWS_MAX]
     )
   ).rows[0] as { max: number; used: number }
@@ -1321,6 +1313,10 @@ export interface PreviewTeardownDeps {
    * with it so a later preview reusing the deterministic worker id does not
    * inherit them. Callers that hold no store simply skip the purge. */
   metrics?: MetricsStore
+  /** The plane-local log store; when present, the preview worker's SQLite
+   * rows are purged alongside the SQL plane_logs rows for the same reuse
+   * hazard. */
+  logstore?: LogStore
   /** Only resume needs the cipher, to re-prove a retained deployment's
    * registry credential scope before it runs again. */
   secrets?: SecretsCipher
@@ -1441,6 +1437,14 @@ async function deleteAppPreviewContainerRows(
       where container_id=$1 and deleted_at is null`,
     [input.containerId]
   )
+  // Preview containers accept the ordinary app deploy-hook management routes
+  // while they are live. Their teardown is still the target deletion, so the
+  // bearer URLs die in the same transaction rather than surviving as orphans.
+  await client.query(
+    `update plane_deploy_hooks set revoked_at=now()
+      where target_kind='app' and target_id=$1 and revoked_at is null`,
+    [input.containerId]
+  )
   await client.query('delete from plane_hostnames where container_id=$1', [input.containerId])
   await client.query('delete from plane_hostname_challenges where container_id=$1', [
     input.containerId,
@@ -1536,10 +1540,7 @@ export async function teardownPreview(
         // A cell that never received a publication has no state row; nothing
         // was ever served, so the plain row delete is the whole teardown.
         if (!(error instanceof Error) || !/has no state row/.test(error.message)) throw error
-        await deps.pool.query('delete from plane_workers where id=$1 and cluster_id=$2', [
-          workerId,
-          cellId,
-        ])
+        await deleteWorkerRowAndRevokeDeployHooks(deps.pool, workerId, cellId)
       }
       // Same post-commit metrics purge as the worker delete route: the
       // preview worker id is deterministic (pr-<n>--<worker>), so its
@@ -1553,6 +1554,18 @@ export async function teardownPreview(
           error,
         })
       }
+    }
+    // Purge even when the worker row is already gone: a retried teardown
+    // after a crash between worker deletion and this step must still remove
+    // leftover log rows; ensureQueued covers an older row already gone.
+    try {
+      await purgeQueuedWorkerLogs(deps, cellId, workerId, { ensureQueued: true })
+    } catch (error) {
+      console.warn('preview worker logs cleanup failed', {
+        cell: cellId,
+        worker: workerId,
+        error,
+      })
     }
   }
   await deps.pool.query(

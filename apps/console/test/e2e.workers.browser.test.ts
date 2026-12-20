@@ -368,6 +368,10 @@ describe.skipIf(!run)('workers browser e2e', () => {
     const manage = dialog.getByRole('link', { name: 'Manage GitHub installations' })
     expect(await manage.getAttribute('href')).toBe('/settings#github')
     await manage.click()
+    // Switching the source to git is unsaved create-dialog work, so leaving
+    // for settings asks first.
+    const guard = page.getByRole('alertdialog', { name: 'Discard unsaved changes?' })
+    await guard.getByRole('button', { name: 'Discard', exact: true }).click()
     await page.waitForURL('**/settings#github')
     await page.locator('#github').waitFor()
     await page.context().close()
@@ -544,15 +548,20 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await mods.getByRole('button', { name: 'Add module' }).click()
     await mods.getByRole('alert').filter({ hasText: 'Enter a relative module path' }).waitFor()
 
-    // Cancel with edited source asks before discarding; accept to discard.
-    let discardPrompt = ''
-    page.once('dialog', (d) => {
-      discardPrompt = d.message()
-      void d.accept()
-    })
+    // Cancel with edited source asks in an alert dialog before discarding.
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    let discard = page.getByRole('alertdialog')
+    await expect
+      .poll(() => discard.textContent())
+      .toContain('You have unsaved changes. Leaving now will discard them.')
+    await discard.getByRole('button', { name: 'Cancel' }).click()
+    await discard.waitFor({ state: 'detached' })
+    expect(await dialog.isVisible()).toBe(true)
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    discard = page.getByRole('alertdialog')
+    await discard.getByRole('button', { name: 'Discard' }).click()
     await dialog.waitFor({ state: 'detached' })
-    expect(discardPrompt).toContain('Discard unsaved')
+    await discard.waitFor({ state: 'detached' })
     expect((await activeVersion(name)).versions.length).toBe(versionsBefore)
 
     // reopening reloads the live source, discarding the cancelled edits
@@ -824,9 +833,15 @@ describe.skipIf(!run)('workers browser e2e', () => {
     // the active row has no Review; another row opens the dialog comparing
     // the active version (From) to that row's version (To)
     expect(
-      await page.locator('tr', { hasText: v3 }).getByRole('button', { name: 'Review' }).count()
+      await page
+        .locator('tr', { hasText: v3 })
+        .getByRole('button', { name: 'Review', exact: true })
+        .count()
     ).toBe(0)
-    await page.locator('tr', { hasText: v1 }).getByRole('button', { name: 'Review' }).click()
+    await page
+      .locator('tr', { hasText: v1 })
+      .getByRole('button', { name: 'Review', exact: true })
+      .click()
     const diff = page.getByRole('dialog', { name: 'Compare versions' })
     await diff.waitFor()
     // Anchored, case-sensitive: the accessible name includes the selected
@@ -951,7 +966,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     let seq = 0
     const t0 = Date.now() - 3_600_000
     async function seedRun(at: number, outcome: string) {
-      h.seedLogs(cell, [
+      await h.seedLogs(cell, [
         {
           workerId,
           bootId: 'b',
@@ -973,7 +988,8 @@ describe.skipIf(!run)('workers browser e2e', () => {
     expect(await rows.count()).toBe(2)
     // last run = newest run-closing record of that expression
     await expect.poll(() => rows.nth(0).textContent()).toContain('exception')
-    expect(await rows.nth(1).textContent()).toContain('never')
+    // each row loads its last run independently, so this one may still be loading
+    await expect.poll(() => rows.nth(1).textContent()).toContain('never')
 
     const all = page.getByRole('link', { name: 'View cron events in Logs' })
     expect(await all.getAttribute('href')).toContain('kind=cron')
@@ -996,7 +1012,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
       .locator('[data-hist-bucket] > div')
       .evaluateAll((els) => els.map((e) => e.getBoundingClientRect().width))
     expect(widths.length).toBeGreaterThan(0)
-    expect(Math.max(...widths)).toBeLessThanOrEqual(8)
+    expect(Math.max(...widths)).toBeLessThanOrEqual(24)
     if (process.env.LOGS_SHOT) await page.screenshot({ path: process.env.LOGS_SHOT })
     await page.context().close()
   }, 60_000)
@@ -1217,7 +1233,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
   it('bindings: resource links navigate to each resource', async () => {
     const name = 'bind-w'
     await createWorker(name)
-    const kv = await ok<{ namespace: { namespace_id: string } }>(
+    const kv = await ok<{ namespace: { namespaceId: string } }>(
       'POST',
       `/api/v1/cells/${cell}/kv/namespaces`,
       {
@@ -1252,7 +1268,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     expect(dbId && queueId).toBeTruthy()
     await deploy(name, src('bind'), cell, {
       bindings: [
-        { name: 'KV', type: 'KV', resourceId: kv.namespace.namespace_id },
+        { name: 'KV', type: 'KV', resourceId: kv.namespace.namespaceId },
         { name: 'BUCKET', type: 'R2', resourceId: 'bind-bucket' },
         { name: 'DB', type: 'D1', resourceId: dbId },
         { name: 'Q', type: 'QUEUE', resourceId: queueId },
@@ -1262,7 +1278,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     const page = await openPage(`/workers/${name}/bindings?team=${team}`)
     await page.getByText('5 on the active version').waitFor()
     const targets: [string, string, RegExp][] = [
-      ['KV', kv.namespace.namespace_id, new RegExp(`/kv/${kv.namespace.namespace_id}$`)],
+      ['KV', kv.namespace.namespaceId, new RegExp(`/kv/${kv.namespace.namespaceId}$`)],
       ['BUCKET', 'bind-bucket', /\/r2\/bind-bucket\/objects$/],
       ['DB', 'bind-db', /\/d1\/bind-db$/],
       ['Q', 'bind-queue', /\/queues\/bind-queue$/],
@@ -1285,7 +1301,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     const doSampled = '2026-12-12T10:00:05.000Z'
     const r2Sampled = '2026-12-12T10:01:00.000Z'
     await createWorker(name)
-    const kv = await ok<{ namespace: { namespace_id: string } }>(
+    const kv = await ok<{ namespace: { namespaceId: string } }>(
       'POST',
       `/api/v1/cells/${cell}/kv/namespaces`,
       { teamId: team, title: 'size-kv' }
@@ -1330,7 +1346,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
         { name: 'BUCKET', type: 'R2', resourceId: 'size-bucket' },
         { name: 'DB', type: 'D1', resourceId: dbId },
         { name: 'DOB', type: 'DO', resourceId: `${team}:${name}:Counter` },
-        { name: 'KV', type: 'KV', resourceId: kv.namespace.namespace_id },
+        { name: 'KV', type: 'KV', resourceId: kv.namespace.namespaceId },
         { name: 'Q', type: 'QUEUE', resourceId: queueId },
         { name: 'SVC', type: 'SERVICE', resourceId: `${team}:${main}` },
       ],

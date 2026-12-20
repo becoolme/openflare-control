@@ -3,7 +3,7 @@
 # github.com to this service on its private gitdeploy network, signs its
 # certificate with the lane CA, and bakes one repository per framework
 # fixture so the git-runner can clone the exact commit the plane enqueued.
-FROM node:22-alpine@sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498
+FROM node:26-alpine@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3
 
 RUN apk add --no-cache git
 

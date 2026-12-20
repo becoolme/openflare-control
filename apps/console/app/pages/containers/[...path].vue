@@ -16,7 +16,7 @@ definePageMeta({
 })
 
 const route = useRoute()
-const { activeCell } = useCellSelection()
+const { activeCell, resolving: cellResolving } = useCellSelection()
 const className = computed(() => {
   const raw = (route.params as { path?: string | string[] }).path
   return (Array.isArray(raw) ? raw : [raw ?? '']).filter(Boolean)[0] ?? ''
@@ -65,7 +65,7 @@ const { data, pending, error, refresh } = useLazyAsyncData(
 <template>
   <div class="wrap" style="display: flex; flex-direction: column; gap: 16px" data-legacy-container>
     <section v-if="error" class="card" style="padding: 16px 18px; color: var(--err)" role="alert">{{ error.message }} <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">Retry</UiButton></section>
-    <section v-else-if="!activeCell || !className" class="card" style="padding: 16px 18px" role="status">
+    <section v-else-if="!className || (!activeCell && !cellResolving)" class="card" style="padding: 16px 18px" role="status">
       <div style="font-weight: 600">{{ !className ? 'No container class given' : 'Select a cell' }}</div>
       <p class="muted" style="margin: 6px 0 0; font-size: 13px">
         <template v-if="!className">This link does not name a container class. Open <NuxtLink to="/workers">Workers</NuxtLink> and choose a worker, then open its Containers tab.</template>

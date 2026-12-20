@@ -15,10 +15,13 @@ type Call = {
   body?: GitBuildVariable[]
 }
 
-function mountSettings() {
+function mountSettings(expand = false) {
   return mount(GitBuildSettings, {
-    props: { cell: 'cell-1', team: 'team-1', worker: 'api' },
-    global: { components: { UiButton, GitBuildVariables }, stubs: { UiIcon: true } },
+    props: { cell: 'cell-1', team: 'team-1', worker: 'api', expand },
+    global: {
+      components: { UiButton, GitBuildVariables },
+      stubs: { UiIcon: true, teleport: true },
+    },
   })
 }
 
@@ -77,6 +80,83 @@ describe('GitBuildSettings 412 recovery', () => {
     expect(wrapper.find('[data-test="git-build-conflict"]').exists()).toBe(false)
     expect(wrapper.text()).toContain('Saved for new builds')
     expect(wrapper.emitted('saved')).toHaveLength(1)
+  })
+
+  it('asks in an alert dialog before reloading dirty build settings', async () => {
+    let gets = 0
+    api.mockImplementation(async () => {
+      gets++
+      return { revision: 'rev-1', variables: [{ name: 'MODE', value: 'stable', secret: false }] }
+    })
+    const wrapper = mountSettings(true)
+    await flushPromises()
+    expect(gets).toBe(1)
+    await wrapper.get('textarea[aria-label="Build variable value"]').setValue('beta')
+    const alertDialog = () => wrapper.get('[role="alertdialog"]')
+    const dialogButton = (text: string) =>
+      alertDialog()
+        .findAll('button')
+        .find((button) => button.text() === text)!
+
+    await button(wrapper, 'Reload').trigger('click')
+    await flushPromises()
+    expect(gets).toBe(1)
+    expect(alertDialog().text()).toContain('Discard unsaved changes?')
+    expect(alertDialog().text()).toContain(
+      'Reload build variables and discard the unsaved changes?'
+    )
+    await dialogButton('Cancel').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
+    expect(gets).toBe(1)
+    expect(
+      (wrapper.get('textarea[aria-label="Build variable value"]').element as HTMLTextAreaElement)
+        .value
+    ).toBe('beta')
+
+    await button(wrapper, 'Reload').trigger('click')
+    await flushPromises()
+    await dialogButton('Reload').trigger('click')
+    await flushPromises()
+    expect(gets).toBe(2)
+    expect(
+      (wrapper.get('textarea[aria-label="Build variable value"]').element as HTMLTextAreaElement)
+        .value
+    ).toBe('stable')
+  })
+
+  it('opens and loads when the settings hash link asks for build variables', async () => {
+    api.mockResolvedValue({ revision: 'rev-1', variables: [] })
+    const wrapper = mountSettings()
+    expect((wrapper.element as HTMLDetailsElement).open).toBe(false)
+
+    const scrollIntoView = vi.fn()
+    Object.defineProperty(wrapper.element, 'scrollIntoView', {
+      configurable: true,
+      value: scrollIntoView,
+    })
+    await wrapper.setProps({ expand: true })
+    await flushPromises()
+
+    expect((wrapper.element as HTMLDetailsElement).open).toBe(true)
+    expect(api).toHaveBeenCalledTimes(1)
+    expect(api).toHaveBeenCalledWith(PATH, {})
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' })
+  })
+
+  it('opens on initial mount when the settings URL already targets build variables', async () => {
+    api.mockResolvedValue({ revision: 'rev-1', variables: [] })
+    const wrapper = mountSettings(true)
+    const scrollIntoView = vi.fn()
+    Object.defineProperty(wrapper.element, 'scrollIntoView', {
+      configurable: true,
+      value: scrollIntoView,
+    })
+    await flushPromises()
+
+    expect((wrapper.element as HTMLDetailsElement).open).toBe(true)
+    expect(api).toHaveBeenCalledTimes(1)
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' })
   })
 
   it('drops the revision token when the post-412 refresh fails, so Save cannot dead-loop', async () => {

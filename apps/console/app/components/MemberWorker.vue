@@ -2,6 +2,7 @@
 import { nextTick, watch } from 'vue'
 import type { DeploySourceInput } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 
 const props = defineProps<{
   cell: string
@@ -37,6 +38,7 @@ const dirty = computed(
     modules.value.length > 0 &&
     JSON.stringify({ modules: modules.value, main: main.value }) !== snapshot.value
 )
+useDirtyGuard(dirty, { contextSensitive: false })
 const confirmReload = ref(false)
 const confirmPublish = ref(false)
 const busy = ref(false)
@@ -204,6 +206,7 @@ async function deploy() {
         ></table
       ></template
     >
+    <UiSkeleton v-else :lines="4" />
   </section>
   <section v-if="role === 'deployer'" class="card pnl" :aria-label="t('memberWorker.sourceAria')">
     <div class="pnl-h">
@@ -285,6 +288,7 @@ async function deploy() {
         }}</UiButton></div
       ></fieldset
     >
+    <UiSkeleton v-else-if="busy" :lines="6" />
     <p v-else class="pnl-empty">{{ t('memberWorker.editorEmpty') }}</p>
     <UiBanner v-if="failure" tone="err" icon="warn" role="alert">
       <span>{{ failure }} </span>

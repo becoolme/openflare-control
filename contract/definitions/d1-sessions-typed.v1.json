@@ -27,7 +27,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "mapOp in apps/plane/src/admin/context.ts returns the stored D1 op bookmark and apps/plane/src/openapi/registry.ts models it as an optional nullable field. apps/plane/src/d1Sessions.e2e.test.ts polls the real unified op route after a cell ACK and proves the bookmark is returned and usable as the next query's session pin."
+      "evidence": "mapOp in apps/plane/src/admin/context.ts returns the stored D1 op bookmark and apps/plane/src/openapi/resourceSchemas.ts models it as an optional nullable field. apps/plane/src/d1Sessions.e2e.test.ts polls the real unified op route after a cell ACK and proves the bookmark is returned and usable as the next query's session pin."
     }
   ]
 }

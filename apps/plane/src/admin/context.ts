@@ -103,9 +103,14 @@ export interface AdminDeps {
   /** Test-only S3 transport override for plane-dialed backup requests.
       Production uses the pinned `private-network` lookup at connect time. */
   backupS3Transport?: import('../s3Client.js').S3TransportOptions
+  /** Network/test transport for batched worker-log export destinations. */
+  logExports?: import('../logExport/config.js').LogExportTransportConfig
   /** How long a deploy waits for its pre-deploy volume backups before
       failing (PLANE_PRE_DEPLOY_BACKUP_TIMEOUT_MS, default 15 minutes). */
   preDeployBackupTimeoutMs?: number
+  /** Bounded wait for the cell controller's publication ACK after version
+      activation (PLANE_ACTIVATION_ACK_TIMEOUT_MS, default 10 seconds). */
+  activationAckTimeoutMs?: number
   /** Plane-private quick-action artifact bytes (large browser-run results). */
   browserRunArtifactStore?: import('../browserRunArtifacts.js').BrowserRunArtifactStore
   /** Plane-private D1 transfer artifact bytes (export dumps / import scripts). */
@@ -736,6 +741,8 @@ export const mapWorker = (r: Row) => {
     runtime: s(r.runtime),
     status: pendingTemplate ? 'PENDING_TEMPLATE' : s(r.status),
     activeVersionId: nullableString(r.active_version_id),
+    projectName: nullableString(r.project_name),
+    environmentName: nullableString(r.environment_name),
     entrypoint: s(r.entrypoint),
     compatibilityDate: s(r.compatibility_date),
     statusReason: nullableString(r.status_reason),

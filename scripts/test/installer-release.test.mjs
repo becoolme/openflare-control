@@ -14,7 +14,15 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync, execFileSync } from 'node:child_process'
 import { createServer } from 'node:http'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, cpSync, statSync } from 'node:fs'
+import {
+  mkdtempSync,
+  mkdirSync,
+  writeFileSync,
+  readFileSync,
+  cpSync,
+  statSync,
+  rmSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -37,6 +45,7 @@ import {
   OFCTL_FINALE_LINE,
 } from '../release/lib/installer-release.mjs'
 import { packageInstaller, readInstallerSources } from '../release/package-installer.mjs'
+import { appendInstallerAssetBindings } from '../release/bind-installer-assets.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const installerRoot = join(root, 'scripts')
@@ -446,10 +455,18 @@ const remoteArgs = () => {
         '{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json","verificationMaterial":{},"dsseEnvelope":{}}',
       'openflare-compose.tar.gz': composeArchive,
       'image-digests.txt':
-        '# fixture\n# commit: ' +
+        '# fixture\n# tag: ' +
+        FIXTURE_TAG +
+        '\n# commit: ' +
         'b'.repeat(40) +
         '\n# compose-sha256: ' +
         sha256Hex(composeArchive) +
+        '\n# ofctl-sha256: ' +
+        sha256Hex(ofctl) +
+        '\n# install-sha256: ' +
+        sha256Hex(install) +
+        '\n# install-sh-sha256: ' +
+        sha256 +
         '\n' +
         [
           'host',
@@ -525,6 +542,56 @@ test('verifyReleaseInstallerAssets enforces the compose bundle hash binding in s
   })
   assert.equal(mismatch.ok, false)
   assert.ok(mismatch.errors.some((e) => e.includes('openflare-compose.tar.gz sha256 mismatch')))
+})
+
+test('verifyReleaseInstallerAssets enforces installer asset hash bindings in signed evidence', async () => {
+  const { bundle, assets } = remoteArgs()
+  const verify = async (fixture) =>
+    verifyReleaseInstallerAssets({
+      owner: 'fixture',
+      repo: 'fixture',
+      tag: FIXTURE_TAG,
+      fetchImpl: fixtureFetch(fixture),
+      expectedBundle: bundle,
+    })
+
+  const missingOfctl = {
+    ...assets,
+    'image-digests.txt': assets['image-digests.txt'].replace(/^# ofctl-sha256: .*\n/m, ''),
+  }
+  const missing = await verify(missingOfctl)
+  assert.equal(missing.ok, false)
+  assert.ok(missing.errors.some((e) => e.includes('0 ofctl sha256 bindings')))
+
+  const missingInstall = {
+    ...assets,
+    'image-digests.txt': assets['image-digests.txt'].replace(/^# install-sha256: .*\n/m, ''),
+  }
+  const missingBootstrap = await verify(missingInstall)
+  assert.equal(missingBootstrap.ok, false)
+  assert.ok(missingBootstrap.errors.some((e) => e.includes('0 install sha256 bindings')))
+
+  const malformed = {
+    ...assets,
+    'image-digests.txt': assets['image-digests.txt'].replace(
+      /^# ofctl-sha256: [0-9a-f]{64}$/m,
+      '# ofctl-sha256: not-a-sha256'
+    ),
+  }
+  const malformedReport = await verify(malformed)
+  assert.equal(malformedReport.ok, false)
+  assert.ok(malformedReport.errors.some((e) => e.includes('ofctl sha256 binding is malformed')))
+
+  const mismatch = {
+    ...assets,
+    'image-digests.txt': assets['image-digests.txt'].replace(
+      /^# ofctl-sha256: [0-9a-f]{64}$/m,
+      `# ofctl-sha256: ${'0'.repeat(64)}`
+    ),
+  }
+  const mismatchReport = await verify(mismatch)
+  assert.equal(mismatchReport.ok, false)
+  assert.ok(mismatchReport.errors.some((e) => e.includes('ofctl sha256 mismatch')))
 })
 
 test('verifyReleaseInstallerAssets hashes compose archive bytes instead of decoded text', async () => {
@@ -903,6 +970,93 @@ test('every image leg uploads the per-leg artifacts the downstream jobs download
   assert.ok(downloads.includes('sboms-*'), 'release assets must download sboms-*')
 })
 
+test('release images build cells from the pinned runtime revision', () => {
+  const doc = parseYaml(
+    readFileSync(join(root, '.github', 'workflows', 'release-images.yml'), 'utf8')
+  )
+  const pin = readFileSync(join(root, 'OPENFLARE_CONTRACT_REV'), 'utf8').trim()
+  assert.match(pin, /^[0-9a-f]{40}$/, 'the runtime pin must be an exact immutable commit')
+
+  assert.equal(
+    doc.jobs.prepare.outputs.contract_rev,
+    '${{ steps.contract.outputs.rev }}',
+    'prepare must expose the exact runtime revision read from the pin file'
+  )
+  const contractStep = doc.jobs.prepare.steps.find((step) => step.id === 'contract')
+  assert.ok(contractStep, 'prepare must read the pinned runtime revision')
+  assert.match(
+    contractStep.run,
+    /cat OPENFLARE_CONTRACT_REV/,
+    'the runtime revision must come from OPENFLARE_CONTRACT_REV'
+  )
+
+  const images = doc.jobs.images
+  assert.equal(
+    images.env.CONTRACT_REV,
+    '${{ needs.prepare.outputs.contract_rev }}',
+    'image legs must receive the prepared runtime revision'
+  )
+  const runtimeCheckout = images.steps.find(
+    (step) =>
+      String(step.uses ?? '').startsWith('actions/checkout@') && step.if === "matrix.leg == 'cells'"
+  )
+  assert.ok(runtimeCheckout, 'cell legs must check out the runtime source')
+  assert.equal(runtimeCheckout.with.repository, 'becoolme/openflare')
+  assert.equal(runtimeCheckout.with.path, 'openflare')
+  assert.equal(
+    runtimeCheckout.with.ref,
+    '${{ needs.prepare.outputs.contract_rev }}',
+    'cell legs must check out the exact pinned runtime revision, not a moving branch'
+  )
+
+  const workerdFetch = images.steps.find(
+    (step) =>
+      step.if === "matrix.leg == 'cells'" && String(step.run ?? '').includes('of-fetch-workerd.mjs')
+  )
+  assert.ok(workerdFetch, 'cell legs must fetch the workerd binary pinned by the runtime checkout')
+  assert.equal(
+    workerdFetch.env?.OPENFLARE_DIR,
+    'openflare',
+    'the workerd fetch must read the lock in the pinned runtime checkout'
+  )
+  assert.match(
+    workerdFetch.run,
+    /of-fetch-workerd\.mjs --arch/,
+    'the workerd fetch must select the architecture for the image platform'
+  )
+
+  const cellBuild = images.steps.find(
+    (step) =>
+      step.if === "matrix.leg == 'cells'" &&
+      String(step.run ?? '').includes('./scripts/of-build-images.sh')
+  )
+  assert.ok(cellBuild, 'cell image build step missing')
+  assert.equal(
+    cellBuild.env?.OPENFLARE_DIR,
+    'openflare',
+    'the cell image bake must use the pinned runtime checkout as its build context'
+  )
+  assert.match(
+    cellBuild.run,
+    /of-build-images\.sh/,
+    'cell images must build through the bake script'
+  )
+
+  const bake = readFileSync(join(root, 'scripts', 'of-build-images.sh'), 'utf8')
+  for (const expected of [
+    'CTX="${OPENFLARE_DIR:-../openflare}"',
+    'git -C "$CTX" rev-parse HEAD',
+    '[ "$SOURCE_SHA" != "$CONTRACT_REV" ]',
+    'context: ctx',
+    "'openflare.contract_rev': sha,",
+  ]) {
+    assert.ok(
+      bake.includes(expected),
+      `the cell image bake must consume and record the pinned runtime checkout: ${expected}`
+    )
+  }
+})
+
 test('release-images.yml publishes the installer asset contract after the images', () => {
   const source = readFileSync(join(root, '.github', 'workflows', 'release-images.yml'), 'utf8')
   const doc = parseYaml(source)
@@ -1182,6 +1336,68 @@ test('release-images.yml publishes the installer asset contract after the images
     /latest/,
     'workflow must not use a latest CLI/image fallback'
   )
+})
+
+test('release workflow binds installer asset hashes into image-digests.txt before signing', () => {
+  const doc = parseYaml(
+    readFileSync(join(root, '.github', 'workflows', 'release-images.yml'), 'utf8')
+  )
+  const assets = doc.jobs['release-assets']
+  const steps = assets.steps
+  const bindStep = steps.find((step) =>
+    (step.run ?? '').includes('scripts/release/bind-installer-assets.mjs')
+  )
+  assert.ok(bindStep, 'installer asset hash binding step missing')
+  assert.equal(bindStep.if, "steps.gate.outputs.stable == 'true'")
+  assert.match(bindStep.run, /--assets dist\/release-assets/)
+  assert.match(bindStep.run, /--digests dist\/release-assets\/image-digests\.txt/)
+
+  const assetSteps = steps.map((step) => step.run ?? '').join('\n')
+  const packageAt = assetSteps.indexOf('scripts/release/package-installer.mjs')
+  const bindAt = assetSteps.indexOf('scripts/release/bind-installer-assets.mjs')
+  const signAt = assetSteps.indexOf(
+    'sign-blob --yes \\\n  --bundle image-digests.txt.sigstore.json'
+  )
+  assert.ok(
+    packageAt !== -1 && packageAt < bindAt && bindAt < signAt,
+    'installer asset hashes must be bound after packaging and before the digest record is signed'
+  )
+
+  const dir = mkdtempSync(join(tmpdir(), 'openflare-bind-assets-'))
+  try {
+    const assetDir = join(dir, 'assets')
+    mkdirSync(assetDir)
+    const assetTexts = {
+      ofctl: '#!/bin/sh\necho ofctl\n',
+      install: '#!/bin/sh\n',
+      'install.sh': '#!/usr/bin/env bash\n',
+    }
+    for (const [name, content] of Object.entries(assetTexts)) {
+      writeFileSync(join(assetDir, name), content)
+    }
+    const digestsFile = join(assetDir, 'image-digests.txt')
+    const initial = `# tag: ${FIXTURE_TAG}\n`
+    writeFileSync(digestsFile, initial)
+    appendInstallerAssetBindings({ assetDir, digestsFile })
+    const record = readFileSync(digestsFile, 'utf8')
+    assert.ok(record.startsWith(initial))
+    assert.match(
+      record,
+      new RegExp(`^# ofctl-sha256: ${sha256Hex(assetTexts.ofctl)}$`, 'm'),
+      'image-digests.txt must contain the ofctl sha256 entry'
+    )
+    assert.match(record, new RegExp(`^# install-sha256: ${sha256Hex(assetTexts.install)}$`, 'm'))
+    assert.match(
+      record,
+      new RegExp(`^# install-sh-sha256: ${sha256Hex(assetTexts['install.sh'])}$`, 'm')
+    )
+    assert.throws(
+      () => appendInstallerAssetBindings({ assetDir, digestsFile }),
+      /already carries a ofctl sha256 binding/
+    )
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 test('release publication is blocked by release-quality checks and green main CI', () => {

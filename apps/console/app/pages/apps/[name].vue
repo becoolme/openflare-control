@@ -1,7 +1,7 @@
 <script setup lang="ts">
+import { appSource } from '~/utils/appGitSource'
 import {
   APPS_PAGE,
-  appSource,
   canonicalStandaloneHostname,
   containerStatusTone,
   isInternal,
@@ -11,22 +11,28 @@ import {
  * App (standalone container) detail shell: header (identity, status, public URL or
  * Internal) + tabs. Tabs share state through useStandaloneContainer.
  */
+import { useI18n } from '~/composables/useI18n'
+const { t }=useI18n()
 const route = useRoute()
 definePageMeta({ key: (route) => JSON.stringify([(route.params as { name?: string }).name, route.query.team]) })
 const name = computed(() => String((route.params as { name?: string }).name))
 const { detail, pending, error, notFound, unsupported, refresh } = useStandaloneContainer(name)
-const { activeCell } = useCellSelection()
+const { activeCell, resolving: cellResolving } = useCellSelection()
 watch([name, activeCell, () => route.query.team], () => void refresh(), { immediate: true })
 
 const container = computed(() => detail.value?.container ?? null)
 const tabs = computed(() =>
   [
     { label: 'Overview', name: 'apps-name', path: '' },
+    ...(container.value?.stack?.id
+      ? [{ label: t('apps.catalog.stack.servicesTitle'), name: 'apps-name-services', path: '/services' }]
+      : []),
     { label: 'Deployments', name: 'apps-name-deployments', path: '/deployments' },
     { label: 'Metrics', name: 'apps-name-metrics', path: '/metrics' },
     { label: 'Logs', name: 'apps-name-logs', path: '/logs' },
     { label: 'Variables', name: 'apps-name-variables', path: '/variables' },
     { label: 'Domains', name: 'apps-name-domains', path: '/domains' },
+    { label: t('nav.Security'),name:'apps-name-security',path:'/security'},
     { label: 'Volumes', name: 'apps-name-volumes', path: '/volumes' },
     { label: 'Migration', name: 'apps-name-migration', path: '/migration' },
     { label: 'Settings', name: 'apps-name-settings', path: '/settings' },
@@ -38,7 +44,7 @@ const { copy } = useCopy()
 
 <template>
   <div class="wrap" style="display: flex; flex-direction: column; gap: 18px">
-    <UiSkeletonPage v-if="pending && !detail" label="Loading app…" />
+    <UiSkeletonPage v-if="(pending || cellResolving) && !detail" label="Loading app…" />
     <div v-else-if="unsupported" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">Apps unavailable</h1>
       <p class="muted" style="font-size: 13.5px">Cell <span class="mono">{{ activeCell }}</span> does not support apps yet.</p>

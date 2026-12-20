@@ -188,11 +188,12 @@ async function waitForDeployment(deploymentId, predicate, label, timeoutMs = 900
       // A terminal deployment never reaches another state: report its error
       // now instead of waiting out the whole timeout.
       if (['FAILED', 'CANCELED'].includes(found.status)) {
-        const error = new Error(
-          `${label}: deployment ended ${found.status}: ${JSON.stringify({ error: found.error, build: found.build })}`
+        throw Object.assign(
+          new Error(
+            `${label}: deployment ended ${found.status}: ${JSON.stringify({ error: found.error, build: found.build })}`
+          ),
+          { fatal: true }
         )
-        error.fatal = true
-        throw error
       }
       return false
     },
@@ -481,11 +482,12 @@ async function waitCacheDeployment(deploymentId, label, timeoutMs = 900_000) {
       if (!found) return false
       if (found.status === 'ACTIVE') return found
       if (['FAILED', 'CANCELED'].includes(found.status)) {
-        const error = new Error(
-          `${label}: deployment ended ${found.status}: ${JSON.stringify({ error: found.error, build: found.build })}`
+        throw Object.assign(
+          new Error(
+            `${label}: deployment ended ${found.status}: ${JSON.stringify({ error: found.error, build: found.build })}`
+          ),
+          { fatal: true }
         )
-        error.fatal = true
-        throw error
       }
       return false
     },
@@ -559,7 +561,7 @@ async function waitCacheServing(cacheHost, expected, label) {
   )
 }
 
-async function runCacheStep(label, { version, release, ratio, secretChanged, served }) {
+async function runCacheStep(label, { version, release, ratio, secretChanged = undefined, served }) {
   const queued = await deployCacheContext(cacheContext(version), release, label)
   const active = await waitCacheDeployment(queued.deploymentId, `${label} activates`)
   const stages = await cacheBuildLogs(active.deploymentId)
@@ -647,7 +649,7 @@ async function assertImageHasNoSentinel(ref, sentinels, label) {
   // (secret rotation keeps `secret: present`) can pass before that rollout,
   // so wait for the digest to land instead of racing it.
   let inspected = null
-  let lastError = null
+  let lastError
   const deadline = Date.now() + 180_000
   while (inspected === null) {
     try {
@@ -659,7 +661,8 @@ async function assertImageHasNoSentinel(ref, sentinels, label) {
       lastError = error
       if (Date.now() > deadline) {
         throw new Error(
-          `${label}: ${ref} never reached the host engine: ${lastError.stderr ?? lastError.message}`
+          `${label}: ${ref} never reached the host engine: ${lastError.stderr ?? lastError.message}`,
+          { cause: error }
         )
       }
       await new Promise((resolve) => setTimeout(resolve, 2000))
@@ -873,7 +876,7 @@ console.log(
   `ok metrics: loopback endpoint reports steps/builds/entries counters (${entryCount} entries)`
 )
 
-let hostReachedMetrics = false
+let hostReachedMetrics
 try {
   const res = await fetch('http://127.0.0.1:9496/metrics', {
     signal: AbortSignal.timeout(3000),

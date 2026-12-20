@@ -1,3 +1,4 @@
+import { configureCloudflareDns } from './cloudflareDns.js'
 import type { Hono } from 'hono'
 import { randomBytes } from 'node:crypto'
 import { Resolver } from 'node:dns/promises'
@@ -344,6 +345,15 @@ export async function syncR2PublicAccess(
       ),
     },
     async (client, tx) => {
+      const {
+        rows: [purging],
+      } = await client.query(
+        `select 1 from plane_cell_ops
+          where cell_id=$1 and kind='STORAGE_PURGE' and status='PENDING'
+            and resource_key=$2 and payload->>'storage'='r2' limit 1`,
+        [cell, bucket.bucket_id]
+      )
+      if (purging) throw new OfControlError(409, 'R2 bucket deletion is pending')
       if (options.applyDesiredState) await options.applyDesiredState(client)
       // Desired state is read back inside the transaction, after the
       // caller's change landed — never from a pre-transaction snapshot.
@@ -609,6 +619,14 @@ export function registerR2PublicService(app: Hono, deps: AdminDeps): void {
           hostname,
           status,
           kind: (claim?.kind as string | undefined) ?? 'CUSTOM',
+          ...(await configureCloudflareDns(
+            c,
+            deps,
+            bucket.team_id,
+            hostname,
+            verification?.value,
+            automaticPublicHostname(deps, name)
+          )),
           ...(verification ? { verification } : {}),
         },
       },
@@ -713,4 +731,12 @@ export async function deleteR2PublicWorkerInTransaction(
 ): Promise<void> {
   const workerId = bucket.team_id + ':' + r2PublicWorkerName(bucket.bucket_id)
   await client.query('delete from plane_workers where id=$1', [workerId])
+  // The delete and revocation share the caller's transaction. Deleting first
+  // orders the worker row lock against hook minting, which locks the same row
+  // before inserting the credential.
+  await client.query(
+    `update plane_deploy_hooks set revoked_at=now()
+      where target_kind='worker' and target_id=$1 and revoked_at is null`,
+    [workerId]
+  )
 }

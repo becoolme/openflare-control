@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { declaredContainerClasses, workerContainersPath } from '~/utils/containers'
 import { legacyContainersRedirect, legacyUsageRedirect } from '~/utils/legacyRoutes'
+import { appSource } from '~/utils/appGitSource'
 import {
   APPS_PAGE,
   NEW_APP_PAGE,
   RESERVED_APP_NAMES,
-  appSource,
   createErrors,
   emptyCreateDraft,
   isReservedAppName,

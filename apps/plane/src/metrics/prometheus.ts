@@ -1,3 +1,4 @@
+import type { IngestWriterStatus } from '../ingestWriter.js'
 import type { MetricsStore } from './store.js'
 import type { BucketName, Kind, Series } from './types.js'
 
@@ -11,6 +12,14 @@ export interface PrometheusRenderOptions {
   windowMs?: number
   /** Hard cap on exported samples; the result is marked truncated. */
   maxSeries?: number
+}
+
+export interface IngestWriterSnapshot extends IngestWriterStatus {
+  writer: string
+}
+
+export interface IngestReaderSnapshot extends IngestWriterStatus {
+  reader: string
 }
 
 interface MetricRow {
@@ -84,7 +93,12 @@ const formatValue = (value: number): string => (Object.is(value, -0) ? '0' : Str
  * compromised or buggy cell report cannot break the exposition format, and
  * every metric family is emitted as one contiguous group.
  */
-export function renderPrometheus(store: MetricsStore, options: PrometheusRenderOptions): string {
+export function renderPrometheus(
+  store: MetricsStore,
+  options: PrometheusRenderOptions,
+  ingestWriters: IngestWriterSnapshot[] = [],
+  ingestReaders: IngestReaderSnapshot[] = []
+): string {
   const windowMs = options.windowMs ?? DEFAULT_WINDOW_MS
   const maxSeries = options.maxSeries ?? DEFAULT_MAX_SERIES
   const from = options.now - windowMs
@@ -96,6 +110,101 @@ export function renderPrometheus(store: MetricsStore, options: PrometheusRenderO
     samples: [],
   }
   families.set('openflare_metrics_store_series', storeSeries)
+
+  const addIngestWorkerFamilies = (
+    kind: 'writer' | 'reader',
+    titles: {
+      kindTitle: string
+      roleTitle: string
+      item: string
+      maxPendingSubject: string
+    },
+    entries: Array<{ name: string; status: IngestWriterStatus }>
+  ): void => {
+    if (entries.length === 0) return
+    const { kindTitle, roleTitle, item, maxPendingSubject } = titles
+    const prefix = `openflare_ingest_${kind}`
+    const gauge = (
+      suffix: string,
+      help: string,
+      value: (status: IngestWriterStatus) => number
+    ): void => {
+      families.set(`${prefix}_${suffix}`, {
+        help,
+        type: 'gauge',
+        samples: entries.map(
+          (entry) =>
+            `${prefix}_${suffix}{${kind}="${escapeLabel(entry.name)}"} ${formatValue(value(entry.status))}`
+        ),
+      })
+    }
+    gauge(
+      'pending',
+      `${roleTitle} waiting in the ${kind} queue, including the active ${item}.`,
+      (status) => status.pending
+    )
+    gauge(
+      'active',
+      `${roleTitle} currently executing in the ${kind} worker.`,
+      (status) => status.active
+    )
+    gauge(
+      'max_pending',
+      `Maximum pending ${maxPendingSubject} accepted before overload is rejected.`,
+      (status) => status.maxPending
+    )
+    gauge(
+      'crashes',
+      `${kindTitle} worker crashes since this plane process started.`,
+      (status) => status.crashes
+    )
+    gauge(
+      'rejected_overflow',
+      `${roleTitle} rejected because the ${kind} queue was full since this plane process started.`,
+      (status) => status.rejectedOverflow
+    )
+    const states: Array<IngestWriterStatus['state']> = [
+      'idle',
+      'starting',
+      'running',
+      'restarting',
+      'stopped',
+    ]
+    const stateSamples: string[] = []
+    for (const entry of entries) {
+      for (const state of states) {
+        stateSamples.push(
+          `${prefix}_state{state="${state}",${kind}="${escapeLabel(entry.name)}"} ${entry.status.state === state ? 1 : 0}`
+        )
+      }
+    }
+    families.set(`${prefix}_state`, {
+      help: `${kindTitle} state as 1 for the current state and 0 otherwise.`,
+      type: 'gauge',
+      samples: stateSamples,
+    })
+  }
+  addIngestWorkerFamilies(
+    'writer',
+    {
+      kindTitle: 'Writer',
+      roleTitle: 'Ingest writes',
+      item: 'write',
+      maxPendingSubject: 'ingest writes',
+    },
+    ingestWriters.map(({ writer, ...status }) => ({ name: writer, status }))
+  )
+  addIngestWorkerFamilies(
+    'reader',
+    {
+      kindTitle: 'Reader',
+      roleTitle: 'Log reads',
+      item: 'read',
+      maxPendingSubject: 'log reads',
+    },
+    ingestReaders.map(({ reader, ...status }) => ({ name: reader, status }))
+  )
+
   let emitted = 0
   let truncated = false
 

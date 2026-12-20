@@ -3,9 +3,9 @@
 # API, git for release-checkout updates, and docker+compose for the fixed
 # reconciliation workflow. docker:cli supplies the compose plugin; node:alpine
 # supplies the runtime. Both base images are digest-pinned.
-FROM docker:29.10.0-cli@sha256:34507eb5069d8be82c95dd3b6987d4250fd5fee49b82e2509b7d7a7030740d6d AS dockercli
+FROM docker:29.10.1-cli@sha256:960ff7847fdf81be967b26b92fb38d89a2c887452d9c4e235e82b39737183967 AS dockercli
 
-FROM node:24-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4
+FROM node:26-alpine@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3
 ARG OPENFLARE_VERSION=dev
 ARG OPENFLARE_REVISION=dev
 ARG OPENFLARE_CONTRACT_REV=dev
@@ -70,10 +70,12 @@ COPY apps/updater/package.json ./package.json
 COPY apps/updater/server.mjs ./server.mjs
 COPY apps/updater/lib ./lib
 
-# The process is root because it must create the host-path alias used for
-# docker-in-docker compose path translation. This is not a meaningful extra
-# privilege here: access to /var/run/docker.sock is already host-root
-# equivalent, which is why the API surface is deliberately narrow and internal.
+# Runs as the unprivileged node user (uid 1000). Compose adds the Docker
+# socket group and the fixed state group (10002) for the config root and
+# checkout; the host CLI and self-refresh helpers are separate, fixed-purpose
+# one-shot containers that request root explicitly for their host bind mount
+# operations. The service API surface remains deliberately narrow and internal.
+USER node
 EXPOSE 8790
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
   CMD node -e "fetch('http://127.0.0.1:8790/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"

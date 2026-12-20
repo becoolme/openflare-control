@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useId } from 'vue'
 import { useI18n } from '~/composables/useI18n'
 
 /**
@@ -152,7 +153,7 @@ function when(t: number): string {
 // ---- hover / keyboard inspection ----
 const plot = ref<HTMLElement | null>(null)
 const hoverT = ref<number | null>(null)
-const valuesId = `mc-values-${Math.random().toString(36).slice(2, 9)}`
+const valuesId = `mc-values-${useId()}`
 const instructionsId = `${valuesId}-instructions`
 const keyboardInspect = ref(false)
 function onMove(e: PointerEvent) {
@@ -254,6 +255,7 @@ const bucketText = computed(() => {
       @pointermove="onMove"
       @pointerdown="onMove"
       @pointerleave="onLeave"
+      @blur="onLeave"
       @keydown="onKeydown"
     >
       <span :id="instructionsId" class="sr-only"
@@ -287,15 +289,6 @@ const bucketText = computed(() => {
             vector-effect="non-scaling-stroke"
             :stroke-dasharray="s.dashed ? '5 4' : undefined"
           />
-          <circle
-            v-for="p in s.dots"
-            :key="p.t"
-            data-dot
-            :cx="x(p.t)"
-            :cy="y(p.v as number)"
-            r="2"
-            :fill="s.color"
-          />
         </template>
         <line
           v-if="hover"
@@ -308,6 +301,19 @@ const bucketText = computed(() => {
           vector-effect="non-scaling-stroke"
         />
       </svg>
+      <template v-for="s in shaped" :key="`dots-${s.label}`">
+        <i
+          v-for="p in s.dots"
+          :key="p.t"
+          data-dot
+          class="mc-dot"
+          :style="{
+            left: `${(x(p.t) / W) * 100}%`,
+            top: `${(y(p.v as number) / H) * 100}%`,
+            background: s.color,
+          }"
+        />
+      </template>
       <template v-if="hover">
         <i
           v-for="r in hover.rows.filter((r) => r.v !== null)"
@@ -324,7 +330,7 @@ const bucketText = computed(() => {
           role="tooltip"
           data-tooltip
           :class="{ flip: hover.flip }"
-          :style="{ left: `${hover.pct}%` }"
+          :style="{ '--mc-tip-x': `${hover.pct}%` }"
         >
           <div class="mc-tip-t mono">{{ when(hover.t) }}</div>
           <div v-for="r in hover.rows" :key="r.label" class="mc-tip-r">
@@ -398,9 +404,18 @@ const bucketText = computed(() => {
   border-radius: 50%;
   pointer-events: none;
 }
+.mc-dot {
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  margin: -2.5px 0 0 -2.5px;
+  border-radius: 50%;
+  pointer-events: none;
+}
 .mc-tip {
   position: absolute;
   top: 0;
+  left: var(--mc-tip-x);
   z-index: 2;
   min-width: 140px;
   margin-left: 10px;
@@ -416,6 +431,27 @@ const bucketText = computed(() => {
 .mc-tip.flip {
   margin-left: 0;
   transform: translateX(calc(-100% - 10px));
+}
+@media (max-width: 520px) {
+  .mc-tip,
+  .mc-tip.flip {
+    min-width: 0;
+    max-width: 100%;
+    margin-left: 0;
+    transform: none;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .mc-tip {
+    left: 0;
+  }
+  .mc-tip.flip {
+    left: auto;
+    right: 0;
+  }
+  .mc-tip-r {
+    flex-wrap: wrap;
+  }
 }
 .mc-tip-t {
   margin-bottom: 4px;

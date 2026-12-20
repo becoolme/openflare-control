@@ -12,13 +12,16 @@ import {
 const props = defineProps<{ cell: string; team: string; name: string; workerId: string }>()
 const { has } = useCellCapabilities()
 const rows = ref<ContainerListRow[]>([])
+const pending = ref(false)
 const error = ref('')
 const hasApps = computed(() => rows.value.some(isStandaloneRow))
 async function loadRelated() {
   const { cell, team, name } = props
   rows.value = []
   error.value = ''
+  pending.value = false
   if (!cell || !(has('containers') || has('standaloneContainers'))) return
+  pending.value = true
   try {
     const res = await consoleApi<{ containers: ContainerListRow[] }>(
       `/api/v1/cells/${encodeURIComponent(cell)}/containers`
@@ -33,6 +36,8 @@ async function loadRelated() {
     if (cell !== props.cell || name !== props.name) return
     rows.value = []
     error.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    if (cell === props.cell && name === props.name) pending.value = false
   }
 }
 watch(
@@ -52,6 +57,7 @@ watch(
       <UiButton size="sm" @click="loadRelated">Retry</UiButton>
     </p>
   </section>
+  <UiSkeleton v-else-if="pending && !rows.length" :lines="2" />
   <section v-else-if="rows.length" class="card" style="padding: 16px" data-related-containers>
     <div class="ch-h"
       ><span class="t">Related containers</span

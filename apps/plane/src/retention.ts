@@ -10,7 +10,7 @@
  *   PLANE_PUBLICATION_KEEP=20        # newest resolved rows per cell; latest and latest APPLIED always kept
  *   PLANE_VERSION_KEEP=20            # newest non-active version rows per worker
  *   PLANE_BUNDLE_RETENTION_DAYS=7    # unreferenced bundle registry rows/bytes
- *   PLANE_GIT_DEPLOYMENT_KEEP=50     # newest Git deployment jobs per worker
+ *   PLANE_GIT_DEPLOYMENT_KEEP=50     # newest terminal Git deployment jobs per worker or app
  *   PLANE_GIT_DEPLOYMENT_RETENTION_DAYS=30  # older terminal jobs beyond keep
  *   PLANE_GIT_WEBHOOK_RETENTION_DAYS=30     # delivery receipts
  *   PLANE_GIT_WEBHOOK_IGNORED_RETENTION_DAYS=7 # ignored/deduplicated receipts
@@ -30,6 +30,8 @@ import { pruneD1TransferArtifacts, type D1TransferArtifactStore } from './d1Tran
 import { pruneTraffic, rollupTrafficDay } from './traffic/store.js'
 import { pruneContainerUploads, type ContainerUploadStore } from './containerUploadStore.js'
 import { pruneVersionHistory } from './bundleRetention.js'
+import { retryQueuedWorkerLogPurges } from './logstore/purge.js'
+import type { LogStore } from './logstore/store.js'
 import { pruneGitHistory } from './gitRetention.js'
 import {
   pruneBuildImages,
@@ -72,7 +74,7 @@ export interface RetentionConfig {
   versionKeep: number
   /** Grace window for unreferenced bundle registry rows/bytes; 0 disables GC. */
   bundleRetentionDays: number
-  /** Newest Git deployment jobs kept per worker; 0 removes the count bound. */
+  /** Newest terminal Git deployment jobs kept per Worker or app target; 0 removes the count bound. */
   gitDeploymentKeep: number
   /** Age bound for terminal Git deployment jobs beyond the keep count; 0 disables. */
   gitDeploymentRetentionDays: number
@@ -331,7 +333,7 @@ export async function pruneAuditEventsBatched(
   let deleted = 0
   for (;;) {
     const client = await pool.connect()
-    let count = 0
+    let count: number
     try {
       await client.query('begin')
       await client.query("select set_config('openflare.audit_prune', 'on', true)")
@@ -491,6 +493,9 @@ export async function pruneRetention(
     bundleStore?: BundleStore
     /** First-party build-registry tag GC deps; absent: only build-row retention runs. */
     buildImages?: BuildImageGcDeps
+    /** SQLite log store for durable worker-log purge retries; absent leaves
+     * queued purges for a sweep that can also clean the logstore. */
+    logstore?: Pick<LogStore, 'deleteWorkerRows'>
   } = {}
 ): Promise<RetentionReport> {
   return runRetentionPass(JSON.stringify(cfg), () =>
@@ -520,6 +525,7 @@ async function pruneRetentionPass(
     bundleStore?: BundleStore
     /** First-party build-registry tag GC deps; absent: only build-row retention runs. */
     buildImages?: BuildImageGcDeps
+    logstore?: Pick<LogStore, 'deleteWorkerRows'>
   } = {}
 ): Promise<RetentionReport> {
   // Per-table time budget: one hot table hitting its budget reports truncated
@@ -752,6 +758,19 @@ async function pruneRetentionPass(
   )
   if (git.gitDeploymentsTruncated) truncatedTables.push('plane_git_deployments')
   if (git.gitWebhookDeliveriesTruncated) truncatedTables.push('plane_git_webhook_deliveries')
+  noteTruncated(
+    'plane_security_events',
+    await deleteBatched(
+      pool,
+      (limit) => ({
+        text: `delete from plane_security_events where ctid in (
+      select ctid from plane_security_events where observed_at < now()-interval '7 days'
+      order by observed_at limit $1)`,
+        values: [limit],
+      }),
+      batched
+    )
+  )
   const auditEventsDeleted = noteTruncated(
     'plane_audit_events',
     await pruneAuditEventsBatched(
@@ -812,11 +831,25 @@ async function pruneRetentionPass(
     batched
   )
   if (buildImages.truncated) truncatedTables.push('plane_image_builds')
-  emitImageBuildMetrics(
-    options.metrics,
-    imageBuildUploadsExpiredByCellPoints(containerUploadsResult.expiredByCell, Date.now())
-  )
-  emitImageBuildMetrics(options.metrics, retentionTruncatedPoints(truncatedTables, Date.now()))
+  // Queued worker-log purges are repair work, not retention-policy decisions:
+  // they run even when log retention is disabled and always use both stores.
+  // A purge that keeps failing fails the pass, but not before the metrics of
+  // the steps that already finished are emitted.
+  try {
+    if (options.logstore) {
+      const queuedPurges = await retryQueuedWorkerLogPurges(
+        { pool, logstore: options.logstore },
+        batched
+      )
+      if (queuedPurges.truncated) truncatedTables.push('plane_worker_log_deletions')
+    }
+  } finally {
+    emitImageBuildMetrics(
+      options.metrics,
+      imageBuildUploadsExpiredByCellPoints(containerUploadsResult.expiredByCell, Date.now())
+    )
+    emitImageBuildMetrics(options.metrics, retentionTruncatedPoints(truncatedTables, Date.now()))
+  }
   return {
     logsDeleted,
     gitStageLogsDeleted,

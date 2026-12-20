@@ -88,9 +88,14 @@ const RECOMMENDED_GRACE = [
   'containers.secret.delete',
   'secrets_store.secret.set',
   'secrets_store.secret.delete',
+  'r2.s3_token.create',
+  'r2.s3_token.revoke',
   'registry_credentials.create',
   'registry_credentials.update',
   'registry_credentials.delete',
+  'mtls_certificates.create',
+  'mtls_certificates.rotate',
+  'mtls_certificates.delete',
   'git.connection.create',
   'git.connection.update',
   'teams.notification_channel.create',
@@ -115,6 +120,7 @@ const RECOMMENDED_GRACE = [
   'audit.read',
   'workers.git.preview.link',
   'containers.git.preview.link',
+  'workers.version_preview.link',
 ]
 
 describe('step-up action catalog', () => {
@@ -187,6 +193,10 @@ describe('step-up action catalog', () => {
       [
         '/api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/previews/:previewId/link',
         'containers.git.preview.link',
+      ],
+      [
+        '/api/v1/cells/:cellId/teams/:teamId/workers/:name/version-previews/:previewId/link',
+        'workers.version_preview.link',
       ],
     ] as const) {
       expect(stepUpActionForRoute('POST', route)).toMatchObject({

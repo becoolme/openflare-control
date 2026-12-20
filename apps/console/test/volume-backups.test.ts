@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { flushPromises, mount } from '@vue/test-utils'
 import {
   computed,
@@ -13,6 +15,7 @@ import {
 } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import VolumeBackups from '~/components/VolumeBackups.vue'
+import type { VolumeRestore } from '~/types/generated/plane-openapi.v1'
 import BackupSystemSettings from '~/components/BackupSystemSettings.vue'
 import BackupsPage from '~/pages/backups.vue'
 import VolumesPage from '~/pages/apps/[name]/volumes.vue'
@@ -20,14 +23,17 @@ import UiBanner from '~/components/ui/Banner.vue'
 import UiButton from '~/components/ui/Button.vue'
 import UiIcon from '~/components/ui/Icon.vue'
 import UiIconButton from '~/components/ui/IconButton.vue'
+import UiSkeletonRows from '~/components/ui/SkeletonRows.vue'
 import { useAction } from '~/composables/useAction'
 import {
   backupFailure,
   policyFormFrom,
   policyPayload,
   policySummary,
+  restorableBackup,
   restoreApplyCommand,
   restoreCommand,
+  restoreEvidence,
   settingsPayload,
   unavailableReason,
   type BackupableVolume,
@@ -103,6 +109,44 @@ const volume = (over: Partial<BackupableVolume> = {}): BackupableVolume => ({
   lastBackup: null,
   lastSuccessAt: null,
   active: false,
+  ...over,
+})
+
+const restoreRecord = (over: Partial<VolumeRestore> = {}): VolumeRestore => ({
+  id: 'vres_1',
+  backupId: 'vbk_1',
+  volumeId: 'vol_pg',
+  teamId: 'team-1',
+  sourceCellId: 'cell-1',
+  targetCellId: 'cell-1',
+  containerId: 'ctr_pg',
+  volumeName: 'data',
+  containerName: 'db',
+  status: 'READY',
+  destinationId: 'dest1',
+  objectKey: 'p/volumes/team-1/vol_pg/backup.tar.zst.age',
+  bytes: 2048,
+  sha256: 'a'.repeat(64),
+  payloadKind: 'volume-tar',
+  payloadFacts: {},
+  validation: 'volume-shape',
+  applyMode: 'swap-existing',
+  recipientPublicKey: 'age1' + 'q'.repeat(58),
+  preRestoreGraceDays: 7,
+  prepareOpId: '00000000-0000-4000-8000-000000000001',
+  applyOpId: null,
+  stageId: 'stage-swap',
+  prepareResult: { bytes: 1024, fileCount: 2, phase: 'prepare', validation: 'volume-shape' },
+  applyResult: null,
+  confirmedBy: null,
+  confirmedAt: null,
+  error: null,
+  errorCode: null,
+  createdAt: '2026-12-07T10:02:00.000Z',
+  startedAt: null,
+  preparedAt: '2026-12-07T10:03:00.000Z',
+  applyStartedAt: null,
+  finishedAt: null,
   ...over,
 })
 
@@ -223,6 +267,32 @@ describe('volume backup helpers', () => {
     expect(restoreApplyCommand(backup())).toContain('--confirm')
   })
 
+  it('admits only successful backups with complete object metadata as restore sources', () => {
+    expect(restorableBackup(backup())).toBe(true)
+    expect(restorableBackup(backup({ status: 'FAILED' }))).toBe(false)
+    expect(restorableBackup(backup({ deletedAt: '2026-12-08T00:00:00Z' }))).toBe(false)
+    expect(restorableBackup(backup({ objectKey: null }))).toBe(false)
+    expect(restorableBackup(backup({ destinationId: null }))).toBe(false)
+    expect(restorableBackup(backup({ sha256: null }))).toBe(false)
+    expect(restorableBackup(backup({ bytes: null }))).toBe(false)
+  })
+
+  it('extracts staged-restore verification evidence without trusting the shape', () => {
+    expect(
+      restoreEvidence({
+        bytes: 15_204_352,
+        fileCount: 1_204,
+        preRestoreVolume: 'of-prerestore-vol-01-01',
+      })
+    ).toEqual({ bytes: 15_204_352, fileCount: 1_204, preRestoreVolume: 'of-prerestore-vol-01-01' })
+    expect(restoreEvidence(null)).toEqual({ bytes: null, fileCount: null, preRestoreVolume: null })
+    expect(restoreEvidence({ bytes: '15204352', fileCount: 0, preRestoreVolume: 7 })).toEqual({
+      bytes: null,
+      fileCount: 0,
+      preRestoreVolume: null,
+    })
+  })
+
   it('splits the error code off the failure message', () => {
     expect(
       backupFailure({
@@ -341,6 +411,32 @@ async function closeHistory(w: ReturnType<typeof mountIt>) {
 }
 
 describe('Backups → Apps', () => {
+  it('renders the loading skeleton with all 12 table columns', async () => {
+    api.mockReturnValue(new Promise(() => {}))
+    const w = mount(VolumeBackups, {
+      global: {
+        components: { UiBanner, UiButton, UiIcon, UiIconButton, UiSkeletonRows },
+        stubs: { teleport: true },
+      },
+    })
+    const rows = w.findAll('tr.sk-row')
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows[0]!.findAll('td')).toHaveLength(12)
+  })
+
+  it('scrolls the volumes table inside a wrapper instead of on the table', async () => {
+    api.mockResolvedValue(listing([volume()]))
+    const w = mountIt(VolumeBackups)
+    await flushPromises()
+    const wrap = w
+      .findAll('div')
+      .find((el) => (el.element as HTMLElement).style.overflowX === 'auto')
+    expect(wrap).toBeDefined()
+    expect(wrap!.find('table.vb-tbl').exists()).toBe(true)
+    const source = readFileSync(join(process.cwd(), 'app/components/VolumeBackups.vue'), 'utf8')
+    expect(source).not.toMatch(/\.vb-tbl\s*\{[^}]*overflow-x/)
+  })
+
   it('lists volumes with policy, capability, deleted label and failure code', async () => {
     api.mockResolvedValue(
       listing([
@@ -585,6 +681,222 @@ describe('Backups → Apps', () => {
     expect(failed.text()).toContain('E_VOLUME_BACKUP_NO_SPACE')
     expect(failed.text()).toContain('disk full')
     expect(failed.text()).not.toContain('Copy prepare command')
+  })
+
+  it('resumes only swap-existing restores in the console apply flow', async () => {
+    api.mockImplementation(async (path: string) => {
+      if (path.endsWith('/history')) return { backups: [backup()] }
+      if (path.endsWith('/restores'))
+        return {
+          restores: [
+            restoreRecord({
+              id: 'vres_require',
+              applyMode: 'require-empty',
+              stageId: 'stage-empty',
+            }),
+            restoreRecord({ id: 'vres_swap', stageId: 'stage-swap' }),
+          ],
+        }
+      return listing([volume()])
+    })
+    const w = mountIt(VolumeBackups)
+    await flushPromises()
+    await clickHistory(w, 'vol_pg')
+    await w.get('[data-restore-open="vbk_1"]').trigger('click')
+    await flushPromises()
+
+    expect(w.get('[data-restore-stage-id]').text()).toBe('stage-swap')
+    expect(w.text()).not.toContain('stage-empty')
+    expect(w.find('[data-restore-other-backup]').exists()).toBe(false)
+  })
+
+  it('discloses when the volume already has an active restore for another backup', async () => {
+    api.mockImplementation(async (path: string) => {
+      if (path.endsWith('/history')) return { backups: [backup()] }
+      if (path.endsWith('/restores'))
+        return {
+          restores: [
+            restoreRecord({ id: 'vres_other', backupId: 'vbk_other', stageId: 'stage-other' }),
+          ],
+        }
+      return listing([volume()])
+    })
+    const w = mountIt(VolumeBackups)
+    await flushPromises()
+    await clickHistory(w, 'vol_pg')
+    await w.get('[data-restore-open="vbk_1"]').trigger('click')
+    await flushPromises()
+
+    expect(w.get('[data-restore-other-backup]').text()).toContain('vbk_other')
+    expect(w.get('[data-restore-stage-id]').text()).toBe('stage-other')
+    expect(w.find('[data-restore-prepare-form]').exists()).toBe(false)
+  })
+
+  it('loads older history pages and filters without dropping signed links', async () => {
+    const historyPaths: string[] = []
+    api.mockImplementation(async (path: string) => {
+      if (path.startsWith('/api/v1/backups/volumes/vol_pg/history')) {
+        historyPaths.push(path)
+        if (path.includes('cursor=cur1')) {
+          return {
+            backups: [
+              backup({
+                id: 'vbk_2',
+                createdAt: '2026-12-01T10:00:00.000Z',
+                downloadUrl: 'https://s3.example/older?X-Amz-Signature=old',
+              }),
+              backup({ id: 'vbk_1', downloadUrl: 'https://s3.example/new?X-Amz-Signature=new' }),
+            ],
+            nextCursor: null,
+          }
+        }
+        if (path.includes('filter=protected')) {
+          return {
+            backups: [
+              backup({
+                id: 'vbk_protected',
+                protected: true,
+                downloadUrl: 'https://s3.example/protected?X-Amz-Signature=prot',
+              }),
+            ],
+            nextCursor: null,
+          }
+        }
+        return {
+          backups: [
+            backup({ id: 'vbk_1', downloadUrl: 'https://s3.example/new?X-Amz-Signature=new' }),
+          ],
+          nextCursor: 'cur1',
+        }
+      }
+      return listing([volume()])
+    })
+    const w = mountIt(VolumeBackups)
+    await flushPromises()
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'History')!
+      .trigger('click')
+    await flushPromises()
+    expect(w.get('[data-backup="vbk_1"]').exists()).toBe(true)
+
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Load older backups')!
+      .trigger('click')
+    await flushPromises()
+    expect(historyPaths[1]).toContain('cursor=cur1')
+    expect(w.get('[data-backup="vbk_1"]').exists()).toBe(true)
+    expect(w.get('[data-backup="vbk_2"]').exists()).toBe(true)
+    expect(w.findAll('[data-backup="vbk_1"]')).toHaveLength(1)
+    await w
+      .get('[data-backup="vbk_2"]')
+      .findAll('button')
+      .find((b) => b.text().includes('Copy prepare command'))!
+      .trigger('click')
+    expect(copy.mock.calls[0]![0]).toContain("'https://s3.example/older?X-Amz-Signature=old'")
+
+    await w.get('select[aria-label="Filter backup history"]').setValue('protected')
+    await flushPromises()
+    expect(historyPaths.at(-1)).toContain('filter=protected')
+    expect(w.get('[data-backup="vbk_protected"]').exists()).toBe(true)
+    expect(w.find('[data-backup="vbk_1"]').exists()).toBe(false)
+    expect(w.get('[data-backup="vbk_protected"]').text()).toContain('protected')
+  })
+
+  it('ignores a stale older-page response after the filter changes', async () => {
+    const more = deferred<{ backups: VolumeBackup[]; nextCursor: string | null }>()
+    const filtered = deferred<{ backups: VolumeBackup[]; nextCursor: string | null }>()
+    api.mockImplementation((path: string) => {
+      if (path.includes('filter=protected')) return filtered.promise
+      if (path.includes('cursor=cur1')) return more.promise
+      if (path.startsWith('/api/v1/backups/volumes/vol_pg/history')) {
+        return Promise.resolve({
+          backups: [backup({ id: 'vbk_1' })],
+          nextCursor: 'cur1',
+        })
+      }
+      return Promise.resolve(listing([volume()]))
+    })
+    const w = mountIt(VolumeBackups)
+    await flushPromises()
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'History')!
+      .trigger('click')
+    await flushPromises()
+
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Load older backups')!
+      .trigger('click')
+    expect(
+      w
+        .findAll('button')
+        .find((b) => b.text().includes('Loading older backups'))!
+        .attributes('disabled')
+    ).toBeDefined()
+
+    await w.get('select[aria-label="Filter backup history"]').setValue('protected')
+    await flushPromises()
+    filtered.resolve({
+      backups: [backup({ id: 'vbk_protected', protected: true })],
+      nextCursor: null,
+    })
+    await flushPromises()
+    expect(w.get('[data-backup="vbk_protected"]').exists()).toBe(true)
+
+    more.resolve({
+      backups: [backup({ id: 'vbk_stale', createdAt: '2026-11-01T00:00:00.000Z' })],
+      nextCursor: null,
+    })
+    await flushPromises()
+    expect(w.find('[data-backup="vbk_stale"]').exists()).toBe(false)
+    expect(w.get('[data-backup="vbk_protected"]').exists()).toBe(true)
+  })
+
+  it('keeps loaded history when an older page fails and retries from the same cursor', async () => {
+    let olderAttempts = 0
+    api.mockImplementation(async (path: string) => {
+      if (path.includes('cursor=cur1')) {
+        olderAttempts += 1
+        if (olderAttempts === 1) throw new Error('older page unavailable')
+        return {
+          backups: [backup({ id: 'vbk_2', createdAt: '2026-12-01T00:00:00.000Z' })],
+          nextCursor: null,
+        }
+      }
+      if (path.startsWith('/api/v1/backups/volumes/vol_pg/history')) {
+        return { backups: [backup({ id: 'vbk_1' })], nextCursor: 'cur1' }
+      }
+      return listing([volume()])
+    })
+    const w = mountIt(VolumeBackups)
+    await flushPromises()
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'History')!
+      .trigger('click')
+    await flushPromises()
+
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Load older backups')!
+      .trigger('click')
+    await flushPromises()
+    expect(w.get('[data-history]').text()).toContain('older page unavailable')
+    expect(w.get('[data-backup="vbk_1"]').exists()).toBe(true)
+
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Load older backups')!
+      .trigger('click')
+    await flushPromises()
+    expect(olderAttempts).toBe(2)
+    expect(w.get('[data-backup="vbk_1"]').exists()).toBe(true)
+    expect(w.get('[data-backup="vbk_2"]').exists()).toBe(true)
+    expect(w.get('[data-history]').text()).not.toContain('older page unavailable')
+    expect(w.findAll('button').some((b) => b.text() === 'Load older backups')).toBe(false)
   })
 
   it('keeps only the latest history response when switching volumes rapidly', async () => {

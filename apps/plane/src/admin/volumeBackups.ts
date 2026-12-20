@@ -60,6 +60,72 @@ export const volumeBackupRunInput = z.object({ stopContainer: z.boolean().option
 export const volumeBackupPolicyDeleteInput = z.object({ volumeIds }).strict()
 export const volumeBackupProtectionInput = z.object({ protected: z.boolean() }).strict()
 
+const HISTORY_DEFAULT_LIMIT = 100
+const HISTORY_MAX_LIMIT = 1000
+const HISTORY_CURSOR_SHAPE = /^[A-Za-z0-9_-]{1,512}$/
+const HISTORY_CURSOR_TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})\.(\d{6})Z$/
+
+function validHistoryCursorTime(value: string): boolean {
+  const match = HISTORY_CURSOR_TIME.exec(value)
+  if (!match) return false
+  const [, yearText, monthText, dayText, hourText, minuteText, secondText] = match
+  const year = Number(yearText)
+  const month = Number(monthText)
+  const day = Number(dayText)
+  const hour = Number(hourText)
+  const minute = Number(minuteText)
+  const second = Number(secondText)
+  if (year < 1 || month < 1 || month > 12 || day < 1 || hour > 23 || minute > 59 || second > 59)
+    return false
+  const date = new Date(0)
+  date.setUTCHours(0, 0, 0, 0)
+  date.setUTCFullYear(year, month - 1, day)
+  return (
+    date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+  )
+}
+
+/** History pages are ordered by `(created_at desc, id desc)` and position with
+ * an opaque cursor carrying that tuple. The cursor timestamp keeps Postgres
+ * microseconds so equal-millisecond rows are never skipped or repeated. */
+export const volumeBackupHistoryQuery = z
+  .object({
+    limit: z.coerce.number().int().min(1).max(HISTORY_MAX_LIMIT).optional(),
+    cursor: z.string().regex(HISTORY_CURSOR_SHAPE, 'Invalid backup history cursor').optional(),
+    filter: z.enum(['recoverable', 'protected']).optional(),
+  })
+  .strict()
+
+interface VolumeBackupHistoryCursor {
+  createdAt: string
+  id: string
+}
+
+const historyCursorPayload = z
+  .object({
+    createdAt: z.string().refine(validHistoryCursorTime, 'Invalid backup history cursor'),
+    id: z.string().min(1).max(256),
+  })
+  .strict()
+
+export function encodeVolumeBackupHistoryCursor(cursor: VolumeBackupHistoryCursor): string {
+  return Buffer.from(JSON.stringify(cursor), 'utf8').toString('base64url')
+}
+
+export function decodeVolumeBackupHistoryCursor(raw: string): VolumeBackupHistoryCursor {
+  const invalid = () => new OfControlError(400, 'Invalid backup history cursor')
+  if (!HISTORY_CURSOR_SHAPE.test(raw)) throw invalid()
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'))
+  } catch {
+    throw invalid()
+  }
+  const result = historyCursorPayload.safeParse(parsed)
+  if (!result.success) throw invalid()
+  return result.data
+}
+
 export const restoreIdShape = z.string().regex(/^vres_[0-9a-f]{1,64}$/)
 const restoreStageIdShape = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/)
 
@@ -67,6 +133,8 @@ const restoreStageIdShape = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$
  * listing. Both must stay bounded so a poll cannot grow with every volume or
  * backup the plane has ever recorded. */
 const VOLUME_BACKUP_LIST_LIMIT = 2000
+/** Row cap for one volume's staged restore history; `truncated` reports overflow. */
+const VOLUME_RESTORE_LIST_LIMIT = 100
 
 export const volumeRestorePrepareInput = z
   .object({
@@ -149,8 +217,10 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
                        where b.volume_id=v.volume_id and b.status='DONE' and b.deleted_at is null)
         order by v.team_id, c.name, v.name
         limit $1`,
-      [VOLUME_BACKUP_LIST_LIMIT]
+      [VOLUME_BACKUP_LIST_LIMIT + 1]
     )
+    const volumesTruncated = volumes.length > VOLUME_BACKUP_LIST_LIMIT
+    if (volumesTruncated) volumes.length = VOLUME_BACKUP_LIST_LIMIT
     const volumeIds = volumes.map((r) => String(r.volume_id))
     // Only the listed volumes need their newest backup rows: an unfiltered
     // DISTINCT ON scans the whole history (up to retention_count rows per
@@ -193,8 +263,10 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
                        where d.volume_id=b.volume_id and d.status='DONE' and d.deleted_at is null)
         order by b.volume_id, b.created_at desc, b.id desc
         limit $2`,
-      [volumeIds, VOLUME_BACKUP_LIST_LIMIT]
+      [volumeIds, VOLUME_BACKUP_LIST_LIMIT + 1]
     )
+    const orphansTruncated = orphanArchives.length > VOLUME_BACKUP_LIST_LIMIT
+    if (orphansTruncated) orphanArchives.length = VOLUME_BACKUP_LIST_LIMIT
     const known = new Set<string>()
     const out = volumes.map((r) => {
       const id = String(r.volume_id)
@@ -260,6 +332,7 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
     return c.json({
       data: {
         volumes: out,
+        truncated: volumesTruncated || orphansTruncated,
         readiness: {
           encryption: (deps.backupAgeRecipients ?? []).length > 0,
           destinations: destinations.map((d) => ({ id: String(d.id), name: String(d.name) })),
@@ -419,12 +492,33 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
 
   app.get('/api/v1/backups/volumes/:volumeId/history', async (c) => {
     const volumeId = parse(volumeIdShape, c.req.param('volumeId'))
+    const query = parse(volumeBackupHistoryQuery, c.req.query())
+    const cursor = query.cursor ? decodeVolumeBackupHistoryCursor(query.cursor) : null
+    const limit = query.limit ?? HISTORY_DEFAULT_LIMIT
+    const filters = ['volume_id=$1']
+    if (query.filter === 'protected') filters.push('protected')
+    else if (query.filter === 'recoverable') {
+      filters.push(
+        `status='DONE' and deleted_at is null and object_key is not null
+          and destination_id is not null and sha256 is not null and bytes is not null`
+      )
+    }
+    const values: unknown[] = [volumeId]
+    if (cursor) {
+      values.push(cursor.createdAt, cursor.id)
+      filters.push(`(created_at, id) < ($${values.length - 1}::timestamptz, $${values.length})`)
+    }
+    values.push(limit + 1)
     const history = await rows(
       deps,
-      `select * from plane_volume_backups where volume_id=$1
-        order by created_at desc, id desc limit 100`,
-      [volumeId]
+      `select *,
+              to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as history_cursor_at
+         from plane_volume_backups where ${filters.join(' and ')}
+        order by created_at desc, id desc limit $${values.length}`,
+      values
     )
+    const more = history.length > limit
+    const page = more ? history.slice(0, limit) : history
     if (history.length === 0) {
       const [exists] = await rows(
         deps,
@@ -435,7 +529,7 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
     }
     const destinations = new Map<string, LoadedDestination | null>()
     const backups = []
-    for (const r of history) {
+    for (const r of page) {
       let downloadUrl: string | null = null
       if (r.status === 'DONE' && !r.deleted_at && r.object_key && r.destination_id) {
         const destId = String(r.destination_id)
@@ -453,7 +547,15 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
       }
       backups.push({ ...mapVolumeBackup(r), downloadUrl })
     }
-    return c.json({ data: { backups } })
+    const last = page.at(-1)
+    const nextCursor =
+      more && last
+        ? encodeVolumeBackupHistoryCursor({
+            createdAt: String(last.history_cursor_at),
+            id: String(last.id),
+          })
+        : null
+    return c.json({ data: { backups, nextCursor } })
   })
 
   // ---- staged restores ------------------------------------------------------
@@ -492,9 +594,11 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
     const list = await rows(
       deps,
       `select * from plane_volume_restores where volume_id=$1
-        order by created_at desc, id desc limit 100`,
+        order by created_at desc, id desc limit ${VOLUME_RESTORE_LIST_LIMIT + 1}`,
       [volumeId]
     )
+    const truncated = list.length > VOLUME_RESTORE_LIST_LIMIT
+    const page = truncated ? list.slice(0, VOLUME_RESTORE_LIST_LIMIT) : list
     if (list.length === 0) {
       const [exists] = await rows(
         deps,
@@ -503,7 +607,7 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
       )
       if (!exists) throw new OfControlError(404, 'Volume not found', 'OF_VOLUME_NOT_FOUND')
     }
-    return c.json({ data: { restores: list.map(mapVolumeRestore) } })
+    return c.json({ data: { restores: page.map(mapVolumeRestore), truncated } })
   })
 
   app.get('/api/v1/backups/volumes/:volumeId/restores/:restoreId', async (c) => {

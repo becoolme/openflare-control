@@ -955,8 +955,8 @@ async function supersedeMigrationDataOperations(
 ): Promise<SupersededOperationEvidence> {
   const { backupIds, restoreIds } = await collectMigrationDataOperationIds(deps, migration)
   const client = await deps.pool.connect()
-  let backups: Row[] = []
-  let restores: Row[] = []
+  let backups: Row[]
+  let restores: Row[]
   try {
     await client.query('begin')
     if (backupIds.length > 0) {
@@ -1192,7 +1192,6 @@ async function executeRollback(
   let targetShadow = 'never-deployed'
   let targetEvidence: ContainerMigrationJsonObject = {}
   if (TARGET_SHADOW_ORIGINS.has(origin)) {
-    targetShadow = 'removing'
     const ensured = await ensureCellPublication(
       deps,
       migration,

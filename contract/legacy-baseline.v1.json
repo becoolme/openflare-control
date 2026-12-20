@@ -7,7 +7,6 @@
     "DELETE /api/v1/api-keys/{id}",
     "DELETE /api/v1/backup-destinations/{id}",
     "DELETE /api/v1/cells/{cellId}/hyperdrive/{hyperdriveId}",
-    "DELETE /api/v1/cells/{cellId}/kv/namespaces/{namespaceId}",
     "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
     "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}",
     "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars/{key}",
@@ -364,9 +363,6 @@
     "DELETE /api/v1/cells/{cellId}/hyperdrive/{hyperdriveId}": {
       "response": ["deleted"]
     },
-    "DELETE /api/v1/cells/{cellId}/kv/namespaces/{namespaceId}": {
-      "response": ["deleted"]
-    },
     "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}": {
       "query": ["purgeVolumes"],
       "response": ["deleted", "revision"]
@@ -505,19 +501,10 @@
       ]
     },
     "GET /api/v1/cells/{cellId}/kv/namespaces": {
-      "query": ["teamId"],
-      "response": [
-        "namespaces[].cluster_id",
-        "namespaces[].created_at",
-        "namespaces[].namespace_id",
-        "namespaces[].physical_id",
-        "namespaces[].team_id",
-        "namespaces[].title"
-      ]
+      "query": ["teamId"]
     },
     "GET /api/v1/cells/{cellId}/ops/{id}": {
-      "query": ["waitMs"],
-      "response": ["error", "id", "kind", "result", "status"]
+      "query": ["waitMs"]
     },
     "GET /api/v1/cells/{cellId}/queues": {
       "query": ["teamId"],
@@ -531,13 +518,7 @@
       ]
     },
     "GET /api/v1/cells/{cellId}/r2/buckets": {
-      "query": ["teamId"],
-      "response": [
-        "buckets[].bucket_name",
-        "buckets[].cluster_id",
-        "buckets[].created_at",
-        "buckets[].team_id"
-      ]
+      "query": ["teamId"]
     },
     "GET /api/v1/cells/{cellId}/teams/{teamId}/containers": {
       "response": [
@@ -627,17 +608,6 @@
         "worker.statusReason",
         "worker.teamId",
         "worker.workerId"
-      ]
-    },
-    "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/preview-settings": {
-      "response": [
-        "settings.accessMode",
-        "settings.allowResourceBindings",
-        "settings.approvalLabel",
-        "settings.enabled",
-        "settings.environment[].name",
-        "settings.previewDomain",
-        "settings.ttlSeconds"
       ]
     },
     "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews": {
@@ -1208,15 +1178,7 @@
       ]
     },
     "POST /api/v1/cells/{cellId}/kv/namespaces": {
-      "body": ["teamId", "title"],
-      "response": [
-        "namespace.cluster_id",
-        "namespace.created_at",
-        "namespace.namespace_id",
-        "namespace.physical_id",
-        "namespace.team_id",
-        "namespace.title"
-      ]
+      "body": ["teamId", "title"]
     },
     "POST /api/v1/cells/{cellId}/queues": {
       "body": ["name", "teamId"],
@@ -1233,8 +1195,7 @@
       "body": ["expiresAt", "messages[].delaySecs"]
     },
     "POST /api/v1/cells/{cellId}/r2/buckets": {
-      "body": ["backend", "bucketName", "teamId"],
-      "response": ["bucket.bucket_name", "bucket.cluster_id", "bucket.created_at", "bucket.team_id"]
+      "body": ["backend", "bucketName", "teamId"]
     },
     "POST /api/v1/cells/{cellId}/teams/{teamId}/containers": {
       "body": [],
@@ -1703,16 +1664,6 @@
         "environment[].secret",
         "environment[].value",
         "ttlSeconds"
-      ],
-      "response": [
-        "settings.accessMode",
-        "settings.allowResourceBindings",
-        "settings.approvalLabel",
-        "settings.enabled",
-        "settings.environment[].name",
-        "settings.previewDomain",
-        "settings.ttlSeconds",
-        "tornDown"
       ]
     },
     "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets/{key}": {
