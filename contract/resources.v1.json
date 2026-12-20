@@ -1193,6 +1193,7 @@
       "r2-s3-compatible-api": ["r2"],
       "queue-delay": ["queues"],
       "queue-message": ["queues"],
+      "queue-retention": ["queues"],
       "queue-response": ["queues"],
       "app-catalog": ["containers"],
       "container-public-tcp-typed": ["containers"],

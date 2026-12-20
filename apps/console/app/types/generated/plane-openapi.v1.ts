@@ -2009,6 +2009,7 @@ export type Queue = {
   cluster_id: string
   name: string
   delivery_delay_seconds: number | null
+  message_retention_period_seconds: number | null
   http_pull: boolean
   http_max_retries: number
   http_dead_letter_queue: string | null

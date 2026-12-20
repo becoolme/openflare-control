@@ -605,6 +605,13 @@
           "coveredBy": "metrics.queue.durable-ack-counter"
         },
         {
+          "path": "messageRetentionMs",
+          "status": "runtime-gap",
+          "owner": "queues",
+          "reason": "the pinned runtime cell report does not forward of-sql's per-queue messageRetentionMs yet; the wire field lands with becoolme/openflare#1222 and this inventory entry must be promoted with real evidence once the pin reports it",
+          "sourceAnchor": "c.json"
+        },
+        {
           "path": "nextExpectedSampleAt",
           "status": "covered-observation",
           "owner": "queues",

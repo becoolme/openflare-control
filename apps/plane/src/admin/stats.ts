@@ -632,6 +632,7 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
       data: {
         queueId: id,
         deliveryDelaySeconds: queue.delivery_delay_seconds,
+        messageRetentionMs: stats?.messageRetentionMs ?? null,
         consumers: consumerWorkers.length,
         producers: producerWorkers.length,
         consumerWorkers,

@@ -150,6 +150,14 @@ export interface OfPendingRuntimeCapability {
  */
 export const OF_PENDING_RUNTIME_CAPABILITIES: readonly OfPendingRuntimeCapability[] = [
   {
+    // The runtime queue-retention executor and ACK bit land with
+    // becoolme/openflare#1222. Keep the bit accepted and usable for cells
+    // that report it, but record the pin gap explicitly until a pinned
+    // runtime includes that change.
+    name: 'queueMessageRetention',
+    issue: 'becoolme/openflare#1222',
+  },
+  {
     // The pinned runtime does not report `containerStopTimeout` yet: the
     // per-container `stopTimeoutSecs` wire field lands with the runtime
     // stop-grace work tracked by becoolme/openflare#583. Remove this entry

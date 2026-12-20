@@ -54,6 +54,7 @@ export function observations(resources: CellReportResources): Observation[] {
         inFlight: gauge(q.inFlight),
         delayed: gauge(q.delayed),
         deadLetterDepth: gauge(q.dead),
+        messageRetentionMs: q.messageRetentionMs ?? null,
         oldestMessageAgeMs:
           q.oldestMessageTimestampMs === null || q.oldestMessageTimestampMs < 0
             ? null
@@ -257,6 +258,7 @@ const valueKeys: Record<Exclude<Kind, 'r2'>, string[]> = {
     'inFlight',
     'delayed',
     'deadLetterDepth',
+    'messageRetentionMs',
     'oldestMessageAgeMs',
   ],
   do: ['instances', 'storageBytes'],

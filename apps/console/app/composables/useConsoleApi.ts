@@ -3,6 +3,7 @@
  * server, which forwards them to the plane with the browser's session (the
  * session token lives in an HttpOnly cookie; the page never holds it).
  */
+import type { QueueInfo } from './queueApiTypes'
 import type { WorkerHostname } from '~/utils/hostnames'
 import {
   SECOND_FACTOR_REQUIRED_CODE,
@@ -300,18 +301,6 @@ export interface KvNamespaceInfo {
   createdAt: string
 }
 
-export interface QueueInfo {
-  http_pull: boolean
-  http_max_retries: number
-  http_dead_letter_queue: string | null
-  queue_id: string
-  team_id: string
-  cluster_id: string
-  name: string
-  delivery_delay_seconds: number | null
-  created_at: string
-}
-
 export interface WorkflowInfo {
   workflow_id: string
   worker_id: string
@@ -495,24 +484,6 @@ export interface R2StatsInfo {
   stale: boolean | null
   pending: boolean
   error: string | null
-  note: string
-}
-
-export interface QueueStatsInfo {
-  queueId: string
-  consumers: number
-  producers: number
-  backlog: number | null
-  backlogBytes: number | null
-  visible: number | null
-  inFlight: number | null
-  delayed: number | null
-  oldestMessageAgeMs: number | null
-  deadLetterDepth: number | null
-  delivered: number | null
-  sampledAt: string | null
-  sampleIntervalMs: number | null
-  nextExpectedSampleAt: string | null
   note: string
 }
 
@@ -1658,10 +1629,15 @@ export function apiDeleteR2(cell: string, bucketName: string) {
   )
 }
 
-export function apiCreateQueue(cell: string, teamId: string, name: string) {
+export function apiCreateQueue(
+  cell: string,
+  teamId: string,
+  name: string,
+  options: { messageRetentionPeriodSeconds?: number } = {}
+) {
   return consoleApi<{ queue: QueueInfo }>(`/api/v1/cells/${enc(cell)}/queues`, {
     method: 'POST',
-    body: { teamId, name },
+    body: { teamId, name, ...options },
   })
 }
 

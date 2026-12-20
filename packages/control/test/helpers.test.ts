@@ -87,6 +87,7 @@ describe('capability bits', () => {
       containerRegistryCredentials: false,
       queueHttpDlq: false,
       queueHttpPull: false,
+      queueMessageRetention: false,
       cache: false,
       containerTcpPorts: false,
       containerVolumeBackup: false,

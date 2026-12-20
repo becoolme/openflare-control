@@ -12365,6 +12365,7 @@
             "delivered",
             "deliveryDelaySeconds",
             "inFlight",
+            "messageRetentionMs",
             "nextExpectedSampleAt",
             "note",
             "oldestMessageAgeMs",
@@ -15787,7 +15788,8 @@
           "path": "/api/v1/cells/{cellId}/queues",
           "fixture": "queue-create-scope",
           "input": [
-            "queue.create.deliveryDelaySeconds"
+            "queue.create.deliveryDelaySeconds",
+            "queue.create.messageRetentionPeriodSeconds"
           ],
           "errorOrder": [
             "validate-body",
@@ -15817,7 +15819,8 @@
           "path": "/api/v1/cells/{cellId}/queues/{queueId}",
           "fixture": "authorized-existing-queue-with-delay-17",
           "input": [
-            "queue.patch.deliveryDelaySeconds"
+            "queue.patch.deliveryDelaySeconds",
+            "queue.patch.messageRetentionPeriodSeconds"
           ],
           "errorOrder": [
             "validate-body",
@@ -16036,7 +16039,11 @@
             "queue.http_pull",
             "queue.http_max_retries",
             "queue.http_dead_letter_queue",
-            "queue.http_dead_letter_queue_id"
+            "queue.http_dead_letter_queue_id",
+            "queue.message_retention_period_seconds",
+            "configOp.opId",
+            "configOp.channel",
+            "configOp.statusUrl"
           ],
           "evidence": "apps/plane/src/contractMatrix/planeHttp.e2e.test.ts asserts exact default/null response fields on successful creates; apps/console/test/e2e.backend.test.ts validates the real Console-consumed queue list shape",
           "basis": {
@@ -16052,7 +16059,11 @@
             "queue.http_pull",
             "queue.http_max_retries",
             "queue.http_dead_letter_queue",
-            "queue.http_dead_letter_queue_id"
+            "queue.http_dead_letter_queue_id",
+            "queue.message_retention_period_seconds",
+            "configOp.opId",
+            "configOp.channel",
+            "configOp.statusUrl"
           ],
           "evidence": "apps/plane/src/contractMatrix/planeHttp.e2e.test.ts asserts exact default/null response fields on successful patches",
           "basis": {
@@ -16068,7 +16079,8 @@
             "queues[].http_pull",
             "queues[].http_max_retries",
             "queues[].http_dead_letter_queue",
-            "queues[].http_dead_letter_queue_id"
+            "queues[].http_dead_letter_queue_id",
+            "queues[].message_retention_period_seconds"
           ],
           "evidence": "apps/console/test/e2e.backend.test.ts validates and records the real queue list response consumed through the Console proxy",
           "basis": {
@@ -16078,6 +16090,83 @@
         }
       ],
       "file": "queue-response.v1.json"
+    },
+    {
+      "schemaVersion": 1,
+      "id": "queue-retention",
+      "version": 1,
+      "owner": "queues",
+      "domains": {
+        "queue.retention-seconds": {
+          "id": "queue.retention-seconds",
+          "type": "integer",
+          "unit": "seconds",
+          "min": 60,
+          "max": 1209600,
+          "basis": {
+            "kind": "status-quo"
+          },
+          "owner": "queues"
+        }
+      },
+      "entries": [
+        {
+          "id": "queue.create.messageRetentionPeriodSeconds",
+          "adapter": "planeHttp",
+          "layer": "plane-http",
+          "domain": "queue.retention-seconds",
+          "path": "messageRetentionPeriodSeconds",
+          "operation": "queue.create",
+          "onOmit": "store-null",
+          "onNull": "reject",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "owner": "queues"
+        },
+        {
+          "id": "queue.patch.messageRetentionPeriodSeconds",
+          "adapter": "planeHttp",
+          "layer": "plane-http",
+          "domain": "queue.retention-seconds",
+          "path": "messageRetentionPeriodSeconds",
+          "operation": "queue.patch",
+          "onOmit": "reject",
+          "onNull": "reject",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "owner": "queues"
+        }
+      ],
+      "stateCases": [
+        {
+          "id": "queue.patch.missing-resource-invalid-retention-validation-first",
+          "kind": "queue-patch-missing-resource",
+          "layer": "plane-http",
+          "value": 59,
+          "path": "messageRetentionPeriodSeconds",
+          "expectStatus": 400,
+          "errorPath": "messageRetentionPeriodSeconds",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "owner": "queues"
+        },
+        {
+          "id": "queue.patch.missing-resource-valid-retention",
+          "kind": "queue-patch-missing-resource",
+          "layer": "plane-http",
+          "value": 3600,
+          "path": "messageRetentionPeriodSeconds",
+          "expectStatus": 404,
+          "basis": {
+            "kind": "status-quo"
+          },
+          "owner": "queues"
+        }
+      ],
+      "file": "queue-retention.v1.json"
     },
     {
       "schemaVersion": 1,
@@ -21886,7 +21975,8 @@
       "path": "/api/v1/cells/{cellId}/queues",
       "fixture": "queue-create-scope",
       "input": [
-        "queue.create.deliveryDelaySeconds"
+        "queue.create.deliveryDelaySeconds",
+        "queue.create.messageRetentionPeriodSeconds"
       ],
       "errorOrder": [
         "validate-body",
@@ -21916,7 +22006,8 @@
       "path": "/api/v1/cells/{cellId}/queues/{queueId}",
       "fixture": "authorized-existing-queue-with-delay-17",
       "input": [
-        "queue.patch.deliveryDelaySeconds"
+        "queue.patch.deliveryDelaySeconds",
+        "queue.patch.messageRetentionPeriodSeconds"
       ],
       "errorOrder": [
         "validate-body",
@@ -101855,7 +101946,8 @@
             "QUEUE_SEND",
             "QUEUE_PULL",
             "QUEUE_ACK",
-            "QUEUE_HTTP_CONFIG"
+            "QUEUE_HTTP_CONFIG",
+            "QUEUE_CONFIG"
           ]
         },
         "values": [
@@ -101881,7 +101973,8 @@
           "QUEUE_SEND",
           "QUEUE_PULL",
           "QUEUE_ACK",
-          "QUEUE_HTTP_CONFIG"
+          "QUEUE_HTTP_CONFIG",
+          "QUEUE_CONFIG"
         ]
       },
       "base": {
@@ -101951,7 +102044,8 @@
             "QUEUE_SEND",
             "QUEUE_PULL",
             "QUEUE_ACK",
-            "QUEUE_HTTP_CONFIG"
+            "QUEUE_HTTP_CONFIG",
+            "QUEUE_CONFIG"
           ]
         },
         "values": [
@@ -101977,7 +102071,8 @@
           "QUEUE_SEND",
           "QUEUE_PULL",
           "QUEUE_ACK",
-          "QUEUE_HTTP_CONFIG"
+          "QUEUE_HTTP_CONFIG",
+          "QUEUE_CONFIG"
         ]
       },
       "base": {
@@ -102044,7 +102139,8 @@
             "QUEUE_SEND",
             "QUEUE_PULL",
             "QUEUE_ACK",
-            "QUEUE_HTTP_CONFIG"
+            "QUEUE_HTTP_CONFIG",
+            "QUEUE_CONFIG"
           ]
         },
         "values": [
@@ -102070,7 +102166,8 @@
           "QUEUE_SEND",
           "QUEUE_PULL",
           "QUEUE_ACK",
-          "QUEUE_HTTP_CONFIG"
+          "QUEUE_HTTP_CONFIG",
+          "QUEUE_CONFIG"
         ]
       },
       "base": {
@@ -102137,7 +102234,8 @@
             "QUEUE_SEND",
             "QUEUE_PULL",
             "QUEUE_ACK",
-            "QUEUE_HTTP_CONFIG"
+            "QUEUE_HTTP_CONFIG",
+            "QUEUE_CONFIG"
           ]
         },
         "values": [
@@ -102163,7 +102261,8 @@
           "QUEUE_SEND",
           "QUEUE_PULL",
           "QUEUE_ACK",
-          "QUEUE_HTTP_CONFIG"
+          "QUEUE_HTTP_CONFIG",
+          "QUEUE_CONFIG"
         ]
       },
       "base": {
@@ -111356,7 +111455,7 @@
       "derivedField": {
         "path": "deliveryDelaySeconds",
         "type": "number",
-        "optional": false,
+        "optional": true,
         "nullable": false,
         "defaulted": false,
         "constraints": {
@@ -111369,7 +111468,8 @@
         }
       },
       "base": {
-        "deliveryDelaySeconds": 0
+        "deliveryDelaySeconds": 0,
+        "messageRetentionPeriodSeconds": 60
       },
       "input": {
         "kind": "invalid",
@@ -111401,7 +111501,7 @@
       "derivedField": {
         "path": "deliveryDelaySeconds",
         "type": "number",
-        "optional": false,
+        "optional": true,
         "nullable": false,
         "defaulted": false,
         "constraints": {
@@ -111414,7 +111514,8 @@
         }
       },
       "base": {
-        "deliveryDelaySeconds": 0
+        "deliveryDelaySeconds": 0,
+        "messageRetentionPeriodSeconds": 60
       },
       "input": {
         "kind": "invalid",
@@ -111446,7 +111547,7 @@
       "derivedField": {
         "path": "deliveryDelaySeconds",
         "type": "number",
-        "optional": false,
+        "optional": true,
         "nullable": false,
         "defaulted": false,
         "constraints": {
@@ -111459,7 +111560,8 @@
         }
       },
       "base": {
-        "deliveryDelaySeconds": 0
+        "deliveryDelaySeconds": 0,
+        "messageRetentionPeriodSeconds": 60
       },
       "input": {
         "kind": "valid",
@@ -111490,7 +111592,7 @@
       "derivedField": {
         "path": "deliveryDelaySeconds",
         "type": "number",
-        "optional": false,
+        "optional": true,
         "nullable": false,
         "defaulted": false,
         "constraints": {
@@ -111503,7 +111605,8 @@
         }
       },
       "base": {
-        "deliveryDelaySeconds": 0
+        "deliveryDelaySeconds": 0,
+        "messageRetentionPeriodSeconds": 60
       },
       "input": {
         "kind": "valid",
@@ -111534,7 +111637,7 @@
       "derivedField": {
         "path": "deliveryDelaySeconds",
         "type": "number",
-        "optional": false,
+        "optional": true,
         "nullable": false,
         "defaulted": false,
         "constraints": {
@@ -111547,7 +111650,8 @@
         }
       },
       "base": {
-        "deliveryDelaySeconds": 0
+        "deliveryDelaySeconds": 0,
+        "messageRetentionPeriodSeconds": 60
       },
       "input": {
         "kind": "null",
@@ -111576,7 +111680,7 @@
       "derivedField": {
         "path": "deliveryDelaySeconds",
         "type": "number",
-        "optional": false,
+        "optional": true,
         "nullable": false,
         "defaulted": false,
         "constraints": {
@@ -111589,15 +111693,16 @@
         }
       },
       "base": {
-        "deliveryDelaySeconds": 0
+        "deliveryDelaySeconds": 0,
+        "messageRetentionPeriodSeconds": 60
       },
       "input": {
         "kind": "omit",
         "label": "omit"
       },
       "expect": {
-        "outcome": "reject",
-        "reason": "required-omitted"
+        "outcome": "accept",
+        "presence": "absent"
       },
       "basis": {
         "kind": "approved-derived-snapshot",
@@ -111618,7 +111723,7 @@
       "derivedField": {
         "path": "deliveryDelaySeconds",
         "type": "number",
-        "optional": false,
+        "optional": true,
         "nullable": false,
         "defaulted": false,
         "constraints": {
@@ -111631,7 +111736,322 @@
         }
       },
       "base": {
-        "deliveryDelaySeconds": 0
+        "deliveryDelaySeconds": 0,
+        "messageRetentionPeriodSeconds": 60
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_cells_cellId_queues_queueId.body.messageRetentionPeriodSeconds.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/cells/{cellId}/queues/{queueId}",
+      "operationPart": "body",
+      "path": "messageRetentionPeriodSeconds",
+      "derivedField": {
+        "path": "messageRetentionPeriodSeconds",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 60,
+          "minimumInclusive": true,
+          "maximum": 1209600,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "deliveryDelaySeconds": 0,
+        "messageRetentionPeriodSeconds": 60
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 1209601,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_cells_cellId_queues_queueId.body.messageRetentionPeriodSeconds.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/cells/{cellId}/queues/{queueId}",
+      "operationPart": "body",
+      "path": "messageRetentionPeriodSeconds",
+      "derivedField": {
+        "path": "messageRetentionPeriodSeconds",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 60,
+          "minimumInclusive": true,
+          "maximum": 1209600,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "deliveryDelaySeconds": 0,
+        "messageRetentionPeriodSeconds": 60
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": 59,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_cells_cellId_queues_queueId.body.messageRetentionPeriodSeconds.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/cells/{cellId}/queues/{queueId}",
+      "operationPart": "body",
+      "path": "messageRetentionPeriodSeconds",
+      "derivedField": {
+        "path": "messageRetentionPeriodSeconds",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 60,
+          "minimumInclusive": true,
+          "maximum": 1209600,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "deliveryDelaySeconds": 0,
+        "messageRetentionPeriodSeconds": 60
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 1209600
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 1209600
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_cells_cellId_queues_queueId.body.messageRetentionPeriodSeconds.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/cells/{cellId}/queues/{queueId}",
+      "operationPart": "body",
+      "path": "messageRetentionPeriodSeconds",
+      "derivedField": {
+        "path": "messageRetentionPeriodSeconds",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 60,
+          "minimumInclusive": true,
+          "maximum": 1209600,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "deliveryDelaySeconds": 0,
+        "messageRetentionPeriodSeconds": 60
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 60
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 60
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_cells_cellId_queues_queueId.body.messageRetentionPeriodSeconds.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/cells/{cellId}/queues/{queueId}",
+      "operationPart": "body",
+      "path": "messageRetentionPeriodSeconds",
+      "derivedField": {
+        "path": "messageRetentionPeriodSeconds",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 60,
+          "minimumInclusive": true,
+          "maximum": 1209600,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "deliveryDelaySeconds": 0,
+        "messageRetentionPeriodSeconds": 60
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_cells_cellId_queues_queueId.body.messageRetentionPeriodSeconds.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/cells/{cellId}/queues/{queueId}",
+      "operationPart": "body",
+      "path": "messageRetentionPeriodSeconds",
+      "derivedField": {
+        "path": "messageRetentionPeriodSeconds",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 60,
+          "minimumInclusive": true,
+          "maximum": 1209600,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "deliveryDelaySeconds": 0,
+        "messageRetentionPeriodSeconds": 60
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_cells_cellId_queues_queueId.body.messageRetentionPeriodSeconds.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/cells/{cellId}/queues/{queueId}",
+      "operationPart": "body",
+      "path": "messageRetentionPeriodSeconds",
+      "derivedField": {
+        "path": "messageRetentionPeriodSeconds",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 60,
+          "minimumInclusive": true,
+          "maximum": 1209600,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "deliveryDelaySeconds": 0,
+        "messageRetentionPeriodSeconds": 60
       },
       "input": {
         "kind": "invalid",
@@ -183740,6 +184160,7 @@
       },
       "base": {
         "deliveryDelaySeconds": 0,
+        "messageRetentionPeriodSeconds": 60,
         "name": "valid-name",
         "teamId": "valid-name"
       },
@@ -183787,6 +184208,7 @@
       },
       "base": {
         "deliveryDelaySeconds": 0,
+        "messageRetentionPeriodSeconds": 60,
         "name": "valid-name",
         "teamId": "valid-name"
       },
@@ -183834,6 +184256,7 @@
       },
       "base": {
         "deliveryDelaySeconds": 0,
+        "messageRetentionPeriodSeconds": 60,
         "name": "valid-name",
         "teamId": "valid-name"
       },
@@ -183880,6 +184303,7 @@
       },
       "base": {
         "deliveryDelaySeconds": 0,
+        "messageRetentionPeriodSeconds": 60,
         "name": "valid-name",
         "teamId": "valid-name"
       },
@@ -183926,6 +184350,7 @@
       },
       "base": {
         "deliveryDelaySeconds": 0,
+        "messageRetentionPeriodSeconds": 60,
         "name": "valid-name",
         "teamId": "valid-name"
       },
@@ -183970,6 +184395,7 @@
       },
       "base": {
         "deliveryDelaySeconds": 0,
+        "messageRetentionPeriodSeconds": 60,
         "name": "valid-name",
         "teamId": "valid-name"
       },
@@ -184014,6 +184440,335 @@
       },
       "base": {
         "deliveryDelaySeconds": 0,
+        "messageRetentionPeriodSeconds": 60,
+        "name": "valid-name",
+        "teamId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_queues.body.messageRetentionPeriodSeconds.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/queues",
+      "operationPart": "body",
+      "path": "messageRetentionPeriodSeconds",
+      "derivedField": {
+        "path": "messageRetentionPeriodSeconds",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 60,
+          "minimumInclusive": true,
+          "maximum": 1209600,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "deliveryDelaySeconds": 0,
+        "messageRetentionPeriodSeconds": 60,
+        "name": "valid-name",
+        "teamId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 1209601,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_queues.body.messageRetentionPeriodSeconds.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/queues",
+      "operationPart": "body",
+      "path": "messageRetentionPeriodSeconds",
+      "derivedField": {
+        "path": "messageRetentionPeriodSeconds",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 60,
+          "minimumInclusive": true,
+          "maximum": 1209600,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "deliveryDelaySeconds": 0,
+        "messageRetentionPeriodSeconds": 60,
+        "name": "valid-name",
+        "teamId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": 59,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_queues.body.messageRetentionPeriodSeconds.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/queues",
+      "operationPart": "body",
+      "path": "messageRetentionPeriodSeconds",
+      "derivedField": {
+        "path": "messageRetentionPeriodSeconds",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 60,
+          "minimumInclusive": true,
+          "maximum": 1209600,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "deliveryDelaySeconds": 0,
+        "messageRetentionPeriodSeconds": 60,
+        "name": "valid-name",
+        "teamId": "valid-name"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 1209600
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 1209600
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_queues.body.messageRetentionPeriodSeconds.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/queues",
+      "operationPart": "body",
+      "path": "messageRetentionPeriodSeconds",
+      "derivedField": {
+        "path": "messageRetentionPeriodSeconds",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 60,
+          "minimumInclusive": true,
+          "maximum": 1209600,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "deliveryDelaySeconds": 0,
+        "messageRetentionPeriodSeconds": 60,
+        "name": "valid-name",
+        "teamId": "valid-name"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 60
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 60
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_queues.body.messageRetentionPeriodSeconds.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/queues",
+      "operationPart": "body",
+      "path": "messageRetentionPeriodSeconds",
+      "derivedField": {
+        "path": "messageRetentionPeriodSeconds",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 60,
+          "minimumInclusive": true,
+          "maximum": 1209600,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "deliveryDelaySeconds": 0,
+        "messageRetentionPeriodSeconds": 60,
+        "name": "valid-name",
+        "teamId": "valid-name"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_queues.body.messageRetentionPeriodSeconds.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/queues",
+      "operationPart": "body",
+      "path": "messageRetentionPeriodSeconds",
+      "derivedField": {
+        "path": "messageRetentionPeriodSeconds",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 60,
+          "minimumInclusive": true,
+          "maximum": 1209600,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "deliveryDelaySeconds": 0,
+        "messageRetentionPeriodSeconds": 60,
+        "name": "valid-name",
+        "teamId": "valid-name"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_queues.body.messageRetentionPeriodSeconds.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/queues",
+      "operationPart": "body",
+      "path": "messageRetentionPeriodSeconds",
+      "derivedField": {
+        "path": "messageRetentionPeriodSeconds",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 60,
+          "minimumInclusive": true,
+          "maximum": 1209600,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "deliveryDelaySeconds": 0,
+        "messageRetentionPeriodSeconds": 60,
         "name": "valid-name",
         "teamId": "valid-name"
       },
@@ -184057,6 +184812,7 @@
       },
       "base": {
         "deliveryDelaySeconds": 0,
+        "messageRetentionPeriodSeconds": 60,
         "name": "valid-name",
         "teamId": "valid-name"
       },
@@ -184097,6 +184853,7 @@
       },
       "base": {
         "deliveryDelaySeconds": 0,
+        "messageRetentionPeriodSeconds": 60,
         "name": "valid-name",
         "teamId": "valid-name"
       },
@@ -184137,6 +184894,7 @@
       },
       "base": {
         "deliveryDelaySeconds": 0,
+        "messageRetentionPeriodSeconds": 60,
         "name": "valid-name",
         "teamId": "valid-name"
       },
@@ -184180,6 +184938,7 @@
       },
       "base": {
         "deliveryDelaySeconds": 0,
+        "messageRetentionPeriodSeconds": 60,
         "name": "valid-name",
         "teamId": "valid-name"
       },
@@ -184223,6 +184982,7 @@
       },
       "base": {
         "deliveryDelaySeconds": 0,
+        "messageRetentionPeriodSeconds": 60,
         "name": "valid-name",
         "teamId": "valid-name"
       },
@@ -184263,6 +185023,7 @@
       },
       "base": {
         "deliveryDelaySeconds": 0,
+        "messageRetentionPeriodSeconds": 60,
         "name": "valid-name",
         "teamId": "valid-name"
       },
@@ -184303,6 +185064,7 @@
       },
       "base": {
         "deliveryDelaySeconds": 0,
+        "messageRetentionPeriodSeconds": 60,
         "name": "valid-name",
         "teamId": "valid-name"
       },
@@ -184346,6 +185108,7 @@
       },
       "base": {
         "deliveryDelaySeconds": 0,
+        "messageRetentionPeriodSeconds": 60,
         "name": "valid-name",
         "teamId": "valid-name"
       },
@@ -527721,6 +528484,355 @@
       "status": "supported"
     },
     {
+      "id": "queue.create.messageRetentionPeriodSeconds.above-max",
+      "kind": "field-input",
+      "layer": "plane-http",
+      "adapter": "planeHttp",
+      "entryId": "queue.create.messageRetentionPeriodSeconds",
+      "operationId": "queue.create",
+      "path": "messageRetentionPeriodSeconds",
+      "domain": {
+        "id": "queue.retention-seconds",
+        "type": "integer",
+        "unit": "seconds",
+        "min": 60,
+        "max": 1209600,
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "queues"
+      },
+      "input": {
+        "label": "above-max",
+        "kind": "invalid",
+        "value": 1209601,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max",
+        "valueType": "number"
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "queues",
+      "status": "supported"
+    },
+    {
+      "id": "queue.create.messageRetentionPeriodSeconds.below-min",
+      "kind": "field-input",
+      "layer": "plane-http",
+      "adapter": "planeHttp",
+      "entryId": "queue.create.messageRetentionPeriodSeconds",
+      "operationId": "queue.create",
+      "path": "messageRetentionPeriodSeconds",
+      "domain": {
+        "id": "queue.retention-seconds",
+        "type": "integer",
+        "unit": "seconds",
+        "min": 60,
+        "max": 1209600,
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "queues"
+      },
+      "input": {
+        "label": "below-min",
+        "kind": "invalid",
+        "value": 59,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min",
+        "valueType": "number"
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "queues",
+      "status": "supported"
+    },
+    {
+      "id": "queue.create.messageRetentionPeriodSeconds.fraction",
+      "kind": "field-input",
+      "layer": "plane-http",
+      "adapter": "planeHttp",
+      "entryId": "queue.create.messageRetentionPeriodSeconds",
+      "operationId": "queue.create",
+      "path": "messageRetentionPeriodSeconds",
+      "domain": {
+        "id": "queue.retention-seconds",
+        "type": "integer",
+        "unit": "seconds",
+        "min": 60,
+        "max": 1209600,
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "queues"
+      },
+      "input": {
+        "label": "fraction",
+        "kind": "invalid",
+        "value": 60.5,
+        "reason": "non-integer"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "non-integer",
+        "valueType": "number"
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "queues",
+      "status": "supported"
+    },
+    {
+      "id": "queue.create.messageRetentionPeriodSeconds.max",
+      "kind": "field-input",
+      "layer": "plane-http",
+      "adapter": "planeHttp",
+      "entryId": "queue.create.messageRetentionPeriodSeconds",
+      "operationId": "queue.create",
+      "path": "messageRetentionPeriodSeconds",
+      "domain": {
+        "id": "queue.retention-seconds",
+        "type": "integer",
+        "unit": "seconds",
+        "min": 60,
+        "max": 1209600,
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "queues"
+      },
+      "input": {
+        "label": "max",
+        "kind": "valid",
+        "value": 1209600
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 1209600
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "queues",
+      "status": "supported"
+    },
+    {
+      "id": "queue.create.messageRetentionPeriodSeconds.max-minus-one",
+      "kind": "field-input",
+      "layer": "plane-http",
+      "adapter": "planeHttp",
+      "entryId": "queue.create.messageRetentionPeriodSeconds",
+      "operationId": "queue.create",
+      "path": "messageRetentionPeriodSeconds",
+      "domain": {
+        "id": "queue.retention-seconds",
+        "type": "integer",
+        "unit": "seconds",
+        "min": 60,
+        "max": 1209600,
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "queues"
+      },
+      "input": {
+        "label": "max-minus-one",
+        "kind": "valid",
+        "value": 1209599
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 1209599
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "queues",
+      "status": "supported"
+    },
+    {
+      "id": "queue.create.messageRetentionPeriodSeconds.min",
+      "kind": "field-input",
+      "layer": "plane-http",
+      "adapter": "planeHttp",
+      "entryId": "queue.create.messageRetentionPeriodSeconds",
+      "operationId": "queue.create",
+      "path": "messageRetentionPeriodSeconds",
+      "domain": {
+        "id": "queue.retention-seconds",
+        "type": "integer",
+        "unit": "seconds",
+        "min": 60,
+        "max": 1209600,
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "queues"
+      },
+      "input": {
+        "label": "min",
+        "kind": "valid",
+        "value": 60
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 60
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "queues",
+      "status": "supported"
+    },
+    {
+      "id": "queue.create.messageRetentionPeriodSeconds.min-plus-one",
+      "kind": "field-input",
+      "layer": "plane-http",
+      "adapter": "planeHttp",
+      "entryId": "queue.create.messageRetentionPeriodSeconds",
+      "operationId": "queue.create",
+      "path": "messageRetentionPeriodSeconds",
+      "domain": {
+        "id": "queue.retention-seconds",
+        "type": "integer",
+        "unit": "seconds",
+        "min": 60,
+        "max": 1209600,
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "queues"
+      },
+      "input": {
+        "label": "min-plus-one",
+        "kind": "valid",
+        "value": 61
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 61
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "queues",
+      "status": "supported"
+    },
+    {
+      "id": "queue.create.messageRetentionPeriodSeconds.null",
+      "kind": "field-input",
+      "layer": "plane-http",
+      "adapter": "planeHttp",
+      "entryId": "queue.create.messageRetentionPeriodSeconds",
+      "operationId": "queue.create",
+      "path": "messageRetentionPeriodSeconds",
+      "domain": {
+        "id": "queue.retention-seconds",
+        "type": "integer",
+        "unit": "seconds",
+        "min": 60,
+        "max": 1209600,
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "queues"
+      },
+      "input": {
+        "label": "null",
+        "kind": "null"
+      },
+      "expect": {
+        "outcome": "reject"
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "queues",
+      "status": "supported"
+    },
+    {
+      "id": "queue.create.messageRetentionPeriodSeconds.omit",
+      "kind": "field-input",
+      "layer": "plane-http",
+      "adapter": "planeHttp",
+      "entryId": "queue.create.messageRetentionPeriodSeconds",
+      "operationId": "queue.create",
+      "path": "messageRetentionPeriodSeconds",
+      "domain": {
+        "id": "queue.retention-seconds",
+        "type": "integer",
+        "unit": "seconds",
+        "min": 60,
+        "max": 1209600,
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "queues"
+      },
+      "input": {
+        "label": "omit",
+        "kind": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "store-null"
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "queues",
+      "status": "supported"
+    },
+    {
+      "id": "queue.create.messageRetentionPeriodSeconds.string-min",
+      "kind": "field-input",
+      "layer": "plane-http",
+      "adapter": "planeHttp",
+      "entryId": "queue.create.messageRetentionPeriodSeconds",
+      "operationId": "queue.create",
+      "path": "messageRetentionPeriodSeconds",
+      "domain": {
+        "id": "queue.retention-seconds",
+        "type": "integer",
+        "unit": "seconds",
+        "min": 60,
+        "max": 1209600,
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "queues"
+      },
+      "input": {
+        "label": "string-min",
+        "kind": "invalid",
+        "value": "60",
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type",
+        "valueType": "string"
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "queues",
+      "status": "supported"
+    },
+    {
       "id": "queue.message.content-encoding.pairwise-001",
       "kind": "pairwise-input",
       "layer": "structure",
@@ -528421,6 +529533,354 @@
       "status": "pending"
     },
     {
+      "id": "queue.patch.messageRetentionPeriodSeconds.above-max",
+      "kind": "field-input",
+      "layer": "plane-http",
+      "adapter": "planeHttp",
+      "entryId": "queue.patch.messageRetentionPeriodSeconds",
+      "operationId": "queue.patch",
+      "path": "messageRetentionPeriodSeconds",
+      "domain": {
+        "id": "queue.retention-seconds",
+        "type": "integer",
+        "unit": "seconds",
+        "min": 60,
+        "max": 1209600,
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "queues"
+      },
+      "input": {
+        "label": "above-max",
+        "kind": "invalid",
+        "value": 1209601,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max",
+        "valueType": "number"
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "queues",
+      "status": "supported"
+    },
+    {
+      "id": "queue.patch.messageRetentionPeriodSeconds.below-min",
+      "kind": "field-input",
+      "layer": "plane-http",
+      "adapter": "planeHttp",
+      "entryId": "queue.patch.messageRetentionPeriodSeconds",
+      "operationId": "queue.patch",
+      "path": "messageRetentionPeriodSeconds",
+      "domain": {
+        "id": "queue.retention-seconds",
+        "type": "integer",
+        "unit": "seconds",
+        "min": 60,
+        "max": 1209600,
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "queues"
+      },
+      "input": {
+        "label": "below-min",
+        "kind": "invalid",
+        "value": 59,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min",
+        "valueType": "number"
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "queues",
+      "status": "supported"
+    },
+    {
+      "id": "queue.patch.messageRetentionPeriodSeconds.fraction",
+      "kind": "field-input",
+      "layer": "plane-http",
+      "adapter": "planeHttp",
+      "entryId": "queue.patch.messageRetentionPeriodSeconds",
+      "operationId": "queue.patch",
+      "path": "messageRetentionPeriodSeconds",
+      "domain": {
+        "id": "queue.retention-seconds",
+        "type": "integer",
+        "unit": "seconds",
+        "min": 60,
+        "max": 1209600,
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "queues"
+      },
+      "input": {
+        "label": "fraction",
+        "kind": "invalid",
+        "value": 60.5,
+        "reason": "non-integer"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "non-integer",
+        "valueType": "number"
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "queues",
+      "status": "supported"
+    },
+    {
+      "id": "queue.patch.messageRetentionPeriodSeconds.max",
+      "kind": "field-input",
+      "layer": "plane-http",
+      "adapter": "planeHttp",
+      "entryId": "queue.patch.messageRetentionPeriodSeconds",
+      "operationId": "queue.patch",
+      "path": "messageRetentionPeriodSeconds",
+      "domain": {
+        "id": "queue.retention-seconds",
+        "type": "integer",
+        "unit": "seconds",
+        "min": 60,
+        "max": 1209600,
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "queues"
+      },
+      "input": {
+        "label": "max",
+        "kind": "valid",
+        "value": 1209600
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 1209600
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "queues",
+      "status": "supported"
+    },
+    {
+      "id": "queue.patch.messageRetentionPeriodSeconds.max-minus-one",
+      "kind": "field-input",
+      "layer": "plane-http",
+      "adapter": "planeHttp",
+      "entryId": "queue.patch.messageRetentionPeriodSeconds",
+      "operationId": "queue.patch",
+      "path": "messageRetentionPeriodSeconds",
+      "domain": {
+        "id": "queue.retention-seconds",
+        "type": "integer",
+        "unit": "seconds",
+        "min": 60,
+        "max": 1209600,
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "queues"
+      },
+      "input": {
+        "label": "max-minus-one",
+        "kind": "valid",
+        "value": 1209599
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 1209599
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "queues",
+      "status": "supported"
+    },
+    {
+      "id": "queue.patch.messageRetentionPeriodSeconds.min",
+      "kind": "field-input",
+      "layer": "plane-http",
+      "adapter": "planeHttp",
+      "entryId": "queue.patch.messageRetentionPeriodSeconds",
+      "operationId": "queue.patch",
+      "path": "messageRetentionPeriodSeconds",
+      "domain": {
+        "id": "queue.retention-seconds",
+        "type": "integer",
+        "unit": "seconds",
+        "min": 60,
+        "max": 1209600,
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "queues"
+      },
+      "input": {
+        "label": "min",
+        "kind": "valid",
+        "value": 60
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 60
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "queues",
+      "status": "supported"
+    },
+    {
+      "id": "queue.patch.messageRetentionPeriodSeconds.min-plus-one",
+      "kind": "field-input",
+      "layer": "plane-http",
+      "adapter": "planeHttp",
+      "entryId": "queue.patch.messageRetentionPeriodSeconds",
+      "operationId": "queue.patch",
+      "path": "messageRetentionPeriodSeconds",
+      "domain": {
+        "id": "queue.retention-seconds",
+        "type": "integer",
+        "unit": "seconds",
+        "min": 60,
+        "max": 1209600,
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "queues"
+      },
+      "input": {
+        "label": "min-plus-one",
+        "kind": "valid",
+        "value": 61
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 61
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "queues",
+      "status": "supported"
+    },
+    {
+      "id": "queue.patch.messageRetentionPeriodSeconds.null",
+      "kind": "field-input",
+      "layer": "plane-http",
+      "adapter": "planeHttp",
+      "entryId": "queue.patch.messageRetentionPeriodSeconds",
+      "operationId": "queue.patch",
+      "path": "messageRetentionPeriodSeconds",
+      "domain": {
+        "id": "queue.retention-seconds",
+        "type": "integer",
+        "unit": "seconds",
+        "min": 60,
+        "max": 1209600,
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "queues"
+      },
+      "input": {
+        "label": "null",
+        "kind": "null"
+      },
+      "expect": {
+        "outcome": "reject"
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "queues",
+      "status": "supported"
+    },
+    {
+      "id": "queue.patch.messageRetentionPeriodSeconds.omit",
+      "kind": "field-input",
+      "layer": "plane-http",
+      "adapter": "planeHttp",
+      "entryId": "queue.patch.messageRetentionPeriodSeconds",
+      "operationId": "queue.patch",
+      "path": "messageRetentionPeriodSeconds",
+      "domain": {
+        "id": "queue.retention-seconds",
+        "type": "integer",
+        "unit": "seconds",
+        "min": 60,
+        "max": 1209600,
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "queues"
+      },
+      "input": {
+        "label": "omit",
+        "kind": "omit"
+      },
+      "expect": {
+        "outcome": "reject"
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "queues",
+      "status": "supported"
+    },
+    {
+      "id": "queue.patch.messageRetentionPeriodSeconds.string-min",
+      "kind": "field-input",
+      "layer": "plane-http",
+      "adapter": "planeHttp",
+      "entryId": "queue.patch.messageRetentionPeriodSeconds",
+      "operationId": "queue.patch",
+      "path": "messageRetentionPeriodSeconds",
+      "domain": {
+        "id": "queue.retention-seconds",
+        "type": "integer",
+        "unit": "seconds",
+        "min": 60,
+        "max": 1209600,
+        "basis": {
+          "kind": "status-quo"
+        },
+        "owner": "queues"
+      },
+      "input": {
+        "label": "string-min",
+        "kind": "invalid",
+        "value": "60",
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type",
+        "valueType": "string"
+      },
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "queues",
+      "status": "supported"
+    },
+    {
       "id": "queue.patch.missing-resource-invalid-body-validation-first",
       "kind": "queue-patch-missing-resource",
       "layer": "plane-http",
@@ -528434,10 +529894,37 @@
       "status": "supported"
     },
     {
+      "id": "queue.patch.missing-resource-invalid-retention-validation-first",
+      "kind": "queue-patch-missing-resource",
+      "layer": "plane-http",
+      "value": 59,
+      "path": "messageRetentionPeriodSeconds",
+      "expectStatus": 400,
+      "errorPath": "messageRetentionPeriodSeconds",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "queues",
+      "status": "supported"
+    },
+    {
       "id": "queue.patch.missing-resource-valid-body",
       "kind": "queue-patch-missing-resource",
       "layer": "plane-http",
       "value": 5,
+      "expectStatus": 404,
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "queues",
+      "status": "supported"
+    },
+    {
+      "id": "queue.patch.missing-resource-valid-retention",
+      "kind": "queue-patch-missing-resource",
+      "layer": "plane-http",
+      "value": 3600,
+      "path": "messageRetentionPeriodSeconds",
       "expectStatus": 404,
       "basis": {
         "kind": "status-quo"
