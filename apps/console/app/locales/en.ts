@@ -2963,6 +2963,8 @@ export const en = {
   'appsNew.uploadBuildsDisabled':
     'Image builds are disabled on this control plane ({flag}). Use {command} once an operator enables builds.',
   'appsNew.githubBuildsDisabled': 'GitHub imports are refused until an operator enables builds.',
+  'appsNew.operatorEnableBuilds': 'Operator command:',
+  'appsNew.buildsDocsLink': 'Image build setup docs',
   'appsNew.uploadDropHint':
     'Drop a project folder, a {zip} or a {tarGz}: the console packs the build context, uploads it with progress and shows the build logs. Larger projects can use the CLI command below.',
   'appsNew.uploadsClosedUntilKnown': 'Uploads stay closed until availability is known.',

@@ -2819,6 +2819,8 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'appsNew.uploadBuildsDisabled':
     '此控制平面已停用映像檔建置（{flag}）。維運啟用建置後，請使用 {command}。',
   'appsNew.githubBuildsDisabled': '維運啟用建置前，GitHub 匯入會被拒絕。',
+  'appsNew.operatorEnableBuilds': '維運命令：',
+  'appsNew.buildsDocsLink': '映像檔建置設定文件',
   'appsNew.uploadDropHint':
     '拖入專案資料夾、{zip} 或 {tarGz}：控制台會打包建置上下文，顯示上傳進度並展示建置日誌。較大的專案可使用下方的 CLI 命令。',
   'appsNew.uploadsClosedUntilKnown': '確認建置可用性前，上傳保持關閉。',
