@@ -188,6 +188,15 @@ export class LogStore {
     )
   }
 
+  /** Status of the log read/delete worker. Before the first read starts the
+   * worker is idle with the configured read queue bound. */
+  readerStatus(): IngestWriterStatus {
+    return (
+      this.reader?.status() ??
+      idleIngestWriterStatus(this.opts.readQueueMax ?? LOG_READER_QUEUE_MAX)
+    )
+  }
+
   private ingestWriter(): IngestWriterClient {
     if (!this.writer) {
       this.writer = new IngestWriterClient({
