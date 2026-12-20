@@ -537,6 +537,21 @@ describe('Backups → Apps', () => {
     await dialog.get('[data-policy-form]').trigger('submit')
     await flushPromises()
     expect(dialog.text()).toContain(translate('zh-CN', 'volumeBackups.error.intervalHours'))
+
+    api.mockImplementation(async (path: string) =>
+      path.endsWith('/history') ? { backups: [] } : listing([volume({ policy })])
+    )
+    const history = mountIt(VolumeBackups)
+    await flushPromises()
+    await history
+      .findAll('button')
+      .find((button) => button.text() === translate('zh-CN', 'volumeBackups.history'))!
+      .trigger('click')
+    await flushPromises()
+    const panel = history.get('[data-history]')
+    expect(panel.text()).toContain(translate('zh-CN', 'volumeBackups.history.filterAll'))
+    expect(panel.text()).toContain(translate('zh-CN', 'volumeBackups.history.empty'))
+    expect(panel.text()).not.toContain('No backups yet.')
   })
 
   it('saves a batch policy for the selected volumes', async () => {
