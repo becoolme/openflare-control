@@ -6,6 +6,7 @@ import { it, expect, vi, afterEach } from 'vitest'
 import EdgeSecurity from '~/components/EdgeSecurity.vue'
 import { dirtyGuardActive } from '~/composables/useDirtyGuard'
 import { en } from '~/locales/en'
+import { useI18n } from '~/composables/useI18n'
 import Button from '~/components/ui/Button.vue'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -600,4 +601,50 @@ it('discards a stale failure message after the team context changes', async () =
   expect(w.text()).not.toContain('Old team failure')
   expect(w.get('button').exists()).toBe(true)
   w.unmount()
+})
+
+it('renders list entry counts through the edge.ip label and event times in the active locale', async () => {
+  const original = en['edge.ip']
+  ;(en as Record<string, string>)['edge.ip'] = 'IP / CIDR localized probe'
+  useI18n().setLocale('en')
+  const dateSpy = vi.spyOn(Date.prototype, 'toLocaleString')
+  try {
+    const view = securityView({
+      lists: [{ id: 'list-1', name: 'Office', entries: ['192.0.2.5/24'] }],
+      events: [
+        {
+          time: 1_700_000_000_000,
+          action: 'block',
+          simulate: false,
+          rule: 'r1',
+          resource: '',
+          host: 'app.example.test',
+          country: null,
+          asn: null,
+        },
+      ],
+    })
+    const api = vi.fn().mockResolvedValue(view)
+    stubSecurityGlobals(api)
+    const w = mount(EdgeSecurity, {
+      props: { team: 'alpha' },
+      global: { components: { UiButton: Button }, stubs: { UiBadge: true } },
+    })
+    await flushPromises()
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Events')!
+      .trigger('click')
+    expect(dateSpy.mock.calls.some((call) => call[0] === 'en')).toBe(true)
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'IP lists')!
+      .trigger('click')
+    expect(w.text()).toContain('1 IP / CIDR localized probe')
+    w.unmount()
+  } finally {
+    ;(en as Record<string, string>)['edge.ip'] = original
+    dateSpy.mockRestore()
+    useI18n().setLocale('en')
+  }
 })

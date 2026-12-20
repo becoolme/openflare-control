@@ -23,6 +23,7 @@ import UiBanner from '~/components/ui/Banner.vue'
 import UiButton from '~/components/ui/Button.vue'
 import UiIcon from '~/components/ui/Icon.vue'
 import UiIconButton from '~/components/ui/IconButton.vue'
+import I18nText from '~/components/I18nText.vue'
 import UiSkeletonRows from '~/components/ui/SkeletonRows.vue'
 import { useAction } from '~/composables/useAction'
 import {
@@ -369,7 +370,10 @@ afterEach(() => vi.unstubAllGlobals())
 
 const mountIt = (c: Parameters<typeof mount>[0]) =>
   mount(c, {
-    global: { components: { UiBanner, UiButton, UiIcon, UiIconButton }, stubs: { teleport: true } },
+    global: {
+      components: { UiBanner, UiButton, UiIcon, UiIconButton, I18nText },
+      stubs: { teleport: true },
+    },
   })
 
 const listing = (

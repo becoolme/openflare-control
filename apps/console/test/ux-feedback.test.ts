@@ -110,7 +110,8 @@ describe('ux feedback: components', () => {
   it('resets copy-body state per invocation and reports clipboard failure', () => {
     const s = src('app/components/observability/LogsExplorer.vue')
     expect(s).toMatch(/async function loadInvocation[\s\S]{0,300}bodyCopied\.value = false/)
-    expect(s).toContain('Copy failed — select the body and copy manually')
+    expect(s).toContain("t('logsExplorer.requestBody.copyFailed')")
+    expect(src('app/locales/en.ts')).toContain('Copy failed — select the body and copy manually.')
     expect(s).toContain('setTimeout(() => (bodyCopied.value = false), 3000)')
   })
 
@@ -166,7 +167,10 @@ describe('ux feedback: components', () => {
   it('keeps the last chart on a failed history refresh, with a retry', () => {
     const s = src('app/components/ResourceMetricHistory.vue')
     expect(s).toContain('error && !latest')
-    expect(s).toContain("Couldn't refresh history — showing the last loaded chart.")
+    expect(s).toContain("t('resourceHistory.refreshError')")
+    expect(src('app/locales/en.ts')).toContain(
+      "Couldn't refresh history — showing the last loaded chart."
+    )
   })
 
   it('confirms a saved team role, a removal and a revoke', () => {

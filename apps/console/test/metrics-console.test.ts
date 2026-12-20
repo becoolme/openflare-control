@@ -12,7 +12,7 @@ import ContainerMetricsPage from '~/pages/apps/[name]/metrics.vue'
 import { NAV_FOOTER, NAV_GROUPS, NAV_SETTINGS } from '~/utils/nav'
 import { METRIC_RANGES } from '~/utils/metricRanges'
 import { NAV_ICONS } from '~/utils/icons'
-import { useI18n } from '~/composables/useI18n'
+import { translate, useI18n } from '~/composables/useI18n'
 import { alertValue, sinceLabel } from '~/utils/metricAlerts'
 
 enableAutoUnmount(afterEach)
@@ -305,6 +305,46 @@ describe('MetricChart', () => {
     expect(tip).toContain('—')
     await plot.trigger('pointerleave')
     expect(w.find('[data-tooltip]').exists()).toBe(false)
+  })
+
+  it('localizes chart copy and formats dates and numbers in the active locale', async () => {
+    useI18n().setLocale('zh-CN')
+    const numberSpy = vi.spyOn(Number.prototype, 'toLocaleString')
+    const dateSpy = vi.spyOn(Date.prototype, 'toLocaleString')
+    try {
+      const points = [
+        { t: 0, v: 1 },
+        { t: 60_000, v: null },
+        { t: 2 * DAY, v: 2 },
+      ]
+      const w = mount(MetricChart, {
+        props: { title: 'CPU', series: [{ label: 'a', points }] },
+      })
+      const plot = w.get('[data-plot]')
+      expect(plot.attributes('aria-label')).toBe(
+        translate('zh-CN', 'chart.plotAria', { title: 'CPU' })
+      )
+      const [instructionsId, valuesId] = plot.attributes('aria-describedby')!.split(/\s+/)
+      expect(w.get(`#${instructionsId}`).text()).toBe(
+        translate('zh-CN', 'chart.keyboardInstructions')
+      )
+      expect(w.get(`#${instructionsId}`).text()).not.toContain('arrow keys')
+      plot.element.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true })
+      )
+      await nextTick()
+      plot.element.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })
+      )
+      await nextTick()
+      expect(w.get(`#${valuesId}`).text()).toContain(translate('zh-CN', 'chart.noSample'))
+      expect(numberSpy).toHaveBeenCalledWith('zh-CN')
+      expect(dateSpy.mock.calls.some((call) => call[0] === 'zh-CN')).toBe(true)
+    } finally {
+      numberSpy.mockRestore()
+      dateSpy.mockRestore()
+      useI18n().setLocale('en')
+    }
   })
 })
 
