@@ -473,7 +473,7 @@ export async function applyFlagshipApps(
   scope: DeploymentResourceScope,
   raw: unknown
 ): Promise<FlagshipAppInput[]> {
-  if (!Array.isArray(raw) || raw.length === 0) return []
+  if (Array.isArray(raw) && raw.length === 0) return []
   const capabilities = await loadCellCapabilities(client, scope.cellId)
   if (capabilities?.flagship !== true) {
     throw new OfControlError(

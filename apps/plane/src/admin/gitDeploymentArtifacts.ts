@@ -1034,7 +1034,6 @@ export function registerGitDeploymentArtifacts(app: Hono, deps: AdminDeps): void
       await client.query('select pg_advisory_xact_lock(hashtext($1))', [
         `plane-env:${lockedScope.workerId}`,
       ])
-      await lockCellForUpdate(client, lockedScope.cellId)
       await acquireAdvisoryXactLocks(
         client,
         [
@@ -1045,6 +1044,7 @@ export function registerGitDeploymentArtifacts(app: Hono, deps: AdminDeps): void
         ],
         deps.advisoryLockTimeoutMs
       )
+      await lockCellForUpdate(client, lockedScope.cellId)
       await assertSecretReferencesExist(client, lockedScope.workerId, body.secretBindings)
       // Preview Workers never get production reach: resource bindings need
       // the project's opt-in, consumers/crons/containers/workflows/hostnames
