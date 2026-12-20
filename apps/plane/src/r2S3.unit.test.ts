@@ -433,6 +433,27 @@ describe('DeleteObjects XML parsing', () => {
     )
   })
 
+  it('rejects unclosed comments and Key elements instead of skipping them', () => {
+    for (const xml of [
+      '<Delete><Object><Key>a</Key></Object></Delete><!-- tail',
+      '<Delete><Object><Key>a</Key><Key>b</Object></Delete>',
+    ]) {
+      expectS3Error(() => parseDeleteObjectsXml(xml), 'MalformedXML', 400)
+    }
+  })
+
+  it('handles maximum-size bodies of unclosed markup in linear time', () => {
+    const size = 1024 * 1024
+    const started = performance.now()
+    for (const token of ['<!--', '<Delete>', '<Delete ', '<?xml ', '<?xml a', '<Key>', '<Quiet>']) {
+      const filler = token.repeat(Math.floor(size / token.length))
+      expectS3Error(() => parseDeleteObjectsXml(filler), 'MalformedXML', 400)
+      expectS3Error(() => parseDeleteObjectsXml(`<Delete>${filler}</Delete>`), 'MalformedXML', 400)
+    }
+    // The quadratic scan needed tens of seconds for a single one of these.
+    expect(performance.now() - started).toBeLessThan(5_000)
+  })
+
   it('ignores comments when locating the Delete root and parsing keys', () => {
     expect(
       parseDeleteObjectsXml(
