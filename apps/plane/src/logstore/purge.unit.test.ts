@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { purgeQueuedWorkerLogs, purgeWorkerLogs } from './purge.js'
+import { purgeQueuedWorkerLogs, purgeWorkerLogs, retryQueuedWorkerLogPurges } from './purge.js'
 
 describe('purgeWorkerLogs', () => {
   it('attempts both stores and rethrows the first failure', async () => {
@@ -96,5 +96,45 @@ describe('purgeWorkerLogs', () => {
       'delete from plane_logs where cell_id=$1 and worker_id=$2',
       'delete from plane_worker_log_deletions where cell_id=$1 and worker_id=$2',
     ])
+  })
+
+  it('continues past a failing queued purge and rethrows after trying the rest', async () => {
+    const queueDeletes: string[] = []
+    const queries: string[] = []
+    await expect(
+      retryQueuedWorkerLogPurges(
+        {
+          pool: {
+            query: async (sql: string, params: unknown[]) => {
+              queries.push(sql)
+              if (
+                sql.includes('select cell_id, worker_id from plane_worker_log_deletions') &&
+                sql.includes('limit $1')
+              ) {
+                return {
+                  rows: [
+                    { cell_id: 'cell-1', worker_id: 'bad:api' },
+                    { cell_id: 'cell-1', worker_id: 'good:api' },
+                  ],
+                }
+              }
+              if (sql.startsWith('delete from plane_worker_log_deletions')) {
+                queueDeletes.push(String(params[1]))
+              }
+              return {}
+            },
+          } as never,
+          logstore: {
+            deleteWorkerRows: async (_cellId, workerId) => {
+              if (workerId === 'bad:api') throw new Error('bad purge failed')
+              return 1
+            },
+          },
+        },
+        { batchSize: 10, budgetMs: 0 }
+      )
+    ).rejects.toThrow('bad purge failed')
+    expect(queries.some((sql) => sql.includes('delete from plane_logs'))).toBe(true)
+    expect(queueDeletes).toEqual(['good:api'])
   })
 })
