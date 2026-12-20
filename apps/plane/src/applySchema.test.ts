@@ -65,30 +65,46 @@ maybe('applySchema', () => {
     ])
   })
 
-  it('creates indexes for R2 bucket scoping and auth expiry retention scans', async () => {
+  it('adds missing indexes for R2 bucket scoping and auth expiry retention scans', async () => {
+    // Simulate a database created before these indexes existed; boot must add
+    // them without rebuilding the tables.
     await applySchema(pool)
-    const { rows } = await pool.query<{ indexname: string; indexdef: string }>(
-      `select indexname, indexdef from pg_indexes
-        where schemaname=current_schema()
-          and indexname = any($1::text[])`,
-      [
+    await pool.query(
+      `drop index if exists
+         plane_r2_buckets_cluster_team,
+         plane_r2_buckets_team,
+         plane_mfa_challenges_expiry,
+         idx_plane_oauth_codes_expires_at,
+         plane_cli_auth_codes_expiry`
+    )
+    try {
+      await applySchema(pool)
+      const { rows } = await pool.query<{ indexname: string; indexdef: string }>(
+        `select indexname, indexdef from pg_indexes
+          where schemaname=current_schema()
+            and indexname = any($1::text[])`,
         [
-          'plane_r2_buckets_cluster_team',
-          'plane_r2_buckets_team',
-          'plane_mfa_challenges_expiry',
-          'idx_plane_oauth_codes_expires_at',
-          'plane_cli_auth_codes_expiry',
-        ],
-      ]
-    )
-    const definitions = Object.fromEntries(
-      rows.map((row) => [row.indexname, row.indexdef.replace(/\s+/g, ' ')])
-    )
-    expect(definitions.plane_r2_buckets_cluster_team).toContain('(cluster_id, team_id)')
-    expect(definitions.plane_r2_buckets_team).toContain('(team_id)')
-    expect(definitions.plane_mfa_challenges_expiry).toContain('(expires_at)')
-    expect(definitions.idx_plane_oauth_codes_expires_at).toContain('(expires_at)')
-    expect(definitions.plane_cli_auth_codes_expiry).toContain('(expires_at)')
+          [
+            'plane_r2_buckets_cluster_team',
+            'plane_r2_buckets_team',
+            'plane_mfa_challenges_expiry',
+            'idx_plane_oauth_codes_expires_at',
+            'plane_cli_auth_codes_expiry',
+          ],
+        ]
+      )
+      const definitions = Object.fromEntries(
+        rows.map((row) => [row.indexname, row.indexdef.replace(/\s+/g, ' ')])
+      )
+      expect(definitions.plane_r2_buckets_cluster_team).toContain('(cluster_id, team_id)')
+      expect(definitions.plane_r2_buckets_team).toContain('(team_id)')
+      expect(definitions.plane_mfa_challenges_expiry).toContain('(expires_at)')
+      expect(definitions.idx_plane_oauth_codes_expires_at).toContain('(expires_at)')
+      expect(definitions.plane_cli_auth_codes_expiry).toContain('(expires_at)')
+    } finally {
+      // Restore the indexes if an assertion failed before applySchema could.
+      await applySchema(pool).catch(() => undefined)
+    }
   })
 
   it('serves TLS sweep selection from the partial hostname index', async () => {
