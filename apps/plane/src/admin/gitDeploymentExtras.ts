@@ -446,6 +446,7 @@ export function normalizeFlagshipApps(raw: unknown): FlagshipAppInput[] {
     try {
       parsed = JSON.parse(entry.config)
     } catch {
+      // ignore: the parser message quotes tenant input; the 400 below names the field instead.
       invalid(`${label}.config is not JSON`)
     }
     if (!isPlainObject(parsed)) invalid(`${label}.config must be a JSON object`)
