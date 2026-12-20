@@ -175,8 +175,10 @@ export const PUBLICATION_EXPIRY_SQL = `
 
 /** Existing indexes whose loss would silently turn a hot path into a scan. */
 export const REQUIRED_INDEXES = [
+  'idx_plane_oauth_codes_expires_at',
   'plane_audit_events_time',
   'plane_cell_ops_status_created',
+  'plane_cli_auth_codes_expiry',
   'plane_d1_ops_status_created',
   'plane_git_deployments_queue',
   'plane_hostnames_hostname_unique',
@@ -184,9 +186,12 @@ export const REQUIRED_INDEXES = [
   'plane_logs_created',
   'plane_meter_batches_cell_window',
   'plane_meter_batches_usage_time',
+  'plane_mfa_challenges_expiry',
   'plane_notification_deliveries_due',
   'plane_publications_cell_rev',
   'plane_publications_worker_rev',
+  'plane_r2_buckets_cluster_team',
+  'plane_r2_buckets_team',
   'plane_traffic_country_day_claim',
   'plane_traffic_day_claim',
   'plane_traffic_minute_bucket',

@@ -249,7 +249,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
     // lock every upload path takes, so an upload that commits cannot slip in
     // between the collection and the row delete and leak its bytes.
     let assetRows: { manifests: { digest: string }[]; objects: { digest: string }[] } | null = null
-    let d1TransferArtifacts: { cell_id: string; artifact_id: string }[] = []
+    let d1TransferArtifacts: { cell_id: string; artifact_id: string }[]
     const client = await deps.pool.connect()
     try {
       await client.query('begin')
@@ -370,6 +370,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
       await client.query('delete from plane_team_bundle_backfills where team_id=$1', [id])
       await client.query('delete from plane_vectorize_indexes where team_id=$1', [id])
       await client.query('delete from plane_secrets_store where team_id=$1', [id])
+      await client.query('delete from plane_mtls_certificates where team_id=$1', [id])
       await client.query('delete from plane_hyperdrives where team_id=$1', [id])
       // Bound artifacts already cascaded with their cell ops above; this
       // removes unbound import assets, which carry no op to cascade from.
@@ -418,7 +419,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
     // because unlike those files these rows stay queryable through the API.
     if (deps.logstore) {
       try {
-        deps.logstore.deleteTeamRows(id)
+        await deps.logstore.deleteTeamRows(id)
       } catch (error) {
         console.error(
           `team ${id} deleted but its logstore rows survive: ` +

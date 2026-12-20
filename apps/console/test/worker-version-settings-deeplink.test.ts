@@ -69,6 +69,10 @@ describe('WorkerVersionSettings deep link', () => {
     // The parser's own position/reason follows the prefix — not a bare label.
     expect(alert.text()).not.toMatch(/Invalid JSON\s+Discard/)
     expect(alert.text().length).toBeGreaterThan('Invalid JSON:'.length + 10)
+    expect(wrapper.emitted('dirty')?.at(-1)).toEqual([true])
+    await wrapper.get('.vs-alert button').trigger('click')
+    await flushPromises()
+    expect(wrapper.emitted('dirty')?.at(-1)).toEqual([false])
     wrapper.unmount()
   })
 

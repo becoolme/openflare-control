@@ -12,6 +12,7 @@ import {
   DEFAULT_VERSION_PREVIEW_TTL_SECONDS,
   MAX_VERSION_PREVIEW_TTL_SECONDS,
   MIN_VERSION_PREVIEW_TTL_SECONDS,
+  createVersionPreview,
   mapVersionPreview,
   versionPreviewHostname,
 } from './versionPreviews.js'
@@ -107,6 +108,29 @@ describe('saved-version preview naming', () => {
     })
     expect(JSON.stringify(dto)).not.toContain('sealed-token')
     expect(JSON.stringify(dto)).not.toContain('a'.repeat(64))
+  })
+})
+
+describe('saved-version preview public access acknowledgement', () => {
+  it('requires confirmProductionExposure before any PUBLIC preview work starts', async () => {
+    const input = {
+      cellId: 'cell',
+      teamId: 'team',
+      workerName: 'edge',
+      versionIdentifier: 'v1',
+      ttlSeconds: MIN_VERSION_PREVIEW_TTL_SECONDS,
+      accessMode: 'PUBLIC' as const,
+      previewDomain: undefined,
+      actorId: 'test',
+    }
+    for (const confirmProductionExposure of [undefined, false]) {
+      await expect(
+        createVersionPreview({} as never, { ...input, confirmProductionExposure })
+      ).rejects.toMatchObject({ status: 400, errorCode: 'OF_CONFIRMATION_REQUIRED' })
+    }
+    await expect(
+      createVersionPreview({} as never, { ...input, confirmProductionExposure: true })
+    ).rejects.toMatchObject({ status: 409, errorCode: 'OF_PREVIEW_DOMAIN_MISSING' })
   })
 })
 

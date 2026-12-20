@@ -15,7 +15,19 @@ export const BROWSER_RUN_TOKEN_VAR = 'BROWSER_RUN_TOKEN'
  * unqualified/cluster-name denial; workerd cannot import the plane module, so
  * browserRunner.test.ts pins the behavioral parity instead.
  */
-export const browserRunRunnerEgressSource = `function unbracketIpLiteral(hostname) {
+export const browserRunRunnerEgressSource = `class PublicBrowserRunError extends Error {
+  constructor(message, logDetail) {
+    super(message)
+    this.logDetail = logDetail
+  }
+}
+
+// message is returned to the caller; logDetail only ever reaches the runner log.
+function publicBrowserRunError(message, logDetail) {
+  return new PublicBrowserRunError(message, logDetail)
+}
+
+function unbracketIpLiteral(hostname) {
   return hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1) : hostname
 }
 
@@ -109,7 +121,7 @@ const cloudMetadataHostnames = new Set([
 ])
 
 function normalizeHostname(hostname) {
-  return unbracketIpLiteral(String(hostname).toLowerCase().replace(/\\.$/, ""))
+  return unbracketIpLiteral(String(hostname).toLowerCase().replace(/(?<!\\.)\\.+$/, ""))
 }
 
 function loopbackOrMetadataHostname(hostname) {
@@ -157,14 +169,14 @@ function assertPublicEgressUrl(raw, label, allowWebSocket) {
   try {
     url = new URL(raw)
   } catch {
-    throw new Error(label + " URL is invalid")
+    throw publicBrowserRunError(label + " URL is invalid")
   }
   const webSocketScheme = url.protocol === "ws:" || url.protocol === "wss:"
   if (url.protocol !== "http:" && url.protocol !== "https:" && !(allowWebSocket && webSocketScheme)) {
-    throw new Error(label + " URL scheme is not allowed")
+    throw publicBrowserRunError(label + " URL scheme is not allowed")
   }
   if (browserRunBlockedEgressHost(url.hostname)) {
-    throw new Error(label + " host is blocked by the Browser Run egress policy")
+    throw publicBrowserRunError(label + " host is blocked by the Browser Run egress policy")
   }
   return url
 }
@@ -282,7 +294,7 @@ function utf8ByteLength(value, limit) {
 function assertResultBodySize(action, encoding, body) {
   const bytes = encoding === "base64" ? decodedBase64Bytes(body) : utf8ByteLength(body, MAX_RESULT_BODY_BYTES + 1)
   if (bytes > MAX_RESULT_BODY_BYTES) {
-    throw new Error(action + " result exceeds the 16 MiB capture limit")
+    throw publicBrowserRunError(action + " result exceeds the 16 MiB capture limit")
   }
 }
 
@@ -439,15 +451,15 @@ async function connectCdp(env) {
 }
 
 function assertInput(input) {
-  if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("input must be an object")
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw publicBrowserRunError("input must be an object")
   const hasUrl = typeof input.url === "string" && input.url.length > 0
   const hasHtml = typeof input.html === "string" && input.html.length > 0
-  if (hasUrl === hasHtml) throw new Error("exactly one of url or html is required")
+  if (hasUrl === hasHtml) throw publicBrowserRunError("exactly one of url or html is required")
   if (hasUrl) {
-    if (input.url.length > 2048) throw new Error("url is too long")
+    if (input.url.length > 2048) throw publicBrowserRunError("url is too long")
     assertPublicEgressUrl(input.url, "url", false)
   }
-  if (hasHtml && input.html.length > 128 * 1024) throw new Error("html exceeds 128 KiB")
+  if (hasHtml && input.html.length > 128 * 1024) throw publicBrowserRunError("html exceeds 128 KiB")
 }
 
 async function evaluate(cdp, sessionId, expression) {
@@ -456,7 +468,7 @@ async function evaluate(cdp, sessionId, expression) {
     { expression, returnByValue: true, awaitPromise: true },
     sessionId
   )
-  if (result.exceptionDetails) throw new Error("page evaluation failed")
+  if (result.exceptionDetails) throw publicBrowserRunError("page evaluation failed")
   return result.result ? result.result.value : undefined
 }
 
@@ -477,10 +489,12 @@ async function waitForReady(cdp, sessionId, timeoutMs, expectNavigation = false)
       state = undefined
     }
     const [href, ready] = typeof state === "string" ? state.split("\\n") : ["", ""]
-    if (href.startsWith("chrome-error://")) throw new Error("navigation failed: " + href)
+    if (href.startsWith("chrome-error://")) throw publicBrowserRunError("navigation failed", href)
     const committed = !expectNavigation || (href && href !== "about:blank")
     if (committed && ready === "complete") return
-    if (Date.now() > deadline) throw new Error("page load timed out at " + (href || "unknown") + " ready=" + (ready || "unknown"))
+    if (Date.now() > deadline) {
+      throw publicBrowserRunError("page load timed out", "ready=" + (ready || "unknown") + " committed=" + Boolean(committed))
+    }
     await sleep(100)
   }
 }
@@ -499,7 +513,7 @@ async function preparePage(cdp, sessionId, input) {
   await installEgressGuard(cdp, sessionId, input)
   if (input.url) {
     const navigation = await cdp.send("Page.navigate", { url: input.url }, sessionId)
-    if (navigation.errorText) throw new Error("navigation failed: " + navigation.errorText)
+    if (navigation.errorText) throw publicBrowserRunError("navigation failed", navigation.errorText)
   } else {
     const tree = await cdp.send("Page.getFrameTree", {}, sessionId)
     const frameId = tree.frameTree && tree.frameTree.frame && tree.frameTree.frame.id
@@ -624,7 +638,13 @@ export default {
       const result = await runAction(env, body.action, body.input || {})
       return json(result)
     } catch (error) {
-      return json({ error: error instanceof Error ? error.message : String(error) }, 502)
+      if (error instanceof PublicBrowserRunError) {
+        if (error.logDetail) console.error("browser-run action failed: " + error.message + ": " + error.logDetail)
+        return json({ error: error.message }, 502)
+      }
+      const detail = error instanceof Error ? error.stack || error.message : String(error)
+      console.error("browser-run action failed: " + detail)
+      return json({ error: "browser run failed" }, 502)
     }
   },
 }

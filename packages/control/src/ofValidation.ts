@@ -633,3 +633,33 @@ export function validOfEmailAddress(address: string): boolean {
     !/[^A-Za-z0-9@._+%-]/.test(address)
   )
 }
+
+/** Digest-pinned container image reference, mirroring the runtime validator. */
+export function validContainerImageReference(value: string): boolean {
+  if (
+    value.length === 0 ||
+    Buffer.byteLength(value, 'utf8') > 512 ||
+    value.includes('://') ||
+    [...value].some((ch) => {
+      const c = ch.charCodeAt(0)
+      return c <= 0x20 || c === 0x7f || ch === '"' || ch === '\\'
+    })
+  ) {
+    return false
+  }
+  const parts = value.split('@')
+  if (parts.length !== 2 || parts[0]!.length === 0) return false
+  return /^sha256:[0-9a-f]{64}$/.test(parts[1]!)
+}
+
+/** Display name of a container image, mirroring the runtime validator. */
+export function validContainerImageName(value: string): boolean {
+  return (
+    value.length > 0 &&
+    Buffer.byteLength(value, 'utf8') <= 128 &&
+    [...value].every((ch) => {
+      const c = ch.charCodeAt(0)
+      return c >= 0x20 && c !== 0x7f
+    })
+  )
+}

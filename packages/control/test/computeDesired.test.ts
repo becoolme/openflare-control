@@ -460,7 +460,7 @@ describe('durable-object fixpoint resolution', () => {
 
     const findSpy = vi.spyOn(Array.prototype, 'find')
     let built!: ReturnType<typeof build>
-    let findCalls = 0
+    let findCalls: number
     try {
       built = build(workers)
     } finally {
@@ -570,7 +570,7 @@ describe('durable-object fixpoint resolution', () => {
 
     const findIndexSpy = vi.spyOn(Array.prototype, 'findIndex')
     let built!: ReturnType<typeof build>
-    let findIndexCalls = 0
+    let findIndexCalls: number
     try {
       built = build(workers)
     } finally {

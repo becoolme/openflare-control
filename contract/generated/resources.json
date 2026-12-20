@@ -1864,6 +1864,11 @@
           "typed": true
         },
         {
+          "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/move",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -2098,6 +2103,11 @@
           "repo": "control",
           "id": "container-migration",
           "source": "contract/definitions/container-migration.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "container-move",
+          "source": "contract/definitions/container-move.v1.json"
         },
         {
           "repo": "control",
@@ -3416,6 +3426,14 @@
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations_migrationId_rollback.body.reason.null",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations_migrationId_rollback.body.reason.omit",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations_migrationId_rollback.body.reason.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_move.body.environment.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_move.body.environment.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_move.body.environment.pattern-negative",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_move.body.environment.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_move.body.project.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_move.body.project.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_move.body.project.pattern-negative",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_move.body.project.wrong-type",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_public_ports.body.allowCidrs.null",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_public_ports.body.allowCidrs.omit",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_public_ports.body.allowCidrs.wrong-type",
@@ -6202,6 +6220,77 @@
       ]
     },
     {
+      "id": "log-exports",
+      "owner": "observability",
+      "api": [
+        {
+          "key": "DELETE /api/v1/teams/{teamId}/log-exports/{exportId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/teams/{teamId}/log-exports",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/teams/{teamId}/log-exports/{exportId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "PATCH /api/v1/teams/{teamId}/log-exports/{exportId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/teams/{teamId}/log-exports",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        }
+      ],
+      "bindings": [],
+      "runtime": [],
+      "runtimeSchemas": [],
+      "inventory": [],
+      "conformance": [],
+      "metrics": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "log-exports-typed",
+          "source": "contract/definitions/log-exports-typed.v1.json"
+        }
+      ],
+      "bindingScenarios": [],
+      "parserCases": [
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchIntervalMs.above-max",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchIntervalMs.below-min",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchIntervalMs.max",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchIntervalMs.min",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchIntervalMs.null",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchIntervalMs.omit",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchIntervalMs.wrong-type",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchSize.above-max",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchSize.below-min",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchSize.max",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchSize.min",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchSize.null",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchSize.omit",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.batchSize.wrong-type",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.enabled.null",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.enabled.omit",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.enabled.wrong-type",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.name.above-max-length",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.name.below-min-length",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.name.max-length",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.name.min-length",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.name.null",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.name.omit",
+        "derived.operation.PATCH_api_v1_teams_teamId_log_exports_exportId.body.name.wrong-type"
+      ]
+    },
+    {
       "id": "maintenance",
       "owner": "maintenance",
       "api": [
@@ -7459,6 +7548,102 @@
         "derived.operation.POST_api_v1_auth_verify_options.body.resource.omit",
         "derived.operation.POST_api_v1_auth_verify_options.body.resource.pattern-negative",
         "derived.operation.POST_api_v1_auth_verify_options.body.resource.wrong-type"
+      ]
+    },
+    {
+      "id": "mtls-certificates",
+      "owner": "mtls-certificates",
+      "api": [
+        {
+          "key": "DELETE /api/v1/teams/{teamId}/mtls-certificates/{certificateId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/teams/{teamId}/mtls-certificates",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/teams/{teamId}/mtls-certificates/{certificateId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/teams/{teamId}/mtls-certificates",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "PUT /api/v1/teams/{teamId}/mtls-certificates/{certificateId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        }
+      ],
+      "bindings": [],
+      "runtime": [],
+      "runtimeSchemas": [],
+      "inventory": [],
+      "conformance": [],
+      "metrics": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "management-reads-mtls-certificates",
+          "source": "contract/definitions/management-reads-mtls-certificates.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "mtls-certificates-typed",
+          "source": "contract/definitions/mtls-certificates-typed.v1.json"
+        }
+      ],
+      "bindingScenarios": [],
+      "parserCases": [
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.certificatePem.above-max-length",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.certificatePem.below-min-length",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.certificatePem.max-length",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.certificatePem.min-length",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.certificatePem.null",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.certificatePem.omit",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.certificatePem.wrong-type",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.name.above-max-length",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.name.below-min-length",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.name.max-length",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.name.min-length",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.name.null",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.name.omit",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.name.pattern-negative",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.name.wrong-type",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.privateKeyPem.above-max-length",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.privateKeyPem.below-min-length",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.privateKeyPem.max-length",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.privateKeyPem.min-length",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.privateKeyPem.null",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.privateKeyPem.omit",
+        "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.privateKeyPem.wrong-type",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.certificatePem.above-max-length",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.certificatePem.below-min-length",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.certificatePem.max-length",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.certificatePem.min-length",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.certificatePem.null",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.certificatePem.omit",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.certificatePem.wrong-type",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.name.above-max-length",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.name.below-min-length",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.name.max-length",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.name.min-length",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.name.null",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.name.omit",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.name.pattern-negative",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.name.wrong-type",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.privateKeyPem.above-max-length",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.privateKeyPem.below-min-length",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.privateKeyPem.max-length",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.privateKeyPem.min-length",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.privateKeyPem.null",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.privateKeyPem.omit",
+        "derived.operation.PUT_api_v1_teams_teamId_mtls_certificates_certificateId.body.privateKeyPem.wrong-type"
       ]
     },
     {
@@ -8820,6 +9005,21 @@
           "key": "PUT /api/v1/cells/{cellId}/r2/buckets/{bucketName}/public-access",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
+        },
+        {
+          "key": "DELETE /api/v1/teams/{teamId}/r2/tokens/{tokenId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/teams/{teamId}/r2/tokens",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/teams/{teamId}/r2/tokens",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         }
       ],
       "bindings": [
@@ -8974,6 +9174,11 @@
         },
         {
           "repo": "control",
+          "id": "r2-s3-compatible-api",
+          "source": "contract/definitions/r2-s3-compatible-api.v1.json"
+        },
+        {
+          "repo": "control",
           "id": "storage-lifecycle-typed",
           "source": "contract/definitions/storage-lifecycle-typed.v1.json"
         }
@@ -9077,6 +9282,24 @@
         "derived.operation.POST_api_v1_cells_cellId_r2_buckets_bucketName_probe.body.writeTest.null",
         "derived.operation.POST_api_v1_cells_cellId_r2_buckets_bucketName_probe.body.writeTest.omit",
         "derived.operation.POST_api_v1_cells_cellId_r2_buckets_bucketName_probe.body.writeTest.wrong-type",
+        "derived.operation.POST_api_v1_teams_teamId_r2_tokens.body.bucketName.above-max-length",
+        "derived.operation.POST_api_v1_teams_teamId_r2_tokens.body.bucketName.below-min-length",
+        "derived.operation.POST_api_v1_teams_teamId_r2_tokens.body.bucketName.max-length",
+        "derived.operation.POST_api_v1_teams_teamId_r2_tokens.body.bucketName.min-length",
+        "derived.operation.POST_api_v1_teams_teamId_r2_tokens.body.bucketName.null",
+        "derived.operation.POST_api_v1_teams_teamId_r2_tokens.body.bucketName.omit",
+        "derived.operation.POST_api_v1_teams_teamId_r2_tokens.body.bucketName.wrong-type",
+        "derived.operation.POST_api_v1_teams_teamId_r2_tokens.body.expiresAt.null",
+        "derived.operation.POST_api_v1_teams_teamId_r2_tokens.body.expiresAt.omit",
+        "derived.operation.POST_api_v1_teams_teamId_r2_tokens.body.expiresAt.pattern-negative",
+        "derived.operation.POST_api_v1_teams_teamId_r2_tokens.body.expiresAt.wrong-type",
+        "derived.operation.POST_api_v1_teams_teamId_r2_tokens.body.label.above-max-length",
+        "derived.operation.POST_api_v1_teams_teamId_r2_tokens.body.label.below-min-length",
+        "derived.operation.POST_api_v1_teams_teamId_r2_tokens.body.label.max-length",
+        "derived.operation.POST_api_v1_teams_teamId_r2_tokens.body.label.min-length",
+        "derived.operation.POST_api_v1_teams_teamId_r2_tokens.body.label.null",
+        "derived.operation.POST_api_v1_teams_teamId_r2_tokens.body.label.omit",
+        "derived.operation.POST_api_v1_teams_teamId_r2_tokens.body.label.wrong-type",
         "derived.operation.PUT_api_v1_cells_cellId_r2_buckets_bucketName_public_access.body.enabled.null",
         "derived.operation.PUT_api_v1_cells_cellId_r2_buckets_bucketName_public_access.body.enabled.omit",
         "derived.operation.PUT_api_v1_cells_cellId_r2_buckets_bucketName_public_access.body.enabled.wrong-type"
@@ -11925,6 +12148,13 @@
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy.body.quotas.subrequests.null",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy.body.quotas.subrequests.omit",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy.body.quotas.subrequests.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy.body.sourceMap.text.above-max-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy.body.sourceMap.text.below-min-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy.body.sourceMap.text.max-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy.body.sourceMap.text.min-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy.body.sourceMap.text.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy.body.sourceMap.text.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy.body.sourceMap.text.wrong-type",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy.body.streamingTailConsumers[].null",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy.body.streamingTailConsumers[].omit",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy.body.streamingTailConsumers[].pattern-negative",
@@ -12214,6 +12444,13 @@
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy_source.body.quotas.subrequests.null",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy_source.body.quotas.subrequests.omit",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy_source.body.quotas.subrequests.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy_source.body.sourceMap.text.above-max-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy_source.body.sourceMap.text.below-min-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy_source.body.sourceMap.text.max-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy_source.body.sourceMap.text.min-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy_source.body.sourceMap.text.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy_source.body.sourceMap.text.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy_source.body.sourceMap.text.wrong-type",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy_source.body.streamingTailConsumers[].null",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy_source.body.streamingTailConsumers[].omit",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_deploy_source.body.streamingTailConsumers[].pattern-negative",
@@ -12506,6 +12743,13 @@
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions.body.quotas.subrequests.null",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions.body.quotas.subrequests.omit",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions.body.quotas.subrequests.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions.body.sourceMap.text.above-max-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions.body.sourceMap.text.below-min-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions.body.sourceMap.text.max-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions.body.sourceMap.text.min-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions.body.sourceMap.text.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions.body.sourceMap.text.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions.body.sourceMap.text.wrong-type",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions.body.streamingTailConsumers[].null",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions.body.streamingTailConsumers[].omit",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions.body.streamingTailConsumers[].pattern-negative",
@@ -12554,6 +12798,9 @@
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions_versionId_preview.body.accessMode.null",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions_versionId_preview.body.accessMode.omit",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions_versionId_preview.body.accessMode.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions_versionId_preview.body.confirmProductionExposure.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions_versionId_preview.body.confirmProductionExposure.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions_versionId_preview.body.confirmProductionExposure.wrong-type",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions_versionId_preview.body.ttlSeconds.above-max",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions_versionId_preview.body.ttlSeconds.below-min",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_versions_versionId_preview.body.ttlSeconds.max",

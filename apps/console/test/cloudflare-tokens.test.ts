@@ -46,3 +46,31 @@ it('offers automatic DNS without a token, posts once and clears the secret acros
   expect(api).toHaveBeenLastCalledWith('/api/v1/teams/beta/cloudflare-tokens')
   w.unmount()
 })
+
+it('treats a half-entered token as context-sensitive unsaved work', async () => {
+  const { contextDirtyGuardActive, dirtyGuardActive } = await import('~/composables/useDirtyGuard')
+  for (const [k, v] of Object.entries({ ref, watch, computed })) vi.stubGlobal(k, v)
+  vi.stubGlobal('useConsoleAuth', () => ({
+    principal: ref({ kind: 'admin' }),
+    legacyBasicAuth: ref(false),
+  }))
+  vi.stubGlobal('useAction', () => ({
+    pending: ref(false),
+    error: ref(null),
+    run: (fn: () => unknown) => fn(),
+  }))
+  vi.stubGlobal('consoleApi', vi.fn().mockResolvedValue({ tokens: [] }))
+  const w = mount(CloudflareTokens, {
+    props: { team: 'alpha', manage: true },
+    global: { components: { UiButton: Button } },
+  })
+  await flushPromises()
+  expect(dirtyGuardActive.value).toBe(false)
+  await w.get('input:not([type=password])').setValue('primary')
+  expect(dirtyGuardActive.value).toBe(true)
+  // A team switch remounts this form keyed by team, so the input really is
+  // discarded by a context switch and must be part of that guard too.
+  expect(contextDirtyGuardActive.value).toBe(true)
+  w.unmount()
+  expect(dirtyGuardActive.value).toBe(false)
+})

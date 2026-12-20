@@ -1,7 +1,11 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { Hono } from 'hono'
 import { OfControlError } from 'openflare-control'
-import { renderPrometheus, type IngestWriterSnapshot } from './prometheus.js'
+import {
+  renderPrometheus,
+  type IngestReaderSnapshot,
+  type IngestWriterSnapshot,
+} from './prometheus.js'
 import type { MetricsStore } from './store.js'
 
 export interface PrometheusRouteConfig {
@@ -24,7 +28,8 @@ const secretsEqual = (got: string, expected: string): boolean => {
 export function createPrometheusApp(
   store: MetricsStore,
   config: PrometheusRouteConfig,
-  ingestWriters: () => IngestWriterSnapshot[] = () => []
+  ingestWriters: () => IngestWriterSnapshot[] = () => [],
+  ingestReaders: () => IngestReaderSnapshot[] = () => []
 ): Hono {
   const app = new Hono()
   app.onError((error, c) => {
@@ -55,7 +60,8 @@ export function createPrometheusApp(
           ...(config.windowMs !== undefined ? { windowMs: config.windowMs } : {}),
           ...(config.maxSeries !== undefined ? { maxSeries: config.maxSeries } : {}),
         },
-        ingestWriters()
+        ingestWriters(),
+        ingestReaders()
       )
     )
   })

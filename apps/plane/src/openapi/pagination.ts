@@ -182,7 +182,9 @@ add(SINGLE, [
   '/api/v1/teams/:teamId/projects/:project',
   '/api/v1/teams/:teamId/projects/:project/environments/:env',
   '/api/v1/teams/:teamId/projects/:project/environments/:env/graph',
+  '/api/v1/teams/:teamId/mtls-certificates/:certificateId',
   '/api/v1/teams/:teamId/registry-credentials/:ref',
+  '/api/v1/teams/:teamId/log-exports/:exportId',
   '/api/v1/teams/:teamId/usage',
   '/api/v1/users/:login',
   '/api/v1/worker-compatibility',
@@ -250,9 +252,11 @@ add(COMPLETE, [
   '/api/v1/observability/fields',
   '/api/v1/teams',
   '/api/v1/teams/:teamId/cloudflare-tokens',
+  '/api/v1/teams/:teamId/log-exports',
   '/api/v1/teams/:teamId/notifications/channels',
   '/api/v1/teams/:teamId/projects',
   '/api/v1/teams/:teamId/projects/:project/environments',
+  '/api/v1/teams/:teamId/mtls-certificates',
   '/api/v1/teams/:teamId/registry-credentials',
   '/api/v1/users',
 ])
@@ -302,6 +306,12 @@ capped(
   'truncated',
   'Oldest-first op ledger returns at most 200 rows; `truncated` is true when more match.',
   ['/api/v1/cells/:cellId/cell-ops', '/api/v1/cells/:cellId/d1-ops']
+)
+capped(
+  200,
+  'truncated',
+  'Newest-first R2 S3 token inventory returns at most 200 rows; `truncated` is true when older tokens exist.',
+  ['/api/v1/teams/:teamId/r2/tokens']
 )
 capped(
   100,

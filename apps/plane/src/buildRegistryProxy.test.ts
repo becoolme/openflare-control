@@ -1,10 +1,17 @@
-import { createServer, request, type IncomingMessage, type ServerResponse } from 'node:http'
+import {
+  createServer,
+  globalAgent,
+  request,
+  type IncomingMessage,
+  type ServerResponse,
+} from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { buildRegistryCredential } from './buildRegistryCredentials.js'
+import { teamStorageUsage } from './buildRegistryQuota.js'
 import {
   createBuildRegistryServer,
   loadBuildRegistryConfig,
@@ -16,9 +23,16 @@ const pullA = buildRegistryCredential(SECRET, { purpose: 'pull', teamId: 'team-a
 const pushA = buildRegistryCredential(SECRET, { purpose: 'push', teamId: 'team-a', revision: 1 })
 const pullB = buildRegistryCredential(SECRET, { purpose: 'pull', teamId: 'team-b', revision: 1 })
 const pushB = buildRegistryCredential(SECRET, { purpose: 'push', teamId: 'team-b', revision: 1 })
+const pushC = buildRegistryCredential(SECRET, { purpose: 'push', teamId: 'team-c', revision: 1 })
+const pushD = buildRegistryCredential(SECRET, { purpose: 'push', teamId: 'team-d', revision: 1 })
+const pushE = buildRegistryCredential(SECRET, { purpose: 'push', teamId: 'team-e', revision: 1 })
 
 const currentRevisions = new Map<string, number | Error>()
+let pendingRevision: Promise<number> | null = null
+let onRevisionLookup: (() => void) | null = null
 const currentRevisionForTeam = async (teamId: string): Promise<number> => {
+  onRevisionLookup?.()
+  if (pendingRevision) return pendingRevision
   const revision = currentRevisions.get(teamId) ?? 1
   if (revision instanceof Error) throw revision
   return revision
@@ -30,6 +44,40 @@ const basic = (credential: { username: string; password: string }): string =>
 const sha256 = async (data: Buffer): Promise<string> => {
   const { createHash } = await import('node:crypto')
   return `sha256:${createHash('sha256').update(data).digest('hex')}`
+}
+
+function writeLinkedBlob(
+  storageDir: string,
+  repository: string,
+  digest: string,
+  bytes: number
+): void {
+  const hex = digest.slice('sha256:'.length)
+  const blobDir = join(
+    storageDir,
+    'docker',
+    'registry',
+    'v2',
+    'blobs',
+    'sha256',
+    hex.slice(0, 2),
+    hex
+  )
+  mkdirSync(blobDir, { recursive: true })
+  writeFileSync(join(blobDir, 'data'), Buffer.alloc(bytes))
+  const linkDir = join(
+    storageDir,
+    'docker',
+    'registry',
+    'v2',
+    'repositories',
+    repository,
+    '_layers',
+    'sha256',
+    hex
+  )
+  mkdirSync(linkDir, { recursive: true })
+  writeFileSync(join(linkDir, 'link'), `${digest}\n`)
 }
 
 /**
@@ -184,7 +232,7 @@ describe('build registry auth shim', () => {
   let upstream: ReturnType<typeof createStubUpstream>
   let upstreamBase: string
   let shimBase: string
-  const servers: { close: (cb?: () => void) => void }[] = []
+  const servers: ReturnType<typeof createServer>[] = []
 
   const listen = async (server: {
     listen: (port: number, host: string, cb: () => void) => void
@@ -597,6 +645,115 @@ describe('build registry auth shim', () => {
     )
     expect(res.status).toBe(507)
     expect(upstream.state.requests.length).toBe(before)
+  })
+
+  it('invalidates cached usage when a blob upload commits', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    try {
+      const startUpload = async (): Promise<string> => {
+        const started = await fetch(`${shimBase}/v2/team-c/api/blobs/uploads/`, {
+          method: 'POST',
+          headers: { authorization: basic(pushC) },
+        })
+        expect(started.status).toBe(202)
+        return started.headers.get('location') ?? ''
+      }
+      const firstLocation = await startUpload()
+      const secondLocation = await startUpload()
+
+      const firstData = Buffer.alloc(100, 6)
+      const firstDigest = await sha256(firstData)
+      const firstPut = await fetch(`${firstLocation}?digest=${encodeURIComponent(firstDigest)}`, {
+        method: 'PUT',
+        body: new Uint8Array(firstData),
+        headers: { authorization: basic(pushC) },
+      })
+      expect(firstPut.status).toBe(201)
+
+      const oversized = Buffer.alloc(60, 7)
+      const oversizedDigest = await sha256(oversized)
+      const secondPut = await fetch(
+        `${secondLocation}?digest=${encodeURIComponent(oversizedDigest)}`,
+        {
+          method: 'PUT',
+          body: new Uint8Array(oversized),
+          headers: { authorization: basic(pushC) },
+        }
+      )
+      expect(secondPut.status).toBe(507)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('invalidates cached usage when a manifest commits', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    try {
+      expect((await teamStorageUsage(storageDir, 'team-d')).bytes).toBe(0)
+      writeLinkedBlob(storageDir, 'team-d/api', `sha256:${'9'.repeat(64)}`, 100)
+      expect((await teamStorageUsage(storageDir, 'team-d')).bytes).toBe(0)
+
+      const pushed = await pushManifest(
+        'team-d/api',
+        'cache-invalidation',
+        {
+          schemaVersion: 2,
+          mediaType: 'application/vnd.oci.image.manifest.v1+json',
+          layers: [],
+        },
+        pushD
+      )
+      expect(pushed.status).toBe(201)
+      expect((await teamStorageUsage(storageDir, 'team-d')).bytes).toBe(100)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not open an upstream request for a client that left during the checks', async () => {
+    let release!: (revision: number) => void
+    let lookupStarted!: () => void
+    const started = new Promise<void>((resolve) => (lookupStarted = resolve))
+    pendingRevision = new Promise<number>((resolve) => (release = resolve))
+    onRevisionLookup = lookupStarted
+    // Sockets the shim holds for upstream requests that have not finished.
+    const upstreamPort = new URL(upstreamBase).port
+    const held = (): number =>
+      Object.entries(globalAgent.sockets)
+        .filter(([name]) => name.split(':')[1] === upstreamPort)
+        .reduce((count, [, sockets]) => count + (sockets?.length ?? 0), 0)
+    expect(held()).toBe(0)
+    try {
+      const shim = new URL(shimBase)
+      const disconnected = new Promise((resolve) => {
+        servers
+          .at(-1)
+          ?.once('request', (_req: IncomingMessage, res: ServerResponse) =>
+            res.once('close', resolve)
+          )
+      })
+      const req = request({
+        hostname: shim.hostname,
+        port: shim.port,
+        method: 'PATCH',
+        path: '/v2/team-e/api/blobs/uploads/upload-1',
+        headers: { authorization: basic(pushE), 'content-length': '20' },
+      })
+      req.on('error', () => {
+        // ignore: this test destroys the request on purpose
+      })
+      req.write(Buffer.alloc(10))
+      await started
+      req.destroy()
+      // The shim must observe the closed socket before the lookup finishes.
+      await disconnected
+    } finally {
+      pendingRevision = null
+      onRevisionLookup = null
+      release(1)
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(held()).toBe(0)
   })
 
   it('cuts off streamed blob uploads at the remaining team quota', async () => {

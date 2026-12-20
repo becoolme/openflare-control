@@ -160,8 +160,8 @@ export const OF_PENDING_RUNTIME_CAPABILITIES: readonly OfPendingRuntimeCapabilit
   },
   {
     // The pinned runtime does not report `versionTrafficSplits` yet: the
-    // cell-side weighted routing of `trafficSplit` on `WorkerDesired` lands
-    // with the runtime work tracked by becoolme/openflare#1234. Remove this
+    // cell-side weighted routing of `trafficSplit` on `WorkerDesired`
+    // (becoolme/openflare#1234) is merged but newer than the pin. Remove this
     // entry (and gate on the bit) when a pin bump first reports it; until
     // then every cell lacks the bit and activation of a weighted version set
     // fails closed with OF_CELL_CAPABILITY_MISSING at publish time.

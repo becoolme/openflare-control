@@ -30,10 +30,19 @@ import { useI18n } from '~/composables/useI18n'
 
 defineOptions({ inheritAttrs: false })
 
-const props = withDefaults(defineProps<{ modelValue?: unknown; variant?: 'default' | 'bare' }>(), {
-  modelValue: undefined,
-  variant: 'default',
-})
+const props = withDefaults(
+  defineProps<{
+    modelValue?: unknown
+    variant?: 'default' | 'bare'
+    /** Return false to veto a user-picked value before it reaches v-model. */
+    beforeChange?: (value: unknown) => boolean
+  }>(),
+  {
+    modelValue: undefined,
+    variant: 'default',
+    beforeChange: undefined,
+  }
+)
 const emit = defineEmits<{ 'update:modelValue': [value: unknown] }>()
 const attrs = useAttrs()
 const { t } = useI18n()
@@ -47,7 +56,13 @@ const disabled = computed(() => attrs.disabled !== undefined && attrs.disabled !
 
 const model = computed({
   get: () => (props.modelValue !== undefined ? props.modelValue : attrs.value),
-  set: (value) => emit('update:modelValue', value),
+  set: (value) => {
+    if (!Object.is(value, model.value) && props.beforeChange?.(value) === false) {
+      restoreSelection()
+      return
+    }
+    emit('update:modelValue', value)
+  },
 })
 
 const root = ref<HTMLElement | null>(null)
@@ -72,6 +87,20 @@ function sync() {
   selectedIndex.value = el.selectedIndex
   label.value = el.selectedIndex >= 0 ? (el.options[el.selectedIndex]?.text ?? '') : ''
   if (open.value) readEntries()
+}
+function optionValue(option: HTMLOptionElement) {
+  return '_value' in option
+    ? (option as HTMLOptionElement & { _value: unknown })._value
+    : option.value
+}
+/** A vetoed change never reaches the parent model, so the native control and
+ *  custom label must be put back onto the still-current value explicitly. */
+function restoreSelection() {
+  const el = native.value
+  if (!el) return
+  const current = model.value
+  el.selectedIndex = Array.from(el.options).findIndex((option) => optionValue(option) === current)
+  sync()
 }
 function readEntries() {
   const el = native.value

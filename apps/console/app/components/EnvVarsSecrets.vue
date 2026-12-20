@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { reactive, ref, useId } from 'vue'
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { formatEnvFile, parseEnvFile, type EnvFileError } from '~/utils/envFile'
 import {
   focusControlById,
@@ -150,12 +151,14 @@ async function removeVar(key: string) {
 // One row at a time is in edit mode; Save PUTs the same key (the endpoint upserts).
 const editingVar = ref<string | null>(null)
 const editVarValue = ref('')
+const editVarOriginal = ref('')
 function startEditVar(v: { key: string; value: string }) {
   confirmVarRemove.value = null
   confirmSecretRemove.value = null
   editingSecret.value = null
   editingVar.value = v.key
   editVarValue.value = v.value
+  editVarOriginal.value = v.value
   fieldErrors.editVarValue = ''
 }
 async function saveVar(key: string) {
@@ -323,6 +326,18 @@ function openPaste(target: 'vars' | 'secrets') {
   pasteOpen.value = true
 }
 
+const pasteDirty = computed(() => pasteOpen.value && !!pasteText.value && !pasteBusy.value)
+const envDirty = computed(
+  () =>
+    newVarKey.value !== '' ||
+    newVarValue.value !== '' ||
+    newSecretKey.value !== '' ||
+    newSecretValue.value !== '' ||
+    (editingVar.value !== null && editVarValue.value !== editVarOriginal.value) ||
+    (editingSecret.value !== null && editSecretValue.value !== '') ||
+    pasteDirty.value
+)
+useDirtyGuard(envDirty)
 const parsedFile = computed(() => parseEnvFile(pasteText.value))
 const pasteTargetLabel = computed(() =>
   pasteTarget.value === 'vars' ? t('envVars.targetVars') : t('envVars.targetSecrets')

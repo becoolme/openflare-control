@@ -588,12 +588,51 @@ describe('cell telemetry metrics report validation', () => {
 })
 
 describe('cell log ingest accounting and post-commit failures', () => {
-  function logsHarness(options: { fastDrainQueryFails?: boolean; logstore?: LogStore } = {}) {
+  function logsHarness(
+    options: {
+      fastDrainQueryFails?: boolean
+      logstore?: LogStore
+      sourceMaps?: Array<{
+        versionId: string
+        workerId: string
+        sourceMap: string
+        sha256: string
+      }>
+      activeVersions?: Record<string, string | null>
+      sourceMapQueryFails?: boolean
+    } = {}
+  ) {
     const app = new Hono()
     const logstore = options.logstore ?? testLogStore()
     const tailHub = new TailHub()
     const knownWorkers = new Set(['team-a:api'])
     const query = vi.fn(async (text: string, values: unknown[] = []) => {
+      if (text.includes('plane_bundle_source_maps')) {
+        if (options.sourceMapQueryFails) throw new Error('source map lookup failed')
+        const workerIds = values[0] as string[]
+        const versionIds = values[1] as string[]
+        const pairs = new Set(
+          workerIds.map((workerId, index) => `${workerId}\u0000${versionIds[index]}`)
+        )
+        return {
+          rows: (options.sourceMaps ?? [])
+            .filter((row) => pairs.has(`${row.workerId}\u0000${row.versionId}`))
+            .map((row) => ({
+              version_id: row.versionId,
+              worker_id: row.workerId,
+              source_map: row.sourceMap,
+              sha256: row.sha256,
+            })),
+        }
+      }
+      if (text.includes('active_version_id')) {
+        const ids = values[1] as string[]
+        return {
+          rows: ids
+            .filter((id) => Object.hasOwn(options.activeVersions ?? {}, id))
+            .map((id) => ({ id, active_version_id: options.activeVersions![id]! })),
+        }
+      }
       if (text.includes('select id,team_id from plane_workers')) {
         return {
           rows: (values[1] as string[])
@@ -694,12 +733,176 @@ describe('cell log ingest accounting and post-commit failures', () => {
       const res = await push(h.app, [logRecord(1)])
       expect(res.status).toBe(200)
       expect(res.body.data).toMatchObject({ accepted: 1, dropped: 0, fastDrain: [] })
-      const stored = h.logstore.query({ cellId: CELL, since: Date.now() - 60_000, limit: 10 })
+      const stored = await h.logstore.query({ cellId: CELL, since: Date.now() - 60_000, limit: 10 })
       expect(stored.logs).toHaveLength(1)
       expect(warn.mock.calls.some((call) => String(call[0]).includes('subscriber failed'))).toBe(
         true
       )
       expect(warn.mock.calls.some((call) => String(call[0]).includes('fast-drain'))).toBe(true)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('remaps exception stack traces using the version source map', async () => {
+    const h = logsHarness({
+      sourceMaps: [
+        {
+          versionId: 'v1',
+          workerId: 'team-a:api',
+          sha256: 'a'.repeat(64),
+          sourceMap: JSON.stringify({
+            version: 3,
+            file: 'worker.js',
+            sources: ['src/foo.ts'],
+            names: [],
+            mappings: 'AAAA',
+          }),
+        },
+      ],
+    })
+    const res = await push(h.app, [
+      {
+        ...logRecord(1),
+        level: 'error',
+        kind: 'exception',
+        invocationId: 'inv-1',
+        message: 'TypeError: boom\n    at handler (worker.js:1:5)',
+      },
+      {
+        ...logRecord(2),
+        kind: 'outcome',
+        invocationId: 'inv-1',
+        outcome: 'exception',
+        meta: { scriptVersion: 'v1' },
+      },
+    ])
+    expect(res.status).toBe(200)
+    expect(res.body.data).toMatchObject({ accepted: 2, dropped: 0 })
+    const stored = await h.logstore.query({ cellId: CELL, since: Date.now() - 60_000, limit: 10 })
+    const exception = stored.logs.find((row) => row.kind === 'exception')
+    expect(exception?.message).toBe('TypeError: boom\n    at handler (src/foo.ts:1:1)')
+  })
+
+  it('falls back to the active version when the outcome row is missing', async () => {
+    const h = logsHarness({
+      activeVersions: { 'team-a:api': 'v-active' },
+      sourceMaps: [
+        {
+          versionId: 'v-active',
+          workerId: 'team-a:api',
+          sha256: 'b'.repeat(64),
+          sourceMap: JSON.stringify({
+            version: 3,
+            file: 'worker.js',
+            sources: ['src/active.ts'],
+            names: [],
+            mappings: 'AAAA',
+          }),
+        },
+      ],
+    })
+    const res = await push(h.app, [
+      {
+        ...logRecord(1),
+        level: 'error',
+        kind: 'exception',
+        invocationId: 'inv-2',
+        message: 'TypeError: boom\n    at handler (worker.js:1:5)',
+      },
+    ])
+    expect(res.status).toBe(200)
+    const stored = await h.logstore.query({ cellId: CELL, since: Date.now() - 60_000, limit: 10 })
+    expect(stored.logs[0]?.message).toBe('TypeError: boom\n    at handler (src/active.ts:1:1)')
+  })
+
+  it('does not apply another worker source map to a tenant log', async () => {
+    const h = logsHarness({
+      activeVersions: { 'team-a:api': 'v-shared' },
+      sourceMaps: [
+        {
+          versionId: 'v-shared',
+          workerId: 'team-a:other',
+          sha256: 'd'.repeat(64),
+          sourceMap: JSON.stringify({
+            version: 3,
+            file: 'worker.js',
+            sources: ['src/other.ts'],
+            names: [],
+            mappings: 'AAAA',
+          }),
+        },
+      ],
+    })
+    const raw = 'TypeError: boom\n    at handler (worker.js:1:5)'
+    const res = await push(h.app, [
+      {
+        ...logRecord(1),
+        level: 'error',
+        kind: 'exception',
+        invocationId: 'inv-cross',
+        message: raw,
+      },
+    ])
+    expect(res.status).toBe(200)
+    const stored = await h.logstore.query({ cellId: CELL, since: Date.now() - 60_000, limit: 10 })
+    expect(stored.logs[0]?.message).toBe(raw)
+  })
+
+  it('stores the raw trace when the source map is corrupt or lookup fails', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      const corrupt = logsHarness({
+        activeVersions: { 'team-a:api': 'v-corrupt' },
+        sourceMaps: [
+          {
+            versionId: 'v-corrupt',
+            workerId: 'team-a:api',
+            sha256: 'c'.repeat(64),
+            sourceMap: '{"version":3,"sources":["src/foo.ts"],"mappings":"!!!"}',
+          },
+        ],
+      })
+      const raw = 'TypeError: boom\n    at handler (worker.js:1:5)'
+      const res = await push(corrupt.app, [
+        {
+          ...logRecord(1),
+          level: 'error',
+          kind: 'exception',
+          invocationId: 'inv-3',
+          message: raw,
+        },
+      ])
+      expect(res.status).toBe(200)
+      expect(res.body.data).toMatchObject({ accepted: 1, dropped: 0 })
+      const stored = await corrupt.logstore.query({
+        cellId: CELL,
+        since: Date.now() - 60_000,
+        limit: 10,
+      })
+      expect(stored.logs[0]?.message).toBe(raw)
+
+      const failing = logsHarness({
+        activeVersions: { 'team-a:api': 'v-failing' },
+        sourceMapQueryFails: true,
+      })
+      const failed = await push(failing.app, [
+        {
+          ...logRecord(1),
+          level: 'error',
+          kind: 'exception',
+          invocationId: 'inv-4',
+          message: raw,
+        },
+      ])
+      expect(failed.status).toBe(200)
+      expect(failed.body.data).toMatchObject({ accepted: 1, dropped: 0 })
+      const storedFailing = await failing.logstore.query({
+        cellId: CELL,
+        since: Date.now() - 60_000,
+        limit: 10,
+      })
+      expect(storedFailing.logs[0]?.message).toBe(raw)
     } finally {
       warn.mockRestore()
     }

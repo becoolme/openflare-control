@@ -27,6 +27,7 @@ import { acquireAdvisoryXactLocks, versionAdmissionLockKeys } from './workerVers
 import { assertWorkerVarsRevision } from '../workerVarsRevision.js'
 import { assertVersionBindingTargets } from '../versionBindingTargets.js'
 import { insertAuditEvent, type AuditActorKind } from '../audit.js'
+import { sourceMapUploadError } from '../sourceMaps.js'
 import {
   claimTeamBundle,
   consumeTeamBundleClaimProof,
@@ -112,6 +113,10 @@ export async function createVersionInTransaction(
 ): Promise<CreateVersionResult> {
   assertWorkerCompatibility(body.compatibilityDate, body.compatibilityFlags)
   assertSecretsStoreBindings(body.bindings)
+  if (body.sourceMap) {
+    const error = sourceMapUploadError(body.sourceMap.text)
+    if (error) throw new OfControlError(400, `Invalid sourceMap: ${error}`)
+  }
   const qrows = async (sql: string, params: unknown[] = []): Promise<Record<string, unknown>[]> =>
     (await client.query(sql, params)).rows as Record<string, unknown>[]
   const store = deps.store as unknown as TransactionalVersionStore
@@ -735,6 +740,40 @@ export async function createVersionInTransaction(
     (activeVersion?.version_row as { observability?: unknown } | undefined)?.observability
   )
   const result = await store.createVersionWithBindings(input, client)
+  if (!body.keepVars && (body.expectedVarsRevision !== undefined || !result.created)) {
+    // A two-step deploy can create the version now and activate it later.
+    // Pin the creation-time revision on keepVars=false versions so activation
+    // refuses to overwrite text variables written in between. An identical
+    // version is reused, so a request without a revision must also clear the
+    // one an earlier request recorded.
+    const marked = await client.query(
+      `update plane_versions set expected_vars_revision=$3
+        where worker_id=$1 and version_id=$2`,
+      [workerId, result.version.versionId, body.expectedVarsRevision ?? null]
+    )
+    if ((marked.rowCount ?? 0) !== 1) {
+      throw new OfControlError(500, 'Version record was not persisted')
+    }
+  }
+  if (body.sourceMap) {
+    const sourceMap = body.sourceMap.text
+    await client.query(
+      `insert into plane_bundle_source_maps
+         (worker_id, bundle_sha256, sha256, bytes, source_map)
+       values ($1,$2,$3,$4,$5)
+       on conflict (worker_id, bundle_sha256) do update
+         set sha256=excluded.sha256, bytes=excluded.bytes,
+             source_map=excluded.source_map, created_at=now()
+         where plane_bundle_source_maps.sha256 <> excluded.sha256`,
+      [
+        workerId,
+        body.bundleSha256,
+        sha256(sourceMap),
+        Buffer.byteLength(sourceMap, 'utf8'),
+        sourceMap,
+      ]
+    )
+  }
   if (result.created && bundleQuota === null) {
     await invalidateTeamBundleBackfill(client, owner.team_id)
   }

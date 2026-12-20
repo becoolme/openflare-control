@@ -5,8 +5,19 @@ import assert from 'node:assert/strict'
  * its QUEUE binding and consumes the queue; the consumer records each message
  * into KV, which is read back through ordinary ingress. A second message is
  * produced through the admin API so the QUEUE_SEND cell-op path is covered too.
+ * When the caller supplies `queueStorageExists`, an undelivered admin message
+ * is followed by DELETE and the queue's removal is checked in the cell's own
+ * local store, not only in the op result.
  */
-export async function verifyQueueRoundtrip({ api, waitFor, ingress, cell, team, name }) {
+export async function verifyQueueRoundtrip({
+  api,
+  waitFor,
+  ingress,
+  cell,
+  team,
+  name,
+  queueStorageExists,
+}) {
   const root = '/api/v1/cells/' + cell
   const path = root + '/teams/' + team + '/workers/' + name
   async function data(method, url, body) {
@@ -156,4 +167,36 @@ export default {
 
   const stats = await data('GET', root + '/queues/' + queue.queue_id + '/stats')
   assert.equal(stats.consumers, 1, 'active consumer must be visible in queue stats')
+
+  if (queueStorageExists) {
+    // A queue with an undelivered admin-published message, but no binding or
+    // consumer, so DELETE is allowed. The cell's own local store is checked:
+    // a DONE op is not accepted as proof that the queue directory went away.
+    const doomed = await data('POST', root + '/queues', {
+      teamId: team,
+      name: 'drop-' + name,
+    })
+    const doomedId = doomed.queue.queue_id
+    const pending = await data('POST', root + '/queues/' + doomedId + '/messages', {
+      messages: [{ body: 'undelivered-' + name, contentType: 'text' }],
+    })
+    assert.deepEqual(await opDone(pending.opId, 'QUEUE_SEND before DROP'), { sent: 1 })
+    assert.equal(
+      await queueStorageExists(doomedId),
+      true,
+      'queue storage must exist after enqueueing a message'
+    )
+
+    const drop = await data('DELETE', root + '/queues/' + doomedId)
+    assert.equal(drop.status, 'PURGE_PENDING')
+    assert.deepEqual(await opDone(drop.opId, 'queue DROP'), {
+      success: true,
+      dropped: true,
+    })
+    await waitFor(
+      async () => !(await queueStorageExists(doomedId)),
+      'queue storage removed after DROP',
+      30000
+    )
+  }
 }

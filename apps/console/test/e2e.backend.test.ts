@@ -598,8 +598,10 @@ maybe('console backend e2e (real plane + real console server)', () => {
       )
       return rows[0].n as number
     }
+    // Failure reports are written asynchronously and may land in any order,
+    // so wait for the lockout report and all four counted failures.
     const deadline = Date.now() + 5_000
-    while ((await lockedReport()) < 1 && Date.now() < deadline)
+    while (((await lockedReport()) < 1 || (await auditedFailures()) < 4) && Date.now() < deadline)
       await new Promise((r) => setTimeout(r, 100))
     expect(await lockedReport()).toBeGreaterThanOrEqual(1)
     expect(await auditedFailures()).toBeGreaterThanOrEqual(4)
@@ -663,7 +665,7 @@ maybe('console backend e2e (real plane + real console server)', () => {
     // Dummy privileged updater behind a second console. Nothing may reach it
     // before the installation.update.start step-up is satisfied.
     let updater: ReturnType<typeof createServer> | undefined
-    let updaterHits: string[] = []
+    let updaterHits: string[]
     let updaterConsolePort = 0
     try {
       const owner = await signIn(consolePort)

@@ -34,17 +34,17 @@ describe('logstore deleteTeamRows', () => {
     store.writeBatchInline('cell-1', 'boot-1', [record('dead-team', 'w2', now - 2 * dayMs)])
     store.writeBatchInline('cell-1', 'boot-1', [record('other-team', 'w1', now)])
 
-    const before = store.query({ cellId: 'cell-1', since: now - 3 * dayMs, limit: 100 }).logs
+    const before = store.queryInline({ cellId: 'cell-1', since: now - 3 * dayMs, limit: 100 }).logs
     expect(before).toHaveLength(3)
 
-    const removed = store.deleteTeamRows('dead-team')
+    const removed = store.deleteTeamRowsInline('dead-team')
     expect(removed).toBe(2)
 
-    const after = store.query({ cellId: 'cell-1', since: now - 3 * dayMs, limit: 100 }).logs
+    const after = store.queryInline({ cellId: 'cell-1', since: now - 3 * dayMs, limit: 100 }).logs
     expect(after).toHaveLength(1)
     expect(after[0]!.teamId).toBe('other-team')
     // a repeat delete is a no-op, not an error
-    expect(store.deleteTeamRows('dead-team')).toBe(0)
+    expect(store.deleteTeamRowsInline('dead-team')).toBe(0)
     store.close()
   })
 })

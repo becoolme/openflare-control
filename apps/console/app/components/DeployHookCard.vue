@@ -273,6 +273,7 @@ async function revokeSecretHook(hookId: string) {
         <p v-if="secretState === 'unavailable'" class="muted" style="font-size: 12.5px; margin: 0">
           {{ t('deployHook.secretUnavailable') }}
         </p>
+        <UiSkeleton v-else-if="secretState === 'loading'" :lines="2" />
         <template v-else-if="secretState === 'ready'">
           <div v-if="createdSecret" style="display: flex; flex-direction: column; gap: 6px">
             <span style="font-size: 12.5px">{{ t('deployHook.secretOnce') }}</span>

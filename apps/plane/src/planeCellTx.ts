@@ -23,7 +23,8 @@ import {
   type OfStandaloneState,
 } from 'openflare-control'
 import { dependentCounts, mapPublication, type Row } from './storeRows.js'
-import { bumpWorkerVarsRevision } from './workerVarsRevision.js'
+import { enqueueWorkerLogPurge } from './logstore/purge.js'
+import { assertVersionVarsRevision, bumpWorkerVarsRevision } from './workerVarsRevision.js'
 import {
   createPlaneCellPublication,
   type CreatePlaneCellPublicationInput,
@@ -193,6 +194,10 @@ class PlaneCellTx {
 
   async bumpVarsRevision(workerId: string): Promise<number> {
     return bumpWorkerVarsRevision(this.client, workerId)
+  }
+
+  async assertVersionVarsRevision(workerId: string, versionId: string): Promise<void> {
+    return assertVersionVarsRevision(this.client, workerId, versionId)
   }
 
   /** Reference-plane-only: replace the worker's render-input vars with the
@@ -508,6 +513,7 @@ class PlaneCellTx {
       [workerId]
     )
     await this.client.query('delete from plane_cell_ops where worker_id=$1', [workerId])
+    await enqueueWorkerLogPurge(this.client, this.clusterId, workerId)
   }
 
   async pendingDoTombstones(

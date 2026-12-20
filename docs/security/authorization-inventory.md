@@ -459,12 +459,13 @@ log redaction are part of the isolation boundary.
      team's Workers, so a `teams:write` key could otherwise overwrite or
      delete deployed application secrets. Each handler also calls
      `requireMasterToken`.
-   - `certificates`, `edge-security`, `cloudflare-tokens`: imported
-     certificate material, team edge firewall policies/events and sealed team
-     DNS credentials. `edge-security` and `cloudflare-tokens` also call
-     `requireMasterToken`; `certificates` relies on the master-only segment,
-     and its cell-side private-key route is both master-only and excluded
-     from the OpenAPI document.
+   - `certificates`, `mtls-certificates`, `edge-security`,
+     `cloudflare-tokens`: imported certificate material, team mTLS client
+     certificate private keys, team edge firewall policies/events and sealed
+     team DNS credentials. `mtls-certificates`, `edge-security` and
+     `cloudflare-tokens` also call `requireMasterToken`; `certificates`
+     relies on the master-only segment, and its cell-side private-key route
+     is both master-only and excluded from the OpenAPI document.
 
    Master-only segments are checked before any special-case classification
    (containers, ops, registry credentials), so no nested route can reopen
@@ -494,11 +495,11 @@ log redaction are part of the isolation boundary.
 Every operation that was master-only for API keys (the
 `x-openflare-master-only` set in `docs/openapi.json`; 102 operations at the
 time of this audit) is listed here with its class and decision. The 11
-fallout operations are now mapped to resource scopes, leaving 91 deliberate or
+fallout operations are now mapped to resource scopes, leaving 96 deliberate or
 member-feature operations master-only. Add a row here when a new master-only
 operation is introduced.
 
-### Deliberate master-only (credential or security administration) (63)
+### Deliberate master-only (credential or security administration) (68)
 
 | Method | Path                                                                                    | Reason / decision                                                                             |
 | ------ | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
@@ -559,6 +560,11 @@ operation is introduced.
 | PUT    | `/api/v1/teams/{teamId}/edge-security`                                                  | Edge firewall/rate-limit policy and security events; requireMasterToken gate.                 |
 | DELETE | `/api/v1/teams/{teamId}/members/{login}`                                                | Member principals, team grants, rotation and MFA reset; privilege boundary.                   |
 | PUT    | `/api/v1/teams/{teamId}/members/{login}`                                                | Member principals, team grants, rotation and MFA reset; privilege boundary.                   |
+| GET    | `/api/v1/teams/{teamId}/mtls-certificates`                                              | Team mTLS client certificate private keys; master-only segment with handler gate.             |
+| POST   | `/api/v1/teams/{teamId}/mtls-certificates`                                              | Team mTLS client certificate private keys; master-only segment with handler gate.             |
+| DELETE | `/api/v1/teams/{teamId}/mtls-certificates/{certificateId}`                              | Team mTLS client certificate private keys; master-only segment with handler gate.             |
+| GET    | `/api/v1/teams/{teamId}/mtls-certificates/{certificateId}`                              | Team mTLS client certificate private keys; master-only segment with handler gate.             |
+| PUT    | `/api/v1/teams/{teamId}/mtls-certificates/{certificateId}`                              | Team mTLS client certificate private keys; master-only segment with handler gate.             |
 | GET    | `/api/v1/users`                                                                         | Console user account administration; password reset links and account changes.                |
 | POST   | `/api/v1/users`                                                                         | Console user account administration; password reset links and account changes.                |
 | GET    | `/api/v1/users/{login}`                                                                 | Console user account administration; password reset links and account changes.                |
@@ -686,6 +692,16 @@ Recommended `grace`): the POST only reads, but for `TOKEN` previews its answer
 decrypts the persistent preview access token. Only the token SHA-256 is
 stored in plain form and published to the edge route index; the token itself
 is sealed with the secrets cipher and never appears in a preview DTO.
+
+Creation clones the saved version together with the base Worker's current
+secrets and its shared resource bindings. `accessMode: PUBLIC` disables the
+edge token gate, so the resulting URL is unauthenticated while running that
+secret-bearing copy. The create route therefore refuses PUBLIC unless the same
+request carries `confirmProductionExposure: true`; otherwise it fails with
+`400 OF_CONFIRMATION_REQUIRED`. This explicit acknowledgement is the
+abuse-resistance boundary for automation because operator API keys do not
+participate in interactive step-up; the console create path keeps the default
+TOKEN mode and does not send the acknowledgement.
 
 Preview Workers (`vp-...-<digest>-<worker>`) are excluded from Worker lists,
 refuse `PATCH`/`DELETE` through the Worker routes with `403 OF_PREVIEW_MANAGED`,
@@ -940,6 +956,35 @@ the stored URL. Slack, Discord and Gotify webhook URLs are
 path-masked because the URL itself is the credential. Delivery egress goes through
 the shared SSRF guard in `outboundUrl.ts` (see `docs/notifications.md`).
 Pinned by the notification-channel block in `authz.e2e.test.ts`.
+
+## Worker-log exports
+
+`GET/POST /api/v1/teams/:teamId/log-exports` and
+`GET/PATCH/DELETE /api/v1/teams/:teamId/log-exports/:exportId` use the
+`log-exports` operator API-key resource: `log-exports:read` for reads and
+`log-exports:write` for mutations. Like other operator keys, the credential
+is installation-wide and is not pinned to the team in the URL; member API
+keys carry the same scope names and are additionally intersected with their
+configured team subset.
+
+Members reach only exports owned by their own teams. Any team grant can read
+masked destination metadata and delivery state (the S3 access key id is
+public metadata, as in backup destinations; secret keys are not returned);
+`deployer` writes because a destination controls where copies of team Worker
+logs leave the plane. The export id is always looked up together with the URL
+team, so a foreign-team id answers 404 rather than leaking existence. Create,
+update and delete are step-up actions (`teams.log_export.*`) and audited
+without destination secret material.
+
+The sealed destination JSON contains the webhook signing secret or the S3
+credential pair. List/read responses return only masked public metadata;
+a generated webhook signing secret appears once in the write response that
+generated it. Delivery errors are redacted with the exact destination keys,
+webhook signing secret and credential-bearing webhook URL parts before they
+are stored or logged. Webhook egress uses the notification SSRF policy;
+S3-compatible endpoints use the private-network object-store policy while
+loopback, link-local and metadata endpoints remain rejected. Pinned by
+`logExports.e2e.test.ts`.
 
 ## Metric alert rules
 

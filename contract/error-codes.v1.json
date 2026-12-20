@@ -33,6 +33,11 @@
       "grandfathered": true
     },
     {
+      "code": "OF_ACTIVATION_REJECTED",
+      "meaning": "The cell controller rejected the publication for a version activation or reported a tenant apply failure targeting the Worker.",
+      "stability": "contract"
+    },
+    {
       "code": "OF_ACTIVATION_ROW_COUNT_INVALID",
       "meaning": "",
       "stability": "undecided",
@@ -2217,6 +2222,26 @@
       "meaning": "",
       "stability": "undecided",
       "grandfathered": true
+    },
+    {
+      "code": "OF_MTLS_CERTIFICATE_EXISTS",
+      "meaning": "An mTLS certificate with the same name or leaf certificate material already exists in this team.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_MTLS_CERTIFICATE_INVALID",
+      "meaning": "Uploaded mTLS certificate or private-key PEM failed structural, chain, expiry or key-match validation.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_MTLS_CERTIFICATE_NOT_FOUND",
+      "meaning": "The requested mTLS certificate does not exist in this team.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_MTLS_CERTIFICATE_QUOTA_EXCEEDED",
+      "meaning": "The team already stores the maximum number of mTLS certificates.",
+      "stability": "contract"
     },
     {
       "code": "OF_NEW_TOKEN",

@@ -11,11 +11,11 @@ definePageMeta({
 const STATS_LIMIT = 100
 type ClassRow = { className: string; workerId: string; enableSql: boolean; workerActive?: boolean }
 const { t } = useI18n()
-const { activeCell } = useCellSelection()
+const { activeCell, resolving: cellResolving } = useCellSelection()
 const { data, pending, error, refresh } = useLazyAsyncData(
   () => `do:${activeCell.value}`,
   async () => {
-    if (!activeCell.value) return { classes: [] as ClassRow[] }
+    if (!activeCell.value) return null
     return consoleApi<{ classes: ClassRow[] }>(
       `/api/v1/cells/${encodeURIComponent(activeCell.value)}/durable-object-classes`
     )
@@ -81,6 +81,12 @@ const totals = computed(() => {
   }
   return { instances, storage, reported }
 })
+const listLoading = computed(
+  () => (pending.value && !data.value) || Boolean(cellResolving?.value)
+)
+const totalsLoading = computed(
+  () => listLoading.value || (statsLoading.value && totals.value.reported === 0)
+)
 const totalsReady = computed(
   () => !!data.value && !error.value && !statsLoading.value && totals.value.reported > 0
 )
@@ -138,11 +144,11 @@ const workerLink = (id: string) => {
 
       <div class="do-metrics">
         <UiMetricCard :label="t('doList.classes')"
-          ><template #value>{{ classes.length }}</template
+          ><template #value><UiSkeleton v-if="listLoading" width="40px" height="22px" /><template v-else>{{ classes.length }}</template></template
           ><UiMetricFoot>{{ activeCell || t('common.noCellSelected') }}</UiMetricFoot></UiMetricCard
         >
         <UiMetricCard :label="t('doList.instances')"
-          ><template #value><UiNum :value="totalsReady ? totals.instances : null" /></template
+          ><template #value><UiSkeleton v-if="totalsLoading" width="56px" height="22px" /><UiNum v-else :value="totalsReady ? totals.instances : null" /></template
           ><UiMetricFoot
             ><UiNum :value="totalsReady ? totals.storage : null" kind="bytes" /> {{ t('doList.onDisk') }}<span
               v-if="partial"
@@ -154,7 +160,7 @@ const workerLink = (id: string) => {
         >
         <UiMetricCard :label="t('doList.storage')"
           ><template #value
-            ><UiNum :value="totalsReady ? totals.storage : null" kind="bytes" /></template
+            ><UiSkeleton v-if="totalsLoading" width="56px" height="22px" /><UiNum v-else :value="totalsReady ? totals.storage : null" kind="bytes" /></template
           ><UiMetricFoot>{{
             partial ? t('doList.reportedDirsOnly') : t('doList.allDeclaredDirs')
           }}</UiMetricFoot></UiMetricCard
@@ -192,7 +198,7 @@ const workerLink = (id: string) => {
             />
           </div>
           <div style="flex: 1"></div>
-          <span class="muted" style="font-size: 12.5px"
+          <span v-if="!listLoading" class="muted" style="font-size: 12.5px"
             >{{ t('doList.filteredCount', { filtered: filtered.length, total: classes.length }) }}</span
           >
         </div>
@@ -210,7 +216,7 @@ const workerLink = (id: string) => {
                 ><th></th></tr
             ></thead>
             <tbody>
-              <UiSkeletonRows v-if="pending && !data" :cols="8" :label="t('doList.loading')" />
+              <UiSkeletonRows v-if="listLoading" :cols="8" :label="t('doList.loading')" />
               <tr v-else-if="error"
                 ><td colspan="8" class="muted" style="padding: 18px"
                   >{{ t('doList.loadError') }}</td
@@ -239,25 +245,23 @@ const workerLink = (id: string) => {
                     >{{ t('doList.inactive') }}</UiBadge
                   ></td
                 >
-                <td class="num dim">{{ statsByClass[keyOf(c)]?.bindings ?? '—' }}</td>
+                <td class="num dim"><UiSkeleton v-if="statsLoading && !statsByClass[keyOf(c)]" width="24px" height="14px" /><template v-else>{{ statsByClass[keyOf(c)]?.bindings ?? '—' }}</template></td>
                 <td
                   ><UiBadge tone="neu" dot>{{ c.enableSql ? 'SQLite' : 'KV' }}</UiBadge></td
                 >
-                <td class="num" style="text-align: right">{{
+                <td class="num" style="text-align: right"><UiSkeleton v-if="statsLoading && !statsByClass[keyOf(c)]" width="32px" height="14px" /><template v-else>{{
                   statsByClass[keyOf(c)]?.instances ?? '—'
-                }}</td>
+                }}</template></td>
                 <td class="num dim" style="text-align: right"
-                  ><UiNum :value="statsByClass[keyOf(c)]?.storageBytes" kind="bytes"
+                  ><UiSkeleton v-if="statsLoading && !statsByClass[keyOf(c)]" width="48px" height="14px" /><UiNum v-else :value="statsByClass[keyOf(c)]?.storageBytes" kind="bytes"
                 /></td>
-                <td class="num muted">{{
+                <td class="num muted"><UiSkeleton v-if="statsLoading && !statsByClass[keyOf(c)]" width="64px" height="14px" /><template v-else>{{
                   statsByClass[keyOf(c)]?.sampledAt
                     ? new Date(statsByClass[keyOf(c)]!.sampledAt!).toLocaleTimeString()
-                    : statsLoading
-                      ? '…'
-                      : failedStats[keyOf(c)]
-                        ? t('doList.statsUnavailable')
-                        : t('doList.waiting')
-                }}</td>
+                    : failedStats[keyOf(c)]
+                      ? t('doList.statsUnavailable')
+                      : t('doList.waiting')
+                }}</template></td>
                 <td style="text-align: right"
                   ><NuxtLink :to="detailPath(c)" aria-hidden="true" tabindex="-1"
                     ><UiIcon name="chevr" /></NuxtLink
@@ -267,7 +271,7 @@ const workerLink = (id: string) => {
           </table>
         </div>
         <div class="do-foot muted">
-          <span>{{
+          <span v-if="!listLoading">{{
             t(filtered.length === 1 ? 'doList.footerCountOne' : 'doList.footerCount', {
               count: filtered.length,
             })

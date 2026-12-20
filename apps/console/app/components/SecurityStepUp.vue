@@ -17,6 +17,7 @@
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { ConsoleApiError, consoleApi } from '~/composables/useConsoleApi'
 import { useConsoleAuth } from '~/composables/useConsoleAuth'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 
 type Mode = 'off' | 'grace' | 'always'
 type Preset = 'recommended' | 'strict' | 'off'
@@ -113,6 +114,10 @@ const changes = computed(() => {
   if (Object.keys(actions).length) body.actions = actions
   return Object.keys(body).length ? body : null
 })
+useDirtyGuard(
+  computed(() => changes.value !== null),
+  { contextSensitive: false }
+)
 const graceValid = computed(
   () =>
     Number.isInteger(Number(draft.graceMinutes)) &&

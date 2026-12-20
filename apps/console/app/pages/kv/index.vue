@@ -9,7 +9,7 @@ definePageMeta({
   crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'kv' }],
 })
 const { t } = useI18n()
-const { activeCell } = useCellSelection()
+const { activeCell, resolving: cellResolving } = useCellSelection()
 const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
 const action = useAction()
 onMounted(() => { if (teams.value.length === 0) void refreshTeams() })
@@ -19,7 +19,7 @@ const { data, pending, error, refresh } = useLazyAsyncData(
   () =>
     activeCell.value
       ? consoleApi<{ namespaces: KvNamespaceInfo[] }>(`/api/v1/cells/${encodeURIComponent(activeCell.value)}/kv/namespaces`)
-      : Promise.resolve({ namespaces: [] }),
+      : Promise.resolve(null),
   { watch: [activeCell] }
 )
 const items = computed(() => data.value?.namespaces ?? [])
@@ -105,12 +105,12 @@ async function submitDelete() {
           <input v-model="query" type="search" :placeholder="t('kv.filterPlaceholder')" :aria-label="t('kv.filterAria')" style="background: none; border: none; outline: none; color: inherit; font: inherit; width: 100%; padding: 7px 0" />
         </div>
         <div style="flex: 1"></div>
-        <span class="muted" style="font-size: 12.5px">{{ filtered.length }} of {{ items.length }}</span>
+        <span v-if="data && !cellResolving" class="muted" style="font-size: 12.5px">{{ filtered.length }} of {{ items.length }}</span>
       </div>
       <table class="tbl">
         <thead><tr><th>{{ t('kv.table.namespace') }}</th><th>{{ t('common.team') }}</th><th></th></tr></thead>
         <tbody>
-          <UiSkeletonRows v-if="pending && !data" :cols="3" />
+          <UiSkeletonRows v-if="cellResolving || (pending && !data)" :cols="3" />
           <tr v-else-if="error"><td colspan="3" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="refresh()">{{ t('common.retry') }}</UiButton></td></tr>
           <tr v-else-if="filtered.length === 0"><td colspan="3" class="muted" style="padding: 18px">{{ items.length === 0 ? t('kv.empty') : t('kv.noMatches') }}</td></tr>
           <UiLinkRow v-for="n in (error ? [] : filtered)" :key="n.namespaceId" :to="`/kv/${encodeURIComponent(n.namespaceId)}`" @contextmenu="openRowMenu($event, n)">

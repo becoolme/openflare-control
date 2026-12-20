@@ -2,6 +2,8 @@
 import { useVisiblePolling } from '~/composables/useVisiblePolling'
 import { useI18n } from '~/composables/useI18n'
 import { useCopy } from '~/composables/useCopy'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { sameVersionValue } from '~/utils/versionDiff'
 import {
   focusFirstInvalidControl,
   isFieldValidationStatus,
@@ -121,6 +123,15 @@ const emptyDestForm = () => ({
   prefix: 'openflare-backups',
 })
 
+function snapshotDestForm() {
+  return { ...destForm }
+}
+const destFormBaseline = ref(snapshotDestForm())
+const destFormDirty = computed(
+  () => showDestForm.value && !sameVersionValue(destForm, destFormBaseline.value)
+)
+useDirtyGuard(destFormDirty, { contextSensitive: false })
+
 function clearDestFieldErrors() {
   for (const field of Object.keys(destFieldErrors) as (keyof typeof destFieldErrors)[])
     destFieldErrors[field] = ''
@@ -129,6 +140,7 @@ function clearDestFieldErrors() {
 function openAddDestination() {
   editingDest.value = null
   Object.assign(destForm, emptyDestForm())
+  destFormBaseline.value = snapshotDestForm()
   destError.value = null
   clearDestFieldErrors()
   showDestForm.value = true
@@ -148,6 +160,7 @@ function openEditDestination(dest: Destination) {
     region: dest.region,
     prefix: dest.prefix,
   })
+  destFormBaseline.value = snapshotDestForm()
   destError.value = null
   clearDestFieldErrors()
   showDestForm.value = true
@@ -343,13 +356,17 @@ function downloadUrl(job: BackupJob) {
 
 // Downloading a backup is a step-up action: a plain download link cannot
 // carry the confirmation, so it goes through stepUpDownload.
+const downloadingId = ref<BackupJob['id'] | null>(null)
 async function download(job: BackupJob) {
   triggerError.value = null
+  downloadingId.value = job.id
   try {
     const name = job.artifactFile?.split('/').pop() || `backup-${job.id}`
     await stepUpDownload(downloadUrl(job), name)
   } catch (e) {
     triggerError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    downloadingId.value = null
   }
 }
 </script>
@@ -381,7 +398,7 @@ async function download(job: BackupJob) {
       <UiButton
         v-if="tab === 'system'"
         variant="primary"
-        :disabled="action.pending.value"
+        :loading="action.pending.value"
         @click="triggerBackup"
       >
         {{ t('backups.backUpNow') }}
@@ -588,7 +605,7 @@ async function download(job: BackupJob) {
           style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; color: var(--err)"
         >
           <span>{{ t('backups.destinationsLoadFailed', { error: destFetchError.message }) }}</span>
-          <UiButton size="sm" variant="secondary" :disabled="destPending" @click="refreshDests()">{{
+          <UiButton size="sm" variant="secondary" :loading="destPending" @click="refreshDests()">{{
             t('common.retry')
           }}</UiButton>
         </div>
@@ -829,6 +846,8 @@ async function download(job: BackupJob) {
                 <UiButton
                   v-if="job.status === 'done' && job.artifactFile"
                   size="sm"
+                  :loading="downloadingId === job.id"
+                  :disabled="downloadingId !== null"
                   @click="download(job)"
                   ><UiIcon name="download" :size="12" />{{ t('backups.download') }}</UiButton
                 >

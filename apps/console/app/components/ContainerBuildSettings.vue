@@ -6,6 +6,7 @@ import {
 } from '~/composables/useConsoleApi'
 import { STEP_UP_CANCELLED_CODE, STEP_UP_REQUIRED_CODE } from '~/composables/useStepUp'
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { buildVariablesSnapshot } from '~/utils/buildVariables'
 /**
  * Sealed per-app build variables and secrets (App settings). Reads go to
@@ -41,6 +42,7 @@ const effectiveReadonly = computed(
 const dirty = computed(
   () => buildVariablesSnapshot(variables.value) !== buildVariablesSnapshot(savedVariables.value)
 )
+useDirtyGuard(dirty)
 const path = computed(() => (props.apiPath ? `${props.apiPath}/build-environment` : ''))
 
 function messageOf(e: unknown): string {
@@ -189,12 +191,11 @@ function edited() {
     <p v-else-if="effectiveReadonly" class="pnl-note" role="note">
       Build variables are read-only for your role.
     </p>
-    <p v-if="pending && !revision" class="muted" style="font-size: 12.5px; margin: 0">
-      Loading build variables…
-    </p>
+    <UiSkeleton v-if="pending && !revision" :lines="3" label="Loading build variables…" />
     <form class="cbs-form" @submit.prevent="save">
       <fieldset class="cbs-fields" :disabled="pending || effectiveReadonly || !revision"
         ><GitBuildVariables
+          v-if="revision || variables.length"
           v-model="variables"
           :readonly="effectiveReadonly"
           @update:model-value="edited"

@@ -14,7 +14,7 @@ const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))
 const { detail, pending } = useWorkerDetail(name)
 const { activeCell } = useCellSelection()
-const { has } = useCellCapabilities()
+const { has, resolving: capsResolving } = useCellCapabilities()
 
 const worker = computed(() => detail.value?.worker ?? null)
 const classes = computed(() => declaredContainerClasses(detail.value))
@@ -26,7 +26,7 @@ const selected = computed(() => {
 
 <template>
   <div style="display: flex; flex-direction: column; gap: 16px" data-worker-containers>
-    <UiSkeletonPage v-if="pending && !detail" :label="t('worker.containers.loading')" />
+    <UiSkeletonPage v-if="(pending && !detail) || (capsResolving && !has('containers'))" :label="t('worker.containers.loading')" />
     <section v-else-if="!has('containers')" class="card" style="padding: 16px 18px" role="status">
       <div style="font-weight: 600">{{ t('worker.containers.notEnabledTitle') }}</div>
       <p class="muted" style="margin: 6px 0 0; font-size: 13px">{{ t('worker.containers.notEnabledBefore') }} <span class="mono">{{ activeCell || '—' }}</span> {{ t('worker.containers.notEnabledAfter') }}</p>

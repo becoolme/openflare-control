@@ -241,7 +241,7 @@ async function deleteBundleObject(
   failures: ByteDeleteFailures
 ): Promise<boolean> {
   return withBundleMutationLock(pool, async (client) => {
-    let queuedBytes = false
+    let queuedBytes: boolean
     let inTransaction = false
     try {
       await client.query('begin')
@@ -408,7 +408,7 @@ async function reconcileOrphanedBundleClaims(
       await withBundleMutationLock(pool, async (client) => {
         const state = await bundleDigestState(client, row.digest)
         if (state.registered || state.referenced) return
-        let queuedBytes = false
+        let queuedBytes: boolean
         let inTransaction = false
         try {
           await client.query('begin')

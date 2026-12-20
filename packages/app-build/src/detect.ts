@@ -456,7 +456,7 @@ function detectPackageManager(
     /^(npm|pnpm|yarn)@([0-9A-Za-z][0-9A-Za-z.+-]{0,127})$/
   )
   let name: AppPackageManager
-  let version: string | null = null
+  let version: string | null
   let lockfile: string | null = null
 
   const primary = present[0]

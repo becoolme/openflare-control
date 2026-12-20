@@ -12,6 +12,8 @@ import {
   validateGitBindingDraft,
 } from '~/utils/gitDeploy'
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { sameVersionValue } from '~/utils/versionDiff'
 
 /** Real settings: vars, secrets and hostnames CRUD against the plane.
  *  Secrets are write-only — the API never returns their values, only keys. */
@@ -53,6 +55,10 @@ const gitForm = reactive({
   installCommand: '',
   buildCommand: '',
 })
+const gitFormBaseline = ref<typeof gitForm | null>(null)
+function snapshotGitForm(): typeof gitForm {
+  return JSON.parse(JSON.stringify(gitForm)) as typeof gitForm
+}
 
 function fillGitForm(binding: GitRepositoryBindingInfo | null = git.binding.value) {
   // Without a binding, default to GitHub when an installation exists and to
@@ -75,7 +81,15 @@ function fillGitForm(binding: GitRepositoryBindingInfo | null = git.binding.valu
   gitForm.watchPaths = (binding?.watchPaths ?? []).join(' ')
   gitForm.installCommand = binding?.installCommand ?? ''
   gitForm.buildCommand = binding?.buildCommand ?? ''
+  gitFormBaseline.value = snapshotGitForm()
 }
+const gitFormDirty = computed(
+  () =>
+    gitEditing.value &&
+    gitFormBaseline.value !== null &&
+    !sameVersionValue(gitForm, gitFormBaseline.value)
+)
+useDirtyGuard(gitFormDirty)
 
 watch(
   () => git.binding.value,

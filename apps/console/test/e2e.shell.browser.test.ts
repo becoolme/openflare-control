@@ -682,8 +682,8 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
     }
   })
 
-  it('users page fits a narrow viewport in both locales; table actions stay reachable in their scroll region', async () => {
-    for (const locale of ['en', 'zh-CN'] as const) {
+  it('users page fits a narrow viewport in every locale; table actions stay reachable in their scroll region', async () => {
+    for (const locale of ['en', 'zh-CN', 'zh-TW'] as const) {
       const page = await openPage('/users', {
         // The context locale drives the browser language the app detects.
         context: { viewport: { width: 375, height: 800 }, locale },
@@ -695,7 +695,13 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
         // html lang attribute is not rewritten by the app).
         await expect
           .poll(() => page.locator('h2.pnl-t').textContent())
-          .toBe(locale === 'zh-CN' ? '\u7528\u6237' : 'Users')
+          .toBe(
+            locale === 'zh-CN'
+              ? '\u7528\u6237'
+              : locale === 'zh-TW'
+                ? '\u4f7f\u7528\u8005'
+                : 'Users'
+          )
         // The document itself must not widen past the viewport…
         const widths = await page.evaluate(() => ({
           scroll: document.documentElement.scrollWidth,

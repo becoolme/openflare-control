@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   createPrivateNetworkPinnedLookup,
+  normalizeHostname,
   privateNetworkOrPublicIp,
   resolvePrivateNetworkAddress,
   resolvesUnderPrivateNetworkPolicy,
@@ -41,6 +42,17 @@ test('private-network egress policy admits public and private unicast but not lo
     'fd00:ec2::254',
   ]) {
     assert.equal(privateNetworkOrPublicIp(address), false, address)
+  }
+})
+
+test('trailing root dots normalize before loopback rejection', async () => {
+  for (const hostname of ['localhost.', 'localhost..']) {
+    assert.equal(normalizeHostname(hostname), 'localhost')
+    assert.equal(
+      await resolvesUnderPrivateNetworkPolicy(hostname, dnsAnswers(['93.184.216.34'])),
+      false,
+      hostname
+    )
   }
 })
 

@@ -75,6 +75,7 @@ maybe('vectorize', () => {
       adminToken: TOKEN,
       signing: resolvePlaneSigningKey('vectorize-signing-secret-0123456789abcdef'),
       secrets: createSecretsCipher('vectorize-secrets-key'),
+      activationAckTimeoutMs: 0,
     })
     await provisionCellToken(cell)
   })
@@ -233,7 +234,7 @@ maybe('vectorize', () => {
           {}
         )
       ).status
-    ).toBe(200)
+    ).toBe(202)
     expect((await call('POST', `${base}/publish`, { cause: 'VECTORIZE' })).status).toBe(201)
     const desired = await app.request(`/api/internal/clusters/${cell}/of/desired`, {
       headers: auth,

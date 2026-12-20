@@ -108,7 +108,11 @@
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deployment-state",
       "fields": [
         "activeVersionId",
+        "publication.ackReason",
         "publication.ackStatus",
+        "publication.ackTenantFailures[].code",
+        "publication.ackTenantFailures[].detail",
+        "publication.ackTenantFailures[].tenant",
         "publication.publishedById",
         "publication.revision",
         "readiness.hostnameReady",
@@ -121,7 +125,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Production response mapping in apps/plane/src/admin/workerTokens.ts; the readiness projection is covered by apps/plane/src/deploymentState.unit.test.ts and the applied-publication HTTP assertions in apps/plane/src/workerLifecycle.e2e.test.ts. The contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape."
+      "evidence": "Production response mapping in apps/plane/src/admin/workerTokens.ts; the readiness projection is covered by apps/plane/src/deploymentState.unit.test.ts and the applied-publication HTTP assertions in apps/plane/src/workerLifecycle.e2e.test.ts. The bounded activation rejection evidence is asserted through the revision pointer in apps/plane/src/workerActivationAck.e2e.test.ts. The contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape."
     },
     {
       "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/environment",
@@ -325,6 +329,28 @@
         "kind": "status-quo"
       },
       "evidence": "Production response mapping in apps/plane/src/admin/config.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+      "fields": ["worker.environmentName", "worker.projectName"],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "mapWorker in apps/plane/src/admin/context.ts reads the project_name/environment_name columns that apps/plane/src/admin/environments.ts keeps in sync with the environment linkage on every Worker response; apps/plane/src/projects.e2e.test.ts assigns a worker to web/production and asserts projectName and environmentName on the worker detail and cell list responses."
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/workers",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/workers",
+      "fields": ["workers[].environmentName", "workers[].projectName"],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "mapWorker in apps/plane/src/admin/context.ts reads the project_name/environment_name columns that apps/plane/src/admin/environments.ts keeps in sync with the environment linkage on every Worker response; apps/plane/src/projects.e2e.test.ts assigns a worker to web/production and asserts projectName and environmentName on the worker detail and cell list responses."
     }
   ],
   "inputCoverage": [

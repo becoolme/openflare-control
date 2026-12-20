@@ -409,9 +409,13 @@ const fmtBytes = (n: number) => {
           Export finished: {{ fmtBytes(exportDone.bytes) }}, {{ exportDone.tables }} table(s),
           sha256 <code>{{ exportDone.sha256.slice(0, 16) }}…</code>
         </p>
-        <button class="btn btn-p" :disabled="downloading" @click="downloadExport">{{
-          downloading ? 'Downloading…' : 'Download .sql'
-        }}</button>
+        <button
+          class="btn btn-p"
+          :disabled="downloading"
+          :aria-busy="downloading"
+          @click="downloadExport"
+          >{{ downloading ? 'Downloading…' : 'Download .sql' }}</button
+        >
         <p v-if="downloadNote" class="pending">{{ downloadNote }}</p>
       </div>
       <p v-if="exportError" class="error">{{ exportError }}</p>

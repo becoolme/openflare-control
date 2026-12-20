@@ -69,6 +69,8 @@ maybe('traffic split e2e', () => {
       adminToken: TOKEN,
       signing: resolvePlaneSigningKey('traffic-split-signing-secret-0123456789ab'),
       secrets: createSecretsCipher('traffic-split-secrets-key'),
+      // No cell acknowledges here: every published activation answers 202.
+      activationAckTimeoutMs: 0,
     })
     await pool.query(
       'insert into plane_cells (cell_id, cluster_id) values ($1,$1) on conflict (cell_id) do nothing',
@@ -131,7 +133,11 @@ maybe('traffic split e2e', () => {
     versionId: string,
     digest: string,
     bytes: number,
-    opts: { activate?: boolean; vars?: Record<string, string> } = {}
+    opts: {
+      activate?: boolean
+      vars?: Record<string, string>
+      expectedVarsRevision?: number
+    } = {}
   ): Promise<any> {
     return call('POST', `${base}/teams/${team}/workers/${worker}/deploy`, {
       versionId,
@@ -141,6 +147,9 @@ maybe('traffic split e2e', () => {
       vars: opts.vars ?? { GREETING: 'hi' },
       bindings: [],
       activate: opts.activate ?? false,
+      ...(opts.expectedVarsRevision === undefined
+        ? {}
+        : { expectedVarsRevision: opts.expectedVarsRevision }),
       publish: true,
     })
   }
@@ -230,8 +239,9 @@ maybe('traffic split e2e', () => {
         { versionId: v2, percentage: 5 },
       ],
     })
-    expect(split.status).toBe(200)
-    expect(split.body.data.activated).toBe(true)
+    expect(split.status, JSON.stringify(split.body)).toBe(202)
+    expect(split.body.data.activated).toBe(false)
+    expect(split.body.data.publication.ackStatus).toBe('PENDING')
     expect(split.body.data.trafficSplit).toEqual([
       { versionId: v1, percentage: 95 },
       { versionId: v2, percentage: 5 },
@@ -301,7 +311,7 @@ maybe('traffic split e2e', () => {
         { versionId: v2, percentage: 50 },
       ],
     })
-    expect(advanced.status).toBe(200)
+    expect(advanced.status).toBe(202)
     expect((await desiredWorker()).trafficSplit).toEqual([
       { versionId: v1, artifactDigest: stable.digest, percentage: 50 },
       { versionId: v2, artifactDigest: canary.digest, percentage: 50 },
@@ -311,7 +321,7 @@ maybe('traffic split e2e', () => {
     const promoted = await call('POST', activatePath(v2), {
       versions: [{ versionId: v2, percentage: 100 }],
     })
-    expect(promoted.status).toBe(200)
+    expect(promoted.status).toBe(202)
     expect(promoted.body.data.trafficSplit).toBeNull()
     expect((await desiredWorker()).trafficSplit).toBeUndefined()
     expect((await desiredWorker()).activeVersion.versionId).toBe(v2)
@@ -329,7 +339,7 @@ maybe('traffic split e2e', () => {
       headers: json,
       body: '',
     })
-    expect(rollback.status).toBe(200)
+    expect(rollback.status).toBe(202)
     const rollbackBody = await rollback.json()
     expect(rollbackBody.data.trafficSplit).toBeNull()
     const afterRollback = await desiredWorker()
@@ -346,6 +356,31 @@ maybe('traffic split e2e', () => {
     ).rows
     expect(rollbackAudit[0]!.details.trafficSplit).toBeNull()
     expect(rollbackAudit[0]!.details.versionId).toBe(v1)
+
+    // ---- variables changed after the canary was created -----------------
+    const workerPath = `${base}/teams/${team}/workers/${worker}`
+    const fourth = await uploadBundle('fourth')
+    const v4 = `v4-${suffix}`
+    const varsRevision = (await call('GET', workerPath)).body.data.varsRevision
+    const guarded = await deployVersion(v4, fourth.digest, fourth.bytes, {
+      expectedVarsRevision: varsRevision,
+    })
+    expect(guarded.status, JSON.stringify(guarded.body)).toBe(201)
+    const changed = await call('PUT', `${workerPath}/vars/GREETING`, { value: 'edited' })
+    expect(changed.status, JSON.stringify(changed.body)).toBe(200)
+    const staleVars = await call('POST', activatePath(v1), {
+      versions: [
+        { versionId: v1, percentage: 95 },
+        { versionId: v4, percentage: 5 },
+      ],
+    })
+    expect(staleVars.status).toBe(409)
+    expect(staleVars.body.error.code).toBe('OF_WORKER_VARS_REVISION_CONFLICT')
+    const untouched = await call('GET', workerPath)
+    expect(untouched.body.data.worker.trafficSplit).toBeNull()
+    expect(untouched.body.data.vars).toEqual([
+      expect.objectContaining({ key: 'GREETING', value: 'edited' }),
+    ])
 
     // ---- capability gating fails closed ---------------------------------
     await deployVersion(v2, canary.digest, canary.bytes)

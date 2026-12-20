@@ -20,8 +20,8 @@ import {
 import { parsePushRecords } from './logstore/push.js'
 import { remaskRequestBody, sanitizeRequestBody } from './logstore/requestBody.js'
 import { TailHub, tailMatches } from './logstore/tail.js'
+import { inlineLogStore, type InlineLogStore } from './logstore/testing.js'
 import type { LogWriteRecord } from './logstore/types.js'
-
 const DAY = 24 * 60 * 60 * 1000
 const now = Date.parse('2026-01-10T12:00:00Z')
 
@@ -45,7 +45,6 @@ function record(overrides: Partial<LogWriteRecord> = {}): LogWriteRecord {
     ...overrides,
   }
 }
-
 function fixture(opts: ConstructorParameters<typeof LogStore>[1] = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'logstore-test-'))
   const store = new LogStore(dir, {
@@ -55,16 +54,16 @@ function fixture(opts: ConstructorParameters<typeof LogStore>[1] = {}) {
     now: () => now,
     ...opts,
   })
+  inlineLogStore(store)
   return {
     dir,
-    store,
+    store: store as unknown as InlineLogStore,
     cleanup() {
       store.close()
       rmSync(dir, { recursive: true, force: true })
     },
   }
 }
-
 describe('LogStore', () => {
   it('writes enriched rows idempotently and queries them across filters', () => {
     const f = fixture()

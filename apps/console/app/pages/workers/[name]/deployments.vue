@@ -21,6 +21,9 @@ const sortedVersions = computed(() =>
   [...(detail.value?.versions ?? [])].sort((a, b) => b.createdAt?.localeCompare?.(a.createdAt ?? '') ?? 0)
 )
 const activeId = computed(() => {
+  // Every split member is flagged active; the worker pointer names the primary.
+  const worker = detail.value?.worker
+  if (worker?.trafficSplit?.length && worker.activeVersionId) return worker.activeVersionId
   const explicit = sortedVersions.value.find((version) => version.isActive === true)?.versionId
   if (explicit) return explicit
   if (sortedVersions.value.some((version) => typeof version.isActive === 'boolean')) return null
@@ -66,11 +69,18 @@ async function confirmActivate() {
   if (!v || !w || action.pending.value) return
   const done = await action.run(
     () =>
-      consoleApi(
+      consoleApi<{ activated?: boolean }>(
         `/api/v1/cells/${encodeURIComponent(activeCell.value)}/teams/${encodeURIComponent(w.teamId)}/workers/${encodeURIComponent(w.name)}/versions/${encodeURIComponent(v.versionId)}/activate`,
         { method: 'POST' }
       ),
-    { success: t('deployments.activated', { version: v.versionId, name: w.name }) }
+    {
+      // 202: the cell has not confirmed the switch yet, so do not claim it.
+      success: (result) =>
+        t(
+          result.activated === false ? 'deployments.activationPending' : 'deployments.activated',
+          { version: v.versionId, name: w.name }
+        ),
+    }
   )
   if (done === undefined) return
   activateTarget.value = null
@@ -154,6 +164,7 @@ async function refreshSplitStats() {
       })
     splitStats.value = out
   } catch {
+    // ignore: error rates are optional; the split banner shows weights alone when log stats are unavailable.
     splitStats.value = null
   }
 }
@@ -226,7 +237,7 @@ async function submitSplit() {
   // configuration-mismatch guidance is the actionable part).
   const done = await action.run(
     () =>
-      consoleApi(
+      consoleApi<{ activated?: boolean }>(
         `/api/v1/cells/${encodeURIComponent(activeCell.value)}/teams/${encodeURIComponent(w.teamId)}/workers/${encodeURIComponent(w.name)}/versions/${encodeURIComponent(primary.versionId)}/activate`,
         {
           method: 'POST',
@@ -239,7 +250,12 @@ async function submitSplit() {
           },
         }
       ),
-    { success: t('deployments.splitUpdated', { name: w.name }) }
+    {
+      success: (result) =>
+        t(result.activated === false ? 'deployments.splitPending' : 'deployments.splitUpdated', {
+          name: w.name,
+        }),
+    }
   )
   if (done === undefined) return
   splitOpen.value = false
@@ -431,7 +447,7 @@ useVisiblePolling(
               {{ pubByVersion.get(v.versionId)!.ackStatus.toLowerCase() }} · rev {{ pubByVersion.get(v.versionId)!.revision }}
             </template>
             <span v-else-if="publicationsError" class="muted">{{ t('common.unavailable') }}</span>
-            <span v-else-if="publicationsPending" class="muted">{{ t('deployments.loading') }}</span>
+            <UiSkeleton v-else-if="publicationsPending" width="90px" :label="t('deployments.loading')" />
             <span v-else class="muted">—</span>
           </td>
           <td>

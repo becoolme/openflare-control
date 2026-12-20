@@ -14,6 +14,8 @@ const range = ref<MetricRange['key']>(DEFAULT_METRIC_RANGE)
 const node = ref('')
 const data = ref<HostMetricsInfo | null>(null)
 const pending = ref(false)
+/** The node whose series `data` holds: another node's charts are not its own. */
+const loadedNode = ref('')
 const error = ref<string | null>(null)
 let seq = 0
 
@@ -27,6 +29,7 @@ async function load() {
     })
     if (mine === seq) {
       data.value = res
+      loadedNode.value = node.value || res.nodes[0] || ''
       error.value = null
     }
   } catch (e) {
@@ -40,6 +43,7 @@ onMounted(() => void load())
 
 const nodes = computed(() => data.value?.nodes ?? [])
 const activeNode = computed(() => node.value || nodes.value[0] || '')
+const nodeLoading = computed(() => pending.value && loadedNode.value !== activeNode.value)
 const nodeChoice = computed({
   get: () => activeNode.value,
   set: (v: string) => {
@@ -78,6 +82,7 @@ const percent = (v: number) => `${(v * 100).toFixed(1)}%`
       </div>
       <div class="pnl-acts">
         <UiSelect v-model="nodeChoice" :aria-label="t('hosts.node')" :disabled="!nodes.length">
+          <option v-if="pending && !data" value="" disabled>{{ t('common.loading') }}</option>
           <option v-for="n in nodes" :key="n" :value="n">{{ n }}</option>
         </UiSelect>
         <MetricRangePicker v-model="range" />
@@ -94,7 +99,7 @@ const percent = (v: number) => `${(v * 100).toFixed(1)}%`
       <span class="dim">{{ error }}</span>
       <UiButton variant="secondary" size="sm" :disabled="pending" @click="load()">{{ t('common.retry') }}</UiButton>
     </section>
-    <UiSkeletonPage v-if="pending && !data" :label="t('hosts.loading')" />
+    <UiSkeletonPage v-if="(pending && !data) || nodeLoading" :label="t('hosts.loading')" />
     <p
       v-else-if="data && !nodes.length"
       class="card pnl-empty"

@@ -37,7 +37,7 @@ if (base.status === 0) {
 
 for (const lane of minimums.lanes) {
   const started = Date.now()
-  let output = ''
+  let output
   let exitCode = 0
   try {
     output = execFileSync(lane.command[0], lane.command.slice(1), {

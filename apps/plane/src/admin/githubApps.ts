@@ -173,7 +173,10 @@ export function registerGitHubApps(app: Hono, deps: AdminDeps): void {
     requireMaster(c, deps)
     const list = await rows(
       deps,
-      `select * from plane_github_apps where status='ACTIVE' order by created_at asc`
+      `select app_id, slug, owner_login, owner_type, credential_source, status,
+              private_key_enc, webhook_secret_enc, client_id, client_secret_enc,
+              created_at, updated_at
+         from plane_github_apps where status='ACTIVE' order by created_at asc limit 2000`
     )
     return c.json({ data: { apps: list.map(mapGitHubApp) } })
   })

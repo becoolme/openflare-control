@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 /** Notification channels: signed webhooks, Slack, Discord, Gotify, Telegram, ntfy,
  *  Pushover, Lark, Mattermost and email, per team or
  *  installation-wide. Events fan out through the plane's outbox with retries;
@@ -98,7 +99,8 @@ const { data: catalog, pending: catalogPending, error: catalogError, refresh: re
   )
 )
 const { data, pending, error, refresh } = useLazyAsyncData(
-  'notification-channels',
+  // Keyed per scope, so one scope's channels never stand in for another's.
+  () => `notification-channels:${scope.value}`,
   () => consoleApi<Channel[]>(base.value),
   { watch: [base] }
 )
@@ -116,6 +118,16 @@ const url = ref('')
 const recipients = ref('')
 const picked = reactive<Record<string, boolean>>({})
 const createError = ref<string | null>(null)
+const createDirty = computed(
+  () =>
+    showCreate.value &&
+    (kind.value !== 'webhook' ||
+      name.value !== '' ||
+      url.value !== '' ||
+      recipients.value !== '' ||
+      Object.values(picked).some(Boolean))
+)
+useDirtyGuard(createDirty, { contextSensitive: false })
 const revealed = ref<{ name: string; secret: string } | null>(null)
 
 const URL_PLACEHOLDERS: Record<string, string> = {
@@ -351,6 +363,7 @@ async function copySecret(secret: string) {
       <span class="muted sm">{{ t('notifications.scope') }}</span>
       <UiSelect v-model="scope" :aria-label="t('notifications.scopeAria')" style="width: 260px">
         <option value="">{{ t('notifications.installationWide') }}</option>
+        <option v-if="teamsPending && !teams.length" disabled value="__loading">{{ t('common.loading') }}</option>
         <option v-for="team in teams" :key="team.teamId" :value="team.teamId">{{ t('notifications.teamOption', { name: team.name || team.teamId }) }}</option>
       </UiSelect>
       <UiButton v-if="!scope && activeTeam" size="sm" @click="scope = activeTeam">{{ t('notifications.useActiveTeam') }}</UiButton>
@@ -386,7 +399,7 @@ async function copySecret(secret: string) {
             <option value="pushover">Pushover</option>
             <option value="lark">Lark</option>
             <option value="mattermost">Mattermost</option>
-            <option value="email" :disabled="!smtpConfigured">{{ t('notifications.email') }}{{ smtpConfigured ? '' : t('notifications.emailNotConfiguredSuffix') }}</option>
+            <option value="email" :disabled="!smtpConfigured">{{ t('notifications.email') }}{{ !catalog || smtpConfigured ? '' : t('notifications.emailNotConfiguredSuffix') }}</option>
           </UiSelect>
         </label>
         <label class="control-field">{{ t('common.name') }}<input v-model="name" required maxlength="80" class="inp" placeholder="ops-alerts"></label>

@@ -22,6 +22,8 @@ import {
   validateGitBindingDraftFields,
   type GitBindingValidationField,
 } from '~/utils/gitDeploy'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { sameVersionValue } from '~/utils/versionDiff'
 import {
   appGitBindingPayload,
   appGitDraftFrom,
@@ -63,6 +65,7 @@ const editing = ref(false)
 const confirmDisconnect = ref(false)
 const browsing = ref(false)
 const draft = reactive<AppGitBindingDraft>(appGitDraftFrom(null))
+const draftBaseline = ref<AppGitBindingDraft>(appGitDraftFrom(null))
 /** Newest first; a stored value outside the list stays selectable. */
 const nodeVersionOptions = computed(() => {
   const versions = [...NODE_BASE_IMAGE_VERSIONS].reverse() as string[]
@@ -175,7 +178,10 @@ const submitLabel = computed(() =>
 
 function applyDraft(next: AppGitBindingDraft) {
   Object.assign(draft, next)
+  draftBaseline.value = JSON.parse(JSON.stringify(next)) as AppGitBindingDraft
 }
+const sourceDirty = computed(() => showForm.value && !sameVersionValue(draft, draftBaseline.value))
+useDirtyGuard(sourceDirty)
 
 function isMissingBinding(e: unknown): boolean {
   return (

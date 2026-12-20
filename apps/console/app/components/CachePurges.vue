@@ -86,7 +86,7 @@ onMounted(refresh)
     <header class="pnl-h"
       ><h3 class="pnl-t">Workers Cache</h3><span class="pnl-sub">Purge cached responses</span>
       <div class="pnl-acts"
-        ><UiButton size="sm" :disabled="busy" @click="refresh"
+        ><UiButton size="sm" :loading="busy" @click="refresh"
           ><UiIcon name="redo" :size="12" />Refresh</UiButton
         ></div
       ></header
@@ -153,9 +153,7 @@ onMounted(refresh)
         ></tbody
       >
     </table>
-    <p v-else-if="busy && !history.length" role="status" class="pnl-empty">
-      Loading purge history…
-    </p>
+    <UiSkeleton v-else-if="busy && !history.length" :lines="3" label="Loading purge history…" />
     <p v-else-if="loaded && !error" class="pnl-empty">No purges yet.</p>
   </section>
 </template>

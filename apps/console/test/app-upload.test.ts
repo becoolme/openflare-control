@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import NewContainerPage from '~/pages/apps/new.vue'
 import AppUploadPanel from '~/components/AppUploadPanel.vue'
 import AppUploadDropZone from '~/components/AppUploadDropZone.vue'
+import I18nText from '~/components/I18nText.vue'
 import UiBadge from '~/components/ui/Badge.vue'
 import UiBanner from '~/components/ui/Banner.vue'
 import UiButton from '~/components/ui/Button.vue'
@@ -25,6 +26,7 @@ import UiSegment from '~/components/ui/Segment.vue'
 import UiSegmented from '~/components/ui/Segmented.vue'
 import ContainerSpecForm from '~/components/ContainerSpecForm.vue'
 import { useAction } from '~/composables/useAction'
+import { dirtyGuardActive } from '~/composables/useDirtyGuard'
 import {
   appUploadPath,
   buildContextOversizeMessage,
@@ -133,6 +135,7 @@ const globalComponents = {
   NuxtLink,
   AppUploadDropZone,
   AppUploadPanel,
+  I18nText,
   UiBadge,
   UiBanner,
   UiButton,
@@ -804,38 +807,25 @@ describe('new app upload card', () => {
     expect(w.find('[data-source-chooser]').exists()).toBe(true)
   })
 
-  it('asks in an alert dialog before a route guard discards the packed upload context', async () => {
+  it('registers a packed upload context with the shared dirty guard', async () => {
     const w = mountPage(NewContainerPage)
     await flushPromises()
+    expect(dirtyGuardActive.value).toBe(false)
     await w.get('[data-upload-card] [data-upload-drop]').trigger('drop', {
       dataTransfer: { items: [droppedFile('Dockerfile', Dockerfile)] },
     })
     await flushPromises()
     expect(w.find('[data-upload-page]').exists()).toBe(true)
-    const guard = mocks.leaveGuards.at(-1)!
-    const alertDialog = () => w.get('[role="alertdialog"]')
-    const dialogButton = (text: string) =>
-      alertDialog()
-        .findAll('button')
-        .find((button) => button.text() === text)!
+    expect(dirtyGuardActive.value).toBe(true)
 
-    const declined = guard()
-    await flushPromises()
-    expect(alertDialog().text()).toContain('Discard unsaved changes?')
-    expect(alertDialog().text()).toContain('Discarding it cannot be undone.')
-    await dialogButton('Cancel').trigger('click')
-    await flushPromises()
-    expect(await declined).toBe(false)
+    // The page-local guard still only blocks in-flight work; the dirty
+    // confirmation itself is owned by the shared route middleware.
+    const guard = mocks.leaveGuards.at(-1)!
+    expect(await guard()).toBe(true)
     expect(w.find('[role="alertdialog"]').exists()).toBe(false)
     expect(w.find('[data-upload-page]').exists()).toBe(true)
-
-    const accepted = guard()
-    await flushPromises()
-    await dialogButton('Discard upload').trigger('click')
-    await flushPromises()
-    expect(await accepted).toBe(true)
-    expect(w.find('[role="alertdialog"]').exists()).toBe(false)
-    expect(w.find('[data-upload-page]').exists()).toBe(false)
+    w.unmount()
+    expect(dirtyGuardActive.value).toBe(false)
   })
 
   it('does not accept a drop while image builds are disabled', async () => {

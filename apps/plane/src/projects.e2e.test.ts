@@ -200,6 +200,19 @@ maybe('projects and environments e2e', () => {
     expect((await assign(otherCell, 'jobs')).status).toBe(200)
     // Re-assigning a worker to its own environment is a no-op, not a clash.
     expect((await assign(cell, 'api')).status).toBe(200)
+    // Worker reads expose the project membership for the console list and overview.
+    const detail = await call('GET', `/api/v1/cells/${cell}/teams/${team}/workers/api`)
+    expect(detail.status).toBe(200)
+    expect(detail.body.data.worker).toMatchObject({
+      projectName: 'web',
+      environmentName: 'production',
+    })
+    const list = await call('GET', `/api/v1/cells/${cell}/workers`)
+    expect(list.status).toBe(200)
+    expect(list.body.data.workers.find((w: any) => w.name === 'api')).toMatchObject({
+      projectName: 'web',
+      environmentName: 'production',
+    })
     // Environments are created on demand by the compat view.
     expect((await assign(otherCell, 'jobs', 'preview')).status).toBe(200)
     expect((await assign(otherCell, 'jobs')).status).toBe(200)

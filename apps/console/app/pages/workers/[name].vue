@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { workerPath } from '~/utils/workerPath'
 import { declaredContainerClasses } from '~/utils/containers'
+import { sameVersionValue } from '~/utils/versionDiff'
 import { useI18n } from '~/composables/useI18n'
+import { confirmDirtyDiscard, useDirtyGuard } from '~/composables/useDirtyGuard'
 import { apiDeployTemplate, type DeploySourceInput } from '~/composables/useConsoleApi'
 /**
  * Worker detail shell. Resolves the real worker by name (no fixture
@@ -15,7 +17,7 @@ definePageMeta({ key: (route) => JSON.stringify([(route.params as { name?: strin
 const router = useRouter()
 const name = computed(() => String((route.params as { name?: string }).name))
 const { detail, pending, error, notFound, refresh } = useWorkerDetail(name)
-const { activeCell, cells } = useCellSelection()
+const { activeCell, cells, resolving: cellResolving } = useCellSelection()
 const { has } = useCellCapabilities()
 const action = useAction()
 
@@ -82,7 +84,6 @@ async function resumeTemplate() {
 
 /* deploy dialog: paste or edit worker source, deploys through deploy-source */
 const deployOpen = ref(false)
-const confirmCloseDeployOpen = ref(false)
 const modules = ref<DeploySourceInput['modules']>([])
 const mainModule = ref('')
 const loadingModule = ref(false)
@@ -93,6 +94,8 @@ const activate = ref(true)
 const currentConfig = ref<Record<string, unknown>>({})
 const configEdits = ref<Record<string, unknown>>({})
 const invalidConfig = ref(false)
+const assetDirectoryDirty = ref(false)
+const versionSettingsDirty = ref(false)
 const unsupportedJson = computed(() => {
   const json = configEdits.value.jsonVars ?? currentConfig.value.jsonVars
   return !!json && typeof json === 'object' && Object.keys(json).length > 0 &&
@@ -107,27 +110,28 @@ const deployDirty = computed(
     ((initialModulesJson.value !== null &&
         JSON.stringify(modules.value) !== initialModulesJson.value) ||
       (initialMainModule.value !== null && mainModule.value !== initialMainModule.value) ||
-      Object.keys(configEdits.value).length > 0)
+      Object.entries(configEdits.value).some(
+        ([key, value]) => !sameVersionValue(value, currentConfig.value[key])
+      ) ||
+      assetDirectoryDirty.value ||
+      versionSettingsDirty.value)
 )
+useDirtyGuard(deployDirty)
 function closeDeploy() {
   if (action.pending.value) return
-  if (deployDirty.value) {
-    confirmCloseDeployOpen.value = true
+  if (!deployDirty.value) {
+    deployOpen.value = false
     return
   }
-  deployOpen.value = false
-}
-
-function discardDeployChanges() {
-  confirmCloseDeployOpen.value = false
-  deployOpen.value = false
+  void confirmDirtyDiscard().then((confirmed) => {
+    if (confirmed) deployOpen.value = false
+  })
 }
 const assetDirectory = useTemplateRef('assetDirectory')
 let editorGeneration = 0
 watch([name, activeCell, () => route.query.team], () => {
   editorGeneration++
   deployOpen.value = false
-  confirmCloseDeployOpen.value = false
 })
 const deployError = ref<string | null>(null)
 const DEFAULT_SOURCE =
@@ -143,6 +147,8 @@ async function openDeploy(field?: string) {
   currentConfig.value = {}
   configEdits.value = {}
   invalidConfig.value = false
+  assetDirectoryDirty.value = false
+  versionSettingsDirty.value = false
   loadingModule.value = false
   deployError.value = null
   initialModulesJson.value = null
@@ -253,7 +259,7 @@ async function submitDelete() {
 </script>
 
 <template><div class="wrap" style="display: flex; flex-direction: column; gap: 18px">
-    <UiSkeletonPage v-if="pending && !detail" :label="t('worker.loading')" />
+    <UiSkeletonPage v-if="(pending || cellResolving) && !detail" :label="t('worker.loading')" />
     <div v-else-if="notFound" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('worker.notFound') }}</h1>
       <p class="muted" style="font-size: 13.5px">{{ t('worker.notFoundBody', { name, cell: activeCell ?? '' }) }}</p>
@@ -348,8 +354,8 @@ async function submitDelete() {
             </label>
             <span v-if="selectedModule && 'dataBase64' in selectedModule" class="pnl-note">{{ t('worker.binaryModule', { name: selectedModule.name }) }}</span>
             <WorkerModules v-if="modules.length" v-model="modules" v-model:main="mainModule" v-model:selected="selectedFile" v-model:loading="loadingModule" />
-            <WorkerVersionSettings v-if="modules.length" v-model="configEdits" v-model:invalid="invalidConfig" :worker="worker.name" :current="currentConfig" :cell="activeCell" :team="worker.teamId" :worker-id="worker.workerId" :initial-field="deployField" />
-            <WorkerAssetDirectory v-if="modules.length" ref="assetDirectory" :cell="activeCell" :team="worker.teamId" :worker="worker.name" :config="{ ...currentConfig, ...configEdits }" :busy="action.pending.value" />
+            <WorkerVersionSettings v-if="modules.length" v-model="configEdits" v-model:invalid="invalidConfig" :worker="worker.name" :current="currentConfig" :cell="activeCell" :team="worker.teamId" :worker-id="worker.workerId" :initial-field="deployField" @dirty="versionSettingsDirty = $event" />
+            <WorkerAssetDirectory v-if="modules.length" ref="assetDirectory" :cell="activeCell" :team="worker.teamId" :worker="worker.name" :config="{ ...currentConfig, ...configEdits }" :busy="action.pending.value" @dirty="assetDirectoryDirty = $event" />
             <p v-if="unsupportedJson" role="status" class="pnl-note">{{ t('worker.jsonCandidate') }}</p>
             <p v-if="deployError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ deployError }}</p>
             </div>
@@ -359,37 +365,6 @@ async function submitDelete() {
               <UiButton variant="primary" type="submit" :disabled="action.pending.value || loadingSource || loadingModule || invalidConfig || (activate && unsupportedJson) || !modules.length">{{ action.pending.value ? t('worker.saving') : activate ? t('worker.deploy') : t('worker.saveVersion') }}</UiButton>
             </div>
           </form>
-    </UiDialog>
-
-    <UiDialog
-      :open="confirmCloseDeployOpen"
-      :title="t('common.discardUnsavedTitle')"
-      width="420px"
-      alert
-      top
-      :static="action.pending.value"
-      @close="confirmCloseDeployOpen = false"
-    >
-      <div class="dlg-body">
-        <p class="muted" style="font-size: 13px; margin: 0">{{
-          t('worker.discardDeployChanges')
-        }}</p>
-        <div class="dlg-acts">
-          <UiButton
-            variant="secondary"
-            :disabled="action.pending.value"
-            @click="confirmCloseDeployOpen = false"
-            >{{ t('common.cancel') }}</UiButton
-          >
-          <UiButton
-            variant="primary"
-            style="background: var(--err)"
-            :disabled="action.pending.value"
-            @click="discardDeployChanges"
-            >{{ t('worker.discardDeployAction') }}</UiButton
-          >
-        </div>
-      </div>
     </UiDialog>
 
     <!-- delete confirmation -->

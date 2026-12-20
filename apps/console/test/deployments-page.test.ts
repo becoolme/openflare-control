@@ -21,6 +21,7 @@ const consoleApiMock = vi.fn()
 const useWorkerDetailMock = vi.fn()
 const useCellSelectionMock = vi.fn()
 const useActionMock = vi.fn()
+const successMock = vi.fn()
 vi.stubGlobal('consoleApi', consoleApiMock)
 vi.stubGlobal('useWorkerDetail', useWorkerDetailMock)
 vi.stubGlobal('useCellSelection', useCellSelectionMock)
@@ -101,6 +102,7 @@ describe('worker deployments publications', () => {
     detailPending.value = false
     activeCell.value = 'cell-1'
     consoleApiMock.mockReset()
+    successMock.mockReset()
     refreshDetail.mockReset()
     useWorkerDetailMock.mockReturnValue({
       detail,
@@ -111,11 +113,18 @@ describe('worker deployments publications', () => {
     useActionMock.mockReturnValue({
       pending: actionPending,
       error: ref(null),
-      run: async (fn: () => Promise<unknown>) => fn(),
+      run: async (
+        fn: () => Promise<unknown>,
+        opts: { success?: string | ((result: unknown) => string) } = {}
+      ) => {
+        const result = await fn()
+        successMock(typeof opts.success === 'function' ? opts.success(result) : opts.success)
+        return result
+      },
     })
     consoleApiMock.mockImplementation((path: string) => {
       if (path.includes('/publications')) return Promise.resolve({ publications: [publication] })
-      if (path.includes('/activate')) return Promise.resolve({})
+      if (path.includes('/activate')) return Promise.resolve({ activated: false })
       return Promise.reject(new Error(`unexpected ${path}`))
     })
   })
@@ -216,6 +225,10 @@ describe('worker deployments publications', () => {
     await dialogButton('Activate').trigger('click')
     await flush()
     expect(activateCalls()).toBe(1)
+    // The cell has not confirmed the switch, so the toast must not claim it.
+    expect(successMock).toHaveBeenCalledWith(
+      'version-1 was published for worker-a; the cell has not confirmed it yet'
+    )
     expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
     expect(refreshDetail).toHaveBeenCalled()
     expect(publicationCalls()).toBe(4)
@@ -499,6 +512,45 @@ describe('worker deployments publications', () => {
       ],
     })
     expect(refreshDetail).toHaveBeenCalled()
+  })
+
+  it.each([
+    [{ activated: false }, 'the cell has not confirmed it yet'],
+    [{ activated: true }, 'Traffic split updated'],
+  ])('reports the split outcome for %j', async (response, message) => {
+    detail.value = {
+      ...workerDetail,
+      worker: { ...workerDetail.worker, activeVersionId: 'version-1' },
+      versions: [
+        {
+          versionId: 'version-2',
+          status: 'UPLOADED',
+          isActive: false,
+          createdAt: '2026-01-02T00:00:00.000Z',
+        },
+        {
+          versionId: 'version-1',
+          status: 'ACTIVE',
+          isActive: true,
+          createdAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+    }
+    consoleApiMock.mockImplementation((path: string) =>
+      Promise.resolve(path.includes('/activate') ? response : { publications: [publication] })
+    )
+    const wrapper = mountPage()
+    await flush()
+    const click = async (label: string) => {
+      await wrapper
+        .findAll('button')
+        .find((button) => button.text() === label)!
+        .trigger('click')
+      await flush()
+    }
+    await click('Split…')
+    await click('Apply split')
+    expect(successMock).toHaveBeenCalledWith(expect.stringContaining(message))
   })
 
   it('disables apply while the weights do not total 100', async () => {

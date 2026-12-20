@@ -81,6 +81,7 @@ maybe('management API e2e', () => {
       adminToken: TOKEN,
       secrets: TEST_SECRETS_CIPHER,
       signing: resolvePlaneSigningKey('e2e-signing-secret-0123456789abcdef'),
+      activationAckTimeoutMs: 0,
     })
     await provisionCellToken(cell)
   })
@@ -572,7 +573,7 @@ maybe('management API e2e', () => {
           {}
         )
       ).status
-    ).toBe(200)
+    ).toBe(202)
 
     const detail = await call('GET', `${base}/teams/${team}/workers/${worker}`)
     expect(detail.status).toBe(200)

@@ -75,12 +75,15 @@ export function registerContainers(app: Hono, deps: AdminDeps): void {
         : await rows(
             deps,
             `select c.container_id, c.team_id, c.name, c.status, c.updated_at, d.spec,
+                    m.stack_id, m.service_key, m.primary_service, st.source as stack_source,
                     p.name as project_name, e.name as environment_name,
                     coalesce((select jsonb_agg(jsonb_build_object('hostname', h.hostname,
                                 'portName', h.container_port, 'status', h.status) order by h.hostname)
                                 from plane_hostnames h where h.container_id=c.container_id),
                              '[]'::jsonb) as hostnames
                from plane_containers c
+               left join plane_container_stack_members m on m.container_id=c.container_id
+               left join plane_container_stacks st on st.stack_id=m.stack_id
                left join plane_container_deployments d on d.deployment_id=c.active_deployment_id
                join plane_project_environments e on e.environment_id=c.environment_id
                join plane_projects p on p.project_id=e.project_id
@@ -117,6 +120,15 @@ export function registerContainers(app: Hono, deps: AdminDeps): void {
           hostnames: r.hostnames as Array<{ hostname: string; portName: string; status: string }>,
           projectName: String(r.project_name),
           environmentName: String(r.environment_name),
+          stack:
+            r.stack_id == null
+              ? null
+              : {
+                  id: String(r.stack_id),
+                  source: String(r.stack_source),
+                  serviceKey: String(r.service_key),
+                  primary: r.primary_service === true,
+                },
           runtime: runtime.get(String(r.container_id)) ?? null,
           updatedAt: iso(r.updated_at),
           /** Continuous source intent; null when the app runs a manual image. */

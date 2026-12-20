@@ -38,20 +38,28 @@ watch(apiPath, () => void load(), { immediate: true })
 const backups = ref<Map<string, BackupableVolume>>(new Map())
 const backupsLoaded = ref(false)
 const backupsError = ref<string | null>(null)
+const backupsPending = ref(false)
+let backupsSeq = 0
 watch(
   volumes,
   async (list) => {
     if (!list.some((v) => v.volumeId)) return
+    const seq = ++backupsSeq
     backupsLoaded.value = false
     backupsError.value = null
+    backupsPending.value = true
     try {
       const res = await consoleApi<{ volumes: BackupableVolume[] }>('/api/v1/backups/volumes')
+      if (seq !== backupsSeq) return
       backups.value = new Map((res.volumes ?? []).map((b) => [b.volumeId, b]))
       backupsLoaded.value = true
     } catch (e) {
+      if (seq !== backupsSeq) return
       backups.value = new Map()
       backupsLoaded.value = false
       backupsError.value = e instanceof Error ? e.message : String(e)
+    } finally {
+      if (seq === backupsSeq) backupsPending.value = false
     }
   },
   { immediate: true }
@@ -76,13 +84,14 @@ const fmtBytes = (n: number | null | undefined) => (n == null ? '—' : n < 1024
           <td class="num">{{ v.sizeGb }} GB</td>
           <td class="num">{{ fmtBytes(v.usedBytes) }}</td>
           <td>{{ v.readOnly ? 'read-only' : 'read-write' }}</td>
-          <td class="sm" data-backup-policy :title="backupsError ?? undefined">{{ backupOf(v) ? policySummary(backupOf(v)!.policy) : backupsLoaded ? '—' : 'Unavailable' }}</td>
+          <td class="sm" data-backup-policy :title="backupsError ?? undefined"><UiSkeleton v-if="backupsPending && v.volumeId && !backupOf(v)" width="90px" /><template v-else>{{ backupOf(v) ? policySummary(backupOf(v)!.policy) : backupsLoaded ? '—' : 'Unavailable' }}</template></td>
           <td class="sm" data-backup-last>
             <template v-if="backupOf(v)?.lastBackup">
               <span class="st" :class="backupStatusTone(backupOf(v)!.lastBackup!.status)" style="font-size: 12px"><i></i>{{ backupOf(v)!.lastBackup!.status.toLowerCase() }}</span>
               <span class="muted"> {{ fmtDate(backupOf(v)!.lastBackup!.finishedAt ?? backupOf(v)!.lastBackup!.createdAt) }}</span>
               <div v-if="backupOf(v)!.lastBackup!.errorCode" class="mono" style="color: var(--err); font-size: 11.5px">{{ backupOf(v)!.lastBackup!.errorCode }}</div>
             </template>
+            <UiSkeleton v-else-if="backupsPending && v.volumeId && !backupOf(v)" width="90px" />
             <span v-else-if="!backupsLoaded" class="muted" :title="backupsError ?? undefined">Unavailable</span>
             <span v-else class="muted">never</span>
           </td>

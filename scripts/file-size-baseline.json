@@ -1,0 +1,163 @@
+{
+  "schemaVersion": 1,
+  "purpose": "Accepted pre-existing source files over the line-count budget. Entries shrink by splitting files, never grow.",
+  "thresholdLines": 1500,
+  "entries": [
+    {
+      "file": "apps/backup-runner/test/backup.test.mjs",
+      "lines": 1721
+    },
+    {
+      "file": "apps/build-runner/lib/buildkit.mjs",
+      "lines": 2921
+    },
+    {
+      "file": "apps/build-runner/lib/cacheSlots.mjs",
+      "lines": 1828
+    },
+    {
+      "file": "apps/build-runner/test/buildkit.test.mjs",
+      "lines": 3482
+    },
+    {
+      "file": "apps/console/app/composables/useConsoleApi.ts",
+      "lines": 1965
+    },
+    {
+      "file": "apps/console/app/utils/standaloneContainers.ts",
+      "lines": 1780
+    },
+    {
+      "file": "apps/console/test/e2e.backend.test.ts",
+      "lines": 1853
+    },
+    {
+      "file": "apps/console/test/e2e.browser.test.ts",
+      "lines": 2649
+    },
+    {
+      "file": "apps/console/test/e2e.kv-d1.browser.test.ts",
+      "lines": 1513
+    },
+    {
+      "file": "apps/console/test/e2e.r2-queues.browser.test.ts",
+      "lines": 1602
+    },
+    {
+      "file": "apps/console/test/feedback-states.test.ts",
+      "lines": 1563
+    },
+    {
+      "file": "apps/git-runner/test/dockerBuild.test.mjs",
+      "lines": 1822
+    },
+    {
+      "file": "apps/plane/src/admin/mfa.ts",
+      "lines": 1685
+    },
+    {
+      "file": "apps/plane/src/admin/standaloneContainers.ts",
+      "lines": 6799
+    },
+    {
+      "file": "apps/plane/src/adminRoutes.test.ts",
+      "lines": 1938
+    },
+    {
+      "file": "apps/plane/src/authz.e2e.test.ts",
+      "lines": 2475
+    },
+    {
+      "file": "apps/plane/src/composeImport.ts",
+      "lines": 2055
+    },
+    {
+      "file": "apps/plane/src/containerMigrationCutover.e2e.test.ts",
+      "lines": 1540
+    },
+    {
+      "file": "apps/plane/src/gitDeployments.e2e.test.ts",
+      "lines": 2909
+    },
+    {
+      "file": "apps/plane/src/gitPreviews.ts",
+      "lines": 2204
+    },
+    {
+      "file": "apps/plane/src/imageBuilds.e2e.test.ts",
+      "lines": 3868
+    },
+    {
+      "file": "apps/plane/src/imageBuilds.ts",
+      "lines": 2011
+    },
+    {
+      "file": "apps/plane/src/logstore.test.ts",
+      "lines": 1572
+    },
+    {
+      "file": "apps/plane/src/main.ts",
+      "lines": 1515
+    },
+    {
+      "file": "apps/plane/src/mcp.e2e.test.ts",
+      "lines": 1882
+    },
+    {
+      "file": "apps/plane/src/mcp/oauth.ts",
+      "lines": 1982
+    },
+    {
+      "file": "apps/plane/src/openapi/schemas.ts",
+      "lines": 1833
+    },
+    {
+      "file": "apps/plane/src/r2S3.ts",
+      "lines": 1615
+    },
+    {
+      "file": "apps/plane/src/services.e2e.test.ts",
+      "lines": 2019
+    },
+    {
+      "file": "apps/plane/src/standaloneContainers.e2e.test.ts",
+      "lines": 4536
+    },
+    {
+      "file": "apps/plane/src/versionFields.e2e.test.ts",
+      "lines": 2233
+    },
+    {
+      "file": "apps/plane/src/volumeBackups.e2e.test.ts",
+      "lines": 3174
+    },
+    {
+      "file": "apps/updater/lib/update.mjs",
+      "lines": 2703
+    },
+    {
+      "file": "apps/updater/test/update.test.mjs",
+      "lines": 2860
+    },
+    {
+      "file": "packages/control/src/computeDesired.ts",
+      "lines": 2037
+    },
+    {
+      "file": "scripts/all-in-one-reconcile.mjs",
+      "lines": 1703
+    },
+    {
+      "file": "scripts/of-k8s-check.mjs",
+      "lines": 2895
+    },
+    {
+      "file": "scripts/test/all-in-one-compose.test.mjs",
+      "lines": 1956
+    },
+    {
+      "file": "scripts/test/all-in-one-reconcile.test.mjs",
+      "lines": 1583
+    }
+  ]
+}

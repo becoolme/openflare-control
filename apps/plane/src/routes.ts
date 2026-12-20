@@ -22,6 +22,7 @@ import { buildManagementCatalog } from './mcp/catalog.js'
 import { createOAuthApp, type McpOauthConfig } from './mcp/oauth.js'
 import { createMcpApp } from './mcp/server.js'
 import { registerInternalBackupRoutes } from './internal/backupRoutes.js'
+import { registerR2S3 } from './r2S3.js'
 import { registerInternalCellRoutes } from './internal/cellRoutes.js'
 import { registerInternalBuildRegistryRevisionRoutes } from './internal/buildRegistryRevisionRoutes.js'
 
@@ -149,6 +150,9 @@ export interface AppDeps {
   /** How long a deploy waits for its pre-deploy volume backups before
       failing (PLANE_PRE_DEPLOY_BACKUP_TIMEOUT_MS, default 15 minutes). */
   preDeployBackupTimeoutMs?: number
+  /** Bounded wait for the cell controller's publication ACK after version
+      activation (PLANE_ACTIVATION_ACK_TIMEOUT_MS, default 10 seconds). */
+  activationAckTimeoutMs?: number
   /** Plane-private quick-action artifact bytes (large browser-run results). */
   browserRunArtifactStore?: import('./browserRunArtifacts.js').BrowserRunArtifactStore
   d1TransferArtifactStore?: import('./d1TransferArtifacts.js').D1TransferArtifactStore
@@ -206,6 +210,8 @@ export interface AppDeps {
       timing configuration and the sweep cadence read paths use for
       staleness derivation. */
   notifications?: import('./notifications/outbox.js').NotificationsConfig
+  /** Network/test transport for batched worker-log export destinations. */
+  logExports?: import('./logExport/config.js').LogExportTransportConfig
   tlsVerification?: {
     probe: import('./tlsProbe.js').TlsProbeFn
     probeConfig: import('./tlsProbe.js').TlsProbeConfig
@@ -334,6 +340,7 @@ export function createApp(deps: AppDeps): Hono {
   })
 
   registerInternalBackupRoutes(app, { ...deps, gitRunnerToken, buildRunnerToken })
+  registerR2S3(app, sharedDeps)
 
   // The route index the cell-router fleet polls: worker hostname → cell →
   // upstream endpoint. Rows are exactly the hostnames the owning cell's
@@ -373,6 +380,9 @@ export function createApp(deps: AppDeps): Hono {
         metrics: deps.metrics.ingestWriterStatus(),
         logs: deps.logstore?.ingestWriterStatus() ?? null,
       },
+      ingestReaders: {
+        logs: deps.logstore?.readerStatus() ?? null,
+      },
     })
   )
 
@@ -383,10 +393,15 @@ export function createApp(deps: AppDeps): Hono {
   if (deps.prometheus) {
     app.route(
       '/',
-      createPrometheusApp(deps.metrics, deps.prometheus, () => [
-        { writer: 'metrics', ...deps.metrics.ingestWriterStatus() },
-        ...(deps.logstore ? [{ writer: 'logs', ...deps.logstore.ingestWriterStatus() }] : []),
-      ])
+      createPrometheusApp(
+        deps.metrics,
+        deps.prometheus,
+        () => [
+          { writer: 'metrics', ...deps.metrics.ingestWriterStatus() },
+          ...(deps.logstore ? [{ writer: 'logs', ...deps.logstore.ingestWriterStatus() }] : []),
+        ],
+        () => (deps.logstore ? [{ reader: 'logs', ...deps.logstore.readerStatus() }] : [])
+      )
     )
   }
 

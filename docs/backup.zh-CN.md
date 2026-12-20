@@ -186,6 +186,12 @@ restore.sh 在全新机器上执行线性流程：解包 → 恢复安装器状�
 
 apply 在 cell 上重新检查目标卷归属、运行中的写者、暂存卷标签和排他性。它先把当前内容复制到带 `openflare.prerestore.*` 标签的恢复前备份卷（按 `preRestoreGraceDays` 保留），再清空目标并把暂存内容换入；复制失败会回滚到恢复前备份。成功后 apply 结果记录恢复前备份卷名，目标容器可以重新启动。未知归属、无标签或所有权冲突的卷永远是冲突，不会被当作“可清理对象”。
 
+离线后备脚本 `restore-volume.sh` 的限制比 cell 恢复路径更严格：
+
+- 宿主机需要 `docker` 和 `python3`；缺少 `age` 或 `zstd` 时会用一次性容器补齐，私钥不会挂载进联网的步骤。
+- 归档只能包含普通文件和目录。含符号链接、硬链接、设备或 FIFO 的归档会被整体拒绝，目标卷不受影响；这类卷请使用上面的 cell 恢复路径。
+- 恢复后的文件和目录属主统一为 `root:root`，setuid/setgid 位会被清除。容器以非 root 用户运行时，启动前需要自行 `chown` 卷内容。
+
 状态读取接口还有 `GET /api/v1/backups/volumes/:volumeId/restores`。这些接口使用 `backups:read` / `backups:write`；prepare/apply 都是 step-up 操作，apply 为 critical。失败状态保留 `E_VOLUME_RESTORE_*`（cell）或 `OF_VOLUME_RESTORE_*`（plane）错误码；prepare/apply 操作卡住会随过期清扫进入 `EXPIRED`。
 
 ## 关键边界

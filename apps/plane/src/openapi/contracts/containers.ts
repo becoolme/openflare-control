@@ -19,6 +19,7 @@ import {
   rotateContainerStackSharedValueInput,
   updatePublicPortInput,
 } from '../../admin/standaloneContainers.js'
+import { moveContainerInput } from '../../admin/containerMove.js'
 import { createFromCatalogTemplateInput } from '../../appCatalog.js'
 import { containerExecInput } from '../../containerExec.js'
 import { rollbackContainerInput, rollbackRetentionInput } from '../../containerRollbackPlanner.js'
@@ -61,6 +62,7 @@ import {
   ContainerRollbackEnvDiff,
   ContainerRollbackPlan,
   ContainerSecretReveal,
+  ContainerStackMembership,
   ContainerStackSharedValueRotation,
   ContainerWarning,
   DomainConnectOffer,
@@ -252,6 +254,23 @@ export const containersContracts: Record<string, OperationContract> = {
   [`GET ${C}/:name`]: {
     summary: 'Get a standalone container',
     response: z.looseObject({ container: Container }),
+  },
+
+  [`POST ${C}/:name/move`]: {
+    summary: 'Move a standalone container to an existing project environment',
+    description:
+      'Changes project/environment membership without deleting or recreating the container. The target ' +
+      'must already exist (404 `OF_ENVIRONMENT_NOT_FOUND`); moving never creates a project or environment. ' +
+      'The container does not have to be stopped: the same active deployment is republished with the new ' +
+      'environment as its network identity, so internal environment-scoped service discovery is registered ' +
+      'in the target network when the cell converges. A name already used by a Worker or container in the ' +
+      'target environment answers 409 `OF_ENVIRONMENT_NAME_TAKEN`. A container actively consumed through a ' +
+      'service binding cannot change environment because that binding is environment-scoped; remove the ' +
+      'binding first (409 `OF_CONTAINER_REFERENCED`). A member of a multi-service stack cannot be moved ' +
+      'individually; a single-service stack row follows its container. Moving within the same environment ' +
+      'is accepted as a no-op membership rewrite.',
+    body: moveContainerInput,
+    response: z.looseObject({ container: Container, revision }),
   },
 
   [`POST ${C}/:name/restart`]: {
@@ -842,6 +861,14 @@ export const containersContracts: Record<string, OperationContract> = {
           ),
           projectName: z.string().nullable(),
           environmentName: z.string().nullable(),
+          stack: ContainerStackMembership.pick({
+            id: true,
+            source: true,
+            serviceKey: true,
+            primary: true,
+          })
+            .nullable()
+            .optional(),
           containerId: z.string().optional(),
           teamId: z.string(),
           workerId: z.string().optional(),

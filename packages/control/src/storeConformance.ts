@@ -357,7 +357,8 @@ export async function runStoreConformance(h: StoreConformanceHarness): Promise<v
       throw new Error(
         `store conformance case failed: ${testCase.name}: ${
           error instanceof Error ? error.message : String(error)
-        }`
+        }`,
+        { cause: error }
       )
     }
   }

@@ -2823,7 +2823,6 @@ export class BuildKitExecutor {
     } finally {
       if (cacheFilesystemWatcher !== null) {
         const watch = await cacheFilesystemWatcher.stop()
-        cacheFilesystemWatcher = null
         const limit = this.cacheFilesystemWatchFailure(watch, claim)
         // A stopped worker often makes buildctl fail as an ordinary build or
         // infrastructure error. The safety measurement is the primary fact:

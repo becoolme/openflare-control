@@ -31,7 +31,7 @@ import { assertReleaseCooldownClear, claimHostname, validateManagedHostname } fr
 import { insertAuditEvent } from './audit.js'
 import { mutateCellAndPublish, publishCellInTransaction } from './publish.js'
 import { purgeWorkerMetrics } from './metrics/purge.js'
-import { purgeWorkerLogs } from './logstore/purge.js'
+import { purgeQueuedWorkerLogs } from './logstore/purge.js'
 import type { LogStore } from './logstore/store.js'
 import type { MetricsStore } from './metrics/store.js'
 import { secretContexts } from './secretContexts.js'
@@ -151,6 +151,7 @@ export interface CreateVersionPreviewInput {
   versionIdentifier: string
   ttlSeconds: number
   accessMode: 'TOKEN' | 'PUBLIC'
+  confirmProductionExposure?: boolean
   previewDomain: string | undefined
   reservedWorkerLabels?: readonly string[]
   actorId: string
@@ -166,6 +167,13 @@ export async function createVersionPreview(
   deps: AdminDeps,
   input: CreateVersionPreviewInput
 ): Promise<CreateVersionPreviewResult> {
+  if (input.accessMode === 'PUBLIC' && input.confirmProductionExposure !== true) {
+    throw new OfControlError(
+      400,
+      'accessMode: PUBLIC creates an unauthenticated preview that runs with copied production secrets and shared bindings; acknowledge this by sending confirmProductionExposure: true',
+      'OF_CONFIRMATION_REQUIRED'
+    )
+  }
   if (!input.previewDomain) {
     throw new OfControlError(
       409,
@@ -353,6 +361,15 @@ export async function createVersionPreview(
         ])
       }
 
+      // Carry the source map across to the preview Worker so exception logs
+      // from the preview clone still remap to original source locations.
+      const sourceMapRow = await client.query<{ source_map: string }>(
+        `select source_map from plane_bundle_source_maps
+          where worker_id=$1 and bundle_sha256=$2`,
+        [baseWorkerId, source.bundleSha256]
+      )
+      const sourceMapText = sourceMapRow.rows[0]?.source_map
+
       const selfClasses = new Set<string>(source.exportedClassNames ?? [])
       const selfPrefix = `${baseWorkerId}:`
       const bindings = (source.bindings ?? []).map((binding) => {
@@ -397,6 +414,7 @@ export async function createVersionPreview(
         assetsRunWorkerFirst: source.assetsRunWorkerFirst ?? [],
         ...(source.assetsBasePath ? { assetsBasePath: source.assetsBasePath } : {}),
         ...(selfClasses.size ? { exportedClassNames: [...selfClasses].sort() } : {}),
+        ...(sourceMapText ? { sourceMap: { text: sourceMapText } } : {}),
       } as unknown as VersionBody
 
       const createdVersion = await createVersionInTransaction(
@@ -535,9 +553,9 @@ export async function teardownVersionPreview(
   }
   // Purge even when the worker row is already gone: a retried teardown after
   // a crash between worker deletion and this step must still remove leftover
-  // log rows for the deterministic preview worker id.
+  // log rows; ensureQueued covers an older row already gone.
   try {
-    await purgeWorkerLogs(deps, cellId, workerId)
+    await purgeQueuedWorkerLogs(deps, cellId, workerId, { ensureQueued: true })
   } catch (error) {
     console.warn('version preview worker logs cleanup failed', {
       cell: cellId,

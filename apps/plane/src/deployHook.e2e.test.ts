@@ -74,6 +74,7 @@ maybe('deploy hook e2e', () => {
       adminToken: TOKEN,
       signing: resolvePlaneSigningKey('deploy-hook-signing-000000000001'),
       secrets: createSecretsCipher('deploy-hook-secrets-key-0000001'),
+      activationAckTimeoutMs: 0,
       containerUploadStore: new MemoryContainerUploadStore(),
       imageBuilds: {
         enabled: true,
@@ -246,7 +247,7 @@ maybe('deploy hook e2e', () => {
           `${workers}/${name}/versions/${versionId}/activate`,
           {}
         )
-        expect(activated.status, JSON.stringify(activated.body)).toBe(200)
+        expect(activated.status).toBe(202)
         const restored = await call('GET', `${workers}/${name}/vars`)
         expect(varsByKey(restored)).toEqual({ DELETE_ME: 'version', KEEP: 'version' })
       }
@@ -301,7 +302,7 @@ maybe('deploy hook e2e', () => {
           `${workers}/${name}/versions/${secondVersionId}/activate`,
           {}
         )
-        expect(activated.status, JSON.stringify(activated.body)).toBe(200)
+        expect(activated.status, JSON.stringify(activated.body)).toBe(202)
         expect(activated.body.data.revision).toBeGreaterThan(0)
         releasePause()
         const hooked = await hookPromise

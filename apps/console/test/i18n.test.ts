@@ -2,9 +2,11 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import I18nText from '~/components/I18nText.vue'
 import LanguageSwitcher from '~/components/shell/LanguageSwitcher.vue'
 import { en } from '~/locales/en'
 import { zhCN } from '~/locales/zh-CN'
+import { zhTW } from '~/locales/zh-TW'
 import {
   CRUMB_LABEL_KEYS,
   NAV_FOOTER,
@@ -21,28 +23,53 @@ import {
   useI18n,
 } from '~/composables/useI18n'
 
+function translationKeyLiterals(source: string, alias: 't' | 'tr'): string[] {
+  const keys: string[] = []
+  for (const match of source.matchAll(new RegExp(`\\b${alias}\\(([^,)]*)`, 'g'))) {
+    for (const keyMatch of match[1]!.matchAll(/'([^']+)'/g)) keys.push(keyMatch[1]!)
+  }
+  return keys
+}
+
 const navKey = (key: string) =>
   `nav.${key.replace(/\s+(\w)/g, (_match, letter: string) => letter.toUpperCase())}`
 
 describe('console locale catalogs', () => {
-  it('keeps en and zh-CN on exactly the same keys', () => {
+  it('keeps en, zh-CN and zh-TW on exactly the same keys', () => {
     expect(Object.keys(zhCN).sort()).toEqual(Object.keys(en).sort())
+    expect(Object.keys(zhTW).sort()).toEqual(Object.keys(en).sort())
   })
 
   it('has no empty messages', () => {
-    for (const catalog of [en, zhCN]) {
+    for (const catalog of [en, zhCN, zhTW]) {
       for (const [key, value] of Object.entries(catalog)) {
         expect(value.trim(), key).not.toBe('')
       }
     }
   })
 
-  it('uses the same interpolation placeholders in both locales', () => {
+  it('uses the same interpolation placeholders in every locale', () => {
     const placeholders = (value: string) =>
       [...value.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort()
     for (const key of Object.keys(en) as (keyof typeof en)[]) {
       expect(placeholders(zhCN[key]), key).toEqual(placeholders(en[key]))
+      expect(placeholders(zhTW[key]), key).toEqual(placeholders(en[key]))
     }
+  })
+
+  it('recognizes catalog keys in multiline translation calls', () => {
+    expect(
+      translationKeyLiterals(
+        `const label = tr(\n  'appsNew.createApp'\n)\nconst other = t(\n  condition ? 'appsNew.createApp' : 'appsNew.createdToast'\n)`,
+        'tr'
+      )
+    ).toEqual(['appsNew.createApp'])
+    expect(
+      translationKeyLiterals(
+        `const other = t(\n  condition ? 'appsNew.createApp' : 'appsNew.createdToast'\n)`,
+        't'
+      )
+    ).toEqual(['appsNew.createApp', 'appsNew.createdToast'])
   })
 
   it('resolves every literal catalog key used in app source', () => {
@@ -58,14 +85,40 @@ describe('console locale catalogs', () => {
     }
     walk(appRoot)
     const missing = new Set<string>()
+    const catalogKeys = Object.keys(en)
     for (const file of files) {
-      for (const match of readFileSync(file, 'utf8').matchAll(/\bt\(\s*'([^']+)'/g)) {
+      const source = readFileSync(file, 'utf8')
+      const aliases = /\bt\s*:\s*tr\b/.test(source) ? ['t', 'tr'] : ['t']
+      for (const match of source.matchAll(/<I18nText\b[^>]*\bkeypath="([^"]+)"/g)) {
         const key = match[1]!
-        // Dynamic keys are concatenated from a literal prefix ending in a dot.
-        if (!key.endsWith('.') && !(key in en)) missing.add(`${key} (${file})`)
+        if (!(key in en)) missing.add(`${key} (${file})`)
+      }
+      for (const alias of aliases) {
+        for (const key of translationKeyLiterals(source, alias)) {
+          // Dynamic keys are concatenated from a literal prefix ending in a dot.
+          if (key.includes('.') && !key.endsWith('.') && !(key in en))
+            missing.add(`${key} (${file})`)
+        }
+        for (const match of source.matchAll(
+          new RegExp('\\b' + alias + '\\(\\s*`([^`]+?)\\$\\{', 'g')
+        )) {
+          const prefix = match[1]!
+          if (!catalogKeys.some((key) => key.startsWith(prefix)))
+            missing.add(`${prefix}* (${file})`)
+        }
       }
     }
     expect([...missing]).toEqual([])
+  })
+
+  it('resolves every structured container validation code', () => {
+    const source = readFileSync(join(process.cwd(), 'app/utils/standaloneContainers.ts'), 'utf8')
+    const missing: string[] = []
+    for (const match of source.matchAll(/validationError\(\s*'([^']+)'/g)) {
+      const key = `appsNew.validation.${match[1]!}`
+      if (!(key in en)) missing.push(key)
+    }
+    expect(missing).toEqual([])
   })
 
   it('resolves every static breadcrumb label while dynamic names pass through', () => {
@@ -73,6 +126,7 @@ describe('console locale catalogs', () => {
       const catalogKey = key as keyof typeof en
       expect(en[catalogKey], key).toBe(label)
       expect(zhCN[catalogKey], key).toBeTruthy()
+      expect(zhTW[catalogKey], key).toBeTruthy()
     }
     expect(crumbLabelKey('alpha-main')).toBeNull()
     expect(translate('zh-CN', crumbLabelKey('durable objects')!)).toBe('Durable Objects')
@@ -84,7 +138,7 @@ describe('console locale catalogs', () => {
 
   it('resolves every navigation label and group heading', () => {
     const items = [...NAV_GROUPS.flatMap((group) => group.items), ...NAV_FOOTER, ...NAV_SETTINGS]
-    for (const locale of ['en', 'zh-CN'] as const) {
+    for (const locale of ['en', 'zh-CN', 'zh-TW'] as const) {
       for (const item of items) {
         expect(translate(locale, navKey(item.key)), navKey(item.key)).not.toBe(navKey(item.key))
       }
@@ -103,7 +157,18 @@ describe('locale resolution', () => {
     expect(resolveLocale([])).toBe('en')
     expect(resolveLocale(['en-US', 'de'])).toBe('en')
     expect(resolveLocale(['zh-CN'])).toBe('zh-CN')
-    expect(resolveLocale(['en-US', 'zh-Hant-TW'])).toBe('zh-CN')
+    expect(resolveLocale(['zh'])).toBe('zh-CN')
+    expect(resolveLocale(['zh-SG'])).toBe('zh-CN')
+    expect(resolveLocale(['zh-Hans-CN'])).toBe('zh-CN')
+  })
+
+  it('maps traditional Chinese browser languages to zh-TW', () => {
+    expect(resolveLocale(['en-US', 'zh-Hant-TW'])).toBe('zh-TW')
+    expect(resolveLocale(['zh-TW'])).toBe('zh-TW')
+    expect(resolveLocale(['zh-HK'])).toBe('zh-TW')
+    expect(resolveLocale(['zh-MO'])).toBe('zh-TW')
+    expect(resolveLocale(['zh-Hant'])).toBe('zh-TW')
+    expect(resolveLocale(['en-US', 'zh-CN', 'zh-TW'])).toBe('zh-CN')
   })
 
   it('prefers a saved choice over the browser language', () => {
@@ -111,6 +176,8 @@ describe('locale resolution', () => {
     expect(detectLocale()).toBe('en')
     localStorage.setItem(LOCALE_STORAGE_KEY, 'zh-CN')
     expect(detectLocale()).toBe('zh-CN')
+    localStorage.setItem(LOCALE_STORAGE_KEY, 'zh-TW')
+    expect(detectLocale()).toBe('zh-TW')
     localStorage.removeItem(LOCALE_STORAGE_KEY)
   })
 })
@@ -132,6 +199,62 @@ describe('translate and useI18n', () => {
       '\u56e2\u961f team-a \u5728 cell-a \u4e0a\u8fd8\u6ca1\u6709 Worker — \u53ef\u5728\u4e0a\u65b9\u521b\u5efa\u3002'
     )
     expect(translate('en', 'missing.key')).toBe('missing.key')
+  })
+
+  it('interpolates rich slot content without losing translation order', () => {
+    useI18n().setLocale('zh-CN')
+    const wrapper = mount(I18nText, {
+      props: {
+        keypath: 'appsNew.servedAtFirstPort',
+        params: { hostname: 'api.example.com' },
+      },
+      slots: {
+        hostname: '<span class="mono" data-domain-preview>api.example.com</span>',
+      },
+    })
+    const expected = translate('zh-CN', 'appsNew.servedAtFirstPort', {
+      hostname: 'api.example.com',
+    })
+    expect(wrapper.element.textContent).toBe(expected)
+    expect(wrapper.get('[data-domain-preview]').classes()).toContain('mono')
+
+    const plain = mount(I18nText, {
+      props: {
+        keypath: 'appsNew.servedAtFirstPort',
+        params: { hostname: 'api.example.com' },
+      },
+    })
+    expect(plain.element.textContent).toBe(expected)
+
+    const repeated = mount(I18nText, {
+      props: {
+        keypath: 'appsNew.imageVersionHint',
+        params: { image: 'postgres:17', major: 17 },
+      },
+      slots: {
+        image: '<span class="mono">postgres:17</span>',
+        major: '17',
+      },
+    })
+    expect(repeated.element.textContent).toBe(
+      translate('zh-CN', 'appsNew.imageVersionHint', { image: 'postgres:17', major: 17 })
+    )
+
+    const reordered = mount(I18nText, {
+      props: {
+        keypath: 'appsNew.showMore',
+        params: { count: 3, total: 9 },
+      },
+      slots: {
+        count: '<span data-count>3</span>',
+        total: '<span data-total>9</span>',
+      },
+    })
+    expect(reordered.element.textContent).toBe(
+      translate('zh-CN', 'appsNew.showMore', { count: 3, total: 9 })
+    )
+    expect(reordered.get('[data-total]').text()).toBe('9')
+    expect(reordered.get('[data-count]').text()).toBe('3')
   })
 
   it('persists the choice, updates <html lang> and exposes a reactive locale', () => {
@@ -172,7 +295,6 @@ describe('translate and useI18n', () => {
       'worker.hostnames.dnsLeadAfter',
       'workerSettings.redeploymentQueued',
       'teamMembers.confirmRevokeBody',
-      'worker.files.discardBody',
       'workflows.deleteTitle',
       'workflowDetail.inspectSection',
     ]
@@ -190,12 +312,21 @@ describe('translate and useI18n', () => {
     expect(wrapper.findAll('option').map((option) => option.text())).toEqual([
       'English',
       'Simplified Chinese',
+      'Traditional Chinese',
     ])
     await select.setValue('zh-CN')
     expect(useI18n().locale.value).toBe('zh-CN')
     expect(wrapper.findAll('option').map((option) => option.text())).toEqual([
       'English',
       '\u7b80\u4f53\u4e2d\u6587',
+      '\u7e41\u9ad4\u4e2d\u6587',
+    ])
+    await select.setValue('zh-TW')
+    expect(useI18n().locale.value).toBe('zh-TW')
+    expect(wrapper.findAll('option').map((option) => option.text())).toEqual([
+      'English',
+      '\u7c21\u9ad4\u4e2d\u6587',
+      '\u7e41\u9ad4\u4e2d\u6587',
     ])
   })
 })
@@ -226,6 +357,7 @@ const LOCALIZED_SOURCES = [
   'app/pages/workers/[name]/variables.vue',
   'app/pages/workflows/index.vue',
   'app/pages/workflows/[name].vue',
+  'app/pages/apps/new.vue',
   'app/components/WorkerHostnames.vue',
   'app/components/DomainTable.vue',
   'app/components/GitPreviews.vue',

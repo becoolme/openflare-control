@@ -253,6 +253,7 @@
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations/{migrationId}/confirm-cutover",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations/{migrationId}/rollback",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/move",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restart",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
@@ -543,6 +544,21 @@
       "runtimeSchemas": []
     },
     {
+      "id": "log-exports",
+      "owner": "observability",
+      "api": [
+        "DELETE /api/v1/teams/{teamId}/log-exports/{exportId}",
+        "GET /api/v1/teams/{teamId}/log-exports",
+        "GET /api/v1/teams/{teamId}/log-exports/{exportId}",
+        "PATCH /api/v1/teams/{teamId}/log-exports/{exportId}",
+        "POST /api/v1/teams/{teamId}/log-exports"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
       "id": "maintenance",
       "owner": "maintenance",
       "api": ["POST /api/v1/maintenance/prune"],
@@ -617,6 +633,21 @@
         "POST /api/v1/auth/mfa/totp/confirm",
         "POST /api/v1/auth/verify",
         "POST /api/v1/auth/verify/options"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "mtls-certificates",
+      "owner": "mtls-certificates",
+      "api": [
+        "DELETE /api/v1/teams/{teamId}/mtls-certificates/{certificateId}",
+        "GET /api/v1/teams/{teamId}/mtls-certificates",
+        "GET /api/v1/teams/{teamId}/mtls-certificates/{certificateId}",
+        "POST /api/v1/teams/{teamId}/mtls-certificates",
+        "PUT /api/v1/teams/{teamId}/mtls-certificates/{certificateId}"
       ],
       "bindings": [],
       "runtime": [],
@@ -751,7 +782,10 @@
         "POST /api/v1/cells/{cellId}/r2/buckets/{bucketName}/domains/{hostname}/verify",
         "POST /api/v1/cells/{cellId}/r2/buckets/{bucketName}/ops",
         "POST /api/v1/cells/{cellId}/r2/buckets/{bucketName}/probe",
-        "PUT /api/v1/cells/{cellId}/r2/buckets/{bucketName}/public-access"
+        "PUT /api/v1/cells/{cellId}/r2/buckets/{bucketName}/public-access",
+        "DELETE /api/v1/teams/{teamId}/r2/tokens/{tokenId}",
+        "GET /api/v1/teams/{teamId}/r2/tokens",
+        "POST /api/v1/teams/{teamId}/r2/tokens"
       ],
       "bindings": ["R2"],
       "runtime": ["R2"],
@@ -1120,6 +1154,7 @@
       "management-reads-kv": ["kv"],
       "management-reads-members": ["members"],
       "management-reads-metrics": ["metrics"],
+      "management-reads-mtls-certificates": ["mtls-certificates"],
       "management-reads-pg": ["pg"],
       "management-reads-projects": ["projects"],
       "management-reads-queues": ["queues"],
@@ -1154,6 +1189,7 @@
       ],
       "integrated-metrics": ["r2", "usage"],
       "r2-public-domains": ["r2"],
+      "r2-s3-compatible-api": ["r2"],
       "queue-delay": ["queues"],
       "queue-message": ["queues"],
       "queue-response": ["queues"],
@@ -1180,6 +1216,7 @@
       "app-git-redeploy": ["containers"],
       "compose-import-typed": ["containers"],
       "container-exec": ["containers"],
+      "container-move": ["containers"],
       "container-migration": ["containers"],
       "container-stop-start": ["containers"],
       "container-pre-deploy-backups": ["containers"],
@@ -1207,6 +1244,7 @@
       "analytics-engine-datasets": ["analytics-engine"],
       "traffic-analytics": ["traffic-analytics"],
       "observability-api": ["observability"],
+      "log-exports-typed": ["log-exports"],
       "installation-update": ["installation"],
       "cli-auth-pending-revoke": ["cli-auth"],
       "worker-deploy-assets": ["assets", "workers"],
@@ -1236,6 +1274,7 @@
       "identity-members-typed": ["members"],
       "backup-destinations-typed": ["backups"],
       "registry-credentials-typed": ["registry-credentials"],
+      "mtls-certificates-typed": ["mtls-certificates"],
       "d1-data-operations-typed": ["d1"]
     },
     "runtime": {

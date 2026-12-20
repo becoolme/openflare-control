@@ -56,7 +56,34 @@ reason they have no schema.
 
 There is no generated operation client: the Console server proxies calls and
 `useConsoleApi.ts` owns the request paths and bodies, so
-`pnpm contract:console-types` regenerates only the schema types.
+`pnpm contract:console-types` regenerates only the schema types. The retired
+`plane-openapi-client.v1.ts` artifact must not be reintroduced unless the
+client is actually adopted; the generated-directory check rejects orphaned
+files there.
+
+Path drift is checked mechanically instead. `pnpm check:console-api-paths`
+parses the TypeScript and Vue script blocks under `app/`, constant-folds local
+string concatenation, template literals and local path helpers, and compares
+each construction with `docs/openapi.json` segment by segment. Dynamic scalar
+parameters must occupy complete path segments and are normally written through
+`encodeURIComponent`/`enc`; when one runtime value intentionally expands to
+several segments (for example a composite key), split and encode those
+segments at the construction site rather than interpolating the composite as
+one segment. Adjacent dynamic values without a separator are rejected because
+the runtime segment count is unknown. Shared base paths must be prefixes of a
+published operation. When a shared component receives only a pre-built base
+path, the check anchors the remaining static suffix against OpenAPI path
+endings; the base itself is checked where it is constructed. Query strings do
+not take part in operation matching.
+
+`/api/update/*` is the deliberate exception: those browser-facing routes are
+proxied by the Console server to the updater sidecar rather than published as
+Plane management operations. Every such exemption is listed with its reason
+and server-side evidence in `scripts/lib/console-api-paths.mjs`; adding a new
+updater route requires an explicit entry there. A path literal that is
+deliberately displayed as unavailable, rather than requested, needs a
+reasoned non-request exemption in the same file; an actual request to that
+path is still checked.
 
 ## Sign-in and sessions
 
@@ -506,8 +533,8 @@ tenant Worker with application-controlled authentication.
 
 ## Localization
 
-The console ships in English and Simplified Chinese. Message catalogs live in
-`apps/console/app/locales/`, the language choice is saved in localStorage, and
+The console ships in English, Simplified Chinese and Traditional Chinese
+(Taiwan). Message catalogs live in `apps/console/app/locales/`, the language choice is saved in localStorage, and
 the first visit follows the browser language. See
 [console localization](console-i18n.md) for the architecture, the English-only
 source policy and the steps to add a locale.

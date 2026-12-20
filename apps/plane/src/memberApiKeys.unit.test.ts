@@ -20,6 +20,8 @@ describe('member API key scope vocabulary', () => {
       'projects:write',
       'notifications:read',
       'notifications:write',
+      'log-exports:read',
+      'log-exports:write',
       'observability:read',
     ])
     for (const scope of MEMBER_API_KEY_SCOPES) {

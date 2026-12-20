@@ -65,6 +65,48 @@ maybe('applySchema', () => {
     ])
   })
 
+  it('adds missing indexes for R2 bucket scoping and auth expiry retention scans', async () => {
+    // Simulate a database created before these indexes existed; boot must add
+    // them without rebuilding the tables.
+    await applySchema(pool)
+    await pool.query(
+      `drop index if exists
+         plane_r2_buckets_cluster_team,
+         plane_r2_buckets_team,
+         plane_mfa_challenges_expiry,
+         idx_plane_oauth_codes_expires_at,
+         plane_cli_auth_codes_expiry`
+    )
+    try {
+      await applySchema(pool)
+      const { rows } = await pool.query<{ indexname: string; indexdef: string }>(
+        `select indexname, indexdef from pg_indexes
+          where schemaname=current_schema()
+            and indexname = any($1::text[])`,
+        [
+          [
+            'plane_r2_buckets_cluster_team',
+            'plane_r2_buckets_team',
+            'plane_mfa_challenges_expiry',
+            'idx_plane_oauth_codes_expires_at',
+            'plane_cli_auth_codes_expiry',
+          ],
+        ]
+      )
+      const definitions = Object.fromEntries(
+        rows.map((row) => [row.indexname, row.indexdef.replace(/\s+/g, ' ')])
+      )
+      expect(definitions.plane_r2_buckets_cluster_team).toContain('(cluster_id, team_id)')
+      expect(definitions.plane_r2_buckets_team).toContain('(team_id)')
+      expect(definitions.plane_mfa_challenges_expiry).toContain('(expires_at)')
+      expect(definitions.idx_plane_oauth_codes_expires_at).toContain('(expires_at)')
+      expect(definitions.plane_cli_auth_codes_expiry).toContain('(expires_at)')
+    } finally {
+      // Restore the indexes if an assertion failed before applySchema could.
+      await applySchema(pool).catch(() => undefined)
+    }
+  })
+
   it('serves TLS sweep selection from the partial hostname index', async () => {
     // enable_seqscan=off proves the index shape is usable without depending on
     // the small shared test database making a sequential scan look cheaper.
@@ -366,6 +408,41 @@ maybe('applySchema', () => {
       // default or the rows into unrelated suites when assertions fail.
       await pool.query(`alter table plane_workers alter column runtime set default 'OF'`)
       await pool.query('delete from plane_workers where team_id=$1', [team])
+    }
+  })
+
+  it('collapses historical R2 stats failures to the newest row per bucket', async () => {
+    const suffix = Math.random().toString(16).slice(2, 10)
+    const cell = `r2stats-${suffix}`
+    const bucket = `of-${'a'.repeat(26)}`
+    const ids = [
+      `r2stats-old-${suffix}`,
+      `r2stats-middle-${suffix}`,
+      `r2stats-new-${suffix}`,
+      `r2stats-done-${suffix}`,
+    ]
+    await pool.query(
+      `insert into plane_cell_ops
+         (id,cell_id,worker_id,resource_key,kind,payload,status,error,created_at)
+       values
+         ($1,$5,'',$6,'R2_STATS','{}','EXPIRED','operation expired before the cell received it',now()-interval '3 hours'),
+         ($2,$5,'',$6,'R2_STATS','{}','FAILED','R2_PROVIDER_AUTH',now()-interval '2 hours'),
+         ($3,$5,'',$6,'R2_STATS','{}','FAILED','R2_PROVIDER_AUTH',now()-interval '1 hour'),
+         ($4,$5,'',$6,'R2_STATS','{}','DONE',null,now()-interval '4 hours')`,
+      [...ids, cell, bucket]
+    )
+    try {
+      await applySchema(pool)
+      const { rows } = await pool.query(
+        `select id, status from plane_cell_ops
+          where cell_id=$1 and resource_key=$2 and kind='R2_STATS'`,
+        [cell, bucket]
+      )
+      expect(new Set(rows.map((row) => row.id))).toEqual(new Set([ids[3], ids[2]]))
+      expect(rows.find((row) => row.id === ids[3])?.status).toBe('DONE')
+      expect(rows.find((row) => row.id === ids[2])?.status).toBe('FAILED')
+    } finally {
+      await pool.query('delete from plane_cell_ops where cell_id=$1', [cell])
     }
   })
 

@@ -20,6 +20,8 @@ interface PendingCall {
 
 interface Options {
   name: string
+  /** Human-readable role used in logs and errors; defaults to `ingest writer`. */
+  role?: string
   workerUrl: URL
   workerData?: unknown
   maxPending: number
@@ -60,10 +62,12 @@ export class IngestWriterClient {
   private crashes = 0
   private rejectedOverflow = 0
   private lastCrashAtMs: number | null = null
+  private readonly role: string
 
   constructor(private readonly opts: Options) {
+    this.role = opts.role ?? 'ingest writer'
     if (!Number.isSafeInteger(opts.maxPending) || opts.maxPending < 1) {
-      throw new Error('ingest writer maxPending must be a positive integer')
+      throw new Error(`${this.role} maxPending must be a positive integer`)
     }
   }
 
@@ -79,13 +83,13 @@ export class IngestWriterClient {
     }
   }
 
-  async call<T>(type: string, payload: unknown): Promise<T> {
+  async call<T>(type: string, payload: unknown, opts: { force?: boolean } = {}): Promise<T> {
     if (this.closed) throw this.unavailable()
-    if (this.pending.size >= this.opts.maxPending) {
+    if (!opts.force && this.pending.size >= this.opts.maxPending) {
       this.rejectedOverflow++
       throw new OfControlError(
         503,
-        `${this.opts.name} ingest writer queue is full; retry shortly`,
+        `${this.opts.name} ${this.role} queue is full; retry shortly`,
         'OF_RESOURCE_BUSY'
       )
     }
@@ -150,7 +154,7 @@ export class IngestWriterClient {
       this.crashes++
       this.lastCrashAtMs = Date.now()
       console.error(
-        `[openflare-plane] ${this.opts.name} ingest writer failed to start:`,
+        `[openflare-plane] ${this.opts.name} ${this.role} failed to start:`,
         error instanceof Error ? error : new Error(String(error))
       )
       this.scheduleRestart()
@@ -163,7 +167,7 @@ export class IngestWriterClient {
     )
     worker.once('exit', (code) => {
       if (!this.closed) {
-        this.onCrash(worker, new Error(`${this.opts.name} ingest writer exited with code ${code}`))
+        this.onCrash(worker, new Error(`${this.opts.name} ${this.role} exited with code ${code}`))
       }
     })
   }
@@ -189,7 +193,7 @@ export class IngestWriterClient {
       pending.resolve(message.result)
       return
     }
-    const error = new Error(message.error?.message || `${this.opts.name} ingest write failed`)
+    const error = new Error(message.error?.message || `${this.opts.name} ${this.role} failed`)
     error.name = message.error?.name || 'Error'
     pending.reject(error)
   }
@@ -200,7 +204,7 @@ export class IngestWriterClient {
     this.crashes++
     this.active = 0
     this.lastCrashAtMs = Date.now()
-    console.error(`[openflare-plane] ${this.opts.name} ingest writer crashed:`, error)
+    console.error(`[openflare-plane] ${this.opts.name} ${this.role} crashed:`, error)
     this.rejectAll(this.unavailable())
     void worker.terminate().catch(() => {})
     this.scheduleRestart()
@@ -226,7 +230,7 @@ export class IngestWriterClient {
   private unavailable(): OfControlError {
     return new OfControlError(
       503,
-      `${this.opts.name} ingest writer is unavailable; retry shortly`,
+      `${this.opts.name} ${this.role} is unavailable; retry shortly`,
       'OF_RESOURCE_BUSY'
     )
   }

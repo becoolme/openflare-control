@@ -10,6 +10,7 @@ import {
 } from './authSessions.js'
 import { memberCredentialUsable } from '../mfa/store.js'
 import {
+  observabilityLogRecord,
   LogWhereError,
   LOG_CURSOR_PATTERN,
   MAX_AGGREGATION_WINDOW_MS,
@@ -106,7 +107,7 @@ const KV_OP_KINDS = [
   'KV_BULK_PUT',
   'KV_BULK_DELETE',
 ] as const
-const R2_OP_KINDS = ['R2_LIST', 'R2_HEAD', 'R2_GET', 'R2_PUT', 'R2_DELETE'] as const
+const R2_OP_KINDS = ['R2_LIST', 'R2_HEAD', 'R2_GET', 'R2_PUT', 'R2_DELETE', 'R2_STATS'] as const
 const QUEUE_OP_KINDS = ['QUEUE_SEND', 'QUEUE_PULL', 'QUEUE_ACK', 'QUEUE_HTTP_CONFIG'] as const
 const GENERIC_D1_OP_KINDS = ['EXPORT', 'IMPORT', 'DROP'] as const
 const D1_OP_KINDS = ['EXECUTE', 'MIGRATIONS_APPLY', 'PROMOTE', 'TIME_TRAVEL'] as const
@@ -549,35 +550,7 @@ export function parseWhere(input: unknown): LogWhereClause[] {
 }
 
 function mapRecord(row: WrittenLogRecord) {
-  return {
-    id: row.id,
-    cursor: row.id,
-    cellId: row.cellId,
-    workerId: row.workerId,
-    teamId: row.teamId,
-    bootId: row.bootId,
-    seq: row.seq,
-    tsMs: row.tsMs,
-    level: row.level,
-    kind: row.kind,
-    message: row.message,
-    outcome: row.outcome,
-    status: row.status,
-    code: row.code,
-    truncated: row.truncated,
-    invocationId: row.invocationId,
-    meta: row.meta,
-    fields: row.fields,
-    trigger: row.trigger,
-    method: row.method,
-    url: row.url,
-    cpuMs: row.cpuMs,
-    wallMs: row.wallMs,
-    scriptVersion: row.scriptVersion,
-    clientIp: row.clientIp,
-    country: row.country,
-    asn: row.asn,
-  }
+  return observabilityLogRecord(row)
 }
 
 async function memberTeams(deps: AdminDeps, login: string): Promise<string[]> {
@@ -695,6 +668,9 @@ function sseFrame(event: string, data: unknown, id?: string): Uint8Array {
 
 /** Heartbeat cadence of the live tail; also its re-authorization cadence. */
 export const TAIL_HEARTBEAT_MS = 15_000
+/** Live tail records held while a Last-Event-ID backlog is read through the
+ * reader worker, bounded so a slow backlog cannot grow memory without limit. */
+const MAX_PENDING_TAIL_REPLAY = 1_000
 
 /** Bytes one tail may buffer for a consumer that stops reading. Frames past
  * it are dropped and counted instead of queued in plane-process memory. */
@@ -918,7 +894,7 @@ export function registerObservability(app: Hono, deps: AdminDeps): void {
     const appWorkers = c.get('workerToken') ? [] : await resolveApps(deps, q.apps, scope.teamIds)
     const workers = [...(scope.workerIds ?? []), ...appWorkers]
     try {
-      const page = deps.logstore.query({
+      const page = await deps.logstore.query({
         ...queryInput(c, scope, q),
         workerIds: workers.length ? workers : scope.workerIds,
         matchNone: appFilterRequested && workers.length === 0,
@@ -945,7 +921,10 @@ export function registerObservability(app: Hono, deps: AdminDeps): void {
     boundWindow(q)
     const scope = await scopeFor(c, deps, q)
     try {
-      const page = deps.logstore.invocationPage({ ...queryInput(c, scope, q), cursor: q.cursor })
+      const page = await deps.logstore.invocationPage({
+        ...queryInput(c, scope, q),
+        cursor: q.cursor,
+      })
       return c.json({ data: page })
     } catch (error) {
       if (error instanceof LogWhereError) throw new OfControlError(400, error.message)
@@ -958,7 +937,7 @@ export function registerObservability(app: Hono, deps: AdminDeps): void {
     const id = parse(z.string().min(1).max(128), c.req.param('id'))
     const q = parse(invocationDetailQuery, c.req.query())
     const scope = await scopeFor(c, deps, q)
-    const logs = deps.logstore.invocationRecords(id, {
+    const logs = await deps.logstore.invocationRecords(id, {
       ...queryInput(c, scope, { ...q, limit: 1000 }),
       limit: 1000,
     })
@@ -979,7 +958,7 @@ export function registerObservability(app: Hono, deps: AdminDeps): void {
       )
     const scope = await scopeFor(c, deps, q)
     try {
-      const buckets = deps.logstore.stats(queryInput(c, scope, q), {
+      const buckets = await deps.logstore.stats(queryInput(c, scope, q), {
         intervalMs: q.interval,
         groupBy: q.groupBy,
       })
@@ -994,7 +973,7 @@ export function registerObservability(app: Hono, deps: AdminDeps): void {
     if (!deps.logstore) throw new OfControlError(503, 'Log store unavailable')
     const q = parse(fieldsQuery, c.req.query())
     const scope = await scopeFor(c, deps, q)
-    const keys = deps.logstore.fieldKeys({
+    const keys = await deps.logstore.fieldKeys({
       teamIds: scope.teamIds,
       workerIds: scope.workerIds ?? (names(q.workers).length ? names(q.workers) : undefined),
       since: undefined,
@@ -1119,38 +1098,74 @@ export function registerObservability(app: Hono, deps: AdminDeps): void {
             sent++
             if (!send(sseFrame('log', mapRecord(record), record.id))) dropped++
           }
-          unsubscribe = deps.tailHub!.subscribe(filter, rateLimited)
           const lastEventId = c.req.header('last-event-id')
-          if (lastEventId && LOG_CURSOR_PATTERN.test(lastEventId)) {
-            const backlog = deps.logstore!.query({
-              teamIds: filter.teamIds,
-              workerIds: filter.workerIds,
-              level: filter.level,
-              kind: filter.kind,
-              includeInternal: filter.includeInternal,
-              status: filter.status,
-              q: filter.q,
-              after: lastEventId,
-              limit: 1000,
-            }).logs
+          const hasReplay = Boolean(lastEventId && LOG_CURSOR_PATTERN.test(lastEventId))
+          let replaying = hasReplay
+          const pendingLive: WrittenLogRecord[] = []
+          const deliverLive = (record: WrittenLogRecord) => {
+            if (!replaying) {
+              rateLimited(record)
+              return
+            }
+            if (pendingLive.length >= MAX_PENDING_TAIL_REPLAY) {
+              dropped++
+              return
+            }
+            pendingLive.push(record)
+          }
+          unsubscribe = deps.tailHub!.subscribe(filter, deliverLive)
+          if (hasReplay && lastEventId) {
             // Replay through the same backpressure gate, yielding while the
             // queue is full: a reconnect with a large backlog fills the bounded
-            // queue instead of overflowing it in one synchronous burst.
+            // queue instead of overflowing it in one synchronous burst. Live
+            // records published while the worker reads the backlog are held
+            // until replay finishes so they stay ordered after the history and
+            // are not duplicated by a row already included in the backlog.
             void (async () => {
+              let backlog: WrittenLogRecord[] = []
+              try {
+                backlog = (
+                  await deps.logstore!.query({
+                    teamIds: filter.teamIds,
+                    workerIds: filter.workerIds,
+                    level: filter.level,
+                    kind: filter.kind,
+                    includeInternal: filter.includeInternal,
+                    status: filter.status,
+                    q: filter.q,
+                    after: lastEventId,
+                    limit: 1000,
+                  })
+                ).logs
+              } catch (error) {
+                // ignore: the live stream continues without replay when the backlog read fails
+                console.warn('[openflare-plane] log tail backlog read failed:', error)
+              }
+              const replayed = new Set<string>()
               for (const row of backlog) {
                 if (closed) return
+                replayed.add(row.id)
                 rateLimited(row)
                 if ((controller.desiredSize ?? 0) <= 0) {
                   await new Promise<void>((resolve) => setImmediate(resolve))
                 }
               }
+              while (pendingLive.length) {
+                if (closed) return
+                const row = pendingLive.shift()!
+                if (!replayed.has(row.id)) rateLimited(row)
+                if ((controller.desiredSize ?? 0) <= 0) {
+                  await new Promise<void>((resolve) => setImmediate(resolve))
+                }
+              }
+              if (!closed) replaying = false
             })()
           }
           heartbeat = setInterval(() => {
             if (closed || revalidating) return
             revalidating = true
             void (async () => {
-              let stillValid = false
+              let stillValid: boolean
               try {
                 stillValid = await tailAuthorizationStillValid(deps, snapshot)
               } catch {

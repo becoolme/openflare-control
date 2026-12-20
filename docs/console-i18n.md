@@ -1,13 +1,14 @@
 # Console localization
 
-The console ships in English and Simplified Chinese. Localization is deliberately
-lightweight: a small message catalog and a composable, with no runtime i18n
+The console ships in English, Simplified Chinese and Traditional Chinese
+(Taiwan). Localization is deliberately lightweight: a small message catalog and a composable, with no runtime i18n
 framework and no extra dependency in the static SPA bundle.
 
 ## Where copy lives
 
 - `apps/console/app/locales/en.ts` is the source catalog.
 - `apps/console/app/locales/zh-CN.ts` is the Simplified Chinese catalog.
+- `apps/console/app/locales/zh-TW.ts` is the Traditional Chinese (Taiwan) catalog.
 - `apps/console/app/composables/useI18n.ts` resolves the locale, exposes
   `t(key, params)` and persists the choice.
 
@@ -22,9 +23,10 @@ t('workers.deleteTitle', { name: worker.name })
 ```
 
 The first visit uses `localStorage['openflare-locale']` when it holds a
-supported locale, otherwise the browser language (`zh*` selects `zh-CN`,
-everything else selects `en`). Changing the language updates
-`document.documentElement.lang` and saves the choice. The language selector is
+supported locale, otherwise the browser language: traditional Chinese tags
+(`zh-TW`, `zh-HK`, `zh-MO`, any `zh-Hant*`) select `zh-TW`, every other `zh*`
+tag selects `zh-CN`, and everything else selects `en`. Changing the language
+updates `document.documentElement.lang` and saves the choice. The language selector is
 in the top bar and on the sign-in card.
 
 ## What must stay English
@@ -65,6 +67,26 @@ The same console source guard (`scripts/check-console-i18n.mjs`) rejects
 browser-native `window.confirm`, `window.alert` and `window.prompt` calls (and
 bare global calls) under `apps/console/app`. Use `UiDialog` with `alert` and
 localized consequence copy instead.
+
+## Hard-coded copy baseline
+
+`scripts/check-console-i18n.mjs` also scans console templates for user-visible
+English copy and enforces `scripts/console-i18n-baseline.json` as a shrink-only
+ratchet. Counts are per file; files absent from the baseline have zero
+tolerance. lint-staged checks staged `.vue` files against their own entries,
+and the CI quality lane scans the whole console.
+
+When migrating copy out of a file, regenerate the baseline in the same commit
+with:
+
+```sh
+pnpm update:console-i18n
+```
+
+Do not raise a count or add an entry for a new file. If a short protocol or
+format sample is intentionally untranslated, put an adjacent
+`<!-- i18n-ignore: <reason> -->` comment by it and regenerate the baseline if
+the file's count changes.
 
 ## Translating more pages
 

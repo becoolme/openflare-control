@@ -15,6 +15,7 @@ import ContainerSpecForm from '~/components/ContainerSpecForm.vue'
 import D1TableExplorer from '~/components/D1TableExplorer.vue'
 import MetricChart from '~/components/MetricChart.vue'
 import R2PublicAccessDialog from '~/components/R2PublicAccessDialog.vue'
+import ResourceMetricHistory from '~/components/ResourceMetricHistory.vue'
 import RowMenu from '~/components/RowMenu.vue'
 import TopBar from '~/components/shell/TopBar.vue'
 import UiDialog from '~/components/ui/Dialog.vue'
@@ -336,6 +337,143 @@ describe('MetricChart keyboard inspection', () => {
     await nextTick()
     expect(w.find('[data-tooltip]').exists()).toBe(true)
     expect(live.textContent).toBe('')
+
+    // Tabbing away clears both keyboard and pointer tooltips.
+    keydown(plot.element, 'End')
+    await nextTick()
+    expect(w.find('[data-tooltip]').exists()).toBe(true)
+    expect(live.textContent).toContain('30%')
+    plot.element.dispatchEvent(new FocusEvent('blur'))
+    await nextTick()
+    expect(w.find('[data-tooltip]').exists()).toBe(false)
+    expect(live.textContent).toBe('')
+    w.unmount()
+  })
+})
+
+describe('ResourceMetricHistory keyboard inspection', () => {
+  it('inspects buckets with arrows, Home, End, Escape and blur and announces values', async () => {
+    stubVueAutoImports()
+    const base = Date.UTC(2026, 0, 1, 0, 0, 0)
+    const points = [10, 20, 30].map((v, i) => ({
+      startMs: base + i * 60_000,
+      sampledAtMs: base + i * 60_000 + 1_000,
+      values: { sizeBytes: v },
+      partial: false,
+    }))
+    const data = ref({ points })
+    vi.stubGlobal('useLazyAsyncData', () => ({
+      data,
+      status: ref('success'),
+      error: ref(null),
+      refresh: vi.fn(),
+    }))
+    const w = mount(ResourceMetricHistory, {
+      attachTo: document.body,
+      props: { kind: 'd1', path: '/api/v1/d1/db/stats' },
+    })
+    await flushPromises()
+    const plot = w.get('.rh-plot')
+    expect(plot.attributes('tabindex')).toBe('0')
+    expect(plot.attributes('role')).toBe('group')
+    expect(plot.attributes('aria-label')).toContain('Size')
+    const describedBy = plot.attributes('aria-describedby')!.split(/\s+/)
+    expect(describedBy).toHaveLength(2)
+    expect(document.getElementById(describedBy[0]!)?.textContent).toContain('arrow keys')
+    const live = w.get('[aria-live="polite"]')
+    expect(document.getElementById(describedBy[1]!)).toBe(live.element)
+    expect(live.text()).toBe('')
+
+    keydown(plot.element, 'ArrowLeft')
+    await nextTick()
+    expect(w.get('.rh-tip').text()).toContain('30 B')
+    expect(live.text()).toContain('2026-01-01 00:02:00 UTC')
+    expect(live.text()).toContain('30 B')
+    keydown(plot.element, 'ArrowLeft')
+    await nextTick()
+    expect(w.get('.rh-tip').text()).toContain('20 B')
+    keydown(plot.element, 'ArrowRight')
+    await nextTick()
+    expect(w.get('.rh-tip').text()).toContain('30 B')
+    keydown(plot.element, 'Home')
+    await nextTick()
+    expect(w.get('.rh-tip').text()).toContain('10 B')
+    keydown(plot.element, 'End')
+    await nextTick()
+    expect(w.get('.rh-tip').text()).toContain('30 B')
+
+    // Pointer hover stays visual-only: it does not announce in the live region.
+    plot.element.getBoundingClientRect = () => ({ left: 0, width: 600 }) as DOMRect
+    plot.element.dispatchEvent(
+      new MouseEvent('pointermove', { bubbles: true, cancelable: true, clientX: 0 })
+    )
+    await nextTick()
+    expect(w.find('.rh-tip').exists()).toBe(true)
+    expect(live.text()).toBe('')
+
+    // Keyboard readout then Escape clears it and keeps the key from the parent.
+    keydown(plot.element, 'End')
+    await nextTick()
+    let escapedToParent = false
+    plot.element.parentElement!.addEventListener('keydown', () => (escapedToParent = true))
+    keydown(plot.element, 'Escape')
+    await nextTick()
+    expect(w.find('.rh-tip').exists()).toBe(false)
+    expect(live.text()).toBe('')
+    expect(escapedToParent).toBe(false)
+
+    // Blur hides the tooltip and clears the readout.
+    keydown(plot.element, 'Home')
+    await nextTick()
+    expect(w.find('.rh-tip').exists()).toBe(true)
+    plot.element.dispatchEvent(new FocusEvent('blur'))
+    await nextTick()
+    expect(w.find('.rh-tip').exists()).toBe(false)
+    expect(live.text()).toBe('')
+
+    // A shorter series (for example after a period change) clamps navigation.
+    keydown(plot.element, 'End')
+    await nextTick()
+    data.value = { points: points.slice(0, 2) }
+    await nextTick()
+    keydown(plot.element, 'ArrowLeft')
+    await nextTick()
+    expect(w.get('.rh-tip').text()).toContain('10 B')
+    w.unmount()
+  })
+})
+
+describe('ResourceMetricHistory single bucket and zero-width plot', () => {
+  it('centers a single-bucket dot and ignores pointer moves on a collapsed plot', async () => {
+    stubVueAutoImports()
+    const base = Date.UTC(2026, 0, 1, 0, 0, 0)
+    const data = ref({
+      points: [
+        {
+          startMs: base,
+          sampledAtMs: base + 1_000,
+          values: { sizeBytes: 10 },
+          partial: false,
+        },
+      ],
+    })
+    vi.stubGlobal('useLazyAsyncData', () => ({
+      data,
+      status: ref('success'),
+      error: ref(null),
+      refresh: vi.fn(),
+    }))
+    const w = mount(ResourceMetricHistory, {
+      props: { kind: 'd1', path: '/api/v1/d1/db/stats' },
+    })
+    await flushPromises()
+    const dot = w.get('.rh-dot')
+    expect((dot.element as HTMLElement).style.left).toBe('50%')
+    const plot = w.get('.rh-plot')
+    expect(plot.attributes('aria-describedby')).toBeTruthy()
+    plot.element.getBoundingClientRect = () => ({ left: 0, width: 0 }) as DOMRect
+    await plot.trigger('pointermove', { clientX: 100 })
+    expect(w.find('.rh-tip').exists()).toBe(false)
     w.unmount()
   })
 })
@@ -620,8 +758,7 @@ describe('command palette keyboard interaction', () => {
     await search.trigger('click')
     await flushPromises()
     expect(api).toHaveBeenCalledWith('/api/v1/cells/cell-1/workers')
-    let dialog = document.body.querySelector<HTMLElement>('.dlg')!
-    let input = dialog.querySelector<HTMLInputElement>('input')!
+    expect(document.body.querySelector('.dlg input')).not.toBeNull()
 
     // Switch cells with the palette still open, then let the old fetch land.
     cellRefs.cellId.value = 'cell-2'
@@ -631,8 +768,8 @@ describe('command palette keyboard interaction', () => {
     cell1.resolve(workersOf('alpha-only'))
     await flushPromises()
 
-    dialog = document.body.querySelector<HTMLElement>('.dlg')!
-    input = dialog.querySelector<HTMLInputElement>('input')!
+    const dialog = document.body.querySelector<HTMLElement>('.dlg')!
+    const input = dialog.querySelector<HTMLInputElement>('input')!
     setPaletteQuery(input, 'alpha-only')
     await nextTick()
     expect(paletteLinkLabels(dialog).some((label) => label.includes('alpha-only'))).toBe(false)

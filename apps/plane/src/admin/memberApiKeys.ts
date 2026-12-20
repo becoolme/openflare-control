@@ -104,6 +104,7 @@ const POLICY_LOCK_KEY = 'member-api-key-policy'
  * - `projects` read/write: team projects and their environments.
  * - `notifications` read/write: metric alerts, alert rules, event types and
  *   team notification channels.
+ * - `log-exports` read/write: team log export configuration and delivery state.
  * - `observability` read: logs, invocations, fields and tail (no member
  *   route writes observability settings).
  *
@@ -120,6 +121,8 @@ export const MEMBER_API_KEY_SCOPES = [
   'projects:write',
   'notifications:read',
   'notifications:write',
+  'log-exports:read',
+  'log-exports:write',
   'observability:read',
 ] as const
 

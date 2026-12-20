@@ -54,7 +54,9 @@ export async function planeCellActivateVersion(
     [workerId, versionId]
   )
   const version = await client.query(
-    `update plane_versions set status='ACTIVE' where worker_id=$1 and version_id=$2 returning version_id`,
+    `update plane_versions
+        set status='ACTIVE', expected_vars_revision=null
+      where worker_id=$1 and version_id=$2 returning version_id`,
     [workerId, versionId]
   )
   await assertSingleActivationRow(version, 'version')
@@ -87,7 +89,7 @@ export async function planeCellActivateVersionSet(
     [workerId, memberIds]
   )
   const versions = await client.query(
-    `update plane_versions set status='ACTIVE'
+    `update plane_versions set status='ACTIVE', expected_vars_revision=null
       where worker_id=$1 and version_id = any($2::text[]) returning version_id`,
     [workerId, memberIds]
   )

@@ -82,6 +82,12 @@ import {
 } from './workerVersionIdentifiers.js'
 import { cellCapabilityMissingError } from './workerVersionCreation.js'
 import { registerWorkerLifecycleRoutes } from './workerLifecycleRoutes.js'
+import { MAX_SOURCE_MAP_BYTES, MAX_VERSION_BODY_BYTES } from '../sourceMaps.js'
+import {
+  activationPublicationView,
+  describeActivationFailure,
+  waitForActivationAck,
+} from '../workerActivationAck.js'
 
 /** `parse()` reduces a schema failure to its field path, which would hide the
  * guidance for a string submitted to `jsonVars` (the schema message names the
@@ -278,7 +284,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       cell,
     ])
     if (!worker) throw new OfControlError(404, 'Worker not found')
-    const body = parse(versionBody, await readJson(c))
+    const body = parse(versionBody, await readJson(c, MAX_VERSION_BODY_BYTES))
     const { version, created } = await createVersion(deps, id, body)
     return c.json({ data: { version: workerVersionWire(version), created } }, created ? 201 : 200)
   })
@@ -409,7 +415,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       [id, cell]
     )
     if (!worker) throw new OfControlError(404, 'Worker not found')
-    const body = parse(deployBody, await readJson(c))
+    const body = parse(deployBody, await readJson(c, MAX_VERSION_BODY_BYTES))
     const admissionKeys = versionAdmissionLockKeys(id, body)
     if (body.publish && !deps.signing) {
       throw new OfControlError(501, 'Signing is not configured')
@@ -481,52 +487,59 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       // Membership is enforced before normalization: a weighted set (even a
       // single 100% entry) that does not contain the path version is a
       // client error, never a silent activation of the path version.
-      const members = requested
+      const resolved = requested
         ? await resolveTrafficSplitMembers(deps, id, version, requested)
         : null
-      const normalized = requested ? normalizeTrafficSplit(requested) : null
-      if (!members || !normalized) {
-        auditHint(c, {
-          teamId: team,
-          resourceId: `${cell}/${name}`,
-          details: { versionId: version.versionId, trafficSplit: null },
-        })
-        const revision = await activateVersionWithVarsAndPublish(deps, cell, team, id, version)
-        return c.json({
-          data: {
-            workerId: id,
-            versionId: version.versionId,
-            activated: true,
-            trafficSplit: null,
-            revision,
-            ...(revision === null
-              ? {}
-              : { deploymentState: workerDeploymentStatePointer(cell, team, name, revision) }),
-          },
-        })
-      }
-      const trafficSplit = members.map((member) => ({
-        versionId: member.version.versionId,
-        percentage: member.percentage,
-      }))
+      const members = requested && normalizeTrafficSplit(requested) ? resolved : null
+      const trafficSplit =
+        members?.map((member) => ({
+          versionId: member.version.versionId,
+          percentage: member.percentage,
+        })) ?? null
       auditHint(c, {
         teamId: team,
         resourceId: `${cell}/${name}`,
         details: { versionId: version.versionId, trafficSplit },
       })
-      const revision = await activateVersionSetWithVarsAndPublish(deps, cell, team, id, members)
-      return c.json({
-        data: {
-          workerId: id,
-          versionId: version.versionId,
-          activated: true,
-          trafficSplit,
-          revision,
-          ...(revision === null
-            ? {}
-            : { deploymentState: workerDeploymentStatePointer(cell, team, name, revision) }),
-        },
+      const revision = members
+        ? await activateVersionSetWithVarsAndPublish(deps, cell, team, id, members)
+        : await activateVersionWithVarsAndPublish(deps, cell, team, id, version)
+      if (revision === null) {
+        return c.json({
+          data: {
+            workerId: id,
+            versionId: version.versionId,
+            activated: true,
+            trafficSplit,
+            revision,
+          },
+        })
+      }
+      const outcome = await waitForActivationAck(deps.store, cell, revision, team, id, {
+        timeoutMs: deps.activationAckTimeoutMs,
+        signal: c.req.raw.signal,
       })
+      if (outcome.classification.state === 'rejected') {
+        throw new OfControlError(
+          409,
+          describeActivationFailure(version.versionId, revision, outcome.classification),
+          'OF_ACTIVATION_REJECTED'
+        )
+      }
+      return c.json(
+        {
+          data: {
+            workerId: id,
+            versionId: version.versionId,
+            activated: outcome.classification.state === 'applied',
+            trafficSplit,
+            revision,
+            publication: activationPublicationView(outcome.publication, team, id),
+            deploymentState: workerDeploymentStatePointer(cell, team, name, revision),
+          },
+        },
+        outcome.classification.state === 'pending' ? 202 : 200
+      )
     }
   )
 
@@ -553,7 +566,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       [id, cell]
     )
     if (!worker) throw new OfControlError(404, 'Worker not found')
-    const input = await readJson(c, fromTemplate ? 1024 : editorLimit)
+    const input = await readJson(c, fromTemplate ? 1024 : editorLimit + MAX_SOURCE_MAP_BYTES)
     const templateReceiptData = (receipt: TemplateReceipt) => ({
       ...receipt,
       deploymentState: workerDeploymentStatePointer(cell, team, name, receipt.revision),
@@ -600,6 +613,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
         'baseVersionId',
         'mainModule',
         'modules',
+        'sourceMap',
         'changeNote',
         'activate',
         'publish',

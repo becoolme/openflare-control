@@ -9,7 +9,7 @@
  * cells — `deny_unknown_fields` — keep accepting every snapshot that
  * carries no split).
  */
-import { validOfIdentifier } from './ofValidation.js'
+import { isLowerHex, validOfIdentifier } from './ofValidation.js'
 
 /** Upper bound on versions in one weighted set. Cloudflare's gradual
  * deployments UI offers at most a handful of simultaneous versions; a
@@ -89,4 +89,43 @@ export function parseStoredTrafficSplit(value: unknown): readonly OfTrafficSplit
   const entries = value as readonly OfTrafficSplitEntry[]
   if (entries.length < 2) return null
   return entries.map((entry) => ({ versionId: entry.versionId, percentage: entry.percentage }))
+}
+
+/** Gradual deployments: validate the persisted split against the primary
+ * pointer before signing. Mirrors the Rust-side rules a split-aware cell
+ * applies: 2+ members, unique valid versionIds, integer weights 1..99
+ * totalling exactly 100, lower-hex digests, and the primary activeVersion
+ * always a member with a matching digest — an old (split-unaware) reader
+ * of the row would otherwise serve a version outside the weighted set. */
+export function validatedTrafficSplit(worker: {
+  readonly versionId: string
+  readonly artifactDigest: string
+  readonly trafficSplit?: readonly OfTrafficSplitMember[]
+}): OfTrafficSplitMember[] {
+  const invalid = (detail: string) => new Error(`compute.desired payload invalid: ${detail}`)
+  const split = worker.trafficSplit
+  if (!split || split.length < 2 || split.length > OF_MAX_TRAFFIC_SPLIT_VERSIONS)
+    throw invalid('trafficSplit length')
+  const seen = new Set<string>()
+  let total = 0
+  let primary: OfTrafficSplitMember | undefined
+  for (const entry of split) {
+    if (!validOfIdentifier(entry.versionId)) throw invalid('trafficSplit.versionId')
+    if (seen.has(entry.versionId)) throw invalid('trafficSplit duplicate versionId')
+    seen.add(entry.versionId)
+    if (!Number.isInteger(entry.percentage) || entry.percentage < 1 || entry.percentage > 99)
+      throw invalid('trafficSplit.percentage')
+    if (!isLowerHex(entry.artifactDigest)) throw invalid('trafficSplit.artifactDigest')
+    total += entry.percentage
+    if (entry.versionId === worker.versionId) primary = entry
+  }
+  if (total !== 100) throw invalid('trafficSplit total')
+  if (!primary) throw invalid('trafficSplit missing activeVersion')
+  if (primary.artifactDigest !== worker.artifactDigest)
+    throw invalid('trafficSplit activeVersion digest mismatch')
+  return split.map((entry) => ({
+    versionId: entry.versionId,
+    artifactDigest: entry.artifactDigest,
+    percentage: entry.percentage,
+  }))
 }

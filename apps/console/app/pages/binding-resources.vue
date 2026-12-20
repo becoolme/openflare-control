@@ -1,46 +1,72 @@
 <script setup lang="ts">
 import { ConsoleApiError } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
+import { useDirtyGuard } from '~/composables/useDirtyGuard'
 definePageMeta({ nav: 'Resources', crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'binding resources' }] })
 const { t } = useI18n()
-const { activeCell } = useCellSelection()
-const { activeTeam } = useTeamSelection()
+const { activeCell, resolving: cellResolving } = useCellSelection()
+const { activeTeam, resolving: teamResolving } = useTeamSelection()
 const action = useAction()
-const products = ['Vectorize', 'K2', 'Secrets Store', 'Flagship'] as const
+const products = ['Vectorize', 'K2', 'Secrets Store', 'Flagship', 'mTLS'] as const
 const product = ref<typeof products[number]>('Vectorize')
 const base = computed(() => {
   const cell = '/api/v1/cells/' + encodeURIComponent(activeCell.value)
   const team = cell + '/teams/' + encodeURIComponent(activeTeam.value)
-  return { Vectorize: cell + '/vectorize/indexes', K2: cell + '/k2/streams', 'Secrets Store': team + '/secrets-store', Flagship: team + '/flagship/apps' }[product.value]
+  return {
+    Vectorize: cell + '/vectorize/indexes',
+    K2: cell + '/k2/streams',
+    'Secrets Store': team + '/secrets-store',
+    Flagship: team + '/flagship/apps',
+    mTLS: '/api/v1/teams/' + encodeURIComponent(activeTeam.value) + '/mtls-certificates',
+  }[product.value]
 })
 interface Resource {
   id: string
   name: string
   detail: string
-  path: string
   store?: string
   config?: unknown
 }
 const listKey = computed(() => [base.value, activeTeam.value].join(':'))
-const { data, refresh, pending, error } = useLazyAsyncData(listKey, async (): Promise<Resource[]> => {
-  if (!activeCell.value || !activeTeam.value) return []
+const scopeReady = computed(() =>
+  Boolean(activeTeam.value && (product.value === 'mTLS' || activeCell.value))
+)
+const scopeResolving = computed(
+  () => Boolean(teamResolving?.value) || (product.value !== 'mTLS' && Boolean(cellResolving?.value))
+)
+const { data, refresh, pending, error } = useLazyAsyncData(listKey, async (): Promise<Resource[] | null> => {
+  if (!scopeReady.value) return null
   const scoped = base.value + '?teamId=' + encodeURIComponent(activeTeam.value)
   switch (product.value) {
     case 'Vectorize': {
       const { indexes } = await consoleApi<{ indexes: { index_id: string; name: string; dimensions: number; metric: string }[] }>(scoped)
-      return indexes.map(i => ({ id: i.index_id, name: i.name, path: encodeURIComponent(i.index_id), detail: `${i.dimensions} dimensions · ${i.metric}` }))
+      return indexes.map(i => ({ id: i.index_id, name: i.name, detail: `${i.dimensions} dimensions · ${i.metric}` }))
     }
     case 'K2': {
       const { streams } = await consoleApi<{ streams: { stream_id: string; name: string }[] }>(scoped)
-      return streams.map(s => ({ id: s.stream_id, name: s.name, path: encodeURIComponent(s.stream_id), detail: s.stream_id }))
+      return streams.map(s => ({ id: s.stream_id, name: s.name, detail: s.stream_id }))
     }
     case 'Secrets Store': {
       const { secrets } = await consoleApi<{ secrets: { store_id: string; secret_name: string; workers?: string[] }[] }>(base.value)
-      return secrets.map(s => ({ id: s.store_id + '/' + s.secret_name, store: s.store_id, name: s.secret_name, path: encodeURIComponent(s.store_id) + '/' + encodeURIComponent(s.secret_name), detail: s.workers?.join(', ') || 'No active references' }))
+      return secrets.map(s => ({ id: s.store_id + '/' + s.secret_name, store: s.store_id, name: s.secret_name, detail: s.workers?.join(', ') || 'No active references' }))
     }
     case 'Flagship': {
       const { apps } = await consoleApi<{ apps: { appId: string; config: unknown; updatedAt: string }[] }>(base.value)
-      return apps.map(a => ({ id: a.appId, name: a.appId, path: encodeURIComponent(a.appId), config: a.config, detail: new Date(a.updatedAt).toLocaleString() }))
+      return apps.map(a => ({ id: a.appId, name: a.appId, config: a.config, detail: new Date(a.updatedAt).toLocaleString() }))
+    }
+    case 'mTLS': {
+      const { certificates } = await consoleApi<{ certificates: {
+        certificateId: string
+        name: string
+        notAfter: string
+        status: 'not-yet-valid' | 'active' | 'expired'
+        revision: number
+      }[] }>(base.value)
+      return certificates.map(c => ({
+        id: c.certificateId,
+        name: c.name,
+        detail: `${c.status} · ${c.status === 'expired' ? 'expired' : 'expires'} ${new Date(c.notAfter).toLocaleString()} · revision ${c.revision}`,
+      }))
     }
   }
 })
@@ -50,6 +76,8 @@ const editingId = ref('')
 const name = ref('')
 const store = ref('')
 const secret = ref('')
+const certificatePem = ref('')
+const privateKeyPem = ref('')
 const dimensions = ref(3)
 const metric = ref('cosine')
 const config = ref('')
@@ -76,12 +104,15 @@ function formSnapshot() {
     name: name.value,
     store: store.value,
     secret: secret.value,
+    certificatePem: certificatePem.value,
+    privateKeyPem: privateKeyPem.value,
     dimensions: dimensions.value,
     metric: metric.value,
     config: config.value,
   })
 }
 const formDirty = computed(() => editing.value && formSnapshot() !== editSnapshot.value)
+useDirtyGuard(formDirty)
 function loadedReferences(etag: string, referenced: boolean) {
   secretEtag.value = etag
   secretReferenced.value = referenced
@@ -101,6 +132,8 @@ function close(force = false) {
   editingExisting.value = false
   editingId.value = ''
   secret.value = ''
+  certificatePem.value = ''
+  privateKeyPem.value = ''
   secretTouched.value = false
   secretSubmitAttempted.value = false
   config.value = ''
@@ -156,6 +189,8 @@ function edit(row?: Resource) {
   name.value = row?.name ?? ''
   store.value = row?.store ?? ''
   secret.value = ''
+  certificatePem.value = ''
+  privateKeyPem.value = ''
   secretTouched.value = false
   secretSubmitAttempted.value = false
   config.value = JSON.stringify(row?.config ?? { flags: {} }, null, 2)
@@ -182,6 +217,12 @@ async function save() {
         method: 'PUT', headers: editingExisting.value ? { 'If-Match': '"' + secretEtag.value + '"' } : { 'If-None-Match': '*' }, body: { value: secret.value },
       })
       case 'Flagship': return consoleApi(targetBase + '/' + encodeURIComponent(name.value), { method: 'PUT', body: { config: JSON.parse(config.value) } })
+      case 'mTLS': {
+        const body = { name: name.value, certificatePem: certificatePem.value, privateKeyPem: privateKeyPem.value }
+        return editingExisting.value
+          ? consoleApi(targetBase + '/' + encodeURIComponent(editingId.value), { method: 'PUT', body })
+          : consoleApi(targetBase, { method: 'POST', body })
+      }
     }
   }, { success: 'Saved' })
   if (result !== undefined) { close(true); await refresh(); return }
@@ -204,11 +245,38 @@ async function save() {
     }
   }
 }
+function secretResourcePath(cell: string, teamId: string, storeId: string, secretName: string): string {
+  return (
+    '/api/v1/cells/' +
+    encodeURIComponent(cell) +
+    '/teams/' +
+    encodeURIComponent(teamId) +
+    '/secrets-store/' +
+    encodeURIComponent(storeId) +
+    '/' +
+    encodeURIComponent(secretName)
+  )
+}
+
+function removalPath(row: Resource, cell: string): string {
+  const cellBase = '/api/v1/cells/' + encodeURIComponent(cell)
+  const teamBase = cellBase + '/teams/' + encodeURIComponent(activeTeam.value)
+  switch (product.value) {
+    case 'Vectorize': return cellBase + '/vectorize/indexes/' + encodeURIComponent(row.id)
+    case 'K2': return cellBase + '/k2/streams/' + encodeURIComponent(row.id)
+    case 'Secrets Store':
+      return secretResourcePath(cell, activeTeam.value, row.store ?? '', row.name)
+    case 'Flagship': return teamBase + '/flagship/apps/' + encodeURIComponent(row.id)
+    case 'mTLS':
+      return '/api/v1/teams/' + encodeURIComponent(activeTeam.value) + '/mtls-certificates/' + encodeURIComponent(row.id)
+  }
+}
+
 async function remove() {
   if (!removing.value) return
   const row = removing.value
-  const path = base.value + '/' + removing.value.path
   const cell = activeCell.value
+  const path = removalPath(row, cell)
   const result = await action.run(async () => {
     const response = await consoleApi<{ opId?: string }>(path, {
       method: 'DELETE', headers: product.value === 'Secrets Store' ? { 'If-Match': '"' + secretEtag.value + '"' } : undefined,
@@ -219,7 +287,9 @@ async function remove() {
   })
   if (result !== undefined) { notice.value = result; close(true); await refresh(); return }
   if (product.value === 'Secrets Store' && action.errorDetail.value?.status === 412 && removing.value === row) {
-    const outcome = await refreshSecretEtag(path)
+    const outcome = await refreshSecretEtag(
+      secretResourcePath(cell, activeTeam.value, row.store ?? '', row.name)
+    )
     if (removing.value !== row) return
     const message = conflictMessage()
     if (outcome === 'refreshed') {
@@ -240,18 +310,18 @@ async function remove() {
     <h1>Binding resources</h1>
     <nav aria-label="Resource type"><UiButton v-for="p in products" :key="p" :variant="product === p ? 'primary' : 'secondary'" @click="chooseProduct(p)">{{ p }}</UiButton></nav>
     <section class="card" style="padding: 14px 16px">
-      <header><h2>{{ product }}</h2><UiButton :disabled="!activeTeam || !activeCell" @click="edit()">Add</UiButton><UiButton @click="refresh()">Refresh</UiButton></header>
+      <header><h2>{{ product }}</h2><UiButton :disabled="!scopeReady" @click="edit()">Add</UiButton><UiButton @click="refresh()">Refresh</UiButton></header>
       <p v-if="notice" role="status">{{ notice }}</p><p v-if="error" role="alert">{{ error.message }}</p>
-      <UiSkeleton v-else-if="pending && !data" :lines="4" /><p v-else-if="!data?.length">No resources.</p>
+      <UiSkeleton v-else-if="scopeResolving || (pending && !data)" :lines="4" /><p v-else-if="!data?.length">No resources.</p>
       <table v-else class="tbl"><tbody><tr v-for="r in data" :key="r.id">
         <td>{{ r.store ? r.store + ' / ' : '' }}{{ r.name }}</td><td class="mono">{{ r.detail }}</td>
-        <td><UiButton v-if="product === 'Secrets Store' || product === 'Flagship' || product === 'K2'" size="sm" @click="edit(r)">{{ product === 'Secrets Store' ? 'Rotate' : 'Edit' }}</UiButton>
+        <td><UiButton v-if="product === 'Secrets Store' || product === 'Flagship' || product === 'K2' || product === 'mTLS'" size="sm" @click="edit(r)">{{ product === 'Secrets Store' || product === 'mTLS' ? 'Rotate' : 'Edit' }}</UiButton>
         <UiButton size="sm" @click="confirmDelete(r)">Delete</UiButton></td>
       </tr></tbody></table>
     </section>
     <CachePurges v-if="activeTeam && activeCell" :key="activeCell + ':' + activeTeam" :team="activeTeam" :cell="activeCell" />
     <UiDialog :open="!!editing" :label="product" width="460px" :static="action.pending.value" @close="close()">
-      <template #title>{{ editingExisting ? (product === 'Secrets Store' ? 'Rotate' : 'Edit') : 'Add' }} · {{ product }}</template>
+      <template #title>{{ editingExisting ? (product === 'Secrets Store' || product === 'mTLS' ? 'Rotate' : 'Edit') : 'Add' }} · {{ product }}</template>
       <form v-if="editing" class="dlg-body resource-form" @submit.prevent="save">
           <label v-if="product === 'Secrets Store'">Store <input v-model="store" class="inp" :readonly="editingExisting" required></label>
           <label>Name <input v-model="name" class="inp" :readonly="editingExisting && (product === 'Secrets Store' || product === 'Flagship')" required></label>
@@ -261,7 +331,7 @@ async function remove() {
               <label class="dlg-field">Metric <UiSelect v-model="metric"><option v-for="m in ['cosine','euclidean','dot-product']" :key="m">{{ m }}</option></UiSelect></label>
             </div>
           </template>
-          <SecretReferences v-if="product === 'Secrets Store' && editingExisting" :path="base + '/' + encodeURIComponent(store) + '/' + encodeURIComponent(name)" :team="activeTeam" @loaded="loadedReferences" />
+          <SecretReferences v-if="product === 'Secrets Store' && editingExisting" :cell="activeCell" :store="store" :secret="name" :team="activeTeam" @loaded="loadedReferences" />
           <label v-if="product === 'Secrets Store'">Value
             <input
               id="binding-secret-value"
@@ -282,6 +352,15 @@ async function remove() {
               >{{ secretError }}</span
             >
           </label>
+          <template v-if="product === 'mTLS'">
+            <label>{{ t('bindingResources.mtlsChainPem') }}
+              <textarea v-model="certificatePem" rows="8" class="inp mono" spellcheck="false" autocomplete="off" required />
+            </label>
+            <label>{{ t('bindingResources.mtlsPrivateKeyPem') }}
+              <textarea v-model="privateKeyPem" rows="8" class="inp mono" spellcheck="false" autocomplete="off" required />
+            </label>
+            <p class="muted" style="font-size: 12.5px; margin: 0">{{ t('bindingResources.mtlsWriteOnlyHint') }}</p>
+          </template>
           <label v-if="product === 'Flagship'">Configuration <textarea v-model="config" rows="8" class="inp mono" required /></label>
             <p v-if="secretConflict" role="alert" class="resource-error" data-test="secret-conflict">{{ secretConflict }}</p>
             <div class="dlg-acts">
@@ -293,7 +372,7 @@ async function remove() {
     <UiDialog :open="!!removing" alert width="420px" :static="action.pending.value" @close="close()">
       <template #title>Delete {{ removing?.name }}?</template>
       <div v-if="removing" class="dlg-body">
-            <SecretReferences v-if="product === 'Secrets Store'" :path="base + '/' + removing.path" :team="activeTeam" @loaded="loadedReferences" />
+            <SecretReferences v-if="product === 'Secrets Store'" :cell="activeCell" :store="removing.store ?? ''" :secret="removing.name" :team="activeTeam" @loaded="loadedReferences" />
             <p v-else class="muted" style="font-size: 13px">This resource is removed. This cannot be undone.</p>
             <p v-if="secretConflict" role="alert" class="resource-error" data-test="secret-conflict">{{ secretConflict }}</p>
             <div class="dlg-acts">
