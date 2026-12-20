@@ -203,14 +203,23 @@ export function sourceMapUploadError(text: string): string | null {
 const cache = new Map<string, { map: DecodedSourceMap; weight: number }>()
 let cacheWeight = 0
 
+function touchCachedSourceMap(digest: string): DecodedSourceMap | null {
+  const hit = cache.get(digest)
+  if (!hit) return null
+  cache.delete(digest)
+  cache.set(digest, hit)
+  return hit.map
+}
+
+/** Return a cached decoded map by content digest without loading the map text. */
+export function cachedSourceMapByDigest(digest: string): DecodedSourceMap | null {
+  return touchCachedSourceMap(digest)
+}
+
 /** Decode and cache a map by its content digest. Corrupt maps are not cached. */
 export function cachedSourceMap(digest: string, text: string): DecodedSourceMap | null {
-  const hit = cache.get(digest)
-  if (hit) {
-    cache.delete(digest)
-    cache.set(digest, hit)
-    return hit.map
-  }
+  const hit = touchCachedSourceMap(digest)
+  if (hit) return hit
   const map = decodeSourceMap(text)
   if (!map) return null
   const segments = map.lines.reduce((total, line) => total + line.length, 0)

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   MAX_SOURCE_MAP_BYTES,
   cachedSourceMap,
+  cachedSourceMapByDigest,
   clearSourceMapCache,
   decodeSourceMap,
   remapStackTrace,
@@ -127,6 +128,8 @@ describe('source map validation and decoding', () => {
     const first = cachedSourceMap('a'.repeat(64), mapText())
     expect(first).not.toBeNull()
     expect(cachedSourceMap('a'.repeat(64), 'corrupt')).toBe(first)
+    expect(cachedSourceMapByDigest('a'.repeat(64))).toBe(first)
+    expect(cachedSourceMapByDigest('b'.repeat(64))).toBeNull()
     expect(cachedSourceMap('b'.repeat(64), 'corrupt')).toBeNull()
   })
 })
