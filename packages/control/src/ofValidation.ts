@@ -145,7 +145,7 @@ export const OF_MAX_CRON_EXPR_LEN = 128
 export const OF_MIN_CPU_MS = 1
 export const OF_MAX_CPU_MS = 300_000
 export const OF_MIN_MEMORY_MB = 1
-export const OF_MAX_MEMORY_MB = 4096
+export const OF_MAX_MEMORY_MB = 3584
 /** RV-R55: per-tenant effective committed memory — a tenant runs in ONE
  * workerd process whose RSS is capped by of-host `[limits] maxRssBytes`
  * (512 MiB), so its summed worker `memoryMb` never counts above this. */

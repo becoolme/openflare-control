@@ -61500,7 +61500,7 @@
             "integer": true,
             "minimum": 1,
             "minimumInclusive": true,
-            "maximum": 4096,
+            "maximum": 3584,
             "maximumInclusive": true
           }
         },
@@ -63050,7 +63050,7 @@
             "integer": true,
             "minimum": 1,
             "minimumInclusive": true,
-            "maximum": 4096,
+            "maximum": 3584,
             "maximumInclusive": true
           }
         },
@@ -66178,7 +66178,7 @@
             "integer": true,
             "minimum": 1,
             "minimumInclusive": true,
-            "maximum": 4096,
+            "maximum": 3584,
             "maximumInclusive": true
           }
         },

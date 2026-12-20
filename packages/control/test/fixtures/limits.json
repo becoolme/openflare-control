@@ -56,7 +56,7 @@
   },
   {
     "name": "MAX_MEMORY_MB",
-    "value": 4096,
+    "value": 3584,
     "unit": "mebibytes"
   },
   {
