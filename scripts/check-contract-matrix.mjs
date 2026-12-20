@@ -176,8 +176,29 @@ for (const [schema, description] of [
   ['patchQueueInput', 'queue patch delay bound'],
 ]) {
   const match = queueSource.match(new RegExp(`export const ${schema} = z([\\s\\S]*?)\\n\\n`))
-  if (!match?.[0].includes('.min(0).max(86_400)')) {
-    fail(`${description} missing or drifted in ${schema}`)
+  if (!match?.[0].includes('deliveryDelaySeconds')) {
+    fail(`${description} field missing or drifted in ${schema}`)
+  }
+  if (!match?.[0].includes('messageRetentionPeriodSeconds')) {
+    fail(`${description.replace('delay', 'retention')} field missing or drifted in ${schema}`)
+  }
+}
+// The bounds live in shared zod objects both queue write schemas reference;
+// drift here must fail even when the field wiring above still matches.
+for (const { bound, descriptions } of [
+  {
+    bound: 'const deliveryDelaySeconds = z.number().int().min(0).max(86_400)',
+    descriptions: ['queue create delay bound', 'queue patch delay bound'],
+  },
+  {
+    bound: 'const messageRetentionPeriodSeconds = z.number().int().min(60).max(1_209_600)',
+    descriptions: ['queue create retention bound', 'queue patch retention bound'],
+  },
+]) {
+  if (!queueSource.includes(bound)) {
+    for (const description of descriptions) {
+      fail(`${description} missing or drifted in apps/plane/src/admin/services/queues.ts`)
+    }
   }
 }
 anchorInAny('.min(1).max(1536)', 'vectorize dimensions control-plane bound')

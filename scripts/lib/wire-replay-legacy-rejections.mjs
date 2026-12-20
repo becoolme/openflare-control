@@ -4,7 +4,7 @@ export const releaseAckAdditions = Object.freeze([
   freezeIssue({
     code: 'unrecognized_keys',
     path: 'capabilities',
-    message: 'Unrecognized key: "ai"',
+    message: 'Unrecognized keys: "ai", "queueMessageRetention", "versionTrafficSplits"',
   }),
 ])
 export const durableObjectUsageAddition = freezeIssue({
@@ -21,34 +21,68 @@ export const releaseCellReportAdditions = Object.freeze([
   durableObjectUsageAddition,
 ])
 
-// Runtime main advertises `capabilities.versionTrafficSplits` (runtime #1238).
-// The pinned runtime contract revision predates it, so only the main producer
-// carries this addition until OPENFLARE_CONTRACT_REV moves past that change.
-// Zod reports every unknown key of one object in a single issue, so the release
-// consumer sees it merged with the older `ai` addition.
-export const pinnedAckTrafficSplitsAddition = freezeIssue({
-  code: 'unrecognized_keys',
-  path: 'capabilities',
-  message: 'Unrecognized key: "versionTrafficSplits"',
-})
-export const mainReleaseAckAdditions = Object.freeze([
+// The runtime also advertises `capabilities.versionTrafficSplits` (runtime
+// #1238) and `capabilities.queueMessageRetention` (runtime #1222), which both
+// immutable control generations predate. Zod reports every unknown key of one
+// object in a single issue, so the release consumer sees them merged with the
+// older `ai` addition.
+export const pinnedAckAdditions = Object.freeze([
   freezeIssue({
     code: 'unrecognized_keys',
     path: 'capabilities',
-    message: 'Unrecognized keys: "ai", "versionTrafficSplits"',
+    message: 'Unrecognized keys: "queueMessageRetention", "versionTrafficSplits"',
   }),
 ])
 
 export const expectedControlRejections = new Map()
 for (const producer of ['pinned', 'main']) {
-  expectedControlRejections.set(
-    `${producer}/release/ack`,
-    producer === 'main' ? mainReleaseAckAdditions : releaseAckAdditions
-  )
+  expectedControlRejections.set(`${producer}/release/ack`, releaseAckAdditions)
+  expectedControlRejections.set(`${producer}/pinned/ack`, pinnedAckAdditions)
   expectedControlRejections.set(`${producer}/release/cell-report`, releaseCellReportAdditions)
   expectedControlRejections.set(`${producer}/pinned/cell-report`, [durableObjectUsageAddition])
 }
-expectedControlRejections.set('main/pinned/ack', [pinnedAckTrafficSplitsAddition])
+
+const isObject = (value) => value !== null && typeof value === 'object'
+
+/**
+ * Object keys the runtime main fixture carries that the pinned one does not, as
+ * a map from the parent path (dot-joined, like the reported issues) to the keys.
+ * Runtime main may gain such a key at any time, and the immutable control
+ * generations reject every key they predate, so those rejections follow from
+ * the two fixtures and need no entry above. The key has to be classified when a
+ * pin bump brings it into the pinned fixture.
+ */
+export function addedKeys(mainFixture, pinnedFixture, path = [], found = new Map()) {
+  if (!isObject(mainFixture) || !isObject(pinnedFixture)) return found
+  if (Array.isArray(mainFixture) !== Array.isArray(pinnedFixture)) return found
+  for (const key of Object.keys(mainFixture)) {
+    if (Object.hasOwn(pinnedFixture, key)) {
+      addedKeys(mainFixture[key], pinnedFixture[key], [...path, key], found)
+    } else if (!Array.isArray(mainFixture)) {
+      const parent = path.join('.')
+      found.set(parent, [...(found.get(parent) ?? []), key])
+    }
+  }
+  return found
+}
+
+/**
+ * Drop the given keys from the unknown-key issues reported at their exact path.
+ * Every other issue, and every other key of the same issue, stays as reported.
+ */
+export function withoutAddedKeys(issues, added) {
+  if (!Array.isArray(issues)) return issues
+  return issues.flatMap((issue) => {
+    if (issue?.code !== 'unrecognized_keys' || !added.has(issue.path)) return [issue]
+    const ignored = new Set(added.get(issue.path))
+    const reported = [...String(issue.message).matchAll(/"([^"]+)"/g)].map((match) => match[1])
+    const kept = reported.filter((key) => !ignored.has(key))
+    if (kept.length === reported.length) return [issue]
+    if (kept.length === 0) return []
+    const label = kept.length === 1 ? 'Unrecognized key' : 'Unrecognized keys'
+    return [{ ...issue, message: `${label}: ${kept.map((key) => `"${key}"`).join(', ')}` }]
+  })
+}
 
 export function issueIdentity(issue) {
   return JSON.stringify([issue?.code, issue?.path, issue?.message])

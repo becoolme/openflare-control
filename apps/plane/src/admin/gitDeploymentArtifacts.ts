@@ -33,6 +33,7 @@ import { uploadPlaneBundle } from './bundles.js'
 import {
   type AdminDeps,
   digest,
+  flagshipLockKey,
   isUniqueViolation,
   key as bindingKey,
   parse,
@@ -43,7 +44,13 @@ import {
   s,
   sha256,
 } from './context.js'
+import {
+  applyFlagshipApps,
+  applyHostnameArchive,
+  applyWorkflowArchive,
+} from './gitDeploymentExtras.js'
 import { activateVersionInTransaction, createVersion, versionBody } from './workers.js'
+import { acquireAdvisoryXactLocks, versionAdmissionLockKeys } from './workerVersionLocks.js'
 import { MAX_SOURCE_MAP_BYTES } from '../sourceMaps.js'
 import { UndeclaredStorageBindingError } from '../versionBindingTargets.js'
 import { workerVersionWire } from './workerVersionIdentifiers.js'
@@ -125,6 +132,10 @@ const deployBody = z
     secretBindings: z.array(bindingKey).max(64),
     /** Exact object closure of the artifact asset manifest (omitted for no assets). */
     assets: artifactAssets.optional(),
+    /** Optional deployment declarations accepted from the trusted runner. */
+    workflows: z.array(z.unknown()).max(32).optional(),
+    hostnames: z.unknown().optional(),
+    flagshipApps: z.array(z.unknown()).max(64).optional(),
   })
   .strict()
   .superRefine((value, ctx) => {
@@ -143,12 +154,14 @@ interface JobScope {
   readonly cellId: string
   readonly teamId: string
   readonly workerId: string
+  readonly workerName: string
 }
 
 const jobScope = (row: Record<string, unknown>): JobScope => ({
   cellId: String(row.cell_id),
   teamId: String(row.team_id),
   workerId: String(row.worker_id),
+  workerName: String(row.worker_name),
 })
 
 /**
@@ -1021,14 +1034,53 @@ export function registerGitDeploymentArtifacts(app: Hono, deps: AdminDeps): void
       await client.query('select pg_advisory_xact_lock(hashtext($1))', [
         `plane-env:${lockedScope.workerId}`,
       ])
+      await acquireAdvisoryXactLocks(
+        client,
+        [
+          ...versionAdmissionLockKeys(lockedScope.workerId, body.version),
+          ...(body.flagshipApps !== undefined && body.flagshipApps.length > 0
+            ? [flagshipLockKey(lockedScope.teamId)]
+            : []),
+        ],
+        deps.advisoryLockTimeoutMs
+      )
+      await lockCellForUpdate(client, lockedScope.cellId)
       await assertSecretReferencesExist(client, lockedScope.workerId, body.secretBindings)
       // Preview Workers never get production reach: resource bindings need
-      // the project's opt-in, consumers/crons/containers are refused.
+      // the project's opt-in, consumers/crons/containers/workflows/hostnames
+      // are refused, and DO bindings may only target the preview's own classes.
       assertPreviewVersionAllowed(
         await previewForWorker(client, lockedScope.workerId),
         lockedScope.workerId,
-        body.version
+        body.version,
+        {
+          ...(body.workflows !== undefined ? { workflows: body.workflows } : {}),
+          ...(body.flagshipApps !== undefined ? { flagshipApps: body.flagshipApps } : {}),
+          ...(body.hostnames !== undefined
+            ? {
+                hostnames: body.hostnames as {
+                  hostnames?: readonly unknown[]
+                  routeHostnames?: readonly unknown[]
+                  customDomains?: readonly unknown[]
+                } | null,
+              }
+            : {}),
+        }
       )
+
+      // Apply artifact-scoped declarations in the same transaction as
+      // version admission and activation so a later rejection rolls them
+      // back. Workflows and Flagship apps must exist before createVersion
+      // performs its own env-namespace and app-existence checks.
+      if (body.workflows !== undefined) {
+        await applyWorkflowArchive(client, lockedScope, body.workflows)
+      }
+      if (body.flagshipApps !== undefined) {
+        await applyFlagshipApps(client, deps, lockedScope, body.flagshipApps)
+      }
+      if (body.hostnames !== undefined) {
+        await applyHostnameArchive(client, deps, lockedScope, body.hostnames)
+      }
 
       // Version admission and its worker-scoped DO-class alias writes are
       // part of the same transaction as activation/publication/job fencing.
@@ -1066,7 +1118,6 @@ export function registerGitDeploymentArtifacts(app: Hono, deps: AdminDeps): void
       }
       const { version, created } = createdVersion
 
-      await lockCellForUpdate(client, lockedScope.cellId)
       const tx = createPlaneCellTx(client, lockedScope.cellId)
       await assertArtifactBindingResourcesExist(client, lockedScope, version.bindings ?? [])
       // Operator/manual deployments must not be overwritten by a stale git

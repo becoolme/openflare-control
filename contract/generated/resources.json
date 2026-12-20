@@ -1226,6 +1226,11 @@
         },
         {
           "repo": "runtime",
+          "id": "runtime.ack.queueMessageRetention",
+          "source": "contract/definitions/runtime-ack-queue-retention-capability.v1.json"
+        },
+        {
+          "repo": "runtime",
           "id": "runtime.ack.tailConsumers",
           "source": "contract/definitions/runtime-ack-tail-capability.v1.json"
         },
@@ -1948,7 +1953,7 @@
       "runtime": [
         {
           "variant": "ContainerService",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#ContainerServiceBinding"
+          "schema": "openflare:snapshot-protocol/src/container_service_binding.rs#ContainerServiceBinding"
         }
       ],
       "runtimeSchemas": [
@@ -7592,15 +7597,25 @@
           "typed": true
         }
       ],
-      "bindings": [
+      "bindings": [],
+      "runtime": [
         {
-          "type": "MTLS_CERTIFICATE",
-          "schema": "apps/plane/src/admin/bindingSchema.ts#bindingRecordSchema"
+          "variant": "MtlsCertificate",
+          "schema": "openflare:snapshot-protocol/src/mtls_binding.rs#MtlsCertificateBinding"
         }
       ],
-      "runtime": [],
       "runtimeSchemas": [],
-      "inventory": [],
+      "inventory": [
+        {
+          "id": "mtls-certificates",
+          "source": "openflare:contract/binding-inventory.v1.json",
+          "smoke": {
+            "state": "unverified",
+            "owner": "facade-mtls",
+            "reason": "facade and provider mutual-TLS unit coverage exists but no deployable worker smoke case (needs a client-certificate fixture upstream)"
+          }
+        }
+      ],
       "conformance": [],
       "metrics": [],
       "testDefinitions": [
@@ -7617,24 +7632,6 @@
       ],
       "bindingScenarios": [],
       "parserCases": [
-        "derived.binding.MTLS_CERTIFICATE.name.null",
-        "derived.binding.MTLS_CERTIFICATE.name.omit",
-        "derived.binding.MTLS_CERTIFICATE.name.pattern-negative",
-        "derived.binding.MTLS_CERTIFICATE.name.wrong-type",
-        "derived.binding.MTLS_CERTIFICATE.permissionRead.null",
-        "derived.binding.MTLS_CERTIFICATE.permissionRead.omit",
-        "derived.binding.MTLS_CERTIFICATE.permissionRead.wrong-type",
-        "derived.binding.MTLS_CERTIFICATE.permissionWrite.null",
-        "derived.binding.MTLS_CERTIFICATE.permissionWrite.omit",
-        "derived.binding.MTLS_CERTIFICATE.permissionWrite.wrong-type",
-        "derived.binding.MTLS_CERTIFICATE.resourceId.null",
-        "derived.binding.MTLS_CERTIFICATE.resourceId.omit",
-        "derived.binding.MTLS_CERTIFICATE.resourceId.pattern-negative",
-        "derived.binding.MTLS_CERTIFICATE.resourceId.wrong-type",
-        "derived.binding.MTLS_CERTIFICATE.type.invalid-choice",
-        "derived.binding.MTLS_CERTIFICATE.type.null",
-        "derived.binding.MTLS_CERTIFICATE.type.omit",
-        "derived.binding.MTLS_CERTIFICATE.type.wrong-type",
         "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.certificatePem.above-max-length",
         "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.certificatePem.below-min-length",
         "derived.operation.POST_api_v1_teams_teamId_mtls_certificates.body.certificatePem.max-length",
@@ -8739,6 +8736,11 @@
               "coveredBy": "metrics.queue.durable-ack-counter"
             },
             {
+              "path": "messageRetentionMs",
+              "status": "runtime-gap",
+              "coveredBy": null
+            },
+            {
               "path": "nextExpectedSampleAt",
               "status": "covered-observation",
               "coveredBy": "metrics.queue.actual-use-stats"
@@ -8819,8 +8821,18 @@
         },
         {
           "repo": "control",
+          "id": "queue-retention",
+          "source": "contract/definitions/queue-retention.v1.json"
+        },
+        {
+          "repo": "control",
           "id": "storage-lifecycle-typed",
           "source": "contract/definitions/storage-lifecycle-typed.v1.json"
+        },
+        {
+          "repo": "runtime",
+          "id": "runtime.ack.queueMessageRetention",
+          "source": "contract/definitions/runtime-ack-queue-retention-capability.v1.json"
         },
         {
           "repo": "runtime",
@@ -8875,6 +8887,13 @@
         "derived.operation.PATCH_api_v1_cells_cellId_queues_queueId.body.deliveryDelaySeconds.null",
         "derived.operation.PATCH_api_v1_cells_cellId_queues_queueId.body.deliveryDelaySeconds.omit",
         "derived.operation.PATCH_api_v1_cells_cellId_queues_queueId.body.deliveryDelaySeconds.wrong-type",
+        "derived.operation.PATCH_api_v1_cells_cellId_queues_queueId.body.messageRetentionPeriodSeconds.above-max",
+        "derived.operation.PATCH_api_v1_cells_cellId_queues_queueId.body.messageRetentionPeriodSeconds.below-min",
+        "derived.operation.PATCH_api_v1_cells_cellId_queues_queueId.body.messageRetentionPeriodSeconds.max",
+        "derived.operation.PATCH_api_v1_cells_cellId_queues_queueId.body.messageRetentionPeriodSeconds.min",
+        "derived.operation.PATCH_api_v1_cells_cellId_queues_queueId.body.messageRetentionPeriodSeconds.null",
+        "derived.operation.PATCH_api_v1_cells_cellId_queues_queueId.body.messageRetentionPeriodSeconds.omit",
+        "derived.operation.PATCH_api_v1_cells_cellId_queues_queueId.body.messageRetentionPeriodSeconds.wrong-type",
         "derived.operation.POST_api_v1_cells_cellId_queues.body.deliveryDelaySeconds.above-max",
         "derived.operation.POST_api_v1_cells_cellId_queues.body.deliveryDelaySeconds.below-min",
         "derived.operation.POST_api_v1_cells_cellId_queues.body.deliveryDelaySeconds.max",
@@ -8882,6 +8901,13 @@
         "derived.operation.POST_api_v1_cells_cellId_queues.body.deliveryDelaySeconds.null",
         "derived.operation.POST_api_v1_cells_cellId_queues.body.deliveryDelaySeconds.omit",
         "derived.operation.POST_api_v1_cells_cellId_queues.body.deliveryDelaySeconds.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_queues.body.messageRetentionPeriodSeconds.above-max",
+        "derived.operation.POST_api_v1_cells_cellId_queues.body.messageRetentionPeriodSeconds.below-min",
+        "derived.operation.POST_api_v1_cells_cellId_queues.body.messageRetentionPeriodSeconds.max",
+        "derived.operation.POST_api_v1_cells_cellId_queues.body.messageRetentionPeriodSeconds.min",
+        "derived.operation.POST_api_v1_cells_cellId_queues.body.messageRetentionPeriodSeconds.null",
+        "derived.operation.POST_api_v1_cells_cellId_queues.body.messageRetentionPeriodSeconds.omit",
+        "derived.operation.POST_api_v1_cells_cellId_queues.body.messageRetentionPeriodSeconds.wrong-type",
         "derived.operation.POST_api_v1_cells_cellId_queues.body.name.null",
         "derived.operation.POST_api_v1_cells_cellId_queues.body.name.omit",
         "derived.operation.POST_api_v1_cells_cellId_queues.body.name.pattern-negative",
@@ -11494,7 +11520,8 @@
         "openflare:snapshot-protocol/src/compute_desired.rs#VersionDesired",
         "openflare:snapshot-protocol/src/compute_desired.rs#BindingPermissions",
         "openflare:snapshot-protocol/src/compute_desired.rs#RouteDesired",
-        "openflare:snapshot-protocol/src/compute_desired.rs#WorkerQuotas"
+        "openflare:snapshot-protocol/src/compute_desired.rs#WorkerQuotas",
+        "openflare:snapshot-protocol/src/traffic_split.rs#TrafficSplitDesired"
       ],
       "inventory": [
         {

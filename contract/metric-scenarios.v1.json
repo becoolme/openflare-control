@@ -152,6 +152,12 @@
         },
         {
           "endpoint": "queueStats",
+          "path": "messageRetentionMs",
+          "op": "numberOrNull",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "queueStats",
           "path": "consumers",
           "op": "one",
           "proof": "observation"
@@ -4160,7 +4166,7 @@
             },
             {
               "path": "points[].coldStarts",
-              "op": "gteOrNull",
+              "op": "someGte",
               "value": 0,
               "proof": "observation"
             }
@@ -4204,7 +4210,7 @@
         {
           "endpoint": "usageSeries",
           "path": "points[].coldStarts",
-          "op": "gteOrNull",
+          "op": "someGte",
           "value": 0,
           "proof": "observation"
         }

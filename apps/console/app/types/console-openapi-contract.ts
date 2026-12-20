@@ -61,13 +61,13 @@ import type {
   KvNamespaceInfo,
   MetricSeries,
   OpInfo,
-  QueueInfo,
   R2BucketInfo,
   TeamInfo,
   VersionPreviewInfo,
   WorkerInfo,
   WorkflowInfo,
 } from '~/composables/useConsoleApi'
+import type { QueueInfo } from '~/composables/queueApiTypes'
 
 /** `true` only when every value of `From` is assignable to `To`. */
 type Assignable<From, To> = [From] extends [To] ? true : false

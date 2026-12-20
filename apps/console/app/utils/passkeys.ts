@@ -71,6 +71,29 @@ export function passkeySupport(
   return { ok: true }
 }
 
+/** The plane setting that would turn passkeys on for the address this page is
+ *  open at, or null when nothing is missing or the address cannot hold
+ *  passkeys (see `relyingParty` on the plane). Only a suggestion to copy: the
+ *  plane never takes its origin from a browser, because passkeys and emailed
+ *  links are bound to it. */
+export function passkeySetupLine(
+  status?: Pick<PasskeyStatus, 'available' | 'unavailableReason'> | null,
+  pageOrigin: string = browserEnv().origin
+): string | null {
+  if (!status || status.available || status.unavailableReason !== 'not_configured') return null
+  let url: URL
+  try {
+    url = new URL(pageOrigin)
+  } catch {
+    return null
+  }
+  const host = url.hostname
+  const local = host === 'localhost' || host.endsWith('.localhost')
+  if (!local && url.protocol !== 'https:') return null
+  if (!local && (!host.includes('.') || /^[\d.]+$/.test(host))) return null
+  return `CONSOLE_PUBLIC_ORIGIN=${url.origin}`
+}
+
 type TranslateFn = (key: string, params?: Record<string, string | number>) => string
 
 /** Render a blocked {@link PasskeySupport} verdict as a localized sentence.

@@ -9,7 +9,7 @@
     },
     {
       "file": "apps/build-runner/lib/buildkit.mjs",
-      "lines": 2920
+      "lines": 2921
     },
     {
       "file": "apps/build-runner/lib/cacheSlots.mjs",
@@ -21,15 +21,15 @@
     },
     {
       "file": "apps/console/app/composables/useConsoleApi.ts",
-      "lines": 1961
+      "lines": 1939
     },
     {
       "file": "apps/console/app/utils/standaloneContainers.ts",
-      "lines": 1775
+      "lines": 1780
     },
     {
       "file": "apps/console/test/e2e.backend.test.ts",
-      "lines": 1853
+      "lines": 1818
     },
     {
       "file": "apps/console/test/e2e.browser.test.ts",
@@ -81,7 +81,7 @@
     },
     {
       "file": "apps/plane/src/gitPreviews.ts",
-      "lines": 2203
+      "lines": 2204
     },
     {
       "file": "apps/plane/src/imageBuilds.e2e.test.ts",
@@ -93,7 +93,7 @@
     },
     {
       "file": "apps/plane/src/logstore.test.ts",
-      "lines": 1571
+      "lines": 1572
     },
     {
       "file": "apps/plane/src/main.ts",
@@ -105,11 +105,11 @@
     },
     {
       "file": "apps/plane/src/mcp/oauth.ts",
-      "lines": 1981
+      "lines": 1982
     },
     {
       "file": "apps/plane/src/openapi/schemas.ts",
-      "lines": 1833
+      "lines": 1819
     },
     {
       "file": "apps/plane/src/r2S3.ts",
@@ -117,7 +117,7 @@
     },
     {
       "file": "apps/plane/src/services.e2e.test.ts",
-      "lines": 2018
+      "lines": 2019
     },
     {
       "file": "apps/plane/src/standaloneContainers.e2e.test.ts",
@@ -133,7 +133,7 @@
     },
     {
       "file": "apps/updater/lib/update.mjs",
-      "lines": 2652
+      "lines": 2703
     },
     {
       "file": "apps/updater/test/update.test.mjs",
@@ -141,7 +141,7 @@
     },
     {
       "file": "packages/control/src/computeDesired.ts",
-      "lines": 1592
+      "lines": 2037
     },
     {
       "file": "scripts/all-in-one-reconcile.mjs",
@@ -149,7 +149,7 @@
     },
     {
       "file": "scripts/of-k8s-check.mjs",
-      "lines": 2894
+      "lines": 2895
     },
     {
       "file": "scripts/test/all-in-one-compose.test.mjs",

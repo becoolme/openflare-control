@@ -9,7 +9,7 @@
 | 管理 API                   | 实际 Hono 路由表、OpenAPI registry 引用的生产 Zod 对象                                  | 精确 `METHOD /path/{parameter}`，没有通配兜底                                                         |
 | binding 字段               | `apps/plane/src/admin/bindingSchema.ts#bindingRecordSchema`                             | discriminated union 的 `type`                                                                         |
 | Runtime binding            | Runtime `snapshot-protocol/src/compute_desired.rs#BindingDesired`                       | Rust variant，自动解析其 payload struct                                                               |
-| Runtime 其他资源           | 同文件中的 public struct                                                                | struct 名称；包括 Worker、Workflow、Cache、Container、租户、删除等协议                                |
+| Runtime 其他资源           | 同文件中的 public struct，以及它用 `pub use crate::…` 重新导出的 struct                 | struct 名称；包括 Worker、Workflow、Cache、Container、租户、删除等协议                                |
 | binding 基础使用义务       | Runtime `contract/binding-inventory.v1.json`                                            | inventory ID，保留原 smoke 状态及原因                                                                 |
 | 统计                       | `contract/metrics.v1.json`、`scripts/lib/metric-endpoints.mjs`                          | API 归属自动带出端点、字段、状态和 scenario；不另写统计字段列表                                       |
 | Control / Runtime 测试定义 | 两仓库 `contract/definitions/*.json`                                                    | definition ID，可关联多个资源                                                                         |

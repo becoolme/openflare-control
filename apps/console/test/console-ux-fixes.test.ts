@@ -31,6 +31,7 @@ vi.mock('~/utils/passkeys', () => ({
   PasskeyRequestError: class PasskeyRequestError extends Error {},
   passkeyErrorMessage: (e: unknown) => (e instanceof Error ? e.message : String(e)),
   passkeyProof: vi.fn(),
+  passkeySetupLine: () => null,
   passkeySupport: () => ({ ok: true }),
 }))
 

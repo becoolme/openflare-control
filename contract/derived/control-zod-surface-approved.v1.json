@@ -13803,6 +13803,17 @@
           "defaulted": false
         },
         {
+          "path": "queues[].message_retention_period_seconds",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
           "path": "queues[].name",
           "type": "string",
           "optional": false,
@@ -13957,6 +13968,13 @@
         },
         {
           "path": "inFlight",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "messageRetentionMs",
           "type": "number",
           "optional": true,
           "nullable": true,
@@ -30397,7 +30415,8 @@
               "QUEUE_SEND",
               "QUEUE_PULL",
               "QUEUE_ACK",
-              "QUEUE_HTTP_CONFIG"
+              "QUEUE_HTTP_CONFIG",
+              "QUEUE_CONFIG"
             ]
           },
           "values": [
@@ -30423,7 +30442,8 @@
             "QUEUE_SEND",
             "QUEUE_PULL",
             "QUEUE_ACK",
-            "QUEUE_HTTP_CONFIG"
+            "QUEUE_HTTP_CONFIG",
+            "QUEUE_CONFIG"
           ]
         },
         {
@@ -35391,7 +35411,7 @@
         {
           "path": "deliveryDelaySeconds",
           "type": "number",
-          "optional": false,
+          "optional": true,
           "nullable": false,
           "defaulted": false,
           "constraints": {
@@ -35402,10 +35422,50 @@
             "maximum": 86400,
             "maximumInclusive": true
           }
+        },
+        {
+          "path": "messageRetentionPeriodSeconds",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 60,
+            "minimumInclusive": true,
+            "maximum": 1209600,
+            "maximumInclusive": true
+          }
         }
       ],
       "queryFields": [],
       "responseFields": [
+        {
+          "path": "configOp.channel",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": ["cell"]
+          },
+          "values": ["cell"]
+        },
+        {
+          "path": "configOp.opId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "configOp.statusUrl",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
         {
           "path": "queue.cluster_id",
           "type": "string",
@@ -35462,6 +35522,17 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "queue.message_retention_period_seconds",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
         },
         {
           "path": "queue.name",
@@ -43505,6 +43576,21 @@
           }
         },
         {
+          "path": "messageRetentionPeriodSeconds",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 60,
+            "minimumInclusive": true,
+            "maximum": 1209600,
+            "maximumInclusive": true
+          }
+        },
+        {
           "path": "name",
           "type": "string",
           "optional": false,
@@ -43529,6 +43615,31 @@
       ],
       "queryFields": [],
       "responseFields": [
+        {
+          "path": "configOp.channel",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": ["cell"]
+          },
+          "values": ["cell"]
+        },
+        {
+          "path": "configOp.opId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "configOp.statusUrl",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
         {
           "path": "queue.cluster_id",
           "type": "string",
@@ -43585,6 +43696,17 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "queue.message_retention_period_seconds",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
         },
         {
           "path": "queue.name",
@@ -79691,6 +79813,7 @@
       "delivered",
       "deliveryDelaySeconds",
       "inFlight",
+      "messageRetentionMs",
       "note",
       "oldestMessageAgeMs",
       "producerWorkers",

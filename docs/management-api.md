@@ -378,13 +378,13 @@ never added.
 
 Add `?history=1h`, `24h`, or `7d` to a resource's GET stats endpoint. The window ends at request time. Within each UTC interval the API returns the latest observation, with a 5-minute, 1-hour, or 6-hour interval respectively. For a Durable Object class with multiple declaring Workers, supply `workerId`.
 
-| Path relative to `/api/v1/cells/{cell}`                     | Gauges                                                                                                     |
-| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `/d1/databases/{id}/stats`                                  | Size in bytes, page count, page size, table and index counts                                               |
-| `/queues/{id}/stats`                                        | Backlog count and bytes, visible, in flight, delayed, dead letters and oldest message age at sampling time |
-| `/durable-objects/{class}/stats`                            | Observed instance count and storage bytes for one class                                                    |
-| `/teams/{team}/workers/{worker}/workflows/{workflow}/stats` | Observed instance count and storage bytes for one workflow                                                 |
-| `/r2/buckets/{name}/stats`                                  | Object count and size in bytes from completed bucket scans                                                 |
+| Path relative to `/api/v1/cells/{cell}`                     | Gauges                                                                                                                                  |
+| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `/d1/databases/{id}/stats`                                  | Size in bytes, page count, page size, table and index counts                                                                            |
+| `/queues/{id}/stats`                                        | Backlog count and bytes, visible, in flight, delayed, dead letters, oldest message age and effective message retention at sampling time |
+| `/durable-objects/{class}/stats`                            | Observed instance count and storage bytes for one class                                                                                 |
+| `/teams/{team}/workers/{worker}/workflows/{workflow}/stats` | Observed instance count and storage bytes for one workflow                                                                              |
+| `/r2/buckets/{name}/stats`                                  | Object count and size in bytes from completed bucket scans                                                                              |
 
 `data` contains `period`, `sinceMs`, `untilMs`, `intervalMs` and ascending `points`. Each point includes `startMs`, `sampledAtMs`, `values` and `partial`. The last three fields are null for an empty interval. An individual gauge may be null if unavailable. A measured zero is retained. A partial sample means the cell capped that scan. The first and last intervals may cover part of a UTC interval.
 
@@ -618,22 +618,22 @@ Asynchronous data operations are different because submission is always POST
 and completion is always read through a GET. For those endpoints the stored
 operation kind is the authorization boundary:
 
-| Operation kind                                                 | Required scope              |
-| -------------------------------------------------------------- | --------------------------- |
-| `KV_GET`, `KV_LIST`                                            | `kv:read`                   |
-| `KV_PUT`, `KV_DELETE`, `KV_BULK_PUT`, `KV_BULK_DELETE`         | `kv:write`                  |
-| `R2_LIST`, `R2_HEAD`, `R2_GET`, `R2_STATS`                     | `r2:read`                   |
-| `R2_PUT`, `R2_DELETE`, `R2_PROXY_PROBE`, `R2_PROXY_DETACH`     | `r2:write`                  |
-| `EXECUTE`, `MIGRATIONS_APPLY`, `PROMOTE`, `TIME_TRAVEL`        | `d1:write`                  |
-| `QUEUE_SEND`, `QUEUE_PULL`, `QUEUE_ACK`, `QUEUE_HTTP_CONFIG`   | `queues:write`              |
-| `WF_GET`                                                       | `workflows:read`            |
-| `WF_CREATE`, `WF_ACTION`, `WF_EVENT`, `WF_DELETE`              | `workflows:write`           |
-| `CRON_RUN`                                                     | `workers:write`             |
-| `CACHE_PURGE`                                                  | `teams:write`               |
-| `AE_QUERY`                                                     | `cells:read`                |
-| `DROP` with server-minted payload kind `d1` / `queue`          | `d1:write` / `queues:write` |
-| `DROP` with server-minted payload kind `k2`                    | `k2:write`                  |
-| `STORAGE_PURGE` with server-minted payload storage `vectorize` | `vectorize:write`           |
+| Operation kind                                                               | Required scope              |
+| ---------------------------------------------------------------------------- | --------------------------- |
+| `KV_GET`, `KV_LIST`                                                          | `kv:read`                   |
+| `KV_PUT`, `KV_DELETE`, `KV_BULK_PUT`, `KV_BULK_DELETE`                       | `kv:write`                  |
+| `R2_LIST`, `R2_HEAD`, `R2_GET`, `R2_STATS`                                   | `r2:read`                   |
+| `R2_PUT`, `R2_DELETE`, `R2_PROXY_PROBE`, `R2_PROXY_DETACH`                   | `r2:write`                  |
+| `EXECUTE`, `MIGRATIONS_APPLY`, `PROMOTE`, `TIME_TRAVEL`                      | `d1:write`                  |
+| `QUEUE_SEND`, `QUEUE_PULL`, `QUEUE_ACK`, `QUEUE_HTTP_CONFIG`, `QUEUE_CONFIG` | `queues:write`              |
+| `WF_GET`                                                                     | `workflows:read`            |
+| `WF_CREATE`, `WF_ACTION`, `WF_EVENT`, `WF_DELETE`                            | `workflows:write`           |
+| `CRON_RUN`                                                                   | `workers:write`             |
+| `CACHE_PURGE`                                                                | `teams:write`               |
+| `AE_QUERY`                                                                   | `cells:read`                |
+| `DROP` with server-minted payload kind `d1` / `queue`                        | `d1:write` / `queues:write` |
+| `DROP` with server-minted payload kind `k2`                                  | `k2:write`                  |
+| `STORAGE_PURGE` with server-minted payload storage `vectorize`               | `vectorize:write`           |
 
 The conservative classifications are deliberate. D1 `EXECUTE` is write-scoped
 even for a SELECT because SQL parsing is not an authorization boundary.

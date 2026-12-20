@@ -784,6 +784,18 @@ validate_tls_bind_input_or_die() {
   fi
 }
 
+# The plane refuses to start on an origin it cannot use (relyingParty in
+# apps/plane/src/mfa/passkeys.ts), so catch the same mistakes before writing it.
+validate_console_public_origin_or_die() {
+  local origin=${CONSOLE_PUBLIC_ORIGIN:-}
+  [[ -n $origin ]] || return 0
+  local label='[a-z0-9]([a-z0-9-]*[a-z0-9])?'
+  local secure="^https://($label\\.)+[a-z]$label(:[0-9]{1,5})?/?\$"
+  local local_dev="^https?://($label\\.)*localhost(:[0-9]{1,5})?/?\$"
+  [[ $origin =~ $secure || $origin =~ $local_dev ]] || \
+    die_input 'E_CONSOLE_ORIGIN' 'CONSOLE_PUBLIC_ORIGIN must be a bare https://<domain> origin as the browser shows it, without a path (http:// only for localhost)'
+}
+
 # Render the exact runner flag vector implied by persisted installer state.
 # This string is operator-facing evidence in summaries and doctor output; the
 # compose entrypoint remains the executable authority.
@@ -1012,6 +1024,7 @@ validate_input_configuration() {
   validate_host_change_backup_inputs_or_die
   validate_containers_inputs_or_die
   validate_tls_bind_input_or_die
+  validate_console_public_origin_or_die
   validate_registry_inputs_or_die
   validate_updater_url_or_die
   validate_loopback_port_inputs_or_die

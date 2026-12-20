@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "id": "queue-retention",
+  "version": 1,
+  "owner": "queues",
+  "domains": {
+    "queue.retention-seconds": {
+      "id": "queue.retention-seconds",
+      "type": "integer",
+      "unit": "seconds",
+      "min": 60,
+      "max": 1209600,
+      "basis": { "kind": "status-quo" },
+      "owner": "queues"
+    }
+  },
+  "entries": [
+    {
+      "id": "queue.create.messageRetentionPeriodSeconds",
+      "adapter": "planeHttp",
+      "layer": "plane-http",
+      "domain": "queue.retention-seconds",
+      "path": "messageRetentionPeriodSeconds",
+      "operation": "queue.create",
+      "onOmit": "store-null",
+      "onNull": "reject",
+      "basis": { "kind": "status-quo" },
+      "owner": "queues"
+    },
+    {
+      "id": "queue.patch.messageRetentionPeriodSeconds",
+      "adapter": "planeHttp",
+      "layer": "plane-http",
+      "domain": "queue.retention-seconds",
+      "path": "messageRetentionPeriodSeconds",
+      "operation": "queue.patch",
+      "onOmit": "reject",
+      "onNull": "reject",
+      "basis": { "kind": "status-quo" },
+      "owner": "queues"
+    }
+  ],
+  "stateCases": [
+    {
+      "id": "queue.patch.missing-resource-invalid-retention-validation-first",
+      "kind": "queue-patch-missing-resource",
+      "layer": "plane-http",
+      "value": 59,
+      "path": "messageRetentionPeriodSeconds",
+      "expectStatus": 400,
+      "errorPath": "messageRetentionPeriodSeconds",
+      "basis": { "kind": "status-quo" },
+      "owner": "queues"
+    },
+    {
+      "id": "queue.patch.missing-resource-valid-retention",
+      "kind": "queue-patch-missing-resource",
+      "layer": "plane-http",
+      "value": 3600,
+      "path": "messageRetentionPeriodSeconds",
+      "expectStatus": 404,
+      "basis": { "kind": "status-quo" },
+      "owner": "queues"
+    }
+  ]
+}

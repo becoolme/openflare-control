@@ -124,7 +124,7 @@ reset_tracked_input_marks() {
     OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY \
     OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS OPENFLARE_GIT_VERIFY_PROBE \
     OPENFLARE_TRUST_MODE \
-    OF_PORT WORKERS_DNS_PORT OF_TLS_BIND OPENFLARE_SCALE_TO_ZERO OPENFLARE_SCALE_TO_ZERO_IDLE_MS; do
+    OF_PORT WORKERS_DNS_PORT OF_TLS_BIND CONSOLE_PUBLIC_ORIGIN OPENFLARE_SCALE_TO_ZERO OPENFLARE_SCALE_TO_ZERO_IDLE_MS; do
     printf -v "INPUT_EXPLICIT_$var" '%s' 0
   done
 }
@@ -194,6 +194,7 @@ set_valid_inputs() {
   OF_PORT=8080
   WORKERS_DNS_PORT=15353
   OF_TLS_BIND=''
+  CONSOLE_PUBLIC_ORIGIN=''
   OPENFLARE_BACKUP_ALLOW_PLAINTEXT=''
   OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS=3600000
   OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS=21600000
@@ -2559,6 +2560,7 @@ test_redaction_strips_terminal_controls() {
 test_dotenv_secret_preservation() {
   test_begin 'existing secrets are preserved and duplicate keys fail closed'
   set_valid_inputs
+  use_isolated_install_paths dotenv-secrets
   mkdir -p "$OPENFLARE_CONFIG_ROOT"
   local existing='existingtoken12345678901234567890123456789012'
   printf 'PLANE_ADMIN_TOKEN=%s\n' "$existing" >"$OPENFLARE_ENV_FILE"
@@ -2774,6 +2776,39 @@ EOF
   INPUT_EXPLICIT_OPENFLARE_BASE_DOMAIN=1
   reconfigure_load_existing_nonsecrets
   assert_eq explicit.example "$OPENFLARE_BASE_DOMAIN" 'explicit input wins over stored state' || return 1
+}
+
+test_console_public_origin_override() {
+  test_begin 'an explicit console origin is validated and survives reconfigure'
+  set_valid_inputs
+  use_isolated_install_paths console-origin
+  reset_tracked_input_marks
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  collect_or_generate_secrets
+  local content origin
+  content=$(render_env_content)
+  if grep -q '^CONSOLE_PUBLIC_ORIGIN=' <<<"$content"; then
+    test_fail 'the derived default must stay out of the env file'
+    return 1
+  fi
+
+  printf '%s\nCONSOLE_PUBLIC_ORIGIN=https://admin.example.net:8443\n' "$content" >"$OPENFLARE_ENV_FILE"
+  validate_existing_env_keys_or_die
+  INSTALLER_RECONFIGURE=1
+  reconfigure_load_existing_nonsecrets
+  validate_console_public_origin_or_die
+  content=$(render_env_content)
+  assert_content_line "$content" 'CONSOLE_PUBLIC_ORIGIN=https://admin.example.net:8443' || return 1
+
+  for origin in https://console.example.com http://localhost:8788 https://a-b.c1.example.co/; do
+    CONSOLE_PUBLIC_ORIGIN=$origin
+    validate_console_public_origin_or_die
+  done
+  for origin in http://console.example.com https://203.0.113.7 https://console \
+    https://console.example.com/settings https://user@console.example.com https:// console.example.com; do
+    CONSOLE_PUBLIC_ORIGIN=$origin
+    expect_failure_with 'E_CONSOLE_ORIGIN' validate_console_public_origin_or_die || return 1
+  done
 }
 
 run_mocked_release_guard_configure_flow() {
@@ -11325,6 +11360,7 @@ INSTALLER_TESTS=(
   test_containers_enable_on_existing_install
   test_containers_disable_guard
   test_reconfigure_fallback_and_precedence
+  test_console_public_origin_override
   test_release_upgrade_bypass_guard
   test_legacy_checkout_env_migration_imports_values_and_preserves_secrets
   test_legacy_checkout_env_migration_precedence

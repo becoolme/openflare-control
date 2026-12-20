@@ -51,6 +51,10 @@ export const OF_CELL_CAPABILITY_KEYS = [
   'serviceProps',
   /** Queue-level `deliveryDelaySeconds` is understood by this cell generation. */
   'queueDeliveryDelay',
+  /** `QUEUE_CONFIG` queue message-retention ops execute on this cell. An older
+   * cell does not know the op, so retention changes are refused unless the cell
+   * reports this bit. */
+  'queueMessageRetention',
   // Runtime generations may understand features this control plane does not
   // emit yet. They MUST still be accepted in an ACK: a strict schema that
   // rejects a newer cell's capability bit would fail the whole publication

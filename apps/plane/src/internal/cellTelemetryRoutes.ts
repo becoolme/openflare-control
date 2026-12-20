@@ -87,6 +87,29 @@ async function ownedMeterWorkers(
   return new Set(rows.map((r) => r.worker_id))
 }
 
+async function logWorkerTeams(
+  pool: Pool,
+  cellId: string,
+  workerIds: string[]
+): Promise<Map<string, string>> {
+  const teams = new Map<string, string>()
+  if (!workerIds.length) return teams
+  const workers = await pool.query<{ id: string; team_id: string }>(
+    'select id,team_id from plane_workers where cluster_id=$1 and id=any($2::text[])',
+    [cellId, workerIds]
+  )
+  for (const row of workers.rows) teams.set(row.id, row.team_id)
+  const containerIds = workerIds.filter((id) => id.startsWith('ctr:')).map((id) => id.slice(4))
+  if (containerIds.length) {
+    const containers = await pool.query<{ container_id: string; team_id: string }>(
+      'select container_id,team_id from plane_containers where cluster_id=$1 and container_id=any($2::text[])',
+      [cellId, containerIds]
+    )
+    for (const row of containers.rows) teams.set(`ctr:${row.container_id}`, row.team_id)
+  }
+  return teams
+}
+
 export function registerCellTelemetryRoutes(
   app: Hono,
   deps: AppDeps,
@@ -122,24 +145,7 @@ export function registerCellTelemetryRoutes(
               .filter(Boolean)
           ),
         ]
-        const teams = new Map<string, string>()
-        if (workerIds.length) {
-          const workers = await deps.pool.query<{ id: string; team_id: string }>(
-            'select id,team_id from plane_workers where cluster_id=$1 and id=any($2::text[])',
-            [cellId, workerIds]
-          )
-          for (const row of workers.rows) teams.set(row.id, row.team_id)
-          const containerIds = workerIds
-            .filter((id) => id.startsWith('ctr:'))
-            .map((id) => id.slice(4))
-          if (containerIds.length) {
-            const containers = await deps.pool.query<{ container_id: string; team_id: string }>(
-              'select container_id,team_id from plane_containers where cluster_id=$1 and container_id=any($2::text[])',
-              [cellId, containerIds]
-            )
-            for (const row of containers.rows) teams.set(`ctr:${row.container_id}`, row.team_id)
-          }
-        }
+        const teams = await logWorkerTeams(deps.pool, cellId, workerIds)
         const settings = deps.logstore.observabilitySettings()
         const parsed = parsePushRecords(records, (workerId) => teams.get(workerId), {
           requestBodyMode: settings.requestBody,
@@ -221,6 +227,18 @@ export function registerCellTelemetryRoutes(
         })
       }
       const podId = typeof body.podId === 'string' ? body.podId.slice(0, 128) : null
+      const candidateWorkerIds = [
+        ...new Set(
+          records
+            .filter((raw) => raw && typeof raw === 'object')
+            .map((raw) => (raw as Record<string, unknown>).workerId)
+            .filter(
+              (workerId): workerId is string =>
+                typeof workerId === 'string' && workerId.length > 0 && !workerId.includes('\0')
+            )
+        ),
+      ]
+      const ownedWorkers = await logWorkerTeams(deps.pool, cellId, candidateWorkerIds)
       const params: (string | number | boolean | null)[] = [cellId, podId, bootId]
       const values: string[] = []
       const bind = (value: string | number | boolean | null) => '$' + params.push(value)
@@ -231,7 +249,15 @@ export function registerCellTelemetryRoutes(
         const r = raw as Record<string, unknown>
         const worker = typeof r.workerId === 'string' ? r.workerId : ''
         const seq = Number(r.seq)
-        if (!worker || worker.includes('\0') || !Number.isSafeInteger(seq) || seq < 0) continue
+        if (
+          !worker ||
+          worker.includes('\0') ||
+          !ownedWorkers.has(worker) ||
+          !Number.isSafeInteger(seq) ||
+          seq < 0
+        ) {
+          continue
+        }
         const ts = Math.trunc(Number(r.tsMs))
         const status = Number(r.status)
         const kind = field(String(r.kind ?? ''), 32)

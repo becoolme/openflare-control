@@ -767,7 +767,6 @@ maybe('trusted-runner resource resolution API', () => {
       { pg: { DB: 'tenant' } },
       { hyperdrive: { HD: 'tenant' } },
       { vectorize: { VX: { index_name: 'i' } } },
-      { flagship: { FLAGS: 'app' } },
       { assets: { ASSETS: 'x' } },
     ]) {
       const res = await resolve(fixture.jobId, { bindings })

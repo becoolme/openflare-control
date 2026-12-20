@@ -64,6 +64,7 @@ describe('capability bits', () => {
       serviceProps: false,
       standaloneContainers: false,
       queueDeliveryDelay: false,
+      queueMessageRetention: false,
       analyticsEngine: false,
       flagship: false,
       email: false,

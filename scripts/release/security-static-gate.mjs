@@ -128,10 +128,25 @@ const requiredTokens = [
       // Worker PR previews and standalone app previews each carry these.
       { token: 'pr.isFork && approvedSha !== pr.headSha', min: 2 },
       { token: 'buildEnvironment: null', min: 2 },
-      'PREVIEW_SAFE_BINDING_TYPES',
       'OF_PREVIEW_HEAD_CHANGED',
-      'OF_PREVIEW_BINDING_DENIED',
+      // The binding policy itself is checked in previewArtifactPolicy.ts below.
+      "from './previewArtifactPolicy.js'",
     ],
+  },
+  {
+    file: 'apps/plane/src/previewArtifactPolicy.ts',
+    why: 'preview deployments cannot bind shared resources unless opted in, and never declare workflows, hostnames or Flagship apps',
+    tokens: [
+      'PREVIEW_SAFE_BINDING_TYPES.has(binding.type) || policy.allowResourceBindings',
+      'PREVIEW_SAFE_RESOLVE_FAMILIES.has(family)',
+      'OF_PREVIEW_BINDING_DENIED',
+      { token: 'if (declarationDenial) previewDenied(declarationDenial)', min: 2 },
+    ],
+  },
+  {
+    file: 'apps/plane/src/admin/gitDeploymentResources.ts',
+    why: 'resource resolution for preview Workers passes the preview binding gate before any lookup or create',
+    tokens: ['assertPreviewResolveAllowed('],
   },
   {
     file: 'apps/plane/src/gitProviders/shared.ts',

@@ -105,7 +105,13 @@ export const CELL_OPS_PULL_MAX_LIMIT = 100
  * untouched empty queue. FAILED ops may have failed before touching storage,
  * and PENDING ops that already expired never reached the cell, so neither is
  * evidence. */
-const QUEUE_STATE_OP_KINDS = ['QUEUE_SEND', 'QUEUE_PULL', 'QUEUE_ACK', 'QUEUE_HTTP_CONFIG']
+const QUEUE_STATE_OP_KINDS = [
+  'QUEUE_SEND',
+  'QUEUE_PULL',
+  'QUEUE_ACK',
+  'QUEUE_HTTP_CONFIG',
+  'QUEUE_CONFIG',
+]
 
 export function parseCellOpsPullLimit(raw: string | null | undefined): number {
   if (raw === null || raw === undefined) return CELL_OPS_PULL_DEFAULT_LIMIT

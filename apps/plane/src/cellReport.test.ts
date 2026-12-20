@@ -504,6 +504,49 @@ describe('alert-facing cell report text validation', () => {
   )
 })
 
+describe('cellReportSchema queue messageRetentionMs', () => {
+  type QueueEntryExtra = Partial<NonNullable<CellReport['resources']>['queues'][string]>
+  const queueEntry = (extra: QueueEntryExtra = {}) => ({
+    backlog: 0,
+    backlogBytes: 0,
+    oldestMessageTimestampMs: null,
+    visible: 0,
+    inFlight: 0,
+    delayed: 0,
+    dead: 0,
+    ...extra,
+  })
+  type QueueStatsEntry = NonNullable<CellReport['resources']>['queues'][string]
+  const parse = (entry: QueueStatsEntry) =>
+    cellReportSchema.safeParse(
+      report({
+        resources: {
+          sampledAtMs: 1_000,
+          d1: {},
+          queues: { qqqqqqqqqqqqqqqqqqqqqqqqqq: entry },
+          workflows: {},
+          durableObjects: {},
+          errors: [],
+        },
+      })
+    )
+
+  it('accepts the absent field and whole-second millisecond values in range', () => {
+    expect(parse(queueEntry()).success).toBe(true)
+    expect(parse(queueEntry({ messageRetentionMs: 60_000 })).success).toBe(true)
+    expect(parse(queueEntry({ messageRetentionMs: 1_209_600_000 })).success).toBe(true)
+  })
+
+  it.each([
+    ['below the one-minute floor', 59_999],
+    ['above the fourteen-day ceiling', 1_209_601_000],
+    ['not a whole second', 90_500],
+    ['fractional', 60_000.5],
+  ])('rejects a retention %s', (_label, value) => {
+    expect(parse(queueEntry({ messageRetentionMs: value })).success).toBe(false)
+  })
+})
+
 describe('cellReportSchema resource record caps', () => {
   const d1Stats = {
     sizeBytes: 0,

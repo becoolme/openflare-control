@@ -124,7 +124,7 @@ export const OF_CONTROL_ONLY_LIMITS: readonly OfControlOnlyLimit[] = [
   {
     control: 'OF_MAX_TRAFFIC_SPLIT_VERSIONS',
     reason:
-      'control-plane intake bound on weighted version sets; the pinned runtime has no traffic-split support (becoolme/openflare#1234)',
+      'control-plane intake bound on weighted version sets; stricter than the runtime MAX_TRAFFIC_SPLIT_VERSIONS (16)',
   },
   {
     control: 'OF_MAX_WORKER_ENV_ENTRIES',
@@ -159,24 +159,12 @@ export const OF_PENDING_RUNTIME_CAPABILITIES: readonly OfPendingRuntimeCapabilit
     issue: 'becoolme/openflare#583',
   },
   {
-    // The pinned runtime does not report `versionTrafficSplits` yet: the
-    // cell-side weighted routing of `trafficSplit` on `WorkerDesired`
-    // (becoolme/openflare#1234) is merged but newer than the pin. Remove this
-    // entry (and gate on the bit) when a pin bump first reports it; until
-    // then every cell lacks the bit and activation of a weighted version set
-    // fails closed with OF_CELL_CAPABILITY_MISSING at publish time.
-    name: 'versionTrafficSplits',
-    issue: 'becoolme/openflare#1234',
-  },
-  {
-    // The runtime `mtlsCertificate` binding (becoolme/openflare#1241) is
-    // merged but newer than the pin, and no runtime revision reports an
-    // ACK capability bit for it yet (becoolme/openflare#1292). Until a
-    // pin bump first reports the bit every cell lacks it, so deploys
-    // carrying an MTLS_CERTIFICATE binding fail closed with
-    // OF_CELL_CAPABILITY_MISSING — the only safe answer while the plane
-    // cannot distinguish a post-1241 cell from one that would reject the
-    // whole snapshot.
+    // The pinned runtime implements the `mtlsCertificate` binding
+    // (becoolme/openflare#1241) but reports no ACK capability bit for it
+    // (becoolme/openflare#1292). Until a pin bump first reports the bit every
+    // cell lacks it, so deploys carrying an MTLS_CERTIFICATE binding fail
+    // closed with OF_CELL_CAPABILITY_MISSING: the plane cannot tell such a
+    // cell from an older one that would reject the whole snapshot.
     name: 'mtlsCertificates',
     issue: 'becoolme/openflare#1292',
   },

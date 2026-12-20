@@ -53,6 +53,11 @@ export const MAX_MANIFEST_BYTES = 1024 * 1024
  *   quotas: unknown,
  *   assetsRouting: string | null,
  *   assetsRunWorkerFirst: string[],
+ *   hostnames: { hostnames: string[], routeHostnames: string[], customDomains: string[] },
+ *   durableObjectBindings: { name: string, className: string, scriptName?: string | null }[],
+ *   durableObjectMigrations: Record<string, unknown>[],
+ *   workflows: Record<string, unknown>[],
+ *   flagshipApps: { appId: string, config: string }[],
  * }} deployment
  * @property {{ binding: string, manifest: { path: string, sha256: string, size: number, files: number, htmlHandling: string, notFoundHandling: string }, objects: { path: string, sha256: string, size: number }[] } | null} assets
  * @property {Record<string, unknown>} raw the exact parsed manifest object
@@ -124,6 +129,303 @@ function requireUint(value, label) {
 function requireHex64(value, label) {
   if (!isHex64(value)) invalid(`${label} must be lowercase sha256 hex`)
   return /** @type{string} */ (value)
+}
+
+const BINDING_NAME_RE = /^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/
+const WORKFLOW_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/
+const WORKFLOW_IDENT_RE = /^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/
+const FLAGSHIP_APP_ID_RE = /^[A-Za-z0-9_.:-]{1,128}$/
+const PLANE_WORKER_NAME_RE = /^(?=.{1,63}$)[a-z0-9]+(?:-[a-z0-9]+)*$/
+const REQUIRED_DEPLOYMENT_KEYS = [
+  'planeApi',
+  'entrypoint',
+  'vars',
+  'secretBindings',
+  'bindings',
+  'crons',
+  'queueConsumers',
+  'tailConsumers',
+  'streamingTailConsumers',
+  'versionMetadata',
+  'observability',
+  'quotas',
+  'assetsRouting',
+  'assetsRunWorkerFirst',
+  'resolution',
+]
+const OPTIONAL_DEPLOYMENT_KEYS = [
+  'hostnames',
+  'durableObjectBindings',
+  'durableObjectMigrations',
+  'workflows',
+  'flagshipApps',
+]
+
+/** @param {unknown} value @returns {value is string} */
+function isArtifactHostname(value) {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 253) return false
+  const labels = value.split('.')
+  if (labels.length < 2) return false
+  return labels.every((label) => {
+    if (label.length === 0 || label.length > 63) return false
+    return /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label)
+  })
+}
+
+/** @param {unknown} raw @returns {{ hostnames: string[], routeHostnames: string[], customDomains: string[] }} */
+function parseDeploymentHostnames(raw) {
+  const hostnames = requireObject(raw, 'deployment.hostnames')
+  if (!exactKeys(hostnames, ['hostnames', 'routeHostnames', 'customDomains'])) {
+    invalid('deployment.hostnames keys are invalid')
+  }
+  const out = {
+    hostnames: /** @type {string[]} */ ([]),
+    routeHostnames: /** @type {string[]} */ ([]),
+    customDomains: /** @type {string[]} */ ([]),
+  }
+  for (const key of /** @type {const} */ (['hostnames', 'routeHostnames', 'customDomains'])) {
+    const list = hostnames[key]
+    if (!isStringArray(list)) invalid(`deployment.hostnames.${key} must be a string array`)
+    for (const [index, hostname] of list.entries()) {
+      if (!isArtifactHostname(hostname)) {
+        invalid(
+          `deployment.hostnames.${key}[${index}] must be a lowercase FQDN with DNS labels of 1-63 letters, digits, or hyphens`
+        )
+      }
+    }
+    out[key] = [...list]
+  }
+  return out
+}
+
+/** @param {unknown} raw */
+function parseDeploymentDurableObjectBindings(raw) {
+  if (!Array.isArray(raw)) invalid('deployment.durableObjectBindings must be an array')
+  if (raw.length > 64) {
+    invalid('deployment.durableObjectBindings accepts at most 64 entries')
+  }
+  /** @type {{ name: string, className: string, scriptName?: string | null }[]} */
+  const out = []
+  const names = new Set()
+  for (const [index, entry] of raw.entries()) {
+    const label = `deployment.durableObjectBindings[${index}]`
+    const binding = requireObject(entry, label)
+    for (const key of Object.keys(binding)) {
+      if (!['name', 'className', 'scriptName'].includes(key)) {
+        invalid(`${label} has unknown field '${key}'`)
+      }
+    }
+    const name = binding.name
+    if (typeof name !== 'string' || !BINDING_NAME_RE.test(name)) {
+      invalid(`${label}.name must be a valid binding-name string`)
+    }
+    const className = binding.className
+    if (typeof className !== 'string' || !BINDING_NAME_RE.test(className)) {
+      invalid(`${label}.className must be a valid class-name string`)
+    }
+    if (names.has(name)) {
+      invalid(`durable object binding '${name}' is declared more than once`)
+    }
+    names.add(name)
+    /** @type {{ name: string, className: string, scriptName?: string | null }} */
+    const normalized = { name, className }
+    if (binding.scriptName !== undefined) {
+      if (
+        binding.scriptName !== null &&
+        (typeof binding.scriptName !== 'string' || !PLANE_WORKER_NAME_RE.test(binding.scriptName))
+      ) {
+        invalid(`${label}.scriptName must be null or a valid worker name`)
+      }
+      normalized.scriptName = binding.scriptName
+    }
+    out.push(normalized)
+  }
+  return out
+}
+
+/** @param {unknown} raw */
+function parseDeploymentDurableObjectMigrations(raw) {
+  if (!Array.isArray(raw)) invalid('deployment.durableObjectMigrations must be an array')
+  if (raw.length > 64) {
+    invalid('deployment.durableObjectMigrations accepts at most 64 entries')
+  }
+  const classes = new Set()
+  let classCount = 0
+  /** @type {Record<string, unknown>[]} */
+  const out = []
+  for (const [index, entry] of raw.entries()) {
+    const label = `deployment.durableObjectMigrations[${index}]`
+    const migration = requireObject(entry, label)
+    for (const key of Object.keys(migration)) {
+      if (
+        !['tag', 'newClasses', 'newSqliteClasses', 'renamedClasses', 'deletedClasses'].includes(key)
+      ) {
+        invalid(`${label} has unknown field '${key}'`)
+      }
+    }
+    if (
+      migration.tag !== undefined &&
+      migration.tag !== null &&
+      typeof migration.tag !== 'string'
+    ) {
+      invalid(`${label}.tag must be a string`)
+    }
+    for (const key of ['renamedClasses', 'deletedClasses']) {
+      const rows = migration[key]
+      if (rows === undefined || rows === null) continue
+      if (!Array.isArray(rows)) invalid(`${label}.${key} must be an array`)
+      if (rows.length > 0) {
+        invalid(
+          `deployment durable-object migrations support additive declarations only; ${label}.${key} is refused`
+        )
+      }
+    }
+    /** @type {Record<string, unknown>} */
+    const normalized = {}
+    if (migration.tag !== undefined) normalized.tag = migration.tag
+    for (const key of ['newClasses', 'newSqliteClasses']) {
+      const rows = migration[key]
+      if (rows === undefined || rows === null) continue
+      if (!Array.isArray(rows)) invalid(`${label}.${key} must be an array`)
+      for (const [classIndex, className] of rows.entries()) {
+        if (typeof className !== 'string' || !BINDING_NAME_RE.test(className)) {
+          invalid(`${label}.${key}[${classIndex}] must be a class-name string`)
+        }
+        if (classes.has(className)) {
+          invalid(`durable object class '${className}' is declared more than once`)
+        }
+        classes.add(className)
+        classCount += 1
+      }
+      normalized[key] = [...rows]
+    }
+    out.push(normalized)
+  }
+  if (classCount > 64) {
+    invalid(
+      'deployment.durableObjectMigrations accepts at most 64 durable-object classes per worker'
+    )
+  }
+  return out
+}
+
+/** @param {unknown} raw */
+function parseDeploymentWorkflows(raw) {
+  if (!Array.isArray(raw)) invalid('deployment.workflows must be an array')
+  if (raw.length > 32) {
+    invalid('deployment.workflows accepts at most 32 workflows per worker')
+  }
+  const names = new Set()
+  const bindings = new Set()
+  /** @type {Record<string, unknown>[]} */
+  const out = []
+  for (const [index, entry] of raw.entries()) {
+    const label = `deployment.workflows[${index}]`
+    const workflow = requireObject(entry, label)
+    for (const key of Object.keys(workflow)) {
+      if (
+        ![
+          'name',
+          'binding',
+          'className',
+          'scriptName',
+          'limitsSteps',
+          'admissionMode',
+          'queueDepthLimit',
+        ].includes(key)
+      ) {
+        invalid(`${label} has unknown field '${key}'`)
+      }
+    }
+    const name = workflow.name
+    if (typeof name !== 'string' || !WORKFLOW_NAME_RE.test(name)) {
+      invalid(`${label}.name must match [A-Za-z0-9_-]{1,64}`)
+    }
+    const binding = workflow.binding
+    if (typeof binding !== 'string' || !BINDING_NAME_RE.test(binding)) {
+      invalid(`${label}.binding must be a binding-name string`)
+    }
+    const className = workflow.className
+    if (typeof className !== 'string' || !WORKFLOW_IDENT_RE.test(className)) {
+      invalid(`${label}.className must be a class-name string`)
+    }
+    if (names.has(name)) invalid(`workflow name '${name}' is declared more than once`)
+    if (bindings.has(binding)) invalid(`workflow binding '${binding}' is declared more than once`)
+    names.add(name)
+    bindings.add(binding)
+    /** @type {Record<string, unknown>} */
+    const normalized = { name, binding, className }
+    if (workflow.scriptName !== undefined && workflow.scriptName !== null) {
+      if (
+        typeof workflow.scriptName !== 'string' ||
+        !PLANE_WORKER_NAME_RE.test(workflow.scriptName)
+      ) {
+        invalid(`${label}.scriptName must be a valid worker name`)
+      }
+      normalized.scriptName = workflow.scriptName
+    }
+    if (workflow.limitsSteps !== undefined && workflow.limitsSteps !== null) {
+      if (
+        typeof workflow.limitsSteps !== 'number' ||
+        !Number.isSafeInteger(workflow.limitsSteps) ||
+        workflow.limitsSteps < 1 ||
+        workflow.limitsSteps > 100_000
+      ) {
+        invalid(`${label}.limitsSteps must be an integer within 1..100000`)
+      }
+      normalized.limitsSteps = workflow.limitsSteps
+    }
+    if (workflow.admissionMode !== undefined && workflow.admissionMode !== null) {
+      if (workflow.admissionMode !== 'reject' && workflow.admissionMode !== 'queue') {
+        invalid(`${label}.admissionMode must be 'reject' or 'queue'`)
+      }
+      normalized.admissionMode = workflow.admissionMode
+    }
+    if (workflow.queueDepthLimit !== undefined && workflow.queueDepthLimit !== null) {
+      if (
+        typeof workflow.queueDepthLimit !== 'number' ||
+        !Number.isSafeInteger(workflow.queueDepthLimit) ||
+        workflow.queueDepthLimit < 1 ||
+        workflow.queueDepthLimit > 100_000
+      ) {
+        invalid(`${label}.queueDepthLimit must be an integer within 1..100000`)
+      }
+      normalized.queueDepthLimit = workflow.queueDepthLimit
+    }
+    out.push(normalized)
+  }
+  return out
+}
+
+/** @param {unknown} raw */
+function parseDeploymentFlagshipApps(raw) {
+  if (!Array.isArray(raw)) invalid('deployment.flagshipApps must be an array')
+  if (raw.length > 64) invalid('deployment.flagshipApps accepts at most 64 entries')
+  /** @type {{ appId: string, config: string }[]} */
+  const out = []
+  for (const [index, entry] of raw.entries()) {
+    const label = `deployment.flagshipApps[${index}]`
+    const app = requireObject(entry, label)
+    if (!exactKeys(app, ['appId', 'config'])) invalid(`${label} keys are invalid`)
+    const appId = app.appId
+    if (typeof appId !== 'string' || !FLAGSHIP_APP_ID_RE.test(appId)) {
+      invalid(`${label}.appId must match [A-Za-z0-9_.:-]{1,128}`)
+    }
+    if (typeof app.config !== 'string') invalid(`${label}.config must be a JSON string`)
+    let parsed
+    try {
+      parsed = JSON.parse(app.config)
+    } catch {
+      invalid(`${label}.config is not JSON`)
+    }
+    if (!isPlainObject(parsed)) invalid(`${label}.config must be a JSON object`)
+    if (parsed.appId !== appId) invalid(`${label}.config appId mismatch`)
+    if (index > 0 && out[index - 1].appId >= appId) {
+      invalid('deployment.flagshipApps is not canonically ordered')
+    }
+    out.push({ appId, config: app.config })
+  }
+  return out
 }
 
 /**
@@ -217,26 +519,15 @@ export function parseArtifactManifest(input) {
   }
 
   const deployment = requireObject(root.deployment, 'deployment')
-  if (
-    !exactKeys(deployment, [
-      'planeApi',
-      'entrypoint',
-      'vars',
-      'secretBindings',
-      'bindings',
-      'crons',
-      'queueConsumers',
-      'tailConsumers',
-      'streamingTailConsumers',
-      'versionMetadata',
-      'observability',
-      'quotas',
-      'assetsRouting',
-      'assetsRunWorkerFirst',
-      'resolution',
-    ])
-  ) {
-    invalid('deployment keys are not the exact schema v1 set')
+  for (const key of Object.keys(deployment)) {
+    if (!REQUIRED_DEPLOYMENT_KEYS.includes(key) && !OPTIONAL_DEPLOYMENT_KEYS.includes(key)) {
+      invalid(`deployment keys are invalid: unsupported field '${key}'`)
+    }
+  }
+  for (const key of REQUIRED_DEPLOYMENT_KEYS) {
+    if (!(key in deployment)) {
+      invalid(`deployment keys are invalid: missing field '${key}'`)
+    }
   }
   if (deployment.planeApi !== 'v1') invalid('deployment.planeApi is unsupported')
   const entrypoint = requireString(deployment.entrypoint, 'deployment.entrypoint')
@@ -263,6 +554,24 @@ export function parseArtifactManifest(input) {
   if (!isStringArray(deployment.assetsRunWorkerFirst)) {
     invalid('deployment.assetsRunWorkerFirst must be a string array')
   }
+  const hostnames =
+    deployment.hostnames === undefined
+      ? { hostnames: [], routeHostnames: [], customDomains: [] }
+      : parseDeploymentHostnames(deployment.hostnames)
+  const durableObjectBindings =
+    deployment.durableObjectBindings === undefined
+      ? []
+      : parseDeploymentDurableObjectBindings(deployment.durableObjectBindings)
+  const durableObjectMigrations =
+    deployment.durableObjectMigrations === undefined
+      ? []
+      : parseDeploymentDurableObjectMigrations(deployment.durableObjectMigrations)
+  const workflows =
+    deployment.workflows === undefined ? [] : parseDeploymentWorkflows(deployment.workflows)
+  const flagshipApps =
+    deployment.flagshipApps === undefined
+      ? []
+      : parseDeploymentFlagshipApps(deployment.flagshipApps)
   const resolution = requireObject(deployment.resolution, 'deployment.resolution')
   if (!exactKeys(resolution, ['bindings', 'queueConsumers', 'tailConsumers', 'secretBindings'])) {
     invalid('deployment.resolution keys are invalid')
@@ -393,6 +702,11 @@ export function parseArtifactManifest(input) {
       quotas: deployment.quotas,
       assetsRouting: /** @type {string | null} */ (deployment.assetsRouting),
       assetsRunWorkerFirst: /** @type {string[]} */ (deployment.assetsRunWorkerFirst),
+      hostnames,
+      durableObjectBindings,
+      durableObjectMigrations,
+      workflows,
+      flagshipApps,
     },
     assets,
     raw: root,
@@ -400,10 +714,36 @@ export function parseArtifactManifest(input) {
 }
 
 /**
+ * Derive additive Durable Object class declarations from validated artifact
+ * migrations, mirroring `parse_plane_do_migrations` in the CLI.
+ *
+ * @param {Record<string, unknown>[]} migrations
+ * @returns {{ className: string, enableSql: boolean }[]}
+ */
+export function durableObjectClassDeclarations(migrations) {
+  /** @type {Map<string, boolean>} */
+  const declared = new Map()
+  for (const migration of migrations) {
+    for (const [key, enableSql] of /** @type {const} */ ([
+      ['newClasses', false],
+      ['newSqliteClasses', true],
+    ])) {
+      const rows = migration[key]
+      if (!Array.isArray(rows)) continue
+      for (const className of rows) {
+        if (typeof className === 'string') declared.set(className, enableSql)
+      }
+    }
+  }
+  return [...declared.entries()]
+    .map(([className, enableSql]) => ({ className, enableSql }))
+    .sort((left, right) => (left.className < right.className ? -1 : 1))
+}
+
+/**
  * Logical binding entry counter mirroring `count_logical_binding_entries` in
- * the `of` CLI byte-for-byte: the map families count their entries, the
- * capability arrays count their rows, and secretsStore/versionMetadata are
- * deliberately not resource bindings.
+ * the `of` CLI byte-for-byte: the map families count their entries and the
+ * capability arrays count their rows.
  *
  * @param {Record<string, unknown>} bindings exact artifact deployment.bindings
  * @returns {number}
@@ -418,6 +758,7 @@ export function countLogicalBindingEntries(bindings) {
     'sendEmail',
     'ratelimit',
     'service',
+    'flagship',
     'analyticsEngine',
   ]) {
     const value = bindings[key]
@@ -701,7 +1042,9 @@ export function assertVerifySummaryMatchesManifest(summary, manifest) {
     varCount: Object.keys(manifest.deployment.vars).length,
     secretBindingCount: manifest.deployment.secretBindings.length,
     resourceBindingCount:
-      countLogicalBindingEntries(manifest.deployment.bindings) + (manifest.assets ? 1 : 0),
+      countLogicalBindingEntries(manifest.deployment.bindings) +
+      manifest.deployment.durableObjectBindings.length +
+      (manifest.assets ? 1 : 0),
     cronCount: manifest.deployment.crons.length,
     queueConsumerCount: manifest.deployment.queueConsumers.length,
     tailConsumerCount: manifest.deployment.tailConsumers.length,

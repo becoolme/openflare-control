@@ -148,6 +148,7 @@ export function opScope(input: OpAuthorizationInput): string | null {
     case 'QUEUE_PULL':
     case 'QUEUE_ACK':
     case 'QUEUE_HTTP_CONFIG':
+    case 'QUEUE_CONFIG':
       return 'queues:write'
     case 'WF_GET':
       return 'workflows:read'

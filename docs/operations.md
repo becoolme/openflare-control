@@ -322,7 +322,9 @@ topology, and a wrong env file makes Compose interpret a different installation.
 > and second-factor limits to key on that one shared address (the
 > per-login and account-wide ceilings still apply).
 
-> **Passkeys need the console's public origin.** Set `CONSOLE_PUBLIC_ORIGIN`
+> **Passkeys need the console's public origin.** The all-in-one deployment
+> defaults it to `https://<OPENFLARE_CONSOLE_HOST>`. Elsewhere, or when browsers
+> use another address, set `CONSOLE_PUBLIC_ORIGIN`
 > in the plane's environment to the console's origin as users type it, for
 > example `https://console.example.com`. It is the WebAuthn relying party:
 > passkeys registered under it work only there. Unset, passkeys are

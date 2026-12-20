@@ -21,11 +21,41 @@ describe('publication digests', () => {
     expect([...set].sort()).toEqual([digest('a'), digest('b')])
   })
 
+  it('collects artifact digests from weighted traffic split members', () => {
+    const primary = digest('a')
+    const canary = digest('b')
+    const set = bundleDigestsInEnvelope({
+      payload: {
+        tenants: [
+          {
+            workers: [
+              {
+                activeVersion: { artifactDigest: primary },
+                trafficSplit: [
+                  { versionId: 'v1', artifactDigest: primary, percentage: 95 },
+                  { versionId: 'v2', artifactDigest: canary, percentage: 5 },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    })
+    expect([...set].sort()).toEqual([primary, canary].sort())
+  })
+
   it('ignores malformed entries and non-hex digests', () => {
     const bad = {
       payload: {
         tenants: [
-          { workers: [{ activeVersion: { artifactDigest: 'nope' } }, {}] },
+          {
+            workers: [
+              { activeVersion: { artifactDigest: 'nope' } },
+              { trafficSplit: 'not-an-array' },
+              { trafficSplit: [{ artifactDigest: 'nope' }, null, 'x'] },
+              {},
+            ],
+          },
           { workers: 'x' },
           null,
         ],
