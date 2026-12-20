@@ -60,7 +60,7 @@ import { envSecret, requireEnvSecret } from './envSecret.js'
 import { relyingParty } from './mfa/passkeys.js'
 import { parseReservedWorkerLabels } from './hostnames.js'
 import { parseDomainConnectConfig } from './domainConnect.js'
-import { consolePasswordProblem } from './auth/password.js'
+import { consolePasswordBootProblem } from './auth/consolePasswordBoot.js'
 import { sweepPreviews } from './gitPreviews.js'
 import { sweepVersionPreviews } from './versionPreviews.js'
 import { metricsDir, openMetrics } from './metrics/index.js'
@@ -426,12 +426,9 @@ if (backupAgeRecipients.length === 0) {
 // Console sign-in (POST /api/v1/auth/sign-in). The admin signs in as `admin`
 // with the console password; without one, only members can sign in.
 const consolePassword = envSecret('CONSOLE_AUTH_PASSWORD') || undefined
-if (consolePassword && consolePassword.length < 16) {
-  throw new Error('CONSOLE_AUTH_PASSWORD must be at least 16 characters')
-}
 if (consolePassword) {
-  const problem = consolePasswordProblem(consolePassword)
-  if (problem) throw new Error(`CONSOLE_AUTH_PASSWORD is too weak: ${problem}`)
+  const problem = consolePasswordBootProblem(consolePassword)
+  if (problem) throw new Error(`CONSOLE_AUTH_PASSWORD ${problem}`)
 }
 if (consolePassword && consolePassword === adminToken) {
   throw new Error('CONSOLE_AUTH_PASSWORD must be distinct from PLANE_ADMIN_TOKEN')

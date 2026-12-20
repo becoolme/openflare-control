@@ -450,6 +450,13 @@ export function makeExecMock(
     // Container-log fixtures keyed by service or raw container handle. The
     // default is empty output, matching a container that wrote nothing.
     dockerLogs = {},
+    // Target-plane console password probe fixture. A function receives the
+    // stdin password (never any argv) and returns the probe JSON object;
+    // static probe results can be supplied directly.
+    consolePasswordProbe = { status: 'ok' },
+    // Container stability evidence for the plane health gate. A function can
+    // change StartedAt/RestartCount across polls to model a crash loop.
+    planeStabilityEvidence = '2025-01-01T00:00:00.000000000Z|0',
   } = {}
 ) {
   const calls = []
@@ -478,7 +485,13 @@ export function makeExecMock(
       : [...targetServices, ...serviceSetExtras, ...removedInTarget]
   const execTextImpl = async (cmd, args, options = {}) => {
     observeExec?.(cmd, args)
-    calls.push({ cmd, args, env: options.env ?? {}, timeoutMs: options.timeoutMs })
+    calls.push({
+      cmd,
+      args,
+      env: options.env ?? {},
+      timeoutMs: options.timeoutMs,
+      input: options.input,
+    })
     if (cmd.includes('openflare-sigstore-') && cmd.endsWith('/cosign')) {
       // The fixture cosign is a real executable and really runs: pin
       // verification, argv construction and failure classification all
@@ -537,7 +550,27 @@ export function makeExecMock(
     if (cmd === 'docker' && args[0] === 'inspect' && args.includes('{{.Image}}')) {
       return { stdout: 'sha256:beefbeefbeef\n', stderr: '' }
     }
+    if (
+      cmd === 'docker' &&
+      args[0] === 'inspect' &&
+      args.includes('{{.State.StartedAt}}|{{.RestartCount}}')
+    ) {
+      const handle = args.at(-1)
+      const evidence =
+        typeof planeStabilityEvidence === 'function'
+          ? await planeStabilityEvidence(handle, calls)
+          : planeStabilityEvidence
+      return { stdout: `${evidence}\n`, stderr: '' }
+    }
     if (cmd === 'docker' && args[0] === 'run') {
+      if (args.includes('--input-type=module')) {
+        const probe =
+          typeof consolePasswordProbe === 'function'
+            ? await consolePasswordProbe(options.input, args)
+            : consolePasswordProbe
+        if (probe instanceof Error) throw probe
+        return { stdout: `${JSON.stringify(probe)}\n`, stderr: '' }
+      }
       if (args.at(-1) === '/app/lib/ofctlRefreshHelper.mjs') {
         const env = args.filter((arg, index) => args[index - 1] === '-e')
         const target = env.find((entry) => entry.startsWith('OPENFLARE_OFCTL_TARGET='))
@@ -664,6 +697,7 @@ export async function runUpdate(deployment, target = 'v0.8.0', mockOptions = {})
     sigstore,
     verifyTimeoutMs: 500,
     pollIntervalMs: 5,
+    planeStabilityWindowMs: 10,
   })
   return { job: await store.get(job.id), mock, state, sigstore }
 }
@@ -747,6 +781,7 @@ export async function runRollback(deployment, { mockOptions = {}, sourceOverride
     hostname: 'updater-test',
     verifyTimeoutMs: 500,
     pollIntervalMs: 5,
+    planeStabilityWindowMs: 10,
     sourceJob: await store.get(source.id),
   })
   return { job: await store.get(job.id), mock, state, source }

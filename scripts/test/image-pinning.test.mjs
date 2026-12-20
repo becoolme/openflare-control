@@ -79,6 +79,7 @@ const pins = {
   'postgres:16-alpine': 'sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d',
   'registry:2': 'sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373',
   'nginx:alpine': 'sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae',
+  'node:26-alpine': 'sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3',
   // Container egress interceptor: not a compose service image, but a
   // shipped third-party default (installer args.sh) that must stay pinned
   // exactly like the compose inventory.
@@ -198,9 +199,13 @@ test('every compose third-party image default is digest-pinned', () => {
   }
   for (const [reference, digest] of Object.entries(pins)) {
     if (
-      ['registry:2', 'nginx:alpine', 'postgres:16-alpine', 'cloudflare/proxy-everything'].includes(
-        reference
-      )
+      [
+        'registry:2',
+        'nginx:alpine',
+        'node:26-alpine',
+        'postgres:16-alpine',
+        'cloudflare/proxy-everything',
+      ].includes(reference)
     )
       continue
     assert.ok(
@@ -443,6 +448,7 @@ test('drill and e2e helper images are digest-pinned too', () => {
   assert.ok(drill.includes(`postgres:16-alpine@${pins['postgres:16-alpine']}`))
   assert.ok(drill.includes(`registry:2@${pins['registry:2']}`))
   assert.ok(drill.includes(`nginx:alpine@${pins['nginx:alpine']}`))
+  assert.ok(drill.includes(`node:26-alpine@${pins['node:26-alpine']}`))
   assert.ok(planeYaml.includes(`postgres:16@${pins['postgres:16']}`))
 })
 

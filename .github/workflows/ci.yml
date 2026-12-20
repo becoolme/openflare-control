@@ -429,8 +429,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The drill drives the real updater image through its authenticated HTTP
-      # admission API in happy-path, rollback and fail-closed required-config
-      # scenarios against real Docker.
+      # admission API in happy-path, rollback, target console-password and
+      # fail-closed required-config scenarios against real Docker.
       - run: docker build -f apps/updater/Dockerfile -t openflare-updater:test .
       - run: bash scripts/updater-drill.sh
 

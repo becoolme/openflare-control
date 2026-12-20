@@ -127,6 +127,7 @@ test('failed compose stderr is redacted, tail-bounded and survives the job-log c
     hostname: 'updater-test',
     verifyTimeoutMs: 500,
     pollIntervalMs: 5,
+    planeStabilityWindowMs: 10,
   })
 
   const finished = await store.get(job.id)
