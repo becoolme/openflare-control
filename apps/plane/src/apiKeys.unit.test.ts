@@ -278,7 +278,7 @@ describe('Durable Object pre-deploy snapshot scope', () => {
   })
 
   it('scopes their stored cell ops for unified polling', () => {
-    expect(opScope({ channel: 'cell', kind: 'DO_PRE_DEPLOY_SNAPSHOTS' })).toBe(
+    expect(opScope({ channel: 'cell', kind: 'DO_PRE_DEPLOY_SNAPSHOT_LIST' })).toBe(
       'durable-objects:read'
     )
     expect(opScope({ channel: 'cell', kind: 'DO_PRE_DEPLOY_RESTORE' })).toBe(

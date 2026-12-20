@@ -159,12 +159,12 @@ export const OF_PENDING_RUNTIME_CAPABILITIES: readonly OfPendingRuntimeCapabilit
     issue: 'becoolme/openflare#583',
   },
   {
-    // The host pre-deploy snapshot endpoints are implemented by
-    // becoolme/openflare#1307, but the cell-controller relay and its ACK bit
-    // are still tracked by becoolme/openflare#1317. Until that lands, every
-    // cell fails this gate closed rather than queueing an op no controller can
-    // execute.
-    name: 'doPreDeploySnapshots',
+    // The host endpoints and cell-controller relay for becoolme/openflare#1317
+    // are merged upstream, but that runtime generation is newer than the
+    // pinned contract revision. Keep the bit pending until a pin bump first
+    // reports it; the plane still honors the bit dynamically when a newer
+    // cell advertises it.
+    name: 'doPreDeployRestore',
     issue: 'becoolme/openflare#1317',
   },
 ]

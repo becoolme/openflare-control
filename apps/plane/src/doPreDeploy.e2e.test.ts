@@ -73,7 +73,7 @@ maybe('durable object pre-deploy snapshots e2e', () => {
   const snapshot = {
     epoch: 7,
     seq: 42,
-    manifest: `do/${'a'.repeat(64)}/7/snap-42.json`,
+    manifest: '',
     files: 3,
     bytes: 4096,
     snapshotAtMs: 1_700_000_000_000,
@@ -83,12 +83,6 @@ maybe('durable object pre-deploy snapshots e2e', () => {
     version: 'version-new',
     writesLostMs: 65_000,
     writesLostMsAtMs: 1_700_000_065_000,
-  }
-  const unattributedSnapshot = {
-    ...snapshot,
-    seq: snapshot.seq + 1,
-    replacedVersion: '',
-    version: '',
   }
   const confirmation = {
     confirmationRequired: true,
@@ -142,6 +136,8 @@ maybe('durable object pre-deploy snapshots e2e', () => {
     expect(created.status).toBe(201)
     uniqueKey = created.body.data.uniqueKey
     expect(uniqueKey).toMatch(/^[0-9a-f]{64}$/)
+    snapshot.manifest = `do/${uniqueKey}/${snapshot.epoch}/snap-${snapshot.seq}.json`
+    restored.manifest = snapshot.manifest
   })
   afterAll(async () => {
     await pool.end()
@@ -152,9 +148,9 @@ maybe('durable object pre-deploy snapshots e2e', () => {
     const missing = await call('POST', `${base}/pre-deploy-snapshots`, {})
     expect(missing.status).toBe(409)
     expect(missing.body.error.code).toBe('OF_CELL_CAPABILITY_MISSING')
-    expect(missing.body.error.message).toContain('doPreDeploySnapshots')
+    expect(missing.body.error.message).toContain('doPreDeployRestore')
 
-    await setCapabilities({ doPreDeploySnapshots: false })
+    await setCapabilities({ doPreDeployRestore: false })
     const restore = await call('POST', `${base}/pre-deploy-restore`, {
       epoch: snapshot.epoch,
       seq: snapshot.seq,
@@ -166,7 +162,7 @@ maybe('durable object pre-deploy snapshots e2e', () => {
       [cell]
     )
     expect(count.rows[0].n).toBe(0)
-    await setCapabilities({ doPreDeploySnapshots: true })
+    await setCapabilities({ doPreDeployRestore: true })
   })
 
   it('rejects caller-injected scope, malformed identities and unknown classes', async () => {
@@ -214,13 +210,13 @@ maybe('durable object pre-deploy snapshots e2e', () => {
       cell_id: cell,
       worker_id: workerId,
       resource_key: uniqueKey,
-      kind: 'DO_PRE_DEPLOY_SNAPSHOTS',
+      kind: 'DO_PRE_DEPLOY_SNAPSHOT_LIST',
       status: 'PENDING',
       team_id: team,
       submitter_kind: 'admin',
       submitter_id: 'master',
     })
-    expect(row.payload).toEqual({ tenantId: team, workerId, uniqueKey })
+    expect(row.payload).toEqual({ uniqueKey })
 
     const zeroExpiry = await call('POST', `${base}/pre-deploy-snapshots`, { expiresAt: 0 })
     expect(zeroExpiry.status).toBe(202)
@@ -230,28 +226,59 @@ maybe('durable object pre-deploy snapshots e2e', () => {
     const pulled = await pullOp(opId)
     expect(pulled).toMatchObject({
       id: opId,
-      kind: 'DO_PRE_DEPLOY_SNAPSHOTS',
+      kind: 'DO_PRE_DEPLOY_SNAPSHOT_LIST',
       workerId,
       resourceKey: uniqueKey,
     })
-    expect(pulled.payload).toEqual({ tenantId: team, workerId, uniqueKey })
+    expect(pulled.payload).toEqual({ uniqueKey })
 
     const malformed = await ack([{ seq: pulled.seq, status: 'DONE', result: { snapshots: [{}] } }])
     expect(malformed.body.data).toMatchObject({ acked: 0, malformed: 1 })
     expect((await opRow(opId)).status).toBe('PENDING')
-
+    const secondSnapshot = {
+      ...snapshot,
+      seq: snapshot.seq + 1,
+      manifest: `do/${uniqueKey}/${snapshot.epoch}/snap-${snapshot.seq + 1}.json`,
+    }
+    const wrongKeySnapshot = {
+      ...secondSnapshot,
+      seq: snapshot.seq + 2,
+      manifest: `do/${'a'.repeat(64)}/${snapshot.epoch}/snap-${snapshot.seq + 2}.json`,
+    }
+    const tooMany = Array.from({ length: 33 }, (_, index) => ({
+      ...snapshot,
+      seq: snapshot.seq + 100 + index,
+      manifest: `do/${uniqueKey}/${snapshot.epoch}/snap-${snapshot.seq + 100 + index}.json`,
+    }))
+    for (const result of [
+      { snapshots: [{ ...snapshot, writesLostMs: snapshot.writesLostMs + 1 }] },
+      { snapshots: [{ ...snapshot, pinnedAtMs: snapshot.snapshotAtMs - 1 }] },
+      { snapshots: [{ ...snapshot, expiresAtMs: snapshot.pinnedAtMs }] },
+      { snapshots: [{ ...snapshot, replacedVersion: '' }] },
+      { snapshots: [{ ...snapshot, version: 'not a version id' }] },
+      { snapshots: [wrongKeySnapshot] },
+      { snapshots: [snapshot, snapshot] },
+      { snapshots: tooMany },
+    ]) {
+      const contradictory = await ack([{ seq: pulled.seq, status: 'DONE', result }])
+      expect(contradictory.body.data).toMatchObject({ acked: 0, malformed: 1 })
+      expect((await opRow(opId)).status).toBe('PENDING')
+    }
     const done = await ack([
       {
         seq: pulled.seq,
         status: 'DONE',
-        result: { snapshots: [snapshot, unattributedSnapshot] },
+        result: { snapshots: [snapshot, secondSnapshot] },
       },
     ])
     expect(done.body.data).toMatchObject({ acked: 1, malformed: 0 })
     const readback = await readOp(opId)
     expect(readback.status).toBe(200)
-    expect(readback.body.data.op).toMatchObject({ status: 'DONE', kind: 'DO_PRE_DEPLOY_SNAPSHOTS' })
-    expect(readback.body.data.op.result.snapshots).toEqual([snapshot, unattributedSnapshot])
+    expect(readback.body.data.op).toMatchObject({
+      status: 'DONE',
+      kind: 'DO_PRE_DEPLOY_SNAPSHOT_LIST',
+    })
+    expect(readback.body.data.op.result.snapshots).toEqual([snapshot, secondSnapshot])
   })
 
   it('runs the restore estimate step and refuses a mismatched DONE shape', async () => {
@@ -263,8 +290,6 @@ maybe('durable object pre-deploy snapshots e2e', () => {
     const opId = res.body.data.opId
     const row = await opRow(opId)
     expect(row.payload).toEqual({
-      tenantId: team,
-      workerId,
       uniqueKey,
       epoch: snapshot.epoch,
       seq: snapshot.seq,
@@ -272,6 +297,7 @@ maybe('durable object pre-deploy snapshots e2e', () => {
     })
 
     const pulled = await pullOp(opId)
+    expect((await opRow(opId)).expires_at).not.toBeNull()
     const wrong = await ack([{ seq: pulled.seq, status: 'DONE', result: restored }])
     expect(wrong.body.data).toMatchObject({ acked: 0, malformed: 1 })
     const done = await ack([{ seq: pulled.seq, status: 'DONE', result: confirmation }])
@@ -280,18 +306,21 @@ maybe('durable object pre-deploy snapshots e2e', () => {
     expect(readback.body.data.op.result).toEqual(confirmation)
 
     const audit = await pool.query(
-      `select action,resource_kind,resource_id,outcome,details from plane_audit_events
+      `select action,actor_kind,actor_id,resource_kind,resource_id,outcome,details from plane_audit_events
         where action='durable_object.pre_deploy_restore' and details->>'opId'=$1`,
       [opId]
     )
     expect(audit.rows).toHaveLength(1)
     expect(audit.rows[0]).toMatchObject({
+      actor_kind: 'admin',
+      actor_id: 'master',
       resource_kind: 'durable_object',
       resource_id: `${workerId}/${className}`,
       outcome: 'success',
     })
     expect(audit.rows[0].details).toMatchObject({
       className,
+      uniqueKey,
       epoch: snapshot.epoch,
       seq: snapshot.seq,
       confirm: false,
@@ -319,10 +348,43 @@ maybe('durable object pre-deploy snapshots e2e', () => {
       },
     ])
     expect(wrongIdentity.body.data).toMatchObject({ acked: 0, malformed: 1 })
+    for (const result of [
+      { ...restored, resumedEpoch: null },
+      { ...restored, manifest: `do/${'a'.repeat(64)}/${restored.epoch}/snap-${restored.seq}.json` },
+      { ...restored, backupKept: 'yes' },
+    ]) {
+      const invalid = await ack([{ seq: pulled.seq, status: 'DONE', result }])
+      expect(invalid.body.data).toMatchObject({ acked: 0, malformed: 1 })
+    }
     const done = await ack([{ seq: pulled.seq, status: 'DONE', result: restored }])
     expect(done.body.data).toMatchObject({ acked: 1, malformed: 0 })
     const readback = await readOp(opId)
     expect(readback.body.data.op.result).toEqual(restored)
+
+    // The runtime omits resumedEpoch when the replacement generation could
+    // not be resumed; backupKept is a truthful boolean, not a success flag.
+    const noResumeSubmit = await call('POST', `${base}/pre-deploy-restore`, {
+      epoch: snapshot.epoch + 60,
+      seq: snapshot.seq + 60,
+      confirm: true,
+    })
+    expect(noResumeSubmit.status).toBe(202)
+    const noResumePulled = await pullOp(noResumeSubmit.body.data.opId)
+    const noResumeResult: Record<string, unknown> = {
+      ...restored,
+      epoch: snapshot.epoch + 60,
+      seq: snapshot.seq + 60,
+      manifest: `do/${uniqueKey}/${snapshot.epoch + 60}/snap-${snapshot.seq + 60}.json`,
+      backupKept: false,
+    }
+    delete noResumeResult.resumedEpoch
+    const noResumeDone = await ack([
+      { seq: noResumePulled.seq, status: 'DONE', result: noResumeResult },
+    ])
+    expect(noResumeDone.body.data).toMatchObject({ acked: 1, malformed: 0 })
+    expect((await readOp(noResumeSubmit.body.data.opId)).body.data.op.result).toEqual(
+      noResumeResult
+    )
 
     const audit = await pool.query(
       `select details from plane_audit_events
@@ -366,6 +428,148 @@ maybe('durable object pre-deploy snapshots e2e', () => {
     expect(retry.status).toBe(202)
     const retryPulled = await pullOp(retry.body.data.opId)
     await ack([{ seq: retryPulled.seq, status: 'FAILED', error: 'test cleanup' }])
+  })
+
+  it('keeps the confirmed-restore guard on the storage key across an ownership move', async () => {
+    const secondWorker = 'api2'
+    const secondWorkerId = `${team}:${secondWorker}`
+    expect(
+      (await call('POST', `/api/v1/cells/${cell}/workers`, { teamId: team, name: secondWorker }))
+        .status
+    ).toBe(201)
+    const first = await call('POST', `${base}/pre-deploy-restore`, {
+      epoch: snapshot.epoch + 30,
+      seq: snapshot.seq + 30,
+      confirm: true,
+    })
+    expect(first.status).toBe(202)
+
+    await pool.query(
+      'update plane_do_classes set worker_id=$1 where worker_id=$2 and class_name=$3',
+      [secondWorkerId, workerId, className]
+    )
+    let overlapping: Awaited<ReturnType<typeof call>>
+    try {
+      overlapping = await call(
+        'POST',
+        `/api/v1/cells/${cell}/teams/${team}/workers/${secondWorker}/durable-object-classes/${className}/pre-deploy-restore`,
+        { epoch: snapshot.epoch + 31, seq: snapshot.seq + 31, confirm: true }
+      )
+    } finally {
+      await pool.query(
+        'update plane_do_classes set worker_id=$1 where worker_id=$2 and class_name=$3',
+        [workerId, secondWorkerId, className]
+      )
+    }
+    expect(overlapping.status).toBe(409)
+    expect(overlapping.body.error.message).toContain('already pending')
+
+    const pulled = await pullOp(first.body.data.opId)
+    await ack([{ seq: pulled.seq, status: 'FAILED', error: 'test cleanup' }])
+  })
+
+  it('does not let a confirmed op that expired before delivery block recovery', async () => {
+    const expired = await call('POST', `${base}/pre-deploy-restore`, {
+      epoch: snapshot.epoch + 20,
+      seq: snapshot.seq + 20,
+      confirm: true,
+      expiresAt: 0,
+    })
+    expect(expired.status).toBe(202)
+    expect((await opRow(expired.body.data.opId)).delivered_at).toBeNull()
+    expect((await readOp(expired.body.data.opId)).body.data.op.status).toBe('EXPIRED')
+
+    const replacement = await call('POST', `${base}/pre-deploy-restore`, {
+      epoch: snapshot.epoch + 21,
+      seq: snapshot.seq + 21,
+      confirm: true,
+    })
+    expect(replacement.status).toBe(202)
+    const pulled = await pullOp(replacement.body.data.opId)
+    await ack([{ seq: pulled.seq, status: 'FAILED', error: 'test cleanup' }])
+  })
+
+  it('keeps a delivered confirmed restore redeliverable after dispatch expiry', async () => {
+    const res = await call('POST', `${base}/pre-deploy-restore`, {
+      epoch: snapshot.epoch + 40,
+      seq: snapshot.seq + 40,
+      confirm: true,
+      expiresAt: Math.floor(Date.now() / 1000) + 2,
+    })
+    expect(res.status).toBe(202)
+    const opId = res.body.data.opId
+    const first = await pullOp(opId)
+    expect(first.expiresAt).not.toBeNull()
+    expect((await opRow(opId)).expires_at).not.toBeNull()
+    await pool.query(
+      `update plane_cell_ops set expires_at=now() - interval '1 second' where id=$1`,
+      [opId]
+    )
+
+    // A delivered confirmed restore remains eligible past expiry so the
+    // controller can replay a journaled outcome. If no journaled outcome
+    // exists, the runtime contract's terminal answer is EXPIRED.
+    const pulled = await pullOp(opId)
+    expect(pulled.expiresAt).not.toBeNull()
+    const expired = await ack([
+      { seq: pulled.seq, status: 'EXPIRED', error: 'dispatch deadline passed' },
+    ])
+    expect(expired.body.data).toMatchObject({ acked: 1, malformed: 0 })
+    expect((await opRow(opId)).status).toBe('EXPIRED')
+  })
+
+  it('retention keeps a delivered confirmed restore as the duplicate guard', async () => {
+    const delivered = await call('POST', `${base}/pre-deploy-restore`, {
+      epoch: snapshot.epoch + 50,
+      seq: snapshot.seq + 50,
+      confirm: true,
+      expiresAt: Math.floor(Date.now() / 1000) + 2,
+    })
+    expect(delivered.status).toBe(202)
+    const deliveredId = delivered.body.data.opId
+    await pullOp(deliveredId)
+    expect((await opRow(deliveredId)).expires_at).not.toBeNull()
+    await pool.query(`update plane_cell_ops set expires_at=now() - interval '2 days' where id=$1`, [
+      deliveredId,
+    ])
+    const undelivered = await call('POST', `${base}/pre-deploy-restore`, {
+      epoch: snapshot.epoch + 51,
+      seq: snapshot.seq + 51,
+      confirm: true,
+    })
+    expect(undelivered.status).toBe(409)
+    const directUndelivered = await pool.query(
+      `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
+       values ($1,$2,$3,$4,$5,$6,now()) returning id`,
+      [
+        `dop-undelivered-${suffix}`,
+        cell,
+        workerId,
+        uniqueKey,
+        'DO_PRE_DEPLOY_RESTORE',
+        {
+          uniqueKey,
+          epoch: snapshot.epoch + 52,
+          seq: snapshot.seq + 52,
+          confirm: true,
+        },
+      ]
+    )
+    const undeliveredId = directUndelivered.rows[0].id
+    await pool.query(`update plane_cell_ops set expires_at=now() - interval '2 days' where id=$1`, [
+      undeliveredId,
+    ])
+
+    const pruned = await call('POST', '/api/v1/maintenance/prune', {
+      opsRetentionDays: 1,
+      logRetentionDays: 0,
+    })
+    expect(pruned.status, JSON.stringify(pruned.body)).toBe(200)
+    expect(await opRow(deliveredId), 'delivered restore row').toBeDefined()
+    expect(await opRow(undeliveredId), 'undelivered restore row').toBeUndefined()
+
+    const pulled = await pullOp(deliveredId)
+    await ack([{ seq: pulled.seq, status: 'FAILED', error: 'test cleanup' }])
   })
 
   it('keeps failed precondition reports truthful as FAILED ops', async () => {
@@ -433,5 +637,10 @@ maybe('durable object pre-deploy snapshots e2e', () => {
       reader
     )
     expect(crossPoll.status).toBe(403)
+
+    for (const opId of [listed.body.data.opId, restoredOp.body.data.opId]) {
+      const pulled = await pullOp(opId)
+      await ack([{ seq: pulled.seq, status: 'FAILED', error: 'test cleanup' }])
+    }
   })
 })

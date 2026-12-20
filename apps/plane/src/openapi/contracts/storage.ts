@@ -557,11 +557,13 @@ export const storageContracts: Record<string, OperationContract> = {
   [`POST ${W}/durable-object-classes/:className/pre-deploy-snapshots`]: {
     summary: 'List active Durable Object pre-deploy snapshots',
     description:
-      'Mints a DO_PRE_DEPLOY_SNAPSHOTS cell operation for this exact class. Asynchronous: poll ' +
+      'Mints a DO_PRE_DEPLOY_SNAPSHOT_LIST cell operation for this exact class. Asynchronous: poll ' +
       '`statusUrl`; a DONE result is `{snapshots:[{epoch,seq,manifest,files,bytes,snapshotAtMs,' +
       'pinnedAtMs,expiresAtMs,replacedVersion,version,writesLostMs,writesLostMsAtMs}]}`. ' +
-      '`writesLostMs` is the write-loss window if that snapshot is restored now. Cells that do ' +
-      'not report `doPreDeploySnapshots` answer 409 before an op is minted.',
+      '`writesLostMs` is the cell estimate and `writesLostMsAtMs` is when the list answer was ' +
+      'generated; because writes continue until a confirmed restore fences the class, treat it ' +
+      'as a lower-bound estimate. At most 32 entries are valid. Cells that do not report ' +
+      '`doPreDeployRestore` answer 409 before an op is minted.',
     body: doPreDeployListInput,
     bodyOptional: true,
     status: 202,
@@ -574,10 +576,18 @@ export const storageContracts: Record<string, OperationContract> = {
       '`confirm:true` first: the DONE result is the estimate `{confirmationRequired:true,' +
       'writesLostMs,snapshotAtMs,replacedVersion,version}`. Then submit the same identity with ' +
       '`confirm:true`; its DONE result is the restore receipt `{epoch,seq,manifest,writesLostMs,' +
-      'replacedVersion,version,fencedEpoch,resumedEpoch,backupKept}`. The restore discards writes ' +
-      'after `snapshotAtMs` and keeps the replaced generation as a host-local backup. Only one ' +
-      'confirmed restore can be pending for a class; an overlapping confirmed submission answers ' +
-      '409. Cells that do not report `doPreDeploySnapshots` answer 409 before an op is minted.',
+      'replacedVersion,version,fencedEpoch,resumedEpoch,backupKept}` (`resumedEpoch` is omitted ' +
+      'when no resumed placement epoch exists); its `writesLostMs` is the pre-fence lower-bound ' +
+      'estimate. The restore discards writes after `snapshotAtMs`; `backupKept` reports whether ' +
+      'the replaced generation remains as a host-local backup. Only one confirmed restore can ' +
+      'be pending for a class; an overlapping confirmed submission answers 409 until the first ' +
+      'reaches a terminal state or expires before delivery. A delivered confirmed restore stays ' +
+      'redeliverable even past `expiresAt` so the controller can replay a journaled terminal ' +
+      'outcome without re-driving the restore; expiry alone never proves that a delivered ' +
+      'restore did not run. A transport-failed confirmed restore is terminal because re-driving ' +
+      'it could discard writes; inspect the cell before retrying unless the error is an explicit ' +
+      'pre-check failure. Cells that do not report `doPreDeployRestore` answer 409 before an op ' +
+      'is minted.',
     body: doPreDeployRestoreInput,
     status: 202,
     response: cellAsyncOp,

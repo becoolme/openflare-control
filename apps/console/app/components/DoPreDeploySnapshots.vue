@@ -4,7 +4,7 @@
  *  Every answer comes from a cell op: the table is never a guessed local
  *  view, an estimate is the first restore op's DONE result, and only the
  *  second confirmed op's DONE result is rendered as a restore. */
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from '~/composables/useI18n'
 import { formatDuration } from '~/utils/format'
 import { formatLocalMs, formatUtcMs } from '~/utils/d1TimeTravel'
@@ -87,8 +87,46 @@ const confirmLoading = ref(false)
 const restoreError = ref('')
 const confirmName = ref('')
 const completed = ref<DoPreDeployRestored | null>(null)
-const uncertainConfirm = ref<{ opId: string; epoch: number; seq: number } | null>(null)
+const uncertainConfirm = ref<{
+  opId: string
+  epoch: number
+  seq: number
+  generation: number
+} | null>(null)
 const statusChecking = ref(false)
+/* Restore operations keep running after the user navigates to another class
+ * or cell. A receipt is rendered only while the same restore generation is
+ * still current; otherwise a success for the old target would be attributed
+ * to whatever class now uses this component instance. */
+let restoreGeneration = 0
+let activeRestoreGeneration = 0
+let disposed = false
+
+const restoreCurrent = (generation: number, snapshot?: DoPreDeploySnapshot): boolean =>
+  !disposed &&
+  generation === restoreGeneration &&
+  generation === activeRestoreGeneration &&
+  (!snapshot || target.value === snapshot)
+
+const confirmationMatchesSnapshot = (
+  parsed: DoPreDeployRestoreConfirmation | null,
+  snapshot: DoPreDeploySnapshot
+): parsed is DoPreDeployRestoreConfirmation =>
+  parsed !== null &&
+  parsed.snapshotAtMs === snapshot.snapshotAtMs &&
+  parsed.replacedVersion === snapshot.replacedVersion &&
+  parsed.version === snapshot.version
+
+const restoredMatchesSnapshot = (
+  parsed: DoPreDeployRestored | null,
+  snapshot: DoPreDeploySnapshot
+): parsed is DoPreDeployRestored =>
+  parsed !== null &&
+  parsed.epoch === snapshot.epoch &&
+  parsed.seq === snapshot.seq &&
+  parsed.manifest === snapshot.manifest &&
+  parsed.replacedVersion === snapshot.replacedVersion &&
+  parsed.version === snapshot.version
 
 const restoreBusy = computed(
   () =>
@@ -125,20 +163,21 @@ async function runRestoreOp(
   const op = await waitForOp(props.cell, submitted.opId, confirm ? 60_000 : 20_000)
   if (op.status !== 'DONE') {
     const uncertain = confirm && op.status === 'PENDING'
+    const failure = uncertain ? t('doPreDeploy.restoreStillPending') : opError(op)
     return {
       ok: false,
-      error: uncertain ? t('doPreDeploy.restoreStillPending') : opError(op),
+      error: confirm ? `${failure} ${t('doPreDeploy.restoreMayHaveRun')}` : failure,
       uncertain,
     }
   }
   if (!confirm) {
     const parsed = parseDoPreDeployRestoreConfirmation(op.result)
-    return parsed
+    return confirmationMatchesSnapshot(parsed, snapshot)
       ? { ok: true, value: parsed }
       : { ok: false, error: t('doPreDeploy.estimateMalformed') }
   }
   const parsed = parseDoPreDeployRestored(op.result)
-  if (!parsed || parsed.epoch !== snapshot.epoch || parsed.seq !== snapshot.seq) {
+  if (!restoredMatchesSnapshot(parsed, snapshot)) {
     return { ok: false, error: t('doPreDeploy.restoreMalformed'), uncertain: true }
   }
   return { ok: true, value: parsed }
@@ -146,6 +185,7 @@ async function runRestoreOp(
 
 async function openRestore(snapshot: DoPreDeploySnapshot) {
   if (restoreBusy.value) return
+  activeRestoreGeneration = ++restoreGeneration
   target.value = snapshot
   estimate.value = null
   restoreError.value = ''
@@ -157,16 +197,18 @@ async function openRestore(snapshot: DoPreDeploySnapshot) {
 async function runEstimate() {
   const snapshot = target.value
   if (!snapshot || estimateLoading.value) return
+  const generation = activeRestoreGeneration
   estimateLoading.value = true
   restoreError.value = ''
   try {
     const run = await runRestoreOp(snapshot, false)
+    if (!restoreCurrent(generation, snapshot)) return
     if (run.ok) estimate.value = run.value as DoPreDeployRestoreConfirmation
     else restoreError.value = run.error
   } catch (error) {
-    restoreError.value = errorMessage(error)
+    if (restoreCurrent(generation, snapshot)) restoreError.value = errorMessage(error)
   } finally {
-    estimateLoading.value = false
+    if (restoreCurrent(generation, snapshot)) estimateLoading.value = false
   }
 }
 
@@ -182,12 +224,15 @@ function finishRestore(result: DoPreDeployRestored) {
 async function confirmRestore() {
   const snapshot = target.value
   if (!snapshot || !confirmArmed.value) return
+  const generation = activeRestoreGeneration
   confirmLoading.value = true
   restoreError.value = ''
   try {
     const run = await runRestoreOp(snapshot, true, (opId) => {
-      uncertainConfirm.value = { opId, epoch: snapshot.epoch, seq: snapshot.seq }
+      if (restoreCurrent(generation, snapshot))
+        uncertainConfirm.value = { opId, epoch: snapshot.epoch, seq: snapshot.seq, generation }
     })
+    if (!restoreCurrent(generation, snapshot)) return
     if (!run.ok) {
       if (!run.uncertain) uncertainConfirm.value = null
       restoreError.value = run.error
@@ -195,40 +240,51 @@ async function confirmRestore() {
     }
     finishRestore(run.value as DoPreDeployRestored)
   } catch (error) {
+    if (!restoreCurrent(generation, snapshot)) return
     restoreError.value = uncertainConfirm.value
       ? t('doPreDeploy.restoreOutcomeUnknown', { error: errorMessage(error) })
       : errorMessage(error)
   } finally {
-    confirmLoading.value = false
+    if (restoreCurrent(generation, snapshot)) confirmLoading.value = false
   }
 }
 
 async function checkUncertainRestore() {
   const pending = uncertainConfirm.value
   if (!pending || statusChecking.value) return
+  const generation = pending.generation
   statusChecking.value = true
   restoreError.value = ''
   try {
     const op = await waitForOp(props.cell, pending.opId, 15_000)
+    if (!restoreCurrent(generation)) return
     if (op.status === 'PENDING') {
       restoreError.value = t('doPreDeploy.restoreStillPending')
       return
     }
     if (op.status !== 'DONE') {
       uncertainConfirm.value = null
-      restoreError.value = opError(op)
+      restoreError.value = `${opError(op)} ${t('doPreDeploy.restoreMayHaveRun')}`
       return
     }
     const parsed = parseDoPreDeployRestored(op.result)
-    if (!parsed || parsed.epoch !== pending.epoch || parsed.seq !== pending.seq) {
+    const snapshot = target.value
+    if (
+      !parsed ||
+      parsed.epoch !== pending.epoch ||
+      parsed.seq !== pending.seq ||
+      snapshot === null ||
+      !restoredMatchesSnapshot(parsed, snapshot)
+    ) {
       restoreError.value = t('doPreDeploy.restoreMalformed')
       return
     }
     finishRestore(parsed)
   } catch (error) {
-    restoreError.value = t('doPreDeploy.restoreOutcomeUnknown', { error: errorMessage(error) })
+    if (restoreCurrent(generation))
+      restoreError.value = t('doPreDeploy.restoreOutcomeUnknown', { error: errorMessage(error) })
   } finally {
-    statusChecking.value = false
+    if (restoreCurrent(generation)) statusChecking.value = false
   }
 }
 
@@ -242,6 +298,8 @@ watch(
   () => [props.cell, props.team, props.worker, props.className, props.supported] as const,
   () => {
     listGeneration++
+    restoreGeneration++
+    activeRestoreGeneration = 0
     snapshots.value = null
     listError.value = ''
     listLoading.value = false
@@ -259,6 +317,13 @@ watch(
   },
   { immediate: true }
 )
+
+onBeforeUnmount(() => {
+  disposed = true
+  listGeneration++
+  restoreGeneration++
+  activeRestoreGeneration = 0
+})
 
 const localTitle = (ms: number) => `${formatLocalMs(ms)} · ${ms}`
 const displayVersion = (value: string) => value || '—'
@@ -299,7 +364,7 @@ const displayVersion = (value: string) => value || '—'
       <div>
         <strong>{{ t('doPreDeploy.unsupportedTitle') }}</strong>
         <p class="muted" style="margin: 4px 0 0; font-size: 13px">
-          {{ t('doPreDeploy.unsupportedBody', { capability: 'doPreDeploySnapshots' }) }}
+          {{ t('doPreDeploy.unsupportedBody', { capability: 'doPreDeployRestore' }) }}
         </p>
       </div>
     </UiBanner>
@@ -318,6 +383,28 @@ const displayVersion = (value: string) => value || '—'
           {{ t('doPreDeploy.restoredLoss', { duration: formatDuration(completed.writesLostMs) }) }}
         </span>
       </div>
+    </UiBanner>
+
+    <UiBanner
+      v-if="completed?.resumedEpoch === null"
+      tone="warn"
+      icon="warn"
+      role="alert"
+      style="margin: 12px 14px 0"
+      data-test="do-pre-deploy-not-resumed"
+    >
+      {{ t('doPreDeploy.restoreNotResumed') }}
+    </UiBanner>
+
+    <UiBanner
+      v-if="completed?.backupKept === false"
+      tone="warn"
+      icon="warn"
+      role="alert"
+      style="margin: 12px 14px 0"
+      data-test="do-pre-deploy-backup-not-kept"
+    >
+      {{ t('doPreDeploy.restoreBackupNotKept') }}
     </UiBanner>
 
     <div v-if="supported" class="dop-scroll">
@@ -427,6 +514,9 @@ const displayVersion = (value: string) => value || '—'
               }}
             </p>
             <div class="dop-kv">
+              <UiKeyValueRow :label="t('doPreDeploy.epochSeq')" value-class="mono">
+                {{ target.epoch }} / {{ target.seq }}
+              </UiKeyValueRow>
               <UiKeyValueRow :label="t('doPreDeploy.snapshotTime')" value-class="mono">
                 {{ formatUtcMs(estimate.snapshotAtMs) }} ·
                 {{ formatLocalMs(estimate.snapshotAtMs) }}

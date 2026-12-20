@@ -126,6 +126,9 @@ describe('DoPreDeploySnapshots', () => {
     expect(wrapper.text()).toContain('version-old')
     expect(wrapper.text()).toContain('version-new')
     expect(wrapper.text()).toContain('1.1 min')
+    expect(
+      wrapper.find('td[title="Write-loss estimate observed at 2023-11-14 22:14:25 UTC"]').exists()
+    ).toBe(true)
   })
 
   it('does not submit an op while the capability is unknown or absent', async () => {
@@ -156,6 +159,7 @@ describe('DoPreDeploySnapshots', () => {
       body: { epoch: 7, seq: 42 },
     })
     expect(wrapper.text()).toContain('Writes after that time are discarded')
+    expect(wrapper.get('[data-test="do-pre-deploy-dialog"]').text()).toContain('7 / 42')
     expect(wrapper.text()).toContain('1.1 min (65000 ms)')
     const submit = wrapper.get('[data-test="do-pre-deploy-confirm-submit"]')
     expect(submit.attributes('disabled')).toBeDefined()
@@ -179,6 +183,107 @@ describe('DoPreDeploySnapshots', () => {
     })
   })
 
+  it('warns when the restore receipt has no resumed placement epoch', async () => {
+    mockHappyOps()
+    opWait.mockImplementation(async (_cell: string, opId: string) => {
+      if (opId === 'list-op') return { id: opId, status: 'DONE', result: { snapshots: [snapshot] } }
+      if (opId === 'estimate-op') return { id: opId, status: 'DONE', result: confirmation }
+      if (opId === 'confirm-op') {
+        const withoutResume = { ...restored } as Record<string, unknown>
+        delete withoutResume.resumedEpoch
+        return { id: opId, status: 'DONE', result: withoutResume }
+      }
+      throw new Error(`unexpected op ${opId}`)
+    })
+    const wrapper = mountIt()
+    await flushPromises()
+
+    await wrapper.get('[data-test="do-pre-deploy-restore-7-42"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-test="do-pre-deploy-confirm-name"]').setValue('Counter')
+    await wrapper.get('[data-test="do-pre-deploy-dialog"]').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="do-pre-deploy-restored"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="do-pre-deploy-not-resumed"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('did not resume under a new placement epoch')
+  })
+
+  it('warns when the restore receipt says the replaced generation was not kept', async () => {
+    mockHappyOps()
+    opWait.mockImplementation(async (_cell: string, opId: string) => {
+      if (opId === 'list-op') return { id: opId, status: 'DONE', result: { snapshots: [snapshot] } }
+      if (opId === 'estimate-op') return { id: opId, status: 'DONE', result: confirmation }
+      if (opId === 'confirm-op')
+        return { id: opId, status: 'DONE', result: { ...restored, backupKept: false } }
+      throw new Error(`unexpected op ${opId}`)
+    })
+    const wrapper = mountIt()
+    await flushPromises()
+
+    await wrapper.get('[data-test="do-pre-deploy-restore-7-42"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-test="do-pre-deploy-confirm-name"]').setValue('Counter')
+    await wrapper.get('[data-test="do-pre-deploy-dialog"]').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="do-pre-deploy-restored"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="do-pre-deploy-backup-not-kept"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('could not keep the replaced generation')
+  })
+
+  it('rejects an estimate that does not describe the selected pin', async () => {
+    mockHappyOps()
+    opWait.mockImplementation(async (_cell: string, opId: string) => {
+      if (opId === 'list-op') return { id: opId, status: 'DONE', result: { snapshots: [snapshot] } }
+      if (opId === 'estimate-op')
+        return {
+          id: opId,
+          status: 'DONE',
+          result: { ...confirmation, snapshotAtMs: confirmation.snapshotAtMs + 1 },
+        }
+      throw new Error(`unexpected op ${opId}`)
+    })
+    const wrapper = mountIt()
+    await flushPromises()
+
+    await wrapper.get('[data-test="do-pre-deploy-restore-7-42"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain(
+      'The cell reported success without a valid write-loss estimate.'
+    )
+    expect(wrapper.text()).not.toContain('1.1 min (65000 ms)')
+    expect(
+      wrapper.get('[data-test="do-pre-deploy-confirm-submit"]').attributes('disabled')
+    ).toBeDefined()
+  })
+
+  it('does not present a restore receipt for different pin metadata as success', async () => {
+    mockHappyOps()
+    opWait.mockImplementation(async (_cell: string, opId: string) => {
+      if (opId === 'list-op') return { id: opId, status: 'DONE', result: { snapshots: [snapshot] } }
+      if (opId === 'estimate-op') return { id: opId, status: 'DONE', result: confirmation }
+      if (opId === 'confirm-op')
+        return { id: opId, status: 'DONE', result: { ...restored, manifest: 'do/other.json' } }
+      throw new Error(`unexpected op ${opId}`)
+    })
+    const wrapper = mountIt()
+    await flushPromises()
+
+    await wrapper.get('[data-test="do-pre-deploy-restore-7-42"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-test="do-pre-deploy-confirm-name"]').setValue('Counter')
+    await wrapper.get('[data-test="do-pre-deploy-dialog"]').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('The cell reported success without a valid restore receipt.')
+    expect(wrapper.find('[data-test="do-pre-deploy-check-restore"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="do-pre-deploy-restored"]').exists()).toBe(false)
+    expect(wrapper.emitted('restored')).toBeUndefined()
+    expect(toastOk).not.toHaveBeenCalled()
+  })
+
   it('keeps a failed confirmed restore in the dialog instead of presenting it as success', async () => {
     mockHappyOps()
     opWait.mockImplementation(async (_cell: string, opId: string) => {
@@ -198,6 +303,7 @@ describe('DoPreDeploySnapshots', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('pinned snapshot expired')
+    expect(wrapper.text()).toContain('Inspect the cell before retrying')
     expect(wrapper.find('[data-test="do-pre-deploy-dialog"]').exists()).toBe(true)
     expect(wrapper.find('[data-test="do-pre-deploy-restored"]').exists()).toBe(false)
     expect(wrapper.emitted('restored')).toBeUndefined()
@@ -243,6 +349,39 @@ describe('DoPreDeploySnapshots', () => {
 
     expect(wrapper.emitted('restored')).toHaveLength(1)
     expect(wrapper.find('[data-test="do-pre-deploy-restored"]').exists()).toBe(true)
+  })
+
+  it('does not attribute a late restore receipt after the class target changes', async () => {
+    mockHappyOps()
+    let finishConfirm!: (value: { id: string; status: string; result: typeof restored }) => void
+    const confirmOutcome = new Promise<{ id: string; status: string; result: typeof restored }>(
+      (resolve) => {
+        finishConfirm = resolve
+      }
+    )
+    opWait.mockImplementation(async (_cell: string, opId: string) => {
+      if (opId === 'list-op') return { id: opId, status: 'DONE', result: { snapshots: [snapshot] } }
+      if (opId === 'estimate-op') return { id: opId, status: 'DONE', result: confirmation }
+      if (opId === 'confirm-op') return confirmOutcome
+      throw new Error(`unexpected op ${opId}`)
+    })
+    const wrapper = mountIt()
+    await flushPromises()
+
+    await wrapper.get('[data-test="do-pre-deploy-restore-7-42"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-test="do-pre-deploy-confirm-name"]').setValue('Counter')
+    await wrapper.get('[data-test="do-pre-deploy-dialog"]').trigger('submit')
+    await flushPromises()
+    expect(opWait).toHaveBeenCalledWith('cell-1', 'confirm-op', 60_000)
+
+    await wrapper.setProps({ className: 'OtherCounter' })
+    finishConfirm({ id: 'confirm-op', status: 'DONE', result: restored })
+    await flushPromises()
+
+    expect(wrapper.emitted('restored')).toBeUndefined()
+    expect(toastOk).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-test="do-pre-deploy-restored"]').exists()).toBe(false)
   })
 
   it('does not invite a duplicate while a confirmed restore is still pending', async () => {

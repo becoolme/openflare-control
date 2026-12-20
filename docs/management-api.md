@@ -1265,19 +1265,21 @@ the new generation started. Pins are retention-bounded and expire; the active
 list is an operational recovery surface, not a long-term backup archive.
 
 `POST .../workers/{name}/durable-object-classes/{className}/pre-deploy-snapshots`
-mints an asynchronous `DO_PRE_DEPLOY_SNAPSHOTS` cell operation and returns the
-normal `202` operation acknowledgement (`opId`, `channel` and `statusUrl`). The
-optional `expiresAt` body field is the control-plane operation expiry in epoch
-seconds, not a snapshot-retention setting. Poll `statusUrl`; a DONE result has
+mints an asynchronous `DO_PRE_DEPLOY_SNAPSHOT_LIST` cell operation and returns the
+shared `{opId,channel,statusUrl}` acknowledgement. Its payload contains only the
+class storage key; the cell derives tenant, worker and pod placement from the
+signed desired state. The optional `expiresAt` body field is the control-plane
+operation expiry in epoch seconds, not a snapshot-retention setting. Poll
+`statusUrl`; a DONE result has
 `{snapshots:[{epoch,seq,manifest,files,bytes,snapshotAtMs,pinnedAtMs,expiresAtMs,
 replacedVersion,version,writesLostMs,writesLostMsAtMs}]}`. `writesLostMs` is the
-write-loss window if that snapshot is restored at `writesLostMsAtMs`.
-`replacedVersion` and `version` are empty when the runtime cannot attribute
-the pin to a worker version. Because this POST mints a bounded operation
-result rather than reading an unbounded plane-side collection, the
-list-pagination rules for GET collections do not apply; the plane rejects a
-DONE list over 1024 entries as malformed, and the runtime's own pin retention
-is much smaller.
+cell's write-loss estimate for that snapshot and `writesLostMsAtMs` is when the
+cell generated the list answer. Writes continue until a confirmed restore
+fences the class, so treat the duration as a lower-bound estimate rather than a
+guarantee. Because this POST mints a bounded operation result rather than
+reading an unbounded plane-side collection, the list-pagination rules for GET
+collections do not apply; the relay accepts at most 32 entries, matching the
+runtime's pin bound.
 
 `POST .../workers/{name}/durable-object-classes/{className}/pre-deploy-restore`
 is the two-step destructive operation. First submit `{epoch,seq}` without
@@ -1285,18 +1287,39 @@ is the two-step destructive operation. First submit `{epoch,seq}` without
 `{confirmationRequired:true,writesLostMs,snapshotAtMs,replacedVersion,version}`.
 Then submit the same snapshot identity with `confirm:true`; that operation's
 DONE receipt is `{epoch,seq,manifest,writesLostMs,replacedVersion,version,
-fencedEpoch,resumedEpoch,backupKept}`. A missing or expired pin, generation
-mismatch or fencing precondition is an honest FAILED operation rather than a
-successful empty restore. The confirmed restore rewrites the class storage to
-the snapshot and discards writes after `snapshotAtMs`; the replaced generation
-remains only as a host-local backup. Restore submissions are audited with the
-snapshot identity and confirmation bit. A confirmed restore is not idempotent,
-so the plane accepts at most one pending confirmed restore for a class; an
-overlapping confirmed submission fails with `409` until the earlier operation
-reaches a terminal state.
+fencedEpoch,resumedEpoch,backupKept}`. The runtime omits `resumedEpoch` when
+the class did not resume under a new placement epoch, and `backupKept` is a
+boolean report rather than a success flag. The receipt's `writesLostMs` is the
+pre-fence estimate and therefore a lower bound, not an exact measurement of
+the writes discarded by the completed restore. A missing or expired pin,
+generation mismatch or fencing precondition is an honest FAILED operation
+rather than a successful empty restore. The confirmed restore rewrites the
+class storage to the snapshot and discards writes after `snapshotAtMs`; the
+replaced generation remains as a host-local backup only when `backupKept` is
+true. Restore submissions are audited with the class storage key, snapshot
+identity and confirmation bit. A confirmed restore is not safely repeatable as
+a new operation, so the plane accepts at most one pending confirmed restore
+for a class; an overlapping confirmed submission fails with `409` until the
+earlier operation reaches a terminal state or expires before its first
+delivery.
+
+For a confirmed restore, `expiresAt` remains the cell's dispatch deadline. A
+delivered operation is nevertheless not reclaimed at expiry: the plane keeps
+it PENDING and redeliverable so the controller can replay a durably journaled
+terminal outcome without driving the host restore a second time. If no
+journaled outcome exists, the runtime answers the redelivery according to its
+own expiry contract. Expiry alone is never proof that a delivered restore did
+not run; when no terminal acknowledgement arrives the outcome remains unknown,
+so inspect the cell and operation rather than bypassing the guard with another
+control-plane or host-local restore. The relay also fails a confirmed restore
+terminally when the transport outcome is ambiguous, because re-driving the
+same snapshot could discard writes made after an unacknowledged first restore.
+Such a FAILED operation is not by itself proof that the host changed nothing;
+only an explicit pre-check error (for example a missing or expired pin) is a
+safe precondition failure.
 
 Both endpoints fail closed with `409 OF_CELL_CAPABILITY_MISSING` before minting
-an operation unless the selected cell reports `doPreDeploySnapshots`. Listing
+an operation unless the selected cell reports `doPreDeployRestore`. Listing
 uses the `durable-objects:read` API-key scope; restore uses
 `durable-objects:write` and is a critical step-up action.
 

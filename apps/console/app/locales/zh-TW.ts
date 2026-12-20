@@ -2138,8 +2138,11 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'doPreDeploy.unsupportedBody':
     '單元尚未報告 {capability} 能力。升級單元控制器和執行階段；在此之前列表和還原保持停用。',
   'doPreDeploy.restoredBody': '快照 {epoch} / {seq} 已還原。',
-  'doPreDeploy.restoredLoss':
-    '此次還原丟棄了 {duration} 時間窗口內的寫入。被替換的一代僅保留為主機本機備份。',
+  'doPreDeploy.restoredLoss': '此次還原至少丟棄了最近 {duration} 內的寫入。',
+  'doPreDeploy.restoreNotResumed':
+    '快照已還原，但該類未在新的放置 epoch 下恢復運作。請先檢查單元，再繼續寫入。',
+  'doPreDeploy.restoreBackupNotKept':
+    '還原已完成，但執行階段未能將被替換的一代保留為主機本機備份。請不要假定仍存在主機本機回退副本。',
   'doPreDeploy.snapshotTime': '快照時間',
   'doPreDeploy.epochSeq': 'Epoch / seq',
   'doPreDeploy.size': '大小',
@@ -2147,7 +2150,8 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'doPreDeploy.versions': '被替換 / 新版本',
   'doPreDeploy.versionReplaced': '被替換',
   'doPreDeploy.versionNew': '新',
-  'doPreDeploy.writesLost': '還原時丟失的寫入',
+  'doPreDeploy.writesLost': '估算丟失的寫入',
+  'doPreDeploy.writesLostAsOf': '寫入丟失估算觀測時間：{at}',
   'doPreDeploy.actions': '操作',
   'doPreDeploy.loading': '正在載入部署前快照…',
   'doPreDeploy.loadError': '無法載入部署前快照：{error}',
@@ -2160,7 +2164,7 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'doPreDeploy.dialogTitle': '還原 {className} 快照？',
   'doPreDeploy.estimating': '正在估算將丟失哪些寫入…',
   'doPreDeploy.dialogBody':
-    '還原會把此類儲存重寫到 {snapshotAt}。該時間之後的寫入會被丟棄；按估算時間計算，那是最近 {duration} 內的寫入。',
+    '還原會把此類儲存重寫到 {snapshotAt}。該時間之後的寫入會被丟棄。估算時已涵蓋最近 {duration}；由於在類被隔離前寫入仍會繼續，實際丟失範圍可能更長。',
   'doPreDeploy.dialogWarning':
     '無法從控制台復原此操作。確認後的還原會隔離該類、丟棄這些寫入，並只把被替換的一代保留為主機本機備份。',
   'doPreDeploy.estimateAsOf': '估算時間',
@@ -2176,6 +2180,7 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'doPreDeploy.restoreMalformed': '單元報告成功，但未返回有效的還原回執。',
   'doPreDeploy.checkRestoreStatus': '檢查還原狀態',
   'doPreDeploy.restoreStillPending': '確認的還原仍在等待執行。請勿再次提交；請先檢查其狀態。',
+  'doPreDeploy.restoreMayHaveRun': '確認的還原可能在主機已經開始執行後失敗。重試前請先檢查單元。',
   'doPreDeploy.restoreOutcomeUnknown':
     '確認的還原已被接受，但結果未知（{error}）。請勿再次提交；請先檢查其狀態。',
 

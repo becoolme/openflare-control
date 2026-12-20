@@ -74,7 +74,8 @@ async function requireClassForUpdate(
 /** A confirmed restore is destructive and not idempotent. Refuse a second
  * one while an earlier confirmed restore for the same storage key can still
  * be running; estimates and lists are read-only and may overlap. Delivered
- * ops count even past expiry because a late ack can still land. */
+ * ops count even past expiry because the controller may still replay a
+ * journaled outcome, and an unanswered restore has an unknown outcome. */
 async function assertNoPendingConfirmedRestore(
   client: PoolClient,
   cell: string,
@@ -129,8 +130,6 @@ export function registerDoPreDeployRoutes(app: Hono, deps: AdminDeps): void {
           target.uniqueKey,
           DO_PRE_DEPLOY_LIST_OP_KIND,
           {
-            tenantId: team,
-            workerId: target.workerId,
             uniqueKey: target.uniqueKey,
           },
           body.expiresAt ?? null,
@@ -175,8 +174,6 @@ export function registerDoPreDeployRoutes(app: Hono, deps: AdminDeps): void {
           target.uniqueKey,
           DO_PRE_DEPLOY_RESTORE_OP_KIND,
           {
-            tenantId: team,
-            workerId: target.workerId,
             uniqueKey: target.uniqueKey,
             epoch: body.epoch,
             seq: body.seq,
@@ -197,6 +194,7 @@ export function registerDoPreDeployRoutes(app: Hono, deps: AdminDeps): void {
           details: {
             opId,
             className,
+            uniqueKey: target.uniqueKey,
             epoch: body.epoch,
             seq: body.seq,
             confirm,

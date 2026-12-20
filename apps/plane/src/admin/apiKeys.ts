@@ -159,7 +159,7 @@ export function opScope(input: OpAuthorizationInput): string | null {
       return 'workflows:write'
     case 'CRON_RUN':
       return 'workers:write'
-    case 'DO_PRE_DEPLOY_SNAPSHOTS':
+    case 'DO_PRE_DEPLOY_SNAPSHOT_LIST':
       return 'durable-objects:read'
     case 'DO_PRE_DEPLOY_RESTORE':
       return 'durable-objects:write'

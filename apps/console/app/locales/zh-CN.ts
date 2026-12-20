@@ -2138,8 +2138,11 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'doPreDeploy.unsupportedBody':
     '单元尚未报告 {capability} 能力。升级单元控制器和运行时；在此之前列表和恢复保持禁用。',
   'doPreDeploy.restoredBody': '快照 {epoch} / {seq} 已恢复。',
-  'doPreDeploy.restoredLoss':
-    '此次恢复丢弃了 {duration} 时间窗口内的写入。被替换的一代仅保留为主机本地备份。',
+  'doPreDeploy.restoredLoss': '此次恢复至少丢弃了最近 {duration} 内的写入。',
+  'doPreDeploy.restoreNotResumed':
+    '快照已恢复，但该类未在新的放置 epoch 下恢复运行。请先检查单元，再继续写入。',
+  'doPreDeploy.restoreBackupNotKept':
+    '恢复已完成，但运行时未能将被替换的一代保留为主机本地备份。请不要假定仍存在主机本地回退副本。',
   'doPreDeploy.snapshotTime': '快照时间',
   'doPreDeploy.epochSeq': 'Epoch / seq',
   'doPreDeploy.size': '大小',
@@ -2147,7 +2150,8 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'doPreDeploy.versions': '被替换 / 新版本',
   'doPreDeploy.versionReplaced': '被替换',
   'doPreDeploy.versionNew': '新',
-  'doPreDeploy.writesLost': '恢复时丢失的写入',
+  'doPreDeploy.writesLost': '估算丢失的写入',
+  'doPreDeploy.writesLostAsOf': '写入丢失估算观测时间：{at}',
   'doPreDeploy.actions': '操作',
   'doPreDeploy.loading': '正在加载部署前快照…',
   'doPreDeploy.loadError': '无法加载部署前快照：{error}',
@@ -2160,7 +2164,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'doPreDeploy.dialogTitle': '恢复 {className} 快照？',
   'doPreDeploy.estimating': '正在估算将丢失哪些写入…',
   'doPreDeploy.dialogBody':
-    '恢复会把此类存储重写到 {snapshotAt}。该时间之后的写入会被丢弃；按估算时间计算，那是最近 {duration} 内的写入。',
+    '恢复会把此类存储重写到 {snapshotAt}。该时间之后的写入会被丢弃。估算时已覆盖最近 {duration}；由于在类被隔离前写入仍会继续，实际丢失范围可能更长。',
   'doPreDeploy.dialogWarning':
     '无法从控制台撤销此操作。确认后的恢复会隔离该类、丢弃这些写入，并只把被替换的一代保留为主机本地备份。',
   'doPreDeploy.estimateAsOf': '估算时间',
@@ -2176,6 +2180,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'doPreDeploy.restoreMalformed': '单元报告成功，但未返回有效的恢复回执。',
   'doPreDeploy.checkRestoreStatus': '检查恢复状态',
   'doPreDeploy.restoreStillPending': '确认的恢复仍在等待执行。请勿再次提交；请先检查其状态。',
+  'doPreDeploy.restoreMayHaveRun': '确认的恢复可能在主机已经开始执行后失败。重试前请先检查单元。',
   'doPreDeploy.restoreOutcomeUnknown':
     '确认的恢复已被接受，但结果未知（{error}）。请勿再次提交；请先检查其状态。',
 

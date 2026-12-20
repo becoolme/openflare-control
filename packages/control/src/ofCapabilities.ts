@@ -171,9 +171,9 @@ export const OF_CELL_CAPABILITY_KEYS = [
    * via `deny_unknown_fields` — failing the WHOLE cell snapshot — so the
    * control plane only admits or publishes them onto cells that claim it. */
   'mtlsCertificates',
-  /** `DO_PRE_DEPLOY_SNAPSHOTS` and `DO_PRE_DEPLOY_RESTORE` cell ops are
+  /** `DO_PRE_DEPLOY_SNAPSHOT_LIST` and `DO_PRE_DEPLOY_RESTORE` cell ops are
    * relayed to the host pre-deploy snapshot endpoints on this cell. */
-  'doPreDeploySnapshots',
+  'doPreDeployRestore',
 ] as const
 
 /** Body of the non-boolean `standaloneContainersPublicTcp` capability: the

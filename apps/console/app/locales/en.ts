@@ -2219,7 +2219,11 @@ export const en = {
     'The cell has not reported the {capability} capability. Upgrade the cell controller and runtime; listing and restore stay disabled until then.',
   'doPreDeploy.restoredBody': 'Snapshot {epoch} / {seq} was restored.',
   'doPreDeploy.restoredLoss':
-    'The restore discarded a {duration} window of writes. The replaced generation remains as a host-local backup.',
+    'The restore discarded writes spanning at least the most recent {duration}.',
+  'doPreDeploy.restoreNotResumed':
+    'The snapshot was restored, but the class did not resume under a new placement epoch. Inspect the cell before writing to it.',
+  'doPreDeploy.restoreBackupNotKept':
+    'The restore completed, but the runtime could not keep the replaced generation as a host-local backup. Do not assume a host-local fallback copy exists.',
   'doPreDeploy.snapshotTime': 'Snapshot time',
   'doPreDeploy.epochSeq': 'Epoch / seq',
   'doPreDeploy.size': 'Size',
@@ -2227,7 +2231,8 @@ export const en = {
   'doPreDeploy.versions': 'Replaced / new versions',
   'doPreDeploy.versionReplaced': 'replaced',
   'doPreDeploy.versionNew': 'new',
-  'doPreDeploy.writesLost': 'Writes lost on restore',
+  'doPreDeploy.writesLost': 'Estimated writes lost',
+  'doPreDeploy.writesLostAsOf': 'Write-loss estimate observed at {at}',
   'doPreDeploy.actions': 'Actions',
   'doPreDeploy.loading': 'Loading pre-deploy snapshots…',
   'doPreDeploy.loadError': 'Pre-deploy snapshots could not be loaded: {error}',
@@ -2240,7 +2245,7 @@ export const en = {
   'doPreDeploy.dialogTitle': 'Restore {className} snapshot?',
   'doPreDeploy.estimating': 'Estimating which writes would be lost…',
   'doPreDeploy.dialogBody':
-    'Restoring rewrites this class storage to {snapshotAt}. Writes after that time are discarded; at the estimate time that is the most recent {duration}.',
+    'Restoring rewrites this class storage to {snapshotAt}. Writes after that time are discarded. The estimate already covers the most recent {duration}; because writes continue until the class is fenced, the actual loss can be longer.',
   'doPreDeploy.dialogWarning':
     'This cannot be undone from the console. The confirmed restore fences the class, discards those writes and keeps the replaced generation only as a host-local backup.',
   'doPreDeploy.estimateAsOf': 'Estimate as of',
@@ -2257,6 +2262,8 @@ export const en = {
   'doPreDeploy.checkRestoreStatus': 'Check restore status',
   'doPreDeploy.restoreStillPending':
     'The confirmed restore is still pending. Do not submit it again; check its status first.',
+  'doPreDeploy.restoreMayHaveRun':
+    'A confirmed restore can fail after the host has already started it. Inspect the cell before retrying.',
   'doPreDeploy.restoreOutcomeUnknown':
     'The confirmed restore was accepted, but its outcome is unknown ({error}). Do not submit it again; check its status first.',
 

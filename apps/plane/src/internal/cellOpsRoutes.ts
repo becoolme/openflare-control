@@ -19,6 +19,7 @@ import {
   parseContainerExecDoneResult,
 } from '../containerExec.js'
 import {
+  DO_PRE_DEPLOY_CONFIRMED_RESTORE_SQL,
   DO_PRE_DEPLOY_LIST_OP_KIND,
   DO_PRE_DEPLOY_RESTORE_OP_KIND,
   parseDoPreDeployListDoneResult,
@@ -366,7 +367,10 @@ export function registerCellOpsReadRoutes(
       const candidateColumns =
         'id, seq, kind, worker_id, resource_key, delivered_at, last_delivered_at'
       const eligible = `cell_id=$1 and status='PENDING'
-            and (expires_at is null or expires_at > now())
+            and (
+              expires_at is null or expires_at > now()
+              or (delivered_at is not null and ${DO_PRE_DEPLOY_CONFIRMED_RESTORE_SQL})
+            )
             and (not_before is null or not_before <= now())
             and (kind<>'R2_PROXY_DETACH' or created_at<now()-interval '35 seconds')`
       const [firstClaims, rechecksByAge, rechecksBySeq] = await Promise.all([
@@ -699,7 +703,9 @@ export function registerCellOpsAckRoutes(
         // only in the strict shape that matches the op's confirmation bit.
         const isPreDeployList = pendingLifecycle?.kind === DO_PRE_DEPLOY_LIST_OP_KIND
         const preDeployListDone =
-          isPreDeployList && status === 'DONE' ? parseDoPreDeployListDoneResult(ack.result) : null
+          isPreDeployList && status === 'DONE'
+            ? parseDoPreDeployListDoneResult(ack.result, lifecyclePayload?.uniqueKey)
+            : null
         if (isPreDeployList && status === 'DONE' && !preDeployListDone) {
           malformed++
           continue
@@ -710,6 +716,7 @@ export function registerCellOpsAckRoutes(
             ? parseDoPreDeployRestoreDoneResult(ack.result, lifecyclePayload?.confirm === true, {
                 epoch: lifecyclePayload?.epoch,
                 seq: lifecyclePayload?.seq,
+                uniqueKey: lifecyclePayload?.uniqueKey,
               })
             : null
         if (isPreDeployRestore && status === 'DONE' && !preDeployRestoreDone) {
