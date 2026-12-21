@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { activateVersion } from './lib/activate-version.mjs'
 
 /** Change a single workerd flag while keeping the source and compatibility date identical. */
 export async function verifyWorkerCompatibility({ api, waitFor, ingress, cell, team, name }) {
@@ -6,7 +7,10 @@ export async function verifyWorkerCompatibility({ api, waitFor, ingress, cell, t
   const path = root + '/teams/' + team + '/workers/' + name
   async function data(method, url, body) {
     const response = await api(method, url, body)
-    assert.ok([200, 201].includes(response.status), JSON.stringify(response.body?.error))
+    assert.ok(
+      [200, 201].includes(response.status),
+      `${method} ${url} -> ${response.status}: ${JSON.stringify(response.body?.error ?? response.body)}`
+    )
     return response.body.data
   }
   const policy = await data('GET', '/api/v1/worker-compatibility')
@@ -61,7 +65,7 @@ export async function verifyWorkerCompatibility({ api, waitFor, ingress, cell, t
   assert.equal(next.revision, null)
   await serves(first.revision, 'object')
   async function activate(versionId) {
-    return (await data('POST', path + '/versions/' + versionId + '/activate', {})).revision
+    return (await activateVersion(api, path, versionId)).revision
   }
   await serves(await activate(next.version.versionId), 'undefined')
   await serves(await activate(first.version.versionId), 'object')

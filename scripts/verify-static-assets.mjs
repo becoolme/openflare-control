@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { activateVersion } from './lib/activate-version.mjs'
 
 /** Exercise directory upload, staged manifest replacement and rollback through real ingress. */
 export async function verifyStaticAssets({ api, waitFor, ingress, cell, team, name }) {
@@ -6,7 +7,10 @@ export async function verifyStaticAssets({ api, waitFor, ingress, cell, team, na
   const path = root + '/teams/' + team + '/workers/' + name
   async function data(method, url, body, raw = false) {
     const r = await api(method, url, body, raw)
-    assert.ok([200, 201].includes(r.status), JSON.stringify(r.body?.error))
+    assert.ok(
+      [200, 201].includes(r.status),
+      `${method} ${url} -> ${r.status}: ${JSON.stringify(r.body?.error ?? r.body)}`
+    )
     return r.body.data
   }
   await data('POST', root + '/workers', { name, teamId: team })
@@ -98,7 +102,7 @@ export async function verifyStaticAssets({ api, waitFor, ingress, cell, team, na
   assert.equal(candidate.revision, null)
   await serves('/style.css', 200, 'style one')
   async function activate(id) {
-    await applied((await data('POST', path + '/versions/' + id + '/activate', {})).revision)
+    await applied((await activateVersion(api, path, id)).revision)
   }
   await activate(candidate.version.versionId)
   await serves('/style.css', 200, 'worker /style.css')

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { activateVersion } from './lib/activate-version.mjs'
 import { probePublicationConverged } from './lib/publication-convergence.mjs'
 
 /** Check the actual binding values across a staged edit, publication, and rollback. */
@@ -13,21 +14,7 @@ export async function verifyJsonBindings({ api, waitFor, ingress, cell, team, na
     )
     return response.body.data
   }
-  // Activation waits a bounded time for the cell ACK. 202 means the
-  // publication is signed but not yet acknowledged; `applied` then proves
-  // convergence of that exact revision. A rejected ACK is still a 409.
-  async function activate(versionId) {
-    const response = await api('POST', path + '/versions/' + versionId + '/activate', {})
-    assert.ok(
-      [200, 202].includes(response.status),
-      `activate ${versionId} -> ${response.status}: ${JSON.stringify(response.body?.error ?? response.body)}`
-    )
-    const result = response.body.data
-    assert.equal(result.versionId, versionId)
-    assert.ok(Number.isInteger(result.revision), 'activation must sign a publication')
-    if (response.status === 202) assert.equal(result.activated, false)
-    return result
-  }
+  const activate = (versionId) => activateVersion(api, path, versionId)
   async function applied(revision) {
     await waitFor(
       () => probePublicationConverged({ data, root, revision }),
