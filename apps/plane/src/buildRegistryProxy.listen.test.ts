@@ -21,6 +21,7 @@ function opensslAvailable(): boolean {
     execFileSync('openssl', ['version'], { stdio: 'pipe' })
     return true
   } catch {
+    // ignore: a missing openssl CLI only skips this integration suite
     return false
   }
 }
