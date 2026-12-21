@@ -675,8 +675,9 @@ repair_docker_socket_gid_or_die() {
   local recorded socket gid
   recorded=$(repair_env_value_or_die OF_DOCKER_SOCKET_GID '')
   if [[ -n $recorded ]]; then
-    [[ $recorded =~ ^[0-9]+$ ]] || \
-      die_input 'E_REPAIR_UPDATER_INPUT' "OF_DOCKER_SOCKET_GID in the env file is not numeric: $recorded"
+    if [[ ! $recorded =~ ^(0|[1-9][0-9]{0,9})$ ]] || ((10#$recorded > 4294967294)); then
+      die_input 'E_REPAIR_UPDATER_INPUT' "OF_DOCKER_SOCKET_GID in the env file is not a numeric group id: $recorded"
+    fi
     printf '%s' "$recorded"
     return 0
   fi
@@ -738,6 +739,7 @@ repair_normalize_updater_storage_or_die() {
   # updater must traverse. The helper has no network, no Docker socket and no
   # host filesystem beyond those mounts.
   if ! installer_controlled_docker run --rm \
+    --pull never \
     --network none \
     --user 0:0 \
     --cap-drop ALL \
@@ -748,9 +750,9 @@ repair_normalize_updater_storage_or_die() {
     --security-opt no-new-privileges:true \
     --read-only \
     --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m \
-    -v "$OPENFLARE_INSTALL_DIR:/checkout:rw" \
-    -v "$OPENFLARE_CONFIG_ROOT:/config-root:rw" \
-    -v 'openflare-all-in-one_updater-state:/state:rw' \
+    --mount "type=bind,source=$OPENFLARE_INSTALL_DIR,target=/checkout" \
+    --mount "type=bind,source=$OPENFLARE_CONFIG_ROOT,target=/config-root" \
+    --mount 'type=volume,source=openflare-all-in-one_updater-state,target=/state' \
     --entrypoint node \
     "$image" /app/lib/storage-init.mjs --updater-repair >"$out" 2>"$err"; then
     print_file_tail_sanitized "$err" 80 >&2
@@ -758,6 +760,7 @@ repair_normalize_updater_storage_or_die() {
       "unable to normalize legacy updater storage using $image; the updater was not recreated. Use a release whose updater image ships the storage repair helper, or upgrade through the normal updater path"
   fi
   print_file_tail_sanitized "$out" 20
+  print_file_tail_sanitized "$err" 20 >&2
 }
 
 repair_wait_for_updater_or_die() {

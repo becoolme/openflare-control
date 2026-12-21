@@ -8814,10 +8814,44 @@ EOF_REPAIR
     test_fail "repair override did not use the host checkout path inside the updater: $(cat "$INSTALLER_TMPDIR/repair-updater-compose.yml")"
     return 1
   }
+  grep -Fqx -- "      OPENFLARE_ENV_FILE: '$OPENFLARE_ENV_FILE'" "$INSTALLER_TMPDIR/repair-updater-compose.yml" || {
+    test_fail "repair override did not use the host env-file path inside the updater: $(cat "$INSTALLER_TMPDIR/repair-updater-compose.yml")"
+    return 1
+  }
+  grep -Fqx -- "      OPENFLARE_CONFIG_ROOT: '$OPENFLARE_CONFIG_ROOT'" "$INSTALLER_TMPDIR/repair-updater-compose.yml" || {
+    test_fail "repair override did not use the host config-root path inside the updater: $(cat "$INSTALLER_TMPDIR/repair-updater-compose.yml")"
+    return 1
+  }
   grep -Fqx -- "        target: '$OPENFLARE_INSTALL_DIR'" "$INSTALLER_TMPDIR/repair-updater-compose.yml" || {
     test_fail "repair override did not mount the checkout at its host path: $(cat "$INSTALLER_TMPDIR/repair-updater-compose.yml")"
     return 1
   }
+  grep -Fqx -- "        target: '$OPENFLARE_CONFIG_ROOT'" "$INSTALLER_TMPDIR/repair-updater-compose.yml" || {
+    test_fail "repair override did not mount the config root at its host path: $(cat "$INSTALLER_TMPDIR/repair-updater-compose.yml")"
+    return 1
+  }
+
+  cp "$OPENFLARE_ENV_FILE" "$TEST_TMP/repair-valid.env"
+  local bad_gid
+  for bad_gid in abc 0998 4294967295; do
+    sed "s/^OF_DOCKER_SOCKET_GID=998$/OF_DOCKER_SOCKET_GID=$bad_gid/" \
+      "$TEST_TMP/repair-valid.env" >"$OPENFLARE_ENV_FILE"
+    expect_failure_with 'OF_DOCKER_SOCKET_GID in the env file is not a numeric group id' \
+      repair_docker_socket_gid_or_die || return 1
+  done
+  grep -v '^OF_DOCKER_SOCKET_GID=' "$TEST_TMP/repair-valid.env" >"$OPENFLARE_ENV_FILE"
+  local repair_sock="$TEST_TMP/repair-docker.sock" detected_gid=''
+  python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$repair_sock"
+  if ! detected_gid=$(
+    INSTALLER_DOCKER_SOCKET_PATH=$repair_sock
+    stat() { printf '977\n'; }
+    repair_docker_socket_gid_or_die
+  ); then
+    test_fail 'repair did not detect the Docker socket group when the env file had no record'
+    return 1
+  fi
+  assert_eq 977 "$detected_gid" 'repair detected Docker socket group' || return 1
+  cat "$TEST_TMP/repair-valid.env" >"$OPENFLARE_ENV_FILE"
 
   local repair_log="$TEST_TMP/repair-flow.log"
   : >"$repair_log"
@@ -8895,6 +8929,10 @@ EOF_DIGESTS
     test_fail "repair did not normalize legacy updater storage: $(cat "$repair_log")"
     return 1
   }
+  grep -Fqx 'docker:ghcr.io/becoolme/openflare-updater:v1.2.4' "$repair_log" || {
+    test_fail "repair storage helper did not use the verified target image: $(cat "$repair_log")"
+    return 1
+  }
   grep -Fqx 'docker:/app/lib/storage-init.mjs' "$repair_log" || {
     test_fail "repair did not run the target image's storage helper: $(cat "$repair_log")"
     return 1
@@ -8903,15 +8941,15 @@ EOF_DIGESTS
     test_fail "repair did not select the updater-only storage normalization: $(cat "$repair_log")"
     return 1
   }
-  grep -Fqx "docker:$OPENFLARE_INSTALL_DIR:/checkout:rw" "$repair_log" || {
+  grep -Fqx "docker:type=bind,source=$OPENFLARE_INSTALL_DIR,target=/checkout" "$repair_log" || {
     test_fail "repair storage helper did not mount the checkout: $(cat "$repair_log")"
     return 1
   }
-  grep -Fqx "docker:$OPENFLARE_CONFIG_ROOT:/config-root:rw" "$repair_log" || {
+  grep -Fqx "docker:type=bind,source=$OPENFLARE_CONFIG_ROOT,target=/config-root" "$repair_log" || {
     test_fail "repair storage helper did not mount the config root: $(cat "$repair_log")"
     return 1
   }
-  grep -Fqx 'docker:openflare-all-in-one_updater-state:/state:rw' "$repair_log" || {
+  grep -Fqx 'docker:type=volume,source=openflare-all-in-one_updater-state,target=/state' "$repair_log" || {
     test_fail "repair storage helper did not mount the updater state volume: $(cat "$repair_log")"
     return 1
   }
@@ -8923,7 +8961,18 @@ EOF_DIGESTS
     test_fail "repair storage normalization did not happen between pull and recreate: $(cat "$repair_log")"
     return 1
   fi
-  for expected in     'docker:--network'     'docker:none'     'docker:--user'     'docker:0:0'     'docker:--cap-drop'     'docker:ALL'     'docker:--security-opt'     'docker:no-new-privileges:true'     'docker:--read-only'; do
+  for expected in \
+    'docker:--pull' \
+    'docker:never' \
+    'docker:--network' \
+    'docker:none' \
+    'docker:--user' \
+    'docker:0:0' \
+    'docker:--cap-drop' \
+    'docker:ALL' \
+    'docker:--security-opt' \
+    'docker:no-new-privileges:true' \
+    'docker:--read-only'; do
     grep -Fqx "$expected" "$repair_log" || {
       test_fail "repair storage helper missed hardening argument ${expected#docker:}: $(cat "$repair_log")"
       return 1
