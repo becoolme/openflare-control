@@ -14,6 +14,7 @@ import { buildRegistryCredential } from './buildRegistryCredentials.js'
 import { teamStorageUsage } from './buildRegistryQuota.js'
 import {
   createBuildRegistryServer,
+  listenBuildRegistryServers,
   loadBuildRegistryConfig,
   type BuildRegistryProxyConfig,
 } from './buildRegistryProxy.js'
@@ -243,6 +244,14 @@ describe('build registry auth shim', () => {
     return `http://127.0.0.1:${address.port}`
   }
 
+  const freePort = async (): Promise<number> => {
+    const probe = createServer()
+    await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve))
+    const port = (probe.address() as AddressInfo).port
+    await new Promise<void>((resolve) => probe.close(() => resolve()))
+    return port
+  }
+
   beforeAll(async () => {
     storageDir = mkdtempSync(join(tmpdir(), 'build-registry-shim-'))
     upstream = createStubUpstream(storageDir)
@@ -313,6 +322,51 @@ describe('build registry auth shim', () => {
     expect(challengeHeader).toContain('Bearer realm="')
     expect(challengeHeader).toContain('/token"')
     expect(challengeHeader).toContain('service="build-registry"')
+  })
+
+  it('serves every configured listener with one shared token signer', async () => {
+    const firstPort = await freePort()
+    let secondPort = await freePort()
+    while (secondPort === firstPort) secondPort = await freePort()
+    const config: BuildRegistryProxyConfig = {
+      upstreamUrl: upstreamBase,
+      credentialSecret: SECRET,
+      serviceName: 'build-registry',
+      hostname: '',
+      storageDir,
+      teamStorageQuotaBytes: 0,
+      tokenTtlSeconds: 600,
+      tls: null,
+      currentRevisionForTeam,
+    }
+    const multiServers = await listenBuildRegistryServers(config, '127.0.0.1', [
+      firstPort,
+      secondPort,
+    ])
+    try {
+      const firstBase = `http://127.0.0.1:${firstPort}`
+      const secondBase = `http://127.0.0.1:${secondPort}`
+
+      const tokenRes = await fetch(
+        `${firstBase}/token?service=build-registry&scope=repository:team-a/api:pull`,
+        { headers: { authorization: basic(pullA) } }
+      )
+      expect(tokenRes.status).toBe(200)
+      const { token } = (await tokenRes.json()) as { token: string }
+      const res = await fetch(`${secondBase}/v2/team-a/api/manifests/latest`, {
+        method: 'PUT',
+        body: '{}',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/vnd.oci.image.manifest.v1+json',
+        },
+      })
+      expect(res.status).toBe(403)
+    } finally {
+      for (const server of multiServers) {
+        await new Promise<void>((resolve) => server.close(() => resolve()))
+      }
+    }
   })
 
   it('rejects a wrong password', async () => {
@@ -843,8 +897,23 @@ describe('loadBuildRegistryConfig', () => {
     expect(config.serviceName).toBe('build-registry')
     expect(config.teamStorageQuotaBytes).toBe(10 * 1024 * 1024 * 1024)
     expect(config.listenPort).toBe(5000)
+    expect(config.additionalListenPorts).toEqual([])
     expect(config.planeUrl).toBe('http://plane:8787')
     expect(config.tls).toBeNull()
+  })
+
+  it('parses additional listen ports as a strict comma-separated port list', () => {
+    const config = loadBuildRegistryConfig({
+      ...baseEnv,
+      BUILD_REGISTRY_ADDITIONAL_LISTEN_PORTS: '443, 8443,443',
+    })
+    expect(config.additionalListenPorts).toEqual([443, 8443])
+
+    for (const value of ['443,', 'https', '0', '65536', '44 3']) {
+      expect(() =>
+        loadBuildRegistryConfig({ ...baseEnv, BUILD_REGISTRY_ADDITIONAL_LISTEN_PORTS: value })
+      ).toThrow(/ADDITIONAL_LISTEN_PORTS/)
+    }
   })
 
   it('requires a long credential secret', () => {

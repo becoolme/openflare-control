@@ -100,6 +100,8 @@ export type BuildRegistryLoadedConfig = Omit<BuildRegistryProxyConfig, 'currentR
   planeUrl: string
   listenHost: string
   listenPort: number
+  /** Extra ports the same shim serves inside its container network. */
+  additionalListenPorts: number[]
 }
 
 function readSecretFromEnv(
@@ -149,6 +151,24 @@ function integerFromEnv(
     throw new Error(`${name} must be between ${min} and ${max}`)
   }
   return value
+}
+
+function portListFromEnv(env: Record<string, string | undefined>, name: string): number[] {
+  const raw = env[name]
+  if (raw === undefined || raw === '') return []
+  const ports: number[] = []
+  for (const entry of raw.split(',')) {
+    const text = entry.trim()
+    if (!/^[0-9]+$/.test(text)) {
+      throw new Error(`${name} entries must be non-negative integers`)
+    }
+    const port = Number(text)
+    if (!Number.isSafeInteger(port) || port < 1 || port > 65_535) {
+      throw new Error(`${name} entries must be between 1 and 65535`)
+    }
+    if (!ports.includes(port)) ports.push(port)
+  }
+  return ports
 }
 
 /**
@@ -251,6 +271,7 @@ export function loadBuildRegistryConfig(
       tls !== null && certPath && keyPath ? { certFile: certPath, keyFile: keyPath } : undefined,
     listenHost: env.BUILD_REGISTRY_LISTEN_HOST ?? '0.0.0.0',
     listenPort: integerFromEnv(env, 'BUILD_REGISTRY_LISTEN_PORT', 5000, 1, 65_535),
+    additionalListenPorts: portListFromEnv(env, 'BUILD_REGISTRY_ADDITIONAL_LISTEN_PORTS'),
   }
 }
 
@@ -1028,6 +1049,51 @@ export function createBuildRegistryServer(
   return server
 }
 
+const closeServer = (server: HttpServer): Promise<void> =>
+  new Promise<void>((resolve) => server.close(() => resolve()))
+
+/**
+ * Bind every shim listener with one shared token signer. The reference
+ * composition keeps its legacy registry port and additionally serves the
+ * bare-host HTTPS port inside the container network; a token must therefore
+ * mean the same thing on every listener. Startup is all-or-nothing: when a
+ * later bind fails, already-bound listeners close again instead of leaving a
+ * shim that only partially implements the configured endpoint contract.
+ */
+export async function listenBuildRegistryServers(
+  config: BuildRegistryProxyConfig,
+  listenHost: string,
+  listenPorts: readonly number[]
+): Promise<HttpServer[]> {
+  const ports = [...new Set(listenPorts)]
+  if (ports.length === 0) throw new Error('at least one build registry listen port is required')
+  for (const port of ports) {
+    if (!Number.isSafeInteger(port) || port < 1 || port > 65_535) {
+      throw new Error(`build registry listen port is invalid: ${port}`)
+    }
+  }
+  const signer = createBuildRegistryTokenSigner({ service: config.serviceName })
+  const servers: HttpServer[] = []
+  try {
+    for (const port of ports) {
+      const server = createBuildRegistryServer(config, signer)
+      await new Promise<void>((resolve, reject) => {
+        const onError = (error: Error) => reject(error)
+        server.once('error', onError)
+        server.listen(port, listenHost, () => {
+          server.removeListener('error', onError)
+          resolve()
+        })
+      })
+      servers.push(server)
+    }
+    return servers
+  } catch (error) {
+    await Promise.all(servers.map((server) => closeServer(server)))
+    throw error
+  }
+}
+
 function isDirectRun(): boolean {
   const entrypoint = process.argv[1]
   if (!entrypoint) return false
@@ -1041,7 +1107,7 @@ function isDirectRun(): boolean {
 
 function start(): void {
   const loaded = loadBuildRegistryConfig()
-  const { planeUrl, listenHost, listenPort, ...proxySettings } = loaded
+  const { planeUrl, listenHost, listenPort, additionalListenPorts, ...proxySettings } = loaded
   const config: BuildRegistryProxyConfig = {
     ...proxySettings,
     currentRevisionForTeam: createHttpBuildRegistryCurrentRevisionLookup({
@@ -1049,20 +1115,35 @@ function start(): void {
       credentialSecret: loaded.credentialSecret,
     }),
   }
-  const server = createBuildRegistryServer(config)
-  server.listen(listenPort, listenHost, () => {
-    console.log(
-      `build-registry auth shim listening on ${listenHost}:${listenPort} ` +
-        `(upstream ${config.upstreamUrl}, storage ${config.storageDir}, ` +
-        `team quota ${config.teamStorageQuotaBytes} bytes, tls ${config.tls ? 'on' : 'off'})`
-    )
-  })
-  const shutdown = (): void => {
-    server.close(() => process.exit(0))
-    setTimeout(() => process.exit(1), 10_000).unref()
-  }
-  process.on('SIGTERM', shutdown)
-  process.on('SIGINT', shutdown)
+  const listenPorts = [...new Set([listenPort, ...additionalListenPorts])]
+  void listenBuildRegistryServers(config, listenHost, listenPorts).then(
+    (servers) => {
+      console.log(
+        `build-registry auth shim listening on ${listenPorts
+          .map((port) => `${listenHost}:${port}`)
+          .join(', ')} ` +
+          `(upstream ${config.upstreamUrl}, storage ${config.storageDir}, ` +
+          `team quota ${config.teamStorageQuotaBytes} bytes, tls ${config.tls ? 'on' : 'off'})`
+      )
+      let closing = false
+      const shutdown = (): void => {
+        if (closing) return
+        closing = true
+        void Promise.all(servers.map((server) => closeServer(server))).then(() => process.exit(0))
+        setTimeout(() => process.exit(1), 10_000).unref()
+      }
+      process.on('SIGTERM', shutdown)
+      process.on('SIGINT', shutdown)
+    },
+    (error) => {
+      console.error(
+        `build-registry auth shim failed to start: ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      )
+      process.exitCode = 1
+    }
+  )
 }
 
 if (isDirectRun()) start()
