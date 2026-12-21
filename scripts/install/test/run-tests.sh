@@ -8751,6 +8751,7 @@ OPENFLARE_ENABLE_UPDATER=1
 OPENFLARE_ENABLE_CONTAINERS=1
 OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
 OPENFLARE_REGISTRY=ghcr.io/becoolme
+OF_DOCKER_SOCKET_GID=998
 COMPOSE_PROFILES=tls,update,containers
 EOF_REPAIR
   chmod 600 "$OPENFLARE_ENV_FILE"
@@ -8767,6 +8768,7 @@ EOF_REPAIR
       printf '%s\n' "$@" >>"$log"
       printf 'OPENFLARE_IMAGE_TAG=%s\n' "${OPENFLARE_IMAGE_TAG:-missing}" >>"$log"
     }
+    repair_write_compose_override_or_die
     repair_compose_command v1.2.4 config --services
   ); then
     test_fail 'repair compose command construction failed'
@@ -8792,6 +8794,67 @@ EOF_REPAIR
     test_fail "repair compose target override missing: $(cat "$log")"
     return 1
   }
+  grep -Fqx -- "$INSTALLER_TMPDIR/repair-updater-compose.yml" "$log" || {
+    test_fail "repair compose omitted the temporary updater compatibility override: $(cat "$log")"
+    return 1
+  }
+  grep -Fqx -- "    cap_drop: ['ALL']" "$INSTALLER_TMPDIR/repair-updater-compose.yml" || {
+    test_fail "repair override did not retain updater capability hardening: $(cat "$INSTALLER_TMPDIR/repair-updater-compose.yml")"
+    return 1
+  }
+  grep -Fqx -- "    security_opt: ['no-new-privileges:true']" "$INSTALLER_TMPDIR/repair-updater-compose.yml" || {
+    test_fail "repair override did not retain no-new-privileges hardening: $(cat "$INSTALLER_TMPDIR/repair-updater-compose.yml")"
+    return 1
+  }
+  grep -Fqx -- "    group_add: ['998', '10002']" "$INSTALLER_TMPDIR/repair-updater-compose.yml" || {
+    test_fail "repair override did not grant the socket and state groups: $(cat "$INSTALLER_TMPDIR/repair-updater-compose.yml")"
+    return 1
+  }
+  grep -Fqx -- "      OPENFLARE_REPO_DIR: '$OPENFLARE_INSTALL_DIR'" "$INSTALLER_TMPDIR/repair-updater-compose.yml" || {
+    test_fail "repair override did not use the host checkout path inside the updater: $(cat "$INSTALLER_TMPDIR/repair-updater-compose.yml")"
+    return 1
+  }
+  grep -Fqx -- "      OPENFLARE_ENV_FILE: '$OPENFLARE_ENV_FILE'" "$INSTALLER_TMPDIR/repair-updater-compose.yml" || {
+    test_fail "repair override did not use the host env-file path inside the updater: $(cat "$INSTALLER_TMPDIR/repair-updater-compose.yml")"
+    return 1
+  }
+  grep -Fqx -- "      OPENFLARE_CONFIG_ROOT: '$OPENFLARE_CONFIG_ROOT'" "$INSTALLER_TMPDIR/repair-updater-compose.yml" || {
+    test_fail "repair override did not use the host config-root path inside the updater: $(cat "$INSTALLER_TMPDIR/repair-updater-compose.yml")"
+    return 1
+  }
+  grep -Fqx -- "        target: '$OPENFLARE_INSTALL_DIR'" "$INSTALLER_TMPDIR/repair-updater-compose.yml" || {
+    test_fail "repair override did not mount the checkout at its host path: $(cat "$INSTALLER_TMPDIR/repair-updater-compose.yml")"
+    return 1
+  }
+  grep -Fqx -- "        target: '$OPENFLARE_CONFIG_ROOT'" "$INSTALLER_TMPDIR/repair-updater-compose.yml" || {
+    test_fail "repair override did not mount the config root at its host path: $(cat "$INSTALLER_TMPDIR/repair-updater-compose.yml")"
+    return 1
+  }
+
+  cp "$OPENFLARE_ENV_FILE" "$TEST_TMP/repair-valid.env"
+  local bad_gid
+  for bad_gid in abc 0998 4294967295; do
+    sed "s/^OF_DOCKER_SOCKET_GID=998$/OF_DOCKER_SOCKET_GID=$bad_gid/" \
+      "$TEST_TMP/repair-valid.env" >"$OPENFLARE_ENV_FILE"
+    expect_failure_with 'OF_DOCKER_SOCKET_GID in the env file is not a numeric group id' \
+      repair_docker_socket_gid_or_die || return 1
+  done
+  grep -v '^OF_DOCKER_SOCKET_GID=' "$TEST_TMP/repair-valid.env" >"$OPENFLARE_ENV_FILE"
+  local repair_sock="$TEST_TMP/repair-docker.sock" detected_gid=''
+  python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$repair_sock"
+  if ! detected_gid=$(
+    INSTALLER_DOCKER_SOCKET_PATH=$repair_sock
+    stat() {
+      [[ ${1:-} == -L ]] || return 1
+      printf '977\n'
+    }
+    repair_docker_socket_gid_or_die
+  ); then
+    test_fail 'repair did not detect the Docker socket group when the env file had no record'
+    return 1
+  fi
+  assert_eq 977 "$detected_gid" 'repair detected Docker socket group' || return 1
+  cat "$TEST_TMP/repair-valid.env" >"$OPENFLARE_ENV_FILE"
 
   local repair_log="$TEST_TMP/repair-flow.log"
   : >"$repair_log"
@@ -8830,6 +8893,15 @@ EOF_DIGESTS
     compose_verify_first_party_image_digest_or_die() {
       printf 'verify-image=%s digest=%s\n' "$1" "$2" >>"$repair_log"
     }
+    installer_controlled_docker() {
+      if [[ ${1:-} == run ]]; then
+        printf 'normalize\n' >>"$repair_log"
+      fi
+      local arg
+      for arg in "$@"; do
+        printf 'docker:%s\n' "$arg" >>"$repair_log"
+      done
+    }
     repair_wait_for_updater_or_die() { printf '%s\n' updater-ctr; }
     installer_repair_updater_or_die
   ) 2>"$TEST_TMP/repair-success.err"; then
@@ -8854,6 +8926,78 @@ EOF_DIGESTS
   }
   grep -Fqx -- '--no-deps' "$repair_log" || {
     test_fail "repair did not recreate only updater: $(cat "$repair_log")"
+    return 1
+  }
+  grep -Fqx 'normalize' "$repair_log" || {
+    test_fail "repair did not normalize legacy updater storage: $(cat "$repair_log")"
+    return 1
+  }
+  grep -Fqx 'docker:ghcr.io/becoolme/openflare-updater:v1.2.4' "$repair_log" || {
+    test_fail "repair storage helper did not use the verified target image: $(cat "$repair_log")"
+    return 1
+  }
+  grep -Fqx 'docker:/app/lib/storage-init.mjs' "$repair_log" || {
+    test_fail "repair did not run the target image's storage helper: $(cat "$repair_log")"
+    return 1
+  }
+  grep -Fqx 'docker:--updater-repair' "$repair_log" || {
+    test_fail "repair did not select the updater-only storage normalization: $(cat "$repair_log")"
+    return 1
+  }
+  grep -Fqx "docker:type=bind,source=$OPENFLARE_INSTALL_DIR,target=/checkout" "$repair_log" || {
+    test_fail "repair storage helper did not mount the checkout: $(cat "$repair_log")"
+    return 1
+  }
+  grep -Fqx "docker:type=bind,source=$OPENFLARE_CONFIG_ROOT,target=/config-root" "$repair_log" || {
+    test_fail "repair storage helper did not mount the config root: $(cat "$repair_log")"
+    return 1
+  }
+  grep -Fqx 'docker:type=volume,source=openflare-all-in-one_updater-state,target=/state' "$repair_log" || {
+    test_fail "repair storage helper did not mount the updater state volume: $(cat "$repair_log")"
+    return 1
+  }
+  local pull_line verify_line normalize_line up_line
+  pull_line=$(grep -n '^pull$' "$repair_log" | head -n 1 | cut -d: -f1)
+  verify_line=$(grep -n '^verify-image=' "$repair_log" | head -n 1 | cut -d: -f1)
+  normalize_line=$(grep -n '^normalize$' "$repair_log" | head -n 1 | cut -d: -f1)
+  up_line=$(grep -n '^up$' "$repair_log" | head -n 1 | cut -d: -f1)
+  if [[ -z $pull_line || -z $verify_line || -z $normalize_line || -z $up_line ]] || \
+      ((pull_line >= verify_line || verify_line >= normalize_line || normalize_line >= up_line)); then
+    test_fail "repair did not order pull, digest verification, storage normalization and recreate: $(cat "$repair_log")"
+    return 1
+  fi
+  for expected in \
+    'docker:--pull' \
+    'docker:never' \
+    'docker:--network' \
+    'docker:none' \
+    'docker:--user' \
+    'docker:0:0' \
+    'docker:--cap-drop' \
+    'docker:ALL' \
+    'docker:--cap-add' \
+    'docker:CHOWN' \
+    'docker:DAC_OVERRIDE' \
+    'docker:DAC_READ_SEARCH' \
+    'docker:FOWNER' \
+    'docker:--security-opt' \
+    'docker:no-new-privileges:true' \
+    'docker:--read-only'; do
+    grep -Fqx "$expected" "$repair_log" || {
+      test_fail "repair storage helper missed hardening argument ${expected#docker:}: $(cat "$repair_log")"
+      return 1
+    }
+  done
+
+  if (
+    installer_controlled_docker() { return 1; }
+    repair_normalize_updater_storage_or_die ghcr.io/becoolme/openflare-updater:v1.2.4
+  ) 2>"$TEST_TMP/repair-storage-failure.err"; then
+    test_fail 'repair continued when legacy storage normalization failed'
+    return 1
+  fi
+  grep -Fq 'E_REPAIR_UPDATER_STORAGE' "$TEST_TMP/repair-storage-failure.err" || {
+    test_fail "storage normalization failure did not fail closed with the repair error: $(cat "$TEST_TMP/repair-storage-failure.err")"
     return 1
   }
 

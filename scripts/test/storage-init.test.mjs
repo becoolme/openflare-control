@@ -17,7 +17,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { openEntry, walkTree } from '../../deploy/docker/all-in-one/storage-init.mjs'
 
@@ -25,6 +25,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const script = join(root, 'deploy', 'docker', 'all-in-one', 'storage-init.mjs')
 const mode = (path) => statSync(path).mode & 0o7777
 const isRoot = typeof process.getuid === 'function' && process.getuid() === 0
+const hasGit = spawnSync('git', ['--version'], { stdio: 'ignore' }).status === 0
 
 function withTempDir(fn) {
   const dir = mkdtempSync(join(tmpdir(), 'openflare-storage-init-unit-'))
@@ -226,4 +227,75 @@ test('storage-init never modifies the target of a symlink planted in a normalize
     assert.equal(mode(outsideDir), 0o700)
     assert.equal(mode(dirs.config), 0o770, 'the real tree is still normalized')
   })
+})
+
+test(
+  'updater-repair mode normalizes only config, checkout and updater state',
+  { skip: !hasGit && 'git unavailable' },
+  () => {
+    withTempDir((dir) => {
+      const configRoot = join(dir, 'config')
+      const checkout = join(dir, 'checkout')
+      const state = join(dir, 'state')
+      const runtimeDirs = {
+        backups: join(dir, 'backups'),
+        workspace: join(dir, 'workspace'),
+        assets: join(dir, 'assets'),
+        bundles: join(dir, 'bundles'),
+        edge: join(dir, 'edge'),
+      }
+      mkdirSync(join(configRoot, 'secrets'), { recursive: true })
+      mkdirSync(join(checkout, 'scripts'), { recursive: true })
+      mkdirSync(join(state, 'jobs'), { recursive: true })
+      for (const runtimeDir of Object.values(runtimeDirs)) {
+        mkdirSync(runtimeDir)
+        chmodSync(runtimeDir, 0o777)
+      }
+      writeFileSync(join(configRoot, '.env'), 'X=1\n', { mode: 0o600 })
+      writeFileSync(join(state, 'jobs', 'job.json'), '{}\n', { mode: 0o644 })
+      writeFileSync(join(checkout, 'scripts', 'x.sh'), '#!/bin/sh\n', { mode: 0o644 })
+      writeFileSync(join(checkout, 'untracked-local'), 'local secret\n', { mode: 0o600 })
+      execFileSync('git', ['init', '-q', checkout])
+      execFileSync('git', ['-C', checkout, 'add', 'scripts/x.sh'])
+      chmodSync(state, 0o755)
+      chmodSync(join(state, 'jobs'), 0o755)
+      chmodSync(checkout, 0o755)
+
+      execFileSync(process.execPath, [script, '--updater-repair'], {
+        env: {
+          ...process.env,
+          OPENFLARE_STORAGE_INIT_CONFIG_ROOT: configRoot,
+          OPENFLARE_STORAGE_INIT_CHECKOUT: checkout,
+          OPENFLARE_STORAGE_INIT_STATE: state,
+          OPENFLARE_STORAGE_INIT_BACKUPS: runtimeDirs.backups,
+          OPENFLARE_STORAGE_INIT_WORKSPACE: runtimeDirs.workspace,
+          OPENFLARE_STORAGE_INIT_ASSETS: runtimeDirs.assets,
+          OPENFLARE_STORAGE_INIT_BUNDLES: runtimeDirs.bundles,
+          OPENFLARE_STORAGE_INIT_EDGE: runtimeDirs.edge,
+        },
+        stdio: 'pipe',
+      })
+
+      assert.equal(mode(configRoot), 0o770)
+      assert.equal(mode(join(configRoot, '.env')), 0o640)
+      assert.equal(mode(state), 0o750)
+      assert.equal(mode(join(state, 'jobs', 'job.json')), 0o640)
+      assert.equal(mode(checkout), 0o775)
+      assert.equal(mode(join(checkout, 'scripts', 'x.sh')), 0o664)
+      assert.equal(mode(join(checkout, 'untracked-local')), 0o600)
+      for (const runtimeDir of Object.values(runtimeDirs)) {
+        assert.equal(
+          mode(runtimeDir),
+          0o777,
+          'updater repair must not require or touch runtime volumes'
+        )
+      }
+    })
+  }
+)
+
+test('storage-init refuses unknown arguments before touching storage', () => {
+  const result = spawnSync(process.execPath, [script, '--unexpected'], { encoding: 'utf8' })
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /unknown storage-init arguments: --unexpected/)
 })
