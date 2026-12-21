@@ -951,10 +951,10 @@ unchanged and starts none of these services. Three services start together:
   serves both the legacy explicit port 5000 and the bare-host HTTPS default
   port 443; the compose service grants only `NET_BIND_SERVICE` so the
   unprivileged shim can bind 443. In-network plane and build-runner traffic
-  for a bare registry host therefore uses the same hostname, certificate and
-  image reference as edge traffic. Only port 5000 is published on the host,
-  as `${BUILD_REGISTRY_BIND:-127.0.0.1}:${BUILD_REGISTRY_PORT:-5000}`; with
-  the TLS profile remote bare-host clients enter through the edge on 443.
+  for a bare registry host therefore keeps one hostname, certificate and
+  image reference end to end. Only port 5000 is published on the host,
+  as `${BUILD_REGISTRY_BIND:-127.0.0.1}:${BUILD_REGISTRY_PORT:-5000}`; the
+  in-network 443 listener is intentionally container-network-local.
 - `build-runner` — the image build executor above, on the `builds` network
   with the plane and the shim.
 

@@ -188,6 +188,11 @@ function checkPolicy(workflows) {
   // certs.d directory and the lane-only loopback 443 publish must move with
   // that endpoint shape.
   assert.equal(pipeline.env.PLANE_BUILD_REGISTRY_HOST, 'registry.openflare.test')
+  assert.equal(
+    pipeline.env.PLANE_BUILD_REGISTRY_HOSTNAME,
+    'registry.openflare.test',
+    'the lane must keep the installer-generated bare-name alias wiring'
+  )
   assert.equal(pipeline.env.BUILD_PIPELINE_REGISTRY_HOST, 'registry.openflare.test')
   assert.match(
     commands(pipeline),

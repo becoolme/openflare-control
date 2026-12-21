@@ -387,9 +387,14 @@ describe('build registry auth shim', () => {
     }
 
     try {
-      await expect(
-        listenBuildRegistryServers(config, '127.0.0.1', [firstPort, blockedPort])
-      ).rejects.toThrow()
+      const failure = await listenBuildRegistryServers(config, '127.0.0.1', [
+        firstPort,
+        blockedPort,
+      ]).then(
+        () => null,
+        (error: unknown) => error
+      )
+      expect((failure as { code?: string } | null)?.code).toBe('EADDRINUSE')
     } finally {
       await new Promise<void>((resolve) => blocker.close(() => resolve()))
     }
