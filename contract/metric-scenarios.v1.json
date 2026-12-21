@@ -4186,7 +4186,7 @@
         {
           "id": "deploy",
           "op": "deploy",
-          "source": "const burn=ms=>{const until=performance.now()+ms;while(performance.now()<until){}};burn(50);export default {async fetch(){burn(150);return Response.json({ok:true})}}",
+          "source": "const burn=n=>{let x=0;for(let i=0;i<n;i++)x=(Math.imul(x,31)+i)|0;return x};const seed=burn(2e6);export default {async fetch(){return Response.json({ok:true,sink:burn(3e7)^seed})}}",
           "bindings": [],
           "extra": {},
           "save": "deployed"
