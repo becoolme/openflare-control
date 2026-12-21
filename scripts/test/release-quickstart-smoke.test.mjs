@@ -233,16 +233,27 @@ test('an archive is never extracted when cosign verification fails', async (t) =
 
 test('release publication verifies the complete quickstart contract after upload', () => {
   const workflow = new URL('../../.github/workflows/release-images.yml', import.meta.url)
-  const assets = parseYaml(readFileSync(workflow, 'utf8')).jobs['release-assets']
+  const { jobs } = parseYaml(readFileSync(workflow, 'utf8'))
+  const assets = jobs['release-assets']
+  const smokeJob = jobs['release-smoke']
   const assetAssertion = assets.steps.find(
     (step) => step.name === 'Assert the asset contract is published'
   )
-  const quickstartSmoke = assets.steps.find(
+  assert.ok(assetAssertion, 'post-upload asset contract assertion missing')
+  // The smoke needs workspace dependencies, so it runs in its own read-only
+  // job after release-assets (which never installs node_modules) succeeds.
+  assert.ok(smokeJob, 'post-publish quickstart smoke job missing')
+  assert.ok(
+    [smokeJob.needs].flat().includes('release-assets'),
+    'the quickstart smoke must run after the asset contract is published'
+  )
+  assert.equal(smokeJob.if, "needs.release-assets.outputs.digests == 'true'")
+  assert.equal(assets.outputs?.digests, '${{ steps.gate.outputs.digests }}')
+  assert.deepEqual(smokeJob.permissions, { contents: 'read' })
+  const quickstartSmoke = smokeJob.steps.find(
     (step) => step.name === 'Smoke the published quickstart contract'
   )
-  assert.ok(assetAssertion, 'post-upload asset contract assertion missing')
   assert.ok(quickstartSmoke, 'post-publish quickstart smoke step missing')
-  assert.equal(quickstartSmoke.if, "steps.gate.outputs.digests == 'true'")
   assert.match(
     quickstartSmoke.run,
     /scripts\/release\/smoke-published-release\.mjs/,
@@ -260,8 +271,8 @@ test('release publication verifies the complete quickstart contract after upload
     )
   }
   assert.ok(
-    assets.steps.indexOf(assetAssertion) < assets.steps.indexOf(quickstartSmoke),
-    'the quickstart smoke must run after the post-upload asset assertion'
+    smokeJob.steps.some((step) => /install-cosign\.sh \/tmp\/cosign/.test(step.run ?? '')),
+    'the smoke job must install the pinned cosign it verifies with'
   )
 
   const cutRelease = readFileSync(new URL('../cut-release.mjs', import.meta.url), 'utf8')
