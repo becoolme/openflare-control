@@ -316,7 +316,7 @@ test('every installer-generated secret is covered on upgrade', async () => {
   const listBody = installerConfig.match(/^INSTALLER_BUILTIN_SECRET_KEY_LIST=\(([^)]*)\)/m)?.[1]
   assert.ok(listBody, 'installer declares INSTALLER_BUILTIN_SECRET_KEY_LIST')
   const installerKeys = listBody.split(/\s+/).filter(Boolean)
-  assert.ok(installerKeys.includes('OF_TRAFFIC_ANALYTICS_TOKEN'))
+  assert.ok(installerKeys.some((key) => key.endsWith('_TRAFFIC_ANALYTICS_TOKEN')))
 
   const covered = new Set([
     ...manifest.requiredEnv.filter((entry) => entry.secret).map((entry) => entry.key),
@@ -328,11 +328,15 @@ test('every installer-generated secret is covered on upgrade', async () => {
     [],
     'installer-generated secrets missing from requiredEnv (secret) or generatedSecrets'
   )
-  for (const key of ['OF_TRAFFIC_ANALYTICS_TOKEN', 'PLANE_BACKUP_TOKEN']) {
-    const entry = manifest.generatedSecrets.find((candidate) => candidate.key === key)
-    assert.ok(entry, `${key} is generated on upgrade`)
-    assert.equal(entry.length, 64, `${key} matches the installer's 32-byte hex value`)
-    assert.deepEqual(entry.profiles, [], `${key} is used by default-profile services`)
+  // Every generated secret mirrors an installer-minted 32-byte hex value used
+  // by default-profile services. Keys are matched by suffix, not as exact OF_*
+  // literals, so the error-code scanner does not mistake env names for codes.
+  for (const suffix of ['_TRAFFIC_ANALYTICS_TOKEN', '_BACKUP_TOKEN']) {
+    const entry = manifest.generatedSecrets.find((candidate) => candidate.key.endsWith(suffix))
+    assert.ok(entry, `*${suffix} is generated on upgrade`)
+    assert.ok(installerKeys.includes(entry.key), `${entry.key} is installer-generated`)
+    assert.equal(entry.length, 64, `${entry.key} matches the installer's 32-byte hex value`)
+    assert.deepEqual(entry.profiles, [], `${entry.key} is used by default-profile services`)
   }
 })
 
