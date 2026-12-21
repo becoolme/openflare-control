@@ -1548,6 +1548,15 @@ cloudflare_zone_records_ssl_hook() {
     cloudflare_register_target_state "$CF_API_PROXIED" "$CF_HOST_EFFECTIVE_ZONE_ID"
   fi
 
+  CF_BUILD_REGISTRY_PROXIED=false
+  CF_BUILD_REGISTRY_DNS_SOURCE=disabled
+  if [[ ${OPENFLARE_ENABLE_BUILDS:-0} == 1 ]]; then
+    cloudflare_inspect_exact_host_or_die "$PLANE_BUILD_REGISTRY_HOST"
+    CF_BUILD_REGISTRY_PROXIED=$CF_HOST_EFFECTIVE_PROXIED
+    CF_BUILD_REGISTRY_DNS_SOURCE=$CF_HOST_EFFECTIVE_SOURCE
+    cloudflare_register_target_state "$CF_BUILD_REGISTRY_PROXIED" "$CF_HOST_EFFECTIVE_ZONE_ID"
+  fi
+
   cloudflare_inspect_caa_for_name_or_die \
     "$CF_WORKER_ZONE_ID" "$CF_WORKER_ZONE_NAME" "*.$OPENFLARE_WORKER_BASE_DOMAIN" 1
 
@@ -1558,6 +1567,11 @@ cloudflare_zone_records_ssl_hook() {
     cloudflare_host_zone_context_or_die "$OPENFLARE_API_HOST"
     cloudflare_inspect_caa_for_name_or_die \
       "$CF_HOST_ZONE_ID" "$CF_HOST_ZONE_NAME" "$OPENFLARE_API_HOST" 0
+  fi
+  if [[ ${OPENFLARE_ENABLE_BUILDS:-0} == 1 ]]; then
+    cloudflare_host_zone_context_or_die "$PLANE_BUILD_REGISTRY_HOST"
+    cloudflare_inspect_caa_for_name_or_die \
+      "$CF_HOST_ZONE_ID" "$CF_HOST_ZONE_NAME" "$PLANE_BUILD_REGISTRY_HOST" 0
   fi
 
   cloudflare_finalize_proxy_mode_or_die
@@ -1846,6 +1860,16 @@ dns_validation_hook() {
       log_info 'skipping live API DNS probe because it inherits the deliberately unapplied wildcard mutation'
     else
       cloudflare_probe_dns_name_or_die "$OPENFLARE_API_HOST" "$CF_API_PROXIED" "$CF_HOST_ZONE_NAME_SERVERS"
+    fi
+  fi
+  if [[ ${OPENFLARE_ENABLE_BUILDS:-0} == 1 ]]; then
+    cloudflare_host_zone_context_or_die "$PLANE_BUILD_REGISTRY_HOST"
+    if [[ ${CF_WILDCARD_MUTATION_DEFERRED:-0} == 1 && ${CF_BUILD_REGISTRY_DNS_SOURCE:-} == wildcard ]]; then
+      log_info 'dry-run: skipping live build registry DNS probe because it inherits the planned wildcard record'
+    elif ((mutation_unapplied)) && [[ ${CF_BUILD_REGISTRY_DNS_SOURCE:-} == wildcard ]]; then
+      log_info 'skipping live build registry DNS probe because it inherits the deliberately unapplied wildcard mutation'
+    else
+      cloudflare_probe_dns_name_or_die "$PLANE_BUILD_REGISTRY_HOST" "$CF_BUILD_REGISTRY_PROXIED" "$CF_HOST_ZONE_NAME_SERVERS"
     fi
   fi
 }

@@ -20,7 +20,7 @@ Two terms used throughout: an image **digest** is its immutable content ID (`sha
 | `openflare-cell-controller` | Cell controller (fetches, verifies and applies signed desired state, pushes reports) |
 | `openflare-provider` | Binding provider for KV, R2, queues and Postgres access |
 | `openflare-sql` | D1 data-plane service |
-| `openflare-container-agent` | Opt-in Containers supervisor (only with `--enable-containers`) |
+| `openflare-container-agent` | Containers supervisor (only when Containers are enabled) |
 | `openflare-cell-router` | Edge data-plane router between Traefik and the cell |
 | `openflare-backup-runner` | System backup execution (scheduled/manual/pre-upgrade) |
 | `openflare-build-runner` | Opt-in first-party image-build executor (the `builds` profile) |

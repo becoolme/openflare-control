@@ -125,6 +125,34 @@
       "traefik",
       "dashboard",
       "hooks"
+    ],
+    "buildRegistryHost": "registry.example.com"
+  },
+  "buildsRegistry": {
+    "acmeEmail": "admin@example.com",
+    "acmeCaServer": "https://acme-v02.api.letsencrypt.org/directory",
+    "acmeCaCertificates": [],
+    "acmeCaServerName": "",
+    "traefikLogLevel": "WARN",
+    "trustedIps": [],
+    "consoleHost": "console.example.com",
+    "apiHost": "api.example.com",
+    "buildRegistryHost": "registry.example.com",
+    "workerBaseDomain": "example.com",
+    "reservedWorkerLabels": [
+      "console",
+      "api",
+      "www",
+      "mail",
+      "smtp",
+      "imap",
+      "pop",
+      "auth",
+      "admin",
+      "status",
+      "traefik",
+      "dashboard",
+      "hooks"
     ]
   }
 }

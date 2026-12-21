@@ -96,6 +96,12 @@ print_install_summary() {
   printf 'Password variable: CONSOLE_AUTH_PASSWORD in %s\n' "$OPENFLARE_ENV_FILE"
   printf 'Worker base: *.%s\n' "$OPENFLARE_WORKER_BASE_DOMAIN"
   printf 'Trust mode: %s\n' "${OPENFLARE_TRUST_MODE:-single-owner}"
+  if [[ -n ${INSTALLER_APPS_DEFAULT_SKIPPED:-} ]]; then
+    printf 'Apps: off (%s). Install gVisor, then enable with: install.sh --reconfigure --enable-containers --enable-standalone-containers --enable-builds\n' \
+      "$INSTALLER_APPS_DEFAULT_SKIPPED"
+  elif [[ ${OPENFLARE_ENABLE_BUILDS:-0} == 1 ]]; then
+    printf 'Image builds: on (registry %s)\n' "${PLANE_BUILD_REGISTRY_HOST:-}"
+  fi
   if [[ ${OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0} == 1 ]]; then
     printf 'Standalone runtime: %s\n' "${OPENFLARE_STANDALONE_RUNTIME:-runsc}"
     printf 'Standalone runner flags: %s\n' "$(standalone_runner_flags_for "${OPENFLARE_STANDALONE_RUNTIME:-runsc}" "${INSTALLER_STANDALONE_ENFORCE_DISK_QUOTA:-0}")"
@@ -857,6 +863,7 @@ installer_run_install() {
   validate_existing_env_keys_or_die
   load_existing_release_version
   reconfigure_load_existing_nonsecrets
+  installer_apply_fresh_install_feature_defaults
   load_existing_cloudflare_tokens
   installer_prompt_missing_inputs
   validate_input_configuration

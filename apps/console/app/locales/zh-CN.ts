@@ -2857,6 +2857,8 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'appsNew.uploadBuildsDisabled':
     '此控制面已禁用镜像构建（{flag}）。运维启用构建后，请使用 {command}。',
   'appsNew.githubBuildsDisabled': '运维启用构建前，GitHub 导入会被拒绝。',
+  'appsNew.operatorEnableBuilds': '运维命令：',
+  'appsNew.buildsDocsLink': '镜像构建设置文档',
   'appsNew.uploadDropHint':
     '拖入项目文件夹、{zip} 或 {tarGz}：控制台会打包构建上下文，显示上传进度并展示构建日志。较大的项目可使用下方的 CLI 命令。',
   'appsNew.uploadsClosedUntilKnown': '确认构建可用性前，上传保持关闭。',

@@ -991,9 +991,12 @@ so the raw secret is not transmitted and no control-plane database credential
 is mounted in the shim.
 
 Until building is enabled, every secret source defaults to the checked-in
-zero-byte placeholder and each consumer fails closed on it, so a stock
-installation needs no action. `ofctl install --enable-builds` adds the `builds`
-profile and renders `BUILD_RUNNER_RUNTIME` from the trust mode; the remaining
+zero-byte placeholder and each consumer fails closed on it. A new one-click
+install that gets containers turns building on by default (opt out with
+`--disable-builds` or `OPENFLARE_ENABLE_BUILDS=0`); upgrades and
+`--reconfigure` keep the stored choice. `ofctl install --enable-builds` adds
+the `builds` profile, renders `BUILD_RUNNER_RUNTIME` from the trust mode and
+adds `--allow-suid` to an installed `runsc` runtime registration; the remaining
 settings below still come from the env file. To enable builds manually: write
 the four secret files under the config-root `secrets/` directory, create the
 workspace/cache host directories, set the variables above, add `builds` to

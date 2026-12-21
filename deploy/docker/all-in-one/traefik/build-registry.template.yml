@@ -1,0 +1,37 @@
+# Optional first-party build-registry ingress for the one-click file-provider edge.
+#
+# The installer renders this file as build-registry.yml inside
+# OPENFLARE_TRAEFIK_DYNAMIC_DIR only when the builds profile is enabled.
+# Distribution's API is rooted at /v2/, so the publication is deliberately
+# limited to exactly that API prefix on the exact registry host. The exact
+# router requests its own certificate from the same DNS-01 resolver as the
+# console certificate; tls-materializer exports that certificate back into the
+# auth shim once issuance appears in acme.json.
+
+http:
+  routers:
+    build-registry:
+      rule: 'Host(`{{PLANE_BUILD_REGISTRY_HOST}}`) && (Path(`/v2`) || PathPrefix(`/v2/`))'
+      entryPoints:
+        - websecure
+      service: build-registry
+      tls:
+        certResolver: le
+
+  services:
+    build-registry:
+      loadBalancer:
+        passHostHeader: true
+        serversTransport: build-registry-tls
+        servers:
+          - url: 'https://build-registry:5000'
+
+  serversTransports:
+    build-registry-tls:
+      serverName: '{{PLANE_BUILD_REGISTRY_HOST}}'
+      # @template:if OPENFLARE_ACME_CA_CERTIFICATES
+      rootCAs:
+        # @template:each OPENFLARE_ACME_CA_CERTIFICATES
+        - '{{.}}'
+        # @template:endeach OPENFLARE_ACME_CA_CERTIFICATES
+      # @template:endif OPENFLARE_ACME_CA_CERTIFICATES

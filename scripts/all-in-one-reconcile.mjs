@@ -38,11 +38,28 @@ import {
 import { isIP } from 'node:net'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import {
+  ReconcileError,
+  buildRegistryEdgeHost,
+  containsTemplateMarker,
+  fail,
+  parseStrictEnableFlag,
+  validateExactIngressHost,
+  validateHostname,
+  validateManagementHost,
+  validateRenderedBuildRegistry,
+  validateRenderedCommon,
+} from './lib/all-in-one-reconcile-ingress.mjs'
+
+// Re-exported for existing consumers of this module's public surface; the
+// class itself lives in the ingress helper now.
+export { ReconcileError }
 
 const DEFAULT_ENV_FILE = '/var/lib/openflare/.env'
 const STATIC_TEMPLATE = 'deploy/docker/all-in-one/traefik/traefik.template.yml'
 const DYNAMIC_TEMPLATE = 'deploy/docker/all-in-one/traefik/edge-routes.template.yml'
 const GITHUB_WEBHOOK_TEMPLATE = 'deploy/docker/all-in-one/traefik/github-webhook.template.yml'
+const BUILD_REGISTRY_TEMPLATE = 'deploy/docker/all-in-one/traefik/build-registry.template.yml'
 const COMPOSE_FILE = 'docker-compose.all-in-one.yml'
 // Opt-in overlay; must accompany every compose call while the env file sets
 // OPENFLARE_ENABLE_CONTAINERS=1 (it moves the cell services to the host netns).
@@ -74,18 +91,6 @@ function processHasStateGroup() {
 function hasStateGroupReadableMode(info, mode) {
   if ((mode & 0o077) === 0) return true
   return mode === 0o640 && info.gid === STATE_GID
-}
-
-export class ReconcileError extends Error {
-  constructor(code, message, options = {}) {
-    super(message, options)
-    this.name = 'ReconcileError'
-    this.code = code
-  }
-}
-
-function fail(code, message) {
-  throw new ReconcileError(code, message)
 }
 
 function hasOwn(object, key) {
@@ -277,52 +282,6 @@ function parseCommaList(value, key) {
   return items
 }
 
-function validateHostname(hostname, key, { fqdn = true } = {}) {
-  if (
-    typeof hostname !== 'string' ||
-    hostname.length === 0 ||
-    hostname.length > 253 ||
-    hostname.endsWith('.') ||
-    hostname.includes('..') ||
-    isIP(hostname) ||
-    !/^[a-z0-9.-]+$/.test(hostname)
-  ) {
-    fail('E_RECONCILE_INPUT', `${key} is not a normalized lowercase ASCII/punycode hostname`)
-  }
-  const labels = hostname.split('.')
-  for (const label of labels) {
-    if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) {
-      fail('E_RECONCILE_INPUT', `${key} contains an invalid DNS label: ${label}`)
-    }
-  }
-  if (fqdn) {
-    if (!hostname.includes('.')) fail('E_RECONCILE_INPUT', `${key} must be fully qualified`)
-    if (hostname === 'localhost' || hostname.endsWith('.localhost')) {
-      fail('E_RECONCILE_INPUT', `${key} must not use localhost for public TLS`)
-    }
-  }
-}
-
-function hostSingleLabelUnderDomain(host, domain) {
-  const suffix = `.${domain}`
-  if (!host.endsWith(suffix)) return false
-  const prefix = host.slice(0, -suffix.length)
-  return prefix.length > 0 && !prefix.includes('.')
-}
-
-function validateManagementHost(host, key, workerBaseDomain) {
-  validateHostname(host, key)
-  if (host === workerBaseDomain) {
-    fail('E_RECONCILE_INPUT', `${key} must not be the worker base domain`)
-  }
-  if (
-    host.endsWith(`.${workerBaseDomain}`) &&
-    !hostSingleLabelUnderDomain(host, workerBaseDomain)
-  ) {
-    fail('E_RECONCILE_INPUT', `${key} must not be a multi-level name below ${workerBaseDomain}`)
-  }
-}
-
 function validateCidr(cidr) {
   const parts = cidr.split('/')
   if (parts.length !== 2 || !/^\d+$/.test(parts[1])) {
@@ -351,6 +310,7 @@ export function tenantHostExclusions({
   consoleHost,
   apiHost,
   githubWebhookHost,
+  buildRegistryHost,
   workerBaseDomain,
   reservedWorkerLabels,
 }) {
@@ -360,9 +320,10 @@ export function tenantHostExclusions({
   }
   add(consoleHost)
   add(apiHost)
-  // Exact GitHub webhook ingress must not be swallowed by the tenant wildcard;
-  // empty when gitdeploy ingress preparation is disabled.
+  // Exact GitHub webhook and build-registry ingress must not be swallowed by
+  // the tenant wildcard; empty when those ingress paths are disabled.
   add(githubWebhookHost)
+  add(buildRegistryHost)
   for (const label of reservedWorkerLabels) add(`${label}.${workerBaseDomain}`)
   return exactHosts.map(hostExclusion).join('')
 }
@@ -378,34 +339,18 @@ function validateTemplateInputs(input) {
     }
   }
 
-  // The webhook host is validated only when gitdeploy ingress preparation is
-  // enabled; a disabled installation ignores the key entirely because the
-  // installer never writes it in that state. The conflict rules mirror the
-  // installer input validation exactly so an operator-edited env file cannot
-  // weaken the exact-host ingress contract during an upgrade.
+  // Each opt-in exact host is validated only while its feature's ingress
+  // preparation is enabled; a disabled installation ignores the key entirely
+  // because the installer never writes it in that state.
   if (input.gitDeployEnabled) {
-    const key = 'OPENFLARE_GITHUB_WEBHOOK_HOST'
-    const host = input.githubWebhookHost
-    validateHostname(host, key)
-    if (host === input.baseDomain) {
-      fail('E_RECONCILE_INPUT', `${key} must not be the base domain apex`)
-    }
-    if (host === input.workerBaseDomain) {
-      fail('E_RECONCILE_INPUT', `${key} must not be the worker base domain`)
-    }
-    if (host === input.consoleHost) {
-      fail('E_RECONCILE_INPUT', `${key} must differ from OPENFLARE_CONSOLE_HOST`)
-    }
-    if (input.apiHost && host === input.apiHost) {
-      fail('E_RECONCILE_INPUT', `${key} must differ from OPENFLARE_API_HOST`)
-    }
-    if (
-      host.endsWith(`.${input.workerBaseDomain}`) &&
-      !hostSingleLabelUnderDomain(host, input.workerBaseDomain)
-    ) {
+    validateExactIngressHost(input, 'OPENFLARE_GITHUB_WEBHOOK_HOST', input.githubWebhookHost)
+  }
+  if (input.buildsEnabled) {
+    validateExactIngressHost(input, 'PLANE_BUILD_REGISTRY_HOST', input.buildRegistryHost)
+    if (input.gitDeployEnabled && input.buildRegistryHost === input.githubWebhookHost) {
       fail(
         'E_RECONCILE_INPUT',
-        `${key} must not be a multi-level name below ${input.workerBaseDomain}`
+        'PLANE_BUILD_REGISTRY_HOST must differ from OPENFLARE_GITHUB_WEBHOOK_HOST'
       )
     }
   }
@@ -509,26 +454,23 @@ export function extractReconcileConfig({ values, envFile, configRoot, targetVers
     missing
   )
 
-  // Gitdeploy ingress preparation is strictly opt-in. The key is absent in
-  // env files written before the feature existed, which means disabled; any
-  // other non-binary value is operator corruption and fails closed rather
-  // than silently dropping previously enabled webhook ingress.
-  const gitDeployRaw = envValue(values, 'OPENFLARE_ENABLE_GIT_DEPLOY')
-  let gitDeployEnabled = false
-  if (gitDeployRaw !== null) {
-    if (gitDeployRaw === '1') {
-      gitDeployEnabled = true
-    } else if (gitDeployRaw !== '0') {
-      fail('E_RECONCILE_INPUT', 'OPENFLARE_ENABLE_GIT_DEPLOY must be exactly 0 or 1')
-    }
-  }
-  // The installer always writes the concrete derived webhook host into the
-  // env file when gitdeploy is enabled. Reconcile never re-derives installer
-  // defaults, so an enabled installation without the exact host is incomplete
-  // input and fails closed before any generated file is touched.
+  // Both ingress features are strictly opt-in. The installer always writes
+  // the concrete derived host into the env file when a feature is enabled,
+  // and reconcile never re-derives installer defaults, so an enabled
+  // installation without the exact host is incomplete input and fails closed
+  // before any generated file is touched.
+  const gitDeployEnabled = parseStrictEnableFlag(
+    envValue(values, 'OPENFLARE_ENABLE_GIT_DEPLOY'),
+    'OPENFLARE_ENABLE_GIT_DEPLOY'
+  )
   const githubWebhookHost = gitDeployEnabled
     ? requiredEnv(values, 'OPENFLARE_GITHUB_WEBHOOK_HOST', missing)
     : ''
+  const buildsEnabled = parseStrictEnableFlag(
+    envValue(values, 'OPENFLARE_ENABLE_BUILDS'),
+    'OPENFLARE_ENABLE_BUILDS'
+  )
+  const buildRegistryHost = buildsEnabled ? buildRegistryEdgeHost(values, missing) : ''
 
   if (missing.length) {
     fail(
@@ -618,6 +560,8 @@ export function extractReconcileConfig({ values, envFile, configRoot, targetVers
     apiHost,
     gitDeployEnabled,
     githubWebhookHost: githubWebhookHost ?? '',
+    buildsEnabled,
+    buildRegistryHost,
     acmeEmail,
     acmeCaServer: envValue(values, 'OPENFLARE_ACME_CA_SERVER'),
     acmeCaCertificates,
@@ -733,10 +677,6 @@ function renderTemplateNodes(nodes, values, scope = {}) {
   return rendered
 }
 
-function containsTemplateMarker(rendered) {
-  return /^\s*#\s*@template:/m.test(rendered)
-}
-
 export function renderTemplate(source, values) {
   const parsed = parseTemplate(source.split('\n'))
   const rendered = renderTemplateNodes(parsed.nodes, values).join('\n')
@@ -766,27 +706,10 @@ function templateValues(input) {
     OPENFLARE_CONSOLE_HOST: input.consoleHost,
     OPENFLARE_API_HOST: input.apiHost,
     OPENFLARE_GITHUB_WEBHOOK_HOST: input.githubWebhookHost,
+    PLANE_BUILD_REGISTRY_HOST: input.buildRegistryHost,
     OPENFLARE_WORKER_BASE_DOMAIN: input.workerBaseDomain,
     OPENFLARE_TENANT_HOST_EXCLUSIONS: input.tenantExclusions,
   }
-}
-
-function validateRenderedCommon(rendered, label) {
-  const forbidden = [
-    ['{{', 'unresolved opening placeholder'],
-    ['}}', 'unresolved closing placeholder'],
-    ['<cloudflare-ip-range>', 'documentation placeholder'],
-    ['.invalid', 'placeholder TLD'],
-    ['REPLACE_ME', 'replacement placeholder'],
-    ['HostSuffix(', 'invalid HostSuffix matcher'],
-    ['PathPrefix(`/`)', 'tenant catch-all route'],
-    ["PathPrefix('/')", 'tenant catch-all route'],
-  ]
-  for (const [needle, description] of forbidden) {
-    if (rendered.includes(needle)) fail('E_RECONCILE_RENDER', `${label}: ${description} emitted`)
-  }
-  if (containsTemplateMarker(rendered))
-    fail('E_RECONCILE_RENDER', `${label}: unresolved template marker`)
 }
 
 function validateRenderedStatic(rendered) {
@@ -894,7 +817,18 @@ export function renderTraefikConfigurations({ repo, input }) {
     webhookRendered = renderTemplate(readFileSync(webhookTemplatePath, 'utf8'), values)
     validateRenderedGithubWebhook(webhookRendered, input)
   }
-  return { staticRendered, dynamicRendered, webhookRendered }
+
+  // The build-registry route follows the same enabled-only publication
+  // contract: an upgrade must keep working ingress for an enabled build
+  // pipeline, while disabling builds removes the stale exact-host route.
+  let buildRegistryRendered = null
+  if (input.buildsEnabled) {
+    const buildRegistryTemplatePath = join(repo, BUILD_REGISTRY_TEMPLATE)
+    assertReadableRegularFile(buildRegistryTemplatePath, 'build registry route template')
+    buildRegistryRendered = renderTemplate(readFileSync(buildRegistryTemplatePath, 'utf8'), values)
+    validateRenderedBuildRegistry(buildRegistryRendered, input)
+  }
+  return { staticRendered, dynamicRendered, webhookRendered, buildRegistryRendered }
 }
 
 function validateExistingDirectory(path, allowedModes) {
@@ -1350,13 +1284,13 @@ function backupRemovableStaleRoute(path) {
     } catch (error) {
       fail(
         'E_RECONCILE_FILE',
-        `unable to read stale GitHub webhook route symlink at ${path}: ${error instanceof Error ? error.message : String(error)}`
+        `unable to read stale ingress route symlink at ${path}: ${error instanceof Error ? error.message : String(error)}`
       )
     }
     return { symlinkTarget: target }
   }
   if (!info.isFile()) {
-    fail('E_RECONCILE_FILE', `refusing to remove non-file GitHub webhook route: ${path}`)
+    fail('E_RECONCILE_FILE', `refusing to remove non-file ingress route: ${path}`)
   }
   if (info.size > GENERATED_CONFIG_BACKUP_LIMIT) {
     fail('E_RECONCILE_FILE', `existing generated config is unexpectedly large: ${path}`)
@@ -1371,7 +1305,7 @@ function removeStaleRouteFile(path) {
     if (error?.code === 'ENOENT') return false
     fail(
       'E_RECONCILE_WRITE',
-      `unable to remove disabled GitHub webhook route: ${path}: ${error instanceof Error ? error.message : String(error)}`
+      `unable to remove disabled ingress route: ${path}: ${error instanceof Error ? error.message : String(error)}`
     )
   }
   fsyncDirectory(dirname(path))
@@ -1409,18 +1343,26 @@ export function publishRenderedConfigurations({
   const staticPath = input.staticConfig
   const dynamicPath = join(input.dynamicDir, 'edge-routes.yml')
   const webhookPath = join(input.dynamicDir, 'github-webhook.yml')
+  const buildRegistryPath = join(input.dynamicDir, 'build-registry.yml')
   const renderWebhook = typeof rendered.webhookRendered === 'string'
-  // The optional webhook route participates in the same atomic transaction as
-  // the mandatory outputs: an enabled installation publishes it like any other
-  // managed generated file, while a disabled installation removes the stale
-  // route — both backed up first, so a failed post-publish validation restores
-  // the exact pre-upgrade state of the whole dynamic directory.
+  const renderBuildRegistry = typeof rendered.buildRegistryRendered === 'string'
+  // Optional ingress routes participate in the same atomic transaction as the
+  // mandatory outputs: an enabled installation publishes each one like any
+  // other managed generated file, while a disabled feature's stale route is
+  // removed — all backed up first, so a failed post-publish validation
+  // restores the exact pre-upgrade state of the whole dynamic directory.
   const backups = new Map([
     [staticPath, backupGeneratedFile(staticPath)],
     [dynamicPath, backupGeneratedFile(dynamicPath)],
     [
       webhookPath,
       renderWebhook ? backupGeneratedFile(webhookPath) : backupRemovableStaleRoute(webhookPath),
+    ],
+    [
+      buildRegistryPath,
+      renderBuildRegistry
+        ? backupGeneratedFile(buildRegistryPath)
+        : backupRemovableStaleRoute(buildRegistryPath),
     ],
   ])
   const previousStatic = backups.get(staticPath)
@@ -1467,6 +1409,18 @@ export function publishRenderedConfigurations({
       published.push(webhookPath)
     } else if (removeStaleRouteFile(webhookPath)) {
       published.push(webhookPath)
+    }
+
+    if (renderBuildRegistry) {
+      try {
+        writeFileAtomic(buildRegistryPath, rendered.buildRegistryRendered, 0o644)
+      } catch (error) {
+        if (error?.atomicPublished) published.push(buildRegistryPath)
+        throw error
+      }
+      published.push(buildRegistryPath)
+    } else if (removeStaleRouteFile(buildRegistryPath)) {
+      published.push(buildRegistryPath)
     }
 
     validateComposeConfiguration({ repo, input, secrets, spawnImpl })
@@ -1617,6 +1571,11 @@ export function runReconcile(options = {}) {
   } else {
     log('reconcile: GitHub webhook ingress disabled; stale route absent or removed')
   }
+  if (rendered.buildRegistryRendered !== null) {
+    log('reconcile: build registry ingress route published')
+  } else {
+    log('reconcile: build registry ingress disabled; stale route absent or removed')
+  }
 
   return {
     envFile,
@@ -1630,6 +1589,8 @@ export function runReconcile(options = {}) {
     dynamicConfig: join(input.dynamicDir, 'edge-routes.yml'),
     webhookConfig:
       rendered.webhookRendered !== null ? join(input.dynamicDir, 'github-webhook.yml') : null,
+    buildRegistryConfig:
+      rendered.buildRegistryRendered !== null ? join(input.dynamicDir, 'build-registry.yml') : null,
   }
 }
 

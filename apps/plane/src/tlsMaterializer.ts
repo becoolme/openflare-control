@@ -29,6 +29,12 @@ import {
 import { createHash } from 'node:crypto'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import {
+  buildRegistryTlsHostnameFromEnv,
+  exportBuildRegistryTls,
+  type BuildRegistryTlsExportConfig,
+  type BuildRegistryTlsExportResult,
+} from './buildRegistryTlsExport.js'
 import { readBoundedResponseJson } from './httpResponse.js'
 import { logPlaneEvent, reportError, runWithJobContext } from './observability.js'
 
@@ -55,6 +61,12 @@ export interface TlsMaterializerConfig {
    * Traefik render looking like success.
    */
   failureMarker?: string
+  /**
+   * Optional first-party build-registry export. Unlike the dynamic route
+   * files, these targets are single-file bind mounts and are updated in
+   * place by `buildRegistryTlsExport`.
+   */
+  buildRegistryTls?: BuildRegistryTlsExportConfig
 }
 
 export const DEFAULT_FAILURE_MARKER = '/tmp/openflare-tls-materializer.failed'
@@ -373,6 +385,31 @@ function convergeCertificates(
 export async function materializeOnce(
   config: TlsMaterializerConfig
 ): Promise<{ written: number; removed: number } | null> {
+  // The registry export reads Traefik's acme.json directly and must not be
+  // gated on plane availability: plane bootstrap and plane outages are
+  // exactly when certificate recovery still has to converge. A filesystem
+  // export failure is a render failure and marks the service unhealthy.
+  let registryTls: BuildRegistryTlsExportResult | null = null
+  if (config.buildRegistryTls) {
+    try {
+      registryTls = exportBuildRegistryTls(config.buildRegistryTls)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      reportError(error, { context: { jobName: 'tls-materializer' } })
+      recordConvergenceFailure(config.failureMarker, message)
+      return null
+    }
+    if (registryTls.status === 'written' || registryTls.status === 'external') {
+      logPlaneEvent('info', 'build registry TLS export state', {
+        details: {
+          status: registryTls.status,
+          fingerprint: registryTls.fingerprint,
+          reason: registryTls.reason,
+        },
+      })
+    }
+  }
+
   let hostnames: string[]
   let certificates: ImportedCertificate[]
   try {
@@ -395,7 +432,7 @@ export async function materializeOnce(
       containerDynamicDir,
       new Date()
     )
-    const written = routes.written + imported.written
+    const written = routes.written + imported.written + (registryTls?.status === 'written' ? 1 : 0)
     const removed = routes.removed + imported.removed
     if (written || removed)
       logPlaneEvent('info', 'tls materializer converged', {
@@ -436,7 +473,26 @@ function start(): void {
     process.env.TLA_MATERIALIZER_POLL_MS ?? process.env.POLL_INTERVAL_MS ?? 30_000
   )
   const failureMarker = env('TLS_MATERIALIZER_FAILURE_FILE', DEFAULT_FAILURE_MARKER)
-  const config = { planeUrl, token, cellId, dynamicDir, containerDynamicDir, failureMarker }
+  const buildRegistryHostname = buildRegistryTlsHostnameFromEnv(
+    process.env.BUILD_REGISTRY_TLS_HOSTNAME
+  )
+  const buildRegistryTls = buildRegistryHostname
+    ? {
+        hostname: buildRegistryHostname,
+        acmeJsonPath: env('ACME_JSON_PATH', '/acme/acme.json'),
+        certificatePath: env('BUILD_REGISTRY_TLS_CERT_FILE', '/build-registry-tls/cert.pem'),
+        privateKeyPath: env('BUILD_REGISTRY_TLS_KEY_FILE', '/build-registry-tls/key.pem'),
+      }
+    : undefined
+  const config = {
+    planeUrl,
+    token,
+    cellId,
+    dynamicDir,
+    containerDynamicDir,
+    failureMarker,
+    buildRegistryTls,
+  }
 
   mkdirSync(dynamicDir, { recursive: true })
   logPlaneEvent('info', 'tls materializer polling', {

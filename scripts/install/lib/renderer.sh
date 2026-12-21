@@ -422,6 +422,9 @@ build_tenant_host_exclusions() {
   if [[ ${OPENFLARE_ENABLE_GIT_DEPLOY:-0} == 1 && -n ${OPENFLARE_GITHUB_WEBHOOK_HOST:-} ]]; then
     management_hosts+=("$OPENFLARE_GITHUB_WEBHOOK_HOST")
   fi
+  if [[ ${OPENFLARE_ENABLE_BUILDS:-0} == 1 && -n ${PLANE_BUILD_REGISTRY_HOST:-} ]]; then
+    management_hosts+=("$PLANE_BUILD_REGISTRY_HOST")
+  fi
 
   for host in "${management_hosts[@]}"; do
     duplicate=0
@@ -485,6 +488,7 @@ prepare_traefik_template_values_or_die() {
   template_set_scalar OPENFLARE_CONSOLE_HOST "$OPENFLARE_CONSOLE_HOST"
   template_set_scalar OPENFLARE_API_HOST "${OPENFLARE_API_HOST:-}"
   template_set_scalar OPENFLARE_GITHUB_WEBHOOK_HOST "${OPENFLARE_GITHUB_WEBHOOK_HOST:-}"
+  template_set_scalar PLANE_BUILD_REGISTRY_HOST "${PLANE_BUILD_REGISTRY_HOST:-}"
   template_set_scalar OPENFLARE_WORKER_BASE_DOMAIN "$OPENFLARE_WORKER_BASE_DOMAIN"
   template_set_scalar OPENFLARE_TENANT_HOST_EXCLUSIONS "$OPENFLARE_TENANT_HOST_EXCLUSIONS"
 }
@@ -570,16 +574,97 @@ publish_github_webhook_configuration_or_die() {
   log_verbose 'GitHub webhook route rendered'
 }
 
+remove_build_registry_route_or_die() {
+  local output="$OPENFLARE_TRAEFIK_DYNAMIC_DIR/build-registry.yml"
+
+  if [[ ! -e $output && ! -L $output ]]; then
+    return 0
+  fi
+  if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+    log_info "dry-run: would remove disabled build registry route $output"
+    return 0
+  fi
+  if [[ -d $output && ! -L $output ]]; then
+    die_input 'E_TEMPLATE_RENDER' "refusing to remove non-file build registry route: $output"
+  fi
+  rm -f -- "$output" || \
+    die_unavailable 'E_CONFIG_WRITE' "unable to remove disabled build registry route: $output"
+  log_verbose 'disabled build registry route removed'
+}
+
+validate_build_registry_render_or_die() {
+  local tmp=$1
+  local expected_rule_fragment
+
+  if grep -Fq '/api/v1' "$tmp"; then
+    die_input 'E_TEMPLATE_RENDER' 'build registry route render exposes the plane management API path'
+  fi
+  expected_rule_fragment="Host(\`$PLANE_BUILD_REGISTRY_HOST\`) && (Path(\`/v2\`) || PathPrefix(\`/v2/\`))"
+  if ! grep -Fq "$expected_rule_fragment" "$tmp"; then
+    die_input 'E_TEMPLATE_RENDER' 'build registry route render is not limited to the exact host and /v2 API prefix'
+  fi
+  if ! grep -Fq "url: 'https://build-registry:5000'" "$tmp"; then
+    die_input 'E_TEMPLATE_RENDER' 'build registry route render does not target the internal auth shim over HTTPS'
+  fi
+  if ! grep -Fq 'serversTransport: build-registry-tls' "$tmp" || \
+     ! grep -Fq "serverName: '$PLANE_BUILD_REGISTRY_HOST'" "$tmp"; then
+    die_input 'E_TEMPLATE_RENDER' 'build registry upstream TLS transport does not pin the registry hostname'
+  fi
+}
+
+render_build_registry_configuration_or_die() {
+  local template="$OPENFLARE_INSTALL_DIR/deploy/docker/all-in-one/traefik/build-registry.template.yml"
+  local tmp=$1
+
+  if [[ ${OPENFLARE_ENABLE_BUILDS:-0} != 1 ]]; then
+    return 0
+  fi
+
+  if [[ ! -f $template || -L $template ]]; then
+    if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+      log_info 'dry-run: skipping build registry render because the target release template is unavailable'
+      return 0
+    fi
+    die_unavailable 'E_TEMPLATE_RENDER' 'required build registry Traefik template is missing from the target release checkout'
+  fi
+
+  [[ -n ${PLANE_BUILD_REGISTRY_HOST:-} ]] || \
+    die_input 'E_TEMPLATE_RENDER' 'build registry route requires an exact host'
+
+  template_render_file_or_die "$template" "$tmp"
+  validate_build_registry_render_or_die "$tmp"
+}
+
+publish_build_registry_configuration_or_die() {
+  local tmp=$1
+  local output="$OPENFLARE_TRAEFIK_DYNAMIC_DIR/build-registry.yml"
+
+  if [[ ${OPENFLARE_ENABLE_BUILDS:-0} != 1 ]]; then
+    remove_build_registry_route_or_die
+    return 0
+  fi
+  if [[ ! -f $tmp ]]; then
+    if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+      log_info 'dry-run: would publish the build registry route when the target release template is available'
+      return 0
+    fi
+    die_unavailable 'E_TEMPLATE_RENDER' 'internal error: validated build registry render is missing'
+  fi
+  atomic_copy_file "$tmp" "$output" 0644
+  log_verbose 'build registry route rendered'
+}
+
 render_traefik_configuration() {
   local static_template="$OPENFLARE_INSTALL_DIR/deploy/docker/all-in-one/traefik/traefik.template.yml"
   local dynamic_template="$OPENFLARE_INSTALL_DIR/deploy/docker/all-in-one/traefik/edge-routes.template.yml"
   local static_tmp="$INSTALLER_TMPDIR/traefik.static.rendered.yml"
   local dynamic_tmp="$INSTALLER_TMPDIR/edge-routes.rendered.yml"
   local webhook_tmp="$INSTALLER_TMPDIR/github-webhook.rendered.yml"
+  local build_registry_tmp="$INSTALLER_TMPDIR/build-registry.rendered.yml"
 
   # The render/publish split must never reuse a temp file validated by an
   # earlier renderer invocation in the same installer process.
-  rm -f -- "$webhook_tmp" 2>/dev/null || true
+  rm -f -- "$webhook_tmp" "$build_registry_tmp" 2>/dev/null || true
 
   release_assert_m3_template_inputs
   if [[ ! -f $static_template || ! -f $dynamic_template ]]; then
@@ -597,6 +682,10 @@ render_traefik_configuration() {
   # Traefik configuration set. A webhook template/validation failure must not
   # strand a new static+dynamic pair beside a stale webhook route.
   render_github_webhook_configuration_or_die "$webhook_tmp"
+  # Same all-or-nothing rule for the registry route: certificate bootstrap
+  # depends on the exact edge router, so a partial routing configuration must
+  # never be published beside a stale or missing registry route.
+  render_build_registry_configuration_or_die "$build_registry_tmp"
 
   # Detect a static-content change before the atomic replacement publishes it:
   # a reused Traefik container can keep serving the pre-replacement inode, so
@@ -610,5 +699,6 @@ render_traefik_configuration() {
   atomic_copy_file "$static_tmp" "$OPENFLARE_TRAEFIK_STATIC_CONFIG" 0644
   atomic_copy_file "$dynamic_tmp" "$OPENFLARE_TRAEFIK_DYNAMIC_DIR/edge-routes.yml" 0644
   publish_github_webhook_configuration_or_die "$webhook_tmp"
+  publish_build_registry_configuration_or_die "$build_registry_tmp"
   log_verbose 'Traefik static and dynamic configuration rendered'
 }

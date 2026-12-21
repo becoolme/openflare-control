@@ -745,6 +745,61 @@ compose_record_image_digests_or_die() {
   chgrp_state_gid "$OPENFLARE_CONFIG_ROOT/image-digests.txt"
 }
 
+# First bootstrap of the registry shim is deliberately indirect: Traefik can
+# only issue the exact-host certificate after the edge router is live, while
+# the shim can only start after that certificate is copied into its single-file
+# secret mounts. Once the compose model is up, probe the public /v2/ endpoint
+# until the edge handshake triggers issuance and tls-materializer exports the
+# certificate/key in place. Operator-supplied non-empty material skips this
+# loop entirely. The probe result itself is not authoritative (a proxied edge
+# may answer a 52x while origin issuance is still pending); file material is.
+compose_build_registry_tls_bootstrap_or_die() {
+  local cert_file key_file host body_file err_file deadline
+  [[ ${OPENFLARE_ENABLE_BUILDS:-0} == 1 ]] || return 0
+  [[ ${INSTALLER_DRY_RUN:-0} != 1 ]] || return 0
+
+  cert_file="$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_cert"
+  key_file="$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_key"
+  if [[ -s $cert_file && -s $key_file ]]; then
+    return 0
+  fi
+  # Exactly one non-empty file is a broken pair the exporter correctly
+  # refuses to touch (it reads as operator-owned material). Waiting the
+  # full deadline would only surface a misleading issuance timeout, so
+  # name the real state immediately.
+  if [[ -s $cert_file || -s $key_file ]]; then
+    die_input 'E_BUILDS_TLS' \
+      "the build registry TLS pair is half-populated: one of $cert_file / $key_file is empty while the other carries material. Restore a matching certificate/key pair (or empty both files so the edge-issued certificate can be exported), then re-run the installer"
+  fi
+
+  host=$PLANE_BUILD_REGISTRY_HOST
+  body_file="$INSTALLER_TMPDIR/build-registry-tls-body"
+  err_file="$INSTALLER_TMPDIR/build-registry-tls.err"
+  deadline=$((SECONDS + ${BUILD_REGISTRY_TLS_BOOTSTRAP_SECONDS:-180}))
+  log_info "waiting for the edge-issued build registry certificate for $host"
+
+  while ((SECONDS < deadline)); do
+    edge_https_request "$host" '/v2/' '' "$body_file" "$err_file" || true
+    if [[ -s $cert_file && -s $key_file ]]; then
+      # The shim fails closed while its material is empty, so it has been
+      # crash-looping under the restart policy's exponential backoff. Restart
+      # it explicitly now that the material exists instead of letting the
+      # stack wait eat the remaining backoff.
+      local container
+      container=$(compose_container_for_service build-registry)
+      if [[ -n $container ]]; then
+        installer_controlled_docker restart -- "$container" >/dev/null 2>&1 || true
+      fi
+      log_info 'build registry TLS material exported; continuing startup'
+      return 0
+    fi
+    edge_sleep 2
+  done
+
+  die_unavailable 'E_BUILDS_TLS' \
+    "timed out waiting for the build registry certificate for $host. Confirm that $host resolves to this host, that the Cloudflare SSL/TLS mode is Full (strict), and that the CA may issue for this name; the last edge probe had $(edge_https_error_summary). Never enable BUILD_REGISTRY_ALLOW_INSECURE_HTTP outside local development"
+}
+
 compose_up_or_die() {
   local err
   err="$INSTALLER_TMPDIR/compose-up.err"
@@ -759,6 +814,7 @@ compose_up_or_die() {
     die_unavailable 'E_COMPOSE_UP' 'compose startup failed'
   fi
   compose_recreate_traefik_if_static_changed_or_die
+  compose_build_registry_tls_bootstrap_or_die
   compose_wait_for_stack_or_die
 }
 
@@ -771,6 +827,13 @@ compose_remove_disabled_feature_services_or_die() {
   local -a disabled=()
   [[ $OPENFLARE_ENABLE_UPDATER == 1 ]] || disabled+=(updater)
   [[ $OPENFLARE_ENABLE_GIT_DEPLOY == 1 ]] || disabled+=(git-runner)
+  if [[ ${OPENFLARE_ENABLE_BUILDS:-0} != 1 ]]; then
+    # Runner first: stopping it gracefully ends new claims and gives the
+    # in-flight attempt its normal shutdown fence before the registry path
+    # disappears. The plane-side switch has already made queued builds
+    # unclaimable/canceled them at boot.
+    disabled+=(build-runner build-registry build-registry-upstream)
+  fi
   if [[ ${OPENFLARE_ENABLE_CONTAINERS:-0} == 1 ]]; then
     # Enabling on an existing install: plane-loopback shares the old bridge
     # of-host's netns and the overlay retires it (its listener would collide
@@ -791,8 +854,17 @@ compose_remove_disabled_feature_services_or_die() {
       continue
     fi
     log_info "removing disabled $service container $container (not part of the enabled feature set)"
-    installer_controlled_docker rm -f -- "$container" >/dev/null 2>&1 || \
-      die_unavailable 'E_COMPOSE_UP' "unable to remove disabled $service container $container"
+    if [[ $service == build-runner ]]; then
+      # Never rm -f a running build-runner: that is a SIGKILL and skips the
+      # attempt fence. SIGTERM first lets it finish within its documented
+      # shutdown grace or release the attempt for the plane to settle.
+      installer_controlled_docker stop --time 50 -- "$container" >/dev/null 2>&1 || true
+      installer_controlled_docker rm -- "$container" >/dev/null 2>&1 || \
+        die_unavailable 'E_COMPOSE_UP' "unable to remove disabled $service container $container"
+    else
+      installer_controlled_docker rm -f -- "$container" >/dev/null 2>&1 || \
+        die_unavailable 'E_COMPOSE_UP' "unable to remove disabled $service container $container"
+    fi
     if [[ $service == of-container-agent ]]; then
       compose_warn_leftover_tenant_containers
     fi
