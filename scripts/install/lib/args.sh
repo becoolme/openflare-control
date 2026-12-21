@@ -41,20 +41,26 @@ Common options:
   --enable-updater | --disable-updater
   --enable-git-deploy | --disable-git-deploy
   --enable-containers | --disable-containers
-                                opt-in Container template support (needs gVisor
-                                runsc registered with dockerd; see docs)
+                                Container template support (needs gVisor runsc
+                                registered with dockerd; see docs). On by
+                                default for a new install when runsc is present;
+                                existing installs keep their stored choice
   --enable-builds | --disable-builds
-                                opt-in first-party image-build registry and
+                                first-party image-build registry and
                                 build-runner (shared trust mode requires gVisor
-                                runsc; see docs)
+                                runsc; see docs). On by default for a new
+                                install with Containers; existing installs keep
+                                their stored choice
   --build-registry-host HOST    public hostname for the first-party image-build
                                 registry; required when builds are enabled and
                                 not already stored. Bare hostname only: remote
                                 cells use the HTTPS edge on port 443, while the
                                 local runner uses the same name internally
   --enable-standalone-containers | --disable-standalone-containers
-                                opt-in long-running Standalone containers
-                                (own domains); requires --enable-containers
+                                long-running Standalone containers (own
+                                domains); requires --enable-containers. On by
+                                default for a new single-owner install with
+                                Containers; existing installs keep their choice
   --trust-mode MODE             single-owner (default) or shared; shared keeps
                                 Standalone containers fail-closed on gVisor and
                                 enforced disk quotas
@@ -248,6 +254,8 @@ installer_init_defaults() {
   OPENFLARE_STANDALONE_RUNTIME=${OPENFLARE_STANDALONE_RUNTIME:-runsc}
   INSTALLER_STANDALONE_RUNTIME_FALLBACK=0
   INSTALLER_STANDALONE_ENFORCE_DISK_QUOTA=0
+  INSTALLER_APPS_DEFAULTED=0
+  INSTALLER_APPS_DEFAULT_SKIPPED=''
   INSTALLER_STORED_TRUST_MODE=''
   INSTALLER_STORED_STANDALONE_RUNTIME=''
   INSTALLER_STORED_STANDALONE_ENFORCE_DISK_QUOTA=''
@@ -1156,6 +1164,58 @@ installer_prompt_value() {
     input=$default_value
   fi
   printf -v "$var_name" '%s' "$input"
+  return 0
+}
+
+# A new install comes up with the app bundle on: Containers, Standalone
+# containers and image builds, so GitHub import and build-from-source work
+# after one command. Only a fresh install (no env file, no --reconfigure) gets
+# these defaults. An existing install keeps what it stored or what this run
+# passed, so an upgrade, a plain rerun or a reconfigure never turns the bundle
+# on behind the operator's back. An explicit flag or OPENFLARE_ENABLE_*=0
+# always wins. Standalone and builds follow Containers, so --disable-containers
+# alone turns the whole bundle off. Standalone is defaulted only in
+# single-owner trust mode: shared mode needs enforced disk quotas, which a
+# stock host lacks, so it stays an explicit choice there.
+installer_apply_fresh_install_feature_defaults() {
+  INSTALLER_APPS_DEFAULTED=0
+  [[ ${INSTALLER_RECONFIGURE:-0} != 1 ]] || return 0
+  [[ ! -e ${OPENFLARE_ENV_FILE:-} ]] || return 0
+
+  if ! input_is_explicit OPENFLARE_ENABLE_CONTAINERS; then
+    OPENFLARE_ENABLE_CONTAINERS=1
+    INSTALLER_APPS_DEFAULTED=1
+  fi
+  local follow=${OPENFLARE_ENABLE_CONTAINERS:-0}
+  if ! input_is_explicit OPENFLARE_ENABLE_STANDALONE_CONTAINERS; then
+    if [[ ${OPENFLARE_TRUST_MODE:-single-owner} == single-owner ]]; then
+      OPENFLARE_ENABLE_STANDALONE_CONTAINERS=$follow
+    else
+      OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
+    fi
+  fi
+  if ! input_is_explicit OPENFLARE_ENABLE_BUILDS; then
+    OPENFLARE_ENABLE_BUILDS=$follow
+  fi
+}
+
+# Called once preflight knows whether dockerd has gVisor. A bundle that only
+# the fresh-install default turned on must not fail the whole install on a
+# host without runsc: Containers needs runsc and Standalone needs Containers,
+# so the defaulted pieces step back to off with a loud warning and the summary
+# prints the one command that enables them later. Anything the operator asked
+# for explicitly is left alone, so preflight still fails closed on it.
+installer_skip_defaulted_apps_bundle() {
+  local reason=$1
+  [[ ${INSTALLER_APPS_DEFAULTED:-0} == 1 ]] || return 1
+  input_is_explicit OPENFLARE_ENABLE_STANDALONE_CONTAINERS && \
+    [[ ${OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0} == 1 ]] && return 1
+  OPENFLARE_ENABLE_CONTAINERS=0
+  input_is_explicit OPENFLARE_ENABLE_STANDALONE_CONTAINERS || OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
+  input_is_explicit OPENFLARE_ENABLE_BUILDS || OPENFLARE_ENABLE_BUILDS=0
+  INSTALLER_APPS_DEFAULTED=0
+  INSTALLER_APPS_DEFAULT_SKIPPED=$reason
+  log_warn "apps (Containers, Standalone containers, image builds) stay off: $reason; install gVisor and rerun with --reconfigure --enable-containers --enable-standalone-containers --enable-builds"
   return 0
 }
 

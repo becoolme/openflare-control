@@ -593,9 +593,9 @@ preflight_containers() {
     die_unavailable 'E_CONTAINERS_RUNTIME' 'Containers needs Docker with gVisor (runsc) registered before install; install Docker and runsc first, then re-run'
   fi
   local runtimes
-  runtimes=$(installer_controlled_docker info --format '{{json .Runtimes}}' 2>/dev/null || true)
+  runtimes=$(docker_runtimes_json)
   if [[ $runtimes != *"\"$OPENFLARE_CONTAINER_RUNTIME\""* ]]; then
-    die_unavailable 'E_CONTAINERS_RUNTIME' "Docker has no '$OPENFLARE_CONTAINER_RUNTIME' runtime registered; install gVisor, run 'runsc install -- --network=host', then 'systemctl reload docker' (see the Containers guide)"
+    die_unavailable 'E_CONTAINERS_RUNTIME' "Docker has no '$OPENFLARE_CONTAINER_RUNTIME' runtime registered; install gVisor and rerun (the installer registers an installed runsc with Docker), or pass --disable-containers (see the Containers guide)"
   fi
   if [[ $OPENFLARE_CONTAINER_RUNTIME == runsc && $runtimes != *'--network=host'* ]]; then
     die_unavailable 'E_CONTAINERS_RUNTIME' "Docker's runsc runtime must be registered with '--network=host' so tenant containers share the interceptor sidecar network namespace; reinstall it with 'runsc install -- --network=host', then reload docker"
@@ -685,5 +685,330 @@ preflight_all() {
   preflight_docker
   preflight_docker_socket_gid
   preflight_ports
+  preflight_runsc_runtime
   preflight_containers
+}
+
+# gVisor runsc registration with dockerd.
+#
+# Containers run tenant workloads under runsc and need it registered with
+# `--network=host` so they share the interceptor sidecar's network namespace.
+# The build runner detects runsc and runs its rootless BuildKit daemon under
+# it; rootlesskit needs the setuid newuidmap/newgidmap helpers inside the
+# sandbox, so a host with image builds also needs `--allow-suid`.
+#
+# The installer does not download gVisor. When the runsc binary is already on
+# the host, it registers (or completes) the runtime entry in
+# /etc/docker/daemon.json itself: the file is backed up, only the runsc entry
+# is touched, unknown keys are preserved, and dockerd is reloaded (a reload
+# leaves running containers alone). A host whose registration already carries
+# every required flag is never rewritten, so reruns are no-ops.
+
+# Docker's view of the registered runtimes, or the plan a dry run or the
+# preflight stage would apply, so later checks judge the host as it will be.
+INSTALLER_DOCKER_RUNTIMES_PLANNED=''
+RUNSC_DAEMON_JSON_BACKUP=''
+
+docker_runtimes_json() {
+  if [[ -n ${INSTALLER_DOCKER_RUNTIMES_PLANNED:-} ]]; then
+    printf '%s\n' "$INSTALLER_DOCKER_RUNTIMES_PLANNED"
+    return 0
+  fi
+  installer_controlled_docker info --format '{{json .Runtimes}}' 2>/dev/null || true
+}
+
+runsc_daemon_json_path() {
+  printf '%s' "${INSTALLER_DOCKER_DAEMON_JSON:-/etc/docker/daemon.json}"
+}
+
+runsc_binary_path() {
+  if [[ -n ${INSTALLER_RUNSC_BINARY:-} ]]; then
+    [[ -x $INSTALLER_RUNSC_BINARY ]] && printf '%s' "$INSTALLER_RUNSC_BINARY"
+    return 0
+  fi
+  local candidate
+  candidate=$(command -v runsc 2>/dev/null || true)
+  if [[ $candidate == /* && -x $candidate ]]; then
+    printf '%s' "$candidate"
+    return 0
+  fi
+  for candidate in /usr/local/bin/runsc /usr/bin/runsc; do
+    if [[ -x $candidate ]]; then
+      printf '%s' "$candidate"
+      return 0
+    fi
+  done
+  return 0
+}
+
+# Flags the runsc entry must carry for the features this run enables. Empty
+# when nothing on this host runs under runsc.
+runsc_required_args() {
+  local -a args=()
+  if [[ ${OPENFLARE_ENABLE_CONTAINERS:-0} == 1 && ${OPENFLARE_CONTAINER_RUNTIME:-runsc} == runsc ]]; then
+    args+=(--network=host)
+  fi
+  if [[ ${OPENFLARE_ENABLE_BUILDS:-0} == 1 ]]; then
+    args+=(--allow-suid)
+  fi
+  ((${#args[@]} == 0)) || printf '%s\n' "${args[@]}"
+}
+
+# Prints the runtimeArgs of the "runsc" entry in a `docker info` Runtimes JSON
+# object, one per line. Exit 1 when no runsc entry exists.
+runsc_registered_args() {
+  local runtimes=$1
+  [[ $runtimes == *'"runsc"'* ]] || return 1
+  if command_exists python3; then
+    python3 -I -c '
+import json, sys
+try:
+    data = json.loads(sys.argv[1])
+except ValueError:
+    sys.exit(2)
+entry = data.get("runsc") if isinstance(data, dict) else None
+if not isinstance(entry, dict):
+    sys.exit(1)
+args = entry.get("runtimeArgs") or entry.get("runtimeargs") or []
+for arg in args if isinstance(args, list) else []:
+    print(arg)
+' "$runtimes"
+    local status=$?
+    ((status != 2)) && return "$status"
+  fi
+  # No python3 (or unparsable output): fall back to the substring view the
+  # Containers preflight has always used.
+  local arg
+  for arg in --network=host --allow-suid; do
+    [[ $runtimes == *"\"$arg\""* ]] && printf '%s\n' "$arg"
+  done
+  return 0
+}
+
+# Merges the runsc entry into daemon.json on stdout. Exit 3 when the file
+# already holds every required flag, 4 when it is not a JSON object the
+# installer can safely edit.
+runsc_render_daemon_json() {
+  local path=$1 binary=$2
+  shift 2
+  if command_exists python3; then
+    python3 -I -c '
+import json, os, sys
+path, binary, required = sys.argv[1], sys.argv[2], sys.argv[3:]
+data = {}
+if os.path.exists(path) and os.path.getsize(path) > 0:
+    try:
+        with open(path) as handle:
+            data = json.load(handle)
+    except ValueError:
+        sys.exit(4)
+if not isinstance(data, dict):
+    sys.exit(4)
+runtimes = data.setdefault("runtimes", {})
+if not isinstance(runtimes, dict):
+    sys.exit(4)
+entry = runtimes.get("runsc")
+if entry is None:
+    entry = {}
+if not isinstance(entry, dict):
+    sys.exit(4)
+args = entry.get("runtimeArgs")
+if args is None:
+    args = []
+if not isinstance(args, list):
+    sys.exit(4)
+changed = False
+if not entry.get("path"):
+    entry["path"] = binary
+    changed = True
+for arg in required:
+    if arg not in args:
+        args.append(arg)
+        changed = True
+entry["runtimeArgs"] = args
+runtimes["runsc"] = entry
+if not changed:
+    sys.exit(3)
+sys.stdout.write(json.dumps(data, indent=2) + "\n")
+' "$path" "$binary" "$@"
+    return $?
+  fi
+  if command_exists perl && perl -MJSON::PP -e 1 >/dev/null 2>&1; then
+    perl -MJSON::PP -e '
+      my ($path, $binary, @required) = @ARGV;
+      my $data = {};
+      if (-s $path) {
+        open(my $fh, "<", $path) or exit 4;
+        local $/;
+        my $raw = <$fh>;
+        $data = eval { JSON::PP->new->decode($raw) };
+        exit 4 if $@ || ref($data) ne "HASH";
+      }
+      $data->{runtimes} //= {};
+      exit 4 if ref($data->{runtimes}) ne "HASH";
+      my $entry = $data->{runtimes}{runsc} // {};
+      exit 4 if ref($entry) ne "HASH";
+      my $args = $entry->{runtimeArgs} // [];
+      exit 4 if ref($args) ne "ARRAY";
+      my $changed = 0;
+      if (!$entry->{path}) { $entry->{path} = $binary; $changed = 1; }
+      for my $arg (@required) {
+        next if grep { $_ eq $arg } @$args;
+        push @$args, $arg;
+        $changed = 1;
+      }
+      $entry->{runtimeArgs} = $args;
+      $data->{runtimes}{runsc} = $entry;
+      exit 3 unless $changed;
+      print JSON::PP->new->pretty->canonical->encode($data);
+    ' "$path" "$binary" "$@"
+    return $?
+  fi
+  die_unavailable 'E_CONTAINERS_RUNTIME' 'python3 or perl JSON::PP is required to register runsc with Docker; register it by hand with runsc install, then rerun'
+}
+
+runsc_reload_docker() {
+  if command_exists systemctl; then
+    run_cmd systemctl reload docker && return 0
+  fi
+  if command_exists service; then
+    run_cmd service docker reload && return 0
+  fi
+  die_unavailable 'E_CONTAINERS_RUNTIME' "registered runsc in $(runsc_daemon_json_path) but could not reload dockerd; reload Docker by hand, then rerun"
+}
+
+# Planned runtimes JSON for a dry run: Docker's current view with the runsc
+# entry carrying every required flag.
+runsc_planned_runtimes_json() {
+  local runtimes=$1 binary=$2
+  shift 2
+  local args_json='' arg
+  for arg in "$@"; do
+    args_json+="${args_json:+,}\"$arg\""
+  done
+  local entry="\"runsc\":{\"path\":\"$binary\",\"runtimeArgs\":[$args_json]}"
+  if [[ $runtimes == '{}' || $runtimes != '{'* ]]; then
+    printf '{%s}' "$entry"
+  else
+    printf '{%s,%s' "$entry" "${runtimes#\{}"
+  fi
+}
+
+# Makes dockerd's runsc entry carry every flag this run needs. Returns 0 when
+# the registration is (or, in a dry run, will be) complete, 1 when runsc is
+# neither registered nor installed, so the caller decides between skipping a
+# defaulted feature and failing closed.
+runsc_ensure_registration() {
+  local -a required=()
+  local arg
+  while IFS= read -r arg; do
+    [[ -n $arg ]] && required+=("$arg")
+  done < <(runsc_required_args)
+  ((${#required[@]} > 0)) || return 0
+  local required_text
+  required_text=$(printf '%s ' "${required[@]}")
+  required_text=${required_text% }
+
+  local runtimes registered missing=()
+  runtimes=$(docker_runtimes_json)
+  if registered=$(runsc_registered_args "$runtimes"); then
+    for arg in "${required[@]}"; do
+      grep -Fqx -- "$arg" <<<"$registered" || missing+=("$arg")
+    done
+    ((${#missing[@]} > 0)) || return 0
+  else
+    # Builds alone use runsc only when it is registered (BUILD_RUNNER_RUNTIME
+    # auto); a host without it builds under runc and needs nothing here.
+    if [[ ${OPENFLARE_ENABLE_CONTAINERS:-0} != 1 || ${OPENFLARE_CONTAINER_RUNTIME:-runsc} != runsc ]]; then
+      return 0
+    fi
+    missing=("${required[@]}")
+  fi
+
+  local binary path
+  binary=$(runsc_binary_path)
+  path=$(runsc_daemon_json_path)
+  if [[ -z $binary ]]; then
+    [[ $runtimes != *'"runsc"'* ]] && return 1
+    # Registered under a path the installer cannot see; it still knows how to
+    # add the missing flags to the existing entry.
+    binary=runsc
+  fi
+
+  if [[ ${INSTALLER_DRY_RUN:-0} == 1 || ${INSTALLER_STAGE:-install} == preflight ]]; then
+    log_info "would register runsc with Docker in $path (runtimeArgs: $required_text) and reload dockerd"
+    INSTALLER_DOCKER_RUNTIMES_PLANNED=$(runsc_planned_runtimes_json "$runtimes" "$binary" "${required[@]}")
+    return 0
+  fi
+
+  local rendered status=0
+  rendered=$(runsc_render_daemon_json "$path" "$binary" "${required[@]}") || status=$?
+  case $status in
+    0)
+      local daemon_dir=${path%/*} mode=0644 stamp
+      [[ -d $daemon_dir ]] || mkdir -p -- "$daemon_dir" || \
+        die_unavailable 'E_CONTAINERS_RUNTIME' "cannot create $daemon_dir for the Docker daemon config"
+      if [[ -f $path ]]; then
+        mode=$(file_mode_octal "$path")
+        stamp=$(date -u +%Y%m%dT%H%M%SZ)
+        RUNSC_DAEMON_JSON_BACKUP="$path.openflare-backup-$stamp"
+        cp -p -- "$path" "$RUNSC_DAEMON_JSON_BACKUP" || \
+          die_unavailable 'E_CONTAINERS_RUNTIME' "cannot back up $path before registering runsc"
+        log_info "backed up $path to $RUNSC_DAEMON_JSON_BACKUP"
+      fi
+      printf '%s' "$rendered" | atomic_write_stdin "$path" "$mode" || \
+        die_unavailable 'E_CONTAINERS_RUNTIME' "cannot write $path"
+      log_info "registered runsc with Docker in $path (runtimeArgs: $required_text)"
+      ;;
+    3)
+      # daemon.json already has the flags; dockerd was never reloaded.
+      log_info "$path already registers runsc with $required_text; reloading dockerd"
+      ;;
+    4)
+      die_unavailable 'E_CONTAINERS_RUNTIME' "$path is not a JSON object the installer can edit; add runtimeArgs $required_text to its runsc runtime by hand, reload Docker, then rerun"
+      ;;
+    *)
+      die_unavailable 'E_CONTAINERS_RUNTIME' "cannot render $path to register runsc"
+      ;;
+  esac
+  runsc_reload_docker
+
+  local attempt
+  for attempt in 1 2 3 4 5; do
+    runtimes=$(docker_runtimes_json)
+    if registered=$(runsc_registered_args "$runtimes"); then
+      missing=()
+      for arg in "${required[@]}"; do
+        grep -Fqx -- "$arg" <<<"$registered" || missing+=("$arg")
+      done
+      ((${#missing[@]} == 0)) && return 0
+    fi
+    ((attempt == 5)) || sleep "${INSTALLER_RUNSC_RELOAD_WAIT:-1}"
+  done
+  die_unavailable 'E_CONTAINERS_RUNTIME' "dockerd still does not report runsc with $required_text after reload; check $path and the Docker logs"
+}
+
+file_mode_octal() {
+  local path=$1 mode
+  mode=$(stat -c %a "$path" 2>/dev/null || stat -f %Lp "$path" 2>/dev/null || true)
+  [[ $mode =~ ^[0-7]{3,4}$ ]] || mode=644
+  printf '0%s' "${mode#0}"
+}
+
+# Preflight step, before the Containers checks. A bundle that only the
+# fresh-install default turned on steps back when the host cannot run it;
+# anything explicit still fails closed in preflight_containers.
+preflight_runsc_runtime() {
+  INSTALLER_DOCKER_RUNTIMES_PLANNED=''
+  if [[ ${OPENFLARE_ENABLE_CONTAINERS:-0} == 1 && ${DOCKER_INSTALL_DEFERRED:-0} == 1 ]]; then
+    installer_skip_defaulted_apps_bundle 'Docker is not installed yet, so gVisor runsc cannot be registered' || true
+    return 0
+  fi
+  if [[ ${OPENFLARE_ENABLE_CONTAINERS:-0} != 1 && ${OPENFLARE_ENABLE_BUILDS:-0} != 1 ]]; then
+    return 0
+  fi
+  if ! runsc_ensure_registration; then
+    installer_skip_defaulted_apps_bundle 'gVisor runsc is not installed on this host' || true
+  fi
+  return 0
 }

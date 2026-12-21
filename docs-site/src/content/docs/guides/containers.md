@@ -1,17 +1,17 @@
 ---
 title: Containers (experimental)
-description: Run a digest-pinned container image behind a Durable Object, what a cell needs before it can run containers, why the feature is off by default, how to check a cell, and what "Cell lacks capabilities containers" means.
+description: Run a digest-pinned container image behind a Durable Object, what a cell needs before it can run containers, when the installer turns the feature on, how to check a cell, and what "Cell lacks capabilities containers" means.
 ---
 
 A Container worker pairs a Durable Object class (a stateful, addressable actor inside the worker) with a container image. The Durable Object starts the container and forwards requests to a port inside it, the same way as Cloudflare Containers (`ctx.container.start()`, `getTcpPort(port).fetch()`). A **cell** is the runtime node that executes this, and a **tenant** is one worker's isolated slice of it; the container processes below run per-tenant.
 
-:::caution[Experimental and off by default]
-Containers run tenant images on the cell host. A cell runs them only after an operator turns the feature on for that cell. **A default one-click or all-in-one install does not turn it on.** Enable it with the installer flag `--enable-containers` (see [Enable containers on an all-in-one install](#enable-containers-on-an-all-in-one-install)); there is no console setting for it. On cells without it, the console hides the **Container** template (and a worker's **Containers** tab never appears), and the API refuses Container workers.
+:::caution[Experimental]
+Containers run tenant images on the cell host. A cell runs them only when the feature is on for that cell. **A new one-click install turns it on by default** (together with Standalone containers and image builds) when gVisor `runsc` is installed on the host; without gVisor the installer leaves the whole bundle off and prints how to enable it later. Opt out with `--disable-containers`, and turn it on for an existing install with `--reconfigure --enable-containers` (see [Enable containers on an all-in-one install](#enable-containers-on-an-all-in-one-install)); there is no console setting for it. Upgrades and `--reconfigure` never turn it on by themselves. On cells without it, the console hides the **Container** template (and a worker's **Containers** tab never appears), and the API refuses Container workers.
 :::
 
 ## Standalone containers (Apps and Projects)
 
-Separately from Durable Object containers, a cell can run **standalone containers**: long-running services that are not Workers. They appear in the console as **Projects** and **Apps**, shown only when the cell reports the `standaloneContainers` capability. On an all-in-one install they are enabled with the separate installer flag `--enable-standalone-containers` (which requires `--enable-containers`); without it there are no Projects or Apps entries.
+Separately from Durable Object containers, a cell can run **standalone containers**: long-running services that are not Workers. They appear in the console as **Projects** and **Apps**, shown only when the cell reports the `standaloneContainers` capability. On an all-in-one install they are controlled by the separate installer flag `--enable-standalone-containers` / `--disable-standalone-containers` (which requires `--enable-containers`). A new `single-owner` install turns them on together with containers; `shared` trust mode and existing installs keep them off until enabled. Without them there are no Projects or Apps entries.
 
 A standalone container is declared as a spec, not a Worker:
 
@@ -341,11 +341,22 @@ docker compose --env-file .env \
 
 ## Enable containers on an all-in-one install
 
-From the first control-plane release after v0.8.4, the one-click installer can turn containers on for the built-in cell. It is opt-in, like `--enable-tls` or git deploy: without `--enable-containers` the install is exactly what it was before.
+The one-click installer turns containers on for the built-in cell. On a **new install** (no existing `.env`, no `--reconfigure`) Containers, Standalone containers (`single-owner` trust mode only) and image builds are on by default; each one has an explicit opt-out:
+
+```sh
+sudo bash install.sh --disable-containers          # no Containers, Standalone containers or image builds
+sudo bash install.sh --disable-builds              # Containers without image builds
+sudo bash install.sh --disable-standalone-containers
+# or, non-interactively: OPENFLARE_ENABLE_CONTAINERS=0 / OPENFLARE_ENABLE_BUILDS=0 / OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
+```
+
+An existing install keeps its stored choice: upgrades and `--reconfigure` never turn these features on by themselves, so an install made before this default stays exactly as it was until you pass `--enable-containers`.
+
+If gVisor `runsc` is not installed (or Docker is installed by the same run), a defaulted install leaves the whole bundle off, warns, and prints the `--reconfigure` command to run once gVisor is in place. An explicit `--enable-containers` instead stops with `E_CONTAINERS_RUNTIME`.
 
 ### 1. Install gVisor on the host
 
-The installer does not install the sandbox runtime for you. Install `runsc` and register it with Docker first, following the [gVisor install guide](https://gvisor.dev/docs/user_guide/install/):
+The installer does not download or install the sandbox runtime for you. Install the `runsc` binaries following the [gVisor install guide](https://gvisor.dev/docs/user_guide/install/). When `runsc` is installed, the installer registers it with Docker itself: it adds the `runsc` runtime to `/etc/docker/daemon.json` with the runtime options the enabled features need (`--network=host` for containers, `--allow-suid` for image builds), keeping every other key, saving a timestamped `daemon.json.openflare-backup-*` copy first, and reloading (not restarting) Docker. A registration that already carries those options is left untouched. To register it by hand instead:
 
 ```sh
 # after installing the runsc and containerd-shim-runsc-v1 binaries
@@ -354,13 +365,15 @@ sudo systemctl reload docker
 docker info --format '{{json .Runtimes}}'   # must list "runsc"
 ```
 
-The `--network=host` runtime option is required: tenant containers share the network namespace of their egress-interceptor sidecar, and the installer refuses a `runsc` registration without it.
+The `--network=host` runtime option is required: tenant containers share the network namespace of their egress-interceptor sidecar, and the installer adds it to an existing `runsc` registration that lacks it. Image builds also need `--allow-suid` (see [Image builds](#image-builds-on-an-all-in-one-install)).
 
 :::caution
 Before you continue: enabling containers puts the cell's control ports on host loopback and gives the container agent root-equivalent access to Docker (see [What changes on the host](#what-changes-on-the-host) below). Only do this on a host dedicated to OpenFlare.
 :::
 
-### 2. Run the installer with `--enable-containers`
+### 2. Run the installer
+
+A new install needs no flag (`--enable-containers` makes the choice explicit, so a missing gVisor fails the install instead of leaving containers off):
 
 ```sh
 sudo bash install.sh --enable-containers
@@ -374,7 +387,7 @@ sudo bash install.sh --reconfigure --enable-containers
 
 | Flag | Environment variable | Default | Meaning |
 | --- | --- | --- | --- |
-| `--enable-containers` / `--disable-containers` | `OPENFLARE_ENABLE_CONTAINERS` (`1`/`0`) | off | Turns the feature on or off. |
+| `--enable-containers` / `--disable-containers` | `OPENFLARE_ENABLE_CONTAINERS` (`1`/`0`) | on for a new install, otherwise the stored value | Turns the feature on or off. Turning it off on a new install also leaves Standalone containers and image builds off unless you enable them explicitly. |
 | `--container-interceptor-image REF` | `OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE` | `cloudflare/proxy-everything@sha256:2ad982cde47939c10567677746361c7d5cccd029c75a4ab109860e2323bc7608` | The egress interceptor placed in front of every tenant container. Must be `name@sha256:<64 hex>`; a mutable tag-only reference is rejected. The same digest is passed to of-host and to the agent's `--platform-allowed-digest`. |
 | `--container-runtime RUNTIME` | `OPENFLARE_CONTAINER_RUNTIME` | `runsc` | The Docker runtime for tenant containers. `runsc` is the only production value. |
 | `--container-allow-runc-dev` | `OPENFLARE_CONTAINER_ALLOW_RUNC_DEV=1` | off | **Development only.** Required together with `--container-runtime runc`, which runs tenant containers without a sandbox. Any other runtime (for example `kata`) is refused. |
@@ -387,7 +400,7 @@ With containers enabled, the installer stops before changing anything if one of 
 
 | Error | Cause and fix |
 | --- | --- |
-| `E_CONTAINERS_RUNTIME` | Docker is missing, or the chosen runtime is not registered. Install gVisor, run `runsc install -- --network=host` and reload Docker. |
+| `E_CONTAINERS_RUNTIME` | Docker is missing, the chosen runtime is not registered and `runsc` is not installed, or `/etc/docker/daemon.json` is not a JSON object the installer can edit. Install gVisor (the installer then registers it), or run `runsc install -- --network=host` and reload Docker. |
 | `E_CONTAINERS_DOCKER_SOCKET` | `/var/run/docker.sock` is missing or its group cannot be read. The agent needs the local Docker socket. |
 | `E_PORT_BUSY` | One of tcp/9090, 9091, 9493, 9494, 9495, 19543 or 18080 is already used on the host (see below). |
 | `E_PREFLIGHT_FIREWALL` | ufw is active and does not let the Compose bridge reach the cell ingress. Run `ufw allow from 172.31.42.0/24 to any port 18080 proto tcp`, then re-run the installer. |
@@ -396,7 +409,7 @@ After the install, the cell reports the capability within a minute or so. [Check
 
 ### Image builds on an all-in-one install
 
-First-party image builds (the **Import from GitHub** and Dockerfile paths on the **New app** page) are a separate opt-in, enabled with one installer flag pair:
+First-party image builds (the **Import from GitHub** and Dockerfile paths on the **New app** page) are on by default for a new install that also gets containers, with the registry at `registry.<worker-base-domain>`. Choose another registry name, or make the choice explicit, with:
 
 ```sh
 sudo bash install.sh --enable-builds --build-registry-host registry.example.com
@@ -419,7 +432,7 @@ That single command is the complete setup. The installer:
 
 `install.sh doctor` then reports the `builds` profile green. `sudo bash install.sh --reconfigure --disable-builds` turns image builds off again: it removes the profile and the edge route but leaves the generated secrets in place, so re-enabling later keeps the same registry credentials. In-flight builds drain through the attempt-fenced endpoints.
 
-On `shared` trust mode the build runner runs its BuildKit daemon under gVisor, which needs `runsc` registered with `--allow-suid` (see the [manual contract](#1-prepare-the-linux-host) for the exact `runsc install` invocation); `single-owner` mode uses `auto` detection. Builds do not require `--enable-containers`.
+On `shared` trust mode the build runner runs its BuildKit daemon under gVisor, which needs `runsc` registered with `--allow-suid`; `single-owner` mode uses `auto` detection and uses gVisor when it is registered. When builds are on and `runsc` is installed, the installer adds `--allow-suid` to the `runsc` registration itself (see [Install gVisor on the host](#1-install-gvisor-on-the-host); the [manual contract](#1-prepare-the-linux-host) shows the equivalent `runsc install` invocation). Builds do not require `--enable-containers` when enabled explicitly; the new-install default turns them on only together with containers, and `--disable-builds` keeps them off.
 
 ### What changes on the host
 

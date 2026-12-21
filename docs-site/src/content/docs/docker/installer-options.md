@@ -90,11 +90,11 @@ A Compose *profile* is an opt-in group of services: enabling a profile adds its 
 | `--disable-updater` | `OPENFLARE_ENABLE_UPDATER=0` | boolean | n/a | Turns the updater off. |
 | `--enable-git-deploy` | `OPENFLARE_ENABLE_GIT_DEPLOY=1` | boolean | `0` | Enables the `gitdeploy` profile (GitHub push deploy). The GitHub App inputs below are optional (see that section). |
 | `--disable-git-deploy` | `OPENFLARE_ENABLE_GIT_DEPLOY=0` | boolean | n/a | Turns push deploy off. |
-| `--enable-containers` | `OPENFLARE_ENABLE_CONTAINERS=1` | boolean | `0` | Opt-in Container template support (needs gVisor `runsc` registered with dockerd). Layers `docker-compose.all-in-one.containers.yml` onto the stack. |
-| `--disable-containers` | `OPENFLARE_ENABLE_CONTAINERS=0` | boolean | n/a | Turns Containers support off. |
-| `--enable-builds` | `OPENFLARE_ENABLE_BUILDS=1` | boolean | `0` | Enables the `builds` profile (first-party image-build registry and build-runner) and bootstraps it end to end: generates the build-runner token and registry credential secret, renders the public registry route, and waits for the registry TLS material before finishing. Renders `BUILD_RUNNER_RUNTIME=runsc` for `shared` trust mode or `auto` for `single-owner`. Requires `--build-registry-host` (or a stored value on `--reconfigure`). |
+| `--enable-containers` | `OPENFLARE_ENABLE_CONTAINERS=1` | boolean | `1` on a new install, else stored | Container template support (needs gVisor `runsc`; an installed `runsc` is registered with dockerd automatically). Without gVisor a new install leaves Containers, Standalone containers and image builds off with a warning; the explicit flag fails closed instead. Layers `docker-compose.all-in-one.containers.yml` onto the stack. |
+| `--disable-containers` | `OPENFLARE_ENABLE_CONTAINERS=0` | boolean | n/a | Turns Containers support off. On a new install it also keeps the defaulted Standalone containers and image builds off. |
+| `--enable-builds` | `OPENFLARE_ENABLE_BUILDS=1` | boolean | follows Containers on a new install, else stored | Enables the `builds` profile (first-party image-build registry and build-runner) and bootstraps it end to end: generates the build-runner token and registry credential secret, renders the public registry route, and waits for the registry TLS material before finishing. Renders `BUILD_RUNNER_RUNTIME=runsc` for `shared` trust mode or `auto` for `single-owner`. The registry host defaults to `registry.<worker-base-domain>`; pass `--build-registry-host` to choose another. Adds `--allow-suid` to an installed `runsc` runtime registration. |
 | `--disable-builds` | `OPENFLARE_ENABLE_BUILDS=0` | boolean | n/a | Turns image builds off and removes the `builds` profile. |
-| `--enable-standalone-containers` | `OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1` | boolean | `0` | Opt-in long-running Standalone containers with their own domains. Requires `--enable-containers`; layers `docker-compose.all-in-one.standalone-containers.yml`. |
+| `--enable-standalone-containers` | `OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1` | boolean | follows Containers on a new `single-owner` install, else stored | Long-running Standalone containers with their own domains. Requires `--enable-containers`; layers `docker-compose.all-in-one.standalone-containers.yml`. |
 | `--disable-standalone-containers` | `OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0` | boolean | n/a | Turns Standalone containers off. |
 | `--trust-mode MODE` | `OPENFLARE_TRUST_MODE` | `single-owner` or `shared` | `single-owner` | `shared` keeps Standalone containers fail-closed on gVisor with enforced disk quotas. |
 | `--standalone-runtime RUNTIME` | `OPENFLARE_STANDALONE_RUNTIME` | `runsc` or `runc` | `runsc` | `runc` has no sandbox and is for single-owner hosts only. |
@@ -109,7 +109,7 @@ The installer translates these into the `COMPOSE_PROFILES` value in the env file
 
 ## Image build inputs
 
-These apply only with `--enable-builds`.
+These apply only when image builds are on.
 
 | Flag | Environment variable | Type | Default | Description |
 | --- | --- | --- | --- | --- |

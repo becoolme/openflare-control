@@ -13,7 +13,7 @@ Terms used below: a **cell** is a runtime host that runs worker processes and ap
 | --- | --- |
 | Drop-in | KV, Cron Triggers, Version metadata |
 | Partial | R2, D1, Durable Objects, Queues, Workflows, Cache API, Service bindings, Hyperdrive, Postgres (`pg`), Rate limiting, Static assets, WebSockets, Vars and secrets, Secrets Store, Vectorize, Tail Workers, Analytics Engine, Worker loaders, Unsafe eval, Flagship, Images, `send_email` (outbound only), K2 (produce via worker binding as in Cloudflare; subscriptions/consume via the management API), Browser (not Chromium), Workers AI (chat/embeddings relayed to an operator-configured OpenAI-compatible upstream; vision/audio surfaces fail closed) |
-| Experimental | [Containers](/guides/containers/) (digest-pinned images only; the cell must report the `containers` capability — not enabled by default, opt in with the installer's `--enable-containers` / the containers Compose overlay) |
+| Experimental | [Containers](/guides/containers/) (digest-pinned images only; the cell must report the `containers` capability — on by default for a new one-click install on a host with gVisor, opt out with `--disable-containers`; manual Compose installs add the containers overlay) |
 | Unsupported | AI Search, Pipelines, mTLS certificates, dispatch namespaces, and legacy `wasm_modules`, `text_blobs`, `data_blobs` |
 
 "Partial" means the main use cases work with the documented differences below. Details per binding are in [Bindings](/guides/bindings/). If a deploy fails with `409 OF_CELL_CAPABILITY_MISSING`, your target cell does not advertise the capability that feature needs (see [Cell capabilities](#cell-capabilities) below) — that is an install/cell configuration problem, not a code problem.

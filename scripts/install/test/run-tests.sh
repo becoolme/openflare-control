@@ -2467,6 +2467,283 @@ test_trust_switch_confirmation_and_noop_derivation() {
   set_valid_inputs
 }
 
+# Helper for the fresh-install default tests: a clean parse from argv with the
+# environment marks recomputed, on isolated paths with no env file.
+fresh_defaults_probe() {
+  local name=$1
+  shift
+  installer_mark_environment_inputs
+  installer_init_defaults
+  installer_parse_args "$@" --
+  use_isolated_install_paths "$name"
+  INSTALLER_RECONFIGURE=${PROBE_RECONFIGURE:-0}
+  installer_apply_fresh_install_feature_defaults
+  printf '%s|%s|%s|%s' "$OPENFLARE_ENABLE_CONTAINERS" "$OPENFLARE_ENABLE_STANDALONE_CONTAINERS" \
+    "$OPENFLARE_ENABLE_BUILDS" "$INSTALLER_APPS_DEFAULTED"
+}
+
+test_fresh_install_defaults_apps_on() {
+  test_begin 'a fresh install defaults Containers, Standalone and builds on; opt-outs and existing installs win'
+  local out
+  unset OPENFLARE_ENABLE_CONTAINERS OPENFLARE_ENABLE_STANDALONE_CONTAINERS OPENFLARE_ENABLE_BUILDS OPENFLARE_TRUST_MODE
+
+  out=$( fresh_defaults_probe fresh-defaults ) || { test_fail 'fresh probe failed'; return 1; }
+  assert_eq '1|1|1|1' "$out" 'fresh install turns the app bundle on' || return 1
+
+  out=$( fresh_defaults_probe fresh-no-containers --disable-containers ) || return 1
+  assert_eq '0|0|0|0' "$out" '--disable-containers turns the whole bundle off' || return 1
+
+  out=$( fresh_defaults_probe fresh-no-builds --disable-builds ) || return 1
+  assert_eq '1|1|0|1' "$out" '--disable-builds keeps Containers and Standalone' || return 1
+
+  out=$( fresh_defaults_probe fresh-no-standalone --disable-standalone-containers ) || return 1
+  assert_eq '1|0|1|1' "$out" '--disable-standalone-containers keeps Containers and builds' || return 1
+
+  out=$( OPENFLARE_ENABLE_CONTAINERS=0; fresh_defaults_probe fresh-env-no-containers ) || return 1
+  assert_eq '0|0|0|0' "$out" 'OPENFLARE_ENABLE_CONTAINERS=0 turns the whole bundle off' || return 1
+
+  out=$( OPENFLARE_ENABLE_BUILDS=0; fresh_defaults_probe fresh-env-no-builds ) || return 1
+  assert_eq '1|1|0|1' "$out" 'OPENFLARE_ENABLE_BUILDS=0 opts out of builds only' || return 1
+
+  out=$( fresh_defaults_probe fresh-shared --trust-mode shared ) || return 1
+  assert_eq '1|0|1|1' "$out" 'shared trust mode leaves Standalone an explicit choice' || return 1
+
+  out=$( PROBE_RECONFIGURE=1; fresh_defaults_probe fresh-reconfigure ) || return 1
+  assert_eq '0|0|0|0' "$out" '--reconfigure never turns the bundle on' || return 1
+
+  # An existing install (env file present) keeps today's off defaults on a
+  # plain rerun or upgrade, so nothing flips on behind the operator's back.
+  out=$(
+    installer_mark_environment_inputs
+    installer_init_defaults
+    installer_parse_args --
+    use_isolated_install_paths fresh-existing
+    mkdir -p "$OPENFLARE_CONFIG_ROOT"
+    printf 'OPENFLARE_VERSION=v1.0.0\n' >"$OPENFLARE_ENV_FILE"
+    installer_apply_fresh_install_feature_defaults
+    printf '%s|%s|%s|%s' "$OPENFLARE_ENABLE_CONTAINERS" "$OPENFLARE_ENABLE_STANDALONE_CONTAINERS" \
+      "$OPENFLARE_ENABLE_BUILDS" "$INSTALLER_APPS_DEFAULTED"
+  ) || return 1
+  assert_eq '0|0|0|0' "$out" 'an existing env file keeps the bundle off' || return 1
+
+  # The usage text states the new default, not "opt-in".
+  local usage
+  usage=$(installer_usage 2>&1 || true)
+  printf '%s\n' "$usage" | grep -Fq 'On by default for a new' || {
+    test_fail 'usage text does not describe the new-install default'
+    return 1
+  }
+  set_valid_inputs
+}
+
+test_defaulted_apps_skip_without_runsc() {
+  test_begin 'a defaulted app bundle steps back without gVisor; explicit Containers still fails closed'
+  set_valid_inputs
+  local sock="$TEST_TMP/apps-skip.sock"
+  python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$sock"
+
+  # Defaulted on a host with only runc and no runsc binary: everything steps
+  # back, the install continues and the summary says how to enable later.
+  (
+    INSTALLER_DOCKER_SOCKET_PATH=$sock
+    INSTALLER_RUNSC_BINARY="$TEST_TMP/missing-runsc"
+    OPENFLARE_ENABLE_CONTAINERS=1
+    OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+    OPENFLARE_ENABLE_BUILDS=1
+    INSTALLER_APPS_DEFAULTED=1
+    INPUT_EXPLICIT_OPENFLARE_ENABLE_CONTAINERS=0
+    INPUT_EXPLICIT_OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
+    INPUT_EXPLICIT_OPENFLARE_ENABLE_BUILDS=0
+    installer_controlled_docker() { [[ $1 == info ]] && printf '{"runc":{"path":"runc"}}\n'; return 0; }
+    preflight_runsc_runtime
+    preflight_containers
+    printf '%s|%s|%s|%s\n' "$OPENFLARE_ENABLE_CONTAINERS" "$OPENFLARE_ENABLE_STANDALONE_CONTAINERS" \
+      "$OPENFLARE_ENABLE_BUILDS" "$INSTALLER_APPS_DEFAULT_SKIPPED" >"$TEST_TMP/apps-skip.result"
+    OPENFLARE_CONSOLE_HOST=console.example.com
+    integration_gaps_fail() { :; }
+    print_host_change_backup_summary() { :; }
+    print_install_summary >"$TEST_TMP/apps-skip.summary"
+  ) >/dev/null 2>"$TEST_TMP/apps-skip.err" || {
+    test_fail "defaulted bundle without runsc failed the install: $(cat "$TEST_TMP/apps-skip.err")"
+    return 1
+  }
+  assert_eq '0|0|0|gVisor runsc is not installed on this host' "$(cat "$TEST_TMP/apps-skip.result")" 'defaulted bundle steps back' || return 1
+  grep -Fq 'apps (Containers, Standalone containers, image builds) stay off' "$TEST_TMP/apps-skip.err" || {
+    test_fail 'no loud warning when the defaulted bundle stepped back'
+    return 1
+  }
+  grep -Fq 'install.sh --reconfigure --enable-containers --enable-standalone-containers --enable-builds' "$TEST_TMP/apps-skip.summary" || {
+    test_fail "summary does not print the enablement command: $(cat "$TEST_TMP/apps-skip.summary")"
+    return 1
+  }
+
+  # Docker deferred to a later --install-docker step in a dry run: the same
+  # step back instead of the old hard failure.
+  (
+    DOCKER_INSTALL_DEFERRED=1
+    OPENFLARE_ENABLE_CONTAINERS=1
+    OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+    OPENFLARE_ENABLE_BUILDS=1
+    INSTALLER_APPS_DEFAULTED=1
+    INPUT_EXPLICIT_OPENFLARE_ENABLE_CONTAINERS=0
+    INPUT_EXPLICIT_OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
+    INPUT_EXPLICIT_OPENFLARE_ENABLE_BUILDS=0
+    preflight_runsc_runtime
+    preflight_containers
+    printf '%s|%s|%s' "$OPENFLARE_ENABLE_CONTAINERS" "$OPENFLARE_ENABLE_STANDALONE_CONTAINERS" "$OPENFLARE_ENABLE_BUILDS" >"$TEST_TMP/apps-deferred.result"
+  ) >/dev/null 2>&1 || { test_fail 'deferred Docker failed a defaulted bundle'; return 1; }
+  assert_eq '0|0|0' "$(cat "$TEST_TMP/apps-deferred.result")" 'deferred Docker steps the bundle back' || return 1
+
+  # Explicit --enable-containers on the same host still fails closed.
+  (
+    INSTALLER_DOCKER_SOCKET_PATH=$sock
+    INSTALLER_RUNSC_BINARY="$TEST_TMP/missing-runsc"
+    OPENFLARE_ENABLE_CONTAINERS=1
+    INSTALLER_APPS_DEFAULTED=0
+    INPUT_EXPLICIT_OPENFLARE_ENABLE_CONTAINERS=1
+    installer_controlled_docker() { [[ $1 == info ]] && printf '{"runc":{"path":"runc"}}\n'; return 0; }
+    preflight_runsc_runtime
+    preflight_containers
+  ) >/dev/null 2>"$TEST_TMP/apps-explicit.err" && {
+    test_fail 'explicit Containers passed preflight without runsc'
+    return 1
+  }
+  grep -Fq 'E_CONTAINERS_RUNTIME' "$TEST_TMP/apps-explicit.err" || {
+    test_fail "unexpected explicit failure: $(cat "$TEST_TMP/apps-explicit.err")"
+    return 1
+  }
+  set_valid_inputs
+}
+
+test_runsc_registration_adds_required_flags() {
+  test_begin 'runsc registration merges --network=host and --allow-suid into daemon.json once, with a backup'
+  set_valid_inputs
+  local dir="$TEST_TMP/runsc-reg" runsc daemon state
+  mkdir -p "$dir/etc/docker" "$dir/bin"
+  runsc="$dir/bin/runsc"
+  printf '#!/bin/sh\nexit 0\n' >"$runsc"
+  chmod 0755 "$runsc"
+  daemon="$dir/etc/docker/daemon.json"
+  # An existing daemon.json with unrelated keys and runsc registered with
+  # --network=host only (the containers-only setup from the docs).
+  printf '{\n  "log-driver": "json-file",\n  "runtimes": {\n    "runsc": {"path": "%s", "runtimeArgs": ["--network=host"]}\n  }\n}\n' "$runsc" >"$daemon"
+  chmod 0640 "$daemon"
+  state="$dir/dockerd-runtimes"
+  printf '{"runc":{"path":"runc"},"runsc":{"path":"%s","runtimeArgs":["--network=host"]}}' "$runsc" >"$state"
+
+  # The stub dockerd re-reads daemon.json on reload, as the real one does.
+  run_probe() {
+    (
+      INSTALLER_DRY_RUN=0
+      INSTALLER_STAGE=install
+      INSTALLER_RUNSC_BINARY=$runsc
+      INSTALLER_DOCKER_DAEMON_JSON=$daemon
+      INSTALLER_RUNSC_RELOAD_WAIT=0
+      OPENFLARE_ENABLE_CONTAINERS=1
+      OPENFLARE_ENABLE_BUILDS=${PROBE_BUILDS:-1}
+      installer_controlled_docker() { [[ $1 == info ]] && cat "$state"; return 0; }
+      systemctl() {
+        printf '%s %s\n' "$1" "$2" >>"$dir/systemctl.log"
+        python3 -I -c '
+import json, sys
+daemon = json.load(open(sys.argv[1]))
+runtimes = {"runc": {"path": "runc"}}
+runtimes.update(daemon.get("runtimes", {}))
+open(sys.argv[2], "w").write(json.dumps(runtimes))
+' "$daemon" "$state"
+      }
+      command_exists() { [[ $1 == systemctl || $1 == python3 ]] || command -v "$1" >/dev/null 2>&1; }
+      preflight_runsc_runtime
+    )
+  }
+
+  run_probe >/dev/null 2>"$dir/first.err" || { test_fail "registration failed: $(cat "$dir/first.err")"; return 1; }
+  assert_eq '--network=host,--allow-suid' \
+    "$(python3 -c 'import json,sys; print(",".join(json.load(open(sys.argv[1]))["runtimes"]["runsc"]["runtimeArgs"]))' "$daemon")" \
+    'daemon.json carries both flags' || return 1
+  assert_eq json-file "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["log-driver"])' "$daemon")" 'unrelated daemon.json keys survive' || return 1
+  assert_eq 640 "$(file_mode "$daemon")" 'daemon.json mode is preserved' || return 1
+  assert_eq 'reload docker' "$(cat "$dir/systemctl.log")" 'dockerd is reloaded, not restarted' || return 1
+  local backups
+  backups=$(find "$dir/etc/docker" -name 'daemon.json.openflare-backup-*' | wc -l | tr -d ' ')
+  assert_eq 1 "$backups" 'the original daemon.json is backed up' || return 1
+  grep -Fq '"--allow-suid"' "$(find "$dir/etc/docker" -name 'daemon.json.openflare-backup-*')" && {
+    test_fail 'the backup holds the rewritten file instead of the original'
+    return 1
+  }
+
+  # A rerun finds every flag registered and changes nothing.
+  local before
+  before=$(cat "$daemon")
+  run_probe >/dev/null 2>"$dir/second.err" || { test_fail "rerun failed: $(cat "$dir/second.err")"; return 1; }
+  assert_eq "$before" "$(cat "$daemon")" 'a rerun leaves daemon.json alone' || return 1
+  assert_eq 1 "$(wc -l <"$dir/systemctl.log" | tr -d ' ')" 'a rerun does not reload dockerd' || return 1
+  backups=$(find "$dir/etc/docker" -name 'daemon.json.openflare-backup-*' | wc -l | tr -d ' ')
+  assert_eq 1 "$backups" 'a rerun takes no second backup' || return 1
+
+  # runsc installed but never registered, no daemon.json yet: the entry is
+  # created from scratch.
+  rm -f "$daemon" "$dir"/etc/docker/daemon.json.openflare-backup-* "$dir/systemctl.log"
+  printf '{"runc":{"path":"runc"}}' >"$state"
+  run_probe >/dev/null 2>"$dir/fresh.err" || { test_fail "fresh registration failed: $(cat "$dir/fresh.err")"; return 1; }
+  assert_eq "$runsc|--network=host,--allow-suid" \
+    "$(python3 -c 'import json,sys; e=json.load(open(sys.argv[1]))["runtimes"]["runsc"]; print(e["path"]+"|"+",".join(e["runtimeArgs"]))' "$daemon")" \
+    'a missing registration is created with both flags' || return 1
+
+  # Containers without builds asks for --network=host only.
+  rm -f "$daemon" "$dir/systemctl.log"
+  printf '{"runc":{"path":"runc"}}' >"$state"
+  PROBE_BUILDS=0 run_probe >/dev/null 2>"$dir/nobuilds.err" || { test_fail "containers-only registration failed: $(cat "$dir/nobuilds.err")"; return 1; }
+  assert_eq '--network=host' \
+    "$(python3 -c 'import json,sys; print(",".join(json.load(open(sys.argv[1]))["runtimes"]["runsc"]["runtimeArgs"]))' "$daemon")" \
+    'containers without builds does not add --allow-suid' || return 1
+
+  # A dry run plans the change without touching the host, and the Containers
+  # preflight judges the host as it will be.
+  rm -f "$daemon"
+  printf '{"runc":{"path":"runc"}}' >"$state"
+  (
+    INSTALLER_DRY_RUN=1
+    INSTALLER_RUNSC_BINARY=$runsc
+    INSTALLER_DOCKER_DAEMON_JSON=$daemon
+    OPENFLARE_ENABLE_CONTAINERS=1
+    OPENFLARE_ENABLE_BUILDS=1
+    installer_controlled_docker() { [[ $1 == info ]] && cat "$state"; return 0; }
+    preflight_runsc_runtime
+    docker_runtimes_json >"$dir/planned"
+  ) >/dev/null 2>"$dir/dry.err" || { test_fail "dry-run registration failed: $(cat "$dir/dry.err")"; return 1; }
+  [[ ! -e $daemon ]] || { test_fail 'a dry run wrote daemon.json'; return 1; }
+  grep -Fq '"--allow-suid"' "$dir/planned" && grep -Fq '"--network=host"' "$dir/planned" || {
+    test_fail "dry-run plan lacks the flags: $(cat "$dir/planned")"
+    return 1
+  }
+  grep -Fq 'would register runsc' "$dir/dry.err" || { test_fail 'dry run did not print the plan'; return 1; }
+
+  # Builds alone on a host without runsc builds under runc: nothing to do.
+  rm -f "$daemon"
+  (
+    INSTALLER_DRY_RUN=0
+    INSTALLER_RUNSC_BINARY="$dir/missing"
+    INSTALLER_DOCKER_DAEMON_JSON=$daemon
+    OPENFLARE_ENABLE_CONTAINERS=0
+    OPENFLARE_ENABLE_BUILDS=1
+    installer_controlled_docker() { [[ $1 == info ]] && printf '{"runc":{"path":"runc"}}'; return 0; }
+    preflight_runsc_runtime
+  ) >/dev/null 2>&1 || { test_fail 'builds-only without runsc failed'; return 1; }
+  [[ ! -e $daemon ]] || { test_fail 'builds-only without runsc wrote daemon.json'; return 1; }
+
+  # A daemon.json the installer cannot parse is never clobbered.
+  printf '{ not json' >"$daemon"
+  printf '{"runc":{"path":"runc"}}' >"$state"
+  run_probe >/dev/null 2>"$dir/bad.err" && { test_fail 'registration accepted an unparsable daemon.json'; return 1; }
+  assert_eq '{ not json' "$(cat "$daemon")" 'an unparsable daemon.json is left untouched' || return 1
+  grep -Fq 'not a JSON object the installer can edit' "$dir/bad.err" || {
+    test_fail "unexpected unparsable daemon.json failure: $(cat "$dir/bad.err")"
+    return 1
+  }
+  set_valid_inputs
+}
+
 test_containers_preflight_fails_closed() {
   test_begin 'containers preflight fails closed without the sandbox runtime'
   set_valid_inputs
@@ -11797,6 +12074,9 @@ INSTALLER_TESTS=(
   test_containers_preflight_fails_closed
   test_standalone_containers_inputs_env_and_compose
   test_standalone_public_tcp_inputs_and_env
+  test_fresh_install_defaults_apps_on
+  test_defaulted_apps_skip_without_runsc
+  test_runsc_registration_adds_required_flags
   test_host_change_backup_flag_changes
   test_host_change_backup_invocation_and_failure
   test_host_change_backup_skip_confirmation
