@@ -300,6 +300,46 @@ test('conditional requirements apply only when the condition value matches', asy
   )
 })
 
+test('every installer-generated secret is covered on upgrade', async () => {
+  // The installer mints INSTALLER_BUILTIN_SECRET_KEY_LIST on fresh installs,
+  // but an in-panel upgrade only sees this manifest. A key introduced after an
+  // installation existed must either be generated add-only here or fail the
+  // upgrade preflight loudly; otherwise an empty Compose default silently
+  // disables the feature it guards (as happened to traffic analytics).
+  const manifest = parseReleaseRequirements(
+    await readFile(new URL('../release-requirements.json', import.meta.url), 'utf8')
+  )
+  const installerConfig = await readFile(
+    new URL('../../../scripts/install/lib/config.sh', import.meta.url),
+    'utf8'
+  )
+  const listBody = installerConfig.match(/^INSTALLER_BUILTIN_SECRET_KEY_LIST=\(([^)]*)\)/m)?.[1]
+  assert.ok(listBody, 'installer declares INSTALLER_BUILTIN_SECRET_KEY_LIST')
+  const installerKeys = listBody.split(/\s+/).filter(Boolean)
+  assert.ok(installerKeys.some((key) => key.endsWith('_TRAFFIC_ANALYTICS_TOKEN')))
+
+  const covered = new Set([
+    ...manifest.requiredEnv.filter((entry) => entry.secret).map((entry) => entry.key),
+    ...manifest.generatedSecrets.map((entry) => entry.key),
+  ])
+  const uncovered = installerKeys.filter((key) => !covered.has(key))
+  assert.deepEqual(
+    uncovered,
+    [],
+    'installer-generated secrets missing from requiredEnv (secret) or generatedSecrets'
+  )
+  // Every generated secret mirrors an installer-minted 32-byte hex value used
+  // by default-profile services. Keys are matched by suffix, not as exact OF_*
+  // literals, so the error-code scanner does not mistake env names for codes.
+  for (const suffix of ['_TRAFFIC_ANALYTICS_TOKEN', '_BACKUP_TOKEN']) {
+    const entry = manifest.generatedSecrets.find((candidate) => candidate.key.endsWith(suffix))
+    assert.ok(entry, `*${suffix} is generated on upgrade`)
+    assert.ok(installerKeys.includes(entry.key), `${entry.key} is installer-generated`)
+    assert.equal(entry.length, 64, `${entry.key} matches the installer's 32-byte hex value`)
+    assert.deepEqual(entry.profiles, [], `${entry.key} is used by default-profile services`)
+  }
+})
+
 test('generatedSecrets schema is strict and profile-aware', () => {
   const manifest = parseReleaseRequirements(
     JSON.stringify({

@@ -147,6 +147,16 @@
       "profiles": ["update"]
     }
   ],
+  "generatedSecrets": [
+    {
+      "key": "PLANE_BACKUP_TOKEN",
+      "length": 64
+    },
+    {
+      "key": "OF_TRAFFIC_ANALYTICS_TOKEN",
+      "length": 64
+    }
+  ],
   "requiredFiles": [
     {
       "path": "${OPENFLARE_TRAEFIK_STATIC_CONFIG}"
