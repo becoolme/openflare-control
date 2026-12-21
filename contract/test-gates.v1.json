@@ -249,6 +249,12 @@
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
     },
     {
+      "file": "apps/plane/src/buildRegistryProxy.listen.test.ts",
+      "owner": "control-plane",
+      "environment": "openssl-cli",
+      "reason": "requires the real openssl CLI to mint the TLS certificate the extra listen port must serve"
+    },
+    {
       "file": "apps/plane/src/bundleQuota.e2e.test.ts",
       "owner": "plane",
       "environment": "scratch-postgres",

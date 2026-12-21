@@ -24,6 +24,7 @@ import { createServer as createHttpServer, request as httpRequest } from 'node:h
 import { createServer as createHttpsServer, request as httpsRequest } from 'node:https'
 import type { IncomingMessage, Server as HttpServer, ServerResponse } from 'node:http'
 import type { SecureContextOptions } from 'node:tls'
+import { createServer as createNetServer, type Server as NetServer } from 'node:net'
 import { readFileSync, realpathSync } from 'node:fs'
 import { createPrivateKey, X509Certificate } from 'node:crypto'
 import { Transform } from 'node:stream'
@@ -100,7 +101,11 @@ export type BuildRegistryLoadedConfig = Omit<BuildRegistryProxyConfig, 'currentR
   planeUrl: string
   listenHost: string
   listenPort: number
-  /** Extra ports the same shim serves inside its container network. */
+  /**
+   * Extra container ports that serve the same shim. In-network clients dial
+   * the registry by its configured name, and a bare hostname means port 443,
+   * so the shim must answer there as well as on its primary port.
+   */
   additionalListenPorts: number[]
 }
 
@@ -151,24 +156,6 @@ function integerFromEnv(
     throw new Error(`${name} must be between ${min} and ${max}`)
   }
   return value
-}
-
-function portListFromEnv(env: Record<string, string | undefined>, name: string): number[] {
-  const raw = env[name]
-  if (raw === undefined || raw === '') return []
-  const ports: number[] = []
-  for (const entry of raw.split(',')) {
-    const text = entry.trim()
-    if (!/^[0-9]+$/.test(text)) {
-      throw new Error(`${name} entries must be decimal integers`)
-    }
-    const port = Number(text)
-    if (!Number.isSafeInteger(port) || port < 1 || port > 65_535) {
-      throw new Error(`${name} entries must be between 1 and 65535`)
-    }
-    if (!ports.includes(port)) ports.push(port)
-  }
-  return ports
 }
 
 /**
@@ -238,6 +225,7 @@ export function loadBuildRegistryConfig(
     )
   }
 
+  const listenPort = integerFromEnv(env, 'BUILD_REGISTRY_LISTEN_PORT', 5000, 1, 65_535)
   const hostname = (env.BUILD_REGISTRY_HOSTNAME ?? env.PLANE_BUILD_REGISTRY_HOST ?? '')
     .trim()
     .toLowerCase()
@@ -270,9 +258,53 @@ export function loadBuildRegistryConfig(
     tlsFiles:
       tls !== null && certPath && keyPath ? { certFile: certPath, keyFile: keyPath } : undefined,
     listenHost: env.BUILD_REGISTRY_LISTEN_HOST ?? '0.0.0.0',
-    listenPort: integerFromEnv(env, 'BUILD_REGISTRY_LISTEN_PORT', 5000, 1, 65_535),
-    additionalListenPorts: portListFromEnv(env, 'BUILD_REGISTRY_ADDITIONAL_LISTEN_PORTS'),
+    listenPort,
+    additionalListenPorts: additionalListenPortsFromEnv(env, listenPort),
   }
+}
+
+/**
+ * Parse BUILD_REGISTRY_ADDITIONAL_LISTEN_PORTS: a comma-separated list of
+ * distinct ports other than the primary listen port. Empty means none.
+ */
+function additionalListenPortsFromEnv(
+  env: Record<string, string | undefined>,
+  listenPort: number
+): number[] {
+  const raw = env.BUILD_REGISTRY_ADDITIONAL_LISTEN_PORTS?.trim() ?? ''
+  if (raw === '') return []
+  const ports: number[] = []
+  for (const part of raw.split(',')) {
+    const value = part.trim()
+    const port = /^[0-9]{1,5}$/.test(value) ? Number(value) : Number.NaN
+    if (!Number.isInteger(port) || port < 1 || port > 65_535) {
+      throw new Error('BUILD_REGISTRY_ADDITIONAL_LISTEN_PORTS must list ports in 1..65535')
+    }
+    if (port === listenPort || ports.includes(port)) {
+      throw new Error(
+        'BUILD_REGISTRY_ADDITIONAL_LISTEN_PORTS must not repeat a port or the primary listen port'
+      )
+    }
+    ports.push(port)
+  }
+  return ports
+}
+
+/**
+ * Accept connections on an extra port and hand each socket to the shim
+ * server, so the extra port shares its TLS context (including hot reloads),
+ * token signer and request handling instead of running a second shim.
+ */
+export function forwardBuildRegistryListenPort(
+  server: HttpServer,
+  port: number,
+  host: string
+): NetServer {
+  const forwarder = createNetServer((socket) => {
+    server.emit('connection', socket)
+  })
+  forwarder.listen(port, host)
+  return forwarder
 }
 
 interface Authenticated {
@@ -1049,56 +1081,6 @@ export function createBuildRegistryServer(
   return server
 }
 
-const closeServer = (server: HttpServer): Promise<void> =>
-  new Promise<void>((resolve) => server.close(() => resolve()))
-
-/**
- * Bind every shim listener with one shared token signer. The reference
- * composition keeps its legacy registry port and additionally serves the
- * bare-host HTTPS port inside the container network; a token must therefore
- * mean the same thing on every listener. Startup is all-or-nothing: when a
- * later bind fails, already-bound listeners close again instead of leaving a
- * shim that only partially implements the configured endpoint contract.
- */
-export async function listenBuildRegistryServers(
-  config: BuildRegistryProxyConfig,
-  listenHost: string,
-  listenPorts: readonly number[]
-): Promise<HttpServer[]> {
-  const ports = [...new Set(listenPorts)]
-  if (ports.length === 0) throw new Error('at least one build registry listen port is required')
-  for (const port of ports) {
-    if (!Number.isSafeInteger(port) || port < 1 || port > 65_535) {
-      throw new Error(`build registry listen port is invalid: ${port}`)
-    }
-  }
-  const signer = createBuildRegistryTokenSigner({ service: config.serviceName })
-  const servers: HttpServer[] = []
-  try {
-    for (const port of ports) {
-      const server = createBuildRegistryServer(config, signer)
-      try {
-        await new Promise<void>((resolve, reject) => {
-          const onError = (error: Error) => reject(error)
-          server.once('error', onError)
-          server.listen(port, listenHost, () => {
-            server.removeListener('error', onError)
-            resolve()
-          })
-        })
-      } catch (error) {
-        await closeServer(server)
-        throw error
-      }
-      servers.push(server)
-    }
-    return servers
-  } catch (error) {
-    await Promise.all(servers.map((server) => closeServer(server)))
-    throw error
-  }
-}
-
 function isDirectRun(): boolean {
   const entrypoint = process.argv[1]
   if (!entrypoint) return false
@@ -1120,35 +1102,32 @@ function start(): void {
       credentialSecret: loaded.credentialSecret,
     }),
   }
-  const listenPorts = [...new Set([listenPort, ...additionalListenPorts])]
-  void listenBuildRegistryServers(config, listenHost, listenPorts).then(
-    (servers) => {
-      console.log(
-        `build-registry auth shim listening on ${listenPorts
-          .map((port) => `${listenHost}:${port}`)
-          .join(', ')} ` +
-          `(upstream ${config.upstreamUrl}, storage ${config.storageDir}, ` +
-          `team quota ${config.teamStorageQuotaBytes} bytes, tls ${config.tls ? 'on' : 'off'})`
-      )
-      let closing = false
-      const shutdown = (): void => {
-        if (closing) return
-        closing = true
-        void Promise.all(servers.map((server) => closeServer(server))).then(() => process.exit(0))
-        setTimeout(() => process.exit(1), 10_000).unref()
-      }
-      process.on('SIGTERM', shutdown)
-      process.on('SIGINT', shutdown)
-    },
-    (error) => {
-      console.error(
-        `build-registry auth shim failed to start: ${
-          error instanceof Error ? error.message : String(error)
-        }`
-      )
-      process.exitCode = 1
-    }
-  )
+  const server = createBuildRegistryServer(config)
+  const forwarders = additionalListenPorts.map((port) => {
+    const forwarder = forwardBuildRegistryListenPort(server, port, listenHost)
+    // A port the shim cannot bind is a broken deployment, not a degraded
+    // one: in-network clients dialing it would fail every push.
+    forwarder.on('error', (error) => {
+      console.error(`build-registry auth shim cannot listen on ${listenHost}:${port}:`, error)
+      process.exit(1)
+    })
+    return forwarder
+  })
+  server.listen(listenPort, listenHost, () => {
+    const ports = [listenPort, ...additionalListenPorts].join(',')
+    console.log(
+      `build-registry auth shim listening on ${listenHost}:${ports} ` +
+        `(upstream ${config.upstreamUrl}, storage ${config.storageDir}, ` +
+        `team quota ${config.teamStorageQuotaBytes} bytes, tls ${config.tls ? 'on' : 'off'})`
+    )
+  })
+  const shutdown = (): void => {
+    for (const forwarder of forwarders) forwarder.close()
+    server.close(() => process.exit(0))
+    setTimeout(() => process.exit(1), 10_000).unref()
+  }
+  process.on('SIGTERM', shutdown)
+  process.on('SIGINT', shutdown)
 }
 
 if (isDirectRun()) start()
