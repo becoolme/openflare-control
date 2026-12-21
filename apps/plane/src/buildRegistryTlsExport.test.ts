@@ -2,7 +2,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { linkSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { BUILD_REGISTRY_TLS_MARKER, exportBuildRegistryTls } from './buildRegistryTlsExport.js'
+import {
+  BUILD_REGISTRY_TLS_MARKER,
+  buildRegistryTlsHostnameFromEnv,
+  exportBuildRegistryTls,
+} from './buildRegistryTlsExport.js'
 import { parseAcmeJson, planAcmeImport } from './acmeImport.js'
 
 const dirs: string[] = []
@@ -51,6 +55,14 @@ afterEach(() => {
 })
 
 describe('buildRegistryTlsExport', () => {
+  it('drops a legacy host:port from the configured registry hostname', () => {
+    expect(buildRegistryTlsHostnameFromEnv(undefined)).toBe('')
+    expect(buildRegistryTlsHostnameFromEnv(' registry.example.com ')).toBe('registry.example.com')
+    expect(buildRegistryTlsHostnameFromEnv('registry.example.com:5000')).toBe(
+      'registry.example.com'
+    )
+  })
+
   it('fills empty installer placeholders in place and then converges', () => {
     const dir = tempDir()
     const config = paths(dir)

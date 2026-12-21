@@ -13,6 +13,7 @@ import {
   rewriteFixtureEnv,
   runFixture,
 } from './all-in-one-reconcile-fixture.mjs'
+import { edgeRegistryHost } from '../lib/all-in-one-reconcile-ingress.mjs'
 
 // --- Optional build-registry ingress lifecycle ---
 //
@@ -220,4 +221,33 @@ test('post-publish compose failure restores a removed stale registry route', () 
     'stale registry\n',
     'the removed stale route is restored because the whole transaction rolls back'
   )
+})
+
+test('a legacy host:port registry value upgrades onto the bare edge host', () => {
+  // Builds set up by hand before the edge route stored host:5000 and carried
+  // the bare name in PLANE_BUILD_REGISTRY_HOSTNAME; an upgrade must route the
+  // bare host on 443 instead of failing validation.
+  const fixture = makeFixture({ builds: true })
+  rewriteFixtureEnv(fixture, [
+    [
+      'PLANE_BUILD_REGISTRY_HOST=registry.example.com',
+      'PLANE_BUILD_REGISTRY_HOST=registry.example.com:5000',
+    ],
+  ])
+  const { result } = runFixture(fixture)
+  assert.equal(result.input.buildRegistryHost, 'registry.example.com')
+  const route = readFileSync(join(fixture.dynamicDir, 'build-registry.yml'), 'utf8')
+  assert.match(route, /Host\(`registry\.example\.com`\)/)
+  assert.equal(route.includes(':5000`'), false, 'the legacy port never reaches the route rule')
+})
+
+test('edgeRegistryHost strips a legacy port and prefers a bare HOSTNAME', () => {
+  assert.equal(edgeRegistryHost('registry.example.com', ''), 'registry.example.com')
+  assert.equal(edgeRegistryHost('registry.example.com:5000', null), 'registry.example.com')
+  assert.equal(
+    edgeRegistryHost('registry.example.com:5000', 'registry.example.com'),
+    'registry.example.com'
+  )
+  assert.equal(edgeRegistryHost('registry.example.com:5000', 'other:5000'), 'registry.example.com')
+  assert.equal(edgeRegistryHost(null, null), null)
 })

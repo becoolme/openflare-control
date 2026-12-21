@@ -1680,9 +1680,13 @@ test_builds_bootstrap_inputs_and_validation() {
   validate_input_configuration
   OPENFLARE_ENABLE_BUILDS=1
 
-  # Shape: ports, schemes and single labels are not registry hostnames.
+  # Shape: ports, schemes and single labels are not registry hostnames. An
+  # operator-supplied host:port is refused; only a stored legacy value is
+  # migrated (test_builds_legacy_registry_port_migrates_on_reconfigure).
   PLANE_BUILD_REGISTRY_HOST=registry.example.com:5000
+  INPUT_EXPLICIT_PLANE_BUILD_REGISTRY_HOST=1
   expect_failure_with 'must be a hostname, not a URL or address with a port' validate_input_configuration || return 1
+  INPUT_EXPLICIT_PLANE_BUILD_REGISTRY_HOST=0
   PLANE_BUILD_REGISTRY_HOST='https://registry.example.com'
   expect_failure_with 'PLANE_BUILD_REGISTRY_HOST' validate_input_configuration || return 1
   PLANE_BUILD_REGISTRY_HOST=registry
@@ -1723,6 +1727,49 @@ test_builds_bootstrap_inputs_and_validation() {
   OPENFLARE_ENABLE_BUILDS=1
   PLANE_BUILD_REGISTRY_HOST=registry.other-example.com
   validate_input_configuration
+}
+
+test_builds_legacy_registry_port_migrates_on_reconfigure() {
+  test_begin 'builds reconfigure: a stored legacy host:port registry value migrates to the bare edge host'
+  set_valid_inputs
+  INSTALLER_DRY_RUN=0
+  use_isolated_install_paths builds-legacy-port
+  OPENFLARE_ENABLE_BUILDS=1
+  PLANE_BUILD_REGISTRY_HOST=registry.example.com
+  validate_input_configuration
+  prepare_config_layout
+  write_env_configuration
+
+  # Builds set up by hand before the edge route stored host:5000, with the
+  # bare name carried in PLANE_BUILD_REGISTRY_HOSTNAME.
+  local legacy_env="$TEST_TMP/builds-legacy-port.env"
+  sed 's/^PLANE_BUILD_REGISTRY_HOST=registry\.example\.com$/PLANE_BUILD_REGISTRY_HOST=registry.example.com:5000/' \
+    "$OPENFLARE_ENV_FILE" >"$legacy_env"
+  cat "$legacy_env" >"$OPENFLARE_ENV_FILE"
+  assert_file_line "$OPENFLARE_ENV_FILE" 'PLANE_BUILD_REGISTRY_HOST=registry.example.com:5000' || return 1
+
+  INSTALLER_RECONFIGURE=1
+  PLANE_BUILD_REGISTRY_HOST=''
+  OPENFLARE_ENABLE_BUILDS=0
+  INPUT_EXPLICIT_PLANE_BUILD_REGISTRY_HOST=0
+  reconfigure_load_existing_nonsecrets
+  assert_eq registry.example.com:5000 "$PLANE_BUILD_REGISTRY_HOST" 'reconfigure loads the stored legacy value' || return 1
+
+  local log_file="$TEST_TMP/builds-legacy-port.log"
+  validate_input_configuration 2>"$log_file" || {
+    test_fail "reconfigure with a stored host:port registry value failed: $(cat "$log_file")"; return 1; }
+  assert_eq registry.example.com "$PLANE_BUILD_REGISTRY_HOST" 'stored host:port migrates to the bare host' || return 1
+  grep -Fq 'migrating stored registry.example.com:5000 to registry.example.com' "$log_file" || {
+    test_fail "legacy registry migration notice missing: $(cat "$log_file")"; return 1; }
+
+  write_env_configuration
+  assert_file_line "$OPENFLARE_ENV_FILE" 'PLANE_BUILD_REGISTRY_HOST=registry.example.com' || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'PLANE_BUILD_REGISTRY_HOSTNAME=registry.example.com' || return 1
+  if grep -q '^PLANE_BUILD_REGISTRY_HOST.*:5000' "$OPENFLARE_ENV_FILE"; then
+    test_fail 'the legacy registry port survived the reconfigure env write'
+    return 1
+  fi
+  INSTALLER_RECONFIGURE=0
 }
 
 test_builds_secret_generation_and_preservation() {
@@ -12067,6 +12114,7 @@ INSTALLER_TESTS=(
   test_containers_inputs_env_and_compose
   test_builds_runtime_inputs_env_and_compose
   test_builds_bootstrap_inputs_and_validation
+  test_builds_legacy_registry_port_migrates_on_reconfigure
   test_builds_secret_generation_and_preservation
   test_standalone_trust_preflight
   test_trust_tightening_preflight_leaves_env_untouched

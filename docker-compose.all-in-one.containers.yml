@@ -66,8 +66,8 @@
 # trust recipe before enabling it):
 #   COMPOSE_PROFILES=containers,builds
 #   PLANE_IMAGE_BUILDS=1
-#   PLANE_BUILD_REGISTRY_HOST=registry.example.com:5000
-#   PLANE_BUILD_REGISTRY_HOSTNAME=registry.example.com   # when HOST has :port
+#   PLANE_BUILD_REGISTRY_HOST=registry.example.com     # bare host, served on the HTTPS edge (443)
+#   PLANE_BUILD_REGISTRY_HOSTNAME=registry.example.com
 #   OPENFLARE_BUILD_RUNNER_TOKEN_SOURCE=/absolute/path/to/build_runner_token
 #   PLANE_BUILD_RUNNER_TOKEN_FILE=/run/secrets/build_runner_token
 #   OPENFLARE_BUILD_REGISTRY_CREDENTIAL_SECRET_SOURCE=/absolute/path/to/build_registry_credential_secret

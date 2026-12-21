@@ -159,6 +159,20 @@ function selectCandidate(
 }
 
 /**
+ * The registry hostname the export targets, from BUILD_REGISTRY_TLS_HOSTNAME.
+ * Compose fills it from PLANE_BUILD_REGISTRY_HOSTNAME, falling back to
+ * PLANE_BUILD_REGISTRY_HOST; builds set up by hand before the edge route
+ * stored that as host:port (the old docs suggested host:5000). The edge
+ * certificate covers the bare name, so a trailing port is dropped here rather
+ * than failing every export pass until the installer migrates the value.
+ */
+export function buildRegistryTlsHostnameFromEnv(value: string | undefined): string {
+  const trimmed = (value ?? '').trim()
+  const legacy = /^([^:/\s]+):[0-9]{1,5}$/.exec(trimmed)
+  return legacy?.[1] ?? trimmed
+}
+
+/**
  * One export pass. Missing or not-yet-issued ACME material is a normal
  * bootstrap state (`pending`), not a convergence failure: the installer
  * triggers first issuance only after the edge and materializer are running.

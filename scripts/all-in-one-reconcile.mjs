@@ -40,6 +40,7 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   ReconcileError,
+  buildRegistryEdgeHost,
   containsTemplateMarker,
   fail,
   parseStrictEnableFlag,
@@ -469,9 +470,7 @@ export function extractReconcileConfig({ values, envFile, configRoot, targetVers
     envValue(values, 'OPENFLARE_ENABLE_BUILDS'),
     'OPENFLARE_ENABLE_BUILDS'
   )
-  const buildRegistryHost = buildsEnabled
-    ? requiredEnv(values, 'PLANE_BUILD_REGISTRY_HOST', missing)
-    : ''
+  const buildRegistryHost = buildsEnabled ? buildRegistryEdgeHost(values, missing) : ''
 
   if (missing.length) {
     fail(

@@ -903,6 +903,17 @@ validate_builds_inputs_or_die() {
   fi
   [[ -n ${PLANE_BUILD_REGISTRY_HOST:-} ]] || \
     die_input 'E_BUILDS_INPUT' '--enable-builds requires --build-registry-host (or a stored PLANE_BUILD_REGISTRY_HOST on reconfigure)'
+  # Installs whose builds were set up by hand before the edge route existed
+  # stored the registry as host:port (the old docs suggested host:5000, with
+  # PLANE_BUILD_REGISTRY_HOSTNAME carrying the bare name). The registry now
+  # lives on the bare host behind the HTTPS edge, so a stored port is migrated
+  # away instead of failing reconfigure/upgrade; an explicit --build-registry-host
+  # with a port is still refused below.
+  if ! input_is_explicit PLANE_BUILD_REGISTRY_HOST && \
+     [[ $PLANE_BUILD_REGISTRY_HOST =~ ^([^:/[:space:]]+):[0-9]{1,5}$ ]]; then
+    log_info "PLANE_BUILD_REGISTRY_HOST: migrating stored $PLANE_BUILD_REGISTRY_HOST to ${BASH_REMATCH[1]} (the registry is now served on the HTTPS edge, port 443)"
+    PLANE_BUILD_REGISTRY_HOST=${BASH_REMATCH[1]}
+  fi
   normalize_hostname_or_die "$PLANE_BUILD_REGISTRY_HOST" PLANE_BUILD_REGISTRY_HOST
   PLANE_BUILD_REGISTRY_HOST=$NORMALIZED_HOSTNAME
   validate_fqdn_or_die PLANE_BUILD_REGISTRY_HOST "$PLANE_BUILD_REGISTRY_HOST"

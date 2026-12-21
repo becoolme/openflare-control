@@ -71,6 +71,28 @@ export function validateManagementHost(host, key, workerBaseDomain) {
 // reserve-labelled instead). The rules mirror the installer input validation
 // exactly so an operator-edited env file cannot weaken the exact-host
 // ingress contract during an upgrade.
+// Builds set up by hand before the edge route stored the registry as
+// host:port (the old docs suggested host:5000) with PLANE_BUILD_REGISTRY_HOSTNAME
+// carrying the bare name. The edge route is always the bare host on 443, so
+// an upgrade derives it from the legacy value instead of failing validation;
+// the installer migrates the stored value itself on the next reconfigure.
+export function edgeRegistryHost(host, hostname) {
+  if (typeof host !== 'string') return host
+  const legacy = /^([^:/\s]+):[0-9]{1,5}$/.exec(host)
+  if (!legacy) return host
+  if (typeof hostname === 'string' && hostname !== '' && !hostname.includes(':')) return hostname
+  return legacy[1]
+}
+
+// Required PLANE_BUILD_REGISTRY_HOST from the env map, legacy port removed.
+export function buildRegistryEdgeHost(values, missing) {
+  const host = values.has('PLANE_BUILD_REGISTRY_HOST')
+    ? values.get('PLANE_BUILD_REGISTRY_HOST')
+    : null
+  if (host === null || host === '') missing.push('PLANE_BUILD_REGISTRY_HOST')
+  return edgeRegistryHost(host, values.get('PLANE_BUILD_REGISTRY_HOSTNAME') ?? null)
+}
+
 export function validateExactIngressHost(input, key, host) {
   validateHostname(host, key)
   if (host === input.baseDomain) {

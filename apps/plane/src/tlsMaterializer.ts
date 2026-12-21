@@ -30,6 +30,7 @@ import { createHash } from 'node:crypto'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  buildRegistryTlsHostnameFromEnv,
   exportBuildRegistryTls,
   type BuildRegistryTlsExportConfig,
   type BuildRegistryTlsExportResult,
@@ -472,7 +473,9 @@ function start(): void {
     process.env.TLA_MATERIALIZER_POLL_MS ?? process.env.POLL_INTERVAL_MS ?? 30_000
   )
   const failureMarker = env('TLS_MATERIALIZER_FAILURE_FILE', DEFAULT_FAILURE_MARKER)
-  const buildRegistryHostname = process.env.BUILD_REGISTRY_TLS_HOSTNAME ?? ''
+  const buildRegistryHostname = buildRegistryTlsHostnameFromEnv(
+    process.env.BUILD_REGISTRY_TLS_HOSTNAME
+  )
   const buildRegistryTls = buildRegistryHostname
     ? {
         hostname: buildRegistryHostname,
