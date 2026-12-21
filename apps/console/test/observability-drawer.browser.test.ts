@@ -123,13 +123,27 @@ describe.skipIf(!run)('observability invocation drawer browser e2e', { timeout: 
     return page.locator('[aria-label="Invocation detail"]')
   }
 
+  // The log list renders once from the URL filters and again when the team
+  // scope resolves; a click on the first render's row can land on a row that
+  // is being replaced and open nothing. Click again until the drawer opens.
+  async function openDrawerFromFirstRow(page: Page) {
+    for (let attempt = 1; ; attempt++) {
+      await page.locator('tbody tr').first().click()
+      try {
+        await drawer(page).waitFor({ state: 'visible', timeout: 3_000 })
+        return
+      } catch (err) {
+        if (attempt >= 4) throw err
+      }
+    }
+  }
+
   it('opens from a request row with the summary, geo, headers, version and timeline', async () => {
     const page = await openPage(`/observability/logs?workers=${encodeURIComponent(workerId)}`)
     await expect
       .poll(async () => page.locator('tbody tr').count(), { timeout: 10_000 })
       .toBeGreaterThan(0)
-    await page.locator('tbody tr').first().click()
-    await drawer(page).waitFor({ state: 'visible' })
+    await openDrawerFromFirstRow(page)
     // The drawer opens before the invocation detail request settles; read it
     // once the timeline has rendered instead of the Loading placeholder.
     await drawer(page).getByText('checkout failed').waitFor()
@@ -161,8 +175,7 @@ describe.skipIf(!run)('observability invocation drawer browser e2e', { timeout: 
   it('closes on Escape and reopens from a direct link', async () => {
     const page = await openPage(`/observability/logs?workers=${encodeURIComponent(workerId)}`)
     await page.locator('tbody tr').first().waitFor({ timeout: 10_000 })
-    await page.locator('tbody tr').first().click()
-    await drawer(page).waitFor({ state: 'visible' })
+    await openDrawerFromFirstRow(page)
     await page.keyboard.press('Escape')
     await drawer(page).waitFor({ state: 'hidden' })
     await expect.poll(() => new URL(page.url()).searchParams.get('invocation')).toBeNull()
