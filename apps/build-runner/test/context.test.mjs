@@ -248,6 +248,32 @@ test('a truncated archive is rejected', async () => {
   })
 })
 
+test('a gzip stream cut short is BUILD_CONTEXT_INTEGRITY, not an internal error', async () => {
+  // A body that stops mid-stream is what a truncated transfer looks like.
+  // Node surfaces it as a bare zlib error (Z_BUF_ERROR); the extractor must
+  // classify it as a context integrity verdict so the plane reports a
+  // diagnosable failure instead of RUNNER_INTERNAL_ERROR.
+  const archive = gzipContext(tar([tarEntry({ name: 'file' }, Buffer.from('body'))]))
+  const truncated = archive.subarray(0, Math.floor(archive.byteLength / 2))
+  const claim = buildClaim({
+    context: { sha256: sha256(archive), bytes: archive.byteLength },
+  })
+  await withDestination(async (destination) => {
+    const extractor = new BuildContextExtractor()
+    await assert.rejects(
+      () =>
+        extractor.extract({
+          claim,
+          destination,
+          signal: new AbortController().signal,
+          download: async () => ({ stream: source(truncated), sha256: null, bytes: null }),
+        }),
+      (error) => isRunnerError(error, 'BUILD_CONTEXT_INTEGRITY')
+    )
+    await assert.rejects(() => stat(destination))
+  })
+})
+
 test('the extractor checks the advertised digest and size before writing', async () => {
   const archive = gzipContext(tar([tarEntry({ name: 'file' }, Buffer.from('x'))]))
   const claim = buildClaim({ context: { sha256: sha256(archive), bytes: archive.byteLength } })

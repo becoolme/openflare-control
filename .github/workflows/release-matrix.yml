@@ -156,6 +156,13 @@ jobs:
       OF_R2_BINDING_SECRET_KEY: bp-e2e-r2-binding-secret-01
       OPENFLARE_DIR: ${{ github.workspace }}/openflare
       OPENFLARE_CONFIG_ROOT: ${{ github.workspace }}/aio-bp-config
+      # The build runner owns these roots and refuses anything that is not its
+      # own mode-0700 directory. They live outside OPENFLARE_CONFIG_ROOT on
+      # purpose: the updater mounts that root at /config-root and writes there
+      # as gid 10002, which re-groups every directory beneath it (observed as
+      # 0770/10002 after `docker compose up`, after the chmod below had set
+      # 0700/1000). A dedicated root cannot be re-grouped by that mount.
+      OPENFLARE_BUILD_STATE_ROOT: ${{ github.workspace }}/aio-bp-state
       OF_CELL_ID: aio-bp-e2e
       # Same order the installer/updater use: base, containers and standalone
       # overlays, then the source-build and lane overlays.
@@ -217,8 +224,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$OPENFLARE_CONFIG_ROOT/secrets" \
-            "$OPENFLARE_CONFIG_ROOT/build-runner-workspace" \
-            "$OPENFLARE_CONFIG_ROOT/build-runner-cache" \
+            "$OPENFLARE_BUILD_STATE_ROOT/build-runner-workspace" \
+            "$OPENFLARE_BUILD_STATE_ROOT/build-runner-cache" \
             "$OPENFLARE_CONFIG_ROOT/fixture-github"
           printf 'postgresql://of:%s@postgres:5432/of_plane' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
           chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
@@ -292,10 +299,10 @@ jobs:
           rm -rf "$work"
           # Restrict the mode while the runner still owns the directories;
           # after the chown to the build runner's uid only root can chmod.
-          chmod 0700 "$OPENFLARE_CONFIG_ROOT/build-runner-workspace" \
-            "$OPENFLARE_CONFIG_ROOT/build-runner-cache"
-          sudo chown -R 1000:1000 "$OPENFLARE_CONFIG_ROOT/build-runner-workspace" \
-            "$OPENFLARE_CONFIG_ROOT/build-runner-cache"
+          chmod 0700 "$OPENFLARE_BUILD_STATE_ROOT/build-runner-workspace" \
+            "$OPENFLARE_BUILD_STATE_ROOT/build-runner-cache"
+          sudo chown -R 1000:1000 "$OPENFLARE_BUILD_STATE_ROOT/build-runner-workspace" \
+            "$OPENFLARE_BUILD_STATE_ROOT/build-runner-cache"
           # The git-runner process is root and refuses a workspace root that is
           # not its own mode-0700 directory. Without an explicit source the host
           # daemon would create the default bind source 0755, as the installer
@@ -309,8 +316,8 @@ jobs:
             echo "OPENFLARE_BUILD_REGISTRY_TLS_CERT_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_cert"
             echo "OPENFLARE_BUILD_REGISTRY_TLS_KEY_SOURCE=$OPENFLARE_CONFIG_ROOT/secrets/build_registry_tls_key"
             echo "OPENFLARE_BUILD_PIPELINE_CA_SOURCE=$OPENFLARE_CONFIG_ROOT/build-registry-ca.crt"
-            echo "OPENFLARE_BUILD_RUNNER_WORKSPACE_SOURCE=$OPENFLARE_CONFIG_ROOT/build-runner-workspace"
-            echo "OPENFLARE_BUILD_RUNNER_CACHE_SOURCE=$OPENFLARE_CONFIG_ROOT/build-runner-cache"
+            echo "OPENFLARE_BUILD_RUNNER_WORKSPACE_SOURCE=$OPENFLARE_BUILD_STATE_ROOT/build-runner-workspace"
+            echo "OPENFLARE_BUILD_RUNNER_CACHE_SOURCE=$OPENFLARE_BUILD_STATE_ROOT/build-runner-cache"
             echo "OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE=$OPENFLARE_CONFIG_ROOT/git-runner-workspace"
             echo "GIT_RUNNER_WORKSPACE_ROOT=$OPENFLARE_CONFIG_ROOT/git-runner-workspace"
           } >> "$GITHUB_ENV"

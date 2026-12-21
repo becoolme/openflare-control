@@ -207,6 +207,25 @@ test('git base environment is a whitelist and cannot inherit runner secrets', ()
   assert.equal(env.GIT_CONFIG_VALUE_0, 'false')
 })
 
+test('a private CA path is forwarded to git and nothing else about trust changes', () => {
+  const withCa = gitBaseEnvironment('/tmp/home', {
+    PATH: '/bin',
+    GIT_SSL_CAINFO: '/run/lane-ca/ca.crt',
+  })
+  assert.equal(withCa.GIT_SSL_CAINFO, '/run/lane-ca/ca.crt')
+  // The system and global config stay disabled: the forwarded path is the
+  // only trust source the child gets.
+  assert.equal(withCa.GIT_CONFIG_NOSYSTEM, '1')
+  assert.equal(withCa.GIT_CONFIG_SYSTEM, '/dev/null')
+  assert.equal(withCa.GIT_CONFIG_GLOBAL, '/dev/null')
+
+  const withoutCa = gitBaseEnvironment('/tmp/home', { PATH: '/bin' })
+  assert.equal(withoutCa.GIT_SSL_CAINFO, undefined)
+
+  const emptyCa = gitBaseEnvironment('/tmp/home', { PATH: '/bin', GIT_SSL_CAINFO: '' })
+  assert.equal(emptyCa.GIT_SSL_CAINFO, undefined)
+})
+
 test('repository coordinates that could act as git options or other transports are rejected', () => {
   for (const owner of ['-oops', '--upload-pack=touch', 'a b', 'ext::sh', 'file:', 'a/b', 'x-']) {
     assert.equal(isValidGitHubOwner(owner), false, owner)

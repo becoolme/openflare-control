@@ -86,6 +86,20 @@ function contextIntegrity(message) {
 }
 
 /**
+ * Node reports zlib failures with an `errno` and a `code` from the zlib error
+ * table (Z_BUF_ERROR, Z_DATA_ERROR, ...). Recognising them here keeps a
+ * truncated context from being reported as an internal runner fault.
+ *
+ * @param {unknown} error
+ * @returns {error is { code: string, errno?: number }}
+ */
+function isZlibError(error) {
+  if (!error || typeof error !== 'object') return false
+  const code = /** @type {{ code?: unknown }} */ (error).code
+  return typeof code === 'string' && /^Z_[A-Z_]+$/.test(code)
+}
+
+/**
  * @typedef {object} ExtractedContext
  * @property {string} sha256 verified lowercase hex SHA-256 of the compressed bytes
  * @property {number} bytes compressed byte count
@@ -742,6 +756,16 @@ export async function extractBuildContext(input) {
     } catch (error) {
       output.destroy()
       await run.catch(() => {})
+      // A gzip stream that ends early surfaces as a bare zlib error
+      // (Z_BUF_ERROR, errno -5) and would otherwise reach the caller as
+      // RUNNER_INTERNAL_ERROR. The context is corrupt or truncated, which is
+      // an integrity verdict the plane and the operator can act on.
+      if (!(error instanceof RunnerError) && isZlibError(error)) {
+        throw contextIntegrity(
+          `build context gzip stream is truncated or corrupt (${error.code}): ` +
+            `${compressedBytes} compressed bytes read before the failure`
+        )
+      }
       throw error
     }
     await extractor.finish()
