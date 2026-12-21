@@ -24,6 +24,7 @@ import { createServer as createHttpServer, request as httpRequest } from 'node:h
 import { createServer as createHttpsServer, request as httpsRequest } from 'node:https'
 import type { IncomingMessage, Server as HttpServer, ServerResponse } from 'node:http'
 import type { SecureContextOptions } from 'node:tls'
+import { createServer as createNetServer, type Server as NetServer } from 'node:net'
 import { readFileSync, realpathSync } from 'node:fs'
 import { createPrivateKey, X509Certificate } from 'node:crypto'
 import { Transform } from 'node:stream'
@@ -100,6 +101,12 @@ export type BuildRegistryLoadedConfig = Omit<BuildRegistryProxyConfig, 'currentR
   planeUrl: string
   listenHost: string
   listenPort: number
+  /**
+   * Extra container ports that serve the same shim. In-network clients dial
+   * the registry by its configured name, and a bare hostname means port 443,
+   * so the shim must answer there as well as on its primary port.
+   */
+  additionalListenPorts: number[]
 }
 
 function readSecretFromEnv(
@@ -218,6 +225,7 @@ export function loadBuildRegistryConfig(
     )
   }
 
+  const listenPort = integerFromEnv(env, 'BUILD_REGISTRY_LISTEN_PORT', 5000, 1, 65_535)
   const hostname = (env.BUILD_REGISTRY_HOSTNAME ?? env.PLANE_BUILD_REGISTRY_HOST ?? '')
     .trim()
     .toLowerCase()
@@ -250,8 +258,53 @@ export function loadBuildRegistryConfig(
     tlsFiles:
       tls !== null && certPath && keyPath ? { certFile: certPath, keyFile: keyPath } : undefined,
     listenHost: env.BUILD_REGISTRY_LISTEN_HOST ?? '0.0.0.0',
-    listenPort: integerFromEnv(env, 'BUILD_REGISTRY_LISTEN_PORT', 5000, 1, 65_535),
+    listenPort,
+    additionalListenPorts: additionalListenPortsFromEnv(env, listenPort),
   }
+}
+
+/**
+ * Parse BUILD_REGISTRY_ADDITIONAL_LISTEN_PORTS: a comma-separated list of
+ * distinct ports other than the primary listen port. Empty means none.
+ */
+function additionalListenPortsFromEnv(
+  env: Record<string, string | undefined>,
+  listenPort: number
+): number[] {
+  const raw = env.BUILD_REGISTRY_ADDITIONAL_LISTEN_PORTS?.trim() ?? ''
+  if (raw === '') return []
+  const ports: number[] = []
+  for (const part of raw.split(',')) {
+    const value = part.trim()
+    const port = /^[0-9]{1,5}$/.test(value) ? Number(value) : Number.NaN
+    if (!Number.isInteger(port) || port < 1 || port > 65_535) {
+      throw new Error('BUILD_REGISTRY_ADDITIONAL_LISTEN_PORTS must list ports in 1..65535')
+    }
+    if (port === listenPort || ports.includes(port)) {
+      throw new Error(
+        'BUILD_REGISTRY_ADDITIONAL_LISTEN_PORTS must not repeat a port or the primary listen port'
+      )
+    }
+    ports.push(port)
+  }
+  return ports
+}
+
+/**
+ * Accept connections on an extra port and hand each socket to the shim
+ * server, so the extra port shares its TLS context (including hot reloads),
+ * token signer and request handling instead of running a second shim.
+ */
+export function forwardBuildRegistryListenPort(
+  server: HttpServer,
+  port: number,
+  host: string
+): NetServer {
+  const forwarder = createNetServer((socket) => {
+    server.emit('connection', socket)
+  })
+  forwarder.listen(port, host)
+  return forwarder
 }
 
 interface Authenticated {
@@ -1041,7 +1094,7 @@ function isDirectRun(): boolean {
 
 function start(): void {
   const loaded = loadBuildRegistryConfig()
-  const { planeUrl, listenHost, listenPort, ...proxySettings } = loaded
+  const { planeUrl, listenHost, listenPort, additionalListenPorts, ...proxySettings } = loaded
   const config: BuildRegistryProxyConfig = {
     ...proxySettings,
     currentRevisionForTeam: createHttpBuildRegistryCurrentRevisionLookup({
@@ -1050,14 +1103,26 @@ function start(): void {
     }),
   }
   const server = createBuildRegistryServer(config)
+  const forwarders = additionalListenPorts.map((port) => {
+    const forwarder = forwardBuildRegistryListenPort(server, port, listenHost)
+    // A port the shim cannot bind is a broken deployment, not a degraded
+    // one: in-network clients dialing it would fail every push.
+    forwarder.on('error', (error) => {
+      console.error(`build-registry auth shim cannot listen on ${listenHost}:${port}:`, error)
+      process.exit(1)
+    })
+    return forwarder
+  })
   server.listen(listenPort, listenHost, () => {
+    const ports = [listenPort, ...additionalListenPorts].join(',')
     console.log(
-      `build-registry auth shim listening on ${listenHost}:${listenPort} ` +
+      `build-registry auth shim listening on ${listenHost}:${ports} ` +
         `(upstream ${config.upstreamUrl}, storage ${config.storageDir}, ` +
         `team quota ${config.teamStorageQuotaBytes} bytes, tls ${config.tls ? 'on' : 'off'})`
     )
   })
   const shutdown = (): void => {
+    for (const forwarder of forwarders) forwarder.close()
     server.close(() => process.exit(0))
     setTimeout(() => process.exit(1), 10_000).unref()
   }

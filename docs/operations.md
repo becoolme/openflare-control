@@ -949,6 +949,10 @@ unchanged and starts none of these services. Three services start together:
   revision bump retires older passwords immediately without mounting a
   control-plane database credential in the shim. It publishes
   `${BUILD_REGISTRY_BIND:-127.0.0.1}:${BUILD_REGISTRY_PORT:-5000}`.
+  Inside the container it listens on 5000 and also on 443
+  (`BUILD_REGISTRY_ADDITIONAL_LISTEN_PORTS`): the runner, BuildKit and the
+  plane dial `PLANE_BUILD_REGISTRY_HOST` through its `builds` network alias,
+  and a bare hostname means port 443. Port 443 is never published.
 - `build-runner` — the image build executor above, on the `builds` network
   with the plane and the shim.
 

@@ -474,6 +474,15 @@ services:
       BUILD_REGISTRY_TLS_KEY_FILE: /run/secrets/build_registry_tls_key
       BUILD_REGISTRY_ALLOW_INSECURE_HTTP: ${BUILD_REGISTRY_ALLOW_INSECURE_HTTP:-0}
       BUILD_REGISTRY_LISTEN_PORT: '5000'
+      # The runner, BuildKit and the plane dial the registry by its configured
+      # name, which the `builds` alias below resolves to this container. A
+      # bare hostname (the installer default) means port 443, so the shim
+      # answers there too; 5000 stays for the edge route, the published port
+      # and legacy host:5000 settings.
+      BUILD_REGISTRY_ADDITIONAL_LISTEN_PORTS: '443'
+    # Lets the unprivileged shim bind 443 inside its own network namespace.
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: '443'
     secrets:
       - build_registry_credential_secret
       - build_registry_tls_cert

@@ -843,8 +843,22 @@ describe('loadBuildRegistryConfig', () => {
     expect(config.serviceName).toBe('build-registry')
     expect(config.teamStorageQuotaBytes).toBe(10 * 1024 * 1024 * 1024)
     expect(config.listenPort).toBe(5000)
+    expect(config.additionalListenPorts).toEqual([])
     expect(config.planeUrl).toBe('http://plane:8787')
     expect(config.tls).toBeNull()
+  })
+
+  it('parses additional listen ports and refuses invalid or repeated ones', () => {
+    const config = loadBuildRegistryConfig({
+      ...baseEnv,
+      BUILD_REGISTRY_ADDITIONAL_LISTEN_PORTS: ' 443 , 8443 ',
+    })
+    expect(config.additionalListenPorts).toEqual([443, 8443])
+    for (const value of ['0', '65536', 'https', '443,,8443', '443,443', '5000']) {
+      expect(() =>
+        loadBuildRegistryConfig({ ...baseEnv, BUILD_REGISTRY_ADDITIONAL_LISTEN_PORTS: value })
+      ).toThrow(/BUILD_REGISTRY_ADDITIONAL_LISTEN_PORTS/)
+    }
   })
 
   it('requires a long credential secret', () => {
