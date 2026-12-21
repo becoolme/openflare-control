@@ -13,6 +13,21 @@ export async function verifyJsonBindings({ api, waitFor, ingress, cell, team, na
     )
     return response.body.data
   }
+  // Activation waits a bounded time for the cell ACK. 202 means the
+  // publication is signed but not yet acknowledged; `applied` then proves
+  // convergence of that exact revision. A rejected ACK is still a 409.
+  async function activate(versionId) {
+    const response = await api('POST', path + '/versions/' + versionId + '/activate', {})
+    assert.ok(
+      [200, 202].includes(response.status),
+      `activate ${versionId} -> ${response.status}: ${JSON.stringify(response.body?.error ?? response.body)}`
+    )
+    const result = response.body.data
+    assert.equal(result.versionId, versionId)
+    assert.ok(Number.isInteger(result.revision), 'activation must sign a publication')
+    if (response.status === 202) assert.equal(result.activated, false)
+    return result
+  }
   async function applied(revision) {
     await waitFor(
       () => probePublicationConverged({ data, root, revision }),
@@ -94,11 +109,7 @@ export default {fetch(_req,env) {
         timestamp: next.version.createdAt,
       },
     })
-    const restored = await data(
-      'POST',
-      path + '/versions/' + first.version.versionId + '/activate',
-      {}
-    )
+    const restored = await activate(first.version.versionId)
     await applied(restored.revision)
     await serves(original)
     return
@@ -120,11 +131,7 @@ export default {fetch(_req,env) {
     number: 0,
     text: 'unchanged',
   })
-  const rollback = await data(
-    'POST',
-    path + '/versions/' + first.version.versionId + '/activate',
-    {}
-  )
+  const rollback = await activate(first.version.versionId)
   await applied(rollback.revision)
   await serves(original)
 }
