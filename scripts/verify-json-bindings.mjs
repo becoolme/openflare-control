@@ -7,7 +7,10 @@ export async function verifyJsonBindings({ api, waitFor, ingress, cell, team, na
   const path = root + '/teams/' + team + '/workers/' + name
   async function data(method, url, body) {
     const response = await api(method, url, body)
-    assert.ok([200, 201].includes(response.status), JSON.stringify(response.body?.error))
+    assert.ok(
+      [200, 201].includes(response.status),
+      `${method} ${url} -> ${response.status}: ${JSON.stringify(response.body?.error ?? response.body)}`
+    )
     return response.body.data
   }
   async function applied(revision) {
