@@ -1,8 +1,16 @@
 # Changelog
 
+## 2026-12-21 — 0.19.2: publish fix for 0.19.1
+
+0.19.2 is 0.19.1 with a repaired release pipeline. The `v0.19.1` tag exists and its images were built and signed, but the run failed in the publishing job before the GitHub release was created. No installer assets or digest record were published, so no install can upgrade to it, and installs on 0.18.1 upgrade straight to 0.19.2. Read the 0.19.1 and 0.19.0 entries below for everything this release carries.
+
+### Quality and CI
+
+- The release publishing job runs every release script from a bare checkout again. The updater's digest-record module loads its download helper only on the download path, and the post-publish quickstart smoke moved to its own read-only job that installs workspace dependencies. A new test fails if a script the publishing job runs imports a package (#2273).
+
 ## 2026-12-21 — 0.19.1: weighted rollouts, honest activation, default builds and a release-matrix repair
 
-0.19.1 is the first published build after 0.19.0. The `v0.19.0` tag exists, but its release run failed before anything was published, so installs on 0.18.1 upgrade straight to 0.19.1 and get both entries. It carries 82 reviewed changes since that tag. The headline changes are weighted version sets for gradual rollouts, version activation that reports the cell's real ACK result, mTLS certificates bound to worker versions, new installs that turn on Containers and image builds by default, and a GitHub import that picks an account and searches its repositories. Every release-matrix end-to-end lane was repaired and is green again. The pinned Runtime moves to OpenFlare `becoolme/openflare#1329`, which carries workerd `of-20261221-4b2cb57`. Read the upgrade notes first.
+0.19.1 was tagged but never published: its release run failed in the publishing job, and 0.19.2 ships these changes. The `v0.19.0` tag also exists without a published release, so installs on 0.18.1 upgrade straight to 0.19.2 and get all three entries. It carries 82 reviewed changes since the `v0.19.0` tag. The headline changes are weighted version sets for gradual rollouts, version activation that reports the cell's real ACK result, mTLS certificates bound to worker versions, new installs that turn on Containers and image builds by default, and a GitHub import that picks an account and searches its repositories. Every release-matrix end-to-end lane was repaired and is green again. The pinned Runtime moves to OpenFlare `becoolme/openflare#1329`, which carries workerd `of-20261221-4b2cb57`. Read the upgrade notes first.
 
 ### Upgrade notes
 
