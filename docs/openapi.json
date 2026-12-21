@@ -33854,7 +33854,7 @@
                       "memoryMb": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 4096
+                        "maximum": 3584
                       },
                       "subrequests": {
                         "type": "integer",
@@ -35098,7 +35098,7 @@
                       "memoryMb": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 4096
+                        "maximum": 3584
                       },
                       "subrequests": {
                         "type": "integer",
@@ -42917,7 +42917,7 @@
                       "memoryMb": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 4096
+                        "maximum": 3584
                       },
                       "subrequests": {
                         "type": "integer",

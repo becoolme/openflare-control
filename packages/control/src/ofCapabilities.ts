@@ -171,6 +171,10 @@ export const OF_CELL_CAPABILITY_KEYS = [
    * via `deny_unknown_fields` — failing the WHOLE cell snapshot — so the
    * control plane only admits or publishes them onto cells that claim it. */
   'mtlsCertificates',
+  /** Pre-deploy Durable Object snapshot ops relay through cell-controller
+   * (becoolme/openflare#1315, #1318). Nothing gates on it yet; it is listed
+   * so ACKs from cells that report it parse. */
+  'doPreDeployRestore',
 ] as const
 
 /** Body of the non-boolean `standaloneContainersPublicTcp` capability: the

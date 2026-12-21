@@ -282,8 +282,8 @@ describe('compute.desired validation and eviction', () => {
     // first tenant exactly and must evict the second.
     const built = buildWith(
       [
-        view({ workerId: 'a1', teamId: 't1', quotas: { ...view().quotas, memoryMb: 4096 } }),
-        view({ workerId: 'b1', teamId: 't2', quotas: { ...view().quotas, memoryMb: 4096 } }),
+        view({ workerId: 'a1', teamId: 't1', quotas: { ...view().quotas, memoryMb: 3584 } }),
+        view({ workerId: 'b1', teamId: 't2', quotas: { ...view().quotas, memoryMb: 3584 } }),
       ],
       { capacity: { memoryBudgetMb: 512 } }
     )

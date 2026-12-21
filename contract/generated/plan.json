@@ -343726,7 +343726,7 @@
           "integer": true,
           "minimum": 1,
           "minimumInclusive": true,
-          "maximum": 4096,
+          "maximum": 3584,
           "maximumInclusive": true
         }
       },
@@ -343856,7 +343856,7 @@
       "input": {
         "kind": "invalid",
         "label": "above-max",
-        "value": 4097,
+        "value": 3585,
         "expectReject": true,
         "reason": "above-max"
       },
@@ -343891,7 +343891,7 @@
           "integer": true,
           "minimum": 1,
           "minimumInclusive": true,
-          "maximum": 4096,
+          "maximum": 3584,
           "maximumInclusive": true
         }
       },
@@ -344056,7 +344056,7 @@
           "integer": true,
           "minimum": 1,
           "minimumInclusive": true,
-          "maximum": 4096,
+          "maximum": 3584,
           "maximumInclusive": true
         }
       },
@@ -344186,12 +344186,12 @@
       "input": {
         "kind": "valid",
         "label": "max",
-        "value": 4096
+        "value": 3584
       },
       "expect": {
         "outcome": "accept",
         "presence": "value",
-        "value": 4096
+        "value": 3584
       },
       "basis": {
         "kind": "approved-derived-snapshot",
@@ -344220,7 +344220,7 @@
           "integer": true,
           "minimum": 1,
           "minimumInclusive": true,
-          "maximum": 4096,
+          "maximum": 3584,
           "maximumInclusive": true
         }
       },
@@ -344384,7 +344384,7 @@
           "integer": true,
           "minimum": 1,
           "minimumInclusive": true,
-          "maximum": 4096,
+          "maximum": 3584,
           "maximumInclusive": true
         }
       },
@@ -344546,7 +344546,7 @@
           "integer": true,
           "minimum": 1,
           "minimumInclusive": true,
-          "maximum": 4096,
+          "maximum": 3584,
           "maximumInclusive": true
         }
       },
@@ -344708,7 +344708,7 @@
           "integer": true,
           "minimum": 1,
           "minimumInclusive": true,
-          "maximum": 4096,
+          "maximum": 3584,
           "maximumInclusive": true
         }
       },
@@ -390903,7 +390903,7 @@
           "integer": true,
           "minimum": 1,
           "minimumInclusive": true,
-          "maximum": 4096,
+          "maximum": 3584,
           "maximumInclusive": true
         }
       },
@@ -391033,7 +391033,7 @@
       "input": {
         "kind": "invalid",
         "label": "above-max",
-        "value": 4097,
+        "value": 3585,
         "expectReject": true,
         "reason": "above-max"
       },
@@ -391068,7 +391068,7 @@
           "integer": true,
           "minimum": 1,
           "minimumInclusive": true,
-          "maximum": 4096,
+          "maximum": 3584,
           "maximumInclusive": true
         }
       },
@@ -391233,7 +391233,7 @@
           "integer": true,
           "minimum": 1,
           "minimumInclusive": true,
-          "maximum": 4096,
+          "maximum": 3584,
           "maximumInclusive": true
         }
       },
@@ -391363,12 +391363,12 @@
       "input": {
         "kind": "valid",
         "label": "max",
-        "value": 4096
+        "value": 3584
       },
       "expect": {
         "outcome": "accept",
         "presence": "value",
-        "value": 4096
+        "value": 3584
       },
       "basis": {
         "kind": "approved-derived-snapshot",
@@ -391397,7 +391397,7 @@
           "integer": true,
           "minimum": 1,
           "minimumInclusive": true,
-          "maximum": 4096,
+          "maximum": 3584,
           "maximumInclusive": true
         }
       },
@@ -391561,7 +391561,7 @@
           "integer": true,
           "minimum": 1,
           "minimumInclusive": true,
-          "maximum": 4096,
+          "maximum": 3584,
           "maximumInclusive": true
         }
       },
@@ -391723,7 +391723,7 @@
           "integer": true,
           "minimum": 1,
           "minimumInclusive": true,
-          "maximum": 4096,
+          "maximum": 3584,
           "maximumInclusive": true
         }
       },
@@ -391885,7 +391885,7 @@
           "integer": true,
           "minimum": 1,
           "minimumInclusive": true,
-          "maximum": 4096,
+          "maximum": 3584,
           "maximumInclusive": true
         }
       },
@@ -447980,7 +447980,7 @@
           "integer": true,
           "minimum": 1,
           "minimumInclusive": true,
-          "maximum": 4096,
+          "maximum": 3584,
           "maximumInclusive": true
         }
       },
@@ -448108,7 +448108,7 @@
       "input": {
         "kind": "invalid",
         "label": "above-max",
-        "value": 4097,
+        "value": 3585,
         "expectReject": true,
         "reason": "above-max"
       },
@@ -448143,7 +448143,7 @@
           "integer": true,
           "minimum": 1,
           "minimumInclusive": true,
-          "maximum": 4096,
+          "maximum": 3584,
           "maximumInclusive": true
         }
       },
@@ -448306,7 +448306,7 @@
           "integer": true,
           "minimum": 1,
           "minimumInclusive": true,
-          "maximum": 4096,
+          "maximum": 3584,
           "maximumInclusive": true
         }
       },
@@ -448434,12 +448434,12 @@
       "input": {
         "kind": "valid",
         "label": "max",
-        "value": 4096
+        "value": 3584
       },
       "expect": {
         "outcome": "accept",
         "presence": "value",
-        "value": 4096
+        "value": 3584
       },
       "basis": {
         "kind": "approved-derived-snapshot",
@@ -448468,7 +448468,7 @@
           "integer": true,
           "minimum": 1,
           "minimumInclusive": true,
-          "maximum": 4096,
+          "maximum": 3584,
           "maximumInclusive": true
         }
       },
@@ -448630,7 +448630,7 @@
           "integer": true,
           "minimum": 1,
           "minimumInclusive": true,
-          "maximum": 4096,
+          "maximum": 3584,
           "maximumInclusive": true
         }
       },
@@ -448790,7 +448790,7 @@
           "integer": true,
           "minimum": 1,
           "minimumInclusive": true,
-          "maximum": 4096,
+          "maximum": 3584,
           "maximumInclusive": true
         }
       },
@@ -448950,7 +448950,7 @@
           "integer": true,
           "minimum": 1,
           "minimumInclusive": true,
-          "maximum": 4096,
+          "maximum": 3584,
           "maximumInclusive": true
         }
       },
