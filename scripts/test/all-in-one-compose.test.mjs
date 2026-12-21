@@ -1042,10 +1042,10 @@ test(
     )
     assert.equal(shim.environment?.BUILD_REGISTRY_ALLOW_INSECURE_HTTP, '0')
     assert.deepEqual(Object.keys(shim.networks ?? {}).sort(), ['builds', 'builds-registry'])
-    // The bare-hostname alias defaults to the service name; operators whose
-    // registry host carries a port set PLANE_BUILD_REGISTRY_HOSTNAME to the
-    // bare host so in-network DNS can resolve it (see the compose comment).
+    // In-network clients dial the bare host on 443 (see the compose comment).
     assert.deepEqual(shim.networks?.builds?.aliases, ['registry.example.com', 'build-registry'])
+    assert.equal(shim.environment?.BUILD_REGISTRY_ADDITIONAL_LISTEN_PORTS, '443')
+    assert.equal(String(shim.sysctls?.['net.ipv4.ip_unprivileged_port_start']), '443')
     const shimMount = (shim.volumes ?? []).find((volume) => volume.target === '/var/lib/registry')
     assert.ok(shimMount, 'shim mounts the registry volume for the quota scan')
     assert.equal(shimMount.source, 'build-registry-data')
