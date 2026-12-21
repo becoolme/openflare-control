@@ -285,6 +285,25 @@ function dnsQuery(server) {
   } catch {
     systemPublicAddress = null
   }
+  async function timed(fn) {
+    const start = Date.now()
+    try {
+      const value = await Promise.race([fn(), new Promise((r) => setTimeout(() => r('TIMEOUT'), 12000))])
+      return { ms: Date.now() - start, value }
+    } catch (error) {
+      return { ms: Date.now() - start, error: String(error && error.code) + ' ' + String(error && error.message) }
+    }
+  }
+  const diag = {
+    resolvConf: fs.readFileSync('/etc/resolv.conf', 'utf8'),
+    hosts: fs.readFileSync('/etc/hosts', 'utf8'),
+    lookupAll: await timed(() => dns.lookup('public.test', { all: true })),
+    lookup4: await timed(() => dns.lookup('public.test', { family: 4 })),
+    lookup6: await timed(() => dns.lookup('public.test', { family: 6 })),
+    resolve6: await timed(() => dns.resolve6('public.test')),
+    reachLong: await timed(() => reach('public.test', 80, 10000)),
+  }
+  process.stdout.write('NETWORK_DIAG=' + JSON.stringify(diag) + '\\n')
   const result = {
     systemPublicAddress,
     publicTcp80: await reach(publicIp, 80),
@@ -497,7 +516,7 @@ test(
         'the inherited Docker resolver must use the pinned public resolver'
       )
       assert.equal(result.publicTcp80, true, 'public TCP 80 endpoint must work')
-      assert.equal(result.publicHostname80, true, 'a public registry-like hostname must work')
+      assert.equal(result.publicHostname80, true, 'a public registry-like hostname must work: ' + (outcome.stdoutTail.match(/NETWORK_DIAG=([^\n]+)/)?.[1] ?? 'no diag'))
       assert.equal(result.publicTcp443, true, 'public TCP 443 endpoint must work')
       assert.equal(result.publicTcp8080, false, 'public TCP outside 80/443 must stay closed')
       assert.equal(result.metadata, false, '169.254.169.254 must be unreachable')
