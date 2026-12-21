@@ -369,6 +369,39 @@ describe('build registry auth shim', () => {
     }
   })
 
+  it('closes every listener when a later port cannot bind', async () => {
+    const blocker = createServer()
+    await new Promise<void>((resolve) => blocker.listen(0, '127.0.0.1', resolve))
+    const blockedPort = (blocker.address() as AddressInfo).port
+    const firstPort = await freePort()
+    const config: BuildRegistryProxyConfig = {
+      upstreamUrl: upstreamBase,
+      credentialSecret: SECRET,
+      serviceName: 'build-registry',
+      hostname: '',
+      storageDir,
+      teamStorageQuotaBytes: 0,
+      tokenTtlSeconds: 600,
+      tls: null,
+      currentRevisionForTeam,
+    }
+
+    try {
+      await expect(
+        listenBuildRegistryServers(config, '127.0.0.1', [firstPort, blockedPort])
+      ).rejects.toThrow()
+    } finally {
+      await new Promise<void>((resolve) => blocker.close(() => resolve()))
+    }
+
+    const probe = createServer()
+    await new Promise<void>((resolve, reject) => {
+      probe.once('error', reject)
+      probe.listen(firstPort, '127.0.0.1', resolve)
+    })
+    await new Promise<void>((resolve) => probe.close(() => resolve()))
+  })
+
   it('rejects a wrong password', async () => {
     const res = await fetch(`${shimBase}/v2/`, {
       headers: { authorization: basic({ username: pullA.username, password: 'wrong-password' }) },

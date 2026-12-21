@@ -160,7 +160,7 @@ function portListFromEnv(env: Record<string, string | undefined>, name: string):
   for (const entry of raw.split(',')) {
     const text = entry.trim()
     if (!/^[0-9]+$/.test(text)) {
-      throw new Error(`${name} entries must be non-negative integers`)
+      throw new Error(`${name} entries must be decimal integers`)
     }
     const port = Number(text)
     if (!Number.isSafeInteger(port) || port < 1 || port > 65_535) {
@@ -1077,14 +1077,19 @@ export async function listenBuildRegistryServers(
   try {
     for (const port of ports) {
       const server = createBuildRegistryServer(config, signer)
-      await new Promise<void>((resolve, reject) => {
-        const onError = (error: Error) => reject(error)
-        server.once('error', onError)
-        server.listen(port, listenHost, () => {
-          server.removeListener('error', onError)
-          resolve()
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const onError = (error: Error) => reject(error)
+          server.once('error', onError)
+          server.listen(port, listenHost, () => {
+            server.removeListener('error', onError)
+            resolve()
+          })
         })
-      })
+      } catch (error) {
+        await closeServer(server)
+        throw error
+      }
       servers.push(server)
     }
     return servers
