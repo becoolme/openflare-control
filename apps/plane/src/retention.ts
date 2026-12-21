@@ -759,6 +759,19 @@ async function pruneRetentionPass(
   if (git.gitDeploymentsTruncated) truncatedTables.push('plane_git_deployments')
   if (git.gitWebhookDeliveriesTruncated) truncatedTables.push('plane_git_webhook_deliveries')
   noteTruncated(
+    'plane_security_counts',
+    await deleteBatched(
+      pool,
+      (limit) => ({
+        text: `delete from plane_security_counts where ctid in (
+      select ctid from plane_security_counts where bucket < now()-interval '7 days'
+      order by bucket limit $1)`,
+        values: [limit],
+      }),
+      batched
+    )
+  )
+  noteTruncated(
     'plane_security_events',
     await deleteBatched(
       pool,

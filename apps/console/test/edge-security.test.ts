@@ -633,6 +633,131 @@ it('discards a stale failure message after the team context changes', async () =
   w.unmount()
 })
 
+it('orders app rules by phase and priority and restricts Skip to later local rules', async () => {
+  for (const [k, v] of Object.entries({ ref, watch, computed })) vi.stubGlobal(k, v)
+  vi.stubGlobal('useConsoleAuth', () => ({
+    principal: ref({ kind: 'admin' }),
+    legacyBasicAuth: ref(false),
+  }))
+  vi.stubGlobal('useAction', () => ({
+    pending: ref(false),
+    error: ref(null),
+    run: (fn: () => unknown) => fn(),
+  }))
+  const base = {
+    name: 'Late',
+    id: 'late',
+    resource: 'app',
+    host: '',
+    port: '',
+    action: 'block',
+    enabled: true,
+    simulate: false,
+    rate: 1,
+    period: 60,
+    burst: 1,
+    groups: [],
+  }
+  const view = {
+    revision: 1,
+    lists: [],
+    events: [],
+    resources: [{ id: 'app', kind: 'App', name: 'web', ports: ['http'], hosts: ['site.test'] }],
+    rules: [
+      base,
+      { ...base, id: 'inherited', name: 'Inherited', resource: '' },
+      { ...base, id: 'early', name: 'Early', priority: 0 },
+      { ...base, id: 'quota', name: 'Quota', priority: 0, action: 'limit' },
+    ],
+  }
+  const api = vi.fn().mockResolvedValue(view)
+  vi.stubGlobal('consoleApi', api)
+  const w = mount(EdgeSecurity, {
+    props: { team: 'alpha', resource: 'app', hostname: 'site.test' },
+    global: { components: { UiButton: Button }, stubs: { UiBadge: true } },
+  })
+  await flushPromises()
+  expect(w.findAll('.line strong').map((x) => x.text())).toEqual(['Early', 'Late', 'Inherited'])
+  const press = (label: string) =>
+    w
+      .findAll('button')
+      .find((x) => x.text() === label)!
+      .trigger('click')
+  await press('Sensitive files')
+  await w.get('[aria-label="Action"]').setValue('skip')
+  expect(w.get('fieldset').text()).toContain('Late')
+  expect(w.get('fieldset').text()).toContain('Quota')
+  expect(w.get('fieldset').text()).not.toMatch(/Early|Inherited/)
+  await w.get('fieldset input[value="late"]').setValue(true)
+  await w.get('input[max="10000"]').setValue('1500')
+  expect(w.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+  await w.get('fieldset input[value="quota"]').setValue(true)
+  await w.get('form').trigger('submit')
+  await flushPromises()
+  expect(api.mock.calls[1]?.[1].body.rules.at(-1)).toMatchObject({
+    action: 'skip',
+    priority: 1500,
+    skipRules: ['quota'],
+  })
+  await press('Security Analytics')
+  await flushPromises()
+  expect(api).toHaveBeenLastCalledWith(
+    '/api/v1/teams/alpha/edge-security?window=24h&resource=app&host=site.test'
+  )
+  await press('7 days')
+  await flushPromises()
+  expect(api).toHaveBeenLastCalledWith(
+    '/api/v1/teams/alpha/edge-security?window=7d&resource=app&host=site.test'
+  )
+  w.unmount()
+})
+
+it('protects referenced rules from deletion or moving before a Skip', async () => {
+  const rule = {
+    id: 'deny',
+    name: 'Deny',
+    action: 'block',
+    enabled: true,
+    simulate: false,
+    resource: '',
+    host: '',
+    port: '',
+    rate: 1,
+    period: 60,
+    burst: 1,
+    groups: [[{ field: 'path', name: '', op: 'is', value: '/admin' }]],
+  }
+  const exception = {
+    ...rule,
+    id: 'office',
+    name: 'Office',
+    action: 'skip',
+    priority: 100,
+    skipRules: ['deny'],
+  }
+  const api = vi.fn().mockResolvedValue(securityView({ rules: [rule, exception] }))
+  stubSecurityGlobals(api)
+  const w = mount(EdgeSecurity, {
+    props: { team: 'alpha' },
+    global: { components: { UiButton: Button }, stubs: { UiBadge: true } },
+  })
+  await flushPromises()
+  const row = w.findAll('.line').find((x) => x.text().includes('Deny'))!
+  expect(row.text()).toContain('Used by Skip · Office')
+  expect(row.text()).not.toContain('Remove')
+  await row
+    .findAll('button')
+    .find((x) => x.text() === 'Edit')!
+    .trigger('click')
+  await w.get('input[max="10000"]').setValue(100)
+  expect(w.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+  await w.get('form').trigger('submit')
+  expect(api).toHaveBeenCalledTimes(1)
+  await w.get('input[max="10000"]').setValue(101)
+  expect(w.get('button[type="submit"]').attributes('disabled')).toBeUndefined()
+  w.unmount()
+})
+
 it('renders list entry counts through the edge.ip label and event times in the active locale', async () => {
   const original = en['edge.ip']
   ;(en as Record<string, string>)['edge.ip'] = 'IP / CIDR localized probe'

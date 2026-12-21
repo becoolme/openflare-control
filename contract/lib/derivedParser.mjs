@@ -490,6 +490,30 @@ function applyExactlyOneOfBase(operation, source, base) {
 
 function addOperationCase(cases, operation, source, field, base, input) {
   let expect = expectationForDerived(field, input)
+  if (operation.key === 'PUT /api/v1/teams/{teamId}/edge-security' && source === 'body') {
+    // Omission deletes an array slot. A sparse target ID is invalid even when the array is optional.
+    if (field.path === 'rules[].skipRules[]' && input.kind === 'omit')
+      expect = { outcome: 'reject', reason: 'missing-target-id' }
+    if (
+      field.path.startsWith('rules[].skipRules') ||
+      (field.path === 'rules[].action' && input.value === 'skip')
+    ) {
+      base = structuredClone(base)
+      const rule = base.rules[0]
+      const target =
+        field.path === 'rules[].skipRules[]' && typeof input.value === 'string'
+          ? input.value
+          : 'target'
+      base.rules.push({ ...structuredClone(rule), id: target })
+      rule.action = 'skip'
+      rule.skipRules = [target]
+      if (field.path === 'rules[].skipRules' && input.kind === 'omit') rule.action = 'block'
+    }
+    if (['rules[].countBy', 'rules[].mitigationSeconds'].includes(field.path)) {
+      base = structuredClone(base)
+      base.rules[0].action = 'limit'
+    }
+  }
   // A full IPv6 address with an embedded IPv4 suffix and a /128 prefix.
   if (
     operation.key === 'PUT /api/v1/teams/{teamId}/edge-security' &&
@@ -709,6 +733,9 @@ function operationInputCases(operation, source, fields, cases, deferred, rootFix
   if (source === 'body' && operation.key === 'PUT /api/v1/teams/{teamId}/edge-security') {
     // Nested OR/AND conditions and a real network are required for a valid seed.
     const rule = flat.base.rules[0]
+    delete rule.skipRules
+    delete rule.countBy
+    delete rule.mitigationSeconds
     rule.id = 'login-rule'
     rule.groups = [[{ field: 'path', name: '', op: 'is', value: '/login' }]]
     delete rule['groups[]']

@@ -4751,7 +4751,57 @@
       "runtimeSchemas": [],
       "inventory": [],
       "conformance": [],
-      "metrics": [],
+      "metrics": [
+        {
+          "endpoint": "GET /api/v1/teams/{teamId}/edge-security",
+          "source": "apps/plane/src/admin/edgeSecurity.ts",
+          "fields": [
+            {
+              "path": "analytics[].kind",
+              "status": "covered-structural",
+              "coveredBy": "metrics.edge-security.analytics"
+            },
+            {
+              "path": "analytics[].key",
+              "status": "covered-structural",
+              "coveredBy": "metrics.edge-security.analytics"
+            },
+            {
+              "path": "analytics[].hits",
+              "status": "covered-structural",
+              "coveredBy": "metrics.edge-security.analytics"
+            },
+            {
+              "path": "analytics[].blocked",
+              "status": "covered-structural",
+              "coveredBy": "metrics.edge-security.analytics"
+            },
+            {
+              "path": "analytics[].limited",
+              "status": "covered-structural",
+              "coveredBy": "metrics.edge-security.analytics"
+            },
+            {
+              "path": "analytics[].simulated",
+              "status": "covered-structural",
+              "coveredBy": "metrics.edge-security.analytics"
+            },
+            {
+              "path": "analytics[].skipped",
+              "status": "covered-structural",
+              "coveredBy": "metrics.edge-security.analytics"
+            },
+            {
+              "path": "analytics[].logged",
+              "status": "covered-structural",
+              "coveredBy": "metrics.edge-security.analytics"
+            }
+          ],
+          "scenarios": [
+            "metrics.edge-security.analytics"
+          ]
+        }
+      ],
       "testDefinitions": [
         {
           "repo": "control",
@@ -4761,6 +4811,24 @@
       ],
       "bindingScenarios": [],
       "parserCases": [
+        "derived.operation.GET_api_v1_teams_teamId_edge_security.query.host.above-max-length",
+        "derived.operation.GET_api_v1_teams_teamId_edge_security.query.host.below-min-length",
+        "derived.operation.GET_api_v1_teams_teamId_edge_security.query.host.max-length",
+        "derived.operation.GET_api_v1_teams_teamId_edge_security.query.host.min-length",
+        "derived.operation.GET_api_v1_teams_teamId_edge_security.query.host.null",
+        "derived.operation.GET_api_v1_teams_teamId_edge_security.query.host.omit",
+        "derived.operation.GET_api_v1_teams_teamId_edge_security.query.host.wrong-type",
+        "derived.operation.GET_api_v1_teams_teamId_edge_security.query.resource.above-max-length",
+        "derived.operation.GET_api_v1_teams_teamId_edge_security.query.resource.below-min-length",
+        "derived.operation.GET_api_v1_teams_teamId_edge_security.query.resource.max-length",
+        "derived.operation.GET_api_v1_teams_teamId_edge_security.query.resource.min-length",
+        "derived.operation.GET_api_v1_teams_teamId_edge_security.query.resource.null",
+        "derived.operation.GET_api_v1_teams_teamId_edge_security.query.resource.omit",
+        "derived.operation.GET_api_v1_teams_teamId_edge_security.query.resource.wrong-type",
+        "derived.operation.GET_api_v1_teams_teamId_edge_security.query.window.invalid-choice",
+        "derived.operation.GET_api_v1_teams_teamId_edge_security.query.window.null",
+        "derived.operation.GET_api_v1_teams_teamId_edge_security.query.window.omit",
+        "derived.operation.GET_api_v1_teams_teamId_edge_security.query.window.wrong-type",
         "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.lists[].entries[].above-max-length",
         "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.lists[].entries[].max-length",
         "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.lists[].entries[].null",
@@ -4793,6 +4861,10 @@
         "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].burst.null",
         "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].burst.omit",
         "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].burst.wrong-type",
+        "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].countBy.invalid-choice",
+        "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].countBy.null",
+        "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].countBy.omit",
+        "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].countBy.wrong-type",
         "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].enabled.null",
         "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].enabled.omit",
         "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].enabled.wrong-type",
@@ -4826,6 +4898,13 @@
         "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].id.omit",
         "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].id.pattern-negative",
         "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].id.wrong-type",
+        "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].mitigationSeconds.above-max",
+        "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].mitigationSeconds.below-min",
+        "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].mitigationSeconds.max",
+        "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].mitigationSeconds.min",
+        "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].mitigationSeconds.null",
+        "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].mitigationSeconds.omit",
+        "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].mitigationSeconds.wrong-type",
         "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].name.above-max-length",
         "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].name.below-min-length",
         "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].name.max-length",
@@ -4845,6 +4924,13 @@
         "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].port.null",
         "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].port.omit",
         "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].port.wrong-type",
+        "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].priority.above-max",
+        "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].priority.below-min",
+        "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].priority.max",
+        "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].priority.min",
+        "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].priority.null",
+        "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].priority.omit",
+        "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].priority.wrong-type",
         "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].rate.above-max",
         "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].rate.below-min",
         "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].rate.max",
@@ -4859,7 +4945,11 @@
         "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].resource.wrong-type",
         "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].simulate.null",
         "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].simulate.omit",
-        "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].simulate.wrong-type"
+        "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].simulate.wrong-type",
+        "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].skipRules[].null",
+        "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].skipRules[].omit",
+        "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].skipRules[].pattern-negative",
+        "derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].skipRules[].wrong-type"
       ]
     },
     {

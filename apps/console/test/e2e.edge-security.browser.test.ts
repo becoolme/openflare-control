@@ -29,7 +29,7 @@ it.skipIf(!process.env.DATABASE_URL || !existsSync('.output/public/index.html'))
       await create('/api/v1/cells', { cellId: cell })
       await h.pool.query('update plane_cells set capabilities=$2 where cell_id=$1', [
         cell,
-        { edgeSecurity: true, assets: true, cron: true },
+        { edgeSecurity: true, edgeSecurityV2: true, assets: true, cron: true },
       ])
       await create('/api/v1/teams', { teamId: team, name: team })
       await create(root + '/workers', { teamId: team, name })
@@ -83,12 +83,28 @@ it.skipIf(!process.env.DATABASE_URL || !existsSync('.output/public/index.html'))
       await panel.getByLabel('Simulate').uncheck()
       await publish()
       await snapshot()
+      await press('Sensitive files')
+      await panel.getByLabel('Name', { exact: true }).fill('Maintenance')
+      await panel.getByRole('combobox', { name: 'Action' }).selectOption('skip')
+      await panel.getByLabel('Priority (lower first)').fill('10')
+      await panel.getByRole('checkbox', { name: /Sensitive files/ }).check()
+      await panel.getByLabel('Simulate').uncheck()
+      await publish()
+      await snapshot()
+      await panel.getByText('Used by Skip · Maintenance').waitFor()
+      await press('Remove')
+      await publish('Confirm removal')
       await press('Remove')
       await publish('Confirm removal')
       await press('Rate limiting')
       await press('Login attempts')
-      await panel.getByLabel('Value', { exact: true }).first().fill('/.env')
+      // Both /.env and /public now match. The signed ipHostPath dimension
+      // must leave /public available after /.env exhausts its bucket.
+      await panel.getByLabel('Operator', { exact: true }).first().selectOption('prefix')
+      await panel.getByLabel('Value', { exact: true }).first().fill('/')
       await panel.getByLabel('Value', { exact: true }).last().fill('GET')
+      await panel.getByLabel('Count by').selectOption('ipHostPath')
+      await panel.getByLabel('Mitigation (s, 0 = off)').fill('90')
       await panel.getByLabel('Burst').fill('1')
       await panel.getByLabel('Simulate').uncheck()
       await publish()
@@ -97,7 +113,15 @@ it.skipIf(!process.env.DATABASE_URL || !existsSync('.output/public/index.html'))
       await publish('Confirm removal')
       await snapshot()
       const saved = (await api(h.consolePort, 'GET', path)).body.data
-      expect(saved).toMatchObject({ revision: 5, rules: [] })
+      expect(saved).toMatchObject({ revision: 7, rules: [] })
+      await h.pool.query(
+        "insert into plane_security_counts values($1,date_trunc('hour',now(),'UTC'),$2,$3,'old-rule','CA',123,'limit',false,621)",
+        [team, resource, host]
+      )
+      await press('Security Analytics')
+      await panel.getByText('621', { exact: true }).first().waitFor()
+      await press('7 days')
+      await panel.getByText('AS123', { exact: true }).waitFor()
       await page.goto('/security')
       await page.getByRole('combobox', { name: 'Team', exact: true }).selectOption(team)
       await press('IP lists')
@@ -115,7 +139,7 @@ it.skipIf(!process.env.DATABASE_URL || !existsSync('.output/public/index.html'))
       await publish()
       await panel.getByText('Office', { exact: true }).first().waitFor()
       expect((await api(h.consolePort, 'GET', path)).body.data).toMatchObject({
-        revision: 6,
+        revision: 8,
         lists: [{ name: 'Office', entries: ['192.0.2.0/24', '2001:db8::1'] }],
       })
       expect(errors).toEqual([])

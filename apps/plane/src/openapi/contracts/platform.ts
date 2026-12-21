@@ -5,6 +5,7 @@ import {
 } from '../../admin/backups.js'
 import { importAcmeJsonQuery } from '../../admin/certificates.js'
 import { cloudflareTokenInput } from '../../admin/cloudflareDns.js'
+import { edgeAnalyticsQuery } from '../../edgeAnalytics.js'
 import { edgeInput, edgeView } from '../../admin/edgeSecurity.js'
 import { maintenancePruneInput } from '../../admin/logs.js'
 import { mtlsCertificateInput } from '../../admin/mtlsCertificates.js'
@@ -608,6 +609,7 @@ export const platformContracts: Record<string, OperationContract> = {
   },
   'GET /api/v1/teams/:teamId/edge-security': {
     summary: 'Read edge policies and security events',
+    query: edgeAnalyticsQuery,
     response: edgeView,
   },
   'PUT /api/v1/teams/:teamId/edge-security': {

@@ -1,3 +1,4 @@
+import { storeEdgeCounts } from '../edgeAnalytics.js'
 import { storeCellReport } from '../resourceHistory.js'
 import type { Context, Hono } from 'hono'
 import { z } from 'zod'
@@ -354,8 +355,8 @@ export function registerCellTelemetryRoutes(
 
   // Per-hostname traffic snapshots from the cell runtime. The runtime counts
   // completed requests in memory, exports read-and-delete minute buckets and
-  // retries on transport failure; every table here is written by replacing
-  // the bucket, so a retry cannot double-count.
+  // retries replacement windows on transport failure. Security counts arrive
+  // separately, once per collection, and accumulate across hosts.
   app.post('/api/internal/clusters/:clusterId/of/traffic', async (c) => {
     try {
       const cellId = await auth(c, deps)
@@ -382,6 +383,8 @@ export function registerCellTelemetryRoutes(
           `Invalid traffic report: bucket ${tooFarAhead.bucketStartMs} is in the future`
         )
       }
+      if (report.securityCounts?.length)
+        await storeEdgeCounts(deps.pool, cellId, report.securityCounts)
       if (report.securityEvents?.length) {
         // Only accept samples for resources assigned to this authenticated cell.
         await deps.pool.query(
