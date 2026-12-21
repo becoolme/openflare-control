@@ -4,7 +4,14 @@
 // it. There is deliberately no fallback to mutable-tag re-resolution.
 
 import { readBoundedResponseText } from './httpResponse.mjs'
-import { fetchReleaseDownloadWithValidatedRedirects } from './releaseDownload.mjs'
+
+// The record parsers in this module are also imported by release-workflow
+// scripts (scripts/upgrade/fixture.mjs) that run in the publishing job from
+// a bare checkout with no node_modules. releaseDownload.mjs depends on the
+// openflare-advisory-feed workspace package, so it is loaded only when a
+// download is actually performed; importing this module must stay
+// dependency-free. scripts/test/release-assets-bare-imports.test.mjs guards it.
+const loadReleaseDownload = () => import('./releaseDownload.mjs')
 
 const RELEASE_OWNER = 'becoolme'
 const RELEASE_REPO = 'openflare-control'
@@ -268,6 +275,7 @@ export async function fetchReleaseImageDigests(
   const url = releaseImageDigestsUrl(tag, template)
   let response
   try {
+    const { fetchReleaseDownloadWithValidatedRedirects } = await loadReleaseDownload()
     response = await fetchReleaseDownloadWithValidatedRedirects(
       fetchImpl,
       url,

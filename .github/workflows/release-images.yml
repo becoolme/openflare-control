@@ -707,6 +707,8 @@ jobs:
   release-assets:
     needs: [prepare, digests, verify-multiplatform]
     runs-on: ubuntu-24.04
+    outputs:
+      digests: ${{ steps.gate.outputs.digests }}
     permissions:
       contents: write
       # Keyless blob signing: install.sh and image-digests.txt are signed
@@ -999,8 +1001,31 @@ jobs:
             fi
           done < dist/release-assets/sboms/sboms.manifest.txt
           echo "release assets published for $TAG"
+
+  # The quickstart smoke runs after publication in its own read-only job. It
+  # needs the workspace dependencies (yaml, ajv, the advisory-feed package),
+  # and installing third-party packages belongs nowhere near the job that
+  # holds contents: write, id-token: write and attestations: write. Every
+  # script release-assets runs must import nothing but node: builtins and
+  # relative files (scripts/test/release-assets-bare-imports.test.mjs).
+  release-smoke:
+    needs: [prepare, release-assets]
+    if: needs.release-assets.outputs.digests == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.release_sha }}
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { version: 9.15.3 }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 26 }
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Install the pinned cosign binary
+        run: bash scripts/release/install-cosign.sh /tmp/cosign
       - name: Smoke the published quickstart contract
-        if: steps.gate.outputs.digests == 'true'
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
           RELEASE_SHA: ${{ needs.prepare.outputs.release_sha }}
