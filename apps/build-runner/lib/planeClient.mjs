@@ -309,17 +309,29 @@ export class PlaneClient {
         ? Number(advertisedLength)
         : null
     const body = /** @type {AsyncIterable<Uint8Array>} */ (/** @type {unknown} */ (response.body))
+    const iterator = body[Symbol.asyncIterator]()
+    // Keep one read outstanding across the handoff to the extractor. The
+    // extractor prepares its destination before consuming the stream; a small
+    // response can reach EOF in that gap, and the web-stream iterator has been
+    // observed to report that EOF without delivering the queued chunk. Holding
+    // at most this one chunk preserves the streaming backpressure boundary.
+    // The consumer still observes a rejection when it awaits the same promise;
+    // this branch only prevents an unhandled rejection if the download is
+    // closed before consumption begins.
+    const firstRead = iterator.next()
+    firstRead.catch(() => {})
     const stream = (async function* () {
-      const iterator = body[Symbol.asyncIterator]()
       try {
+        let read = firstRead
         for (;;) {
           armIdle()
-          const { done, value } = await iterator.next()
+          const { done, value } = await read
           // Stop the clock while the consumer writes this chunk: the idle
           // deadline bounds the network, not the extractor.
           clearIdle()
           if (done) return
           yield value
+          read = iterator.next()
         }
       } catch (cause) {
         if (timedOut) {
