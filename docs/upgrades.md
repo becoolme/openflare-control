@@ -152,10 +152,10 @@ old release. Later hops use the corrected updater and refresh it normally.
 To close that one gap, either install the matching CLI through the verified
 bootstrap flow in [operations](operations.md#operator-cli-ofctl), or rerun
 exactly the fixed helper as root after the upgrade (substitute the upgraded
-target tag and the configured CLI directory/name when they differ):
+target tag, registry and configured CLI directory/name when they differ):
 
 ```sh
-docker run --rm --user 0:0 --entrypoint node \
+docker run --rm --pull never --user 0:0 --entrypoint node \
   -v /usr/local/bin:/run/openflare-ofctl \
   -e OPENFLARE_OFCTL_TARGET=v0.19.2 \
   -e OPENFLARE_OFCTL_MOUNT=/run/openflare-ofctl \
@@ -166,8 +166,15 @@ docker run --rm --user 0:0 --entrypoint node \
 
 The helper still downloads the release asset over HTTPS, checks the sha256,
 verifies the signed sigstore bundle, and atomically replaces only the named
-CLI. Installations with a custom cosign verifier or trusted root must pass
-and mount the same operator configuration the updater passes to the helper.
+CLI. `--pull never` deliberately restricts the root helper to the target
+image the upgrade already pulled and verified; if that image is absent, use
+the verified bootstrap flow instead of pulling a mutable tag by hand.
+Installations using the updater helper's air-gap overrides must repeat any
+configured `OPENFLARE_COSIGN_BIN`, `OPENFLARE_COSIGN_URL`,
+`OPENFLARE_COSIGN_SHA256`, `OPENFLARE_SIGSTORE_TRUSTED_ROOT` or
+`OPENFLARE_RELEASE_IMAGE_DIGESTS_URL_TEMPLATE` value with `-e`, and
+bind-mount any referenced verifier or trusted-root file read-only at the
+same path.
 
 ## Required-config manifest and reconcile gate
 
@@ -856,9 +863,10 @@ env pin.
 
 Use an installer and target updater image from a release that ships this
 repair helper. The already-published `v0.19.0` through `v0.19.2` updater
-images do not contain it; repair of a pre-`v0.19.0` installation to those
-images fails before recreating the updater rather than leaving it
-crash-looping on the root-owned state volume.
+images do not contain it, so they cannot be successful repair targets for a
+pre-`v0.19.0` installation. When one is selected anyway, a repair-aware
+installer detects the missing helper before recreating the updater rather
+than leaving it crash-looping on the root-owned state volume.
 
 For releases before installer repair mode existed, the emergency manual
 fallback is below. Do **not** edit the checkout or `OPENFLARE_IMAGE_TAG`

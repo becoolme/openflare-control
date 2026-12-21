@@ -8844,7 +8844,10 @@ EOF_REPAIR
   python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$repair_sock"
   if ! detected_gid=$(
     INSTALLER_DOCKER_SOCKET_PATH=$repair_sock
-    stat() { printf '977\n'; }
+    stat() {
+      [[ ${1:-} == -L ]] || return 1
+      printf '977\n'
+    }
     repair_docker_socket_gid_or_die
   ); then
     test_fail 'repair did not detect the Docker socket group when the env file had no record'
@@ -8953,12 +8956,14 @@ EOF_DIGESTS
     test_fail "repair storage helper did not mount the updater state volume: $(cat "$repair_log")"
     return 1
   }
-  local pull_line normalize_line up_line
+  local pull_line verify_line normalize_line up_line
   pull_line=$(grep -n '^pull$' "$repair_log" | head -n 1 | cut -d: -f1)
+  verify_line=$(grep -n '^verify-image=' "$repair_log" | head -n 1 | cut -d: -f1)
   normalize_line=$(grep -n '^normalize$' "$repair_log" | head -n 1 | cut -d: -f1)
   up_line=$(grep -n '^up$' "$repair_log" | head -n 1 | cut -d: -f1)
-  if [[ -z $pull_line || -z $normalize_line || -z $up_line ]] || ((pull_line >= normalize_line || normalize_line >= up_line)); then
-    test_fail "repair storage normalization did not happen between pull and recreate: $(cat "$repair_log")"
+  if [[ -z $pull_line || -z $verify_line || -z $normalize_line || -z $up_line ]] || \
+      ((pull_line >= verify_line || verify_line >= normalize_line || normalize_line >= up_line)); then
+    test_fail "repair did not order pull, digest verification, storage normalization and recreate: $(cat "$repair_log")"
     return 1
   fi
   for expected in \
@@ -8970,6 +8975,11 @@ EOF_DIGESTS
     'docker:0:0' \
     'docker:--cap-drop' \
     'docker:ALL' \
+    'docker:--cap-add' \
+    'docker:CHOWN' \
+    'docker:DAC_OVERRIDE' \
+    'docker:DAC_READ_SEARCH' \
+    'docker:FOWNER' \
     'docker:--security-opt' \
     'docker:no-new-privileges:true' \
     'docker:--read-only'; do

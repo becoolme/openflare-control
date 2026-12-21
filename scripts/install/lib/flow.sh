@@ -685,7 +685,7 @@ repair_docker_socket_gid_or_die() {
   socket=${INSTALLER_DOCKER_SOCKET_PATH:-/var/run/docker.sock}
   [[ -S $socket ]] || \
     die_unavailable 'E_REPAIR_UPDATER_DOCKER_SOCKET' "cannot repair the updater without the local Docker socket at $socket"
-  gid=$(stat -c %g "$socket" 2>/dev/null || stat -f %g "$socket" 2>/dev/null || true)
+  gid=$(stat -L -c %g "$socket" 2>/dev/null || stat -L -f %g "$socket" 2>/dev/null || true)
   [[ $gid =~ ^[0-9]+$ ]] || \
     die_unavailable 'E_REPAIR_UPDATER_DOCKER_SOCKET' "cannot read the group id of $socket"
   printf '%s' "$gid"

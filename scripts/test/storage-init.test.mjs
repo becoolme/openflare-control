@@ -237,15 +237,24 @@ test(
       const configRoot = join(dir, 'config')
       const checkout = join(dir, 'checkout')
       const state = join(dir, 'state')
-      const backups = join(dir, 'backups')
+      const runtimeDirs = {
+        backups: join(dir, 'backups'),
+        workspace: join(dir, 'workspace'),
+        assets: join(dir, 'assets'),
+        bundles: join(dir, 'bundles'),
+        edge: join(dir, 'edge'),
+      }
       mkdirSync(join(configRoot, 'secrets'), { recursive: true })
       mkdirSync(join(checkout, 'scripts'), { recursive: true })
       mkdirSync(join(state, 'jobs'), { recursive: true })
-      mkdirSync(backups)
-      chmodSync(backups, 0o777)
+      for (const runtimeDir of Object.values(runtimeDirs)) {
+        mkdirSync(runtimeDir)
+        chmodSync(runtimeDir, 0o777)
+      }
       writeFileSync(join(configRoot, '.env'), 'X=1\n', { mode: 0o600 })
       writeFileSync(join(state, 'jobs', 'job.json'), '{}\n', { mode: 0o644 })
       writeFileSync(join(checkout, 'scripts', 'x.sh'), '#!/bin/sh\n', { mode: 0o644 })
+      writeFileSync(join(checkout, 'untracked-local'), 'local secret\n', { mode: 0o600 })
       execFileSync('git', ['init', '-q', checkout])
       execFileSync('git', ['-C', checkout, 'add', 'scripts/x.sh'])
       chmodSync(state, 0o755)
@@ -258,11 +267,11 @@ test(
           OPENFLARE_STORAGE_INIT_CONFIG_ROOT: configRoot,
           OPENFLARE_STORAGE_INIT_CHECKOUT: checkout,
           OPENFLARE_STORAGE_INIT_STATE: state,
-          OPENFLARE_STORAGE_INIT_BACKUPS: backups,
-          OPENFLARE_STORAGE_INIT_WORKSPACE: join(dir, 'missing-workspace'),
-          OPENFLARE_STORAGE_INIT_ASSETS: join(dir, 'missing-assets'),
-          OPENFLARE_STORAGE_INIT_BUNDLES: join(dir, 'missing-bundles'),
-          OPENFLARE_STORAGE_INIT_EDGE: join(dir, 'missing-edge'),
+          OPENFLARE_STORAGE_INIT_BACKUPS: runtimeDirs.backups,
+          OPENFLARE_STORAGE_INIT_WORKSPACE: runtimeDirs.workspace,
+          OPENFLARE_STORAGE_INIT_ASSETS: runtimeDirs.assets,
+          OPENFLARE_STORAGE_INIT_BUNDLES: runtimeDirs.bundles,
+          OPENFLARE_STORAGE_INIT_EDGE: runtimeDirs.edge,
         },
         stdio: 'pipe',
       })
@@ -272,7 +281,15 @@ test(
       assert.equal(mode(state), 0o750)
       assert.equal(mode(join(state, 'jobs', 'job.json')), 0o640)
       assert.equal(mode(checkout), 0o775)
-      assert.equal(mode(backups), 0o777, 'updater repair must not require or touch runtime volumes')
+      assert.equal(mode(join(checkout, 'scripts', 'x.sh')), 0o664)
+      assert.equal(mode(join(checkout, 'untracked-local')), 0o600)
+      for (const runtimeDir of Object.values(runtimeDirs)) {
+        assert.equal(
+          mode(runtimeDir),
+          0o777,
+          'updater repair must not require or touch runtime volumes'
+        )
+      }
     })
   }
 )
