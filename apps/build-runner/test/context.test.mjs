@@ -278,7 +278,7 @@ test('a gzip stream cut short is a bounded transport failure, not an internal er
           signal: new AbortController().signal,
           download: async () => {
             downloads += 1
-            return { stream: source(truncated), sha256: null, bytes: null }
+            return { stream: source(truncated), sha256: null, bytes: archive.byteLength }
           },
         }),
       (error) => isRunnerError(error, 'BUILD_CONTEXT_TRANSPORT')
@@ -347,6 +347,34 @@ test('does not retry a download ended by cancellation', async () => {
           },
         }),
       (error) => isRunnerError(error, 'BUILD_ABORTED')
+    )
+    assert.equal(downloads, 1)
+    await assert.rejects(() => stat(destination))
+  })
+})
+
+test('does not retry a corrupt gzip object with the pinned length', async () => {
+  const archive = gzipContext(tar([tarEntry({ name: 'file' }, Buffer.from('body'))]))
+  const corrupt = Buffer.from(archive)
+  corrupt[0] = 0
+  const claim = buildClaim({
+    context: { sha256: sha256(corrupt), bytes: corrupt.byteLength },
+  })
+  await withDestination(async (destination) => {
+    const extractor = new BuildContextExtractor()
+    let downloads = 0
+    await assert.rejects(
+      () =>
+        extractor.extract({
+          claim,
+          destination,
+          signal: new AbortController().signal,
+          download: async () => {
+            downloads += 1
+            return { stream: source(corrupt), sha256: null, bytes: corrupt.byteLength }
+          },
+        }),
+      (error) => isRunnerError(error, 'BUILD_CONTEXT_INTEGRITY')
     )
     assert.equal(downloads, 1)
     await assert.rejects(() => stat(destination))
