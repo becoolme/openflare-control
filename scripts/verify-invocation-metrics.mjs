@@ -646,9 +646,24 @@ export async function verifyInvocationMetrics({ api, waitFor, ingressBase, cell,
     entryA.responseBytes,
     'traffic series bytes must sum to the usage total'
   )
+  // A point exists only because some meter entry landed in its slot. Since
+  // becoolme/openflare#1291 an entry can carry only CPU time or a cold start
+  // (the counters move on different scrapes than the request that caused
+  // them), so a real point may have zero requests. A fabricated slot is one
+  // where nothing at all was measured.
   assert.ok(
-    trafficPoints.every((p) => p.requests > 0),
-    'sparse traffic series must never contain fabricated zero slots'
+    trafficPoints.every(
+      (p) =>
+        p.requests > 0 ||
+        p.errors > 0 ||
+        p.responseBytes > 0 ||
+        p.cronInvocations > 0 ||
+        p.cpuMs > 0 ||
+        p.coldStarts > 0 ||
+        Object.values(p.subrequests ?? {}).some((n) => n > 0)
+    ),
+    'sparse traffic series must never contain fabricated zero slots: ' +
+      JSON.stringify(trafficPoints.filter((p) => !(p.requests > 0)))
   )
   // Binding subrequests are bucketed into the same traffic points: the
   // per-kind sums across points must reproduce the usage totals exactly
