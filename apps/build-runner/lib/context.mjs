@@ -86,6 +86,53 @@ function contextIntegrity(message) {
 }
 
 /**
+ * A response that ends cleanly before the pinned compressed length is not a
+ * gzip or object-store verdict: the bytes never crossed the runner's HTTP
+ * transport boundary. Keep that class distinct so it can be retried without
+ * hiding a corrupt or hostile archive.
+ */
+class ContextTransportError extends RunnerError {
+  /**
+   * @param {number} expectedBytes
+   * @param {number} receivedBytes
+   */
+  constructor(expectedBytes, receivedBytes) {
+    super(
+      'BUILD_CONTEXT_TRANSPORT',
+      `build context download ended after ${receivedBytes} of ${expectedBytes} compressed bytes`,
+      {
+        step: 'prepare',
+        metadata: { expectedBytes, receivedBytes },
+      }
+    )
+    this.name = 'ContextTransportError'
+  }
+}
+
+/**
+ * Count the compressed bytes crossing the download boundary and turn a clean,
+ * early EOF into a transport error. This must sit before gunzip: a detached
+ * or otherwise lost transport chunk can otherwise look like an empty gzip
+ * stream even though the plane advertised a non-empty object.
+ *
+ * @param {AsyncIterable<Uint8Array>} source
+ * @param {number} expectedBytes
+ * @param {AbortSignal} signal
+ * @returns {AsyncIterable<Uint8Array>}
+ */
+async function* transportBoundedSource(source, expectedBytes, signal) {
+  let receivedBytes = 0
+  for await (const chunk of source) {
+    receivedBytes += chunk.byteLength
+    yield chunk
+  }
+  if (receivedBytes < expectedBytes) {
+    if (signal.aborted) throw new Error('build context download aborted')
+    throw new ContextTransportError(expectedBytes, receivedBytes)
+  }
+}
+
+/**
  * Node reports zlib failures with an `errno` and a `code` from the zlib error
  * table (Z_BUF_ERROR, Z_DATA_ERROR, ...). Recognising them here keeps a
  * truncated context from being reported as an internal runner fault.
@@ -808,6 +855,8 @@ export async function extractBuildContext(input) {
  * @property {(() => void) | undefined} [close] release the stream without reading it
  */
 
+const CONTEXT_DOWNLOAD_ATTEMPTS = 3
+
 export class BuildContextExtractor {
   /** @param {{ limits?: Partial<ContextLimits> }} [options] */
   constructor(options = {}) {
@@ -824,26 +873,40 @@ export class BuildContextExtractor {
    * @returns {Promise<ExtractedContext>}
    */
   async extract(input) {
-    const download = await input.download(input.signal)
-    if (download.sha256 && download.sha256 !== input.claim.context.sha256) {
-      download.close?.()
-      throw contextIntegrity('downloaded build context does not match the claimed SHA-256')
+    for (let attempt = 1; attempt <= CONTEXT_DOWNLOAD_ATTEMPTS; attempt += 1) {
+      const download = await input.download(input.signal)
+      if (download.sha256 && download.sha256 !== input.claim.context.sha256) {
+        download.close?.()
+        throw contextIntegrity('downloaded build context does not match the claimed SHA-256')
+      }
+      if (
+        typeof download.bytes === 'number' &&
+        Number.isSafeInteger(download.bytes) &&
+        download.bytes !== input.claim.context.bytes
+      ) {
+        download.close?.()
+        throw contextIntegrity('downloaded build context does not match the claimed size')
+      }
+      try {
+        return await extractBuildContext({
+          source: transportBoundedSource(download.stream, input.claim.context.bytes, input.signal),
+          destination: input.destination,
+          expectedSha256: input.claim.context.sha256,
+          expectedBytes: input.claim.context.bytes,
+          limits: this.limits,
+          signal: input.signal,
+        })
+      } catch (error) {
+        download.close?.()
+        if (
+          !(error instanceof ContextTransportError) ||
+          input.signal.aborted ||
+          attempt === CONTEXT_DOWNLOAD_ATTEMPTS
+        ) {
+          throw error
+        }
+      }
     }
-    if (
-      typeof download.bytes === 'number' &&
-      Number.isSafeInteger(download.bytes) &&
-      download.bytes !== input.claim.context.bytes
-    ) {
-      download.close?.()
-      throw contextIntegrity('downloaded build context does not match the claimed size')
-    }
-    return extractBuildContext({
-      source: download.stream,
-      destination: input.destination,
-      expectedSha256: input.claim.context.sha256,
-      expectedBytes: input.claim.context.bytes,
-      limits: this.limits,
-      signal: input.signal,
-    })
+    throw new Error('unreachable build context download retry state')
   }
 }
