@@ -110,6 +110,11 @@ test('storage-init is the only root override and normalizes state group 10002', 
   assert.match(script, /STATE_GID = 10002/)
   assert.match(script, /UPDATER_UID = 1000/)
   assert.match(script, /BACKUP_UID = 10003/)
+  assert.match(
+    readFileSync(join(root, 'apps/updater/Dockerfile'), 'utf8'),
+    /COPY deploy\/docker\/all-in-one\/storage-init\.mjs \.\/lib\/storage-init\.mjs/,
+    'updater repair needs the normalizer inside the target updater image'
+  )
 })
 
 test('storage-init normalizes config, checkout, workspace and volume permissions', () => {

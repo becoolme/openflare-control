@@ -143,6 +143,32 @@ an operator installs the matching CLI. The path is recorded as
 this replacement: the CLI runs as root on the host, so it is only replaced
 with a verified signature.
 
+One first-hop failure is expected when the upgrade crosses from `v0.18.x` or
+earlier into `v0.19.x`: the old updater invokes the target image's helper
+without `--user 0:0`, while the target updater image runs as the unprivileged
+`node` user by default. The platform upgrade is still valid, but that one
+helper cannot write beside the root-owned host CLI, so `ofctl` stays at the
+old release. Later hops use the corrected updater and refresh it normally.
+To close that one gap, either install the matching CLI through the verified
+bootstrap flow in [operations](operations.md#operator-cli-ofctl), or rerun
+exactly the fixed helper as root after the upgrade (substitute the upgraded
+target tag and the configured CLI directory/name when they differ):
+
+```sh
+docker run --rm --user 0:0 --entrypoint node \
+  -v /usr/local/bin:/run/openflare-ofctl \
+  -e OPENFLARE_OFCTL_TARGET=v0.19.2 \
+  -e OPENFLARE_OFCTL_MOUNT=/run/openflare-ofctl \
+  -e OPENFLARE_OFCTL_DESTINATION=ofctl \
+  ghcr.io/becoolme/openflare-updater:v0.19.2 \
+  /app/lib/ofctlRefreshHelper.mjs
+```
+
+The helper still downloads the release asset over HTTPS, checks the sha256,
+verifies the signed sigstore bundle, and atomically replaces only the named
+CLI. Installations with a custom cosign verifier or trusted root must pass
+and mount the same operator configuration the updater passes to the helper.
+
 ## Required-config manifest and reconcile gate
 
 Each release declares its configuration contract in:
@@ -814,10 +840,25 @@ install.sh` with an independently obtained cosign, and only then run
 
 The repair mode reads the existing external env, infers the Containers and
 Standalone Containers overlays, refuses to run while an updater job is active
-or interrupted, downloads the release digest evidence, verifies the pulled
-updater image digest, recreates only the updater service, and waits for it to
-become healthy. It does not edit the release checkout or the authoritative
-`OPENFLARE_IMAGE_TAG` env pin.
+or interrupted, downloads the release digest evidence, and verifies the pulled
+updater image digest. Before recreating anything it runs the target updater
+image's offline storage normalizer once, as root in a container without a
+network or Docker socket, over exactly the config root, release checkout and
+`updater-state` volume. This hands the legacy root-owned state to the
+unprivileged updater user and grants the fixed state group the access the
+repair compose model needs. The repair compose invocations also use a
+temporary override — never an edit to the installed checkout — so the
+recreated updater mounts the checkout at the same absolute path the Docker
+daemon uses and receives the Docker socket/state groups. Only then does the
+installer recreate the updater service and wait for it to become healthy. It
+does not edit the release checkout or the authoritative `OPENFLARE_IMAGE_TAG`
+env pin.
+
+Use an installer and target updater image from a release that ships this
+repair helper. The already-published `v0.19.0` through `v0.19.2` updater
+images do not contain it; repair of a pre-`v0.19.0` installation to those
+images fails before recreating the updater rather than leaving it
+crash-looping on the root-owned state volume.
 
 For releases before installer repair mode existed, the emergency manual
 fallback is below. Do **not** edit the checkout or `OPENFLARE_IMAGE_TAG`
