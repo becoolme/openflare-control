@@ -84,9 +84,13 @@ function fail(message: string): never {
 function validateStringList(
   value: readonly string[] | undefined,
   field: string,
-  featureId: string
+  featureId: string,
+  required = false
 ): void {
-  if (value === undefined) return
+  if (value === undefined) {
+    if (required) fail(`feature ${featureId}: ${field} must be an array`)
+    return
+  }
   if (!Array.isArray(value)) fail(`feature ${featureId}: ${field} must be an array`)
   for (const entry of value) {
     if (typeof entry !== 'string' || entry.length === 0) {
@@ -104,7 +108,7 @@ export function validateFeatureDefinitions(definitions: readonly OfFeatureDefini
   const byId = new Map<string, OfFeatureDefinition>()
 
   for (const [index, definition] of definitions.entries()) {
-    if (!definition || typeof definition !== 'object') {
+    if (!definition || typeof definition !== 'object' || Array.isArray(definition)) {
       fail(`feature definition at index ${index} must be an object`)
     }
     const id = definition.id
@@ -134,8 +138,12 @@ export function validateFeatureDefinitions(definitions: readonly OfFeatureDefini
       if (!OF_FEATURE_SCOPES.includes(scope)) fail(`feature ${id}: unknown scope ${String(scope)}`)
     }
 
-    validateStringList(definition.dependsOn, 'dependsOn', id)
-    if (!definition.requires || typeof definition.requires !== 'object') {
+    validateStringList(definition.dependsOn, 'dependsOn', id, true)
+    if (
+      !definition.requires ||
+      typeof definition.requires !== 'object' ||
+      Array.isArray(definition.requires)
+    ) {
       fail(`feature ${id}: requires must be an object`)
     }
     if (
@@ -146,6 +154,12 @@ export function validateFeatureDefinitions(definitions: readonly OfFeatureDefini
       fail(`feature ${id}: requires.provisioned must be a non-empty string`)
     }
     const capabilities = definition.requires.capabilities
+    if (
+      capabilities !== undefined &&
+      (!capabilities || typeof capabilities !== 'object' || Array.isArray(capabilities))
+    ) {
+      fail(`feature ${id}: requires.capabilities must be an object`)
+    }
     for (const [field, keys] of [
       ['requires.capabilities.all', capabilities?.all],
       ['requires.capabilities.any', capabilities?.any],
@@ -156,13 +170,13 @@ export function validateFeatureDefinitions(definitions: readonly OfFeatureDefini
       }
     }
 
-    if (!definition.owns || typeof definition.owns !== 'object') {
+    if (!definition.owns || typeof definition.owns !== 'object' || Array.isArray(definition.owns)) {
       fail(`feature ${id}: owns must be an object`)
     }
-    validateStringList(definition.owns.navItems, 'owns.navItems', id)
-    validateStringList(definition.owns.consoleRoutes, 'owns.consoleRoutes', id)
-    validateStringList(definition.owns.apiRoutes, 'owns.apiRoutes', id)
-    validateStringList(definition.owns.mcpTools, 'owns.mcpTools', id)
+    validateStringList(definition.owns.navItems, 'owns.navItems', id, true)
+    validateStringList(definition.owns.consoleRoutes, 'owns.consoleRoutes', id, true)
+    validateStringList(definition.owns.apiRoutes, 'owns.apiRoutes', id, true)
+    validateStringList(definition.owns.mcpTools, 'owns.mcpTools', id, true)
     for (const route of definition.owns.consoleRoutes) {
       if (!route.startsWith('/')) fail(`feature ${id}: console route ${route} must start with /`)
     }
@@ -201,10 +215,10 @@ export function validateFeatureDefinitions(definitions: readonly OfFeatureDefini
     }
     state.set(id, 'visiting')
     const definition = byId.get(id)!
-    for (const dependency of definition.dependsOn) visit(dependency, [...stack, dependency])
+    for (const dependency of definition.dependsOn) visit(dependency, [...stack, id])
     state.set(id, 'done')
   }
-  for (const definition of definitions) visit(definition.id, [definition.id])
+  for (const definition of definitions) visit(definition.id, [])
 }
 
 function owns(ownership: Partial<OfFeatureOwnership>): OfFeatureOwnership {
@@ -265,20 +279,71 @@ export const OF_FEATURE_DEFINITIONS = [
         'DELETE /api/v1/cells/:cellId/teams/:teamId/containers/:name',
         'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/deployments',
         'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/deployments',
-        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/deployments/:deploymentId/cancel',
         'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/restart',
         'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/stop',
         'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/start',
         'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/logs',
         'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/metrics',
         'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/volumes',
+        'POST /api/v1/cells/:cellId/teams/:teamId/container-stacks/:stackId/shared-values/:valueId/rotate',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/deploy-hook',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/deploy-hooks',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/deploy-hooks',
+        'DELETE /api/v1/cells/:cellId/teams/:teamId/containers/:name/deploy-hooks/:hookId',
+        'POST /api/v1/deploy-hooks/containers/:hookId/:secret/trigger',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/rollback/:deploymentId/plan',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/rollback',
+        'PUT /api/v1/cells/:cellId/teams/:teamId/containers/:name/rollback-settings',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/exec',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/exec',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/exec/:execId',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/vars',
+        'PUT /api/v1/cells/:cellId/teams/:teamId/containers/:name/vars',
+        'PUT /api/v1/cells/:cellId/teams/:teamId/containers/:name/vars/:key',
+        'DELETE /api/v1/cells/:cellId/teams/:teamId/containers/:name/vars/:key',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/secrets',
+        'PUT /api/v1/cells/:cellId/teams/:teamId/containers/:name/secrets',
+        'PUT /api/v1/cells/:cellId/teams/:teamId/containers/:name/secrets/:key',
+        'DELETE /api/v1/cells/:cellId/teams/:teamId/containers/:name/secrets/:key',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/secrets/:key/reveal',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/postgres-tls-ca',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/domains',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/domains',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/domains/:hostname/verify',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/domains/:hostname/domain-connect',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/hostnames/:hostname/domain-connect',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/domains/:hostname/tls-check',
+        'DELETE /api/v1/cells/:cellId/teams/:teamId/containers/:name/domains/:hostname',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/public-ports',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/public-ports',
+        'PATCH /api/v1/cells/:cellId/teams/:teamId/containers/:name/public-ports/:portName',
+        'DELETE /api/v1/cells/:cellId/teams/:teamId/containers/:name/public-ports/:portName',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/migrations',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/migrations/:migrationId',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/migrations/:migrationId/confirm-cutover',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/migrations/:migrationId/rollback',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/move',
         'GET /api/v1/teams/:teamId/projects',
         'POST /api/v1/teams/:teamId/projects',
         'GET /api/v1/teams/:teamId/projects/:project',
         'PATCH /api/v1/teams/:teamId/projects/:project',
         'DELETE /api/v1/teams/:teamId/projects/:project',
+        'GET /api/v1/teams/:teamId/projects/:project/environments',
+        'POST /api/v1/teams/:teamId/projects/:project/environments',
+        'GET /api/v1/teams/:teamId/projects/:project/environments/:env',
+        'PATCH /api/v1/teams/:teamId/projects/:project/environments/:env',
+        'DELETE /api/v1/teams/:teamId/projects/:project/environments/:env',
+        'GET /api/v1/teams/:teamId/projects/:project/environments/:env/graph',
+        'GET /api/v1/teams/:teamId/registry-credentials',
+        'POST /api/v1/teams/:teamId/registry-credentials',
+        'GET /api/v1/teams/:teamId/registry-credentials/:ref',
+        'PATCH /api/v1/teams/:teamId/registry-credentials/:ref',
+        'DELETE /api/v1/teams/:teamId/registry-credentials/:ref',
       ],
-      backgroundJobs: [{ id: 'container-migration-reconcile', whenOff: 'continue' }],
+      backgroundJobs: [
+        { id: 'container-migration-reconcile', whenOff: 'continue' },
+        { id: 'postgres-tls-rotation', whenOff: 'continue' },
+      ],
     }),
   },
   {
@@ -308,6 +373,8 @@ export const OF_FEATURE_DEFINITIONS = [
         'GET /api/v1/image-builds/settings',
         'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/uploads',
         'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/uploads/:uploadId/detection-preview',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/deployments/:deploymentId/cancel',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/deployments/:deploymentId/dockerfile',
         'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/build-environment',
         'PUT /api/v1/cells/:cellId/teams/:teamId/containers/:name/build-environment',
         'DELETE /api/v1/cells/:cellId/teams/:teamId/containers/:name/build-environment/:variableName',
@@ -364,13 +431,28 @@ export const OF_FEATURE_DEFINITIONS = [
         'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/jobs/:jobId/cancel',
         'GET /api/v1/cells/:cellId/teams/:teamId/containers/git-deploy/installations',
         'GET /api/v1/cells/:cellId/teams/:teamId/containers/git-deploy/installations/:installationId/catalog',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/git-deploy/installations/:installationId/detection-preview',
         'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/binding',
         'PUT /api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/binding',
         'DELETE /api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/binding',
         'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/redeploy',
+        'POST /api/integrations/github/webhook',
+        'POST /api/integrations/gitlab/webhook/:connectionId',
+        'POST /api/integrations/gitea/webhook/:connectionId',
+        'PUT /api/internal/git-deploy/build-contexts/:teamId/:cellId/:name',
+        'POST /api/internal/git-deploy/build-contexts/handoff',
+        'POST /api/internal/git-deploy/installations/:installationId/token',
+        'POST /api/internal/git-deploy/commit-statuses/claim',
+        'POST /api/internal/git-deploy/commit-statuses/:statusId/result',
         'POST /api/internal/git-deploy/jobs/claim',
         'POST /api/internal/git-deploy/jobs/:jobId/heartbeat',
         'POST /api/internal/git-deploy/jobs/:jobId/state',
+        'PUT /api/internal/git-deploy/jobs/:jobId/logs/:stage',
+        'PUT /api/internal/git-deploy/jobs/:jobId/artifacts/bundles/:digest',
+        'PUT /api/internal/git-deploy/jobs/:jobId/artifacts/assets/objects/:digest',
+        'PUT /api/internal/git-deploy/jobs/:jobId/artifacts/assets/manifests/:digest',
+        'POST /api/internal/git-deploy/jobs/:jobId/resources/resolve',
+        'POST /api/internal/git-deploy/jobs/:jobId/deploy',
         'POST /api/internal/git-deploy/jobs/:jobId/complete',
         'POST /api/internal/git-deploy/jobs/:jobId/fail',
       ],
@@ -410,7 +492,7 @@ export const OF_FEATURE_DEFINITIONS = [
     default: true,
     scopes: ['instance'],
     dependsOn: [],
-    requires: { capabilities: { all: ['browser', 'browserRun'] } },
+    requires: { capabilities: { all: ['browser'] } },
     owns: owns({
       navItems: ['BrowserRun'],
       consoleRoutes: ['/browser-run'],
@@ -433,7 +515,7 @@ export const OF_FEATURE_DEFINITIONS = [
     requires: { capabilities: { all: ['analyticsEngine'] } },
     owns: owns({
       navItems: ['Analytics'],
-      consoleRoutes: ['/observability/analytics', '/workers/:name/analytics'],
+      consoleRoutes: ['/observability/analytics'],
       apiRoutes: [
         'POST /api/v1/cells/:cellId/analytics/query',
         'GET /api/v1/cells/:cellId/analytics/datasets',

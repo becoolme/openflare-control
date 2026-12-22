@@ -57,6 +57,28 @@ describe('feature registry', () => {
       'access-request',
     ])
   })
+
+  it('ties capability-gated surfaces to the capability that gates the whole feature', () => {
+    const browserRun = OF_FEATURE_DEFINITIONS.find((feature) => feature.id === 'browserRun')
+    expect(browserRun?.requires.capabilities?.all).toEqual(['browser'])
+
+    const analytics = OF_FEATURE_DEFINITIONS.find((feature) => feature.id === 'analytics')
+    expect(analytics?.requires.capabilities?.all).toEqual(['analyticsEngine'])
+    expect(analytics?.owns.consoleRoutes).toEqual(['/observability/analytics'])
+  })
+
+  it('assigns build-only container routes to imageBuilds rather than the base app surface', () => {
+    const apps = OF_FEATURE_DEFINITIONS.find((feature) => feature.id === 'apps')
+    const imageBuilds = OF_FEATURE_DEFINITIONS.find((feature) => feature.id === 'imageBuilds')
+    const cancel =
+      'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/deployments/:deploymentId/cancel'
+    const dockerfile =
+      'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/deployments/:deploymentId/dockerfile'
+    expect(apps?.owns.apiRoutes).not.toContain(cancel)
+    expect(apps?.owns.apiRoutes).not.toContain(dockerfile)
+    expect(imageBuilds?.owns.apiRoutes).toContain(cancel)
+    expect(imageBuilds?.owns.apiRoutes).toContain(dockerfile)
+  })
 })
 
 describe('feature resolver overrides', () => {
@@ -423,9 +445,9 @@ describe('feature definition validation', () => {
     ).toThrow(/unknown capability key notACapability/)
   })
 
-  it('rejects direct and indirect dependency cycles', () => {
+  it('rejects direct and indirect dependency cycles with the exact cycle path', () => {
     expect(() => validateFeatureDefinitions([definition({ id: 'x', dependsOn: ['x'] })])).toThrow(
-      /feature dependency cycle: x -> x/
+      'feature dependency cycle: x -> x'
     )
     expect(() =>
       validateFeatureDefinitions([
@@ -433,6 +455,45 @@ describe('feature definition validation', () => {
         definition({ id: 'b', dependsOn: ['c'] }),
         definition({ id: 'c', dependsOn: ['a'] }),
       ])
-    ).toThrow(/feature dependency cycle:/)
+    ).toThrow('feature dependency cycle: a -> b -> c -> a')
+  })
+
+  it('rejects malformed required objects and arrays as registry errors', () => {
+    const registryErrorMessage = (validate: () => void): string => {
+      try {
+        validate()
+      } catch (error) {
+        expect(error).toBeInstanceOf(OfFeatureRegistryError)
+        return (error as Error).message
+      }
+      throw new Error('expected feature registry validation to fail')
+    }
+
+    const { dependsOn: _dependsOn, ...missingDependsOn } = definition({ id: 'x' })
+    expect(
+      registryErrorMessage(() =>
+        validateFeatureDefinitions([missingDependsOn as OfFeatureDefinition])
+      )
+    ).toMatch(/feature x: dependsOn must be an array/)
+
+    const { navItems: _navItems, ...malformedOwnership } = definition({ id: 'x' }).owns
+    expect(
+      registryErrorMessage(() =>
+        validateFeatureDefinitions([
+          definition({ id: 'x', owns: malformedOwnership as OfFeatureDefinition['owns'] }),
+        ])
+      )
+    ).toMatch(/feature x: owns.navItems must be an array/)
+
+    expect(
+      registryErrorMessage(() =>
+        validateFeatureDefinitions([
+          definition({
+            id: 'x',
+            requires: { capabilities: [] as never },
+          }),
+        ])
+      )
+    ).toMatch(/feature x: requires.capabilities must be an object/)
   })
 })
