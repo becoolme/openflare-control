@@ -449,6 +449,9 @@ list pages read live data:
 | DO detail       | `GET .../durable-objects/{class}/stats` + `/instances` |
 | API coverage    | probes the endpoints live (`/kit/api`)                 |
 
+The DO detail page also lists active pre-deploy snapshots and offers the two-step
+restore through the asynchronous cell operations documented in the management API.
+
 Create/delete forms, metrics panels and detail-page charts are still design
 shells. The `/kit/api` page is the authoritative gap list; it probes the live
 API and marks each surface `LIVE`, `MISSING` or `ERROR`.

@@ -55,6 +55,7 @@ import {
   type BatchedDeleteOptions,
   type BatchedDeleteResult,
 } from './retentionBatch.js'
+import { DO_PRE_DEPLOY_CONFIRMED_RESTORE_SQL } from './doPreDeploy.js'
 
 export {
   DEFAULT_RETENTION_BUDGET_MS,
@@ -683,8 +684,12 @@ async function pruneRetentionPass(
       )
     )
   }
-  // Expired PENDING ops can never be dispatched. Keep a one-day grace for a
-  // late ACK, then reclaim them independently of the terminal-op window.
+  // Expired PENDING ops normally can never be dispatched. Keep a one-day
+  // grace for a late ACK, then reclaim them independently of the terminal-op
+  // window. A delivered confirmed Durable Object pre-deploy restore is the
+  // exception: it stays redeliverable after expiry so the controller can
+  // replay a journaled outcome, and deleting it would reopen the duplicate
+  // restore window while the host outcome is still unknown.
   const expiredD1OpsDeleted =
     cfg.opsRetentionDays > 0
       ? noteTruncated(
@@ -717,6 +722,7 @@ async function pruneRetentionPass(
                     where status='PENDING'
                       and expires_at is not null
                       and expires_at < now() - interval '1 day'
+                      and not (delivered_at is not null and ${DO_PRE_DEPLOY_CONFIRMED_RESTORE_SQL})
                     order by seq limit $1
                  )`,
               values: [limit],

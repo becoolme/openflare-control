@@ -7464,6 +7464,8 @@
               "workflows:write",
               "workers:read",
               "workers:write",
+              "durable-objects:read",
+              "durable-objects:write",
               "browser-run:read",
               "browser-run:write",
               "teams:write",
@@ -7490,6 +7492,8 @@
           "workflows:write",
           "workers:read",
           "workers:write",
+          "durable-objects:read",
+          "durable-objects:write",
           "browser-run:read",
           "browser-run:write",
           "teams:write",
@@ -36444,6 +36448,261 @@
         ],
         "x-openflare-scope": [
           "workers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/{className}/pre-deploy-restore": {
+      "post": {
+        "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_durable_object_classes_by_className_pre_deploy_restore",
+        "summary": "Restore a Durable Object pre-deploy snapshot",
+        "description": "Two-step restore of the pinned snapshot named by `epoch` and `seq`. Submit without `confirm:true` first: the DONE result is the estimate `{confirmationRequired:true,writesLostMs,snapshotAtMs,replacedVersion,version}`. Then submit the same identity with `confirm:true`; its DONE result is the restore receipt `{epoch,seq,manifest,writesLostMs,replacedVersion,version,fencedEpoch,resumedEpoch,backupKept}` (`resumedEpoch` is omitted when no resumed placement epoch exists); its `writesLostMs` is the pre-fence lower-bound estimate. The restore discards writes after `snapshotAtMs`; `backupKept` reports whether the replaced generation remains as a host-local backup. Only one confirmed restore can be pending for a class; an overlapping confirmed submission answers 409 until the first reaches a terminal state or expires before delivery. A delivered confirmed restore stays redeliverable even past `expiresAt` so the controller can replay a journaled terminal outcome without re-driving the restore; expiry alone never proves that a delivered restore did not run. A transport-failed confirmed restore is terminal because re-driving it could discard writes; inspect the cell before retrying unless the error is an explicit pre-check failure. Cells that do not report `doPreDeployRestore` answer 409 before an op is minted.",
+        "tags": [
+          "cells",
+          "teams",
+          "workers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "className",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "epoch": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "seq": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "confirm": {
+                    "type": "boolean"
+                  },
+                  "expiresAt": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4102444800
+                  }
+                },
+                "required": [
+                  "epoch",
+                  "seq"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "opId": {
+                          "type": "string"
+                        },
+                        "channel": {
+                          "type": "string",
+                          "const": "cell"
+                        },
+                        "statusUrl": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "opId",
+                        "channel",
+                        "statusUrl"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "durable-objects:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "durable-objects:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/{className}/pre-deploy-snapshots": {
+      "post": {
+        "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_durable_object_classes_by_className_pre_deploy_snapshots",
+        "summary": "List active Durable Object pre-deploy snapshots",
+        "description": "Mints a DO_PRE_DEPLOY_SNAPSHOT_LIST cell operation for this exact class. Asynchronous: poll `statusUrl`; a DONE result is `{snapshots:[{epoch,seq,manifest,files,bytes,snapshotAtMs,pinnedAtMs,expiresAtMs,replacedVersion,version,writesLostMs,writesLostMsAtMs}]}`. `writesLostMs` is the cell estimate and `writesLostMsAtMs` is when the list answer was generated; because writes continue until a confirmed restore fences the class, treat it as a lower-bound estimate. At most 32 entries are valid. Cells that do not report `doPreDeployRestore` answer 409 before an op is minted.",
+        "tags": [
+          "cells",
+          "teams",
+          "workers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "className",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expiresAt": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4102444800
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "opId": {
+                          "type": "string"
+                        },
+                        "channel": {
+                          "type": "string",
+                          "const": "cell"
+                        },
+                        "statusUrl": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "opId",
+                        "channel",
+                        "statusUrl"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "durable-objects:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "durable-objects:read"
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": true

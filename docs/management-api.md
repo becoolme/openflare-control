@@ -1254,6 +1254,83 @@ That active-dependent check is repeated inside the same cell transaction as the
 worker delete, so a concurrent activation cannot slip between the check and the
 catalog mutation.
 
+### Durable Object pre-deploy snapshots and restore
+
+When a deploy replaces a live Durable Object generation, the runtime can pin a
+pre-deploy snapshot of that class's storage. The snapshot is tied to the
+server-minted class storage key, not to the mutable class name. It is a
+pre-switch copy, not a quiesced backup: the old generation may keep writing
+while the switch is prepared. Writes after `snapshotAtMs` are therefore absent
+from the snapshot whether they happened immediately before the switch or after
+the new generation started. Pins are retention-bounded and expire; the active
+list is an operational recovery surface, not a long-term backup archive.
+
+`POST .../workers/{name}/durable-object-classes/{className}/pre-deploy-snapshots`
+mints an asynchronous `DO_PRE_DEPLOY_SNAPSHOT_LIST` cell operation and returns the
+shared `{opId,channel,statusUrl}` acknowledgement. Its payload contains only the
+class storage key; the cell derives tenant, worker and pod placement from the
+signed desired state. The optional `expiresAt` body field is the control-plane
+operation expiry in epoch seconds, not a snapshot-retention setting. Poll
+`statusUrl`; a DONE result has
+`{snapshots:[{epoch,seq,manifest,files,bytes,snapshotAtMs,pinnedAtMs,expiresAtMs,
+replacedVersion,version,writesLostMs,writesLostMsAtMs}]}`. `writesLostMs` is the
+cell's write-loss estimate for that snapshot and `writesLostMsAtMs` is when the
+cell generated the list answer. Writes continue until a confirmed restore
+fences the class, so treat the duration as a lower-bound estimate rather than a
+guarantee. Because this POST mints a bounded operation result rather than
+reading an unbounded plane-side collection, the list-pagination rules for GET
+collections do not apply; the relay accepts at most 32 entries, matching the
+runtime's pin bound.
+
+`POST .../workers/{name}/durable-object-classes/{className}/pre-deploy-restore`
+is the two-step destructive operation. First submit `{epoch,seq}` without
+`confirm:true`: the cell only estimates the loss and the DONE result is
+`{confirmationRequired:true,writesLostMs,snapshotAtMs,replacedVersion,version}`.
+Then submit the same snapshot identity with `confirm:true`; that operation's
+DONE receipt is `{epoch,seq,manifest,writesLostMs,replacedVersion,version,
+fencedEpoch,resumedEpoch,backupKept}`. The runtime omits `resumedEpoch` when
+the class did not resume under a new placement epoch, and `backupKept` is a
+boolean report rather than a success flag. The receipt's `writesLostMs` is the
+pre-fence estimate and therefore a lower bound, not an exact measurement of
+the writes discarded by the completed restore. A missing or expired pin,
+generation mismatch or fencing precondition is an honest FAILED operation
+rather than a successful empty restore. The confirmed restore rewrites the
+class storage to the snapshot and discards writes after `snapshotAtMs`; the
+replaced generation remains as a host-local backup only when `backupKept` is
+true. Restore submissions are audited with the class storage key, snapshot
+identity and confirmation bit. A confirmed restore is not safely repeatable as
+a new operation, so the plane accepts at most one pending confirmed restore
+for a class; an overlapping confirmed submission fails with `409` until the
+earlier operation reaches a terminal state or expires before its first
+delivery.
+
+For a confirmed restore, `expiresAt` remains the cell's dispatch deadline. A
+delivered operation is nevertheless not reclaimed at expiry: the plane keeps
+it PENDING and redeliverable so the controller can replay a durably journaled
+terminal outcome without driving the host restore a second time. If no
+journaled outcome exists, the runtime answers the redelivery according to its
+own expiry contract. Expiry alone is never proof that a delivered restore did
+not run; when no terminal acknowledgement arrives the outcome remains unknown,
+so inspect the cell and operation rather than bypassing the guard with another
+control-plane or host-local restore. The relay also fails a confirmed restore
+terminally when the transport outcome is ambiguous, because re-driving the
+same snapshot could discard writes made after an unacknowledged first restore.
+Such a FAILED operation is not by itself proof that the host changed nothing;
+only an explicit pre-check error (for example a missing or expired pin) is a
+safe precondition failure.
+
+Both endpoints fail closed with `409 OF_CELL_CAPABILITY_MISSING` before minting
+an operation unless the selected cell reports `doPreDeployRestore`. Listing
+uses the `durable-objects:read` API-key scope; restore uses
+`durable-objects:write` and is a critical step-up action.
+
+Rollback and restore are independent operations. Activating an older Worker
+version rolls back code and configuration only; it does not restore Durable
+Object data, and restoring data does not roll back the code. To recover from a
+bad deploy that corrupted data, activate the known-good version when needed and
+separately restore the intended pre-deploy snapshot, using its
+`replacedVersion`/`version` pair and `snapshotAtMs` to choose the boundary.
+
 ### Vars, secrets, hostnames
 
 | Method         | Path                                 | Purpose                                                                   |
@@ -2232,8 +2309,10 @@ lsn?, writerAddr?, cause?}`) — the cell's automatic-failover report; applies
   structured `fields`, stores the batch in the plane-local observability
   store, and may return `fastDrain` worker ids for cells to drain quickly.
 
-Ops are returned `PENDING` + unexpired, each page sorted by `seq`. Both pull
-endpoints accept `?limit=`: it defaults to 64, accepts 1..100, clamps values
+Ops are returned `PENDING` and normally unexpired, each page sorted by `seq`.
+The exception is a delivered confirmed Durable Object pre-deploy restore, which
+stays redeliverable after its dispatch deadline as described in the pre-deploy
+restore section. Both pull endpoints accept `?limit=`: it defaults to 64, accepts 1..100, clamps values
 above 100 to the hard cap, and rejects non-integer or non-positive values
 with 400. On the generic cell-ops pull the plane also tracks delivery per
 op: never-delivered ops (first claims) reserve the majority of each page

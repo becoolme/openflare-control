@@ -2254,6 +2254,62 @@ export const en = {
   'doClass.time.ago.h': '{count}h ago',
   'doClass.time.ago.d': '{count}d ago',
 
+  'doPreDeploy.title': 'Pre-deploy snapshots',
+  'doPreDeploy.subtitle': 'Pinned class storage from before a deploy replaced a generation.',
+  'doPreDeploy.capabilityLoading': 'Checking cell capability…',
+  'doPreDeploy.unsupportedTitle': 'Pre-deploy snapshots are not available on this cell',
+  'doPreDeploy.unsupportedBody':
+    'The cell has not reported the {capability} capability. Upgrade the cell controller and runtime; listing and restore stay disabled until then.',
+  'doPreDeploy.restoredBody': 'Snapshot {epoch} / {seq} was restored.',
+  'doPreDeploy.restoredLoss':
+    'The restore discarded writes spanning at least the most recent {duration}.',
+  'doPreDeploy.restoreNotResumed':
+    'The snapshot was restored, but the class did not resume under a new placement epoch. Inspect the cell before writing to it.',
+  'doPreDeploy.restoreBackupNotKept':
+    'The restore completed, but the runtime could not keep the replaced generation as a host-local backup. Do not assume a host-local fallback copy exists.',
+  'doPreDeploy.snapshotTime': 'Snapshot time',
+  'doPreDeploy.epochSeq': 'Epoch / seq',
+  'doPreDeploy.size': 'Size',
+  'doPreDeploy.pinExpires': 'Pin expires',
+  'doPreDeploy.versions': 'Replaced / new versions',
+  'doPreDeploy.versionReplaced': 'replaced',
+  'doPreDeploy.versionNew': 'new',
+  'doPreDeploy.writesLost': 'Estimated writes lost',
+  'doPreDeploy.writesLostAsOf': 'Write-loss estimate observed at {at}',
+  'doPreDeploy.actions': 'Actions',
+  'doPreDeploy.loading': 'Loading pre-deploy snapshots…',
+  'doPreDeploy.loadError': 'Pre-deploy snapshots could not be loaded: {error}',
+  'doPreDeploy.empty':
+    'No active pre-deploy snapshots. The runtime pins one only when a deploy replaces a Durable Object generation, and pins expire.',
+  'doPreDeploy.files': '{count} file(s)',
+  'doPreDeploy.restore': 'Restore…',
+  'doPreDeploy.restoreAria': 'Restore snapshot epoch {epoch}, sequence {seq}',
+  'doPreDeploy.dialogLabel': 'Restore Durable Object pre-deploy snapshot',
+  'doPreDeploy.dialogTitle': 'Restore {className} snapshot?',
+  'doPreDeploy.estimating': 'Estimating which writes would be lost…',
+  'doPreDeploy.dialogBody':
+    'Restoring rewrites this class storage to {snapshotAt}. Writes after that time are discarded. The estimate already covers the most recent {duration}; because writes continue until the class is fenced, the actual loss can be longer.',
+  'doPreDeploy.dialogWarning':
+    'This cannot be undone from the console. The confirmed restore fences the class, discards those writes and keeps the replaced generation only as a host-local backup.',
+  'doPreDeploy.estimateAsOf': 'Estimate as of',
+  'doPreDeploy.typeToConfirm': 'Type {className} to confirm',
+  'doPreDeploy.confirmRestore': 'Restore snapshot',
+  'doPreDeploy.restoring': 'Restoring…',
+  'doPreDeploy.retryEstimate': 'Retry estimate',
+  'doPreDeploy.restoreDoneToast': 'Durable Object snapshot restored',
+  'doPreDeploy.opQueued': 'The operation is still queued; no cell has executed it yet.',
+  'doPreDeploy.opFailed': 'The cell operation ended as {status}.',
+  'doPreDeploy.listMalformed': 'The cell reported success without a valid snapshot list.',
+  'doPreDeploy.estimateMalformed': 'The cell reported success without a valid write-loss estimate.',
+  'doPreDeploy.restoreMalformed': 'The cell reported success without a valid restore receipt.',
+  'doPreDeploy.checkRestoreStatus': 'Check restore status',
+  'doPreDeploy.restoreStillPending':
+    'The confirmed restore is still pending. Do not submit it again; check its status first.',
+  'doPreDeploy.restoreMayHaveRun':
+    'A confirmed restore can fail after the host has already started it. Inspect the cell before retrying.',
+  'doPreDeploy.restoreOutcomeUnknown':
+    'The confirmed restore was accepted, but its outcome is unknown ({error}). Do not submit it again; check its status first.',
+
   'audit.access': 'Access',
   'audit.team': 'Team',
   'audit.teamIdPlaceholder': 'team id',

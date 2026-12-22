@@ -1371,9 +1371,13 @@ create table if not exists plane_cell_ops (
 create index if not exists plane_cell_ops_status_created on plane_cell_ops (status, created_at);
 create index if not exists plane_cell_ops_cell on plane_cell_ops (cell_id, id);
 
--- Earliest delivery time for a retried op. `expires_at` is a deadline (an op
--- past it is no longer delivered), so a requeue that must back off needs its
--- own gate; NULL means deliverable as soon as it is PENDING.
+-- Earliest delivery time for a retried op. `expires_at` is normally a
+-- dispatch/redelivery deadline (an op past it is no longer offered), so a
+-- requeue that must back off needs its own gate; NULL means deliverable
+-- as soon as it is PENDING. A delivered confirmed Durable Object pre-deploy
+-- restore is the documented exception: it remains redeliverable after the
+-- dispatch deadline so the controller can replay a journaled terminal
+-- outcome (or answer EXPIRED) without re-driving the restore.
 alter table plane_cell_ops add column if not exists not_before timestamptz;
 
 -- Cell pull delivery tracking: `delivered_at` is the first time the plane

@@ -37,6 +37,7 @@ type ClassMeta = {
 const { t } = useI18n()
 const route = useRoute()
 const { activeCell, resolving: cellResolving } = useCellSelection()
+const { caps: cellCapabilities, resolving: cellCapabilitiesResolving } = useCellCapabilities()
 const className = computed(() => paramText(route.params.class))
 const queryOwner = computed(() =>
   typeof route.query.workerId === 'string' ? route.query.workerId : ''
@@ -105,6 +106,11 @@ const metaQ = useLazyAsyncData(
 const meta = computed(() => metaQ.data.value ?? null)
 const metaLoading = computed(
   () => !meta.value && (owner.value ? metaQ.pending.value : statsLoading.value)
+)
+/** null while the cell list/capability bits are still resolving: absence must
+ * never flash as unsupported before the cell's first answer. */
+const preDeploySupported = computed(() =>
+  cellCapabilitiesResolving.value ? null : cellCapabilities.value?.doPreDeployRestore === true
 )
 
 /* Alarm entries are keyed by the class's storage unique key (cell report `class_key`). */
@@ -555,6 +561,16 @@ async function copy(text: string) {
       </template>
     </section>
 
+    <DoPreDeploySnapshots
+      v-if="activeCell && ownerRef && meta"
+      :key="`pre-deploy-${activeCell}:${owner}:${className}`"
+      :cell="activeCell"
+      :team="ownerRef.teamId"
+      :worker="ownerRef.name"
+      :class-name="className"
+      :supported="preDeploySupported"
+      @restored="refreshAll"
+    />
     <DoMigrations
       v-if="activeCell && ownerRef && meta"
       :key="`${activeCell}:${owner}:${className}`"

@@ -1,9 +1,14 @@
 Wire fixtures copied from OpenFlare's `fixtures/of-wire/` (MIT, © 2026
 becoolme). The Rust cell-controller and this TypeScript plane validate the
 same JSON, so these files are the cross-language contract for `desired/ack`,
-the periodic `cell-report`, and the `CONTAINER_VOLUME_BACKUP` upload channel
-(`volume-backup-{start,complete}-body.json`, `volume-backup-ack-{done,failed}.json`,
-fed through the real handlers in `apps/plane/src/volumeBackups.e2e.test.ts`).
+the periodic `cell-report`, the `CONTAINER_VOLUME_BACKUP` upload and restore
+channels (`volume-backup-{start,complete}-body.json`, `volume-backup-ack-{done,failed}.json`,
+`volume-restore-ack-{prepare,apply}-done.json`,
+`volume-restore-ack-failed.json`, fed through the real
+handlers in `apps/plane/src/volumeBackups.e2e.test.ts`), and the scoped Durable
+Object pre-deploy relay (`do-pre-deploy-*.json`, validated against the plane
+parsers in `apps/plane/src/doPreDeploy.unit.test.ts` and exercised through the
+control-plane cell-operation boundary in `apps/plane/src/doPreDeploy.e2e.test.ts`).
 
 `limits.json` and `capabilities.json` are the numeric bounds and
 `AckCapabilities` wire names shared by both sides. Until OpenFlare publishes the

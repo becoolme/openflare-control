@@ -348,7 +348,9 @@
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-objects",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/migrations",
-        "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/migrations/preview"
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/migrations/preview",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/{className}/pre-deploy-restore",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/{className}/pre-deploy-snapshots"
       ],
       "bindings": ["DO"],
       "runtime": ["DurableObject"],
@@ -1288,6 +1290,7 @@
       "runtime.meter.sources": ["cells", "workers"],
       "runtime-queue-delay": ["queues"],
       "runtime.ack.queueMessageRetention": ["cells", "queues"],
+      "runtime.ack.doPreDeployRestore": ["cells", "durable-objects"],
       "runtime.ack.mtlsCertificates": ["cells", "mtls-certificates"],
       "runtime.ack.workflowsQueueAdmission": ["cells", "workflows"],
       "runtime.ack.doPreDeployRestore": ["cells", "durable-objects"],
