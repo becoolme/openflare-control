@@ -569,7 +569,7 @@ maybe('container migration management API e2e', () => {
     expect(bareRes.status).toBe(409)
     expect(bareRes.body.error.code).toBe('OF_CELL_CAPABILITY_MISSING')
     expect(bareRes.body.error.missing).toEqual(['standaloneContainers'])
-    expect(bareRes.body.error.cellId).toBe('t-bare')
+    expect(bareRes.body.error.cellId).toBe(bare)
 
     const drainingFixture = await makeContainer()
     const drainingRes = await createMigration(drainingFixture, draining, 't-draining')
@@ -581,7 +581,7 @@ maybe('container migration management API e2e', () => {
     expect(tcpRes.status).toBe(409)
     expect(tcpRes.body.error.code).toBe('OF_CELL_CAPABILITY_MISSING')
     expect(tcpRes.body.error.missing).toEqual(['containerTcpPorts'])
-    expect(tcpRes.body.error.cellId).toBe('t-notcp')
+    expect(tcpRes.body.error.cellId).toBe(noTcp)
     const httpFixture = await makeContainer()
     const httpRes = await createMigration(httpFixture, noTcp, 't-http-ok')
     expect(httpRes.status).toBe(501)
@@ -592,14 +592,14 @@ maybe('container migration management API e2e', () => {
     expect(pubRes.status).toBe(409)
     expect(pubRes.body.error.code).toBe('OF_CELL_CAPABILITY_MISSING')
     expect(pubRes.body.error.missing).toEqual(['standaloneContainersPublicTcp'])
-    expect(pubRes.body.error.cellId).toBe('t-nopub')
+    expect(pubRes.body.error.cellId).toBe(noPublic)
 
     const volumeFixture = await makeContainer({ volume: true })
     const volumeRes = await createMigration(volumeFixture, noPublic, 't-noexec')
     expect(volumeRes.status).toBe(409)
     expect(volumeRes.body.error.code).toBe('OF_CELL_CAPABILITY_MISSING')
     expect(volumeRes.body.error.missing).toEqual(['containerExec'])
-    expect(volumeRes.body.error.cellId).toBe('t-noexec')
+    expect(volumeRes.body.error.cellId).toBe(noPublic)
   })
 
   it('refuses volume migration creation without the stopped-volume archive capability', async () => {
