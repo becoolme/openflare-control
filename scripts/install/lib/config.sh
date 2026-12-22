@@ -7,9 +7,9 @@ fi
 OPENFLARE_INSTALL_CONFIG_SH=1
 
 DOTENV_VALUE=''
-# The release manifest can declare additional generated secrets. Keep the
-# built-in contract separate so a refresh never duplicates entries or loses
-# the fixed base set that the compose model always requires.
+# The release manifest declares generated secrets shared with the updater.
+# Keep the built-in contract separate so a refresh never duplicates entries or
+# loses the fixed base set used when no manifest is available.
 INSTALLER_BUILTIN_SECRET_KEY_LIST=(
   PLANE_ADMIN_TOKEN
   PLANE_SIGNING_SECRET

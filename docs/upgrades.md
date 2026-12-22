@@ -275,6 +275,32 @@ Semantics:
   installer validates the same key, length and profile rules as the updater so
   the two paths cannot disagree about a shared secret.
 
+### Upgrade-source classification
+
+`scripts/upgrade/env-sources.json` is the reviewable census of every env key
+the installer writes or recognizes as carried-forward input. Each key has
+exactly one upgrade source:
+
+- `required`: already required by the release manifest because every supported
+  install carries it, or because inventing it would endanger existing data;
+- `generated`: a manifest `generatedSecrets` entry the updater backfills
+  add-only;
+- `derived`: host state derived and persisted by reconcile;
+- `default`: absent on an old install and safe because every consumer keeps
+  the correct default;
+- `feature`: meaningful only while its declared opt-in feature switch is on;
+- `installer`: installer/ofctl bookkeeping that neither compose nor reconcile
+  consumes.
+
+`node --test scripts/test/upgrade-env-sources.test.mjs` runs in the script
+test lane and fails when a key is undeclared or stale, when the declaration
+contradicts the manifest, compose interpolation, reconcile or installer render
+logic, or when an installer-generated secret is neither required nor generated.
+Data-protecting secrets (`POSTGRES_PASSWORD`, `PLANE_SIGNING_SECRET` and
+`PLANE_SECRETS_KEY`) stay required and are never generated during an upgrade
+because a new random value would diverge from the existing database or make
+encrypted state unreadable.
+
 Before backup or checkout, the updater fetches the target tag and reads the
 manifest directly with `git show refs/tags/<target>:apps/updater/release-requirements.json`.
 If the manifest is absent/invalid, or any active requirement is missing, the

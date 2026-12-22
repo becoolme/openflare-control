@@ -1461,6 +1461,8 @@ export function validateRequiredSecrets(values, profiles) {
     'OF_R2_SECRET_KEY',
     'OF_R2_BINDING_ACCESS_KEY',
     'OF_R2_BINDING_SECRET_KEY',
+    // backup-runner is unprofiled, so its service credential is unconditional.
+    'PLANE_BACKUP_TOKEN',
   ]
   if (profiles.includes('update')) required.push('OPENFLARE_UPDATER_TOKEN')
   const missing = required.filter((key) => !envValue(values, key))

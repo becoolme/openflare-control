@@ -31,7 +31,7 @@ browser -- HTTPS + session sign-in --> console -- internal network + token --> u
 
 **New install.** Pass `--enable-updater` to the installer. See [Installer options](/docker/installer-options/).
 
-**Existing install.** Run the following from the install checkout. It adds the missing updater key to the env file without touching the secrets that encrypt plane state. Then uncomment `COMPOSE_PROFILES=update` in the env file and start the updater:
+**Existing install.** Run the following from the install checkout. It backfills missing generated keys declared by the release manifest without touching existing assignments or the secrets that encrypt plane state. Then uncomment `COMPOSE_PROFILES=update` in the env file and start the updater:
 
 ```bash
 cd /opt/openflare
@@ -75,7 +75,7 @@ The check lists tags of every release image, keeps only tags in the deployment's
 | `preflight` | Validates the env file and config root, checks the git checkout is clean, fetches the target tag, detects active profiles, reads the target's `apps/updater/release-requirements.json` and checks every required key and file | None |
 | `backup` | `pg_dump` of the plane database into the `updater-state` volume as `<job-id>-postgres.sql`, or `<job-id>-postgres.sql.age` (streamed through age) when `OPENFLARE_BACKUP_AGE_RECIPIENTS` is configured | None |
 | `checkout` | Checks out the target release tag, so the compose file, templates and manifest move together | None |
-| `env` | Atomically pins only `OPENFLARE_IMAGE_TAG` in the env file. Other keys, comments and secrets are preserved | None |
+| `env` | Atomically pins `OPENFLARE_IMAGE_TAG` and add-only generated secrets declared by the target release manifest. Existing assignments, including explicit empty opt-outs, plus all other keys, comments and secrets are preserved | None |
 | `reconcile` | Runs the release's reconcile script (`scripts/all-in-one-reconcile.mjs`), then re-validates the requirements | None |
 | `plan` | Computes the set of services to converge: base services plus optional services that are already active, never the updater itself | None |
 | `pull` | Pulls only the OpenFlare release images and fails closed unless every pulled image's digest matches the target's signed `image-digests.txt`. Third-party images such as Postgres, Redis and Traefik are not upgraded | None |

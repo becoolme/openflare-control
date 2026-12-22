@@ -1185,10 +1185,14 @@ caveats:
   data recovery tool, not an availability mechanism: the correct posture is
   that upgrades are operator-triggered maintenance events.
 
-Existing installations can add only the missing keys (the updater key, the
-traffic analytics token, and similar optional secrets) without rotating the
-secrets that encrypt plane state. An in-panel update never generates secrets,
-so traffic analytics stays off on an older `.env` until this is run:
+Existing installations can add only missing generated keys without rotating
+the secrets that encrypt plane state. An in-panel update applies the target
+release's generated-secret manifest add-only before rollout: it backfills keys
+absent from `.env` (for example backup or traffic-analytics tokens on older
+installs) and never overwrites an existing assignment, including an explicit
+empty opt-out. Secrets protecting existing data are never invented. A manual
+compose env, or an install preparing to enable the updater, can perform the
+same backfill by running:
 
 ```sh
 node scripts/all-in-one-setup.mjs --upgrade-env

@@ -122,6 +122,7 @@ export function makeFixture({
     `POSTGRES_PASSWORD=${DB_PASSWORD}`,
     'REDIS_PASSWORD=redis-password-0123456789abcdef',
     'OPENFLARE_UPDATER_TOKEN=updater-token-0123456789abcdef00',
+    'PLANE_BACKUP_TOKEN=plane-backup-token-0123456789abcdef',
     'OF_CACHE_PURGE_TOKEN=cache-purge-token-0123456789abcdef',
     'OF_TRAFFIC_ANALYTICS_TOKEN=traffic-analytics-token-0123456789abcdef',
     'OF_R2_ACCESS_KEY=r2-access-key-fixture',

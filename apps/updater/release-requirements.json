@@ -145,15 +145,55 @@
       "key": "OPENFLARE_UPDATER_TOKEN",
       "secret": true,
       "profiles": ["update"]
+    },
+    {
+      "key": "PLANE_BACKUP_TOKEN",
+      "secret": true
     }
   ],
   "generatedSecrets": [
+    {
+      "key": "PLANE_ADMIN_TOKEN",
+      "length": 64
+    },
+    {
+      "key": "CONSOLE_AUTH_PASSWORD",
+      "length": 32
+    },
+    {
+      "key": "REDIS_PASSWORD",
+      "length": 32
+    },
+    {
+      "key": "OPENFLARE_UPDATER_TOKEN",
+      "length": 64
+    },
     {
       "key": "PLANE_BACKUP_TOKEN",
       "length": 64
     },
     {
+      "key": "OF_CACHE_PURGE_TOKEN",
+      "length": 64
+    },
+    {
       "key": "OF_TRAFFIC_ANALYTICS_TOKEN",
+      "length": 64
+    },
+    {
+      "key": "OF_R2_ACCESS_KEY",
+      "length": 32
+    },
+    {
+      "key": "OF_R2_SECRET_KEY",
+      "length": 64
+    },
+    {
+      "key": "OF_R2_BINDING_ACCESS_KEY",
+      "length": 32
+    },
+    {
+      "key": "OF_R2_BINDING_SECRET_KEY",
       "length": 64
     }
   ],

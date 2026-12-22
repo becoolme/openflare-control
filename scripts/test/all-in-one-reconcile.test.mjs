@@ -862,6 +862,7 @@ function contractFixture() {
     ['POSTGRES_PASSWORD', 'postgres-password-fixture'],
     ['REDIS_PASSWORD', 'redis-password-fixture'],
     ['OPENFLARE_UPDATER_TOKEN', 'updater-token-fixture'],
+    ['PLANE_BACKUP_TOKEN', 'plane-backup-token-fixture'],
     ['OF_CACHE_PURGE_TOKEN', 'cache-purge-token-fixture'],
     ['OF_TRAFFIC_ANALYTICS_TOKEN', 'traffic-analytics-token-fixture'],
     ['OF_R2_ACCESS_KEY', 'r2-access-key-fixture'],
@@ -874,7 +875,6 @@ function contractFixture() {
   chmodSync(envFile, 0o600)
   return { dir, configRoot, envFile, staticConfig, dynamicDir, pairs, envText }
 }
-
 function fixtureValues(fixture, { without = [], overrides = {} } = {}) {
   const values = new Map()
   for (const [key, value] of fixture.pairs) {

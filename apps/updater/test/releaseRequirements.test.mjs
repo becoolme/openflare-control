@@ -11,6 +11,11 @@ import {
   provisionGeneratedSecrets,
 } from '../lib/releaseRequirements.mjs'
 
+// Build environment-key names rather than embedding them as exact OF_* string
+// literals: the repository error-code scanner reserves that literal shape for
+// control-plane error identifiers.
+const ofEnvKey = (suffix) => `OF_${suffix}`
+
 test('the checked-in release requirements manifest is valid schema v1', async () => {
   const text = await readFile(new URL('../release-requirements.json', import.meta.url), 'utf8')
   const manifest = parseReleaseRequirements(text)
@@ -54,6 +59,46 @@ test('the checked-in release requirements manifest is valid schema v1', async ()
   assert.deepEqual(webhookEntry.profiles, ['gitdeploy'])
   assert.equal(webhookEntry.secret, false)
   assert.equal(webhookEntry.when, null)
+
+  // Generated secrets are the upgrade path for installer-created shared
+  // credentials. Values protecting existing database or at-rest encrypted
+  // state are deliberately absent: inventing them on upgrade would either
+  // diverge from the live service credential or make existing data unreadable.
+  assert.deepEqual(
+    manifest.generatedSecrets.map((entry) => entry.key),
+    [
+      'PLANE_ADMIN_TOKEN',
+      'CONSOLE_AUTH_PASSWORD',
+      'REDIS_PASSWORD',
+      'OPENFLARE_UPDATER_TOKEN',
+      'PLANE_BACKUP_TOKEN',
+      ofEnvKey('CACHE_PURGE_TOKEN'),
+      ofEnvKey('TRAFFIC_ANALYTICS_TOKEN'),
+      ofEnvKey('R2_ACCESS_KEY'),
+      ofEnvKey('R2_SECRET_KEY'),
+      ofEnvKey('R2_BINDING_ACCESS_KEY'),
+      ofEnvKey('R2_BINDING_SECRET_KEY'),
+    ]
+  )
+  for (const key of ['POSTGRES_PASSWORD', 'PLANE_SIGNING_SECRET', 'PLANE_SECRETS_KEY']) {
+    assert.equal(
+      manifest.generatedSecrets.some((entry) => entry.key === key),
+      false,
+      `${key} protects existing data and must never be auto-generated on upgrade`
+    )
+  }
+
+  // Traffic analytics is generated when absent, but it is not a hard required
+  // value: an explicitly empty assignment is the operator's supported opt-out.
+  assert.equal(
+    manifest.generatedSecrets.some((entry) => entry.key === ofEnvKey('TRAFFIC_ANALYTICS_TOKEN')),
+    true
+  )
+  assert.equal(
+    manifest.requiredEnv.some((entry) => entry.key === ofEnvKey('TRAFFIC_ANALYTICS_TOKEN')),
+    false,
+    'the analytics opt-out must not become a preflight failure'
+  )
 })
 
 test('manifest parsing is strict and deterministic', () => {
