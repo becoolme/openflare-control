@@ -4202,6 +4202,9 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'featuresSettings.sections.labs.title': '实验功能',
   'featuresSettings.sections.labs.body': '实验功能处于早期阶段，可能不完整或在后续版本中移除。',
   'featuresSettings.sections.labs.empty': '当前没有注册实验功能。',
+  'featuresSettings.sections.deprecated.title': '已弃用功能',
+  'featuresSettings.sections.deprecated.body':
+    '已弃用的功能仍会显示，以便管理员在移除前关闭功能或重置现有覆盖。',
   'featuresSettings.dependencies': '依赖于：{dependencies}',
   'featuresSettings.override': '管理员覆盖',
   'featuresSettings.reason.dependencyOff': '由于 {features} 未开启而不可用。',

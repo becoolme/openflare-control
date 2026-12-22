@@ -85,7 +85,7 @@ interface FeatureRow {
   }
   overridden: boolean
   default: boolean
-  stage: 'stable' | 'beta' | 'labs'
+  stage: 'stable' | 'beta' | 'labs' | 'deprecated'
   revision: number
 }
 
@@ -166,6 +166,7 @@ describe('features settings page', () => {
     expect(wrapper.get('[data-test="feature-section-labs"]').text()).toContain(
       'No labs features are currently registered.'
     )
+    expect(wrapper.find('[data-test="feature-section-deprecated"]').exists()).toBe(false)
     expect(
       (wrapper.get('[data-test="switch-feature-browserRun"]').element as HTMLButtonElement).disabled
     ).toBe(true)
@@ -194,10 +195,10 @@ describe('features settings page', () => {
   })
 
   it('previews impact, disables with the preview revision and refreshes shared feature state', async () => {
-    const rows = [mcpOn()]
-    installApi(rows)
+    let current = mcpOn()
+    installApi([current])
     apiMock.mockImplementation(async (path: string, options: Record<string, unknown> = {}) => {
-      if (path === '/api/v1/features' && !options.method) return { features: rows }
+      if (path === '/api/v1/features' && !options.method) return { features: [current] }
       if (path === '/api/v1/system/features/mcp/impact' && !options.method) {
         return {
           feature: { ...mcpOn(), revision: 5 },
@@ -209,7 +210,8 @@ describe('features settings page', () => {
       }
       if (path === '/api/v1/system/features/mcp' && options.method === 'PUT') {
         expect(options.body).toEqual({ enabled: false, revision: 5 })
-        return { feature: feature('mcp', { status: 'off', overridden: true, revision: 6 }) }
+        current = feature('mcp', { status: 'off', overridden: true, revision: 6 })
+        return { feature: current }
       }
       throw new Error(`unexpected consoleApi: ${options.method ?? 'GET'} ${path}`)
     })
@@ -232,18 +234,19 @@ describe('features settings page', () => {
   })
 
   it('enables an off feature and resets an override to default', async () => {
-    const rows = [feature('previews', { status: 'off', overridden: true, revision: 4 })]
-    installApi(rows)
+    let current = feature('previews', { status: 'off', overridden: true, revision: 4 })
+    const writes: unknown[] = []
+    installApi([current])
     apiMock.mockImplementation(async (path: string, options: Record<string, unknown> = {}) => {
-      if (path === '/api/v1/features' && !options.method) return { features: rows }
+      if (path === '/api/v1/features' && !options.method) return { features: [current] }
       if (path === '/api/v1/system/features/previews' && options.method === 'PUT') {
+        writes.push(options.body)
         const body = options.body as { enabled: boolean | null }
-        return {
-          feature:
-            body.enabled === null
-              ? feature('previews', { revision: 0 })
-              : feature('previews', { overridden: true, revision: 5 }),
-        }
+        current =
+          body.enabled === null
+            ? feature('previews', { revision: 0 })
+            : feature('previews', { overridden: true, revision: 5 })
+        return { feature: current }
       }
       throw new Error(`unexpected consoleApi: ${options.method ?? 'GET'} ${path}`)
     })
@@ -251,17 +254,115 @@ describe('features settings page', () => {
 
     await wrapper.get('[data-test="switch-feature-previews"]').trigger('click')
     await flushPromises()
-    expect(apiMock).toHaveBeenLastCalledWith('/api/v1/system/features/previews', {
-      method: 'PUT',
-      body: { enabled: true, revision: 4 },
-    })
+    expect(writes).toEqual([{ enabled: true, revision: 4 }])
 
     await wrapper.get('[data-test="reset-feature-previews"]').trigger('click')
     await flushPromises()
-    expect(apiMock).toHaveBeenLastCalledWith('/api/v1/system/features/previews', {
-      method: 'PUT',
-      body: { enabled: null, revision: 5 },
+    expect(writes).toEqual([
+      { enabled: true, revision: 4 },
+      { enabled: null, revision: 5 },
+    ])
+  })
+
+  it('confirms when reset to default would disable an overridden feature', async () => {
+    let current = feature('previews', { overridden: true, default: false, revision: 4 })
+    const writes: unknown[] = []
+    let impactAttempts = 0
+    installApi([current])
+    apiMock.mockImplementation(async (path: string, options: Record<string, unknown> = {}) => {
+      if (path === '/api/v1/features' && !options.method) return { features: [current] }
+      if (path === '/api/v1/system/features/previews/impact' && !options.method) {
+        impactAttempts += 1
+        if (impactAttempts === 1) throw new Error('impact unavailable')
+        return {
+          feature: current,
+          impact: {
+            message: 'Existing resources are not stopped by this override.',
+            counts: { livePreviews: 1 },
+          },
+        }
+      }
+      if (path === '/api/v1/system/features/previews' && options.method === 'PUT') {
+        writes.push(options.body)
+        current = feature('previews', {
+          status: 'off',
+          overridden: false,
+          default: false,
+          revision: 0,
+        })
+        return { feature: current }
+      }
+      throw new Error(`unexpected consoleApi: ${options.method ?? 'GET'} ${path}`)
     })
+    const wrapper = await mountPage()
+
+    await wrapper.get('[data-test="reset-feature-previews"]').trigger('click')
+    await flushPromises()
+    expect(writes).toEqual([])
+    const dialog = wrapper.get('[data-test="feature-disable-dialog"]')
+    expect(dialog.text()).toContain('impact unavailable')
+
+    await dialog.get('[data-test="retry-impact"]').trigger('click')
+    await flushPromises()
+    const retriedDialog = wrapper.get('[data-test="feature-disable-dialog"]')
+    expect(retriedDialog.text()).toContain('Live previews')
+
+    await retriedDialog.get('[data-test="confirm-disable-feature"]').trigger('click')
+    await flushPromises()
+    expect(writes).toEqual([{ enabled: null, revision: 4 }])
+    expect(wrapper.get('[data-test="feature-row-previews"]').text()).toContain('Off by default')
+    expect(wrapper.find('[data-test="reset-feature-previews"]').exists()).toBe(false)
+  })
+
+  it('reloads every row after a write so dependency-derived states stay current', async () => {
+    let current = [feature('apps'), feature('imageBuilds', { default: true })]
+    installApi(current)
+    apiMock.mockImplementation(async (path: string, options: Record<string, unknown> = {}) => {
+      if (path === '/api/v1/features' && !options.method) return { features: current }
+      if (path === '/api/v1/system/features/apps/impact' && !options.method) {
+        return {
+          feature: feature('apps'),
+          impact: {
+            message: 'Existing resources are not stopped by this override.',
+            counts: { existingApps: 1 },
+          },
+        }
+      }
+      if (path === '/api/v1/system/features/apps' && options.method === 'PUT') {
+        current = [
+          feature('apps', { status: 'off', overridden: true, revision: 1 }),
+          feature('imageBuilds', {
+            status: 'unavailable',
+            reason: { code: 'dependency_off', featureIds: ['apps'] },
+          }),
+        ]
+        return { feature: current[0] }
+      }
+      throw new Error(`unexpected consoleApi: ${options.method ?? 'GET'} ${path}`)
+    })
+    const wrapper = await mountPage()
+
+    await wrapper.get('[data-test="switch-feature-apps"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-test="confirm-disable-feature"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="feature-row-imageBuilds"]').text()).toContain(
+      'Unavailable because Apps is not on.'
+    )
+    expect(
+      (wrapper.get('[data-test="switch-feature-imageBuilds"]').element as HTMLButtonElement)
+        .disabled
+    ).toBe(true)
+  })
+
+  it('keeps deprecated features visible when the registry uses that stage', async () => {
+    installApi([feature('mcp', { stage: 'deprecated' })])
+    const wrapper = await mountPage()
+    expect(wrapper.get('[data-test="feature-section-deprecated"]').text()).toContain(
+      'Deprecated features'
+    )
+    expect(wrapper.get('[data-test="feature-row-mcp"]').text()).toContain('Deprecated')
   })
 
   it('reloads the row instead of retrying silently after a revision conflict', async () => {

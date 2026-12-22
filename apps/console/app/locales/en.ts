@@ -4396,6 +4396,9 @@ export const en = {
   'featuresSettings.sections.labs.body':
     'Labs features are early experiments. They may be incomplete or removed in a later release.',
   'featuresSettings.sections.labs.empty': 'No labs features are currently registered.',
+  'featuresSettings.sections.deprecated.title': 'Deprecated features',
+  'featuresSettings.sections.deprecated.body':
+    'Deprecated features remain visible so operators can turn them off or reset existing overrides before removal.',
   'featuresSettings.dependencies': 'Depends on: {dependencies}',
   'featuresSettings.override': 'Administrator override',
   'featuresSettings.reason.dependencyOff': 'Unavailable because {features} is not on.',

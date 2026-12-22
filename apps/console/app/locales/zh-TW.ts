@@ -4211,6 +4211,9 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'featuresSettings.sections.labs.title': '實驗功能',
   'featuresSettings.sections.labs.body': '實驗功能處於早期階段，可能不完整或在後續版本中移除。',
   'featuresSettings.sections.labs.empty': '目前沒有註冊實驗功能。',
+  'featuresSettings.sections.deprecated.title': '已棄用功能',
+  'featuresSettings.sections.deprecated.body':
+    '已棄用的功能仍會顯示，以便管理員在移除前關閉功能或重設現有覆寫。',
   'featuresSettings.dependencies': '依賴於：{dependencies}',
   'featuresSettings.override': '管理員覆寫',
   'featuresSettings.reason.dependencyOff': '由於 {features} 未開啟而不可用。',

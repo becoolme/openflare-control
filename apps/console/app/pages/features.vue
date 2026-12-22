@@ -80,6 +80,7 @@ const rowErrors = reactive<Record<string, string>>({})
 const activeWriteId = ref<string | null>(null)
 
 const disableTarget = ref<AdminFeature | null>(null)
+const disableMode = ref<'disable' | 'reset'>('disable')
 const impactAnswer = ref<FeatureImpactResponse | null>(null)
 const impactLoading = ref(false)
 const impactError = ref<string | null>(null)
@@ -94,7 +95,15 @@ const canManage = computed(
 )
 const pageLoading = computed(() => !auth.loaded.value || (canManage.value && firstLoading.value))
 
-const sectionOrder = [
+interface FeatureSection {
+  stage: FeatureStage
+  title: string
+  body: string
+  empty?: string
+  hideWhenEmpty?: boolean
+}
+
+const sectionOrder: FeatureSection[] = [
   {
     stage: 'stable' as const,
     title: 'featuresSettings.sections.stable.title',
@@ -113,13 +122,21 @@ const sectionOrder = [
     body: 'featuresSettings.sections.labs.body',
     empty: 'featuresSettings.sections.labs.empty',
   },
+  {
+    stage: 'deprecated' as const,
+    title: 'featuresSettings.sections.deprecated.title',
+    body: 'featuresSettings.sections.deprecated.body',
+    hideWhenEmpty: true,
+  },
 ]
 
 const grouped = computed(() =>
-  sectionOrder.map((section) => ({
-    ...section,
-    features: features.value.filter((feature) => feature.stage === section.stage),
-  }))
+  sectionOrder
+    .map((section) => ({
+      ...section,
+      features: features.value.filter((feature) => feature.stage === section.stage),
+    }))
+    .filter((section) => section.features.length > 0 || !section.hideWhenEmpty)
 )
 
 function errorText(error: unknown): string {
@@ -230,10 +247,6 @@ function reasonText(reason: FeatureUnavailableReason): string {
     : t('featuresSettings.reason.capabilityUnknownEmpty')
 }
 
-function rowBusy(feature: AdminFeature): boolean {
-  return activeWriteId.value === feature.id
-}
-
 function anyWriteBusy(): boolean {
   return writeAction.pending.value || activeWriteId.value !== null
 }
@@ -277,25 +290,31 @@ async function writeFeature(
       ),
     { success: successMessage(feature, enabled) }
   )
-  activeWriteId.value = null
-  if (result !== undefined) {
-    applyFeature(result.feature)
-    delete rowErrors[feature.id]
-    await sharedFeatures.refresh()
-    return true
-  }
+  try {
+    if (result !== undefined) {
+      applyFeature(result.feature)
+      delete rowErrors[feature.id]
+      await sharedFeatures.refresh()
+      await loadFeatures()
+      return true
+    }
 
-  const detail = writeAction.errorDetail.value
-  if (detail?.code === 'OF_FEATURE_CONFLICT') {
-    await reloadAfterConflict(feature)
-  } else if (detail?.code === 'OF_FEATURE_UNAVAILABLE') {
-    rowErrors[feature.id] = t('featuresSettings.enableRejected', { name: featureName(feature.id) })
-    await loadFeatures()
-  } else {
-    rowErrors[feature.id] =
-      detail?.message ?? writeAction.error.value ?? t('featuresSettings.writeFailed')
+    const detail = writeAction.errorDetail.value
+    if (detail?.code === 'OF_FEATURE_CONFLICT') {
+      await reloadAfterConflict(feature)
+    } else if (detail?.code === 'OF_FEATURE_UNAVAILABLE') {
+      rowErrors[feature.id] = t('featuresSettings.enableRejected', {
+        name: featureName(feature.id),
+      })
+      await loadFeatures()
+    } else {
+      rowErrors[feature.id] =
+        detail?.message ?? writeAction.error.value ?? t('featuresSettings.writeFailed')
+    }
+    return false
+  } finally {
+    activeWriteId.value = null
   }
-  return false
 }
 
 async function toggleFeature(feature: AdminFeature) {
@@ -309,12 +328,17 @@ async function toggleFeature(feature: AdminFeature) {
 
 async function resetFeature(feature: AdminFeature) {
   if (!feature.overridden || anyWriteBusy()) return
+  if (!feature.default && feature.status !== 'off') {
+    await openDisableDialog(feature, 'reset')
+    return
+  }
   await writeFeature(feature, null)
 }
 
-async function openDisableDialog(feature: AdminFeature) {
+async function openDisableDialog(feature: AdminFeature, mode: 'disable' | 'reset' = 'disable') {
   if (anyWriteBusy()) return
   disableTarget.value = feature
+  disableMode.value = mode
   impactAnswer.value = null
   impactError.value = null
   const sequence = ++impactSequence
@@ -340,20 +364,25 @@ function closeDisableDialog(force = false) {
   impactSequence += 1
   impactLoading.value = false
   disableTarget.value = null
+  disableMode.value = 'disable'
   impactAnswer.value = null
   impactError.value = null
 }
 
 async function retryImpact() {
   const feature = disableTarget.value
-  if (feature) await openDisableDialog(feature)
+  if (feature) await openDisableDialog(feature, disableMode.value)
 }
 
 async function confirmDisable() {
   const feature = disableTarget.value
   const answer = impactAnswer.value
   if (!feature || !answer || anyWriteBusy()) return
-  const done = await writeFeature(feature, false, answer.feature.revision)
+  const done = await writeFeature(
+    feature,
+    disableMode.value === 'reset' ? null : false,
+    answer.feature.revision
+  )
   if (done) closeDisableDialog(true)
 }
 
@@ -415,7 +444,7 @@ const impactCountEntries = computed(() => {
             </div>
           </div>
           <p v-if="section.features.length === 0" class="muted feature-empty">
-            {{ t(section.empty) }}
+            {{ section.empty ? t(section.empty) : '' }}
           </p>
           <div v-else class="feature-rows">
             <article
@@ -525,7 +554,7 @@ const impactCountEntries = computed(() => {
           <p class="features-error" role="alert">
             {{ impactError ?? t('featuresSettings.impactFailed') }}
           </p>
-          <UiButton variant="secondary" size="sm" @click="retryImpact">{{
+          <UiButton variant="secondary" size="sm" data-test="retry-impact" @click="retryImpact">{{
             t('common.retry')
           }}</UiButton>
         </div>

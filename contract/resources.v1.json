@@ -1308,6 +1308,7 @@
       "runtime.ack.doPreDeployRestore": ["cells", "durable-objects"],
       "runtime.ack.mtlsCertificates": ["cells", "mtls-certificates"],
       "runtime.ack.workflowsQueueAdmission": ["cells", "workflows"],
+      "runtime.ack.doPreDeployRestore": ["cells", "durable-objects"],
       "runtime.cellReport.queueMessageRetention": ["cells", "queues"]
     }
   }
