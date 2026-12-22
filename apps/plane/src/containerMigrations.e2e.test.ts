@@ -634,7 +634,7 @@ maybe('container migration management API e2e', () => {
     expect(refused.status).toBe(409)
     expect(refused.body.error.code).toBe('OF_CELL_CAPABILITY_MISSING')
     expect(refused.body.error.missing).toEqual(['containerVolumeRestore'])
-    expect(refused.body.error.cellId).toBe('t-no-restore')
+    expect(refused.body.error.cellId).toBe(noRestore)
     expect(refused.body.error.message).toContain('containerVolumeRestore')
     const count = await pool.query(
       'select count(*)::int as n from plane_container_migrations where container_id=$1',
