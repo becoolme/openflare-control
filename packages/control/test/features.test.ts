@@ -58,7 +58,7 @@ describe('feature registry', () => {
     ])
   })
 
-  it('ties capability-gated surfaces to the capability that gates the whole feature', () => {
+  it('ties capability-gated surfaces to the capabilities that gate the whole feature', () => {
     const browserRun = OF_FEATURE_DEFINITIONS.find((feature) => feature.id === 'browserRun')
     expect(browserRun?.requires.capabilities?.all).toEqual(['browser'])
 
@@ -78,6 +78,37 @@ describe('feature registry', () => {
     expect(apps?.owns.apiRoutes).not.toContain(dockerfile)
     expect(imageBuilds?.owns.apiRoutes).toContain(cancel)
     expect(imageBuilds?.owns.apiRoutes).toContain(dockerfile)
+  })
+
+  it('covers saved-version previews without making the whole previews feature depend on git', () => {
+    const previews = OF_FEATURE_DEFINITIONS.find((feature) => feature.id === 'previews')
+    expect(previews?.dependsOn).toEqual([])
+    expect(previews?.owns.apiRoutes).toEqual(
+      expect.arrayContaining([
+        'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/version-previews',
+        'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/version-previews/:previewId',
+        'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/version-previews/:previewId/link',
+        'DELETE /api/v1/cells/:cellId/teams/:teamId/workers/:name/version-previews/:previewId',
+        'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/versions/:versionId/preview',
+      ])
+    )
+  })
+
+  it('keeps shared inventory routes and private runner channels outside exclusive API ownership', () => {
+    const workerContainers = OF_FEATURE_DEFINITIONS.find(
+      (feature) => feature.id === 'workerContainers'
+    )
+    expect(workerContainers?.owns.apiRoutes).not.toContain('GET /api/v1/cells/:cellId/containers')
+    expect(workerContainers?.owns.apiRoutes).toContain(
+      'GET /api/v1/cells/:cellId/containers/:className'
+    )
+    const apps = OF_FEATURE_DEFINITIONS.find((feature) => feature.id === 'apps')
+    expect(apps?.owns.apiRoutes).not.toContain('GET /api/v1/teams/:teamId/registry-credentials')
+    expect(
+      OF_FEATURE_DEFINITIONS.flatMap((feature) => feature.owns.apiRoutes).filter((route) =>
+        route.includes('/api/internal/')
+      )
+    ).toEqual([])
   })
 })
 
@@ -110,6 +141,24 @@ describe('feature resolver overrides', () => {
     })
     expect(Object.keys(states)).toEqual(['feature'])
     expect(states.feature?.status).toBe('on')
+  })
+
+  it('reads only own override and provisioning entries', () => {
+    const inheritedOverrides = Object.create({ feature: true }) as Record<string, boolean>
+    expect(
+      resolveFeatureStates({ definitions, overrides: inheritedOverrides, cells: [capableCell] })
+        .feature
+    ).toMatchObject({ status: 'off', overridden: false })
+
+    const provisioned = [definition({ id: 'provisioned', requires: { provisioned: 'pipeline' } })]
+    const inheritedProvisioning = Object.create({ pipeline: true }) as Record<string, boolean>
+    expect(
+      resolveFeatureStates({
+        definitions: provisioned,
+        provisioning: inheritedProvisioning,
+        cells: [capableCell],
+      }).provisioned
+    ).toMatchObject({ status: 'unavailable', reason: { code: 'not_installed' } })
   })
 })
 

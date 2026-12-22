@@ -52,7 +52,9 @@ export interface OfFeatureOwnership {
   readonly navItems: readonly string[]
   /** Console page templates such as `/apps/:name/deployments`. */
   readonly consoleRoutes: readonly string[]
-  /** API templates in step-up catalog form: `METHOD /template`. */
+  /** Product API templates in step-up catalog form: `METHOD /template`.
+   *  Private `/api/internal` runner and cell channels are implementation details,
+   *  not feature-owned product surfaces. */
   readonly apiRoutes: readonly string[]
   readonly backgroundJobs: readonly OfFeatureBackgroundJob[]
   readonly mcpTools: readonly string[]
@@ -235,8 +237,9 @@ function owns(ownership: Partial<OfFeatureOwnership>): OfFeatureOwnership {
  * Phase-1 optional features. Every entry is stable and defaults on; effective
  * availability is still constrained by provisioning, cell capabilities and
  * dependencies. The API inventory names surfaces exclusive to each feature;
- * shared worker deployment, publication, audit and operations routes stay
- * outside this registry until their consumers adopt it.
+ * shared worker deployment, publication, audit, operations and mixed
+ * worker/app inventory or credential routes stay outside this registry until
+ * their consumers adopt it.
  */
 export const OF_FEATURE_DEFINITIONS = [
   {
@@ -334,11 +337,6 @@ export const OF_FEATURE_DEFINITIONS = [
         'PATCH /api/v1/teams/:teamId/projects/:project/environments/:env',
         'DELETE /api/v1/teams/:teamId/projects/:project/environments/:env',
         'GET /api/v1/teams/:teamId/projects/:project/environments/:env/graph',
-        'GET /api/v1/teams/:teamId/registry-credentials',
-        'POST /api/v1/teams/:teamId/registry-credentials',
-        'GET /api/v1/teams/:teamId/registry-credentials/:ref',
-        'PATCH /api/v1/teams/:teamId/registry-credentials/:ref',
-        'DELETE /api/v1/teams/:teamId/registry-credentials/:ref',
       ],
       backgroundJobs: [
         { id: 'container-migration-reconcile', whenOff: 'continue' },
@@ -355,10 +353,7 @@ export const OF_FEATURE_DEFINITIONS = [
     requires: { capabilities: { all: ['containers'] } },
     owns: owns({
       consoleRoutes: ['/workers/:name/containers', '/containers/:path*'],
-      apiRoutes: [
-        'GET /api/v1/cells/:cellId/containers',
-        'GET /api/v1/cells/:cellId/containers/:className',
-      ],
+      apiRoutes: ['GET /api/v1/cells/:cellId/containers/:className'],
     }),
   },
   {
@@ -380,14 +375,6 @@ export const OF_FEATURE_DEFINITIONS = [
         'DELETE /api/v1/cells/:cellId/teams/:teamId/containers/:name/build-environment/:variableName',
         'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/deployments/:deploymentId/logs',
         'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/deployments/:deploymentId/logs/:attempt/:stage',
-        'POST /api/internal/image-builds/jobs/claim',
-        'POST /api/internal/image-builds/jobs/:buildId/heartbeat',
-        'POST /api/internal/image-builds/jobs/:buildId/state',
-        'GET /api/internal/image-builds/jobs/:buildId/context',
-        'PUT /api/internal/image-builds/jobs/:buildId/logs/:stage',
-        'POST /api/internal/image-builds/jobs/:buildId/complete',
-        'POST /api/internal/image-builds/jobs/:buildId/release',
-        'POST /api/internal/image-builds/jobs/:buildId/fail',
       ],
       backgroundJobs: [{ id: 'image-build-queue-metrics', whenOff: 'pause' }],
     }),
@@ -439,22 +426,6 @@ export const OF_FEATURE_DEFINITIONS = [
         'POST /api/integrations/github/webhook',
         'POST /api/integrations/gitlab/webhook/:connectionId',
         'POST /api/integrations/gitea/webhook/:connectionId',
-        'PUT /api/internal/git-deploy/build-contexts/:teamId/:cellId/:name',
-        'POST /api/internal/git-deploy/build-contexts/handoff',
-        'POST /api/internal/git-deploy/installations/:installationId/token',
-        'POST /api/internal/git-deploy/commit-statuses/claim',
-        'POST /api/internal/git-deploy/commit-statuses/:statusId/result',
-        'POST /api/internal/git-deploy/jobs/claim',
-        'POST /api/internal/git-deploy/jobs/:jobId/heartbeat',
-        'POST /api/internal/git-deploy/jobs/:jobId/state',
-        'PUT /api/internal/git-deploy/jobs/:jobId/logs/:stage',
-        'PUT /api/internal/git-deploy/jobs/:jobId/artifacts/bundles/:digest',
-        'PUT /api/internal/git-deploy/jobs/:jobId/artifacts/assets/objects/:digest',
-        'PUT /api/internal/git-deploy/jobs/:jobId/artifacts/assets/manifests/:digest',
-        'POST /api/internal/git-deploy/jobs/:jobId/resources/resolve',
-        'POST /api/internal/git-deploy/jobs/:jobId/deploy',
-        'POST /api/internal/git-deploy/jobs/:jobId/complete',
-        'POST /api/internal/git-deploy/jobs/:jobId/fail',
       ],
     }),
   },
@@ -463,10 +434,15 @@ export const OF_FEATURE_DEFINITIONS = [
     stage: 'stable',
     default: true,
     scopes: ['instance'],
-    dependsOn: ['gitDeploy'],
+    dependsOn: [],
     requires: {},
     owns: owns({
       apiRoutes: [
+        'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/version-previews',
+        'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/version-previews/:previewId',
+        'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/version-previews/:previewId/link',
+        'DELETE /api/v1/cells/:cellId/teams/:teamId/workers/:name/version-previews/:previewId',
+        'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/versions/:versionId/preview',
         'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/preview-settings',
         'PUT /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/preview-settings',
         'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/previews',
@@ -590,6 +566,10 @@ export interface ResolveOfFeaturesInput {
   readonly cells?: readonly OfFeatureCellCapabilityInput[]
 }
 
+function ownEntry(record: Readonly<Record<string, boolean>> | undefined, key: string): unknown {
+  return record && Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined
+}
+
 function capabilityRequirementKeys(
   requirement: OfFeatureCapabilityRequirement
 ): readonly OfCellCapabilityKey[] {
@@ -655,7 +635,7 @@ export function resolveFeatureStates(
     const memo = states.get(definition.id)
     if (memo) return memo
 
-    const override = input.overrides?.[definition.id]
+    const override = ownEntry(input.overrides, definition.id)
     const overridden = typeof override === 'boolean'
     const enabled = overridden ? override : definition.default
     const base = { overridden, default: definition.default, stage: definition.stage }
@@ -679,7 +659,7 @@ export function resolveFeatureStates(
     }
 
     const provisioningCheck = definition.requires.provisioned
-    if (provisioningCheck && input.provisioning?.[provisioningCheck] !== true) {
+    if (provisioningCheck && ownEntry(input.provisioning, provisioningCheck) !== true) {
       return finish({
         ...base,
         status: 'unavailable',
