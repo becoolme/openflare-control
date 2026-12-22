@@ -1415,6 +1415,8 @@ export type Error = {
     methods?: Array<'passkey' | 'totp' | 'recovery'>
     mode?: 'grace' | 'always'
     resource?: string
+    missing?: Array<string>
+    cellId?: string
   }
   errorId: string
 }

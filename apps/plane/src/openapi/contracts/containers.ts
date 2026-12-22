@@ -575,7 +575,7 @@ export const containersContracts: Record<string, OperationContract> = {
       'the cell converges every replica to stopped and starts no replacements, while volumes, secrets, ' +
       'hostnames, public-port allocations and deployment history are retained. Public TCP allocations ' +
       'stay configured but render no active listeners while stopped. Requires the cell ' +
-      '`containerStoppedState` capability (409 `container_stopped_state_unsupported`). ' +
+      '`containerStoppedState` capability (409 `OF_CELL_CAPABILITY_MISSING`). ' +
       '409 `OF_CONTAINER_ALREADY_STOPPED` when already stopped, `OF_CONTAINER_NOT_ACTIVE` for a ' +
       'BUILDING/ERROR container, and `OF_CONTAINER_MIGRATION_ACTIVE_EXISTS` while a cross-cell ' +
       'migration is active. No new deployment is created; start restores this exact deployment.',
@@ -609,7 +609,7 @@ export const containersContracts: Record<string, OperationContract> = {
     summary: 'Run a mediated read-only fixed-template command in a container',
     description:
       'No shell and no arbitrary argv: `readFile`, `listDirectory`, or `postgresDump`. ' +
-      'Requires the cell `containerExec` capability. 409 `OF_CONTAINER_EXEC_UNSUPPORTED` / `_BUSY`. ' +
+      'Requires the cell `containerExec` capability. 409 `OF_CELL_CAPABILITY_MISSING` when absent, `OF_CONTAINER_EXEC_BUSY` while another exec is active. ' +
       'Output is returned through the plane only, base64-encoded and truncation-aware.',
     body: containerExecInput,
     status: 202,
@@ -643,10 +643,9 @@ export const containersContracts: Record<string, OperationContract> = {
       'frozen spec has volumes, the source cell must report `containerStoppedVolumeArchive` and ' +
       '`containerVolumeBackup`, the target cell must report `containerVolumeRestore`, age backup ' +
       'recipients must be configured, and every volume must resolve to an enabled backup destination; ' +
-      'otherwise the request answers the matching 409 (`OF_CONTAINER_MIGRATION_STOPPED_VOLUME_ARCHIVE_UNSUPPORTED`, ' +
-      '`OF_CONTAINER_MIGRATION_VOLUME_BACKUP_UNSUPPORTED`, `OF_CONTAINER_MIGRATION_VOLUME_RESTORE_UNSUPPORTED`, ' +
-      '`OF_CONTAINER_MIGRATION_BACKUP_ENCRYPTION_UNSUPPORTED` or ' +
-      '`OF_CONTAINER_MIGRATION_BACKUP_DESTINATION_UNSUPPORTED`) before anything is frozen. The same ' +
+      'otherwise the request answers 409 `OF_CELL_CAPABILITY_MISSING` for a missing cell capability, ' +
+      'or the matching 409 `OF_CONTAINER_MIGRATION_BACKUP_ENCRYPTION_UNSUPPORTED` / ' +
+      '`OF_CONTAINER_MIGRATION_BACKUP_DESTINATION_UNSUPPORTED` before anything is frozen. The same ' +
       'volume readiness is re-checked immediately before the source is stopped. The rollback ' +
       'planner must prove the frozen image can be re-pulled or rebuilt for the target and that the source ' +
       'container is still present for an in-place restore; otherwise the request answers 409 ' +

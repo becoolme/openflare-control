@@ -80,7 +80,7 @@ import {
   versionNotFoundError,
   workerVersionWire,
 } from './workerVersionIdentifiers.js'
-import { cellCapabilityMissingError } from './workerVersionCreation.js'
+import { cellCapabilityMissingError } from '../capabilityMissing.js'
 import { registerWorkerLifecycleRoutes } from './workerLifecycleRoutes.js'
 import { MAX_SOURCE_MAP_BYTES, MAX_VERSION_BODY_BYTES } from '../sourceMaps.js'
 import {
@@ -585,7 +585,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       // onto a cell that no longer reports the capability.
       const caps = await deps.store.cellCapabilities(cell)
       const missing = missingCapabilities(templateRequiredCapabilities(template), caps)
-      if (missing.length > 0) throw cellCapabilityMissingError(missing, caps)
+      if (missing.length > 0) throw cellCapabilityMissingError(cell, missing, caps)
     }
     const raw: Record<string, unknown> = template
       ? {

@@ -1224,7 +1224,9 @@ maybe('container upload intake e2e', () => {
       { cell: incapableCell }
     )
     expect(incapable.status).toBe(409)
-    expect(incapable.body.error.code).toBe('standalone_containers_unsupported')
+    expect(incapable.body.error.code).toBe('OF_CELL_CAPABILITY_MISSING')
+    expect(incapable.body.error.missing).toEqual(['standaloneContainers'])
+    expect(incapable.body.error.cellId).toBe(incapableCell)
 
     const builds = await pool.query(
       `select count(*)::int as n from plane_image_builds b

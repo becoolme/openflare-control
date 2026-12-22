@@ -34,7 +34,7 @@ trusted_keys = [
 # and every request is HMAC-signed with the shared secret that of-init
 # copied (0600) into /run/of/secrets. NetworkPolicy of-host-egress /
 # of-sql-ingress already admit exactly this edge. Absent => d1/queue
-# capability false and queue-bound deploys fail OF_CAPABILITY_UNSUPPORTED.
+# capability false and queue-bound deploys fail OF_CELL_CAPABILITY_MISSING.
 [d1sql]
 endpoint = "http://of-sql.openflare-system.svc:8082"
 auth_secret_file = "/run/of/secrets/of-sql-auth-secret"

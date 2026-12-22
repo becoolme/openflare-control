@@ -9,6 +9,7 @@ import {
 } from 'openflare-control'
 import { workerEnvRef } from './workerEnvRefs.js'
 import type { Row } from './storeRows.js'
+import { cellCapabilityMissingError } from './capabilityMissing.js'
 
 export async function buildPlaneCellView(
   client: PoolClient,
@@ -241,10 +242,11 @@ export async function buildPlaneCellView(
       Object.keys(version.jsonVars ?? {}).length &&
       (r.capabilities as OfCellCapabilities | null)?.jsonBindings !== true
     )
-      throw new OfControlError(
-        409,
-        `Worker ${r.id} requires cell capability jsonBindings`,
-        'OF_CELL_CAPABILITY_MISSING'
+      throw cellCapabilityMissingError(
+        clusterId,
+        ['jsonBindings'],
+        r.capabilities,
+        `Worker ${r.id} requires cell capability jsonBindings`
       )
 
     // Same fail-closed shape as jsonBindings: a cell that predates the
@@ -254,20 +256,22 @@ export async function buildPlaneCellView(
       (version.bindings ?? []).some((binding) => binding.type === 'MTLS_CERTIFICATE') &&
       (r.capabilities as OfCellCapabilities | null)?.mtlsCertificates !== true
     )
-      throw new OfControlError(
-        409,
-        `Worker ${r.id} requires cell capability mtlsCertificates`,
-        'OF_CELL_CAPABILITY_MISSING'
+      throw cellCapabilityMissingError(
+        clusterId,
+        ['mtlsCertificates'],
+        r.capabilities,
+        `Worker ${r.id} requires cell capability mtlsCertificates`
       )
     const trafficSplit = splitsByWorker.get(String(r.id))
     if (
       trafficSplit &&
       (r.capabilities as OfCellCapabilities | null)?.versionTrafficSplits !== true
     )
-      throw new OfControlError(
-        409,
-        `Worker ${r.id} requires cell capability versionTrafficSplits`,
-        'OF_CELL_CAPABILITY_MISSING'
+      throw cellCapabilityMissingError(
+        clusterId,
+        ['versionTrafficSplits'],
+        r.capabilities,
+        `Worker ${r.id} requires cell capability versionTrafficSplits`
       )
     const hostnames = hostnamesByWorker.get(String(r.id)) ?? []
     const workflows = workflowsByWorker.get(String(r.id)) ?? []
@@ -277,10 +281,11 @@ export async function buildPlaneCellView(
       ) &&
       (r.capabilities as OfCellCapabilities | null)?.workflowsQueueAdmission !== true
     ) {
-      throw new OfControlError(
-        409,
-        `Worker ${r.id} requires cell capability workflowsQueueAdmission`,
-        'OF_CELL_CAPABILITY_MISSING'
+      throw cellCapabilityMissingError(
+        clusterId,
+        ['workflowsQueueAdmission'],
+        r.capabilities,
+        `Worker ${r.id} requires cell capability workflowsQueueAdmission`
       )
     }
     const doClasses = doClassesByWorker.get(String(r.id)) ?? []

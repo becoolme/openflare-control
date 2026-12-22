@@ -5,6 +5,8 @@ export interface ActionErrorInfo {
   code?: string
   status?: number
   errorId?: string
+  missing?: readonly string[]
+  cellId?: string
 }
 
 /**
@@ -45,7 +47,14 @@ export function useAction() {
       error.value = msg
       errorDetail.value =
         e instanceof ConsoleApiError
-          ? { message: serverMessage, code: e.code, status: e.status, errorId }
+          ? {
+              message: serverMessage,
+              code: e.code,
+              status: e.status,
+              errorId,
+              ...(e.missing ? { missing: e.missing } : {}),
+              ...(e.cellId ? { cellId: e.cellId } : {}),
+            }
           : { message: serverMessage }
       err(msg)
       return undefined

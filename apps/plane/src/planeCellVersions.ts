@@ -8,6 +8,7 @@ import {
 } from 'openflare-control'
 import { quotaNeeds } from './workerLimits.js'
 import type { Row } from './storeRows.js'
+import { cellCapabilityMissingError } from './capabilityMissing.js'
 import { assertVersionBindingTargets } from './versionBindingTargets.js'
 
 async function queryRows(client: PoolClient, sql: string, params: unknown[] = []): Promise<Row[]> {
@@ -163,16 +164,18 @@ export async function planeCellAssertVersionReferences(
     )
     const caps = cell?.capabilities as OfCellCapabilities | null
     if (hasJson && caps?.jsonBindings !== true)
-      throw new OfControlError(
-        409,
-        'Cell lacks capability: jsonBindings',
-        'OF_CELL_CAPABILITY_MISSING'
+      throw cellCapabilityMissingError(
+        clusterId,
+        ['jsonBindings'],
+        caps,
+        'Cell lacks capability: jsonBindings'
       )
     if (hasMtls && caps?.mtlsCertificates !== true)
-      throw new OfControlError(
-        409,
-        'Cell lacks capability: mtlsCertificates',
-        'OF_CELL_CAPABILITY_MISSING'
+      throw cellCapabilityMissingError(
+        clusterId,
+        ['mtlsCertificates'],
+        caps,
+        'Cell lacks capability: mtlsCertificates'
       )
     if (caps) {
       const missing = []
@@ -187,12 +190,7 @@ export async function planeCellAssertVersionReferences(
       if (needs.quotaDeviation && !caps.quotas) missing.push('quotas')
       if (needs.quotaOutboundDeviation && !caps.quotasOutboundConnections)
         missing.push('quotasOutboundConnections')
-      if (missing.length)
-        throw new OfControlError(
-          409,
-          `Cell lacks capabilities: ${missing.join(', ')}`,
-          'OF_CELL_CAPABILITY_MISSING'
-        )
+      if (missing.length) throw cellCapabilityMissingError(clusterId, missing, caps)
     }
   }
   for (const consumer of version.queueConsumers ?? []) {

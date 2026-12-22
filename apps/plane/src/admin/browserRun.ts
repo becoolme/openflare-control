@@ -32,6 +32,7 @@ import {
   workerId,
 } from './context.js'
 import { secretContexts } from '../secretContexts.js'
+import { cellCapabilityMissingError } from '../capabilityMissing.js'
 import {
   activateVersionInTransaction,
   createVersion,
@@ -688,11 +689,7 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
       capabilities?.browserRun === true ? null : 'browserRun',
     ].filter(Boolean)
     if (missing.length > 0) {
-      throw new OfControlError(
-        409,
-        `Cell lacks capabilities: ${missing.join(', ')}`,
-        'OF_CAPABILITY_UNSUPPORTED'
-      )
+      throw cellCapabilityMissingError(cell, missing as string[], capabilities)
     }
     const id = workerId(team, BROWSER_RUN_RUNNER_NAME)
     const [runner] = await rows(

@@ -48,6 +48,7 @@ import {
 } from './observability.js'
 import { StepUpRequiredError } from './stepUp/enforce.js'
 import { FeatureUnavailableError } from './featureFlags.js'
+import { CellCapabilityMissingError } from './capabilityMissing.js'
 import { FeatureDisabledError, featureMiddleware } from './featureGates.js'
 import { isDatabaseBusyError } from './dbPool.js'
 
@@ -249,6 +250,7 @@ export function errorResponse(c: Context, error: unknown, exporter?: ErrorExport
           message: error.message,
           ...(error instanceof StepUpRequiredError ? error.responseFields : {}),
           ...(error instanceof FeatureUnavailableError ? error.responseFields : {}),
+          ...(error instanceof CellCapabilityMissingError ? error.responseFields : {}),
           ...(error instanceof FeatureDisabledError ? error.responseFields : {}),
         },
         errorId: report.errorId,

@@ -1422,12 +1422,10 @@ requires the full volume path to be ready before anything is frozen: the
 source cell's `containerStoppedVolumeArchive` and `containerVolumeBackup`
 capabilities, the target cell's `containerVolumeRestore` capability,
 configured age backup recipients, and an enabled backup destination per
-volume. A missing piece refuses the request with its specific 409
-(`OF_CONTAINER_MIGRATION_STOPPED_VOLUME_ARCHIVE_UNSUPPORTED`,
-`OF_CONTAINER_MIGRATION_VOLUME_BACKUP_UNSUPPORTED`,
-`OF_CONTAINER_MIGRATION_VOLUME_RESTORE_UNSUPPORTED`,
-`OF_CONTAINER_MIGRATION_BACKUP_ENCRYPTION_UNSUPPORTED` or
-`OF_CONTAINER_MIGRATION_BACKUP_DESTINATION_UNSUPPORTED`) before a migration
+volume. A missing cell capability refuses the request with
+`409 OF_CELL_CAPABILITY_MISSING`; missing encryption or destination support
+keeps its specific 409 (`OF_CONTAINER_MIGRATION_BACKUP_ENCRYPTION_UNSUPPORTED`
+or `OF_CONTAINER_MIGRATION_BACKUP_DESTINATION_UNSUPPORTED`) before a migration
 row exists, and the quiesce executor re-checks the same readiness
 immediately before stopping the source so the source keeps serving when a
 capability or destination disappeared after planning. It also runs the rollback planner: the frozen image must
@@ -1469,8 +1467,8 @@ on the allow-list. The step-up actions are `containers.stop` (medium) and
 `containers.start` (low) in the containers category.
 
 Stop is refused before any mutation when the cell lacks the
-`containerStoppedState` capability (`409
-container_stopped_state_unsupported`), when the container is already stopped
+`containerStoppedState` capability (`409 OF_CELL_CAPABILITY_MISSING`), when
+the container is already stopped
 or not `ACTIVE`, and while a cross-cell migration is active (`409
 OF_CONTAINER_MIGRATION_ACTIVE_EXISTS`); start is refused unless the
 container is `STOPPED` (and likewise during an active migration). Neither

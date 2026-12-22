@@ -116,7 +116,9 @@ maybe('container exec e2e', () => {
     )
     const res = await call('POST', `${base}/db/exec`, execBody())
     expect(res.status).toBe(409)
-    expect(res.body.error?.code).toBe('OF_CONTAINER_EXEC_UNSUPPORTED')
+    expect(res.body.error?.code).toBe('OF_CELL_CAPABILITY_MISSING')
+    expect(res.body.error?.missing).toEqual(['containerExec'])
+    expect(res.body.error?.cellId).toBe(cell)
     await pool.query(
       `update plane_cells set capabilities='{"standaloneContainers":true,"containerExec":true}'::jsonb where cell_id=$1`,
       [cell]

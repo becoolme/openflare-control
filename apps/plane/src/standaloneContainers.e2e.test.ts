@@ -222,7 +222,7 @@ maybe('standalone containers e2e', () => {
       createBody('nope')
     )
     expect(res.status).toBe(409)
-    expect(res.body.error?.code ?? res.body.code).toBe('standalone_containers_unsupported')
+    expect(res.body.error?.code ?? res.body.code).toBe('OF_CELL_CAPABILITY_MISSING')
     const left = await pool.query('select 1 from plane_containers where cluster_id=$1', [bareCell])
     expect(left.rowCount).toBe(0)
   })
@@ -546,9 +546,7 @@ maybe('standalone containers e2e', () => {
     expect((await call('POST', bareBase, createBody('nostop'))).status).toBe(201)
     const refused = await call('POST', `${bareBase}/nostop/stop`)
     expect(refused.status).toBe(409)
-    expect(refused.body.error?.code ?? refused.body.code).toBe(
-      'container_stopped_state_unsupported'
-    )
+    expect(refused.body.error?.code ?? refused.body.code).toBe('OF_CELL_CAPABILITY_MISSING')
     expect((await call('GET', `${bareBase}/nostop`)).body.data.container.status).toBe('ACTIVE')
     await pool.query(
       `update plane_cells set capabilities='{"standaloneContainers":true,"containerStoppedState":true}'::jsonb where cell_id=$1`,
@@ -2318,7 +2316,7 @@ maybe('standalone containers e2e', () => {
     // Cell without containerTcpPorts: tcp ports are refused before any write.
     const noTcp = await call('POST', base, pgBody)
     expect(noTcp.status).toBe(409)
-    expect(noTcp.body.error?.code ?? noTcp.body.code).toBe('container_tcp_ports_unsupported')
+    expect(noTcp.body.error?.code ?? noTcp.body.code).toBe('OF_CELL_CAPABILITY_MISSING')
     await pool.query(
       `update plane_cells set capabilities='{"standaloneContainers":true,"containerTcpPorts":true}'::jsonb
         where cell_id=$1`,
@@ -2354,7 +2352,7 @@ maybe('standalone containers e2e', () => {
     const expose = { portName: 'pg', allowCidrs: ['198.51.100.7/32'] }
     const noPool = await call('POST', `${base}/pg/public-ports`, expose)
     expect(noPool.status).toBe(409)
-    expect(noPool.body.error?.code ?? noPool.body.code).toBe('public_tcp_unsupported')
+    expect(noPool.body.error?.code ?? noPool.body.code).toBe('OF_CELL_CAPABILITY_MISSING')
     await pool.query(`update plane_cells set capabilities=$2::jsonb where cell_id=$1`, [
       cell,
       JSON.stringify({

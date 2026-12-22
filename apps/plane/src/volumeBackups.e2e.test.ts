@@ -720,7 +720,7 @@ maybe('container volume backups e2e', () => {
     await seedVolume({ containerId: 'ctr_other', volumeId: 'vol_other', cell: OTHER_CELL })
     const noCap = await call('POST', '/api/v1/backups/volumes/vol_other/run')
     expect(noCap.status).toBe(409)
-    expect(noCap.body.error.code).toBe('OF_VOLUME_BACKUP_UNSUPPORTED')
+    expect(noCap.body.error.code).toBe('OF_CELL_CAPABILITY_MISSING')
 
     expect((await call('POST', '/api/v1/backups/volumes/vol_missing/run')).status).toBe(404)
     expect((await call('POST', '/api/v1/backups/volumes/BAD/run')).status).toBe(400)
@@ -738,7 +738,7 @@ maybe('container volume backups e2e', () => {
     )
     const stopped = await call('POST', '/api/v1/backups/volumes/vol_stopped/run')
     expect(stopped.status).toBe(409)
-    expect(stopped.body.error.code).toBe('OF_VOLUME_BACKUP_STOPPED_UNSUPPORTED')
+    expect(stopped.body.error.code).toBe('OF_CELL_CAPABILITY_MISSING')
     expect(stopped.body.error.message).toContain('stopped containers')
     expect(stopped.body.error.message).toContain('containerStoppedVolumeArchive')
     const notMinted = await pool.query(
@@ -1526,7 +1526,7 @@ maybe('container volume backups e2e', () => {
       expect.objectContaining({ volume_id: 'vol_other', status: 'FAILED', kind: 'scheduled' }),
       expect.objectContaining({ volume_id: 'vol_pg', status: 'PENDING', kind: 'scheduled' }),
     ])
-    expect(rows[0].error).toMatch(/^OF_VOLUME_BACKUP_UNSUPPORTED:/)
+    expect(rows[0].error).toMatch(/^OF_CELL_CAPABILITY_MISSING:/)
     const op = await pendingOp('vol_pg')
     expect(op.payload.stopContainer).toBe(true)
     const { rows: policies } = await pool.query(
@@ -1553,7 +1553,7 @@ maybe('container volume backups e2e', () => {
     expect(failedAttempts).toHaveLength(2)
     for (const attempt of failedAttempts) {
       expect(attempt).toMatchObject({ volume_id: 'vol_other', status: 'FAILED' })
-      expect(attempt.error).toMatch(/^OF_VOLUME_BACKUP_UNSUPPORTED:/)
+      expect(attempt.error).toMatch(/^OF_CELL_CAPABILITY_MISSING:/)
     }
   })
 
@@ -3038,7 +3038,7 @@ maybe('container volume backups e2e', () => {
       recipientPublicKey: RECIPIENT,
     })
     expect(unsupported.status).toBe(409)
-    expect(unsupported.body.error.code).toBe('OF_VOLUME_RESTORE_UNSUPPORTED')
+    expect(unsupported.body.error.code).toBe('OF_CELL_CAPABILITY_MISSING')
 
     await pool.query(
       `update plane_cells
