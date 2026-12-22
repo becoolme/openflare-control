@@ -108,7 +108,7 @@ jobs:
           if (unpublished.length > 0) {
             throw new Error(`baselines must be published stable releases with image-digests.txt: ${unpublished.join(', ')}`)
           }
-          const baselines = requested.filter((tag) => tag !== candidate).sort(compareStableDescending)
+          const baselines = [...new Set(requested.filter((tag) => tag !== candidate))].sort(compareStableDescending)
           if (baselines.length === 0) throw new Error('upgrade e2e needs at least one previous release')
           const include = baselines.map((baseline) => ({ baseline, candidate }))
           if (baselines.length > 1) {

@@ -50,6 +50,7 @@ import {
   postgresPasswordSecretPath,
 } from './upgrade/postgres-password-secret.mjs'
 import { normalizeUpgradeChain, parseUpgradeChainValue } from './upgrade/chain.mjs'
+import { runHistoricalUpdaterUpdate, runUpdaterUpdate } from './upgrade/updater-drive.mjs'
 
 const RELEASE_REPO =
   process.env.OPENFLARE_RELEASE_REPO ?? 'https://github.com/becoolme/openflare-control.git'
@@ -923,64 +924,6 @@ function removeTempRoot(root) {
   }
 }
 
-async function runUpdaterUpdate(deployment, targetVersion) {
-  await waitFor(
-    () => deployment.updaterApi('GET', '/v1/status').status === 200,
-    `updater api before update to ${targetVersion}`,
-    120_000,
-    1_000
-  )
-  process.stdout.write(`upgrade e2e: requesting updater upgrade to ${targetVersion}\n`)
-  const started = deployment.updaterApi('POST', '/v1/update', {
-    targetVersion,
-    confirmTarget: targetVersion,
-  })
-  if (started.status !== 202) {
-    throw new Error(`update request to ${targetVersion} failed: ${started.status} ${started.text}`)
-  }
-  const jobId = started.json?.data?.job?.id
-  if (!jobId) throw new Error(`update response to ${targetVersion} has no job id: ${started.text}`)
-  process.stdout.write(`upgrade e2e: updater job ${jobId}\n`)
-
-  const job = await waitFor(
-    async () => {
-      const result = deployment.updaterApi('GET', `/v1/jobs/${jobId}`)
-      if (result.status !== 200) throw new Error(`job poll ${result.status}: ${result.text}`)
-      const current = result.json?.data?.job
-      if (!current) throw new Error('job poll returned no job')
-      if (current.status === 'QUEUED' || current.status === 'RUNNING') return null
-      return current
-    },
-    `updater job for ${targetVersion} terminal`,
-    20 * 60_000,
-    5_000
-  )
-  process.stdout.write(
-    `upgrade e2e: updater job ${job.id} ${job.status} step=${job.step}${job.error ? ` error=${job.error}` : ''}\n`
-  )
-
-  const updateSucceeded = job.status === 'SUCCEEDED'
-  try {
-    await deployment.waitHealthy(updateSucceeded ? COMPOSE_WAIT_SECONDS * 1000 : 120_000, {
-      afterDeploy: true,
-    })
-  } catch (error) {
-    if (!updateSucceeded) {
-      throw new Error(
-        `updater job to ${targetVersion} ended ${job.status} and rollback health did not converge: ${error.message}\n\n${deployment.logsTail(120)}`,
-        { cause: error }
-      )
-    }
-    throw error
-  }
-  await waitFor(
-    async () => (await fetch(`http://127.0.0.1:${PLANE_PORT}/healthz`)).ok,
-    `plane health after update to ${targetVersion}`,
-    180_000
-  )
-  return job
-}
-
 async function main() {
   const options = parseArgs(process.argv.slice(2))
   if (options.help) {
@@ -1142,9 +1085,13 @@ async function main() {
     )
 
     const upgradeJobs = []
+    const updateOptions = { composeWaitSeconds: COMPOSE_WAIT_SECONDS, planePort: PLANE_PORT }
     let job = null
     for (const targetVersion of chain.targets) {
-      job = await runUpdaterUpdate(deployment, targetVersion)
+      job =
+        targetVersion === options.candidate
+          ? await runUpdaterUpdate(deployment, targetVersion, updateOptions)
+          : await runHistoricalUpdaterUpdate(deployment, targetVersion, updateOptions)
       upgradeJobs.push({ targetVersion, id: job.id, status: job.status, step: job.step })
       if (targetVersion !== options.candidate && job.status !== 'SUCCEEDED') {
         throw new Error(

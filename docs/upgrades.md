@@ -1170,7 +1170,13 @@ through the public management API, then starts the upgrade through the real
 updater HTTP API and waits for the job to finish. With `--via`, the same
 installation is upgraded through each intermediate release in ascending order
 before the candidate, modelling a long-lived install that accumulated generated
-configuration, secrets and volume state over several upgrades:
+configuration, secrets and volume state over several upgrades. Intermediate
+hops use the updater's durable job engine directly: update admission correctly
+refuses a target that is no longer the newest published train, but that target
+was newest when the historical install originally passed through it. Those
+hops still use the same job record, backup, checkout, reconcile, rollout and
+self-refresh code and are polled through the job API; the final candidate hop
+starts through `POST /v1/update` like a direct upgrade:
 
 - team, team member credential and a scoped API key;
 - a Worker with a variable, a worker secret, and KV, D1 and R2 bindings;

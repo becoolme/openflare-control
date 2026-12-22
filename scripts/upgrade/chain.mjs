@@ -48,8 +48,16 @@ export function normalizeUpgradeChain({ baseline, candidate, via = [] }) {
   if (!candidate) throw new Error('upgrade chain requires a candidate release')
   const hops = [baseline, ...via, candidate]
   const seen = new Set()
+  let track = null
   for (const tag of hops) {
-    parseReleaseChainTag(tag)
+    const parsed = parseReleaseChainTag(tag)
+    const tagTrack = parsed.rc === null ? 'stable' : 'rc'
+    if (track === null) track = tagTrack
+    else if (tagTrack !== track) {
+      throw new Error(
+        `upgrade chain must stay within one release train, got ${track} and ${tagTrack}`
+      )
+    }
     if (seen.has(tag)) throw new Error(`upgrade chain repeats release ${tag}`)
     seen.add(tag)
   }

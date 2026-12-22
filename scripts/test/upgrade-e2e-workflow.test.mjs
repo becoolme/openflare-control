@@ -41,7 +41,7 @@ test('upgrade e2e runs a chained long-hop leg from the furthest baseline', () =>
   assert.match(resolve, /longHop: true/, 'matrix must include a chained long-hop leg')
   assert.match(
     resolve,
-    /requested\.filter\(\(tag\) => tag !== candidate\)\.sort\(compareStableDescending\)/,
+    /\[\.\.\.new Set\(requested\.filter\(\(tag\) => tag !== candidate\)\)\]\.sort\(compareStableDescending\)/,
     'manual baseline lists must be sorted semantically before closest/furthest legs are chosen'
   )
   assert.match(
@@ -58,12 +58,19 @@ test('upgrade e2e runs a chained long-hop leg from the furthest baseline', () =>
   assert.match(upgrade, /LONG_HOP_VIA/)
   assert.match(upgrade, /--via "\$LONG_HOP_VIA"/)
   const script = readFileSync(new URL('scripts/e2e-upgrade.mjs', root), 'utf8')
+  const drive = readFileSync(new URL('scripts/upgrade/updater-drive.mjs', root), 'utf8')
+  const runner = readFileSync(new URL('scripts/upgrade/chain-update-runner.mjs', root), 'utf8')
   assert.match(script, /normalizeUpgradeChain/)
-  assert.match(script, /runUpdaterUpdate\(deployment, targetVersion\)/)
-  assert.match(script, /updaterApi\('GET', '\/v1\/status'\)/)
+  assert.match(script, /runHistoricalUpdaterUpdate/)
+  assert.match(script, /runUpdaterUpdate\(deployment, targetVersion, updateOptions\)/)
   assert.match(script, /for \(const targetVersion of chain\.targets\)/)
   assert.match(script, /--via is not combinable with --git-deploy/)
   assert.match(script, /--via is not combinable with --rollback/)
+  assert.match(drive, /updaterApi\('GET', '\/v1\/status'\)/)
+  assert.match(drive, /updaterApi\('POST', '\/v1\/update'/)
+  assert.match(drive, /'exec', '-d', '-T', 'updater'/)
+  assert.match(runner, /store\.create\(targetVersion\)/)
+  assert.match(runner, /performUpdate\(job, store/)
 })
 
 test('upgrade e2e runs one git-deploy leg from the closest previous release (#812)', () => {
