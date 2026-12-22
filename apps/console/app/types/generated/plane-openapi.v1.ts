@@ -1572,6 +1572,7 @@ export type GitSourceRepository = {
   id: number
   name: string
   defaultBranch: string
+  pushedAt?: string | null
 }
 
 export type Hyperdrive = {

@@ -143,6 +143,39 @@ an operator installs the matching CLI. The path is recorded as
 this replacement: the CLI runs as root on the host, so it is only replaced
 with a verified signature.
 
+One first-hop failure is expected when the upgrade crosses from `v0.18.x` or
+earlier into `v0.19.x`: the old updater invokes the target image's helper
+without `--user 0:0`, while the target updater image runs as the unprivileged
+`node` user by default. The platform upgrade is still valid, but that one
+helper cannot write beside the root-owned host CLI, so `ofctl` stays at the
+old release. Later hops use the corrected updater and refresh it normally.
+To close that one gap, either install the matching CLI through the verified
+bootstrap flow in [operations](operations.md#operator-cli-ofctl), or rerun
+exactly the fixed helper as root after the upgrade (substitute the upgraded
+target tag, registry and configured CLI directory/name when they differ):
+
+```sh
+docker run --rm --pull never --user 0:0 --entrypoint node \
+  -v /usr/local/bin:/run/openflare-ofctl \
+  -e OPENFLARE_OFCTL_TARGET=v0.19.2 \
+  -e OPENFLARE_OFCTL_MOUNT=/run/openflare-ofctl \
+  -e OPENFLARE_OFCTL_DESTINATION=ofctl \
+  ghcr.io/becoolme/openflare-updater:v0.19.2 \
+  /app/lib/ofctlRefreshHelper.mjs
+```
+
+The helper still downloads the release asset over HTTPS, checks the sha256,
+verifies the signed sigstore bundle, and atomically replaces only the named
+CLI. `--pull never` deliberately restricts the root helper to the target
+image the upgrade already pulled and verified; if that image is absent, use
+the verified bootstrap flow instead of pulling a mutable tag by hand.
+Installations using the updater helper's air-gap overrides must repeat any
+configured `OPENFLARE_COSIGN_BIN`, `OPENFLARE_COSIGN_URL`,
+`OPENFLARE_COSIGN_SHA256`, `OPENFLARE_SIGSTORE_TRUSTED_ROOT` or
+`OPENFLARE_RELEASE_IMAGE_DIGESTS_URL_TEMPLATE` value with `-e`, and
+bind-mount any referenced verifier or trusted-root file read-only at the
+same path.
+
 ## Required-config manifest and reconcile gate
 
 Each release declares its configuration contract in:
@@ -241,6 +274,32 @@ Semantics:
   install aligned with the updater's add-only backfill after an upgrade; the
   installer validates the same key, length and profile rules as the updater so
   the two paths cannot disagree about a shared secret.
+
+### Upgrade-source classification
+
+`scripts/upgrade/env-sources.json` is the reviewable census of every env key
+the installer writes or recognizes as carried-forward input. Each key has
+exactly one upgrade source:
+
+- `required`: already required by the release manifest because every supported
+  install carries it, or because inventing it would endanger existing data;
+- `generated`: a manifest `generatedSecrets` entry the updater backfills
+  add-only;
+- `derived`: host state derived and persisted by reconcile;
+- `default`: absent on an old install and safe because every consumer keeps
+  the correct default;
+- `feature`: meaningful only while its declared opt-in feature switch is on;
+- `installer`: installer/ofctl bookkeeping that neither compose nor reconcile
+  consumes.
+
+`node --test scripts/test/upgrade-env-sources.test.mjs` runs in the script
+test lane and fails when a key is undeclared or stale, when the declaration
+contradicts the manifest, compose interpolation, reconcile or installer render
+logic, or when an installer-generated secret is neither required nor generated.
+Data-protecting secrets (`POSTGRES_PASSWORD`, `PLANE_SIGNING_SECRET` and
+`PLANE_SECRETS_KEY`) stay required and are never generated during an upgrade
+because a new random value would diverge from the existing database or make
+encrypted state unreadable.
 
 Before backup or checkout, the updater fetches the target tag and reads the
 manifest directly with `git show refs/tags/<target>:apps/updater/release-requirements.json`.
@@ -814,10 +873,26 @@ install.sh` with an independently obtained cosign, and only then run
 
 The repair mode reads the existing external env, infers the Containers and
 Standalone Containers overlays, refuses to run while an updater job is active
-or interrupted, downloads the release digest evidence, verifies the pulled
-updater image digest, recreates only the updater service, and waits for it to
-become healthy. It does not edit the release checkout or the authoritative
-`OPENFLARE_IMAGE_TAG` env pin.
+or interrupted, downloads the release digest evidence, and verifies the pulled
+updater image digest. Before recreating anything it runs the target updater
+image's offline storage normalizer once, as root in a container without a
+network or Docker socket, over exactly the config root, release checkout and
+`updater-state` volume. This hands the legacy root-owned state to the
+unprivileged updater user and grants the fixed state group the access the
+repair compose model needs. The repair compose invocations also use a
+temporary override — never an edit to the installed checkout — so the
+recreated updater mounts the checkout at the same absolute path the Docker
+daemon uses and receives the Docker socket/state groups. Only then does the
+installer recreate the updater service and wait for it to become healthy. It
+does not edit the release checkout or the authoritative `OPENFLARE_IMAGE_TAG`
+env pin.
+
+Use an installer and target updater image from a release that ships this
+repair helper. The already-published `v0.19.0` through `v0.19.2` updater
+images do not contain it, so they cannot be successful repair targets for a
+pre-`v0.19.0` installation. When one is selected anyway, a repair-aware
+installer detects the missing helper before recreating the updater rather
+than leaving it crash-looping on the root-owned state volume.
 
 For releases before installer repair mode existed, the emergency manual
 fallback is below. Do **not** edit the checkout or `OPENFLARE_IMAGE_TAG`

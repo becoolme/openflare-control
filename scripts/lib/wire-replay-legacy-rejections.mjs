@@ -5,7 +5,7 @@ export const releaseAckAdditions = Object.freeze([
     code: 'unrecognized_keys',
     path: 'capabilities',
     message:
-      'Unrecognized keys: "ai", "mtlsCertificates", "queueMessageRetention", "versionTrafficSplits", "workflowsQueueAdmission"',
+      'Unrecognized keys: "ai", "doPreDeployRestore", "mtlsCertificates", "queueMessageRetention", "versionTrafficSplits", "workflowsQueueAdmission"',
   }),
 ])
 export const durableObjectUsageAddition = freezeIssue({
@@ -32,8 +32,9 @@ export const releaseCellReportAdditions = Object.freeze([
 
 // The runtime also advertises `capabilities.versionTrafficSplits` (runtime
 // #1238), `capabilities.queueMessageRetention` (runtime #1222),
-// `capabilities.mtlsCertificates` (runtime #1293) and
-// `capabilities.workflowsQueueAdmission` (runtime #1296), which both immutable
+// `capabilities.mtlsCertificates` (runtime #1293),
+// `capabilities.workflowsQueueAdmission` (runtime #1296) and
+// `capabilities.doPreDeployRestore` (runtime #1318), which both immutable
 // control generations predate. Zod reports every unknown key of one
 // object in a single issue, so the release consumer sees them merged with the
 // older `ai` addition.
@@ -42,7 +43,7 @@ export const pinnedAckAdditions = Object.freeze([
     code: 'unrecognized_keys',
     path: 'capabilities',
     message:
-      'Unrecognized keys: "mtlsCertificates", "queueMessageRetention", "versionTrafficSplits", "workflowsQueueAdmission"',
+      'Unrecognized keys: "doPreDeployRestore", "mtlsCertificates", "queueMessageRetention", "versionTrafficSplits", "workflowsQueueAdmission"',
   }),
 ])
 

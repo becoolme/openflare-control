@@ -1862,6 +1862,77 @@
           "coveredBy": "metrics.observability.logs-stats"
         }
       ]
+    },
+    {
+      "key": "GET /api/v1/teams/{teamId}/edge-security",
+      "source": "apps/plane/src/admin/edgeSecurity.ts",
+      "expands": [],
+      "fields": [
+        {
+          "path": "analytics[].kind",
+          "status": "covered-structural",
+          "owner": "edge-security",
+          "reason": "Plane collector and API readback tested in trafficAnalytics.e2e.test.ts. Live collector proof requires the v2 runtime.",
+          "sourceAnchor": "edgeAnalyticsRow",
+          "coveredBy": "metrics.edge-security.analytics"
+        },
+        {
+          "path": "analytics[].key",
+          "status": "covered-structural",
+          "owner": "edge-security",
+          "reason": "Plane collector and API readback tested in trafficAnalytics.e2e.test.ts. Live collector proof requires the v2 runtime.",
+          "sourceAnchor": "edgeAnalyticsRow",
+          "coveredBy": "metrics.edge-security.analytics"
+        },
+        {
+          "path": "analytics[].hits",
+          "status": "covered-structural",
+          "owner": "edge-security",
+          "reason": "Plane collector and API readback tested in trafficAnalytics.e2e.test.ts. Live collector proof requires the v2 runtime.",
+          "sourceAnchor": "edgeAnalyticsRow",
+          "coveredBy": "metrics.edge-security.analytics"
+        },
+        {
+          "path": "analytics[].blocked",
+          "status": "covered-structural",
+          "owner": "edge-security",
+          "reason": "Plane collector and API readback tested in trafficAnalytics.e2e.test.ts. Live collector proof requires the v2 runtime.",
+          "sourceAnchor": "edgeAnalyticsRow",
+          "coveredBy": "metrics.edge-security.analytics"
+        },
+        {
+          "path": "analytics[].limited",
+          "status": "covered-structural",
+          "owner": "edge-security",
+          "reason": "Plane collector and API readback tested in trafficAnalytics.e2e.test.ts. Live collector proof requires the v2 runtime.",
+          "sourceAnchor": "edgeAnalyticsRow",
+          "coveredBy": "metrics.edge-security.analytics"
+        },
+        {
+          "path": "analytics[].simulated",
+          "status": "covered-structural",
+          "owner": "edge-security",
+          "reason": "Plane collector and API readback tested in trafficAnalytics.e2e.test.ts. Live collector proof requires the v2 runtime.",
+          "sourceAnchor": "edgeAnalyticsRow",
+          "coveredBy": "metrics.edge-security.analytics"
+        },
+        {
+          "path": "analytics[].skipped",
+          "status": "covered-structural",
+          "owner": "edge-security",
+          "reason": "Plane collector and API readback tested in trafficAnalytics.e2e.test.ts. Live collector proof requires the v2 runtime.",
+          "sourceAnchor": "edgeAnalyticsRow",
+          "coveredBy": "metrics.edge-security.analytics"
+        },
+        {
+          "path": "analytics[].logged",
+          "status": "covered-structural",
+          "owner": "edge-security",
+          "reason": "Plane collector and API readback tested in trafficAnalytics.e2e.test.ts. Live collector proof requires the v2 runtime.",
+          "sourceAnchor": "edgeAnalyticsRow",
+          "coveredBy": "metrics.edge-security.analytics"
+        }
+      ]
     }
   ]
 }

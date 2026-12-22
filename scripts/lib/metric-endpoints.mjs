@@ -1,5 +1,6 @@
 /** Stable public inventory identities; route parameters are resolved by fixtures. */
 export const metricEndpoints = {
+  edgeAnalytics: 'GET /api/v1/teams/{teamId}/edge-security',
   d1Stats: 'GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/stats',
   queueStats: 'GET /api/v1/cells/{cellId}/queues/{queueId}/stats',
   teamUsage: 'GET /api/v1/teams/{teamId}/usage',

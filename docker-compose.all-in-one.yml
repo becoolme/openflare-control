@@ -75,7 +75,7 @@ services:
 
   plane:
     <<: *hardened
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.19.0}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.19.2}
     restart: unless-stopped
     # Stateless process root: state lives on the named volumes below. /tmp
     # holds transient build-context spools (bounded at 2g for the configurable
@@ -245,7 +245,7 @@ services:
 
   console:
     <<: *hardened
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-console:${OPENFLARE_IMAGE_TAG:-v0.19.0}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-console:${OPENFLARE_IMAGE_TAG:-v0.19.2}
     restart: unless-stopped
     # Writable rootfs: without swarm, Compose copies environment-sourced
     # secrets into the container filesystem, which read_only rejects. /tmp
@@ -325,7 +325,7 @@ services:
   git-runner:
     <<: *hardened
     profiles: ['gitdeploy']
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-git-runner:${OPENFLARE_IMAGE_TAG:-v0.19.0}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-git-runner:${OPENFLARE_IMAGE_TAG:-v0.19.2}
     restart: unless-stopped
     # Root trusted runner: lchowns the per-job workspace tree to the build uid
     # and must still traverse/clean it after ownership changes.
@@ -345,7 +345,7 @@ services:
       GIT_RUNNER_TOKEN_FILE: ${GIT_RUNNER_TOKEN_FILE:-/run/secrets/git_runner_token}
       GITHUB_APP_ID: ${OPENFLARE_GITHUB_APP_ID:-}
       GITHUB_APP_PRIVATE_KEY_FILE: ${GITHUB_APP_PRIVATE_KEY_FILE:-}
-      GIT_BUILDER_IMAGE: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-git-builder:${OPENFLARE_IMAGE_TAG:-v0.19.0}
+      GIT_BUILDER_IMAGE: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-git-builder:${OPENFLARE_IMAGE_TAG:-v0.19.2}
       GIT_RUNNER_WORKER_BASE_DOMAIN: ${WORKERS_DOMAIN:-workers.local}
       GIT_BUILDER_EGRESS: ${GIT_BUILDER_EGRESS:-internal}
       # Empty values mean the runner defaults: public DNS resolvers, no extra
@@ -447,7 +447,7 @@ services:
   build-registry:
     <<: *hardened
     profiles: ['builds']
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.19.0}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.19.2}
     restart: unless-stopped
     read_only: true
     tmpfs:
@@ -474,6 +474,15 @@ services:
       BUILD_REGISTRY_TLS_KEY_FILE: /run/secrets/build_registry_tls_key
       BUILD_REGISTRY_ALLOW_INSECURE_HTTP: ${BUILD_REGISTRY_ALLOW_INSECURE_HTTP:-0}
       BUILD_REGISTRY_LISTEN_PORT: '5000'
+      # The runner, BuildKit and the plane dial the registry by its configured
+      # name, which the `builds` alias below resolves to this container. A
+      # bare hostname (the installer default) means port 443, so the shim
+      # answers there too; 5000 stays for the edge route, the published port
+      # and legacy host:5000 settings.
+      BUILD_REGISTRY_ADDITIONAL_LISTEN_PORTS: '443'
+    # Lets the unprivileged shim bind 443 inside its own network namespace.
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: '443'
     secrets:
       - build_registry_credential_secret
       - build_registry_tls_cert
@@ -528,7 +537,7 @@ services:
   build-runner:
     <<: *hardened
     profiles: ['builds']
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-build-runner:${OPENFLARE_IMAGE_TAG:-v0.19.0}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-build-runner:${OPENFLARE_IMAGE_TAG:-v0.19.2}
     restart: unless-stopped
     # Unprivileged node user; workspace/cache are the only persistent writable
     # binds, and /tmp is ephemeral BuildKit client scratch.
@@ -592,7 +601,7 @@ services:
   # file contents. See deploy/docker/all-in-one/storage-init.mjs.
   storage-init:
     <<: *hardened
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-updater:${OPENFLARE_IMAGE_TAG:-v0.19.0}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-updater:${OPENFLARE_IMAGE_TAG:-v0.19.2}
     user: '0:0'
     restart: 'no'
     network_mode: 'none'
@@ -625,7 +634,7 @@ services:
   updater:
     <<: *hardened
     profiles: ['update']
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-updater:${OPENFLARE_IMAGE_TAG:-v0.19.0}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-updater:${OPENFLARE_IMAGE_TAG:-v0.19.2}
     restart: unless-stopped
     depends_on:
       storage-init:
@@ -700,7 +709,7 @@ services:
     <<: *hardened
     # The init tooling ships inside the plane image; only the entrypoint
     # differs (overridden below).
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.19.0}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.19.2}
     user: '0:0'
     # Root bootstrap seeds shared volumes and hands dirs/files to uid 10001;
     # reruns must traverse/repair already hand-written private directories.
@@ -752,7 +761,7 @@ services:
   #      the FileEnvelopePodChannel contract requires loopback readyz) ----
   of-host:
     <<: *of-cell
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-host:${OPENFLARE_IMAGE_TAG:-v0.19.0}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-host:${OPENFLARE_IMAGE_TAG:-v0.19.2}
     # The provider opens this store on a read-only mount as soon as the first
     # snapshot arrives, even if that deployment has no static assets.
     entrypoint:
@@ -767,8 +776,8 @@ services:
       OF_CACHE_PURGE_TOKEN: ${OF_CACHE_PURGE_TOKEN:?set OF_CACHE_PURGE_TOKEN}
       # Traffic analytics gate — same value in the cell-controller service
       # below; the host mounts /internal/traffic/collect on its loopback
-      # control listener only when non-empty. Optional: empty keeps
-      # analytics off, so env files that predate the key still upgrade.
+      # control listener only when non-empty. Optional: an explicitly empty
+      # value keeps analytics off; managed installs backfill a missing key.
       OF_TRAFFIC_ANALYTICS_TOKEN: ${OF_TRAFFIC_ANALYTICS_TOKEN:-}
       # Optional shared cache upper tier (A4). Empty = local-only. To share
       # entries across host pods: set this to redis://redis:6379/0 AND
@@ -811,7 +820,7 @@ services:
 
   cell-controller:
     <<: *of-cell
-    image: ${OPENFLARE_CELL_CONTROLLER_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-cell-controller:${OPENFLARE_IMAGE_TAG:-v0.19.0}}
+    image: ${OPENFLARE_CELL_CONTROLLER_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-cell-controller:${OPENFLARE_IMAGE_TAG:-v0.19.2}}
     # Shares of-host's netns: [[pods]].readyz is loopback-only and the
     # delivery dir is on the shared cell-run volume.
     network_mode: 'service:of-host'
@@ -887,7 +896,7 @@ services:
 
   of-provider:
     <<: *of-cell
-    image: ${OPENFLARE_PROVIDER_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-provider:${OPENFLARE_IMAGE_TAG:-v0.19.0}}
+    image: ${OPENFLARE_PROVIDER_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-provider:${OPENFLARE_IMAGE_TAG:-v0.19.2}}
     entrypoint: ['/usr/local/bin/of-provider', '--config', '/etc/of/of-provider.toml']
     # Hyperdrive egress terminates on the pod loopback beside the workers.
     # Match the Kubernetes one-pod shape: without this, pgProxy listens on a
@@ -924,7 +933,7 @@ services:
 
   of-sql:
     <<: *of-cell
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-sql:${OPENFLARE_IMAGE_TAG:-v0.19.0}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-sql:${OPENFLARE_IMAGE_TAG:-v0.19.2}
     entrypoint: ['/usr/local/bin/of-sql', '--config', '/etc/of/of-sql.toml']
     volumes:
       - cell-run:/run/of:ro
@@ -951,7 +960,7 @@ services:
   of-sql-follower:
     <<: *of-cell
     profiles: ['failover']
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-sql:${OPENFLARE_IMAGE_TAG:-v0.19.0}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-sql:${OPENFLARE_IMAGE_TAG:-v0.19.2}
     entrypoint: ['/usr/local/bin/of-sql', 'follower', '--config', '/etc/of-follower/follower.toml']
     volumes:
       - cell-sql-data:/data
@@ -1120,7 +1129,7 @@ services:
   # there, and the C1 backend network must never see tenant-path traffic.
   cell-router:
     <<: *hardened
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-cell-router:${OPENFLARE_IMAGE_TAG:-v0.19.0}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-cell-router:${OPENFLARE_IMAGE_TAG:-v0.19.2}
     read_only: true
     tmpfs:
       - /tmp:rw,nosuid,nodev,noexec,size=64m
@@ -1167,7 +1176,7 @@ services:
   # updater there is nothing here that needs to drive the host.
   backup-runner:
     <<: *hardened
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-backup-runner:${OPENFLARE_IMAGE_TAG:-v0.19.0}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-backup-runner:${OPENFLARE_IMAGE_TAG:-v0.19.2}
     # Root runner archives plane-owned volumes and shares artifacts with the
     # plane gid (1000), so it keeps DAC_OVERRIDE plus CHOWN.
     cap_add: ['CHOWN', 'DAC_OVERRIDE']
@@ -1258,7 +1267,7 @@ services:
   tls-materializer:
     <<: *hardened
     profiles: ['tls']
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.19.0}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.19.2}
     restart: unless-stopped
     depends_on:
       plane:
@@ -1287,6 +1296,15 @@ services:
       # references in the rendered dynamic config must use that path.
       TRAEFIK_DYNAMIC_CONTAINER_DIR: /dynamic
       TLS_MATERIALIZER_FAILURE_FILE: /tmp/openflare-tls-materializer.failed
+      # Optional first-party build-registry TLS export. Empty when the builds
+      # profile is off; the materializer then performs only its route and
+      # imported-certificate convergence. When builds are on it reads the
+      # edge-issued exact-host certificate directly from Traefik's ACME store
+      # and exports it into the two single-file bind mounts below in place.
+      ACME_JSON_PATH: /acme/acme.json
+      BUILD_REGISTRY_TLS_HOSTNAME: ${PLANE_BUILD_REGISTRY_HOSTNAME:-${PLANE_BUILD_REGISTRY_HOST:-}}
+      BUILD_REGISTRY_TLS_CERT_FILE: /build-registry-tls/cert.pem
+      BUILD_REGISTRY_TLS_KEY_FILE: /build-registry-tls/key.pem
     secrets:
       - plane_admin_token
     volumes:
@@ -1295,6 +1313,27 @@ services:
       - source: ${OPENFLARE_TRAEFIK_DYNAMIC_DIR:-/var/lib/openflare/config/traefik-dynamic}
         target: /dynamic-out
         type: bind
+      # Read-only view of the same ACME store Traefik writes. The exporter
+      # never mutates acme.json; it copies the registry certificate out.
+      - type: volume
+        source: traefik-acme
+        target: /acme
+        read_only: true
+      # The auth shim consumes these as compose file secrets, which are
+      # single-file bind mounts outside swarm. They must therefore be updated
+      # in place (never atomically renamed) or a running shim would keep the
+      # old inode. Empty installer placeholders make first bootstrap possible;
+      # non-marker operator material is never overwritten.
+      - type: bind
+        source: ${OPENFLARE_BUILD_REGISTRY_TLS_CERT_SOURCE:-./scripts/install/builds-disabled-empty-secret}
+        target: /build-registry-tls/cert.pem
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${OPENFLARE_BUILD_REGISTRY_TLS_KEY_SOURCE:-./scripts/install/builds-disabled-empty-secret}
+        target: /build-registry-tls/key.pem
+        bind:
+          create_host_path: false
     healthcheck:
       # The plane image's Dockerfile healthcheck probes :8787/healthz, but this
       # entrypoint is the materializer poller — it serves no HTTP, so the

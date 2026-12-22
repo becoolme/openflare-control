@@ -41,15 +41,26 @@ Common options:
   --enable-updater | --disable-updater
   --enable-git-deploy | --disable-git-deploy
   --enable-containers | --disable-containers
-                                opt-in Container template support (needs gVisor
-                                runsc registered with dockerd; see docs)
+                                Container template support (needs gVisor runsc
+                                registered with dockerd; see docs). On by
+                                default for a new install when runsc is present;
+                                existing installs keep their stored choice
   --enable-builds | --disable-builds
-                                opt-in first-party image-build registry and
+                                first-party image-build registry and
                                 build-runner (shared trust mode requires gVisor
-                                runsc; see docs)
+                                runsc; see docs). On by default for a new
+                                install with Containers; existing installs keep
+                                their stored choice
+  --build-registry-host HOST    public hostname for the first-party image-build
+                                registry; required when builds are enabled and
+                                not already stored. Bare hostname only: remote
+                                cells use the HTTPS edge on port 443, while the
+                                local runner uses the same name internally
   --enable-standalone-containers | --disable-standalone-containers
-                                opt-in long-running Standalone containers
-                                (own domains); requires --enable-containers
+                                long-running Standalone containers (own
+                                domains); requires --enable-containers. On by
+                                default for a new single-owner install with
+                                Containers; existing installs keep their choice
   --trust-mode MODE             single-owner (default) or shared; shared keeps
                                 Standalone containers fail-closed on gVisor and
                                 enforced disk quotas
@@ -176,7 +187,7 @@ installer_mark_environment_inputs() {
     OPENFLARE_REGISTRY OPENFLARE_UPDATER_URL
     OPENFLARE_ENABLE_CONTAINERS OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE
     OPENFLARE_CONTAINER_RUNTIME OPENFLARE_CONTAINER_ALLOW_RUNC_DEV
-    OPENFLARE_ENABLE_BUILDS
+    OPENFLARE_ENABLE_BUILDS PLANE_BUILD_REGISTRY_HOST
     OPENFLARE_ENABLE_STANDALONE_CONTAINERS OPENFLARE_STANDALONE_RUNTIME
     OPENFLARE_TRUST_MODE
     OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS
@@ -233,6 +244,7 @@ installer_init_defaults() {
   OPENFLARE_UPDATER_URL=${OPENFLARE_UPDATER_URL:-http://updater:8790}
   OPENFLARE_ENABLE_CONTAINERS=${OPENFLARE_ENABLE_CONTAINERS:-0}
   OPENFLARE_ENABLE_BUILDS=${OPENFLARE_ENABLE_BUILDS:-0}
+  PLANE_BUILD_REGISTRY_HOST=${PLANE_BUILD_REGISTRY_HOST:-}
   INSTALLER_ALLOW_DISABLE_CONTAINERS_WITH_ACTIVE_WORKERS=${OPENFLARE_ALLOW_DISABLE_CONTAINERS_WITH_ACTIVE_WORKERS:-0}
   OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE=${OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE:-$INSTALLER_DEFAULT_CONTAINER_INTERCEPTOR_IMAGE}
   OPENFLARE_CONTAINER_RUNTIME=${OPENFLARE_CONTAINER_RUNTIME:-runsc}
@@ -242,6 +254,8 @@ installer_init_defaults() {
   OPENFLARE_STANDALONE_RUNTIME=${OPENFLARE_STANDALONE_RUNTIME:-runsc}
   INSTALLER_STANDALONE_RUNTIME_FALLBACK=0
   INSTALLER_STANDALONE_ENFORCE_DISK_QUOTA=0
+  INSTALLER_APPS_DEFAULTED=0
+  INSTALLER_APPS_DEFAULT_SKIPPED=''
   INSTALLER_STORED_TRUST_MODE=''
   INSTALLER_STORED_STANDALONE_RUNTIME=''
   INSTALLER_STORED_STANDALONE_ENFORCE_DISK_QUOTA=''
@@ -353,6 +367,8 @@ installer_mark_cli_inputs() {
         INPUT_EXPLICIT_OPENFLARE_ENABLE_CONTAINERS=1 ;;
       --enable-builds|--disable-builds)
         INPUT_EXPLICIT_OPENFLARE_ENABLE_BUILDS=1 ;;
+      --build-registry-host|--build-registry-host=*)
+        INPUT_EXPLICIT_PLANE_BUILD_REGISTRY_HOST=1 ;;
       --container-interceptor-image|--container-interceptor-image=*)
         INPUT_EXPLICIT_OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE=1 ;;
       --container-runtime|--container-runtime=*)
@@ -476,6 +492,9 @@ installer_apply_config_key_or_die() {
     OPENFLARE_ENABLE_BUILDS)
       installer_config_bool_or_die "$key" "$value"
       installer_set_config_input OPENFLARE_ENABLE_BUILDS "$value"
+      ;;
+    PLANE_BUILD_REGISTRY_HOST)
+      installer_set_config_input PLANE_BUILD_REGISTRY_HOST "$value"
       ;;
     OPENFLARE_ENABLE_STANDALONE_CONTAINERS)
       installer_config_bool_or_die "$key" "$value"
@@ -850,6 +869,14 @@ installer_parse_args() {
       --enable-builds)
         OPENFLARE_ENABLE_BUILDS=1
         ;;
+      --build-registry-host)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        PLANE_BUILD_REGISTRY_HOST=$1
+        ;;
+      --build-registry-host=*)
+        PLANE_BUILD_REGISTRY_HOST=${arg#*=}
+        ;;
       --disable-builds)
         OPENFLARE_ENABLE_BUILDS=0
         ;;
@@ -1140,6 +1167,58 @@ installer_prompt_value() {
   return 0
 }
 
+# A new install comes up with the app bundle on: Containers, Standalone
+# containers and image builds, so GitHub import and build-from-source work
+# after one command. Only a fresh install (no env file, no --reconfigure) gets
+# these defaults. An existing install keeps what it stored or what this run
+# passed, so an upgrade, a plain rerun or a reconfigure never turns the bundle
+# on behind the operator's back. An explicit flag or OPENFLARE_ENABLE_*=0
+# always wins. Standalone and builds follow Containers, so --disable-containers
+# alone turns the whole bundle off. Standalone is defaulted only in
+# single-owner trust mode: shared mode needs enforced disk quotas, which a
+# stock host lacks, so it stays an explicit choice there.
+installer_apply_fresh_install_feature_defaults() {
+  INSTALLER_APPS_DEFAULTED=0
+  [[ ${INSTALLER_RECONFIGURE:-0} != 1 ]] || return 0
+  [[ ! -e ${OPENFLARE_ENV_FILE:-} ]] || return 0
+
+  if ! input_is_explicit OPENFLARE_ENABLE_CONTAINERS; then
+    OPENFLARE_ENABLE_CONTAINERS=1
+    INSTALLER_APPS_DEFAULTED=1
+  fi
+  local follow=${OPENFLARE_ENABLE_CONTAINERS:-0}
+  if ! input_is_explicit OPENFLARE_ENABLE_STANDALONE_CONTAINERS; then
+    if [[ ${OPENFLARE_TRUST_MODE:-single-owner} == single-owner ]]; then
+      OPENFLARE_ENABLE_STANDALONE_CONTAINERS=$follow
+    else
+      OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
+    fi
+  fi
+  if ! input_is_explicit OPENFLARE_ENABLE_BUILDS; then
+    OPENFLARE_ENABLE_BUILDS=$follow
+  fi
+}
+
+# Called once preflight knows whether dockerd has gVisor. A bundle that only
+# the fresh-install default turned on must not fail the whole install on a
+# host without runsc: Containers needs runsc and Standalone needs Containers,
+# so the defaulted pieces step back to off with a loud warning and the summary
+# prints the one command that enables them later. Anything the operator asked
+# for explicitly is left alone, so preflight still fails closed on it.
+installer_skip_defaulted_apps_bundle() {
+  local reason=$1
+  [[ ${INSTALLER_APPS_DEFAULTED:-0} == 1 ]] || return 1
+  input_is_explicit OPENFLARE_ENABLE_STANDALONE_CONTAINERS && \
+    [[ ${OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0} == 1 ]] && return 1
+  OPENFLARE_ENABLE_CONTAINERS=0
+  input_is_explicit OPENFLARE_ENABLE_STANDALONE_CONTAINERS || OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
+  input_is_explicit OPENFLARE_ENABLE_BUILDS || OPENFLARE_ENABLE_BUILDS=0
+  INSTALLER_APPS_DEFAULTED=0
+  INSTALLER_APPS_DEFAULT_SKIPPED=$reason
+  log_warn "apps (Containers, Standalone containers, image builds) stay off: $reason; install gVisor and rerun with --reconfigure --enable-containers --enable-standalone-containers --enable-builds"
+  return 0
+}
+
 installer_prompt_missing_inputs() {
   if ! installer_is_interactive; then
     local missing=()
@@ -1148,7 +1227,6 @@ installer_prompt_missing_inputs() {
     [[ -n ${OPENFLARE_ACME_EMAIL:-} ]] || missing+=(OPENFLARE_ACME_EMAIL)
     [[ -n ${OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN:-} ]] || missing+=(OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN)
     [[ -n ${OPENFLARE_CLOUDFLARE_DNS_API_TOKEN:-} ]] || missing+=(OPENFLARE_CLOUDFLARE_DNS_API_TOKEN)
-
     if ((${#missing[@]})); then
       local joined
       joined=$(printf '%s ' "${missing[@]}")
@@ -1184,4 +1262,13 @@ installer_prompt_missing_inputs() {
     die_input 'E_INPUT_REQUIRED' 'missing required input: OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN' "$INSTALLER_EXIT_NOINPUT"
   installer_prompt_value OPENFLARE_CLOUDFLARE_DNS_API_TOKEN 'Cloudflare DNS Edit token' '' 1 || \
     die_input 'E_INPUT_REQUIRED' 'missing required input: OPENFLARE_CLOUDFLARE_DNS_API_TOKEN' "$INSTALLER_EXIT_NOINPUT"
+
+  if [[ ${OPENFLARE_ENABLE_BUILDS:-0} == 1 ]]; then
+    local default_registry=${PLANE_BUILD_REGISTRY_HOST:-}
+    if [[ -z $default_registry && -n ${OPENFLARE_WORKER_BASE_DOMAIN:-} ]]; then
+      default_registry="registry.${OPENFLARE_WORKER_BASE_DOMAIN}"
+    fi
+    installer_prompt_value PLANE_BUILD_REGISTRY_HOST 'Build registry host' "$default_registry" 0 || \
+      die_input 'E_INPUT_REQUIRED' 'missing required input: PLANE_BUILD_REGISTRY_HOST' "$INSTALLER_EXIT_NOINPUT"
+  fi
 }

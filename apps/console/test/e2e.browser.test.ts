@@ -2543,12 +2543,11 @@ maybe('console browser e2e (real chromium clicks)', () => {
       await form.getByPlaceholder('my-worker').fill(worker)
       await form.getByLabel('Source', { exact: true }).selectOption('git')
       await form.getByLabel('GitHub installation').selectOption(installationId)
-      await form
-        .getByLabel('Authorized repository')
-        .getByRole('option', { name: 'octo/other' })
-        .waitFor({ state: 'attached' })
-      await form.getByRole('button', { name: 'Load repositories' }).click()
-      await form.getByLabel('Authorized repository').selectOption({ label: 'octo/import-me' })
+      const repoSearch = form.getByRole('combobox', { name: 'Authorized repository' })
+      await repoSearch.click()
+      await form.getByRole('option', { name: 'octo/other' }).waitFor()
+      await repoSearch.fill('import')
+      await form.getByRole('option', { name: 'octo/import-me' }).click()
       await form
         .getByLabel('Repository branch')
         .getByRole('option', { name: 'trunk' })
@@ -2636,10 +2635,8 @@ maybe('console browser e2e (real chromium clicks)', () => {
       ).toEqual([])
       await summary.getByRole('button', { name: 'Edit', exact: true }).click()
       await summary.getByRole('button', { name: 'Browse repositories' }).click()
-      await summary
-        .getByLabel('Authorized repository')
-        .getByRole('option', { name: 'octo/other' })
-        .waitFor({ state: 'attached' })
+      await summary.getByRole('combobox', { name: 'Authorized repository' }).click()
+      await summary.getByRole('option', { name: 'octo/other' }).waitFor()
       await api(harness.consolePort, 'PUT', installPath, { ...installation, status: 'SUSPENDED' })
       expect((await api(harness.consolePort, 'GET', installPath + '/catalog')).status).toBe(409)
     } finally {

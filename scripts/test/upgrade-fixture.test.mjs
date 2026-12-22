@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import {
   buildEnvTemplate,
   composeEnvKeys,
@@ -119,6 +121,25 @@ test('env template covers the release contract and materializes without leftover
   assert.match(rendered, /^POSTGRES_PASSWORD=postgres_password-secret-\d+$/m)
   assert.match(rendered, /^OF_GENERATED_TOKEN=of_generated_token-secret-\d+$/m)
   assert.doesNotMatch(rendered, /__[A-Z0-9_]+__/)
+})
+
+test('the checked-in fixture template derives every generated secret from the manifest', () => {
+  const root = join(import.meta.dirname, '..', '..')
+  const manifest = parseRequirements(
+    readFileSync(join(root, 'apps', 'updater', 'release-requirements.json'), 'utf8')
+  )
+  const composeText = readFileSync(join(root, 'docker-compose.all-in-one.yml'), 'utf8')
+  const template = buildEnvTemplate({ version: VERSION, manifest, composeText })
+  for (const entry of manifest.generatedSecrets) {
+    assert.match(
+      template,
+      new RegExp(`^${entry.key}=__SECRET__$`, 'm'),
+      `${entry.key} must be materialized as a per-run secret`
+    )
+  }
+  assert.match(template, /^PLANE_BACKUP_TOKEN=__SECRET__$/m)
+  assert.match(template, /^OF_TRAFFIC_ANALYTICS_TOKEN=__SECRET__$/m)
+  assert.doesNotMatch(template, /__MISSING__/)
 })
 
 test('release fixture is deterministic and validates its own hashes', () => {

@@ -22340,6 +22340,13 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "repositories[].pushedAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
         }
       ]
     },
@@ -30212,6 +30219,13 @@
                 "defaulted": false
               },
               {
+                "path": "repositories[].pushedAt",
+                "type": "string",
+                "optional": true,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
                 "path": "nextPage",
                 "type": "number",
                 "optional": false,
@@ -33894,8 +33908,120 @@
       "key": "GET /api/v1/teams/{teamId}/edge-security",
       "typed": true,
       "bodyFields": [],
-      "queryFields": [],
+      "queryFields": [
+        {
+          "path": "host",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 253
+          }
+        },
+        {
+          "path": "resource",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 256
+          }
+        },
+        {
+          "path": "window",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "24h",
+              "7d"
+            ]
+          },
+          "values": [
+            "24h",
+            "7d"
+          ]
+        }
+      ],
       "responseFields": [
+        {
+          "path": "analytics[].blocked",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "analytics[].hits",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "analytics[].key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "analytics[].kind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "hour",
+              "rule",
+              "host",
+              "country",
+              "asn"
+            ]
+          },
+          "values": [
+            "hour",
+            "rule",
+            "host",
+            "country",
+            "asn"
+          ]
+        },
+        {
+          "path": "analytics[].limited",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "analytics[].logged",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "analytics[].simulated",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "analytics[].skipped",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
         {
           "path": "events[].action",
           "type": "enum",
@@ -33906,13 +34032,15 @@
             "values": [
               "block",
               "log",
-              "limit"
+              "limit",
+              "skip"
             ]
           },
           "values": [
             "block",
             "log",
-            "limit"
+            "limit",
+            "skip"
           ]
         },
         {
@@ -34094,13 +34222,15 @@
             "values": [
               "block",
               "log",
-              "limit"
+              "limit",
+              "skip"
             ]
           },
           "values": [
             "block",
             "log",
-            "limit"
+            "limit",
+            "skip"
           ]
         },
         {
@@ -34117,6 +34247,29 @@
             "maximum": 1000000,
             "maximumInclusive": true
           }
+        },
+        {
+          "path": "rules[].countBy",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "ip",
+              "ipHost",
+              "ipPath",
+              "ipHostPath",
+              "identity"
+            ]
+          },
+          "values": [
+            "ip",
+            "ipHost",
+            "ipPath",
+            "ipHostPath",
+            "identity"
+          ]
         },
         {
           "path": "rules[].enabled",
@@ -34234,6 +34387,21 @@
           }
         },
         {
+          "path": "rules[].mitigationSeconds",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true,
+            "maximum": 86400,
+            "maximumInclusive": true
+          }
+        },
+        {
           "path": "rules[].name",
           "type": "string",
           "optional": false,
@@ -34271,6 +34439,21 @@
           }
         },
         {
+          "path": "rules[].priority",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true,
+            "maximum": 10000,
+            "maximumInclusive": true
+          }
+        },
+        {
           "path": "rules[].rate",
           "type": "number",
           "optional": false,
@@ -34301,6 +34484,28 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "rules[].skipRules[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+          }
+        },
+        {
+          "path": "rules[].skipRules[]",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+          }
         }
       ]
     },
@@ -65508,7 +65713,7 @@
             "integer": true,
             "minimum": 1,
             "minimumInclusive": true,
-            "maximum": 4096,
+            "maximum": 3584,
             "maximumInclusive": true
           }
         },
@@ -67134,7 +67339,7 @@
             "integer": true,
             "minimum": 1,
             "minimumInclusive": true,
-            "maximum": 4096,
+            "maximum": 3584,
             "maximumInclusive": true
           }
         },
@@ -70529,7 +70734,7 @@
             "integer": true,
             "minimum": 1,
             "minimumInclusive": true,
-            "maximum": 4096,
+            "maximum": 3584,
             "maximumInclusive": true
           }
         },
@@ -84835,13 +85040,15 @@
             "values": [
               "block",
               "log",
-              "limit"
+              "limit",
+              "skip"
             ]
           },
           "values": [
             "block",
             "log",
-            "limit"
+            "limit",
+            "skip"
           ]
         },
         {
@@ -84858,6 +85065,29 @@
             "maximum": 1000000,
             "maximumInclusive": true
           }
+        },
+        {
+          "path": "rules[].countBy",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "ip",
+              "ipHost",
+              "ipPath",
+              "ipHostPath",
+              "identity"
+            ]
+          },
+          "values": [
+            "ip",
+            "ipHost",
+            "ipPath",
+            "ipHostPath",
+            "identity"
+          ]
         },
         {
           "path": "rules[].enabled",
@@ -84975,6 +85205,21 @@
           }
         },
         {
+          "path": "rules[].mitigationSeconds",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true,
+            "maximum": 86400,
+            "maximumInclusive": true
+          }
+        },
+        {
           "path": "rules[].name",
           "type": "string",
           "optional": false,
@@ -85012,6 +85257,21 @@
           }
         },
         {
+          "path": "rules[].priority",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true,
+            "maximum": 10000,
+            "maximumInclusive": true
+          }
+        },
+        {
           "path": "rules[].rate",
           "type": "number",
           "optional": false,
@@ -85042,6 +85302,28 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "rules[].skipRules[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+          }
+        },
+        {
+          "path": "rules[].skipRules[]",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+          }
         }
       ],
       "queryFields": [],

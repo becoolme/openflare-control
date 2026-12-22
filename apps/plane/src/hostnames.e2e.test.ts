@@ -918,6 +918,10 @@ maybe('hostname API correctness', () => {
       { cron: true, assets: true, edgeSecurity: true },
       cell,
     ])
+    expect((await call('PUT', path, { ...body, rules: [{ ...rule, priority: 0 }] })).status).toBe(
+      409
+    )
+    expect((await call('GET', path)).body.data.revision).toBe(0)
     const result = await call('PUT', path, body)
     expect(result.body).toEqual({ data: { revision: 1 } })
     expect((await call('PUT', path, body)).status).toBe(409)

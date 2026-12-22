@@ -104,6 +104,7 @@ maybe('GitHub App console setup', () => {
             id: 97,
             name: 'site',
             default_branch: 'main',
+            pushed_at: '2026-12-01T10:00:00Z',
             owner: { login: 'octo-org' },
           },
         ],
@@ -322,7 +323,7 @@ maybe('GitHub App console setup', () => {
     })
     const repos = await api('GET', '/api/v1/git-deploy/installations/444444/catalog')
     expect(repos.body.data.repositories).toEqual([
-      { id: 97, name: 'octo-org/site', defaultBranch: 'main' },
+      { id: 97, name: 'octo-org/site', defaultBranch: 'main', pushedAt: '2026-12-01T10:00:00Z' },
     ])
     const branches = await api(
       'GET',

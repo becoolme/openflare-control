@@ -208,6 +208,16 @@ describe('new app source chooser', () => {
     })
   })
 
+  it('marks GitHub unavailable rather than recommended when builds are disabled', async () => {
+    buildSettings = { enabled: false, maxUploadBytes: 104_857_600, uploadTtlMs: 86_400_000 }
+    routeQuery = { team: 'team-1' }
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+    const github = w.get('[data-source-chooser] [data-source="github"]')
+    expect(github.text()).not.toContain('recommended')
+    expect(github.text()).toContain('disabled')
+  })
+
   it('renders the source chooser in the selected locale', async () => {
     useI18n().setLocale('zh-CN')
     routeQuery = { team: 'team-1' }
@@ -289,7 +299,14 @@ describe('new app source chooser', () => {
     const w = mountPage(NewContainerPage)
     await flushPromises()
     expect(w.find('[data-git-import-stub]').exists()).toBe(false)
-    expect(w.get('[data-git-build-disabled]').text()).toContain('OF_IMAGE_BUILDS_DISABLED')
+    const disabled = w.get('[data-git-build-disabled]')
+    expect(disabled.text()).toContain('OF_IMAGE_BUILDS_DISABLED')
+    expect(disabled.get('[data-enable-builds-command]').text()).toBe(
+      'install.sh --reconfigure --enable-builds'
+    )
+    expect(disabled.get('[data-builds-docs-link]').attributes('href')).toBe(
+      'https://docs.openflare.app/guides/containers/'
+    )
   })
 
   it('opens the image form for ?source=image', async () => {

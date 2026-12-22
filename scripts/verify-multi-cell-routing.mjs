@@ -29,17 +29,16 @@ import assert from 'node:assert/strict'
 /**
  * A dead upstream as cell-router reports it: 502 when it does not hold
  * (EDGE_UPSTREAM_HOLD_MS=0), otherwise the expired hold's 503 + Retry-After.
- * Both stay distinct from the unwired 503 ("no endpoint registered").
+ * Since #2018 the body is the fixed "upstream unavailable" line, with no
+ * endpoint or hold detail, so the response leaks no topology. Both stay
+ * distinct from the unwired 503 ("no endpoint registered").
  * @param {{ status: number, body?: string, headers?: Record<string, unknown> }} res
  */
 export function isDeadUpstream(res) {
   const body = res.body ?? ''
-  if (res.status === 502) return body.includes('unreachable')
-  return (
-    res.status === 503 &&
-    body.includes('unavailable (held') &&
-    res.headers?.['retry-after'] !== undefined
-  )
+  if (body.trimEnd() !== 'cell-router: upstream unavailable') return false
+  if (res.status === 502) return true
+  return res.status === 503 && res.headers?.['retry-after'] !== undefined
 }
 
 export async function verifyMultiCellRouting({ api, waitFor, throughCellRouter, team, name }) {

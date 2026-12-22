@@ -343,13 +343,14 @@ describe.skipIf(!run)('git deploy browser e2e (gap coverage)', () => {
 
       // --- Browse repositories and actually pick one (paged repo + default branch)
       await form.getByRole('button', { name: 'Browse repositories' }).click()
-      const repoSelect = form.getByLabel('Authorized repository')
-      await repoSelect.getByRole('option', { name: 'octo/other' }).waitFor({ state: 'attached' })
-      await form.getByRole('button', { name: 'Load repositories' }).click()
-      await repoSelect
-        .getByRole('option', { name: 'octo/import-me' })
-        .waitFor({ state: 'attached' })
-      await repoSelect.selectOption({ label: 'octo/import-me' })
+      // Every catalog page loads on its own: the second-page repository is
+      // searchable without a separate "load repositories" step.
+      const repoSearch = form.getByRole('combobox', { name: 'Authorized repository' })
+      await repoSearch.click()
+      await form.getByRole('option', { name: 'octo/other' }).waitFor()
+      await repoSearch.fill('import')
+      await form.getByRole('option', { name: 'octo/import-me' }).click()
+      expect(await repoSearch.inputValue()).toBe('octo/import-me')
       // the default branch is auto-selected once its page loads
       await expect.poll(() => form.getByLabel('Repository branch').inputValue()).toBe('trunk')
       await expect

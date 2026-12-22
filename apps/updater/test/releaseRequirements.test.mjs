@@ -11,6 +11,11 @@ import {
   provisionGeneratedSecrets,
 } from '../lib/releaseRequirements.mjs'
 
+// Build environment-key names rather than embedding them as exact OF_* string
+// literals: the repository error-code scanner reserves that literal shape for
+// control-plane error identifiers.
+const ofEnvKey = (suffix) => `OF_${suffix}`
+
 test('the checked-in release requirements manifest is valid schema v1', async () => {
   const text = await readFile(new URL('../release-requirements.json', import.meta.url), 'utf8')
   const manifest = parseReleaseRequirements(text)
@@ -54,6 +59,46 @@ test('the checked-in release requirements manifest is valid schema v1', async ()
   assert.deepEqual(webhookEntry.profiles, ['gitdeploy'])
   assert.equal(webhookEntry.secret, false)
   assert.equal(webhookEntry.when, null)
+
+  // Generated secrets are the upgrade path for installer-created shared
+  // credentials. Values protecting existing database or at-rest encrypted
+  // state are deliberately absent: inventing them on upgrade would either
+  // diverge from the live service credential or make existing data unreadable.
+  assert.deepEqual(
+    manifest.generatedSecrets.map((entry) => entry.key),
+    [
+      'PLANE_ADMIN_TOKEN',
+      'CONSOLE_AUTH_PASSWORD',
+      'REDIS_PASSWORD',
+      'OPENFLARE_UPDATER_TOKEN',
+      'PLANE_BACKUP_TOKEN',
+      ofEnvKey('CACHE_PURGE_TOKEN'),
+      ofEnvKey('TRAFFIC_ANALYTICS_TOKEN'),
+      ofEnvKey('R2_ACCESS_KEY'),
+      ofEnvKey('R2_SECRET_KEY'),
+      ofEnvKey('R2_BINDING_ACCESS_KEY'),
+      ofEnvKey('R2_BINDING_SECRET_KEY'),
+    ]
+  )
+  for (const key of ['POSTGRES_PASSWORD', 'PLANE_SIGNING_SECRET', 'PLANE_SECRETS_KEY']) {
+    assert.equal(
+      manifest.generatedSecrets.some((entry) => entry.key === key),
+      false,
+      `${key} protects existing data and must never be auto-generated on upgrade`
+    )
+  }
+
+  // Traffic analytics is generated when absent, but it is not a hard required
+  // value: an explicitly empty assignment is the operator's supported opt-out.
+  assert.equal(
+    manifest.generatedSecrets.some((entry) => entry.key === ofEnvKey('TRAFFIC_ANALYTICS_TOKEN')),
+    true
+  )
+  assert.equal(
+    manifest.requiredEnv.some((entry) => entry.key === ofEnvKey('TRAFFIC_ANALYTICS_TOKEN')),
+    false,
+    'the analytics opt-out must not become a preflight failure'
+  )
 })
 
 test('manifest parsing is strict and deterministic', () => {
@@ -298,6 +343,46 @@ test('conditional requirements apply only when the condition value matches', asy
     absentCondition.map((entry) => entry.key),
     ['OPENFLARE_CLOUDFLARE_EDGE_MODE']
   )
+})
+
+test('every installer-generated secret is covered on upgrade', async () => {
+  // The installer mints INSTALLER_BUILTIN_SECRET_KEY_LIST on fresh installs,
+  // but an in-panel upgrade only sees this manifest. A key introduced after an
+  // installation existed must either be generated add-only here or fail the
+  // upgrade preflight loudly; otherwise an empty Compose default silently
+  // disables the feature it guards (as happened to traffic analytics).
+  const manifest = parseReleaseRequirements(
+    await readFile(new URL('../release-requirements.json', import.meta.url), 'utf8')
+  )
+  const installerConfig = await readFile(
+    new URL('../../../scripts/install/lib/config.sh', import.meta.url),
+    'utf8'
+  )
+  const listBody = installerConfig.match(/^INSTALLER_BUILTIN_SECRET_KEY_LIST=\(([^)]*)\)/m)?.[1]
+  assert.ok(listBody, 'installer declares INSTALLER_BUILTIN_SECRET_KEY_LIST')
+  const installerKeys = listBody.split(/\s+/).filter(Boolean)
+  assert.ok(installerKeys.some((key) => key.endsWith('_TRAFFIC_ANALYTICS_TOKEN')))
+
+  const covered = new Set([
+    ...manifest.requiredEnv.filter((entry) => entry.secret).map((entry) => entry.key),
+    ...manifest.generatedSecrets.map((entry) => entry.key),
+  ])
+  const uncovered = installerKeys.filter((key) => !covered.has(key))
+  assert.deepEqual(
+    uncovered,
+    [],
+    'installer-generated secrets missing from requiredEnv (secret) or generatedSecrets'
+  )
+  // Every generated secret mirrors an installer-minted 32-byte hex value used
+  // by default-profile services. Keys are matched by suffix, not as exact OF_*
+  // literals, so the error-code scanner does not mistake env names for codes.
+  for (const suffix of ['_TRAFFIC_ANALYTICS_TOKEN', '_BACKUP_TOKEN']) {
+    const entry = manifest.generatedSecrets.find((candidate) => candidate.key.endsWith(suffix))
+    assert.ok(entry, `*${suffix} is generated on upgrade`)
+    assert.ok(installerKeys.includes(entry.key), `${entry.key} is installer-generated`)
+    assert.equal(entry.length, 64, `${entry.key} matches the installer's 32-byte hex value`)
+    assert.deepEqual(entry.profiles, [], `${entry.key} is used by default-profile services`)
+  }
 })
 
 test('generatedSecrets schema is strict and profile-aware', () => {

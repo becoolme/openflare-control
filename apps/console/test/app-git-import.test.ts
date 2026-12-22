@@ -194,10 +194,11 @@ function mockApi(
 
 async function chooseRepository(w: VueWrapper) {
   await flushPromises()
-  expect(
-    (w.get('select[aria-label="GitHub installation"]').element as HTMLSelectElement).value
-  ).toBe('101')
-  await w.get('select[aria-label="Authorized repository"]').setValue('42')
+  expect((w.get('select[aria-label="GitHub account"]').element as HTMLSelectElement).value).toBe(
+    '101'
+  )
+  await w.get('input[aria-label="Authorized repository"]').trigger('focus')
+  await w.get('[role="option"][data-repository="acme/site"]').trigger('click')
   await flushPromises()
   expect((w.get('select[aria-label="Repository branch"]').element as HTMLSelectElement).value).toBe(
     'main'
@@ -467,7 +468,7 @@ describe('GitHub app import', () => {
     await flushPromises()
 
     const banner = w.get('[data-git-installations-error]')
-    expect(banner.text()).toContain('Could not load GitHub installations.')
+    expect(banner.text()).toContain('Could not load GitHub accounts.')
     expect(banner.text()).toContain('installations endpoint unavailable')
     expect(w.findAll('button').some((b) => b.text() === 'Retry')).toBe(true)
 
@@ -475,9 +476,9 @@ describe('GitHub app import', () => {
     await w.get('[data-git-installations-retry]').trigger('click')
     await flushPromises()
     expect(w.find('[data-git-installations-error]').exists()).toBe(false)
-    expect(
-      (w.get('select[aria-label="GitHub installation"]').element as HTMLSelectElement).value
-    ).toBe('101')
+    expect((w.get('select[aria-label="GitHub account"]').element as HTMLSelectElement).value).toBe(
+      '101'
+    )
   })
 
   it('retries the failed installations page, not page 1', async () => {
@@ -504,9 +505,9 @@ describe('GitHub app import', () => {
     })
     const w = mountImport()
     await flushPromises()
-    expect(
-      (w.get('select[aria-label="GitHub installation"]').element as HTMLSelectElement).value
-    ).toBe('101')
+    expect((w.get('select[aria-label="GitHub account"]').element as HTMLSelectElement).value).toBe(
+      '101'
+    )
 
     await w.get('[data-git-more-installations]').trigger('click')
     await flushPromises()
@@ -516,9 +517,9 @@ describe('GitHub app import', () => {
     await w.get('[data-git-installations-retry]').trigger('click')
     await flushPromises()
     expect(w.find('[data-git-installations-error]').exists()).toBe(false)
-    expect(
-      w.findAll('select[aria-label="GitHub installation"] option').map((o) => o.text())
-    ).toContain('globex · 102')
+    expect(w.findAll('select[aria-label="GitHub account"] option').map((o) => o.text())).toContain(
+      'globex (organization)'
+    )
     const pageTwoCalls = api.mock.calls.filter(([p]) =>
       String(p).endsWith('installations?page=2')
     ).length

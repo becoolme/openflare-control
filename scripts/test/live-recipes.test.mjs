@@ -79,6 +79,50 @@ test('all checked-in binding and metric recipes use registered operations and as
       if (scenario.recipe) validateLiveRecipe(scenario)
 })
 
+test('checked-in recipe worker sources never spin on the clock', async () => {
+  // workerd freezes Date.now()/performance.now() while JavaScript runs
+  // (precise_timers is experimental and off), so `while (now() < until)`
+  // never exits. At module scope that hangs the host's preflight
+  // `workerd test` check until it times out, and the publication never
+  // converges. CPU burners must use a bounded iteration count instead.
+  // A clock-bounded loop that awaits inside its body is fine: each await
+  // yields to the event loop and the clock advances.
+  const { readFileSync } = await import('node:fs')
+  const busyClockLoops = (source) => {
+    const found = []
+    const head = /while\s*\(([^)]*(?:performance|Date)\.now\(\)[^)]*)\)\s*/g
+    for (let m; (m = head.exec(source));) {
+      let body = ';'
+      if (source[head.lastIndex] === '{') {
+        let depth = 0
+        let i = head.lastIndex
+        for (; i < source.length; i++) {
+          if (source[i] === '{') depth++
+          else if (source[i] === '}' && --depth === 0) break
+        }
+        body = source.slice(head.lastIndex, i + 1)
+      }
+      if (!/\bawait\b/.test(body)) found.push(m[0] + body)
+    }
+    return found
+  }
+  assert.equal(busyClockLoops('while(performance.now()<u){}').length, 1)
+  assert.equal(busyClockLoops('while (Date.now() < u) x++;').length, 1)
+  assert.equal(busyClockLoops('while(Date.now()<u){f({a:1});await sleep(1)}').length, 0)
+  for (const file of [
+    '../../contract/definitions/extended-binding-smokes.v1.json',
+    '../../contract/metric-scenarios.v1.json',
+  ])
+    for (const scenario of JSON.parse(readFileSync(new URL(file, import.meta.url))).scenarios)
+      for (const step of scenario.recipe ?? [])
+        if (typeof step.source === 'string')
+          assert.deepEqual(
+            busyClockLoops(step.source),
+            [],
+            `${scenario.id}.${step.id} spins on the clock`
+          )
+})
+
 test('metric sum assertions require the exact total over observed bucket values', async () => {
   const a = { path: 'points[].subrequests.kv', op: 'sumEqual', value: 3 }
   assertMetricSum([1, 2], a)

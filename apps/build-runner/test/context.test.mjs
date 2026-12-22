@@ -16,6 +16,15 @@ function source(data) {
   })()
 }
 
+/** @returns {AsyncIterable<Uint8Array>} an async source that ends without any chunks */
+function emptySource() {
+  return /** @type {AsyncIterable<Uint8Array>} */ ({
+    [Symbol.asyncIterator]: () => ({
+      next: async () => ({ done: true, value: undefined }),
+    }),
+  })
+}
+
 /** @param {Buffer} data */
 function sha256(data) {
   return createHash('sha256').update(data).digest('hex')
@@ -244,6 +253,156 @@ test('a truncated archive is rejected', async () => {
       () => extract(destination, archive),
       (error) => isRunnerError(error, 'BUILD_CONTEXT_INVALID')
     )
+    await assert.rejects(() => stat(destination))
+  })
+})
+
+test('a gzip stream cut short is a bounded transport failure, not an internal error', async () => {
+  // A body that stops mid-stream is what a truncated transfer looks like.
+  // The pinned length lets the extractor recognize that EOF before gunzip
+  // turns it into a bare zlib error; after the bounded retries the plane
+  // receives a transport verdict instead of RUNNER_INTERNAL_ERROR.
+  const archive = gzipContext(tar([tarEntry({ name: 'file' }, Buffer.from('body'))]))
+  const truncated = archive.subarray(0, Math.floor(archive.byteLength / 2))
+  const claim = buildClaim({
+    context: { sha256: sha256(archive), bytes: archive.byteLength },
+  })
+  await withDestination(async (destination) => {
+    const extractor = new BuildContextExtractor()
+    let downloads = 0
+    await assert.rejects(
+      () =>
+        extractor.extract({
+          claim,
+          destination,
+          signal: new AbortController().signal,
+          download: async () => {
+            downloads += 1
+            return { stream: source(truncated), sha256: null, bytes: archive.byteLength }
+          },
+        }),
+      (error) => isRunnerError(error, 'BUILD_CONTEXT_TRANSPORT')
+    )
+    assert.equal(downloads, 3)
+    await assert.rejects(() => stat(destination))
+  })
+})
+
+test('retries a cleanly empty context download and extracts the retry', async () => {
+  const dockerfile = Buffer.from('FROM scratch\n')
+  const archive = gzipContext(tar([tarEntry({ name: 'Dockerfile' }, dockerfile)]))
+  const claim = buildClaim({
+    context: { sha256: sha256(archive), bytes: archive.byteLength },
+  })
+  await withDestination(async (destination) => {
+    const extractor = new BuildContextExtractor()
+    let downloads = 0
+    const result = await extractor.extract({
+      claim,
+      destination,
+      signal: new AbortController().signal,
+      download: async () => {
+        downloads += 1
+        return {
+          // Reproduce the shape the failing lane saw: the response ends
+          // cleanly before any compressed bytes reach the extractor.
+          stream: downloads === 1 ? emptySource() : source(archive),
+          sha256: null,
+          bytes: archive.byteLength,
+        }
+      },
+    })
+
+    assert.equal(downloads, 2)
+    assert.equal(result.bytes, archive.byteLength)
+    assert.equal(await readFile(join(destination, 'Dockerfile'), 'utf8'), 'FROM scratch\n')
+  })
+})
+
+test('does not retry a download ended by cancellation', async () => {
+  const archive = gzipContext(tar([tarEntry({ name: 'file' }, Buffer.from('body'))]))
+  const claim = buildClaim({
+    context: { sha256: sha256(archive), bytes: archive.byteLength },
+  })
+  await withDestination(async (destination) => {
+    const extractor = new BuildContextExtractor()
+    const controller = new AbortController()
+    let downloads = 0
+    await assert.rejects(
+      () =>
+        extractor.extract({
+          claim,
+          destination,
+          signal: controller.signal,
+          download: async () => {
+            downloads += 1
+            return {
+              stream: (async function* () {
+                yield Buffer.alloc(0)
+                controller.abort()
+              })(),
+              sha256: null,
+              bytes: archive.byteLength,
+            }
+          },
+        }),
+      (error) => isRunnerError(error, 'BUILD_ABORTED')
+    )
+    assert.equal(downloads, 1)
+    await assert.rejects(() => stat(destination))
+  })
+})
+
+test('does not retry a corrupt gzip object with the pinned length', async () => {
+  const archive = gzipContext(tar([tarEntry({ name: 'file' }, Buffer.from('body'))]))
+  const corrupt = Buffer.from(archive)
+  corrupt[0] = 0
+  const claim = buildClaim({
+    context: { sha256: sha256(corrupt), bytes: corrupt.byteLength },
+  })
+  await withDestination(async (destination) => {
+    const extractor = new BuildContextExtractor()
+    let downloads = 0
+    await assert.rejects(
+      () =>
+        extractor.extract({
+          claim,
+          destination,
+          signal: new AbortController().signal,
+          download: async () => {
+            downloads += 1
+            return { stream: source(corrupt), sha256: null, bytes: corrupt.byteLength }
+          },
+        }),
+      (error) => isRunnerError(error, 'BUILD_CONTEXT_INTEGRITY')
+    )
+    assert.equal(downloads, 1)
+    await assert.rejects(() => stat(destination))
+  })
+})
+
+test('does not retry an object that fails integrity after a complete download', async () => {
+  const archive = gzipContext(tar([tarEntry({ name: 'file' }, Buffer.from('body'))]))
+  const claim = buildClaim({
+    context: { sha256: 'f'.repeat(64), bytes: archive.byteLength },
+  })
+  await withDestination(async (destination) => {
+    const extractor = new BuildContextExtractor()
+    let downloads = 0
+    await assert.rejects(
+      () =>
+        extractor.extract({
+          claim,
+          destination,
+          signal: new AbortController().signal,
+          download: async () => {
+            downloads += 1
+            return { stream: source(archive), sha256: null, bytes: archive.byteLength }
+          },
+        }),
+      (error) => isRunnerError(error, 'BUILD_CONTEXT_INTEGRITY')
+    )
+    assert.equal(downloads, 1)
     await assert.rejects(() => stat(destination))
   })
 })

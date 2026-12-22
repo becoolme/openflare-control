@@ -8,11 +8,14 @@ resource picker. An App can select a named HTTP port instead of a hostname.
 
 ## Rollout
 
-Upgrade the plane to understand the optional edgeSecurity ACK bit, then
+Upgrade the plane and apply the schema (including plane_security_counts), then
 upgrade of-host on every pod before upgrading cell-controller. Verify the
 cell reports edgeSecurity before publishing rules. Empty policies keep the
 old snapshot shape. An enabled rule for an unsupported cell rejects the
-change. Disable affected rules and confirm propagation before downgrading.
+change. Priority, Skip, countBy and mitigationSeconds require edgeSecurityV2
+on every affected cell. The console omits default settings to keep basic
+policies compatible with v1. Analytics starts when upgraded hosts send counts.
+Disable affected rules and confirm propagation before downgrading.
 
 The plane signs a new compute.desired revision for each affected cell.
 Publication acknowledges a database commit. Check cell ACKs before assuming
@@ -28,7 +31,7 @@ Rule conditions and list networks are not copied into audit details.
 
 1. Open an App's **Security** tab and select **Rate limiting**.
 2. Choose **Login attempts**. Check that POST /login matches the app.
-3. Set the sustained request rate and burst capacity. Publish in simulation
+3. Set the rate, burst, count key and mitigation duration. Publish in simulation
    mode, send test traffic, and refresh **Events** after a collection cycle.
 4. Clear **Simulate** and publish to enforce. Disable the rule to roll back.
 
@@ -44,6 +47,20 @@ every condition on that field. Matching is still case-sensitive, only the
 canonical forms listed below are checked, and upstream rewrites are not
 considered. Review the exact paths your upstream serves before enforcing any
 template, and do not rely on them as complete protection.
+
+## Rule order and exceptions
+
+Firewall rules run first, then rate limits. Each phase runs in ascending
+priority order (0 to 10000, default 1000). Ties keep the stored array order.
+A block stops processing even if a rate limit has a lower number.
+
+Create a **Skip** rule with a condition and select the later rules to bypass.
+For example, match the office IP list and select only the login rate limit.
+Other protections still run. Targets must belong to the same resource scope.
+A Worker or App exception cannot bypass a team rule. A team exception can
+target team rules. Skip cannot target another Skip. Disabled targets have
+no effect. Remove references before deleting or moving a target ahead of
+its exception. Simulated Skip records the match and enforces all targets.
 
 ## Matching and limits
 
@@ -93,8 +110,12 @@ template, and do not rely on them as complete protection.
   shares one anonymous bucket per rule and resource.
 - Block returns 403 before rate limiting. Log continues. A token bucket
   refills at rate / period per second up to burst capacity. Each matching
-  rule counts independently per node, resource and client IP. Hostnames
-  share a resource rule's quota. An exhausted bucket returns 429. Simulation
+  rule counts independently per node and resource. The default key is IP.
+  Choose IP + host, IP + path or IP + host + path to split the quota. Paths
+  exclude query strings. An exhausted bucket returns 429. Mitigation of 0
+  resumes on refill. A duration of 1 to 86400 seconds starts a fixed penalty
+  on the first denied request. It ends with a full burst even if requests
+  continued during the penalty. Simulation
   records would-be denials without enforcing them. A terminal decision
   stops evaluation. Counters reset on host restart or capacity eviction
   (10,000 per team and 100,000 per host).
@@ -103,6 +124,41 @@ template, and do not rely on them as complete protection.
   Public TCP, upgraded frames, internal calls and Worker RATELIMIT
   bindings are outside this policy. There is no signature engine or
   request body inspection.
+
+## Trusted identity
+
+Use the identity key only behind a proxy that authenticates clients, strips
+incoming X-Openflare-Identity and supplies one stable, unique, non-secret
+identifier per principal. Configure the actual direct peer IPs in of-host.
+
+```toml
+[ingress]
+identityProxies = ["192.0.2.10"]
+```
+
+The list defaults to empty. Forwarded addresses never establish trust.
+With this option enabled, of-host removes the header before dispatch.
+Missing, untrusted, duplicate, comma-separated, non-text, blank or oversized values (over
+256 bytes) fall back to the usual client IP key. Only a digest is used in
+memory. Neither the identifier nor its digest is included in telemetry.
+
+## Security Analytics
+
+Select **Security Analytics** for the current hour and preceding 23 or 167
+UTC hour buckets. Worker, App and hostname filters apply to the totals,
+hourly chart and top ten rules, hosts, countries and ASNs. Each matching
+log, Skip, simulated denial or enforced denial contributes one hit. A single
+request can match several rules. Rate limits contribute on exhaustion only.
+An unknown country or ASN appears as a dash.
+
+GET /api/v1/teams/{teamId}/edge-security accepts window=24h or window=7d
+and optional resource and host filters. Only the analytics field uses these
+filters. Without a window the query skips aggregation. The collector sends
+counts separately from samples and retryable traffic windows. Each host
+tracks up to 2048 distinct minute series per collection interval and keeps
+incrementing existing series at capacity. New series beyond that bound and
+failed deliveries can be lost. Hourly counts expire after seven days.
+Historical samples are never extrapolated into totals.
 
 ## Events and data
 
@@ -133,5 +189,5 @@ bash scripts/e2e-edge-security.sh
 
 Chromium edits a Worker policy through the console and manages a team IP list.
 The test passes signed publications to the runtime integration suite, which
-checks HTTP responses against a test Worker for simulation, blocking, rate
+checks HTTP responses against a test Worker for simulation, blocking, scoped Skip, rate
 limiting and policy removal. This test does not require a live cluster.

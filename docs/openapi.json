@@ -33858,7 +33858,7 @@
                       "memoryMb": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 4096
+                        "maximum": 3584
                       },
                       "subrequests": {
                         "type": "integer",
@@ -35102,7 +35102,7 @@
                       "memoryMb": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 4096
+                        "maximum": 3584
                       },
                       "subrequests": {
                         "type": "integer",
@@ -43176,7 +43176,7 @@
                       "memoryMb": {
                         "type": "integer",
                         "minimum": 1,
-                        "maximum": 4096
+                        "maximum": 3584
                       },
                       "subrequests": {
                         "type": "integer",
@@ -56660,6 +56660,38 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "window",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "24h",
+                "7d"
+              ]
+            }
+          },
+          {
+            "name": "resource",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "host",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 253
+            }
           }
         ],
         "responses": {
@@ -56707,8 +56739,38 @@
                                 "enum": [
                                   "block",
                                   "log",
-                                  "limit"
+                                  "limit",
+                                  "skip"
                                 ]
+                              },
+                              "priority": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 10000
+                              },
+                              "countBy": {
+                                "type": "string",
+                                "enum": [
+                                  "ip",
+                                  "ipHost",
+                                  "ipPath",
+                                  "ipHostPath",
+                                  "identity"
+                                ]
+                              },
+                              "mitigationSeconds": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 86400
+                              },
+                              "skipRules": {
+                                "minItems": 1,
+                                "maxItems": 100,
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+                                }
                               },
                               "enabled": {
                                 "type": "boolean"
@@ -56910,7 +56972,8 @@
                                 "enum": [
                                   "block",
                                   "log",
-                                  "limit"
+                                  "limit",
+                                  "skip"
                                 ]
                               },
                               "simulate": {
@@ -56950,6 +57013,56 @@
                               "simulate",
                               "country",
                               "asn"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "analytics": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "hour",
+                                  "rule",
+                                  "host",
+                                  "country",
+                                  "asn"
+                                ]
+                              },
+                              "key": {
+                                "type": "string"
+                              },
+                              "hits": {
+                                "type": "number"
+                              },
+                              "blocked": {
+                                "type": "number"
+                              },
+                              "limited": {
+                                "type": "number"
+                              },
+                              "simulated": {
+                                "type": "number"
+                              },
+                              "skipped": {
+                                "type": "number"
+                              },
+                              "logged": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "key",
+                              "hits",
+                              "blocked",
+                              "limited",
+                              "simulated",
+                              "skipped",
+                              "logged"
                             ],
                             "additionalProperties": false
                           }
@@ -57050,8 +57163,38 @@
                           "enum": [
                             "block",
                             "log",
-                            "limit"
+                            "limit",
+                            "skip"
                           ]
+                        },
+                        "priority": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 10000
+                        },
+                        "countBy": {
+                          "type": "string",
+                          "enum": [
+                            "ip",
+                            "ipHost",
+                            "ipPath",
+                            "ipHostPath",
+                            "identity"
+                          ]
+                        },
+                        "mitigationSeconds": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 86400
+                        },
+                        "skipRules": {
+                          "minItems": 1,
+                          "maxItems": 100,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+                          }
                         },
                         "enabled": {
                           "type": "boolean"
@@ -70540,6 +70683,12 @@
           },
           "defaultBranch": {
             "type": "string"
+          },
+          "pushedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [

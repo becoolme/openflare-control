@@ -539,10 +539,13 @@ render_requirements() {
   fi
   if [ "$generated" = "generated" ]; then
     generated_env=',
-    { "key": "DRILL_GENERATED_SECRET", "secret": true }'
+    { "key": "DRILL_GENERATED_SECRET", "secret": true },
+    { "key": "PLANE_BACKUP_TOKEN", "secret": true }'
     generated_block=',
   "generatedSecrets": [
-    { "key": "DRILL_GENERATED_SECRET", "length": 64 }
+    { "key": "DRILL_GENERATED_SECRET", "length": 64 },
+    { "key": "OF_TRAFFIC_ANALYTICS_TOKEN", "length": 64 },
+    { "key": "PLANE_BACKUP_TOKEN", "length": 64 }
   ]'
   fi
   mkdir -p apps/updater
@@ -1045,15 +1048,25 @@ echo "content ok: plane=$(version_of plane) of-host=$(version_of of-host) consol
 cexec grep -q '^OPENFLARE_IMAGE_TAG=v1\.1\.0$' "$DRILL_ENV_FILE" || fail "external .env not pinned to v1.1.0"
 cexec grep -q '^UNRELATED_OPERATOR_KEY=preserve-me$' "$DRILL_ENV_FILE" || fail "unrelated env key was not preserved"
 cexec grep -q '^DRILL_UPDATE_CONFIG=preserve-this-nonsecret-value$' "$DRILL_ENV_FILE" || fail "nonsecret upgrade config was not preserved"
-DRILL_GENERATED_SECRET_VALUE=$(cexec sed -n 's/^DRILL_GENERATED_SECRET=//p' "$DRILL_ENV_FILE" | tail -1 | tr -d '\r')
-[ "${#DRILL_GENERATED_SECRET_VALUE}" = "64" ] || fail "generated shared secret is absent or not 64 hex characters"
-case "$DRILL_GENERATED_SECRET_VALUE" in
-  *[!0-9a-f]*) fail "generated shared secret is not lowercase hex" ;;
-esac
-node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));const log=(j.log||[]).join('\n');if(!log.includes('DRILL_GENERATED_SECRET (64 hex chars)'))process.exit(1)" \
-  || fail "update log does not record the generated shared-secret key"
-node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));if(JSON.stringify(j).includes(process.argv[1]))process.exit(1)" "$DRILL_GENERATED_SECRET_VALUE" \
-  || fail "generated shared-secret value leaked into durable job state"
+DRILL_GENERATED_SECRET_VALUE=''
+OF_TRAFFIC_ANALYTICS_TOKEN_VALUE=''
+PLANE_BACKUP_TOKEN_VALUE=''
+for generated_key in DRILL_GENERATED_SECRET OF_TRAFFIC_ANALYTICS_TOKEN PLANE_BACKUP_TOKEN; do
+  generated_value=$(cexec sed -n "s/^${generated_key}=//p" "$DRILL_ENV_FILE" | tail -1 | tr -d '\r')
+  [ "${#generated_value}" = "64" ] || fail "generated shared secret $generated_key is absent or not 64 hex characters"
+  case "$generated_value" in
+    *[!0-9a-f]*) fail "generated shared secret $generated_key is not lowercase hex" ;;
+  esac
+  node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));const log=(j.log||[]).join('\n');if(!log.includes(process.argv[1]+' (64 hex chars)'))process.exit(1)" "$generated_key" \
+    || fail "update log does not record generated shared-secret key $generated_key"
+  node -e "const j=JSON.parse(require('fs').readFileSync('$JOBJSON','utf8'));if(JSON.stringify(j).includes(process.argv[1]))process.exit(1)" "$generated_value" \
+    || fail "generated shared-secret value for $generated_key leaked into durable job state"
+  case "$generated_key" in
+    DRILL_GENERATED_SECRET) DRILL_GENERATED_SECRET_VALUE=$generated_value ;;
+    OF_TRAFFIC_ANALYTICS_TOKEN) OF_TRAFFIC_ANALYTICS_TOKEN_VALUE=$generated_value ;;
+    PLANE_BACKUP_TOKEN) PLANE_BACKUP_TOKEN_VALUE=$generated_value ;;
+  esac
+done
 assert_file_mode_640 "$DRILL_ENV_FILE"
 [ ! -e "$DRILL_ROOT/.env" ] || fail "updater created or used a checkout-local .env"
 [ "$(cexec cat "$DRILL_CONFIG_ROOT/generated/reconcile-ran")" = "v1.1.0" ] || fail "target reconcile hook did not run for v1.1.0"
@@ -1117,8 +1130,15 @@ sleep 8
 [ "$(version_of of-host)" = "v1.1.0" ] || fail "rollback did not restore of-host v1.1.0 (got $(version_of of-host))"
 [ "$(version_of plane)" = "v1.1.0" ] || fail "rollback did not restore plane v1.1.0"
 cexec grep -q '^OPENFLARE_IMAGE_TAG=v1\.1\.0$' "$DRILL_ENV_FILE" || fail "external .env not rolled back to v1.1.0"
-[ "$(cexec sed -n 's/^DRILL_GENERATED_SECRET=//p' "$DRILL_ENV_FILE" | tail -1 | tr -d '\r')" = "$DRILL_GENERATED_SECRET_VALUE" ] \
-  || fail "upgrade/rollback rotated the generated shared secret"
+for generated_key in DRILL_GENERATED_SECRET OF_TRAFFIC_ANALYTICS_TOKEN PLANE_BACKUP_TOKEN; do
+  case "$generated_key" in
+    DRILL_GENERATED_SECRET) expected_generated_value=$DRILL_GENERATED_SECRET_VALUE ;;
+    OF_TRAFFIC_ANALYTICS_TOKEN) expected_generated_value=$OF_TRAFFIC_ANALYTICS_TOKEN_VALUE ;;
+    PLANE_BACKUP_TOKEN) expected_generated_value=$PLANE_BACKUP_TOKEN_VALUE ;;
+  esac
+  [ "$(cexec sed -n "s/^${generated_key}=//p" "$DRILL_ENV_FILE" | tail -1 | tr -d '\r')" = "$expected_generated_value" ] \
+    || fail "upgrade/rollback rotated generated shared secret $generated_key"
+done
 [ "$(cexec cat "$DRILL_CONFIG_ROOT/generated/reconcile-ran")" = "v1.1.0" ] || fail "rollback reconcile hook did not restore v1.1.0 generated state"
 [ "$(docker inspect -f '{{.State.ExitCode}}' updater-drill-cell-init-1 2>/dev/null)" = "0" ] \
   || fail "rollback cell-init did not complete successfully"

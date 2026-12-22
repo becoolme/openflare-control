@@ -69,6 +69,10 @@ COPY packages/advisory-feed/index.d.ts ./node_modules/openflare-advisory-feed/in
 COPY apps/updater/package.json ./package.json
 COPY apps/updater/server.mjs ./server.mjs
 COPY apps/updater/lib ./lib
+# The updater-only repair path runs this normalizer in a short-lived root
+# container before recreating the updater on an installation that predates
+# non-root stateful services. The long-running updater itself stays node.
+COPY deploy/docker/all-in-one/storage-init.mjs ./lib/storage-init.mjs
 
 # Runs as the unprivileged node user (uid 1000). Compose adds the Docker
 # socket group and the fixed state group (10002) for the config root and

@@ -431,6 +431,10 @@ release_assert_m3_template_inputs() {
     release_checkout_file_exists 'deploy/docker/all-in-one/traefik/github-webhook.template.yml' || \
       missing+=('deploy/docker/all-in-one/traefik/github-webhook.template.yml')
   fi
+  if [[ ${OPENFLARE_ENABLE_BUILDS:-0} == 1 ]]; then
+    release_checkout_file_exists 'deploy/docker/all-in-one/traefik/build-registry.template.yml' || \
+      missing+=('deploy/docker/all-in-one/traefik/build-registry.template.yml')
+  fi
 
   if ((${#missing[@]})); then
     local joined

@@ -1,8 +1,86 @@
 # Changelog
 
+## 2026-12-21 — 0.19.2: publish fix for 0.19.1
+
+0.19.2 is 0.19.1 with a repaired release pipeline. The `v0.19.1` tag exists and its images were built and signed, but the run failed in the publishing job before the GitHub release was created. No installer assets or digest record were published, so no install can upgrade to it, and installs on 0.18.1 upgrade straight to 0.19.2. Read the 0.19.1 and 0.19.0 entries below for everything this release carries.
+
+### Quality and CI
+
+- The release publishing job runs every release script from a bare checkout again. The updater's digest-record module loads its download helper only on the download path, and the post-publish quickstart smoke moved to its own read-only job that installs workspace dependencies. A new test fails if a script the publishing job runs imports a package (#2273).
+
+## 2026-12-21 — 0.19.1: weighted rollouts, honest activation, default builds and a release-matrix repair
+
+0.19.1 was tagged but never published: its release run failed in the publishing job, and 0.19.2 ships these changes. The `v0.19.0` tag also exists without a published release, so installs on 0.18.1 upgrade straight to 0.19.2 and get all three entries. It carries 82 reviewed changes since the `v0.19.0` tag. The headline changes are weighted version sets for gradual rollouts, version activation that reports the cell's real ACK result, mTLS certificates bound to worker versions, new installs that turn on Containers and image builds by default, and a GitHub import that picks an account and searches its repositories. Every release-matrix end-to-end lane was repaired and is green again. The pinned Runtime moves to OpenFlare `becoolme/openflare#1329`, which carries workerd `of-20261221-4b2cb57`. Read the upgrade notes first.
+
+### Upgrade notes
+
+- **Pinned Runtime bump.** The contract the plane validates against now points at OpenFlare `becoolme/openflare#1329` (#2238, #2255, #2261, #2264). Deployments that pin the runtime by revision must move together with this release.
+- **Version activation can answer `202`.** `POST .../versions/:id/activate` (also the rollback path) waits up to about 10s for the cell's publication ACK (#2158).
+  - If the ACK is still pending, the response is `202` with `activated: false`, the signed `revision` and `publication.ackStatus: PENDING`.
+  - If the cell rejects the bundle, the response is `409 OF_ACTIVATION_REJECTED` instead of a false `activated: true`.
+  - Scripts that treated every non-`200` as failure must accept `202` and follow the returned revision.
+- **Two-step deploys with `keepVars: false` now enforce `expectedVarsRevision` at activation.** A text-variable write between `POST /versions` and activation returns `409` instead of being silently overwritten (#2209).
+- **Public saved-version previews need an explicit acknowledgement.** Creating one with `accessMode: PUBLIC` now requires `confirmProductionExposure: true`, otherwise it fails with `400 OF_CONFIRMATION_REQUIRED` (#2172). Token-gated previews are unchanged.
+- **New one-command installs turn on Containers, Standalone containers (`single-owner` only) and image builds by default** (#2262). `install.sh --enable-builds` now bootstraps builds end to end, including build secrets, `.env` keys, the registry host certificate and a DNS preflight. Existing installs keep their current settings.
+- **The updater checks `CONSOLE_AUTH_PASSWORD` against the target plane before upgrading.** A password the new plane would refuse at boot stops the upgrade before anything changes (#2254).
+- **Passkeys default their origin to the console host.** `CONSOLE_PUBLIC_ORIGIN` no longer needs to be set by hand on all-in-one installs (#2248).
+- **Unexpected 500/502 responses carry fixed messages.** The console proxy, updater and Browser Run runner log the raw error on the server instead of returning it (#2211).
+
+### Features
+
+- Weighted version sets on activation, for canarying a deploy on a share of traffic (#2136, #2251).
+- mTLS certificates can be bound to worker versions (#2244).
+- Firewall exceptions and rule-hit analysis (#2064).
+- D1 read sessions through the plane query API (#1948).
+- Per-queue message retention in the API, stats and console (#2241).
+- Workflow queued admission and queue-depth limits are exposed (#2242).
+- Per-worker CPU and cold starts are folded into usage series (#1933).
+- Log reader worker status in health and metrics (#2225).
+- Git deploys support workflows, Durable Objects, hostnames and Flagship apps (#2245).
+- Apps can move between projects and show their worker membership (#2168).
+
+### Console
+
+- GitHub import picks an account or org and searches its repositories (#2260).
+- Loading states everywhere and a redesigned log chart (#2174, #2231, #2222).
+- App stacks are grouped and related services linked (#2165).
+- Staged volume restore (#2146).
+- Traditional Chinese (Taiwan) locale, and more components localized (#2148, #2216).
+- App stop and restart ask for confirmation (#2217).
+- Path-template rules warn that they match raw paths only (#2171, #2235).
+- Smaller fixes for layout overflow, tooltips, metric titles, generated secrets, project moves and the default cell (#2215, #2212, #2164, #2163, #2214, #2224, #2156).
+
+### Security fixes
+
+- R2 S3 requests are authenticated before their bodies are buffered, list pagination is bounded, and DeleteObjects parses only the `Delete` body (#2198, #2220, #2226).
+- PKCE challenges are compared in constant time (#2229).
+- Legacy log ingest is scoped by cell ownership (#2252).
+- Source map lookups are filtered by worker and version (#2197).
+- Egress hostnames have repeated trailing dots stripped (#2228).
+- Git archives stream without shell interpolation (#2227).
+- Volume archive restores are hardened (#2204).
+- Duplicate team creation is rejected (#2081).
+
+### Reliability and performance
+
+- Cell-router tells an unwired cell apart from a dead upstream again (#2167).
+- Worker log purges are queued and day-file errors isolated; cross-day invocation merges are preserved (#2218, #2236).
+- Log reads are offloaded and the invocation outcome query fixed (#2203).
+- Missing R2 and auth-expiry indexes were added, registry storage is scanned asynchronously, and source maps are parsed once and cached (#2210, #2207, #2219, #2208, #2221).
+- R2 stats observation failures are bounded and surfaced (#2161).
+- Queue DROP acks that contradict state are rejected (#2157).
+- Installer doctor verifies the rendered cell config, accepts `host:port` registry hosts, and checks the plane host on older Python (#2159, #2259, #2175).
+- The updater keeps failure diagnostics in the job log (#2155).
+
+### Quality and CI
+
+- Every release-matrix e2e lane is green again. Fixes cover the build-pipeline state root, the bridge egress DNS fixture, the CPU recipe spinning on workerd's frozen clock, pending activation ACKs in the live verifiers, and the cell-router dead-upstream body check (#2265, #2266, #2267, #2268, #2269, #2270).
+- Console API paths are checked against OpenAPI (#2147).
+- The wire replay tolerates unpinned runtime fields (#2247).
+
 ## 2026-12-18 — 0.19.0: S3-compatible R2, source maps, mTLS and a security sweep
 
-0.19.0 carries 125 reviewed changes since 0.18.1. The headline additions are an S3-compatible R2 endpoint with SigV4 tokens, worker source maps with remapped stack traces, batched log export, team mTLS certificates, managed HTTP firewall rules, and a broad security and correctness sweep driven by review rounds across the plane, console, cell-router and release pipeline. The pinned Runtime moves to OpenFlare `becoolme/openflare#1084`; read the upgrade notes first.
+0.19.0 was tagged but never published: its release run failed before publishing, and 0.19.1 ships these changes. 0.19.0 carries 125 reviewed changes since 0.18.1. The headline additions are an S3-compatible R2 endpoint with SigV4 tokens, worker source maps with remapped stack traces, batched log export, team mTLS certificates, managed HTTP firewall rules, and a broad security and correctness sweep driven by review rounds across the plane, console, cell-router and release pipeline. The pinned Runtime moves to OpenFlare `becoolme/openflare#1084`; read the upgrade notes first.
 
 ### Upgrade notes
 

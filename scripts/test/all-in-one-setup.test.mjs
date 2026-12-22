@@ -32,7 +32,15 @@ function fixtureCheckout(envMode = 0o600) {
   const dir = mkdtempSync(join(tmpdir(), 'openflare-aio-setup-'))
   mkdirSync(join(dir, 'scripts'), { recursive: true })
   mkdirSync(join(dir, 'packages', 'control'), { recursive: true })
+  mkdirSync(join(dir, 'apps', 'updater', 'lib'), { recursive: true })
   cpSync(setupSource, join(dir, 'scripts', 'all-in-one-setup.mjs'))
+  cpSync(
+    join(root, 'apps', 'updater', 'release-requirements.json'),
+    join(dir, 'apps', 'updater', 'release-requirements.json')
+  )
+  for (const name of ['envFile.mjs', 'releaseRequirements.mjs']) {
+    cpSync(join(root, 'apps', 'updater', 'lib', name), join(dir, 'apps', 'updater', 'lib', name))
+  }
   writeFileSync(join(dir, 'packages', 'control', 'package.json'), '{"version":"0.15.2"}\n')
   writeFileSync(
     join(dir, '.env'),
@@ -65,6 +73,66 @@ test('a permissive .env is tightened before secret additions are published', () 
     assert.match(r.stdout + r.stderr, /tightened .*permissions/)
     const dbMode = statSync(join(f.dir, '.aio-config', 'secrets', 'database_url')).mode & 0o777
     assert.equal(dbMode & 0o077, 0)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('--upgrade-env backfills exactly the manifest-generated secrets add-only', () => {
+  const f = fixtureCheckout(0o600)
+  try {
+    const r = runUpgrade(f.dir)
+    assert.equal(r.status, 0, `stdout: ${r.stdout}\nstderr: ${r.stderr}`)
+    const manifest = JSON.parse(
+      readFileSync(join(root, 'apps', 'updater', 'release-requirements.json'), 'utf8')
+    )
+    const envText = readFileSync(join(f.dir, '.env'), 'utf8')
+    for (const entry of manifest.generatedSecrets) {
+      if (entry.key === 'OF_CACHE_PURGE_TOKEN') {
+        assert.match(envText, /^OF_CACHE_PURGE_TOKEN=existing$/m, 'existing values are preserved')
+        continue
+      }
+      assert.match(
+        envText,
+        new RegExp(`^${entry.key}=[0-9a-f]{${entry.length}}$`, 'm'),
+        `${entry.key} was not backfilled at its manifest length`
+      )
+    }
+    for (const key of ['PLANE_SIGNING_SECRET', 'PLANE_SECRETS_KEY']) {
+      assert.doesNotMatch(
+        envText,
+        new RegExp(`^${key}=`, 'm'),
+        `${key} protects existing data and must not be invented on upgrade`
+      )
+    }
+
+    const second = runUpgrade(f.dir)
+    assert.equal(second.status, 0, `stdout: ${second.stdout}\nstderr: ${second.stderr}`)
+    assert.equal(
+      readFileSync(join(f.dir, '.env'), 'utf8'),
+      envText,
+      'a second --upgrade-env run must not rotate values or duplicate advice comments'
+    )
+    assert.match(second.stdout + second.stderr, /no changes made/)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('--upgrade-env preserves an explicit empty traffic analytics opt-out', () => {
+  const f = fixtureCheckout(0o600)
+  try {
+    const envPath = join(f.dir, '.env')
+    writeFileSync(envPath, `${readFileSync(envPath, 'utf8')}OF_TRAFFIC_ANALYTICS_TOKEN=\n`, {
+      mode: 0o600,
+    })
+    const r = runUpgrade(f.dir)
+    assert.equal(r.status, 0, `stdout: ${r.stdout}\nstderr: ${r.stderr}`)
+    assert.match(
+      readFileSync(envPath, 'utf8'),
+      /^OF_TRAFFIC_ANALYTICS_TOKEN=$/m,
+      'an explicit empty assignment is operator state, not a missing key'
+    )
   } finally {
     f.cleanup()
   }
@@ -140,6 +208,16 @@ test('a freshly created .env is owner-only', () => {
     assert.equal(r.status, 0, `stdout: ${r.stdout}\nstderr: ${r.stderr}`)
     assert.equal(statSync(join(f.dir, '.env')).mode & 0o777, 0o600)
     const envText = readFileSync(join(f.dir, '.env'), 'utf8')
+    const manifest = JSON.parse(
+      readFileSync(join(root, 'apps', 'updater', 'release-requirements.json'), 'utf8')
+    )
+    for (const entry of manifest.generatedSecrets) {
+      assert.match(
+        envText,
+        new RegExp(`^${entry.key}=[0-9a-f]{${entry.length}}$`, 'm'),
+        `fresh setup did not generate ${entry.key} at its manifest length`
+      )
+    }
     const password = /^POSTGRES_PASSWORD=([0-9a-f]{32})$/m.exec(envText)
     assert.ok(password, 'fresh .env is missing its generated Postgres password')
     const postgresSecret = join(f.dir, '.aio-config', 'secrets', 'postgres_password')

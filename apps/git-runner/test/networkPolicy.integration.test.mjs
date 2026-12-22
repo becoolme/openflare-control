@@ -94,40 +94,57 @@ for (const port of ports) {
   )
 }
 const server = dgram.createSocket('udp4')
-function questionName(question) {
+// Parse exactly one question. Real stub resolvers (glibc with
+// \`options edns0\`, as on hosted CI runners) append an EDNS0 OPT record in
+// the additional section, so everything after the header is not the
+// question: echoing those bytes back as the question turns the reply into
+// garbage that getaddrinfo rejects while c-ares, which sends no OPT, still
+// accepts it.
+function parseQuestion(message) {
   const labels = []
-  let offset = 0
-  while (offset < question.length) {
-    const length = question[offset]
+  let offset = 12
+  while (offset < message.length) {
+    const length = message[offset]
     if (length === 0) break
-    if (length > 63) return ''
+    if (length > 63) return null
     offset += 1
-    labels.push(question.subarray(offset, offset + length).toString())
+    labels.push(message.subarray(offset, offset + length).toString())
     offset += length
   }
-  return labels.join('.').toLowerCase()
+  const end = offset + 1 + 4
+  if (end > message.length) return null
+  return {
+    name: labels.join('.').toLowerCase(),
+    type: message.readUInt16BE(offset + 1),
+    bytes: message.subarray(12, end),
+  }
 }
 server.on('message', (message, remote) => {
   if (message.length < 17) return
-  const question = message.subarray(12)
-  const response = Buffer.alloc(12 + question.length + 16)
+  const question = parseQuestion(message)
+  if (question === null) return
+  // Only A questions get an address; AAAA and anything else is an empty
+  // NOERROR answer, as from a real IPv4-only zone.
+  const answers = question.type === 1 ? 1 : 0
+  const response = Buffer.alloc(12 + question.bytes.length + answers * 16)
   message.copy(response, 0, 0, 2)
   response.writeUInt16BE(0x8180, 2)
   response.writeUInt16BE(1, 4)
-  response.writeUInt16BE(1, 6)
-  question.copy(response, 12)
-  const answer = 12 + question.length
-  response.writeUInt16BE(0xc00c, answer)
-  response.writeUInt16BE(1, answer + 2)
-  response.writeUInt16BE(1, answer + 4)
-  response.writeUInt32BE(0, answer + 6)
-  response.writeUInt16BE(4, answer + 10)
-  const answerIp =
-    questionName(question) === 'rebind.test' ? [169, 254, 169, 254] : [198, 51, 100, 10]
-  response[answer + 12] = answerIp[0]
-  response[answer + 13] = answerIp[1]
-  response[answer + 14] = answerIp[2]
-  response[answer + 15] = answerIp[3]
+  response.writeUInt16BE(answers, 6)
+  question.bytes.copy(response, 12)
+  if (answers === 1) {
+    const answer = 12 + question.bytes.length
+    response.writeUInt16BE(0xc00c, answer)
+    response.writeUInt16BE(1, answer + 2)
+    response.writeUInt16BE(1, answer + 4)
+    response.writeUInt32BE(0, answer + 6)
+    response.writeUInt16BE(4, answer + 10)
+    const answerIp = question.name === 'rebind.test' ? [169, 254, 169, 254] : [198, 51, 100, 10]
+    response[answer + 12] = answerIp[0]
+    response[answer + 13] = answerIp[1]
+    response[answer + 14] = answerIp[2]
+    response[answer + 15] = answerIp[3]
+  }
   server.send(response, remote.port, remote.address)
 })
 if (bindHost) server.bind(53, bindHost)

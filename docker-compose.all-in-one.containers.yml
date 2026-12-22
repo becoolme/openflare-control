@@ -66,8 +66,8 @@
 # trust recipe before enabling it):
 #   COMPOSE_PROFILES=containers,builds
 #   PLANE_IMAGE_BUILDS=1
-#   PLANE_BUILD_REGISTRY_HOST=registry.example.com:5000
-#   PLANE_BUILD_REGISTRY_HOSTNAME=registry.example.com   # when HOST has :port
+#   PLANE_BUILD_REGISTRY_HOST=registry.example.com     # bare host, served on the HTTPS edge (443)
+#   PLANE_BUILD_REGISTRY_HOSTNAME=registry.example.com
 #   OPENFLARE_BUILD_RUNNER_TOKEN_SOURCE=/absolute/path/to/build_runner_token
 #   PLANE_BUILD_RUNNER_TOKEN_FILE=/run/secrets/build_runner_token
 #   OPENFLARE_BUILD_REGISTRY_CREDENTIAL_SECRET_SOURCE=/absolute/path/to/build_registry_credential_secret
@@ -207,7 +207,7 @@ services:
   of-container-agent:
     <<: *of-cell-containers
     profiles: ['containers']
-    image: ${OPENFLARE_CONTAINER_AGENT_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-container-agent:${OPENFLARE_IMAGE_TAG:-v0.19.0}}
+    image: ${OPENFLARE_CONTAINER_AGENT_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-container-agent:${OPENFLARE_IMAGE_TAG:-v0.19.2}}
     network_mode: host
     cap_drop: ['ALL']
     cap_add: ['NET_ADMIN']

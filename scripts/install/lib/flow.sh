@@ -96,6 +96,12 @@ print_install_summary() {
   printf 'Password variable: CONSOLE_AUTH_PASSWORD in %s\n' "$OPENFLARE_ENV_FILE"
   printf 'Worker base: *.%s\n' "$OPENFLARE_WORKER_BASE_DOMAIN"
   printf 'Trust mode: %s\n' "${OPENFLARE_TRUST_MODE:-single-owner}"
+  if [[ -n ${INSTALLER_APPS_DEFAULT_SKIPPED:-} ]]; then
+    printf 'Apps: off (%s). Install gVisor, then enable with: install.sh --reconfigure --enable-containers --enable-standalone-containers --enable-builds\n' \
+      "$INSTALLER_APPS_DEFAULT_SKIPPED"
+  elif [[ ${OPENFLARE_ENABLE_BUILDS:-0} == 1 ]]; then
+    printf 'Image builds: on (registry %s)\n' "${PLANE_BUILD_REGISTRY_HOST:-}"
+  fi
   if [[ ${OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0} == 1 ]]; then
     printf 'Standalone runtime: %s\n' "${OPENFLARE_STANDALONE_RUNTIME:-runsc}"
     printf 'Standalone runner flags: %s\n' "$(standalone_runner_flags_for "${OPENFLARE_STANDALONE_RUNTIME:-runsc}" "${INSTALLER_STANDALONE_ENFORCE_DISK_QUOTA:-0}")"
@@ -647,11 +653,114 @@ repair_compose_command() {
   INSTALLATION_PROFILES=update
   installation_resolve_overlays_or_die
   installation_compose_argv
+  if [[ -n ${REPAIR_UPDATER_COMPOSE_OVERRIDE:-} ]]; then
+    INSTALLATION_COMPOSE_ARGS+=(-f "$REPAIR_UPDATER_COMPOSE_OVERRIDE")
+  fi
 
   (
     export OPENFLARE_IMAGE_TAG=$target
     installation_compose_exec 'OPENFLARE_IMAGE_TAG' "$@"
   )
+}
+
+repair_yaml_single_quote() {
+  # YAML single-quoted strings escape a quote by doubling it. Compose
+  # interpolation still applies inside YAML quotes, so escape `$` as `$$` too.
+  # Paths reaching this helper have already been validated as absolute and
+  # newline-free.
+  printf '%s' "$1" | sed -e 's/\$/$$/g' -e "s/'/''/g"
+}
+
+repair_docker_socket_gid_or_die() {
+  local recorded socket gid
+  recorded=$(repair_env_value_or_die OF_DOCKER_SOCKET_GID '')
+  if [[ -n $recorded ]]; then
+    if [[ ! $recorded =~ ^(0|[1-9][0-9]{0,9})$ ]] || ((10#$recorded > 4294967294)); then
+      die_input 'E_REPAIR_UPDATER_INPUT' "OF_DOCKER_SOCKET_GID in the env file is not a numeric group id: $recorded"
+    fi
+    printf '%s' "$recorded"
+    return 0
+  fi
+
+  socket=${INSTALLER_DOCKER_SOCKET_PATH:-/var/run/docker.sock}
+  [[ -S $socket ]] || \
+    die_unavailable 'E_REPAIR_UPDATER_DOCKER_SOCKET' "cannot repair the updater without the local Docker socket at $socket"
+  gid=$(stat -L -c %g "$socket" 2>/dev/null || stat -L -f %g "$socket" 2>/dev/null || true)
+  [[ $gid =~ ^[0-9]+$ ]] || \
+    die_unavailable 'E_REPAIR_UPDATER_DOCKER_SOCKET' "cannot read the group id of $socket"
+  printf '%s' "$gid"
+}
+
+repair_write_compose_override_or_die() {
+  local socket_gid install_dir config_root env_file override
+  socket_gid=$(repair_docker_socket_gid_or_die)
+  install_dir=$(repair_yaml_single_quote "$OPENFLARE_INSTALL_DIR")
+  config_root=$(repair_yaml_single_quote "$OPENFLARE_CONFIG_ROOT")
+  env_file=$(repair_yaml_single_quote "$OPENFLARE_ENV_FILE")
+  override="$INSTALLER_TMPDIR/repair-updater-compose.yml"
+
+  # The pre-#2000 compose model mounts the checkout at /openflare and grants
+  # neither the Docker socket group nor the state group. The replacement
+  # updater image is unprivileged and expects the checkout at the same
+  # absolute path the daemon uses. This temporary override affects only the
+  # repair invocations; it never edits the installed checkout or env pin.
+  cat >"$override" <<EOF_REPAIR_OVERRIDE
+services:
+  updater:
+    cap_drop: ['ALL']
+    security_opt: ['no-new-privileges:true']
+    group_add: ['$socket_gid', '10002']
+    environment:
+      OPENFLARE_REPO_DIR: '$install_dir'
+      OPENFLARE_ENV_FILE: '$env_file'
+      OPENFLARE_CONFIG_ROOT: '$config_root'
+    volumes:
+      - type: bind
+        source: '$install_dir'
+        target: '$install_dir'
+      - type: bind
+        source: '$config_root'
+        target: '$config_root'
+EOF_REPAIR_OVERRIDE
+  chmod 0600 "$override" || \
+    die_unavailable 'E_REPAIR_UPDATER_COMPOSE' "unable to chmod updater repair compose override: $override"
+  REPAIR_UPDATER_COMPOSE_OVERRIDE=$override
+}
+
+repair_normalize_updater_storage_or_die() {
+  local image=$1
+  local out="$INSTALLER_TMPDIR/repair-updater-storage.out"
+  local err="$INSTALLER_TMPDIR/repair-updater-storage.err"
+
+  # The target updater image carries the same storage-init implementation the
+  # target compose runs. Execute only its updater-repair subset as a fixed,
+  # offline one-shot before recreating the service: config root, checkout and
+  # updater-state are the three legacy root-owned trees the unprivileged
+  # updater must traverse. The helper has no network, no Docker socket and no
+  # host filesystem beyond those mounts.
+  if ! installer_controlled_docker run --rm \
+    --pull never \
+    --network none \
+    --user 0:0 \
+    --cap-drop ALL \
+    --cap-add CHOWN \
+    --cap-add DAC_OVERRIDE \
+    --cap-add DAC_READ_SEARCH \
+    --cap-add FOWNER \
+    --security-opt no-new-privileges:true \
+    --read-only \
+    --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m \
+    --mount "type=bind,source=$OPENFLARE_INSTALL_DIR,target=/checkout" \
+    --mount "type=bind,source=$OPENFLARE_CONFIG_ROOT,target=/config-root" \
+    --mount 'type=volume,source=openflare-all-in-one_updater-state,target=/state' \
+    --entrypoint node \
+    "$image" /app/lib/storage-init.mjs --updater-repair >"$out" 2>"$err"; then
+    print_file_tail_sanitized "$err" 80 >&2
+    die_unavailable 'E_REPAIR_UPDATER_STORAGE' \
+      "unable to normalize legacy updater storage using $image; the updater was not recreated. Use a release whose updater image ships the storage repair helper, or upgrade through the normal updater path"
+  fi
+  print_file_tail_sanitized "$out" 20
+  print_file_tail_sanitized "$err" 20 >&2
 }
 
 repair_wait_for_updater_or_die() {
@@ -706,8 +815,9 @@ installer_repair_updater_or_die() {
   [[ $stored_config_root == "$OPENFLARE_CONFIG_ROOT" ]] || \
     die_input 'E_REPAIR_UPDATER_ENV' "config root mismatch: using $OPENFLARE_CONFIG_ROOT, but env declares OPENFLARE_CONFIG_ROOT=$stored_config_root"
   OPENFLARE_INSTALL_DIR=$stored_install_dir
-  [[ $OPENFLARE_INSTALL_DIR == /* && $OPENFLARE_CONFIG_ROOT == /* && $OPENFLARE_ENV_FILE == /* ]] || \
-    die_input 'E_CONFIG_PATH' 'install dir, config root and env file must be absolute paths'
+  validate_absolute_env_path_or_die OPENFLARE_INSTALL_DIR "$OPENFLARE_INSTALL_DIR"
+  validate_absolute_env_path_or_die OPENFLARE_CONFIG_ROOT "$OPENFLARE_CONFIG_ROOT"
+  validate_absolute_env_path_or_die OPENFLARE_ENV_FILE "$OPENFLARE_ENV_FILE"
   [[ -d $OPENFLARE_INSTALL_DIR && ! -L $OPENFLARE_INSTALL_DIR ]] || \
     die_input 'E_REPAIR_UPDATER_CHECKOUT' "release checkout is not a real directory: $OPENFLARE_INSTALL_DIR"
   [[ -f $OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.yml ]] || \
@@ -736,7 +846,7 @@ installer_repair_updater_or_die() {
   image="$registry/openflare-updater:$target"
 
   if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
-    log_info "dry-run: would verify, pull and recreate only the updater as $image"
+    log_info "dry-run: would verify, pull, normalize legacy updater storage and recreate only the updater as $image"
     return 0
   fi
 
@@ -744,6 +854,9 @@ installer_repair_updater_or_die() {
   command_exists curl || die_unavailable 'E_PREFLIGHT_DEPENDENCY' 'curl is required to download updater digest evidence'
 
   installer_updater_exclusion_check
+
+  REPAIR_UPDATER_COMPOSE_OVERRIDE=''
+  repair_write_compose_override_or_die
 
   err="$INSTALLER_TMPDIR/repair-updater-config.err"
   if ! services=$(repair_compose_command "$target" config --services 2>"$err"); then
@@ -780,6 +893,8 @@ installer_repair_updater_or_die() {
   fi
   compose_verify_first_party_image_digest_or_die \
     "$image" "$expected" "$platform_manifest" "$platform_config" "$running_platform"
+
+  repair_normalize_updater_storage_or_die "$image"
 
   err="$INSTALLER_TMPDIR/repair-updater-up.err"
   if ! repair_compose_command "$target" up -d --force-recreate --no-deps updater >"$INSTALLER_TMPDIR/repair-updater-up.out" 2>"$err"; then
@@ -857,6 +972,7 @@ installer_run_install() {
   validate_existing_env_keys_or_die
   load_existing_release_version
   reconfigure_load_existing_nonsecrets
+  installer_apply_fresh_install_feature_defaults
   load_existing_cloudflare_tokens
   installer_prompt_missing_inputs
   validate_input_configuration

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EdgeAnalytics, { type AnalyticsRow } from './EdgeAnalytics.vue'
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 const props = defineProps<{
@@ -36,11 +37,16 @@ type Rule = {
   port: string
   rate: number
   period: number
+  priority?: number
+  skipRules?: string[]
+  countBy?: string
+  mitigationSeconds?: number
   burst: number
   groups: Match[][]
 }
 type List = { id: string; name: string; entries: string[] }
 type View = {
+  analytics?: AnalyticsRow[]
   revision: number
   rules: Rule[]
   lists: List[]
@@ -73,7 +79,9 @@ const data = ref<View>()
 const action = useAction()
 const tab = ref('firewall')
 const tabs = computed(() =>
-  props.resource ? ['firewall', 'limits', 'events'] : ['firewall', 'limits', 'lists', 'events']
+  props.resource
+    ? ['firewall', 'limits', 'events', 'analytics']
+    : ['firewall', 'limits', 'lists', 'events', 'analytics']
 )
 const edit = ref<Rule>()
 const editBaseline = ref('')
@@ -105,20 +113,86 @@ const editsPathOrQuery = computed(
 )
 const rules = computed(
   () =>
-    data.value?.rules.filter(
-      (r) =>
-        (!selectedHost.value || !r.host || r.host === selectedHost.value) &&
-        (!selectedPort.value || !r.port || r.port === selectedPort.value) &&
-        (!props.resource || !r.resource || r.resource === props.resource) &&
-        (r.action === 'limit') === (tab.value === 'limits')
-    ) ?? []
+    data.value?.rules
+      .filter(
+        (r) =>
+          (!selectedHost.value || !r.host || r.host === selectedHost.value) &&
+          (!selectedPort.value || !r.port || r.port === selectedPort.value) &&
+          (!props.resource || !r.resource || r.resource === props.resource) &&
+          (r.action === 'limit') === (tab.value === 'limits')
+      )
+      .sort(byPriority) ?? []
 )
+const windowSize = ref('24h')
+watch([windowSize, selectedHost, tab], () => {
+  if (tab.value === 'analytics') void refresh()
+})
+function byPriority(a: Rule, b: Rule) {
+  return (a.priority ?? 1000) - (b.priority ?? 1000)
+}
+function canSkip(source: Rule, target: Rule, sourceIndex: number, targetIndex: number) {
+  return (
+    target.resource === source.resource &&
+    target.action !== 'skip' &&
+    target.id !== source.id &&
+    (target.action === 'limit' ||
+      byPriority(target, source) > 0 ||
+      (byPriority(target, source) === 0 && sourceIndex >= 0 && targetIndex > sourceIndex))
+  )
+}
+const referencedBy = computed(() => {
+  const refs = new Map<string, string[]>()
+  for (const r of data.value?.rules ?? []) {
+    for (const id of r.skipRules ?? []) refs.set(id, [...(refs.get(id) ?? []), r.name])
+  }
+  return refs
+})
+const conflict = computed(() => {
+  const target = edit.value
+  if (!target) return
+  const all = data.value?.rules ?? []
+  const position = all.findIndex((x) => x.id === target.id)
+  return all.find(
+    (source, i) => source.skipRules?.includes(target.id) && !canSkip(source, target, i, position)
+  )
+})
+const candidates = computed(() => {
+  const r = edit.value
+  if (!r || r.action !== 'skip') return []
+  const all = data.value?.rules ?? []
+  const position = all.findIndex((x) => x.id === r.id)
+  return all
+    .filter((x, i) => canSkip(r, x, position, i))
+    .sort((a, b) => Number(a.action === 'limit') - Number(b.action === 'limit') || byPriority(a, b))
+})
+function pruneTargets() {
+  const r = edit.value
+  if (r?.skipRules)
+    r.skipRules = r.skipRules.filter((id) => candidates.value.some((x) => x.id === id))
+}
+const invalidSkip = computed(() => {
+  const r = edit.value
+  return (
+    r?.action === 'skip' &&
+    (!r.groups.length ||
+      !r.skipRules?.length ||
+      r.skipRules.some((id) => !candidates.value.some((x) => x.id === id)))
+  )
+})
+function changeAction(r: Rule) {
+  if (r.action === 'skip') {
+    r.skipRules = []
+    if (r.priority === 1000) r.priority = 100
+    if (!r.groups.length) r.groups = [[condition()]]
+  } else delete r.skipRules
+}
 function changeTab(key: string) {
   if (action.pending.value) return
   close()
   tab.value = key
 }
 function resetScope(rule: Rule) {
+  if (rule.action === 'skip') rule.skipRules = []
   rule.host = ''
   rule.port = ''
 }
@@ -173,7 +247,14 @@ async function refresh() {
   failed.value = false
   loading.value = true
   try {
-    const view = await consoleApi<View>(endpoint.value)
+    let url = endpoint.value
+    if (tab.value === 'analytics') {
+      const params = new URLSearchParams({ window: windowSize.value })
+      if (props.resource) params.set('resource', props.resource)
+      if (selectedHost.value) params.set('host', selectedHost.value)
+      url += '?' + params
+    }
+    const view = await consoleApi<View>(url)
     if (request === generation) data.value = view
   } catch {
     if (request === generation) failed.value = true
@@ -187,6 +268,7 @@ watch(
     generation++
     loading.value = false
     data.value = undefined
+    selectedHost.value = props.hostname || ''
     close(true)
     void refresh()
   },
@@ -221,7 +303,13 @@ function start(rule?: Rule) {
         burst: 10,
         groups: [],
       }
-  editBaseline.value = ruleDraft(edit.value)
+  const draft = edit.value!
+  draft.priority ??= 1000
+  if (draft.action === 'limit') {
+    draft.countBy ??= 'ip'
+    draft.mitigationSeconds ??= 0
+  }
+  editBaseline.value = ruleDraft(draft)
 }
 function editList(item?: List) {
   if (action.pending.value) return
@@ -260,12 +348,17 @@ function scope(r: Rule) {
 }
 async function publish(rule?: Rule, group?: List, remove = '') {
   if (!data.value || loading.value || !allowed.value || action.pending.value) return
+  if ((rule && (invalidSkip.value || conflict.value)) || (remove && referencedBy.value.has(remove)))
+    return
   const request = generation
   const submittedEdit = edit.value
   const submittedEditDraft = ruleDraft(edit.value)
   const submittedList = list.value
   const submittedListDraft = listDraft(list.value)
   const submittedRule = rule ? (JSON.parse(JSON.stringify(rule)) as Rule) : undefined
+  if (submittedRule?.priority === 1000) delete submittedRule.priority
+  if (submittedRule?.countBy === 'ip') delete submittedRule.countBy
+  if (submittedRule?.mitigationSeconds === 0) delete submittedRule.mitigationSeconds
   if (submittedRule?.action === 'log') submittedRule.simulate = false
   const submittedGroup = group ? (JSON.parse(JSON.stringify(group)) as List) : undefined
   const submittedName =
@@ -373,6 +466,7 @@ function cancelRemove() {
             !action.pending.value &&
             !failed &&
             tab !== 'events' &&
+            tab !== 'analytics' &&
             !edit &&
             !list
           "
@@ -553,14 +647,55 @@ function cancelRemove() {
                   max="1000000"
                   :disabled="action.pending.value"
               /></label>
+              <label
+                >{{ tr('countBy')
+                }}<select
+                  v-model="edit.countBy"
+                  :aria-label="tr('countBy')"
+                  :disabled="action.pending.value"
+                  ><option
+                    v-for="key in ['ip', 'ipHost', 'ipPath', 'ipHostPath', 'identity']"
+                    :key="key"
+                    :value="key"
+                    >{{ key === 'ip' ? 'IP' : tr(key) }}</option
+                  ></select
+                ></label
+              >
+              <label
+                >{{ tr('mitigation')
+                }}<input
+                  v-model.number="edit.mitigationSeconds"
+                  type="number"
+                  required
+                  min="0"
+                  max="86400"
+                  :disabled="action.pending.value"
+              /></label>
+              <span v-if="edit.countBy === 'identity'" class="muted">{{ tr('identityHint') }}</span>
             </template>
             <label v-else
               >{{ tr('action')
-              }}<select v-model="edit.action" :disabled="action.pending.value"
+              }}<select
+                v-model="edit.action"
+                :aria-label="tr('action')"
+                @change="changeAction(edit)"
+                :disabled="action.pending.value"
                 ><option value="block">{{ tr('block') }}</option
-                ><option value="log">{{ tr('log') }}</option></select
+                ><option value="log">{{ tr('log') }}</option
+                ><option value="skip">{{ tr('skip') }}</option></select
               ></label
             >
+            <label
+              >{{ tr('priority')
+              }}<input
+                v-model.number="edit.priority"
+                @change="pruneTargets"
+                type="number"
+                required
+                min="0"
+                max="10000"
+                :disabled="action.pending.value"
+            /></label>
             <label v-if="edit.action !== 'log'"
               ><input v-model="edit.simulate" type="checkbox" :disabled="action.pending.value" />
               {{ tr('simulate') }}</label
@@ -570,10 +705,24 @@ function cancelRemove() {
               {{ tr('enabled') }}</label
             >
           </div>
+          <p v-if="conflict" role="alert">{{
+            edgeMessage('skipConflict', { name: conflict.name })
+          }}</p>
+          <fieldset v-if="edit.action === 'skip'" class="group" :disabled="action.pending.value">
+            <legend>{{ tr('targets') }}</legend>
+            <label v-for="r in candidates" :key="r.id"
+              ><input v-model="edit.skipRules" type="checkbox" :value="r.id" />{{ r.name }} ·
+              {{ tr(r.action) }} · {{ scope(r)
+              }}<span v-if="!r.enabled" class="muted">{{ tr('disabled') }}</span></label
+            >
+            <span v-if="invalidSkip" class="muted">{{ tr('skipHint') }}</span>
+          </fieldset>
           <div class="row"
-            ><UiButton type="submit" variant="primary" :disabled="action.pending.value">{{
-              tr('save')
-            }}</UiButton
+            ><UiButton
+              type="submit"
+              variant="primary"
+              :disabled="action.pending.value || invalidSkip || !!conflict"
+              >{{ tr('save') }}</UiButton
             ><UiButton size="sm" type="button" :disabled="action.pending.value" @click="close">{{
               tr('cancel')
             }}</UiButton></div
@@ -607,6 +756,24 @@ function cancelRemove() {
             }}</UiButton></div
           >
         </form>
+        <template v-else-if="tab === 'analytics'">
+          <div class="row"
+            ><UiButton
+              v-for="period in ['24h', '7d']"
+              :key="period"
+              size="sm"
+              :aria-pressed="period === windowSize"
+              :disabled="loading"
+              @click="windowSize = period"
+              >{{ tr(period) }}</UiButton
+            ></div
+          >
+          <EdgeAnalytics
+            :rows="data.analytics ?? []"
+            :rules="data.rules"
+            :hours="windowSize === '24h' ? 24 : 168"
+          />
+        </template>
         <template v-else-if="tab === 'events'">
           <p v-if="!events.length" class="muted">{{ tr('empty') }}</p>
           <div v-for="(e, i) in events" :key="i" class="row line">
@@ -627,7 +794,15 @@ function cancelRemove() {
           <div v-for="item in tab === 'lists' ? data.lists : rules" :key="item.id" class="row line">
             <strong class="grow">{{ item.name }}</strong>
             <template v-if="'action' in item">
-              <span>{{ scope(item) }}</span>
+              <span>{{ scope(item) }}</span><span
+                >{{ tr('order') }} {{ item.priority ?? 1000 }}</span
+              >
+              <span v-if="item.action === 'limit'"
+                >{{ item.countBy && item.countBy !== 'ip' ? tr(item.countBy) : 'IP'
+                }}<template v-if="item.mitigationSeconds">
+                  · {{ tr('penalty') }} {{ item.mitigationSeconds }}s</template
+                ></span
+              >
               <span>{{
                 item.action === 'limit' ? item.rate + ' / ' + item.period + 's' : tr(item.action)
               }}</span>
@@ -662,9 +837,16 @@ function cancelRemove() {
                   @click="'action' in item ? start(item) : editList(item)"
                   >{{ tr('edit') }}</UiButton
                 >
-                <UiButton size="sm" :disabled="action.pending.value" @click="armRemove(item.id)">{{
-                  tr('remove')
-                }}</UiButton>
+                <span v-if="referencedBy.has(item.id)" class="muted">{{
+                  edgeMessage('referencedBy', { name: referencedBy.get(item.id)!.join(', ') })
+                }}</span>
+                <UiButton
+                  v-else
+                  size="sm"
+                  :disabled="action.pending.value"
+                  @click="armRemove(item.id)"
+                  >{{ tr('remove') }}</UiButton
+                >
               </template>
             </template>
           </div>

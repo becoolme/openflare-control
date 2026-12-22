@@ -322,8 +322,9 @@ The collector runs in the cell-controller (`[traffic_analytics]` in
 `/internal/traffic/collect` endpoint. Both containers read the same
 `OF_TRAFFIC_ANALYTICS_TOKEN` (Kubernetes: of-secrets key
 `traffic-analytics-token`); when it is unset, of-host mounts no route and the
-collector stays off. Installs that predate the key get it from
-`node scripts/all-in-one-setup.mjs --upgrade-env` or a re-run of the installer.
+collector stays off. Installs that predate the key get it add-only during an
+in-panel upgrade, from `node scripts/all-in-one-setup.mjs --upgrade-env`, or
+from a re-run of the installer; an explicitly empty value remains an opt-out.
 
 | Method | Path                                        | Purpose                                             |
 | ------ | ------------------------------------------- | --------------------------------------------------- |

@@ -32,6 +32,7 @@ import {
   sharedFixtureCosign,
   stampedFixtureImage,
 } from './updateFixture.mjs'
+import { parseReleaseRequirements } from '../lib/releaseRequirements.mjs'
 
 test('missing release digest evidence fails preflight before backup, checkout, or env mutation', async () => {
   const deployment = await makeDeployment()
@@ -1352,6 +1353,57 @@ test('the checked-in target manifest accepts a complete installer-written env en
   assert.equal(finished.status, 'SUCCEEDED')
   assert.equal(finished.step, 'done')
   assert.match(await readFile(deployment.envFile, 'utf8'), /^OPENFLARE_IMAGE_TAG=v0\.8\.0$/m)
+})
+
+test('the checked-in target manifest backfills missing installer-generated secrets end-to-end', async () => {
+  const deployment = await makeContractDeployment()
+  const manifest = parseReleaseRequirements(
+    await readFile(new URL('../release-requirements.json', import.meta.url), 'utf8')
+  )
+  const generatedKeys = new Set(manifest.generatedSecrets.map((entry) => entry.key))
+  const completeEnv = await readFile(deployment.envFile, 'utf8')
+  const before = completeEnv
+    .split('\n')
+    .filter((line) => !generatedKeys.has(line.split('=', 1)[0]))
+    .join('\n')
+  await writeFile(deployment.envFile, before, { mode: 0o600 })
+  for (const key of generatedKeys) assert.doesNotMatch(before, new RegExp(`^${key}=`, 'm'))
+
+  const { job: finished } = await runUpdate(deployment)
+
+  assert.equal(finished.status, 'SUCCEEDED')
+  assert.equal(finished.step, 'done')
+  const finalEnv = await readFile(deployment.envFile, 'utf8')
+  assert.match(finalEnv, /^OPENFLARE_IMAGE_TAG=v0\.8\.0$/m)
+  const durableState = JSON.stringify(finished)
+  for (const entry of manifest.generatedSecrets) {
+    const value = finalEnv.match(new RegExp(`^${entry.key}=([0-9a-f]{${entry.length}})$`, 'm'))?.[1]
+    assert.ok(value, `${entry.key} was not provisioned at its manifest length`)
+    assert.ok(
+      finished.log.some(
+        (line) => line.includes(`${entry.key} (${entry.length} hex chars)`) && !line.includes(value)
+      ),
+      `the log records ${entry.key} and its length, never its value`
+    )
+    assert.equal(
+      durableState.includes(value),
+      false,
+      'generated secret values never enter durable job state'
+    )
+  }
+})
+
+test('an explicit empty traffic analytics token remains an upgrade-safe opt-out', async () => {
+  const deployment = await makeContractDeployment()
+  const envBefore = await readFile(deployment.envFile, 'utf8')
+  await writeFile(deployment.envFile, `${envBefore}OF_TRAFFIC_ANALYTICS_TOKEN=\n`, { mode: 0o600 })
+
+  const { job: finished } = await runUpdate(deployment)
+
+  assert.equal(finished.status, 'SUCCEEDED')
+  const finalEnv = await readFile(deployment.envFile, 'utf8')
+  assert.match(finalEnv, /^OF_TRAFFIC_ANALYTICS_TOKEN=$/m)
+  assert.equal(finalEnv.match(/^OF_TRAFFIC_ANALYTICS_TOKEN=/gm).length, 1)
 })
 
 async function assertContractPreflightFailure(deployment, keyPattern) {

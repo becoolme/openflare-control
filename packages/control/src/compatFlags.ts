@@ -2,8 +2,8 @@
 // from the vendored compatibility-date.capnp — do not edit by hand.
 // CI runs `gen_compat_flags.py --check`; any drift fails the build.
 //
-// Provenance (RV-R83): vendored capnp sha256 4c7b45a07855e3ebaf7863d38fefcbb8ec9374a4990f2877910d1450ada62068;
-// snapshot from workerd v1.20261214.1; pinned runtime is workerd 1.20261214.1
+// Provenance (RV-R83): vendored capnp sha256 513ff830f6c38e1917bac72f740bfc897f46ce14be5c7eb762c755ed6eef9b9f;
+// snapshot from workerd v1.20261217.1; pinned runtime is workerd 1.20261217.1
 // (deploy/docker/workerd.lock).
 //
 // Tenant `compatibilityFlags[]` must be a KNOWN STABLE flag. Experimental
@@ -25,6 +25,8 @@ const stable: ReadonlySet<string> = new Set([
   'bind_asynclocalstorage_snapshot_to_request',
   'blob_legacy_mime_type',
   'blob_standard_mime_type',
+  'blob_string_parts_usvstring',
+  'blob_string_parts_wtf8',
   'brotli_content_encoding',
   'cache_api_compat_flags',
   'cache_api_request_cf_overrides_cache_rules',
@@ -195,6 +197,7 @@ const stable: ReadonlySet<string> = new Set([
   'no_handle_cross_request_promise_resolution',
   'no_http_headers_getsetcookie',
   'no_minimal_subrequests',
+  'no_node_assert_loose_equality',
   'no_nodejs_als',
   'no_nodejs_compat',
   'no_nodejs_compat_v2',
@@ -231,6 +234,9 @@ const stable: ReadonlySet<string> = new Set([
   'no_websocket_close_reason_byte_limit',
   'no_websocket_standard_binary_type',
   'no_writable_stream_spec_compliant_writer',
+  'node_assert_loose_equality',
+  'node_events_args_legacy',
+  'node_events_args_standard',
   'nodejs_als',
   'nodejs_compat',
   'nodejs_compat_do_not_populate_process_env',
@@ -333,6 +339,8 @@ const stable: ReadonlySet<string> = new Set([
   'workflows_preserve_non_retryable_error_message',
   'workflows_replace_non_retryable_error_message',
   'writable_stream_spec_compliant_writer',
+  'zlib_string_utf8_legacy',
+  'zlib_string_utf8_standard',
 ])
 
 const experimental: ReadonlySet<string> = new Set([
@@ -380,6 +388,7 @@ const experimental: ReadonlySet<string> = new Set([
   'tail_worker_user_spans',
   'typescript_implemented_streams',
   'typescript_strip_types',
+  'udp_egress',
   'unsafe_module',
   'unsupported_process_actual_platform',
   'wasm_memory_discard',
@@ -401,6 +410,7 @@ export const COMPAT_FLAG_CONFLICT_PAIRS: readonly (readonly [string, string])[] 
     'do_not_bind_asynclocalstorage_snapshot_to-request',
   ],
   ['blob_standard_mime_type', 'blob_legacy_mime_type'],
+  ['blob_string_parts_usvstring', 'blob_string_parts_wtf8'],
   ['brotli_content_encoding', 'no_brotli_content_encoding'],
   ['cache_api_compat_flags', 'no_cache_api_compat_flags'],
   ['cache_api_request_cf_overrides_cache_rules', 'no_cache_api_request_cf_overrides_cache_rules'],
@@ -488,6 +498,8 @@ export const COMPAT_FLAG_CONFLICT_PAIRS: readonly (readonly [string, string])[] 
   ['no_cots_on_external_fetch', 'cots_on_external_fetch'],
   ['no_global_importscripts', 'global_importscripts'],
   ['no_resizable_array_buffer_in_blob', 'resizable_array_buffer_in_blob'],
+  ['node_assert_loose_equality', 'no_node_assert_loose_equality'],
+  ['node_events_args_standard', 'node_events_args_legacy'],
   ['nodejs_als', 'no_nodejs_als'],
   ['nodejs_compat', 'no_nodejs_compat'],
   ['nodejs_compat_populate_process_env', 'nodejs_compat_do_not_populate_process_env'],
@@ -569,17 +581,18 @@ export const COMPAT_FLAG_CONFLICT_PAIRS: readonly (readonly [string, string])[] 
     'workflows_replace_non_retryable_error_message',
   ],
   ['writable_stream_spec_compliant_writer', 'no_writable_stream_spec_compliant_writer'],
+  ['zlib_string_utf8_standard', 'zlib_string_utf8_legacy'],
 ]
 
 /** workerd release pinned by deploy/docker/workerd.lock. */
-export const PINNED_WORKERD_VERSION = '1.20261214.1'
+export const PINNED_WORKERD_VERSION = '1.20261217.1'
 
 /** Date of the workerd release tag the vendored capnp snapshot was taken from. */
-export const SNAPSHOT_WORKERD_DATE = '2026-12-14'
+export const SNAPSHOT_WORKERD_DATE = '2026-12-17'
 
 /** Latest compatibility_date the pinned workerd implements; later dates are
  * rejected at the control plane (the Rust twin is WORKERD_MAX_COMPAT_DATE). */
-export const WORKERD_MAX_COMPAT_DATE = '2026-12-14'
+export const WORKERD_MAX_COMPAT_DATE = '2026-12-17'
 
 export function isTenantAllowedCompatFlag(name: string): boolean {
   return stable.has(name)

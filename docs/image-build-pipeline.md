@@ -609,9 +609,16 @@ keeps the existing `imageResolver` HTTPS and SSRF rules intact.
 In the reference composition the auth shim terminates TLS itself with
 operator-provided certificate/key files for that hostname (file-backed
 compose secrets; see [operations.md](operations.md#first-party-build-registry-builds-profile)
-for the required settings). The shim publishes the registry port on loopback
-by default (`BUILD_REGISTRY_BIND`); widening the bind is an explicit operator
-choice for remote cells. Plain HTTP is refused unless the operator sets
+for the required settings). It listens on both the legacy explicit port 5000
+and the HTTPS default port 443 inside the container network. The 443 listener
+is what lets the plane and the local build runner use the bare production
+hostname in-network without changing TLS verification or the image reference;
+the `NET_BIND_SERVICE` capability is the only added privilege the
+unprivileged shim needs for it. The shim publishes only port 5000 on loopback
+by default (`BUILD_REGISTRY_BIND`); widening that bind is an explicit
+operator choice for remote cells pulling directly, while other remote
+bare-host traffic must arrive through an HTTPS edge that forwards to the
+shim. Plain HTTP is refused unless the operator sets
 `BUILD_REGISTRY_ALLOW_INSECURE_HTTP=1` for local development.
 
 If an operator deploys the registry on a private address, the plane needs a

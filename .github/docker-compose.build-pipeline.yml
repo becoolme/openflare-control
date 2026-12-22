@@ -50,6 +50,15 @@ services:
     volumes:
       - '${OPENFLARE_BUILD_PIPELINE_CA_SOURCE:?set OPENFLARE_BUILD_PIPELINE_CA_SOURCE to the lane registry CA file}:${OPENFLARE_BUILD_PIPELINE_CA_SOURCE:?set OPENFLARE_BUILD_PIPELINE_CA_SOURCE to the lane registry CA file}:ro'
 
+  build-registry:
+    # The lane deliberately uses the bare registry hostname. Host-network
+    # cells and dockerd therefore dial loopback 443, while the stock compose
+    # file only publishes the legacy explicit port 5000. This test-only lane
+    # does not start Traefik, so loopback 443 is free; production TLS installs
+    # must not copy this publish (the edge owns host 443 there).
+    ports:
+      - '127.0.0.1:443:443'
+
   git-runner:
     # The runner's clone helper builds a minimal child environment and does not
     # forward GIT_SSL_CAINFO, so install the lane CA into the image's system

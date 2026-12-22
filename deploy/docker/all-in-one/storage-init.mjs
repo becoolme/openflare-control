@@ -402,7 +402,23 @@ function normalizeCheckout() {
   }
 }
 
-function main() {
+function main(argv = process.argv.slice(2)) {
+  if (argv.length === 1 && argv[0] === '--updater-repair') {
+    // Updater-only repair mounts just these three trees. The legacy updater
+    // ran as root, so all three need normalization before the replacement
+    // unprivileged updater can read its configuration and drive the normal
+    // release train. The remaining runtime volumes do not exist in every
+    // pre-#2000 install and are normalized by the target compose model during
+    // the upgrade itself.
+    normalizeConfigRoot()
+    normalizeUpdaterState()
+    normalizeCheckout()
+    console.log('[storage-init] updater repair storage permissions normalized')
+    return
+  }
+  if (argv.length !== 0) {
+    throw new Error(`unknown storage-init arguments: ${argv.join(' ')}`)
+  }
   normalizeConfigRoot()
   normalizeUpdaterState()
   normalizeBackupVolume()

@@ -261,6 +261,49 @@ test('context download uses attempt headers and streams the gzip body', async ()
   assert.deepEqual(Buffer.concat(chunks), compressed)
 })
 
+test('context download keeps the first body read outstanding across the handoff', async () => {
+  // Extraction can prepare its workspace before it consumes the download. A
+  // small response may reach EOF in that gap, so the client must already hold
+  // the first read instead of letting the web stream close before any consumer
+  // has attached.
+  let reads = 0
+  const body = {
+    [Symbol.asyncIterator]: () => ({
+      next: async () => {
+        reads += 1
+        if (reads === 1) return { done: false, value: new Uint8Array([7]) }
+        return { done: true, value: undefined }
+      },
+      return: async () => ({ done: true, value: undefined }),
+    }),
+  }
+  const client = new PlaneClient({
+    baseUrl: 'http://plane.test',
+    token: TOKEN,
+    fetchImpl: async () =>
+      /** @type {Response} */ (
+        /** @type {unknown} */ ({
+          ok: true,
+          status: 200,
+          headers: new Map([['content-type', 'application/gzip']]),
+          body,
+        })
+      ),
+  })
+
+  const download = await client.downloadContext(
+    BUILD_ID,
+    RUNNER_ID,
+    1,
+    new AbortController().signal
+  )
+
+  assert.equal(reads, 1)
+  const chunks = []
+  for await (const chunk of download.stream) chunks.push(Buffer.from(chunk))
+  assert.deepEqual(chunks, [Buffer.from([7])])
+})
+
 test('context download surfaces the plane error envelope', async () => {
   const client = new PlaneClient({
     baseUrl: 'http://plane.test',

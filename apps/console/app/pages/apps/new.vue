@@ -65,9 +65,9 @@ const { activeCell, resolving: cellResolving } = useCellSelection()
 const { t, t: tr } = useI18n()
 
 /* ---------- source ----------
- * The chooser comes first. GitHub is the recommended source because the plane
- * tracks the repository binding; image and compose imports remain available
- * for registries and existing compose files. */
+ * The chooser comes first. GitHub is recommended only when the plane reports
+ * image builds as enabled; otherwise the source remains visible as an
+ * unavailable operator-gated path rather than a dead-end recommendation. */
 const SOURCE_DEFS = [
   { id: 'github', icon: 'github' },
   { id: 'image', icon: 'layers' },
@@ -1031,7 +1031,7 @@ async function focusFirstInvalid() {
     <section v-else-if="source === 'github'" class="card csf-sec" data-github-page>
       <div class="ch-h">
         <span class="t">{{ tr('appsNew.source.github.title') }}</span>
-        <UiBadge tone="ok" dot>{{ tr('appsNew.recommended') }}</UiBadge>
+        <UiBadge v-if="buildsEnabled" tone="ok" dot>{{ tr('appsNew.recommended') }}</UiBadge>
         <UiBadge v-if="buildsEnabled" tone="ok" dot>{{ tr('appsNew.buildsAvailable') }}</UiBadge>
       </div>
       <p v-if="scopeResolving" class="csf-hint" role="status">{{ tr('common.loading') }}</p>
@@ -1070,6 +1070,17 @@ async function focusFirstInvalid() {
           <template #flag><span class="mono">OF_IMAGE_BUILDS_DISABLED</span></template>
         </I18nText>
         {{ tr('appsNew.githubBuildsDisabled') }}
+        <div style="margin-top: 8px; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center">
+          <span>{{ tr('appsNew.operatorEnableBuilds') }}</span>
+          <span class="mono" data-enable-builds-command>install.sh --reconfigure --enable-builds</span>
+          <a
+            href="https://docs.openflare.app/guides/containers/"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-builds-docs-link
+            >{{ tr('appsNew.buildsDocsLink') }}</a
+          >
+        </div>
       </UiBanner>
       <div style="display: flex; justify-content: flex-start">
         <UiButton variant="secondary" type="button" :to="NEW_APP_PAGE" :disabled="gitImportBusy">{{
@@ -1094,7 +1105,13 @@ async function focusFirstInvalid() {
         <UiIcon :name="s.icon" />
         <span style="display: flex; align-items: center; gap: 8px; font-weight: 600">
           {{ s.title }}
-          <UiBadge v-if="s.id === 'github'" tone="ok" dot>{{ tr('appsNew.recommended') }}</UiBadge>
+          <UiBadge
+            v-if="s.id === 'github' && buildsKnown && !buildSettingsErrorMessage"
+            :tone="buildsEnabled ? 'ok' : 'warn'"
+            dot
+          >
+            {{ buildsEnabled ? tr('appsNew.recommended') : tr('appsNew.disabled') }}
+          </UiBadge>
         </span>
         <span class="muted" style="font-size: 12.5px">{{ s.description }}</span>
       </NuxtLink>

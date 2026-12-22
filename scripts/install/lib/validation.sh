@@ -891,6 +891,46 @@ validate_updater_url_or_die() {
   OPENFLARE_UPDATER_URL=$value
 }
 
+validate_builds_inputs_or_die() {
+  [[ ${OPENFLARE_ENABLE_BUILDS:-0} == 1 ]] || return 0
+  # An operator who never chose a registry host gets the canonical one, the
+  # same default the interactive prompt offers: a bare non-interactive
+  # `--reconfigure --enable-builds` (the enablement command the console
+  # documents) must bootstrap end to end, and the DNS preflight either
+  # provisions the record or stops the run before anything changes.
+  if [[ -z ${PLANE_BUILD_REGISTRY_HOST:-} && -n ${OPENFLARE_WORKER_BASE_DOMAIN:-} ]]; then
+    PLANE_BUILD_REGISTRY_HOST="registry.${OPENFLARE_WORKER_BASE_DOMAIN}"
+  fi
+  [[ -n ${PLANE_BUILD_REGISTRY_HOST:-} ]] || \
+    die_input 'E_BUILDS_INPUT' '--enable-builds requires --build-registry-host (or a stored PLANE_BUILD_REGISTRY_HOST on reconfigure)'
+  # Installs whose builds were set up by hand before the edge route existed
+  # stored the registry as host:port (the old docs suggested host:5000, with
+  # PLANE_BUILD_REGISTRY_HOSTNAME carrying the bare name). The registry now
+  # lives on the bare host behind the HTTPS edge, so a stored port is migrated
+  # away instead of failing reconfigure/upgrade; an explicit --build-registry-host
+  # with a port is still refused below.
+  if ! input_is_explicit PLANE_BUILD_REGISTRY_HOST && \
+     [[ $PLANE_BUILD_REGISTRY_HOST =~ ^([^:/[:space:]]+):[0-9]{1,5}$ ]]; then
+    log_info "PLANE_BUILD_REGISTRY_HOST: migrating stored $PLANE_BUILD_REGISTRY_HOST to ${BASH_REMATCH[1]} (the registry is now served on the HTTPS edge, port 443)"
+    PLANE_BUILD_REGISTRY_HOST=${BASH_REMATCH[1]}
+  fi
+  normalize_hostname_or_die "$PLANE_BUILD_REGISTRY_HOST" PLANE_BUILD_REGISTRY_HOST
+  PLANE_BUILD_REGISTRY_HOST=$NORMALIZED_HOSTNAME
+  validate_fqdn_or_die PLANE_BUILD_REGISTRY_HOST "$PLANE_BUILD_REGISTRY_HOST"
+  [[ $PLANE_BUILD_REGISTRY_HOST != "$OPENFLARE_BASE_DOMAIN" && $PLANE_BUILD_REGISTRY_HOST != "$OPENFLARE_WORKER_BASE_DOMAIN" ]] || \
+    die_input 'E_HOST_CONFLICT' 'PLANE_BUILD_REGISTRY_HOST must not be an apex or worker base domain'
+  [[ $PLANE_BUILD_REGISTRY_HOST != "$OPENFLARE_CONSOLE_HOST" ]] || \
+    die_input 'E_HOST_CONFLICT' 'PLANE_BUILD_REGISTRY_HOST must differ from OPENFLARE_CONSOLE_HOST'
+  if [[ -n ${OPENFLARE_API_HOST:-} ]]; then
+    [[ $PLANE_BUILD_REGISTRY_HOST != "$OPENFLARE_API_HOST" ]] || \
+      die_input 'E_HOST_CONFLICT' 'PLANE_BUILD_REGISTRY_HOST must differ from OPENFLARE_API_HOST'
+  fi
+  if [[ $OPENFLARE_ENABLE_GIT_DEPLOY == 1 && -n ${OPENFLARE_GITHUB_WEBHOOK_HOST:-} ]]; then
+    [[ $PLANE_BUILD_REGISTRY_HOST != "$OPENFLARE_GITHUB_WEBHOOK_HOST" ]] || \
+      die_input 'E_HOST_CONFLICT' 'PLANE_BUILD_REGISTRY_HOST must differ from OPENFLARE_GITHUB_WEBHOOK_HOST'
+  fi
+}
+
 validate_git_runner_settings_or_die() {
   [[ $OPENFLARE_GIT_RUNNER_ID =~ ^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$ ]] || \
     die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GIT_RUNNER_ID must match the git-runner id shape: start alphanumeric, then letters, digits, underscore, dot, colon, or dash'
@@ -1146,6 +1186,10 @@ validate_input_configuration() {
       die_input 'E_GITDEPLOY_INPUT' 'OPENFLARE_GIT_BUILDER_TIMEOUT_MS must be an integer between 1000 and 3600000'
   fi
 
+  # Validate after the webhook default is materialized so host collisions are
+  # checked against the exact effective management host set.
+  validate_builds_inputs_or_die
+
   # Exact management routes must not be swallowed by the tenant wildcard.
   if host_single_label_under_domain "$OPENFLARE_CONSOLE_HOST" "$OPENFLARE_WORKER_BASE_DOMAIN"; then
     append_reserved_label "${OPENFLARE_CONSOLE_HOST%".$OPENFLARE_WORKER_BASE_DOMAIN"}"
@@ -1164,6 +1208,13 @@ validate_input_configuration() {
       append_reserved_label "${OPENFLARE_GITHUB_WEBHOOK_HOST%".$OPENFLARE_WORKER_BASE_DOMAIN"}"
     elif [[ $OPENFLARE_GITHUB_WEBHOOK_HOST == *".$OPENFLARE_WORKER_BASE_DOMAIN" ]]; then
       die_input 'E_HOST_CONFLICT' 'OPENFLARE_GITHUB_WEBHOOK_HOST must not be a multi-level name below OPENFLARE_WORKER_BASE_DOMAIN'
+    fi
+  fi
+  if [[ ${OPENFLARE_ENABLE_BUILDS:-0} == 1 ]]; then
+    if host_single_label_under_domain "$PLANE_BUILD_REGISTRY_HOST" "$OPENFLARE_WORKER_BASE_DOMAIN"; then
+      append_reserved_label "${PLANE_BUILD_REGISTRY_HOST%".$OPENFLARE_WORKER_BASE_DOMAIN"}"
+    elif [[ $PLANE_BUILD_REGISTRY_HOST == *".$OPENFLARE_WORKER_BASE_DOMAIN" ]]; then
+      die_input 'E_HOST_CONFLICT' 'PLANE_BUILD_REGISTRY_HOST must not be a multi-level name below OPENFLARE_WORKER_BASE_DOMAIN'
     fi
   fi
 

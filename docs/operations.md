@@ -949,6 +949,10 @@ unchanged and starts none of these services. Three services start together:
   revision bump retires older passwords immediately without mounting a
   control-plane database credential in the shim. It publishes
   `${BUILD_REGISTRY_BIND:-127.0.0.1}:${BUILD_REGISTRY_PORT:-5000}`.
+  Inside the container it listens on 5000 and also on 443
+  (`BUILD_REGISTRY_ADDITIONAL_LISTEN_PORTS`): the runner, BuildKit and the
+  plane dial `PLANE_BUILD_REGISTRY_HOST` through its `builds` network alias,
+  and a bare hostname means port 443. Port 443 is never published.
 - `build-runner` — the image build executor above, on the `builds` network
   with the plane and the shim.
 
@@ -991,9 +995,12 @@ so the raw secret is not transmitted and no control-plane database credential
 is mounted in the shim.
 
 Until building is enabled, every secret source defaults to the checked-in
-zero-byte placeholder and each consumer fails closed on it, so a stock
-installation needs no action. `ofctl install --enable-builds` adds the `builds`
-profile and renders `BUILD_RUNNER_RUNTIME` from the trust mode; the remaining
+zero-byte placeholder and each consumer fails closed on it. A new one-click
+install that gets containers turns building on by default (opt out with
+`--disable-builds` or `OPENFLARE_ENABLE_BUILDS=0`); upgrades and
+`--reconfigure` keep the stored choice. `ofctl install --enable-builds` adds
+the `builds` profile, renders `BUILD_RUNNER_RUNTIME` from the trust mode and
+adds `--allow-suid` to an installed `runsc` runtime registration; the remaining
 settings below still come from the env file. To enable builds manually: write
 the four secret files under the config-root `secrets/` directory, create the
 workspace/cache host directories, set the variables above, add `builds` to
@@ -1178,10 +1185,14 @@ caveats:
   data recovery tool, not an availability mechanism: the correct posture is
   that upgrades are operator-triggered maintenance events.
 
-Existing installations can add only the missing keys (the updater key, the
-traffic analytics token, and similar optional secrets) without rotating the
-secrets that encrypt plane state. An in-panel update never generates secrets,
-so traffic analytics stays off on an older `.env` until this is run:
+Existing installations can add only missing generated keys without rotating
+the secrets that encrypt plane state. An in-panel update applies the target
+release's generated-secret manifest add-only before rollout: it backfills keys
+absent from `.env` (for example backup or traffic-analytics tokens on older
+installs) and never overwrites an existing assignment, including an explicit
+empty opt-out. Secrets protecting existing data are never invented. A manual
+compose env, or an install preparing to enable the updater, can perform the
+same backfill by running:
 
 ```sh
 node scripts/all-in-one-setup.mjs --upgrade-env
