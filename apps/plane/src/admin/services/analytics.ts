@@ -48,11 +48,12 @@ export function registerAnalyticsService(app: Hono, deps: AdminDeps): void {
     // expiry — retention only reaps ops that carry an expiry, so an
     // unguarded insert here leaks a permanent row per submission.
     const cell = c.req.param('cellId')
-    if (!(await deps.store.cellCapabilities(cell))?.analyticsEngine) {
+    const capabilities = await deps.store.cellCapabilities(cell)
+    if (!capabilities?.analyticsEngine) {
       throw cellCapabilityMissingError(
         cell,
         ['analyticsEngine'],
-        await deps.store.cellCapabilities(cell),
+        capabilities,
         'Cell does not support Analytics Engine queries'
       )
     }

@@ -465,11 +465,12 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
   for (const operation of ['consumer/http', 'messages/pull', 'messages/ack'] as const) {
     app.post(`/api/v1/cells/:cellId/queues/:queueId/${operation}`, async (c) => {
       const cell = c.req.param('cellId')
-      if (!(await deps.store.cellCapabilities(cell))?.queueHttpPull) {
+      const httpPullCapabilities = await deps.store.cellCapabilities(cell)
+      if (!httpPullCapabilities?.queueHttpPull) {
         throw cellCapabilityMissingError(
           cell,
           ['queueHttpPull'],
-          await deps.store.cellCapabilities(cell),
+          httpPullCapabilities,
           'Cell does not support HTTP pull consumers'
         )
       }
@@ -480,17 +481,16 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
         'messages/ack': queueAckInput,
       }
       const body = parse(schemas[operation], await readJson(c))
-      if (
-        'dead_letter_queue' in body &&
-        body.dead_letter_queue &&
-        !(await deps.store.cellCapabilities(cell))?.queueHttpDlq
-      ) {
-        throw cellCapabilityMissingError(
-          cell,
-          ['queueHttpDlq'],
-          await deps.store.cellCapabilities(cell),
-          'Cell does not support HTTP pull dead-letter queues'
-        )
+      if ('dead_letter_queue' in body && body.dead_letter_queue) {
+        const capabilities = await deps.store.cellCapabilities(cell)
+        if (!capabilities?.queueHttpDlq) {
+          throw cellCapabilityMissingError(
+            cell,
+            ['queueHttpDlq'],
+            capabilities,
+            'Cell does not support HTTP pull dead-letter queues'
+          )
+        }
       }
       const client = await deps.pool.connect()
       try {

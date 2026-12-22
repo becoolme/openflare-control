@@ -625,8 +625,9 @@ async function cellCapabilities(db: Db, cell: string): Promise<OfCellCapabilitie
 /** `tcp` ports render only onto cells that understand the protocol. */
 async function assertTcpPortsSupported(db: Db, cell: string, spec: ContainerSpec): Promise<void> {
   if (!spec.ports.some((p) => p.protocol === 'tcp')) return
-  if ((await cellCapabilities(db, cell))?.containerTcpPorts !== true)
-    throw cellCapabilityMissingError(cell, ['containerTcpPorts'], await cellCapabilities(db, cell))
+  const caps = await cellCapabilities(db, cell)
+  if (caps?.containerTcpPorts !== true)
+    throw cellCapabilityMissingError(cell, ['containerTcpPorts'], caps)
 }
 
 export async function loadContainer(
@@ -5668,8 +5669,9 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         'Container is stopped; start it before running exec',
         'OF_CONTAINER_STOPPED'
       )
-    if ((await cellCapabilities(deps, cell))?.containerExec !== true)
-      throw cellCapabilityMissingError(cell, ['containerExec'], await cellCapabilities(deps, cell))
+    const capabilities = await cellCapabilities(deps, cell)
+    if (capabilities?.containerExec !== true)
+      throw cellCapabilityMissingError(cell, ['containerExec'], capabilities)
     const containerId = s(container.container_id)
     const timeoutMs = body.timeoutMs ?? CONTAINER_EXEC_DEFAULT_TIMEOUT_MS
     const execId = newExecId()
@@ -6488,13 +6490,10 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
   // --------------------------------------------------------- public ports
   /** Refuse unless the cell serves public TCP; returns its pool. */
   async function requirePublicTcpPool(db: Db, cell: string): Promise<OfPublicTcpCapability> {
-    const pool = publicTcpCapabilityOf(await cellCapabilities(db, cell))
+    const capabilities = await cellCapabilities(db, cell)
+    const pool = publicTcpCapabilityOf(capabilities)
     if (!pool)
-      throw cellCapabilityMissingError(
-        cell,
-        ['standaloneContainersPublicTcp'],
-        await cellCapabilities(db, cell)
-      )
+      throw cellCapabilityMissingError(cell, ['standaloneContainersPublicTcp'], capabilities)
     return pool
   }
 
