@@ -25,8 +25,13 @@ export function consoleRouteTemplateMatches(template: string, path: string): boo
   const actual = segments(path)
   for (const [index, part] of wanted.entries()) {
     if (part.startsWith(':')) {
-      if (part.endsWith('*')) return true
-      if (index >= actual.length) return false
+      if (part.endsWith('*')) {
+        if (index !== wanted.length - 1) return false
+        // A catch-all may be empty, but the segments it does consume cannot:
+        // vue-router does not collapse repeated slashes inside a path.
+        return actual.slice(index).every((segment) => segment.length > 0)
+      }
+      if (index >= actual.length || actual[index] === '') return false
       continue
     }
     // Nuxt/Vue Router matching is case-insensitive by default; ownership must

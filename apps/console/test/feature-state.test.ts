@@ -92,7 +92,15 @@ describe('console feature route ownership', () => {
       true
     )
     expect(consoleRouteTemplateMatches('/apps/:name/deployments', '/apps/api')).toBe(false)
+    expect(consoleRouteTemplateMatches('/apps/:name', '/apps//')).toBe(false)
+    expect(consoleRouteTemplateMatches('/containers/:path*', '/containers')).toBe(true)
+    expect(consoleRouteTemplateMatches('/containers/:path*', '/containers/')).toBe(true)
     expect(consoleRouteTemplateMatches('/containers/:path*', '/containers/worker/Class')).toBe(true)
+    expect(consoleRouteTemplateMatches('/containers/:path*', '/containers//')).toBe(false)
+    expect(consoleRouteTemplateMatches('/containers/:path*', '/containers//worker')).toBe(false)
+    expect(consoleRouteTemplateMatches('/containers/:path*', '/containers/worker//Class')).toBe(
+      false
+    )
   })
 
   it('resolves the feature owning each optional console surface', () => {
