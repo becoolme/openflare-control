@@ -144,11 +144,11 @@
     },
     "OF_R2_BINDING_ACCESS_KEY": {
       "source": "generated",
-      "reason": "Installer-created service credential with no stored state keyed by it; existing assignments are preserved and the updater generates the credential only when an older install lacks it."
+      "reason": "Installer-created object-store binding credential. silo-init creates the MinIO binding user idempotently from the env values on every boot, so a value generated when an older install lacks the key converges without touching stored objects; existing assignments are never rotated."
     },
     "OF_R2_BINDING_SECRET_KEY": {
       "source": "generated",
-      "reason": "Installer-created service credential with no stored state keyed by it; existing assignments are preserved and the updater generates the credential only when an older install lacks it."
+      "reason": "Installer-created object-store binding credential. silo-init creates the MinIO binding user idempotently from the env values on every boot, so a value generated when an older install lacks the key converges without touching stored objects; existing assignments are never rotated."
     },
     "OF_R2_SECRET_KEY": {
       "source": "generated",

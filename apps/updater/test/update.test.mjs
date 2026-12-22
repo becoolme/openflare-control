@@ -1346,6 +1346,15 @@ async function makeContractDeployment() {
   return deployment
 }
 
+test('the checked-in target manifest accepts a complete installer-written env end-to-end', async () => {
+  const deployment = await makeContractDeployment()
+  const { job: finished } = await runUpdate(deployment)
+
+  assert.equal(finished.status, 'SUCCEEDED')
+  assert.equal(finished.step, 'done')
+  assert.match(await readFile(deployment.envFile, 'utf8'), /^OPENFLARE_IMAGE_TAG=v0\.8\.0$/m)
+})
+
 test('the checked-in target manifest backfills missing installer-generated secrets end-to-end', async () => {
   const deployment = await makeContractDeployment()
   const manifest = parseReleaseRequirements(
@@ -1358,9 +1367,7 @@ test('the checked-in target manifest backfills missing installer-generated secre
     .filter((line) => !generatedKeys.has(line.split('=', 1)[0]))
     .join('\n')
   await writeFile(deployment.envFile, before, { mode: 0o600 })
-  for (const key of generatedKeys) {
-    assert.doesNotMatch(before, new RegExp(`^${key}=`, 'm'))
-  }
+  for (const key of generatedKeys) assert.doesNotMatch(before, new RegExp(`^${key}=`, 'm'))
 
   const { job: finished } = await runUpdate(deployment)
 
@@ -1368,20 +1375,16 @@ test('the checked-in target manifest backfills missing installer-generated secre
   assert.equal(finished.step, 'done')
   const finalEnv = await readFile(deployment.envFile, 'utf8')
   assert.match(finalEnv, /^OPENFLARE_IMAGE_TAG=v0\.8\.0$/m)
-  const values = []
+  const durableState = JSON.stringify(finished)
   for (const entry of manifest.generatedSecrets) {
     const value = finalEnv.match(new RegExp(`^${entry.key}=([0-9a-f]{${entry.length}})$`, 'm'))?.[1]
     assert.ok(value, `${entry.key} was not provisioned at its manifest length`)
-    values.push(value)
     assert.ok(
       finished.log.some(
         (line) => line.includes(`${entry.key} (${entry.length} hex chars)`) && !line.includes(value)
       ),
       `the log records ${entry.key} and its length, never its value`
     )
-  }
-  const durableState = JSON.stringify(finished)
-  for (const value of values) {
     assert.equal(
       durableState.includes(value),
       false,
@@ -1392,11 +1395,8 @@ test('the checked-in target manifest backfills missing installer-generated secre
 
 test('an explicit empty traffic analytics token remains an upgrade-safe opt-out', async () => {
   const deployment = await makeContractDeployment()
-  await writeFile(
-    deployment.envFile,
-    `${await readFile(deployment.envFile, 'utf8')}OF_TRAFFIC_ANALYTICS_TOKEN=\n`,
-    { mode: 0o600 }
-  )
+  const envBefore = await readFile(deployment.envFile, 'utf8')
+  await writeFile(deployment.envFile, `${envBefore}OF_TRAFFIC_ANALYTICS_TOKEN=\n`, { mode: 0o600 })
 
   const { job: finished } = await runUpdate(deployment)
 
