@@ -48096,7 +48096,8 @@
         "x-openflare-typed": true,
         "x-openflare-pagination": {
           "kind": "complete"
-        }
+        },
+        "x-mcp": true
       }
     },
     "/api/v1/git-deploy/available-installations": {

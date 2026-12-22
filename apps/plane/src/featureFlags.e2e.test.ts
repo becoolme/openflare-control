@@ -267,6 +267,32 @@ maybe('feature overrides e2e', () => {
     })
   }, 90000)
 
+  it('answers an impact summary for every feature with existing resources', async () => {
+    await withPlane(async (fixture) => {
+      const countKeys: Record<string, string> = {
+        apps: 'existingApps',
+        imageBuilds: 'activeBuilds',
+        gitDeploy: 'activeBindings',
+        previews: 'livePreviews',
+        mcp: 'registeredClients',
+      }
+      for (const [featureId, countKey] of Object.entries(countKeys)) {
+        const disabled = await fixture.call('PUT', `/api/v1/system/features/${featureId}`, admin, {
+          enabled: false,
+          revision: 0,
+        })
+        expect(disabled.status, `${featureId}: ${disabled.text}`).toBe(200)
+        expect(disabled.body.data.impact).toEqual({
+          message: 'Existing resources are not stopped by this override.',
+          counts: { [countKey]: 0 },
+        })
+        await fixture.pool.query('delete from plane_feature_overrides where feature_id=$1', [
+          featureId,
+        ])
+      }
+    })
+  }, 90000)
+
   it('keeps feature writes master-only even for scoped API keys', async () => {
     await withPlane(async (fixture) => {
       const writeKey = await mintApiKey(fixture, ['features:write'])

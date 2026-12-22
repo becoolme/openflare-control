@@ -374,8 +374,12 @@ export class FeatureFlags {
     try {
       await client.query('begin')
       inTransaction = true
+      // Serialize all writes of the scope, not only writes of this feature:
+      // the post-commit in-memory apply replaces the whole override map, so
+      // two concurrent writes to different features would otherwise clobber
+      // each other until the next refresh cycle.
       await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
-        `plane-feature:${FEATURE_OVERRIDE_SCOPE}:${FEATURE_OVERRIDE_SCOPE_ID}:${featureId}`,
+        `plane-feature:${FEATURE_OVERRIDE_SCOPE}:${FEATURE_OVERRIDE_SCOPE_ID}`,
       ])
       const { rows } = await client.query(
         `select feature_id, enabled, revision

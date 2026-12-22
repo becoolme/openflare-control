@@ -231,6 +231,7 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'DELETE /api/v1/backups/:id': reviewedAllowed,
   'GET /api/v1/system/settings': authzUnavailable,
   'PUT /api/v1/system/settings': authzUnavailable,
+  'GET /api/v1/features': reviewedAllowed,
   'PUT /api/v1/system/features/:id': {
     available: false,
     reason:
