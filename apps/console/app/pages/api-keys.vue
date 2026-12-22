@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { confirmDirtyDiscard, dirtyGuardActive, useDirtyGuard } from '~/composables/useDirtyGuard'
+import { useI18n } from '~/composables/useI18n'
 import {
   focusFirstInvalidControl,
   isFieldValidationStatus,
@@ -10,6 +11,8 @@ definePageMeta({
   nav: 'API Keys',
   crumbs: () => [{ label: 'api keys' }],
 })
+
+const { t, locale } = useI18n()
 
 interface ApiKey {
   id: string
@@ -90,12 +93,13 @@ async function createKey() {
   fieldErrors.expiresAt = ''
   fieldErrors.scopes = ''
   const trimmedLabel = label.value.trim()
-  if (!trimmedLabel) fieldErrors.label = 'Label is required'
-  else if (trimmedLabel.length > 80) fieldErrors.label = 'Label must be at most 80 characters'
+  if (!trimmedLabel) fieldErrors.label = t('adminApiKeys.validation.labelRequired')
+  else if (trimmedLabel.length > 80)
+    fieldErrors.label = t('adminApiKeys.validation.labelLength')
   if (expiresAt.value && Number.isNaN(new Date(expiresAt.value).getTime()))
-    fieldErrors.expiresAt = 'Expiry must be a valid date and time'
+    fieldErrors.expiresAt = t('adminApiKeys.validation.expiryInvalid')
   const scopes = scopesFromPicks()
-  if (scopes.length === 0) fieldErrors.scopes = 'Select at least one permission'
+  if (scopes.length === 0) fieldErrors.scopes = t('adminApiKeys.validation.permissionRequired')
   if (fieldErrors.label || fieldErrors.expiresAt || fieldErrors.scopes) {
     await focusFirstInvalidControl(createForm.value)
     return
@@ -110,7 +114,7 @@ async function createKey() {
           ...(expiresAt.value ? { expiresAt: new Date(expiresAt.value).toISOString() } : {}),
         }),
       }),
-    { success: 'API key created' }
+    { success: t('adminApiKeys.createdToast') }
   )
   if (done !== undefined) {
     copied.value = false
@@ -142,7 +146,7 @@ async function revokeKey(key: ApiKey) {
   const done = await action.run(
     () =>
       consoleApi(`/api/v1/api-keys/${encodeURIComponent(key.id)}`, { method: 'DELETE' }),
-    { success: `key '${key.label}' revoked` }
+    { success: t('adminApiKeys.revokedToast', { label: key.label }) }
   )
   if (done !== undefined) {
     revokeTarget.value = null
@@ -150,7 +154,8 @@ async function revokeKey(key: ApiKey) {
   }
 }
 
-const fmtDate = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : '—')
+const fmtDate = (iso: string | null) =>
+  iso ? new Date(iso).toLocaleString(locale.value) : '—'
 const copied = ref(false)
 async function copyToken() {
   if (!createdToken.value) return
@@ -158,9 +163,7 @@ async function copyToken() {
     await navigator.clipboard.writeText(createdToken.value)
   } catch {
     copied.value = false
-    useToasts().err(
-      'Copy failed — clipboard unavailable. Select the key and copy it manually.'
-    )
+    useToasts().err(t('adminApiKeys.copyFailed'))
     return
   }
   copied.value = true
@@ -172,21 +175,18 @@ async function copyToken() {
   <div class="wrap pg-apikeys" style="display: flex; flex-direction: column; gap: 20px">
     <div class="pg-head">
       <div>
-        <div class="gl" style="margin-bottom: 6px">Access</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">API keys</h1>
+        <div class="gl" style="margin-bottom: 6px">{{ t('adminApiKeys.eyebrow') }}</div>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('adminApiKeys.title') }}</h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; max-width: 720px">
-          Scoped credentials for the management API — plural, labeled, expirable, revocable. Use
-          them for CI, scripts and integrations instead of the master admin token. Keys are shown
-          once at creation; only the hash is stored. Key management itself always requires the
-          master token, so a leaked key can never mint new credentials. The
-          <span class="mono">workers:write</span> and
-          <span class="mono">containers:write</span> scopes also authorize the per-request deploy
-          hooks (<span class="mono">POST …/deploy-hook?env=…&amp;build=…&amp;cache=…</span>) shown on
-          Worker and app settings pages.
+          <I18nText keypath="adminApiKeys.description">
+            <template #workersScope><span class="mono">workers:write</span></template>
+            <template #containersScope><span class="mono">containers:write</span></template>
+            <template #deployHook><span class="mono">POST …/deploy-hook?env=…&amp;build=…&amp;cache=…</span></template>
+          </I18nText>
         </p>
       </div>
       <UiButton v-if="!showCreate" variant="primary" @click="showCreate = true">
-        <UiIcon name="plus" />Create API key
+        <UiIcon name="plus" />{{ t('apiKeys.create') }}
       </UiButton>
     </div>
 
@@ -195,8 +195,8 @@ async function copyToken() {
     </section>
     <section v-else-if="teams.length" class="card pnl">
       <header class="pnl-h">
-        <h2 class="pnl-t">Cloudflare DNS</h2>
-        <UiSelect v-model="cfTeam" :before-change="guardCfTeamSelection" aria-label="Team">
+        <h2 class="pnl-t">{{ t('adminApiKeys.cloudflareDns') }}</h2>
+        <UiSelect v-model="cfTeam" :before-change="guardCfTeamSelection" :aria-label="t('common.team')">
           <option v-for="team in teams" :key="team.teamId" :value="team.teamId">{{ team.name || team.teamId }}</option>
         </UiSelect>
       </header>
@@ -206,32 +206,36 @@ async function copyToken() {
     <!-- one-time token display -->
     <section v-if="createdToken" class="card pnl">
       <div class="pnl-secret">
-        <h2 class="pnl-t">Copy this key now — it will never be shown again</h2>
+        <h2 class="pnl-t">{{ t('adminApiKeys.copyNowTitle') }}</h2>
         <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
           <code class="mono" style="flex: 1 1 280px; font-size: 13px; word-break: break-all">{{ createdToken }}</code>
-          <UiButton variant="secondary" size="sm" @click="copyToken"><UiIcon name="copy" :size="12" />{{ copied ? 'Copied' : 'Copy' }}</UiButton>
-          <UiButton variant="secondary" size="sm" @click="createdToken = null; copied = false">Done</UiButton>
+          <UiButton variant="secondary" size="sm" @click="copyToken"><UiIcon name="copy" :size="12" />{{ copied ? t('common.copied') : t('common.copy') }}</UiButton>
+          <UiButton variant="secondary" size="sm" @click="createdToken = null; copied = false">{{ t('adminApiKeys.done') }}</UiButton>
         </div>
       </div>
     </section>
 
     <!-- create form -->
     <section v-if="showCreate" class="card pnl">
-      <header class="pnl-h"><h2 class="pnl-t">New API key</h2></header>
+      <header class="pnl-h"><h2 class="pnl-t">{{ t('adminApiKeys.new') }}</h2></header>
       <form ref="createForm" class="pnl-form pnl-grid" novalidate @submit.prevent="createKey">
-        <label class="control-field">Label<input id="api-key-label" v-model="label" required maxlength="80" class="inp" placeholder="ci-deploy" :aria-invalid="fieldErrors.label ? 'true' : undefined" :aria-describedby="fieldErrors.label ? 'api-key-label-error' : undefined" @input="fieldErrors.label = ''"></label>
+        <label class="control-field">{{ t('apiKeys.label') }}<input id="api-key-label" v-model="label" required maxlength="80" class="inp" placeholder="ci-deploy" :aria-invalid="fieldErrors.label ? 'true' : undefined" :aria-describedby="fieldErrors.label ? 'api-key-label-error' : undefined" @input="fieldErrors.label = ''"></label>
         <p v-if="fieldErrors.label" id="api-key-label-error" role="alert" class="key-field-error">{{ fieldErrors.label }}</p>
-        <label class="control-field">Expires at (optional)<input id="api-key-expires-at" v-model="expiresAt" type="datetime-local" class="inp" :aria-invalid="fieldErrors.expiresAt ? 'true' : undefined" :aria-describedby="fieldErrors.expiresAt ? 'api-key-expires-at-error' : undefined" @input="fieldErrors.expiresAt = ''"></label>
+        <label class="control-field">{{ t('adminApiKeys.expiresAtOptional') }}<input id="api-key-expires-at" v-model="expiresAt" type="datetime-local" class="inp" :aria-invalid="fieldErrors.expiresAt ? 'true' : undefined" :aria-describedby="fieldErrors.expiresAt ? 'api-key-expires-at-error' : undefined" @input="fieldErrors.expiresAt = ''"></label>
         <p v-if="fieldErrors.expiresAt" id="api-key-expires-at-error" role="alert" class="key-field-error">{{ fieldErrors.expiresAt }}</p>
 
         <div class="span-all" style="display: grid; gap: 10px">
           <label class="chk-inline">
             <input v-model="fullAccess" type="checkbox" @change="fieldErrors.scopes = ''">
-            <span>Full access (<span class="mono">*</span>) — everything except key management</span>
+            <span>
+              <I18nText keypath="adminApiKeys.fullAccess">
+                <template #star><span class="mono">*</span></template>
+              </I18nText>
+            </span>
           </label>
           <table v-if="!fullAccess" class="tbl key-scopes">
             <thead>
-              <tr><th>Resource</th><th>Permission</th></tr>
+              <tr><th>{{ t('adminApiKeys.resource') }}</th><th>{{ t('adminApiKeys.permission') }}</th></tr>
             </thead>
             <tbody>
               <tr v-for="r in RESOURCES" :key="r">
@@ -240,16 +244,16 @@ async function copyToken() {
                   <UiSelect
                     :id="r === 'workers' ? 'api-key-permission-first' : undefined"
                     v-model="picks[r]"
-                    :aria-label="`${r} permission`"
+                    :aria-label="t('adminApiKeys.permissionAria', { resource: r })"
                     :aria-invalid="r === 'workers' && fieldErrors.scopes ? 'true' : undefined"
                     :aria-describedby="r === 'workers' && fieldErrors.scopes ? 'api-key-scopes-error' : undefined"
                     style="width: 180px"
                     @change="fieldErrors.scopes = ''"
                   >
-                    <option :value="undefined">no access</option>
-                    <option value="read">read</option>
-                    <option value="write">write</option>
-                    <option value="both">read + write</option>
+                    <option :value="undefined">{{ t('adminApiKeys.permission.none') }}</option>
+                    <option value="read">{{ t('adminApiKeys.permission.read') }}</option>
+                    <option value="write">{{ t('adminApiKeys.permission.write') }}</option>
+                    <option value="both">{{ t('adminApiKeys.permission.both') }}</option>
                   </UiSelect>
                 </td>
               </tr>
@@ -262,8 +266,8 @@ async function copyToken() {
 
         <div class="pnl-form-acts span-all">
           <span v-if="createError" role="alert">{{ createError }}</span>
-          <UiButton size="sm" @click="showCreate = false">Cancel</UiButton>
-          <UiButton variant="primary" size="sm" type="submit" :disabled="action.pending.value">Create key</UiButton>
+          <UiButton size="sm" @click="showCreate = false">{{ t('common.cancel') }}</UiButton>
+          <UiButton variant="primary" size="sm" type="submit" :disabled="action.pending.value">{{ t('adminApiKeys.createKey') }}</UiButton>
         </div>
       </form>
     </section>
@@ -273,14 +277,14 @@ async function copyToken() {
       <table class="tbl">
         <thead>
           <tr>
-            <th>Label</th><th>Scopes</th><th>Created</th><th>Last used</th><th>Expires</th><th style="text-align: right"></th>
+            <th>{{ t('apiKeys.label') }}</th><th>{{ t('apiKeys.scopes') }}</th><th>{{ t('common.created') }}</th><th>{{ t('apiKeys.lastUsed') }}</th><th>{{ t('apiKeys.expires') }}</th><th style="text-align: right"></th>
           </tr>
         </thead>
         <tbody>
           <UiSkeletonRows v-if="pending && !data" :cols="6" />
           <tr v-else-if="error"><td colspan="6" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
           <tr v-else-if="keys.length === 0">
-            <td colspan="6" class="muted" style="padding: 18px">No API keys yet.</td>
+            <td colspan="6" class="muted" style="padding: 18px">{{ t('adminApiKeys.empty') }}</td>
           </tr>
           <tr v-for="key in keys" v-else :key="key.id">
             <td>
@@ -293,11 +297,11 @@ async function copyToken() {
             <td class="sm">{{ fmtDate(key.createdAt) }}</td>
             <td class="sm">{{ fmtDate(key.lastUsedAt) }}</td>
             <td class="sm">
-              <span v-if="key.revokedAt" style="color: var(--err)">revoked</span>
+              <span v-if="key.revokedAt" style="color: var(--err)">{{ t('apiKeys.revokedBadge') }}</span>
               <span v-else>{{ fmtDate(key.expiresAt) }}</span>
             </td>
             <td style="text-align: right">
-              <UiButton v-if="!key.revokedAt" size="sm" class="danger" :disabled="action.pending.value" @click="revokeTarget = key">Revoke</UiButton>
+              <UiButton v-if="!key.revokedAt" size="sm" class="danger" :disabled="action.pending.value" @click="revokeTarget = key">{{ t('apiKeys.revoke') }}</UiButton>
               <span v-else class="muted" style="font-size: 12.5px">—</span>
             </td>
           </tr>
@@ -305,20 +309,20 @@ async function copyToken() {
       </table>
     </section>
 
-    <UiDialog :open="revokeTarget" label="Revoke API key" width="440px" alert @close="closeRevoke">
-      <template #title>Revoke '{{ revokeTarget?.label }}'?</template>
+    <UiDialog :open="revokeTarget" :label="t('adminApiKeys.revokeDialogLabel')" width="440px" alert @close="closeRevoke">
+      <template #title>{{ t('adminApiKeys.revokeTitle', { label: revokeTarget?.label ?? '' }) }}</template>
       <div class="dlg-body">
         <p class="muted" style="font-size: 13px; margin: 0">
-          Integrations using this key will stop working immediately. This cannot be undone.
+          {{ t('adminApiKeys.revokeBody') }}
         </p>
         <div class="dlg-acts">
-          <UiButton variant="secondary" :disabled="action.pending.value" @click="closeRevoke">Cancel</UiButton>
+          <UiButton variant="secondary" :disabled="action.pending.value" @click="closeRevoke">{{ t('common.cancel') }}</UiButton>
           <UiButton
             variant="primary"
             style="background: var(--err)"
             :disabled="action.pending.value"
             @click="revokeKey(revokeTarget!)"
-            >{{ action.pending.value ? 'Revoking…' : 'Revoke key' }}</UiButton
+            >{{ action.pending.value ? t('adminApiKeys.revoking') : t('adminApiKeys.revokeKey') }}</UiButton
           >
         </div>
       </div>

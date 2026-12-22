@@ -1,9 +1,10 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { ref } from 'vue'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Button from '~/components/ui/Button.vue'
 import Segment from '~/components/ui/Segment.vue'
 import Segmented from '~/components/ui/Segmented.vue'
+import { translate, useI18n } from '~/composables/useI18n'
 import {
   deployHookCurl,
   deployHookPath,
@@ -107,6 +108,8 @@ describe('deployHook utils', () => {
 })
 
 describe('DeployHookCard', () => {
+  afterEach(() => useI18n().setLocale('en'))
+
   beforeEach(() => {
     hookApi.worker.mockReset()
     hookApi.app.mockReset()
@@ -186,6 +189,52 @@ describe('DeployHookCard', () => {
     expect(emitted![0]![0]).toMatchObject({ action: 'rebuild', built: true })
     const link = wrapper.find('a[href="/apps/web/deployments?team=team-1"]')
     expect(link.exists()).toBe(true)
+  })
+
+  it('localizes the API keys link', () => {
+    useI18n().setLocale('zh-CN')
+    const wrapper = mountCard({
+      kind: 'worker',
+      cell: 'local',
+      teamId: 'team-1',
+      name: 'api',
+      environment: 'prod',
+    })
+    expect(wrapper.get('a[href="/api-keys"]').text()).toBe(translate('zh-CN', 'adminApiKeys.title'))
+    expect(wrapper.text()).not.toContain('API keys')
+  })
+
+  it('formats secret hook timestamps in the active locale', async () => {
+    hookApi.list.mockResolvedValue({
+      hooks: [
+        {
+          id: 'dh_9',
+          label: 'nightly',
+          targetKind: 'app',
+          targetId: 'ctr_1',
+          teamId: 'team-1',
+          cellId: 'local',
+          createdAt: '2026-12-15T00:00:00Z',
+          lastUsedAt: '2026-12-16T00:00:00Z',
+          revokedAt: null,
+        },
+      ],
+    })
+    useI18n().setLocale('zh-CN')
+    const dateFormat = vi.spyOn(Date.prototype, 'toLocaleString')
+    try {
+      mountCard({
+        kind: 'container',
+        cell: 'local',
+        teamId: 'team-1',
+        name: 'web',
+        environment: 'production',
+      })
+      await flushPromises()
+      expect(dateFormat.mock.calls.some((args) => args[0] === 'zh-CN')).toBe(true)
+    } finally {
+      dateFormat.mockRestore()
+    }
   })
 
   it('copies a curl with a placeholder credential, never a real key', async () => {

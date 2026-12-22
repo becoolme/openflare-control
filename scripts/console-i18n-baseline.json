@@ -68,9 +68,6 @@
     "components/D1WriterView.vue": {
       "template": 10
     },
-    "components/DeployHookCard.vue": {
-      "template": 1
-    },
     "components/DoAlarmsView.vue": {
       "template": 22
     },
@@ -88,9 +85,6 @@
     },
     "components/RuntimeSettings.vue": {
       "template": 2
-    },
-    "components/SecurityApiKeys.vue": {
-      "template": 4
     },
     "components/SecuritySessions.vue": {
       "template": 13
@@ -148,9 +142,6 @@
     },
     "pages/alerts.vue": {
       "template": 31
-    },
-    "pages/api-keys.vue": {
-      "template": 18
     },
     "pages/apps/[name].vue": {
       "template": 11
