@@ -28,6 +28,8 @@ function consoleRoutes(namespace: string) {
     // public account pages: an unknown link renders their invalid state
     '/invite/[token]': '/invite/ofi_' + '0'.repeat(64),
     '/reset-password/[token]': '/reset-password/ofr_' + '0'.repeat(64),
+    // catch-all: an unknown console path renders the not-found page
+    '/[...slug]': '/no-such-console-page',
   }
   const paths = new Set<string>()
   for (const file of readdirSync(resolve('app/pages'), { recursive: true, encoding: 'utf8' })) {

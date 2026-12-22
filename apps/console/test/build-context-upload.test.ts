@@ -58,6 +58,14 @@ maybe('build-context upload integration', () => {
       (await consoleApi('POST', '/api/v1/teams', { teamId: team, name: 'packer' })).status
     ).toBe(201)
 
+    // Image builds depend on the apps feature, which needs a cell that reports
+    // standalone containers. Report it, then let the feature read refresh.
+    await harness.pool.query(
+      "update plane_cells set capabilities=coalesce(capabilities,'{}'::jsonb)||$1::jsonb where cell_id=$2",
+      [JSON.stringify({ standaloneContainers: true }), cell]
+    )
+    expect((await consoleApi('GET', '/api/v1/features')).status).toBe(200)
+
     const settings = await consoleApi('GET', '/api/v1/image-builds/settings')
     expect(settings.status).toBe(200)
     expect(settings.body.data.enabled).toBe(true)
