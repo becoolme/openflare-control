@@ -198,7 +198,9 @@ see the scale envelope above.
 
 [`docs/openapi.json`](openapi.json) is an OpenAPI 3.1 description of every
 stable `/api/v1` operation. The running plane serves the same bytes at
-`GET /api/v1/openapi.json`.
+`GET /api/v1/openapi.json` while every optional feature is enabled. Operations
+owned by an explicitly disabled feature are omitted from the runtime document
+until the feature is re-enabled; core operations remain documented.
 
 - **Source.** It is generated from the live Hono route table, so a registered
   route cannot be missing from it. The request bodies of the typed operations
