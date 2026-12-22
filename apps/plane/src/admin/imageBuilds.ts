@@ -34,6 +34,7 @@ import {
 import { jsonbTextByteLength } from '../jsonbText.js'
 import { completeImageBuild } from '../imageBuildCompletion.js'
 import { auditHint } from '../audit.js'
+import { imageBuildsFeatureEnabled } from '../featureGates.js'
 import { Redactor, sanitizeJson } from '../redaction.js'
 import { type AdminDeps, parse, readJson } from './context.js'
 
@@ -96,7 +97,7 @@ const failBody = attemptBody
   .strict()
 
 function imageBuildsEnabled(deps: AdminDeps): boolean {
-  return deps.imageBuilds?.enabled === true
+  return imageBuildsFeatureEnabled(deps)
 }
 
 function assertImageBuildsEnabled(deps: AdminDeps): void {

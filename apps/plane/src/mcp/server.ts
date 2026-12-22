@@ -32,6 +32,11 @@ import {
   type McpAccessPolicy,
 } from './access.js'
 import { buildOpenApiDocument } from '../openapi/document.js'
+import {
+  filterManagementCatalogForFeatures,
+  mcpToolVisible,
+  type FeatureGateState,
+} from '../featureGates.js'
 import { runInQuickJsSandbox, SandboxError, type ManagementApiRequest } from './sandbox.js'
 import { truncateResponse } from './truncate.js'
 
@@ -1089,7 +1094,8 @@ export function createMcpApp(
   adminApp: Hono,
   catalog: ManagementCatalog,
   deps: McpPrincipalDeps,
-  config: McpOauthConfig
+  config: McpOauthConfig,
+  featureFlags?: FeatureGateState
 ): Hono {
   const app = new Hono()
   const access: McpExecuteAccess = {
@@ -1122,11 +1128,16 @@ export function createMcpApp(
   ): Promise<T> =>
     sandboxLimiter.run(`${token.principalType}:${token.principalId}`, operation, opts)
 
+  const featureCatalog = (): ManagementCatalog =>
+    filterManagementCatalogForFeatures(catalog, featureFlags)
+  const visibleTools = (): ReturnType<typeof toolDefinitions> =>
+    toolDefinitions().filter((tool) => mcpToolVisible(featureFlags, tool.name))
+
   const operationsForPrincipal = async (
     token: OAuthTokenRecord
   ): Promise<Map<string, ManagementCatalog['operations'][number]>> => {
     const filtered = await filterManagementCatalogForPrincipal(
-      catalog,
+      featureCatalog(),
       {
         type: token.principalType,
         id: token.principalId,
@@ -1222,7 +1233,7 @@ export function createMcpApp(
         return c.json(jsonRpcResult(message.id, {}))
       }
       if (method === 'tools/list') {
-        return c.json(jsonRpcResult(message.id, { tools: toolDefinitions() }))
+        return c.json(jsonRpcResult(message.id, { tools: visibleTools() }))
       }
       if (method === 'resources/list') {
         return c.json(
@@ -1303,6 +1314,9 @@ export function createMcpApp(
       const parsed = parseToolCall(message.params)
       if ('error' in parsed) return c.json(jsonRpcError(message.id, -32602, parsed.error), 200)
       try {
+        if (!mcpToolVisible(featureFlags, parsed.name)) {
+          throw Object.assign(new Error(`unknown tool: ${parsed.name}`), { unknownTool: true })
+        }
         return c.json(
           jsonRpcResult(
             message.id,
@@ -1310,7 +1324,7 @@ export function createMcpApp(
               parsed.name,
               parsed.input,
               adminApp,
-              catalog,
+              featureCatalog(),
               access,
               token,
               deps,

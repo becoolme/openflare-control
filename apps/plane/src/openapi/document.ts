@@ -279,7 +279,13 @@ export interface OpenApiDocument extends Json {
 
 export function buildOpenApiDocument(
   app: Hono,
-  options: { includeExcluded?: boolean } = {}
+  options: {
+    includeExcluded?: boolean
+    /** Dynamic visibility filter (for example feature state). Registration
+     * completeness is still validated against the full route table; this only
+     * decides which registered operations are emitted. */
+    visibleRoute?: (method: string, path: string) => boolean
+  } = {}
 ): OpenApiDocument {
   const defs: Record<string, Json> = {}
   const paths: Record<string, Record<string, Json>> = {}
@@ -287,8 +293,11 @@ export function buildOpenApiDocument(
   const allRoutes = managementRoutes(app)
   const paginationErrors = paginationDecisionErrors(allRoutes)
   if (paginationErrors.length) throw new Error(paginationErrors.join('\n'))
-  const routes = allRoutes
-    .filter((r) => options.includeExcluded === true || !isExcluded(r.method, r.path))
+  const registeredRoutes = allRoutes.filter(
+    (r) => options.includeExcluded === true || !isExcluded(r.method, r.path)
+  )
+  const routes = registeredRoutes
+    .filter((r) => options.visibleRoute?.(r.method, r.path) !== false)
     .sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method))
   for (const { method, path } of routes) {
     const op = operation(method, path, defs)
@@ -300,7 +309,7 @@ export function buildOpenApiDocument(
   }
   for (const key of Object.keys(contracts)) {
     const [method, path] = key.split(' ') as [string, string]
-    if (!routes.some((r) => r.method === method && r.path === path))
+    if (!registeredRoutes.some((r) => r.method === method && r.path === path))
       throw new Error(`OpenAPI contract for unregistered route: ${key}`)
   }
   return {
@@ -384,6 +393,10 @@ export function buildOpenApiDocument(
               properties: {
                 code: { type: 'string' },
                 message: { type: 'string' },
+                feature: {
+                  type: 'string',
+                  description: 'OF_FEATURE_DISABLED: the disabled feature id.',
+                },
                 action: {
                   type: 'string',
                   description: 'OF_STEP_UP_REQUIRED: the step-up action id to confirm.',

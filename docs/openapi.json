@@ -70345,6 +70345,10 @@
               "message": {
                 "type": "string"
               },
+              "feature": {
+                "type": "string",
+                "description": "OF_FEATURE_DISABLED: the disabled feature id."
+              },
               "action": {
                 "type": "string",
                 "description": "OF_STEP_UP_REQUIRED: the step-up action id to confirm."

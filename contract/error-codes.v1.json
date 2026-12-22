@@ -1185,6 +1185,11 @@
       "grandfathered": true
     },
     {
+      "code": "OF_FEATURE_DISABLED",
+      "meaning": "The operation belongs to an optional feature that is disabled or unavailable on this installation.",
+      "stability": "contract"
+    },
+    {
       "code": "OF_FEATURE_CONFLICT",
       "meaning": "Feature override revision does not match the current database state; read the feature again before retrying.",
       "stability": "contract"

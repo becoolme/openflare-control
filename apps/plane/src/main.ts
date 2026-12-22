@@ -1,5 +1,6 @@
 import { RuntimeSettings } from './runtimeSettings.js'
 import { FeatureFlags } from './featureFlags.js'
+import { planeJobMayRun } from './featureGates.js'
 import { settingGroups } from './settingGroups.js'
 import { logStoreConfigFromEnv } from './logstore/config.js'
 import { DEFAULT_JOB_SWEEP_MS, startJobSweeper } from './jobSweeper.js'
@@ -645,8 +646,13 @@ const runPlaneJob = <T>(
   jobName: string,
   work: () => Promise<T>,
   opts?: { intervalMs?: number }
-): Promise<T | undefined> =>
-  planeJobRunner.run(
+): Promise<T | undefined> => {
+  // Feature ownership is registry data, but the decision is evaluated at
+  // every tick rather than captured at boot. `pause` jobs do not even compete
+  // for leadership while off; `continue` jobs deliberately reach the runner so
+  // renewal, retention, backup and migration cleanup can finish existing work.
+  if (!planeJobMayRun(featureFlags, jobName)) return Promise.resolve(undefined)
+  return planeJobRunner.run(
     jobName,
     async () => {
       // Duration histogram for passes that actually ran. Overlapping ticks
@@ -668,6 +674,7 @@ const runPlaneJob = <T>(
     },
     opts
   )
+}
 
 // Notifications: SMTP is optional (email channels are refused without it);
 // plain-http webhook targets are a test/dev escape hatch only.
@@ -962,6 +969,7 @@ const tableGrowthSampler =
 // Image-build queue gauges (depth and oldest-queued age per cell), sampled
 // from the queue table into the cell metrics bucket.
 const imageBuildQueueSampler = startImageBuildQueueSampler(pool, metrics, {
+  runJob: (work, intervalMs) => runPlaneJob('image-build-queue-metrics', work, { intervalMs }),
   log: (msg, extra) =>
     logPlaneEvent('error', msg, extra ? { details: extra as Record<string, unknown> } : {}),
   reportError: (error) => reportError(error, { exporter: errorExporter }),

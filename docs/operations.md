@@ -657,13 +657,16 @@ read (`GET .../deployment-state?revision=`) exposes the publication's
 ### Container build uploads
 
 Image-build upload intake, upload-backed deployment enqueue and runner claims
-are disabled unless `PLANE_IMAGE_BUILDS=1`. While disabled, those requests fail
-closed with `409 OF_IMAGE_BUILDS_DISABLED`; already claimed builds retain
-attempt-fenced access to heartbeat, state, context, logs, completion and
-terminal reports so they can finish or be canceled explicitly.
-`GET /api/v1/image-builds/settings` reports the same flag and the configured
-upload limits so the console and the CLI can show the disabled state before
-packing a context.
+require the pipeline to be provisioned with `PLANE_IMAGE_BUILDS=1` and the
+`imageBuilds` feature to be on. Without provisioning the feature resolves as
+unavailable and those admission requests fail closed with
+`409 OF_IMAGE_BUILDS_DISABLED`. An explicit feature override hides the
+feature-owned management routes with `404 OF_FEATURE_DISABLED` instead. Already
+claimed builds retain attempt-fenced access to heartbeat, state, context, logs,
+completion and terminal reports so they can finish.
+`GET /api/v1/image-builds/settings` reports the effective availability and the
+configured upload limits so the console and the CLI can show the disabled state
+before packing a context.
 
 - `PLANE_CONTAINER_UPLOAD_DIR` (default `./data/container-uploads`): dedicated,
   plane-private object store for gzip-compressed build contexts, separate from
@@ -693,9 +696,9 @@ path is the attempt-fenced internal runner context endpoint described below.
 
 The pull-model runner endpoints live under `/api/internal/image-builds` and
 require a dedicated bearer credential; neither the admin token nor the
-git-runner token is accepted. `POST /jobs/claim` is closed unless
-`PLANE_IMAGE_BUILDS=1`; the other attempt-fenced endpoints stay available for
-builds already leased when the flag is turned off.
+git-runner token is accepted. `POST /jobs/claim` is closed while the
+`imageBuilds` feature is unavailable or off; the other attempt-fenced endpoints
+stay available for builds already leased when new work is disabled.
 
 - `PLANE_BUILD_RUNNER_TOKEN` or `PLANE_BUILD_RUNNER_TOKEN_FILE`: scoped runner
   credential. When set it must be at least 32 characters and distinct from both

@@ -365,6 +365,33 @@ describe('startImageBuildQueueSampler', () => {
     expect(calls).toBe(3)
   })
 
+  it('runs each tick through the provided job runner so a gate can skip the sample', async () => {
+    let admitted = false
+    let runnerCalls = 0
+    let queryCalls = 0
+    const pool: ImageBuildQueueQueryable = {
+      query: async () => {
+        queryCalls++
+        return { rows: [] }
+      },
+    }
+    const handle = startImageBuildQueueSampler(pool, store, {
+      intervalMs: 1000,
+      runJob: async (work) => {
+        runnerCalls++
+        if (admitted) await work()
+      },
+    })
+    expect(runnerCalls).toBe(1)
+    expect(queryCalls).toBe(0)
+
+    admitted = true
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(runnerCalls).toBe(2)
+    expect(queryCalls).toBe(1)
+    handle.stop()
+  })
+
   it('never throws out of the timer when the pool fails', async () => {
     const pool: ImageBuildQueueQueryable = {
       query: async () => {
