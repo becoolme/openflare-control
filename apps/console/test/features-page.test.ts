@@ -282,6 +282,33 @@ describe('features settings page', () => {
     ])
   })
 
+  it('shows a saving state while a write is in progress', async () => {
+    let current = feature('previews', { status: 'off', overridden: true, revision: 4 })
+    let finishWrite: () => void = () => undefined
+    const writing = new Promise<void>((resolve) => {
+      finishWrite = resolve
+    })
+    apiMock.mockImplementation(async (path: string, options: Record<string, unknown> = {}) => {
+      if (path === '/api/v1/features' && !options.method) return { features: [current] }
+      if (path === '/api/v1/system/features/previews' && options.method === 'PUT') {
+        await writing
+        current = feature('previews', { overridden: true, revision: 5 })
+        return { feature: current }
+      }
+      throw new Error(`unexpected consoleApi: ${options.method ?? 'GET'} ${path}`)
+    })
+    const wrapper = await mountPage()
+
+    await wrapper.get('[data-test="switch-feature-previews"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-test="feature-row-previews"]').text()).toContain('Saving…')
+    expect(wrapper.get('[data-test="feature-row-previews"]').text()).not.toContain('Checking…')
+
+    finishWrite()
+    await flushPromises()
+    expect(wrapper.get('[data-test="feature-row-previews"]').text()).toContain('On')
+  })
+
   it('confirms when reset to default would disable an overridden feature', async () => {
     let current = feature('previews', { overridden: true, default: false, revision: 4 })
     const writes: unknown[] = []

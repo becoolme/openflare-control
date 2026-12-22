@@ -198,9 +198,8 @@ function capabilityChecking(feature: AdminFeature): boolean {
 }
 
 function statusText(feature: AdminFeature): string {
-  if (activeWriteId.value === feature.id || capabilityChecking(feature)) {
-    return t('featuresSettings.checking')
-  }
+  if (activeWriteId.value === feature.id) return t('common.saving')
+  if (capabilityChecking(feature)) return t('featuresSettings.checking')
   if (feature.status === 'on') return t('featuresSettings.status.on')
   if (feature.status === 'off') {
     return feature.overridden
