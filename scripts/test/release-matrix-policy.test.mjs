@@ -182,6 +182,38 @@ function checkPolicy(workflows) {
     commands(pipeline).includes('node scripts/e2e-build-fixtures.mjs'),
     'build pipeline lane must run the framework fixture e2e script'
   )
+  // Issue #2278 regression coverage: the real lane exercises the installer
+  // bare-host registry form, including the in-network HTTPS default port,
+  // rather than only the legacy host:5000 shape. dockerd's default-port
+  // certs.d directory and the lane-only loopback 443 publish must move with
+  // that endpoint shape.
+  assert.equal(pipeline.env.PLANE_BUILD_REGISTRY_HOST, 'registry.openflare.test')
+  assert.equal(
+    pipeline.env.PLANE_BUILD_REGISTRY_HOSTNAME,
+    'registry.openflare.test',
+    'the lane must keep the installer-generated bare-name alias wiring'
+  )
+  assert.equal(pipeline.env.BUILD_PIPELINE_REGISTRY_HOST, 'registry.openflare.test')
+  assert.match(
+    commands(pipeline),
+    /certs\.d\/registry\.openflare\.test\/ca\.crt/,
+    'bare-host lane must configure dockerd default-port registry trust'
+  )
+  assert.doesNotMatch(
+    commands(pipeline),
+    /certs\.d\/registry\.openflare\.test:5000/,
+    'bare-host lane must not configure only the legacy explicit-port registry trust'
+  )
+  const buildPipelineOverlay = parse(
+    readFileSync(
+      new URL('../../.github/docker-compose.build-pipeline.yml', import.meta.url),
+      'utf8'
+    )
+  )
+  assert.ok(
+    (buildPipelineOverlay.services?.['build-registry']?.ports ?? []).includes('127.0.0.1:443:443'),
+    'bare-host lane must publish the shim on loopback 443 for the host-network cell'
+  )
   assert.match(
     pipeline.env.COMPOSE_PROFILES,
     /(?:^|,)gitdeploy(?:,|$)/,

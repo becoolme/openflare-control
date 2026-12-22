@@ -176,13 +176,14 @@ jobs:
       OPENFLARE_CONTAINER_AGENT_IMAGE: openflare-container-agent:local
       OF_CONTAINER_INTERCEPTOR_IMAGE: cloudflare/proxy-everything@sha256:2ad982cde47939c10567677746361c7d5cccd029c75a4ab109860e2323bc7608
       # First-party registry for this lane: a private-CA cert for the test
-      # hostname, minted in the secrets step below. The host port stays the
-      # loopback default; the cell reaches it through the /etc/hosts entry
-      # the secrets step adds, dockerd through its certs.d CA.
+      # hostname, minted in the secrets step below. The registry deliberately
+      # uses the production bare-host form; the test-only compose overlay
+      # publishes loopback 443, the cell reaches it through the /etc/hosts
+      # entry the secrets step adds, and dockerd trusts it through certs.d.
       PLANE_IMAGE_BUILDS: '1'
-      PLANE_BUILD_REGISTRY_HOST: registry.openflare.test:5000
+      PLANE_BUILD_REGISTRY_HOST: registry.openflare.test
       PLANE_BUILD_REGISTRY_HOSTNAME: registry.openflare.test
-      BUILD_PIPELINE_REGISTRY_HOST: registry.openflare.test:5000
+      BUILD_PIPELINE_REGISTRY_HOST: registry.openflare.test
       PLANE_BUILD_RUNNER_TOKEN_FILE: /run/secrets/build_runner_token
       PLANE_BUILD_REGISTRY_CREDENTIAL_SECRET_FILE: /run/secrets/build_registry_credential_secret
       # Framework fixture lane (#548): a local GitHub App identity and the
@@ -322,13 +323,13 @@ jobs:
             echo "GIT_RUNNER_WORKSPACE_ROOT=$OPENFLARE_CONFIG_ROOT/git-runner-workspace"
           } >> "$GITHUB_ENV"
           # The cell runs in the host network namespace: resolve the lane
-          # registry hostname to the shim's published loopback port and
+          # registry hostname to the shim's published loopback HTTPS port and
           # teach dockerd to trust the lane CA before the gVisor step
-          # restarts it.
+          # restarts it. The bare hostname uses the default-port certs.d key.
           echo '127.0.0.1 registry.openflare.test' | sudo tee -a /etc/hosts >/dev/null
-          sudo mkdir -p /etc/docker/certs.d/registry.openflare.test:5000
+          sudo mkdir -p /etc/docker/certs.d/registry.openflare.test
           sudo cp "$OPENFLARE_CONFIG_ROOT/build-registry-ca.crt" \
-            /etc/docker/certs.d/registry.openflare.test:5000/ca.crt
+            /etc/docker/certs.d/registry.openflare.test/ca.crt
       - name: Install gVisor (runsc) and register it with dockerd
         run: |
           set -euo pipefail
