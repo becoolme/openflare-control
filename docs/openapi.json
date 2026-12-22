@@ -242,7 +242,9 @@
                         "flagship:read",
                         "flagship:write",
                         "system:read",
-                        "system:write"
+                        "system:write",
+                        "features:read",
+                        "features:write"
                       ]
                     }
                   },
@@ -502,7 +504,9 @@
                         "flagship:read",
                         "flagship:write",
                         "system:read",
-                        "system:write"
+                        "system:write",
+                        "features:read",
+                        "features:write"
                       ]
                     }
                   },
@@ -47920,6 +47924,183 @@
         "x-mcp": true
       }
     },
+    "/api/v1/features": {
+      "get": {
+        "operationId": "get_features",
+        "summary": "Resolve installation feature state",
+        "description": "Any authenticated principal may read the effective feature state. Administrator-shaped credentials receive status, unavailable reason, stage, default, override marker and revision; member principals receive only feature ids and whether each feature is on.",
+        "tags": [
+          "management"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "features": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "status": {
+                                    "type": "string",
+                                    "enum": [
+                                      "on",
+                                      "off",
+                                      "unavailable"
+                                    ]
+                                  },
+                                  "reason": {
+                                    "type": "object",
+                                    "properties": {
+                                      "code": {
+                                        "type": "string",
+                                        "enum": [
+                                          "dependency_off",
+                                          "not_installed",
+                                          "capability_missing",
+                                          "capability_unknown"
+                                        ]
+                                      },
+                                      "featureIds": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "check": {
+                                        "type": "string"
+                                      },
+                                      "missingKeys": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "cells": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      }
+                                    },
+                                    "required": [
+                                      "code"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "overridden": {
+                                    "type": "boolean"
+                                  },
+                                  "default": {
+                                    "type": "boolean"
+                                  },
+                                  "stage": {
+                                    "type": "string",
+                                    "enum": [
+                                      "stable",
+                                      "beta",
+                                      "labs",
+                                      "deprecated"
+                                    ]
+                                  },
+                                  "revision": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "status",
+                                  "overridden",
+                                  "default",
+                                  "stage",
+                                  "revision"
+                                ],
+                                "additionalProperties": false
+                              }
+                            }
+                          },
+                          "required": [
+                            "features"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "features": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "on": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "on"
+                                ],
+                                "additionalProperties": false
+                              }
+                            }
+                          },
+                          "required": [
+                            "features"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "features:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "features:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        },
+        "x-mcp": true
+      }
+    },
     "/api/v1/git-deploy/available-installations": {
       "get": {
         "operationId": "get_git_deploy_available_installations",
@@ -55131,6 +55312,221 @@
         "x-openflare-master-only": true,
         "x-openflare-typed": true,
         "x-mcp": true
+      }
+    },
+    "/api/v1/system/features/{id}": {
+      "put": {
+        "operationId": "put_system_features_by_id",
+        "summary": "Set or clear an instance feature override (master only)",
+        "description": "Compare-and-swap one instance feature override. `enabled: null` clears the override. Enabling evaluates registry dependencies, provisioning and cell capabilities and answers 409 `OF_FEATURE_UNAVAILABLE` with the resolver reason when unmet; a stale revision answers 409 `OF_FEATURE_CONFLICT`. Disabling returns an impact summary for resources that continue running.",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "enabled",
+                  "revision"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "feature": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "on",
+                                "off",
+                                "unavailable"
+                              ]
+                            },
+                            "reason": {
+                              "type": "object",
+                              "properties": {
+                                "code": {
+                                  "type": "string",
+                                  "enum": [
+                                    "dependency_off",
+                                    "not_installed",
+                                    "capability_missing",
+                                    "capability_unknown"
+                                  ]
+                                },
+                                "featureIds": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "check": {
+                                  "type": "string"
+                                },
+                                "missingKeys": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "cells": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "required": [
+                                "code"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "overridden": {
+                              "type": "boolean"
+                            },
+                            "default": {
+                              "type": "boolean"
+                            },
+                            "stage": {
+                              "type": "string",
+                              "enum": [
+                                "stable",
+                                "beta",
+                                "labs",
+                                "deprecated"
+                              ]
+                            },
+                            "revision": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "status",
+                            "overridden",
+                            "default",
+                            "stage",
+                            "revision"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "impact": {
+                          "type": "object",
+                          "properties": {
+                            "message": {
+                              "type": "string"
+                            },
+                            "counts": {
+                              "type": "object",
+                              "properties": {
+                                "existingApps": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "activeBuilds": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "activeBindings": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "livePreviews": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "registeredClients": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "message",
+                            "counts"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "feature"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
       }
     },
     "/api/v1/system/settings": {

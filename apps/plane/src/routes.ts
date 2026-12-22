@@ -47,10 +47,13 @@ import {
   type ErrorExportQueue,
 } from './observability.js'
 import { StepUpRequiredError } from './stepUp/enforce.js'
+import { FeatureUnavailableError } from './featureFlags.js'
 import { isDatabaseBusyError } from './dbPool.js'
 
 export interface AppDeps {
   runtimeSettings?: import('./runtimeSettings.js').RuntimeSettings
+  /** Database-backed feature override resolver used by the management API. */
+  featureFlags?: import('./featureFlags.js').FeatureFlags
   store: OfControlStore
   pool: Pool
   /** Bound on contended advisory-lock waits (PLANE_DB_ADVISORY_LOCK_TIMEOUT_MS). */
@@ -244,6 +247,7 @@ export function errorResponse(c: Context, error: unknown, exporter?: ErrorExport
           code: error.errorCode ?? 'REQUEST_REJECTED',
           message: error.message,
           ...(error instanceof StepUpRequiredError ? error.responseFields : {}),
+          ...(error instanceof FeatureUnavailableError ? error.responseFields : {}),
         },
         errorId: report.errorId,
       },

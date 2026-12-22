@@ -1185,6 +1185,21 @@
       "grandfathered": true
     },
     {
+      "code": "OF_FEATURE_CONFLICT",
+      "meaning": "Feature override revision does not match the current database state; read the feature again before retrying.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_FEATURE_UNAVAILABLE",
+      "meaning": "Feature cannot be enabled because its dependencies, provisioning or host capabilities are unavailable.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_FEATURES_UNAVAILABLE",
+      "meaning": "Feature state service is unavailable in this control-plane process.",
+      "stability": "contract"
+    },
+    {
       "code": "OF_FEATURE_TOKEN",
       "meaning": "",
       "stability": "undecided",

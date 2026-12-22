@@ -8627,6 +8627,117 @@
     },
     {
       "schemaVersion": 1,
+      "id": "features",
+      "version": 1,
+      "owner": "features",
+      "operations": [
+        {
+          "id": "system.features.get",
+          "method": "GET",
+          "path": "/api/v1/features",
+          "owner": "features",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "source": "admin/features.ts#registerFeatures",
+          "input": [],
+          "evidence": [
+            "apps/plane/src/featureFlags.e2e.test.ts"
+          ],
+          "description": "Resolved installation feature state. Administrators receive status, unavailable reason, stage, default, override marker and revision; member principals receive only the feature id and whether it is on."
+        },
+        {
+          "id": "system.features.update",
+          "method": "PUT",
+          "path": "/api/v1/system/features/{id}",
+          "owner": "features",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "source": "admin/features.ts#registerFeatures",
+          "input": [],
+          "evidence": [
+            "apps/plane/src/featureFlags.e2e.test.ts"
+          ],
+          "description": "Compare-and-swap one instance feature override. `enabled: null` clears the override; enabling evaluates registry dependencies, provisioning and capabilities and disabling returns an impact summary."
+        }
+      ],
+      "inputCoverage": [
+        {
+          "operation": "system.features.update",
+          "method": "PUT",
+          "path": "/api/v1/system/features/{id}",
+          "owner": "features",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "io": "body",
+          "fields": [
+            "enabled",
+            "revision"
+          ],
+          "evidence": "apps/plane/src/featureFlags.e2e.test.ts"
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "system.features.get",
+          "method": "GET",
+          "path": "/api/v1/features",
+          "owner": "features",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "fields": [
+            "<root>",
+            "features[].id",
+            "features[].status",
+            "features[].reason.code",
+            "features[].reason.featureIds[]",
+            "features[].reason.check",
+            "features[].reason.missingKeys[]",
+            "features[].reason.cells[]",
+            "features[].overridden",
+            "features[].default",
+            "features[].stage",
+            "features[].revision"
+          ],
+          "evidence": "apps/plane/src/featureFlags.e2e.test.ts"
+        },
+        {
+          "operation": "system.features.update",
+          "method": "PUT",
+          "path": "/api/v1/system/features/{id}",
+          "owner": "features",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "fields": [
+            "feature.id",
+            "feature.status",
+            "feature.reason.code",
+            "feature.reason.featureIds[]",
+            "feature.reason.check",
+            "feature.reason.missingKeys[]",
+            "feature.reason.cells[]",
+            "feature.overridden",
+            "feature.default",
+            "feature.stage",
+            "feature.revision",
+            "impact.message",
+            "impact.counts.existingApps",
+            "impact.counts.activeBuilds",
+            "impact.counts.activeBindings",
+            "impact.counts.livePreviews",
+            "impact.counts.registeredClients"
+          ],
+          "evidence": "apps/plane/src/featureFlags.e2e.test.ts"
+        }
+      ],
+      "file": "features.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "git-detection-preview",
       "version": 1,
       "owner": "git-deploy",
@@ -21738,6 +21849,36 @@
         "apps/plane/src/tlsMaterializer.test.ts"
       ],
       "description": "Private certificate material consumed by the trusted cell-side tls-materializer. Excluded from the public OpenAPI document because it carries decrypted private keys."
+    },
+    {
+      "id": "system.features.get",
+      "method": "GET",
+      "path": "/api/v1/features",
+      "owner": "features",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "source": "admin/features.ts#registerFeatures",
+      "input": [],
+      "evidence": [
+        "apps/plane/src/featureFlags.e2e.test.ts"
+      ],
+      "description": "Resolved installation feature state. Administrators receive status, unavailable reason, stage, default, override marker and revision; member principals receive only the feature id and whether it is on."
+    },
+    {
+      "id": "system.features.update",
+      "method": "PUT",
+      "path": "/api/v1/system/features/{id}",
+      "owner": "features",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "source": "admin/features.ts#registerFeatures",
+      "input": [],
+      "evidence": [
+        "apps/plane/src/featureFlags.e2e.test.ts"
+      ],
+      "description": "Compare-and-swap one instance feature override. `enabled: null` clears the override; enabling evaluates registry dependencies, provisioning and capabilities and disabling returns an impact summary."
     },
     {
       "id": "installation-update.start",
@@ -109380,7 +109521,9 @@
             "flagship:read",
             "flagship:write",
             "system:read",
-            "system:write"
+            "system:write",
+            "features:read",
+            "features:write"
           ]
         },
         "values": [
@@ -109436,7 +109579,9 @@
           "flagship:read",
           "flagship:write",
           "system:read",
-          "system:write"
+          "system:write",
+          "features:read",
+          "features:write"
         ]
       },
       "base": {
@@ -109533,7 +109678,9 @@
             "flagship:read",
             "flagship:write",
             "system:read",
-            "system:write"
+            "system:write",
+            "features:read",
+            "features:write"
           ]
         },
         "values": [
@@ -109589,7 +109736,9 @@
           "flagship:read",
           "flagship:write",
           "system:read",
-          "system:write"
+          "system:write",
+          "features:read",
+          "features:write"
         ]
       },
       "base": {
@@ -109683,7 +109832,9 @@
             "flagship:read",
             "flagship:write",
             "system:read",
-            "system:write"
+            "system:write",
+            "features:read",
+            "features:write"
           ]
         },
         "values": [
@@ -109739,7 +109890,9 @@
           "flagship:read",
           "flagship:write",
           "system:read",
-          "system:write"
+          "system:write",
+          "features:read",
+          "features:write"
         ]
       },
       "base": {
@@ -109833,7 +109986,9 @@
             "flagship:read",
             "flagship:write",
             "system:read",
-            "system:write"
+            "system:write",
+            "features:read",
+            "features:write"
           ]
         },
         "values": [
@@ -109889,7 +110044,9 @@
           "flagship:read",
           "flagship:write",
           "system:read",
-          "system:write"
+          "system:write",
+          "features:read",
+          "features:write"
         ]
       },
       "base": {
@@ -138270,7 +138427,9 @@
             "flagship:read",
             "flagship:write",
             "system:read",
-            "system:write"
+            "system:write",
+            "features:read",
+            "features:write"
           ]
         },
         "values": [
@@ -138326,7 +138485,9 @@
           "flagship:read",
           "flagship:write",
           "system:read",
-          "system:write"
+          "system:write",
+          "features:read",
+          "features:write"
         ]
       },
       "base": {
@@ -138423,7 +138584,9 @@
             "flagship:read",
             "flagship:write",
             "system:read",
-            "system:write"
+            "system:write",
+            "features:read",
+            "features:write"
           ]
         },
         "values": [
@@ -138479,7 +138642,9 @@
           "flagship:read",
           "flagship:write",
           "system:read",
-          "system:write"
+          "system:write",
+          "features:read",
+          "features:write"
         ]
       },
       "base": {
@@ -138573,7 +138738,9 @@
             "flagship:read",
             "flagship:write",
             "system:read",
-            "system:write"
+            "system:write",
+            "features:read",
+            "features:write"
           ]
         },
         "values": [
@@ -138629,7 +138796,9 @@
           "flagship:read",
           "flagship:write",
           "system:read",
-          "system:write"
+          "system:write",
+          "features:read",
+          "features:write"
         ]
       },
       "base": {
@@ -138723,7 +138892,9 @@
             "flagship:read",
             "flagship:write",
             "system:read",
-            "system:write"
+            "system:write",
+            "features:read",
+            "features:write"
           ]
         },
         "values": [
@@ -138779,7 +138950,9 @@
           "flagship:read",
           "flagship:write",
           "system:read",
-          "system:write"
+          "system:write",
+          "features:read",
+          "features:write"
         ]
       },
       "base": {
@@ -522834,6 +523007,327 @@
         "enabled": true,
         "maxExpiryDays": 1,
         "maxKeysPerMember": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_system_features_id.body.enabled.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/system/features/{id}",
+      "operationPart": "body",
+      "path": "enabled",
+      "derivedField": {
+        "path": "enabled",
+        "type": "boolean",
+        "optional": false,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "enabled": true,
+        "revision": 0
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "keep-null"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_system_features_id.body.enabled.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/system/features/{id}",
+      "operationPart": "body",
+      "path": "enabled",
+      "derivedField": {
+        "path": "enabled",
+        "type": "boolean",
+        "optional": false,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "enabled": true,
+        "revision": 0
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_system_features_id.body.enabled.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/system/features/{id}",
+      "operationPart": "body",
+      "path": "enabled",
+      "derivedField": {
+        "path": "enabled",
+        "type": "boolean",
+        "optional": false,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "enabled": true,
+        "revision": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_system_features_id.body.revision.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/system/features/{id}",
+      "operationPart": "body",
+      "path": "revision",
+      "derivedField": {
+        "path": "revision",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true
+        }
+      },
+      "base": {
+        "enabled": true,
+        "revision": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": -1,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_system_features_id.body.revision.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/system/features/{id}",
+      "operationPart": "body",
+      "path": "revision",
+      "derivedField": {
+        "path": "revision",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true
+        }
+      },
+      "base": {
+        "enabled": true,
+        "revision": 0
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 0
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 0
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_system_features_id.body.revision.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/system/features/{id}",
+      "operationPart": "body",
+      "path": "revision",
+      "derivedField": {
+        "path": "revision",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true
+        }
+      },
+      "base": {
+        "enabled": true,
+        "revision": 0
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_system_features_id.body.revision.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/system/features/{id}",
+      "operationPart": "body",
+      "path": "revision",
+      "derivedField": {
+        "path": "revision",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true
+        }
+      },
+      "base": {
+        "enabled": true,
+        "revision": 0
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_system_features_id.body.revision.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/system/features/{id}",
+      "operationPart": "body",
+      "path": "revision",
+      "derivedField": {
+        "path": "revision",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true
+        }
+      },
+      "base": {
+        "enabled": true,
+        "revision": 0
       },
       "input": {
         "kind": "invalid",

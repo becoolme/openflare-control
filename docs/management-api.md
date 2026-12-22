@@ -546,8 +546,8 @@ create call; the plane stores only its SHA-256. Keys can carry any combination
 of `<resource>:read` and `<resource>:write` scopes for `workers`, `kv`, `d1`,
 `r2`, `queues`, `k2`, `hyperdrive`, `pg`, `workflows`, `durable-objects`,
 `domains`, `cells`, `teams`, `backups`, `edge`, `git-deploy`, `assets`, `projects`,
-`containers`, `browser-run`, `notifications`, `log-exports`, `observability`, `vectorize`, `flagship` and
-`system`, or `*`
+`containers`, `browser-run`, `notifications`, `log-exports`, `observability`, `vectorize`, `flagship`,
+`features` and `system`, or `*`
 for full resource access. The scope each operation needs is published per
 operation in the [OpenAPI document](#openapi-document) as `x-openflare-scope`. Write does not imply read.
 `system` covers plane-wide system administration (`/api/v1/system/settings` and
@@ -555,8 +555,10 @@ operation in the [OpenAPI document](#openapi-document) as `x-openflare-scope`. W
 (`/api/v1/cron/preview` and `/api/v1/worker-compatibility` need `workers:read`,
 `/api/v1/metrics/host` needs `observability:read`, and
 `/api/v1/enrollment-info` needs `system:read`), and
-`/api/v1/backup-destinations` belongs to the `backups` resource. The
-master-only set and its classification are in
+`/api/v1/backup-destinations` belongs to the `backups` resource. `GET
+/api/v1/features` uses `features:read`; writes under `/api/v1/system/features`
+are installation policy and stay master-only even for `features:write` or `*`.
+The master-only set and its classification are in
 [security/authorization-inventory.md](security/authorization-inventory.md#master-only-classification).
 
 ### Member API keys

@@ -637,6 +637,12 @@ const ENTRIES: Record<StepUpCategory, readonly StepUpCatalogEntry[]> = {
       // recreates the runtime chain.
       ['POST /api/v1/system/update/scale-zero'],
     ],
+    [
+      'system.features.update',
+      'high',
+      'Change an installation feature',
+      ['PUT /api/v1/system/features/:id'],
+    ],
     ['backups.restore', 'critical', 'Restore a backup', []],
     ['backups.delete', 'high', 'Delete a backup', ['DELETE /api/v1/backups/:id']],
     [

@@ -38,6 +38,12 @@ import {
 } from '../../admin/volumeBackups.js'
 import { alertRuleInput, alertRulePatch } from '../../metrics/userRules.js'
 import { settingsInput, settingsResponse } from '../../runtimeSettings.js'
+import {
+  featureList,
+  featureMemberList,
+  featureUpdateInput,
+  featureUpdateResult,
+} from '../../featureFlags.js'
 import { analyticsQuery, analyticsSettingsInput } from '../../traffic/schema.js'
 import { MetricSeries, Op } from '../resourceSchemas.js'
 import {
@@ -222,6 +228,19 @@ export const platformContracts: Record<string, OperationContract> = {
     summary: 'Update a system settings group (admin only)',
     body: settingsInput,
     response: settingsResponse,
+  },
+  'GET /api/v1/features': {
+    summary: 'Resolve installation feature state',
+    description:
+      'Any authenticated principal may read the effective feature state. Administrator-shaped credentials receive status, unavailable reason, stage, default, override marker and revision; member principals receive only feature ids and whether each feature is on.',
+    response: z.union([featureList, featureMemberList]),
+  },
+  'PUT /api/v1/system/features/:id': {
+    summary: 'Set or clear an instance feature override (master only)',
+    description:
+      'Compare-and-swap one instance feature override. `enabled: null` clears the override. Enabling evaluates registry dependencies, provisioning and cell capabilities and answers 409 `OF_FEATURE_UNAVAILABLE` with the resolver reason when unmet; a stale revision answers 409 `OF_FEATURE_CONFLICT`. Disabling returns an impact summary for resources that continue running.',
+    body: featureUpdateInput,
+    response: featureUpdateResult,
   },
   'GET /api/v1/backups/settings': {
     summary: 'Get system backup settings',

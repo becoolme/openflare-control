@@ -880,6 +880,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/features"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/git-deploy/available-installations"
     },
     {
@@ -2013,6 +2017,10 @@
     {
       "method": "PUT",
       "path": "/api/v1/member-api-keys/policy"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/system/features/{id}"
     },
     {
       "method": "PUT",
@@ -29411,6 +29419,185 @@
       ]
     },
     {
+      "key": "GET /api/v1/features",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "<root>",
+          "type": "union",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "branches": [
+            [
+              {
+                "path": "features[].id",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "features[].status",
+                "type": "enum",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "values": [
+                    "on",
+                    "off",
+                    "unavailable"
+                  ]
+                },
+                "values": [
+                  "on",
+                  "off",
+                  "unavailable"
+                ]
+              },
+              {
+                "path": "features[].reason.code",
+                "type": "enum",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "values": [
+                    "dependency_off",
+                    "not_installed",
+                    "capability_missing",
+                    "capability_unknown"
+                  ]
+                },
+                "values": [
+                  "dependency_off",
+                  "not_installed",
+                  "capability_missing",
+                  "capability_unknown"
+                ]
+              },
+              {
+                "path": "features[].reason.featureIds[]",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "features[].reason.featureIds[]",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "features[].reason.check",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "features[].reason.missingKeys[]",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "features[].reason.missingKeys[]",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "features[].reason.cells[]",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "features[].reason.cells[]",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "features[].overridden",
+                "type": "boolean",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "features[].default",
+                "type": "boolean",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "features[].stage",
+                "type": "enum",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "values": [
+                    "stable",
+                    "beta",
+                    "labs",
+                    "deprecated"
+                  ]
+                },
+                "values": [
+                  "stable",
+                  "beta",
+                  "labs",
+                  "deprecated"
+                ]
+              },
+              {
+                "path": "features[].revision",
+                "type": "number",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "numberFormat": "safeint",
+                  "integer": true,
+                  "minimum": 0,
+                  "minimumInclusive": true
+                }
+              }
+            ],
+            [
+              {
+                "path": "features[].id",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "features[].on",
+                "type": "boolean",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
+              }
+            ]
+          ]
+        }
+      ]
+    },
+    {
       "key": "GET /api/v1/git-deploy/available-installations",
       "typed": true,
       "bodyFields": [],
@@ -36899,7 +37086,9 @@
               "flagship:read",
               "flagship:write",
               "system:read",
-              "system:write"
+              "system:write",
+              "features:read",
+              "features:write"
             ]
           },
           "values": [
@@ -36955,7 +37144,9 @@
             "flagship:read",
             "flagship:write",
             "system:read",
-            "system:write"
+            "system:write",
+            "features:read",
+            "features:write"
           ]
         },
         {
@@ -37018,7 +37209,9 @@
               "flagship:read",
               "flagship:write",
               "system:read",
-              "system:write"
+              "system:write",
+              "features:read",
+              "features:write"
             ]
           },
           "values": [
@@ -37074,7 +37267,9 @@
             "flagship:read",
             "flagship:write",
             "system:read",
-            "system:write"
+            "system:write",
+            "features:read",
+            "features:write"
           ]
         }
       ],
@@ -41324,7 +41519,9 @@
               "flagship:read",
               "flagship:write",
               "system:read",
-              "system:write"
+              "system:write",
+              "features:read",
+              "features:write"
             ]
           },
           "values": [
@@ -41380,7 +41577,9 @@
             "flagship:read",
             "flagship:write",
             "system:read",
-            "system:write"
+            "system:write",
+            "features:read",
+            "features:write"
           ]
         }
       ],
@@ -84825,6 +85024,251 @@
           "type": "string",
           "optional": false,
           "nullable": true,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "PUT /api/v1/system/features/{id}",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "enabled",
+          "type": "boolean",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "revision",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "feature.default",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "feature.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "feature.overridden",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "feature.reason.cells[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "feature.reason.cells[]",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "feature.reason.check",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "feature.reason.code",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "dependency_off",
+              "not_installed",
+              "capability_missing",
+              "capability_unknown"
+            ]
+          },
+          "values": [
+            "dependency_off",
+            "not_installed",
+            "capability_missing",
+            "capability_unknown"
+          ]
+        },
+        {
+          "path": "feature.reason.featureIds[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "feature.reason.featureIds[]",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "feature.reason.missingKeys[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "feature.reason.missingKeys[]",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "feature.revision",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true
+          }
+        },
+        {
+          "path": "feature.stage",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "stable",
+              "beta",
+              "labs",
+              "deprecated"
+            ]
+          },
+          "values": [
+            "stable",
+            "beta",
+            "labs",
+            "deprecated"
+          ]
+        },
+        {
+          "path": "feature.status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "on",
+              "off",
+              "unavailable"
+            ]
+          },
+          "values": [
+            "on",
+            "off",
+            "unavailable"
+          ]
+        },
+        {
+          "path": "impact.counts.activeBindings",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true
+          }
+        },
+        {
+          "path": "impact.counts.activeBuilds",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true
+          }
+        },
+        {
+          "path": "impact.counts.existingApps",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true
+          }
+        },
+        {
+          "path": "impact.counts.livePreviews",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true
+          }
+        },
+        {
+          "path": "impact.counts.registeredClients",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true
+          }
+        },
+        {
+          "path": "impact.message",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
           "defaulted": false
         }
       ]

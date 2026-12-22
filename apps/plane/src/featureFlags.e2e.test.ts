@@ -1,0 +1,506 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- JSON assertions in this e2e test */
+import { createHash, randomBytes } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { Pool } from 'pg'
+import { describe, expect, it } from 'vitest'
+import { createApp } from './routes.js'
+import { FeatureFlags } from './featureFlags.js'
+import { base32Decode, hotp, totpStep } from './mfa/totp.js'
+import { createSecretsCipher } from './secretsCipher.js'
+import { createPlaneStore } from './store.js'
+import { testMetricsStore } from './metrics/testing.js'
+
+const databaseUrl = process.env.DATABASE_URL
+const maybe = databaseUrl ? describe : describe.skip
+const ADMIN = 'feature-test-admin-token-0123456789abcdef'
+const PASSWORD = 'feature-test-console-password-0123456789abcdef'
+const SECRETS_KEY = 'feature-test-secrets-key-0000000000000001'
+const schemaSql = readFile(new URL('./schema.sql', import.meta.url), 'utf8')
+const sha256 = (value: string) => createHash('sha256').update(value).digest('hex')
+
+type Headers = Record<string, string>
+
+interface PlaneFixture {
+  app: ReturnType<typeof createApp>
+  pool: Pool
+  features: FeatureFlags
+  replica: FeatureFlags
+  call: (method: string, path: string, headers: Headers, body?: unknown) => Promise<any>
+}
+
+async function withPlane(
+  run: (fixture: PlaneFixture) => Promise<void>,
+  options: { provisioning?: Record<string, boolean>; consolePassword?: boolean } = {}
+) {
+  const schema = `features_${Date.now().toString(36)}_${randomBytes(4).toString('hex')}`
+  const pool = new Pool({
+    connectionString: databaseUrl,
+    options: '-c search_path=' + schema + ',public',
+  })
+  await pool.query('create schema ' + schema)
+  try {
+    await pool.query(await schemaSql)
+    const provisioning = {
+      imageBuildPipeline: true,
+      gitDeploymentPipeline: true,
+      ...options.provisioning,
+    }
+    const features = new FeatureFlags(pool, { provisioning })
+    const replica = new FeatureFlags(pool, { provisioning })
+    await features.refresh()
+    await replica.refresh()
+    const app = createApp({
+      pool,
+      secrets: createSecretsCipher(SECRETS_KEY),
+      adminToken: ADMIN,
+      ...(options.consolePassword ? { consolePassword: PASSWORD } : {}),
+      store: createPlaneStore(pool),
+      metrics: testMetricsStore(),
+      bundleStore: {
+        async put() {
+          throw Error()
+        },
+        async get() {
+          return null
+        },
+      },
+      featureFlags: features,
+    })
+    const call = async (method: string, path: string, headers: Headers, body?: unknown) => {
+      const res = await app.request(path, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+      })
+      const text = await res.text()
+      let json: any
+      try {
+        json = JSON.parse(text)
+      } catch {
+        // ignore: non-JSON responses keep body null; assertions read res.text instead
+        json = null
+      }
+      return { status: res.status, body: json, text }
+    }
+    await run({ app, pool, features, replica, call })
+  } finally {
+    await pool.query('drop schema ' + schema + ' cascade')
+    await pool.end()
+  }
+}
+
+const admin: Headers = { authorization: `Bearer ${ADMIN}`, 'content-type': 'application/json' }
+const session = (token: string): Headers => ({
+  authorization: `Session ${token}`,
+  'content-type': 'application/json',
+  'x-openflare-console-request': '1',
+})
+
+async function insertCell(pool: Pool, capabilities: Record<string, boolean> | null) {
+  await pool.query('insert into plane_cells(cell_id, cluster_id, capabilities) values($1,$2,$3)', [
+    'cell-a',
+    'cluster-a',
+    capabilities === null ? null : JSON.stringify(capabilities),
+  ])
+}
+
+async function insertMember(pool: Pool, login: string, credential: string) {
+  await pool.query('insert into plane_members(login, credential_hash) values($1,$2)', [
+    login,
+    sha256(credential),
+  ])
+}
+
+async function mintApiKey(fixture: PlaneFixture, scopes: string[]) {
+  const created = await fixture.call('POST', '/api/v1/api-keys', admin, {
+    label: `features-${scopes.join('-').replaceAll(':', '-')}`,
+    scopes,
+  })
+  expect(created.status, created.text).toBe(201)
+  return {
+    authorization: `Bearer ${created.body.data.key.token}`,
+    'content-type': 'application/json',
+  }
+}
+
+maybe('feature overrides e2e', () => {
+  it('serves the admin and member reads and scopes API-key access', async () => {
+    await withPlane(async (fixture) => {
+      const read = await fixture.call('GET', '/api/v1/features', admin)
+      expect(read.status, read.text).toBe(200)
+      const mcp = read.body.data.features.find((feature: any) => feature.id === 'mcp')
+      expect(mcp).toMatchObject({
+        status: 'on',
+        overridden: false,
+        default: true,
+        stage: 'stable',
+        revision: 0,
+      })
+
+      const memberCredential = 'ofm_' + randomBytes(32).toString('hex')
+      await insertMember(fixture.pool, 'feature-member', memberCredential)
+      const memberRead = await fixture.call('GET', '/api/v1/features', {
+        authorization: `Bearer ${memberCredential}`,
+      })
+      expect(memberRead.status, memberRead.text).toBe(200)
+      const memberMcp = memberRead.body.data.features.find((feature: any) => feature.id === 'mcp')
+      expect(memberMcp).toEqual({ id: 'mcp', on: true })
+      expect(memberMcp).not.toHaveProperty('status')
+      expect(memberMcp).not.toHaveProperty('revision')
+
+      const featuresRead = await mintApiKey(fixture, ['features:read'])
+      expect((await fixture.call('GET', '/api/v1/features', featuresRead)).status).toBe(200)
+      const otherKey = await mintApiKey(fixture, ['teams:read'])
+      expect((await fixture.call('GET', '/api/v1/features', otherKey)).status).toBe(403)
+    })
+  }, 90000)
+
+  it('writes overrides transactionally, conflicts on stale revisions and replicates on refresh', async () => {
+    await withPlane(async (fixture) => {
+      const path = '/api/v1/system/features/mcp'
+      const enable = await fixture.call('PUT', path, admin, { enabled: true, revision: 0 })
+      expect(enable.status, enable.text).toBe(200)
+      expect(enable.body.data.feature).toMatchObject({
+        id: 'mcp',
+        status: 'on',
+        overridden: true,
+        revision: 1,
+      })
+
+      const stale = await fixture.call('PUT', path, admin, { enabled: true, revision: 0 })
+      expect(stale.status).toBe(409)
+      expect(stale.body.error.code).toBe('OF_FEATURE_CONFLICT')
+
+      await fixture.pool.query(
+        `insert into plane_oauth_clients
+           (client_id, client_name, redirect_uris, grant_types, response_types)
+         values ('client-one', 'Client One', '[]'::jsonb, '[]'::jsonb, '[]'::jsonb)`
+      )
+      const disable = await fixture.call('PUT', path, admin, { enabled: false, revision: 1 })
+      expect(disable.status, disable.text).toBe(200)
+      expect(disable.body.data.feature).toMatchObject({ status: 'off', revision: 2 })
+      expect(disable.body.data.impact).toEqual({
+        message: 'Existing resources are not stopped by this override.',
+        counts: { registeredClients: 1 },
+      })
+
+      expect(fixture.replica.view().features.find((feature) => feature.id === 'mcp')?.status).toBe(
+        'on'
+      )
+      await fixture.replica.refresh()
+      expect(fixture.replica.view().features.find((feature) => feature.id === 'mcp')).toMatchObject(
+        { status: 'off', overridden: true, revision: 2 }
+      )
+
+      const audit = await fixture.pool.query(
+        "select actor_kind, actor_id, action, resource_kind, resource_id, details from plane_audit_events where action='feature.update' order by id"
+      )
+      expect(audit.rowCount).toBe(2)
+      expect(audit.rows[1]).toMatchObject({
+        actor_kind: 'admin',
+        actor_id: 'master',
+        resource_kind: 'feature',
+        resource_id: 'mcp',
+      })
+      expect(audit.rows[1].details).toEqual({
+        scope: 'instance',
+        from: true,
+        to: false,
+        stage: 'stable',
+      })
+
+      const reset = await fixture.call('PUT', path, admin, { enabled: null, revision: 2 })
+      expect(reset.status, reset.text).toBe(200)
+      expect(reset.body.data.feature).toMatchObject({
+        status: 'on',
+        overridden: false,
+        revision: 0,
+      })
+      const stored = await fixture.pool.query(
+        "select * from plane_feature_overrides where feature_id='mcp'"
+      )
+      expect(stored.rowCount).toBe(0)
+    })
+  }, 90000)
+
+  it('refuses unavailable enables with resolver reasons and leaves no partial write', async () => {
+    await withPlane(
+      async (fixture) => {
+        await insertCell(fixture.pool, { standaloneContainers: true })
+        await fixture.features.refresh()
+        const blocked = await fixture.call('PUT', '/api/v1/system/features/imageBuilds', admin, {
+          enabled: true,
+          revision: 0,
+        })
+        expect(blocked.status).toBe(409)
+        expect(blocked.body.error).toMatchObject({
+          code: 'OF_FEATURE_UNAVAILABLE',
+          reason: { code: 'not_installed', check: 'imageBuildPipeline' },
+        })
+        const stored = await fixture.pool.query('select * from plane_feature_overrides')
+        expect(stored.rowCount).toBe(0)
+        const audit = await fixture.pool.query(
+          "select * from plane_audit_events where action='feature.update'"
+        )
+        expect(audit.rowCount).toBe(0)
+      },
+      { provisioning: { imageBuildPipeline: false } }
+    )
+
+    await withPlane(async (fixture) => {
+      await insertCell(fixture.pool, { standaloneContainers: true })
+      await fixture.features.refresh()
+      const disabled = await fixture.call('PUT', '/api/v1/system/features/apps', admin, {
+        enabled: false,
+        revision: 0,
+      })
+      expect(disabled.status, disabled.text).toBe(200)
+      const blocked = await fixture.call('PUT', '/api/v1/system/features/imageBuilds', admin, {
+        enabled: true,
+        revision: 0,
+      })
+      expect(blocked.status).toBe(409)
+      expect(blocked.body.error).toMatchObject({
+        code: 'OF_FEATURE_UNAVAILABLE',
+        reason: { code: 'dependency_off', featureIds: ['apps'] },
+      })
+    })
+  }, 90000)
+
+  it('answers an impact summary for every feature with existing resources', async () => {
+    await withPlane(async (fixture) => {
+      const countKeys: Record<string, string> = {
+        apps: 'existingApps',
+        imageBuilds: 'activeBuilds',
+        gitDeploy: 'activeBindings',
+        previews: 'livePreviews',
+        mcp: 'registeredClients',
+      }
+      for (const [featureId, countKey] of Object.entries(countKeys)) {
+        const disabled = await fixture.call('PUT', `/api/v1/system/features/${featureId}`, admin, {
+          enabled: false,
+          revision: 0,
+        })
+        expect(disabled.status, `${featureId}: ${disabled.text}`).toBe(200)
+        expect(disabled.body.data.impact).toEqual({
+          message: 'Existing resources are not stopped by this override.',
+          counts: { [countKey]: 0 },
+        })
+        await fixture.pool.query('delete from plane_feature_overrides where feature_id=$1', [
+          featureId,
+        ])
+      }
+    })
+  }, 90000)
+
+  it('keeps feature writes master-only even for scoped API keys', async () => {
+    await withPlane(async (fixture) => {
+      const writeKey = await mintApiKey(fixture, ['features:write'])
+      const denied = await fixture.call('PUT', '/api/v1/system/features/mcp', writeKey, {
+        enabled: false,
+        revision: 0,
+      })
+      expect(denied.status).toBe(403)
+      expect(denied.body.error.code).toBe('OF_API_KEY_SCOPE')
+      const wildcard = await mintApiKey(fixture, ['*'])
+      const wildcardDenied = await fixture.call('PUT', '/api/v1/system/features/mcp', wildcard, {
+        enabled: false,
+        revision: 0,
+      })
+      expect(wildcardDenied.status).toBe(403)
+      expect(wildcardDenied.body.error.code).toBe('OF_API_KEY_SCOPE')
+      const stored = await fixture.pool.query('select * from plane_feature_overrides')
+      expect(stored.rowCount).toBe(0)
+    })
+  }, 90000)
+
+  it('imports PLANE_MCP_ENABLED=0 once as database state', async () => {
+    await withPlane(async ({ pool, features }) => {
+      const first = await features.importEnvironment({ mcpEnabled: false })
+      expect(first).toEqual({ imported: true })
+      const row = await pool.query(
+        "select enabled, revision, updated_by from plane_feature_overrides where feature_id='mcp'"
+      )
+      expect(row.rows).toEqual([{ enabled: false, revision: 1, updated_by: 'system' }])
+      expect(features.view().features.find((feature) => feature.id === 'mcp')).toMatchObject({
+        status: 'off',
+        overridden: true,
+      })
+      const audit = await pool.query(
+        "select actor_kind, actor_id, details from plane_audit_events where action='feature.import'"
+      )
+      expect(audit.rowCount).toBe(1)
+      expect(audit.rows[0]).toMatchObject({ actor_kind: 'system', actor_id: 'system' })
+      expect(audit.rows[0].details).toEqual({
+        scope: 'instance',
+        from: null,
+        to: false,
+        stage: 'stable',
+      })
+
+      // Clearing the row is an operator reset. The one-way marker prevents a
+      // later boot replica from applying the legacy environment again.
+      await pool.query("delete from plane_feature_overrides where feature_id='mcp'")
+      const second = await features.importEnvironment({ mcpEnabled: false })
+      expect(second).toEqual({ imported: false })
+      expect(
+        (await pool.query("select * from plane_feature_overrides where feature_id='mcp'")).rowCount
+      ).toBe(0)
+    })
+  }, 90000)
+
+  it('refuses enables blocked by cell capabilities with the resolver reason', async () => {
+    // No cell has reported yet: the honest answer is unknown, not missing.
+    await withPlane(async (fixture) => {
+      const blocked = await fixture.call('PUT', '/api/v1/system/features/apps', admin, {
+        enabled: true,
+        revision: 0,
+      })
+      expect(blocked.status).toBe(409)
+      expect(blocked.body.error).toMatchObject({
+        code: 'OF_FEATURE_UNAVAILABLE',
+        reason: { code: 'capability_unknown', cells: [] },
+      })
+    })
+
+    // A cell that has not reported capabilities yet is unknown rather than missing.
+    await withPlane(async (fixture) => {
+      await insertCell(fixture.pool, null)
+      await fixture.features.refresh()
+      const blocked = await fixture.call('PUT', '/api/v1/system/features/apps', admin, {
+        enabled: true,
+        revision: 0,
+      })
+      expect(blocked.status).toBe(409)
+      expect(blocked.body.error).toMatchObject({
+        code: 'OF_FEATURE_UNAVAILABLE',
+        reason: { code: 'capability_unknown', cells: ['cell-a'] },
+      })
+    })
+
+    // A fleet that reported but lacks the bit is missing; one that has it admits the write.
+    await withPlane(async (fixture) => {
+      await insertCell(fixture.pool, {})
+      await fixture.features.refresh()
+      const blocked = await fixture.call('PUT', '/api/v1/system/features/apps', admin, {
+        enabled: true,
+        revision: 0,
+      })
+      expect(blocked.status).toBe(409)
+      expect(blocked.body.error).toMatchObject({
+        code: 'OF_FEATURE_UNAVAILABLE',
+        reason: { code: 'capability_missing', missingKeys: ['standaloneContainers'] },
+      })
+      const stored = await fixture.pool.query('select * from plane_feature_overrides')
+      expect(stored.rowCount).toBe(0)
+    })
+
+    await withPlane(async (fixture) => {
+      await insertCell(fixture.pool, { standaloneContainers: true })
+      await fixture.features.refresh()
+      const enabled = await fixture.call('PUT', '/api/v1/system/features/apps', admin, {
+        enabled: true,
+        revision: 0,
+      })
+      expect(enabled.status, enabled.text).toBe(200)
+      expect(enabled.body.data.feature).toMatchObject({
+        id: 'apps',
+        status: 'on',
+        overridden: true,
+      })
+    })
+  }, 90000)
+
+  it('creates the tables on upgrade and resolves the same defaults', async () => {
+    await withPlane(async (fixture) => {
+      const sql = await schemaSql
+      const before = await fixture.features.refresh()
+      expect(
+        before.features.every((feature) => !feature.overridden && feature.revision === 0)
+      ).toBe(true)
+
+      // Boot re-applies the idempotent schema over an install that already has it.
+      await fixture.pool.query(sql)
+      expect(await fixture.features.refresh()).toEqual(before)
+
+      // An install written before the tables existed gets them at boot, and
+      // every feature still resolves exactly to its registry default.
+      await fixture.pool.query('drop table plane_feature_overrides, plane_feature_imports')
+      await fixture.pool.query(sql)
+      const upgraded = await fixture.features.refresh()
+      expect(upgraded).toEqual(before)
+
+      // PLANE_MCP_ENABLED=0 on such an upgrade imports MCP off exactly once.
+      const imported = await fixture.features.importEnvironment({ mcpEnabled: false })
+      expect(imported).toEqual({ imported: true })
+      expect(
+        (await fixture.features.refresh()).features.find((feature) => feature.id === 'mcp')
+      ).toMatchObject({ status: 'off', overridden: true, revision: 1 })
+    })
+  }, 90000)
+
+  it('requires step-up for an interactive admin session', async () => {
+    await withPlane(
+      async (fixture) => {
+        const signIn = await fixture.call(
+          'POST',
+          '/api/v1/auth/sign-in',
+          { 'content-type': 'application/json' },
+          { login: 'admin', password: PASSWORD }
+        )
+        expect(signIn.status, signIn.text).toBe(201)
+        const started = await fixture.call(
+          'POST',
+          '/api/v1/auth/mfa/totp',
+          session(signIn.body.data.token),
+          { password: PASSWORD }
+        )
+        expect(started.status, started.text).toBe(201)
+        const secret = started.body.data.secret as string
+        const confirmed = await fixture.call(
+          'POST',
+          '/api/v1/auth/mfa/totp/confirm',
+          session(signIn.body.data.token),
+          { code: hotp(base32Decode(secret), totpStep(Date.now())) }
+        )
+        expect(confirmed.status, confirmed.text).toBe(200)
+
+        const pending = await fixture.call(
+          'POST',
+          '/api/v1/auth/sign-in',
+          { 'content-type': 'application/json' },
+          { login: 'admin', password: PASSWORD }
+        )
+        expect(pending.status, pending.text).toBe(201)
+        await fixture.pool.query(
+          'update plane_mfa_totp set last_step=null where principal_kind=$1 and login=$2',
+          ['admin', 'admin']
+        )
+        const verified = await fixture.call(
+          'POST',
+          '/api/v1/auth/verify',
+          session(pending.body.data.token),
+          { method: 'totp', code: hotp(base32Decode(secret), totpStep(Date.now())) }
+        )
+        expect(verified.status, verified.text).toBe(200)
+        const token = verified.body.data.token as string
+        await fixture.pool.query(
+          `update plane_console_sessions set step_up_at = now() - interval '1 hour' where id_hash=$1`,
+          [sha256(token)]
+        )
+        const denied = await fixture.call('PUT', '/api/v1/system/features/mcp', session(token), {
+          enabled: false,
+          revision: 0,
+        })
+        expect(denied.status).toBe(403)
+        expect(denied.body.error).toMatchObject({
+          code: 'OF_STEP_UP_REQUIRED',
+          action: 'system.features.update',
+        })
+        const stored = await fixture.pool.query('select * from plane_feature_overrides')
+        expect(stored.rowCount).toBe(0)
+      },
+      { consolePassword: true }
+    )
+  }, 90000)
+})
