@@ -406,6 +406,15 @@
       "runtimeSchemas": ["FlagshipAppDesired"]
     },
     {
+      "id": "features",
+      "owner": "features",
+      "api": ["GET /api/v1/features", "PUT /api/v1/system/features/{id}"],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
       "id": "git-deploy",
       "owner": "git-deploy",
       "api": [
@@ -1191,6 +1200,7 @@
         "workers",
         "workflows"
       ],
+      "features": ["features"],
       "integrated-metrics": ["r2", "usage"],
       "r2-public-domains": ["r2"],
       "r2-s3-compatible-api": ["r2"],

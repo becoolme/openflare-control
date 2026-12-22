@@ -42,6 +42,25 @@ a group ID, its revision and a map of changed fields. Reload on 409.
 SMTP passwords are write-only. Changing the destination, authentication user
 or TLS mode requires supplying the password again or clearing it.
 
+### Feature overrides
+
+Optional platform features use the same live-operator model but are not free-form
+settings fields. `GET /api/v1/features` resolves every registry entry for any
+authenticated principal: operators receive status, unavailable reason, stage,
+default, override marker and revision; members receive only the feature id and
+whether it is on. `PUT /api/v1/system/features/{id}` is master-only and
+compare-and-swaps one instance override with `{enabled, revision}`; `enabled:
+null` clears the override. Enabling checks registry dependencies, installed
+pipeline provisioning and reported cell capabilities. Disabling returns an
+impact summary for resources that keep running. Replicas refresh the database
+rows on the same five-second cadence as runtime settings.
+
+The legacy `PLANE_MCP_ENABLED=0` state is imported once on upgrade as an MCP
+override written by actor `system` and audited as `feature.import`; after that
+import the database row is authoritative and the environment value is ignored.
+`PLANE_IMAGE_BUILDS` is not imported: it remains deployment provisioning that
+says whether the image-build pipeline exists.
+
 ### Adding a group
 
 Register defaults, labels, field validators, optional cross-field checks and

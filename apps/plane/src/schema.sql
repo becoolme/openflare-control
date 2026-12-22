@@ -5715,6 +5715,28 @@ create table if not exists plane_runtime_settings (
   payload text not null
 );
 
+-- Persisted operator overrides for the control-plane feature registry. Phase
+-- one is installation-wide only; the composite key leaves room for narrower
+-- scopes without migrating rows or relaxing the primary key.
+create table if not exists plane_feature_overrides (
+  scope text not null,
+  scope_id text not null,
+  feature_id text not null,
+  enabled boolean not null,
+  revision integer not null check (revision > 0),
+  updated_by text not null,
+  updated_at timestamptz not null default now(),
+  primary key (scope, scope_id, feature_id)
+);
+
+-- One-way markers for feature state imported from deployment configuration.
+-- The marker prevents a replica that boots after the import row exists from
+-- applying the legacy environment again.
+create table if not exists plane_feature_imports (
+  id text primary key,
+  imported_at timestamptz not null default now()
+);
+
 -- Existing installations created these prefix checks inline (with PostgreSQL's
 -- automatic constraint names) when the format was v1. Replace those constraints
 -- with named v2 constraints. NOT VALID avoids scanning still-unmigrated rows at

@@ -231,6 +231,11 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'DELETE /api/v1/backups/:id': reviewedAllowed,
   'GET /api/v1/system/settings': authzUnavailable,
   'PUT /api/v1/system/settings': authzUnavailable,
+  'PUT /api/v1/system/features/:id': {
+    available: false,
+    reason:
+      'installation feature switches can disable MCP itself and change authorization-relevant platform capabilities, so they are not available via MCP',
+  },
   'GET /api/v1/backups/settings': reviewedAllowed,
   'PUT /api/v1/backups/settings': reviewedAllowed,
   'GET /api/v1/backups/volumes': reviewedAllowed,

@@ -96,10 +96,6 @@
       "lines": 1572
     },
     {
-      "file": "apps/plane/src/main.ts",
-      "lines": 1515
-    },
-    {
       "file": "apps/plane/src/mcp.e2e.test.ts",
       "lines": 1882
     },

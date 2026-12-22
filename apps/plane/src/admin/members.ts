@@ -154,7 +154,12 @@ export async function authorizeMemberRoute(
   if (memberAuthRoute(c.req.method, pathname)) return
   if (
     read &&
-    ['/api/v1/identity', '/api/v1/identity/workers', '/api/v1/openapi.json'].includes(pathname)
+    [
+      '/api/v1/identity',
+      '/api/v1/identity/workers',
+      '/api/v1/openapi.json',
+      '/api/v1/features',
+    ].includes(pathname)
   )
     return
   // The report query checks the current team grant in its own snapshot.

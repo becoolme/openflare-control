@@ -1,4 +1,5 @@
 import { registerRuntimeSettings } from './runtimeSettings.js'
+import { registerFeatures } from './features.js'
 import { authorizeMember, registerMembers } from './members.js'
 import { registerUsers } from './users.js'
 import { registerInvites } from './invites.js'
@@ -291,6 +292,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerImageBuilds(app, normalizedDeps)
   registerGitDetectionPreview(app, normalizedDeps)
   registerEdge(app, normalizedDeps)
+  registerFeatures(app, normalizedDeps)
   // Before registerBackups: its /backups/:id would capture settings/volumes.
   registerRuntimeSettings(app, normalizedDeps)
   registerVolumeBackups(app, normalizedDeps)

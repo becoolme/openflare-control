@@ -485,7 +485,9 @@ log redaction are part of the isolation boundary.
      GET/HEAD, `system:write` for PUT). Before that generic lookup,
      `/system/update/*` (console updater-proxy step-up hooks) and
      `/system/advisories*` (member-allow-listed per-actor acknowledgements)
-     are kept master-only for API keys.
+     are kept master-only for API keys. `/system/features/:id` is likewise
+     master-only even for `features:write` or `*`; `features:read` covers the
+     separate authenticated `GET /features` read.
 6. Templates with no resource segment and no explicit mapping (API key
    management, auth/session surfaces, config ops) are master-only. Every
    master-only operation is classified below.
@@ -499,7 +501,7 @@ fallout operations are now mapped to resource scopes, leaving 96 deliberate or
 member-feature operations master-only. Add a row here when a new master-only
 operation is introduced.
 
-### Deliberate master-only (credential or security administration) (68)
+### Deliberate master-only (credential or security administration) (69)
 
 | Method | Path                                                                                    | Reason / decision                                                                             |
 | ------ | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
@@ -550,6 +552,7 @@ operation is introduced.
 | DELETE | `/api/v1/members/{login}/mfa`                                                           | Member principals, team grants, rotation and MFA reset; privilege boundary.                   |
 | POST   | `/api/v1/members/{login}/rotate`                                                        | Member principals, team grants, rotation and MFA reset; privilege boundary.                   |
 | POST   | `/api/v1/system/update/channel`                                                         | Console updater proxy step-up hooks; interactive admin session only, not management API keys. |
+| PUT    | `/api/v1/system/features/{id}`                                                          | Installation feature policy; master-only even for `features:write` or `*`.                    |
 | POST   | `/api/v1/system/update/edge-mode`                                                       | Console updater proxy step-up hooks; interactive admin session only, not management API keys. |
 | POST   | `/api/v1/system/update/scale-zero`                                                      | Console updater proxy step-up hooks; interactive admin session only, not management API keys. |
 | POST   | `/api/v1/system/update/start`                                                           | Console updater proxy step-up hooks; interactive admin session only, not management API keys. |

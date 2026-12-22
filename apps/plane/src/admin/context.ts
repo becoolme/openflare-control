@@ -18,6 +18,9 @@ import {
 
 export interface AdminDeps {
   runtimeSettings?: import('../runtimeSettings.js').RuntimeSettings
+  /** Database-backed feature override resolver. Absent only in focused unit
+      tests; the feature routes then fail closed with 503. */
+  featureFlags?: import('../featureFlags.js').FeatureFlags
   pool: Pool
   /** Bound on contended `withAdvisoryLocks` waits in milliseconds
       (PLANE_DB_ADVISORY_LOCK_TIMEOUT_MS). Defaults to 30 seconds; 0 waits

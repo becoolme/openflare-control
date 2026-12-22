@@ -71,6 +71,7 @@ export const API_KEY_RESOURCES = [
   'vectorize',
   'flagship',
   'system',
+  'features',
 ] as const
 
 export const apiKeyScopeShape = z
@@ -451,6 +452,19 @@ export function staticScopeRequirement(
     segments[1] === 'v1' &&
     segments[2] === 'system' &&
     (segments[3] === 'update' || segments[3] === 'advisories')
+  ) {
+    return none
+  }
+  // Feature writes are installation policy and master-only even when a key
+  // carries `features:write` (or `*`); the handler checks the master
+  // principal again. The public `GET /api/v1/features` read below is the
+  // scoped-key surface.
+  if (
+    segments.length >= 4 &&
+    segments[0] === 'api' &&
+    segments[1] === 'v1' &&
+    segments[2] === 'system' &&
+    segments[3] === 'features'
   ) {
     return none
   }
