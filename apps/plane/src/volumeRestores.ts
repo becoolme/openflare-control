@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { OfControlError } from 'openflare-control'
 import { payloadFactsFor, payloadKindForVolumeBackup, type PayloadKind } from './backupPayloads.js'
+import { cellCapabilityMissingError } from './capabilityMissing.js'
 
 /**
  * Cell-executed staged volume restores (issue #540). The plane owns the
@@ -73,7 +74,7 @@ export function mapVolumeRestore(r: Row) {
 
 export type VolumeRestoreRefusalReason =
   | 'OF_VOLUME_RESTORE_BUSY'
-  | 'OF_VOLUME_RESTORE_UNSUPPORTED'
+  | 'OF_VOLUME_RESTORE_CELL_NOT_ACTIVE'
   | 'OF_VOLUME_RESTORE_NOT_READY'
   | 'OF_VOLUME_RESTORE_CONTAINER_RUNNING'
   | 'OF_VOLUME_RESTORE_CONFIRMATION_STALE'
@@ -149,14 +150,16 @@ async function requireRestoreCapableCell(db: Db, cellId: string): Promise<Row> {
   if (cell.status !== 'ACTIVE') {
     throw new VolumeRestoreRefused(
       `Target cell ${cellId} is not ACTIVE`,
-      'OF_VOLUME_RESTORE_UNSUPPORTED'
+      'OF_VOLUME_RESTORE_CELL_NOT_ACTIVE'
     )
   }
   const capabilities = cell.capabilities as Record<string, unknown> | null
   if (capabilities?.[VOLUME_RESTORE_CAPABILITY] !== true) {
-    throw new VolumeRestoreRefused(
-      `Target cell lacks capability: ${VOLUME_RESTORE_CAPABILITY}`,
-      'OF_VOLUME_RESTORE_UNSUPPORTED'
+    throw cellCapabilityMissingError(
+      cellId,
+      [VOLUME_RESTORE_CAPABILITY],
+      capabilities,
+      `Target cell lacks capability: ${VOLUME_RESTORE_CAPABILITY}`
     )
   }
   return cell

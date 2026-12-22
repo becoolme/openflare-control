@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import type { PoolClient } from 'pg'
-import { OfControlError, type OfCellCapabilities } from 'openflare-control'
+import type { OfCellCapabilities } from 'openflare-control'
 import { type AdminDeps, opSubmitterValues, rows, type OpSubmitter } from '../context.js'
+import { cellCapabilityMissingError } from '../../capabilityMissing.js'
 
 export type OfSqlDropKind = 'd1' | 'queue' | 'k2'
 
@@ -25,7 +26,16 @@ export async function enqueueOfSqlDrop(
   )
   const caps = (capabilityRow?.capabilities as OfCellCapabilities | null) ?? null
   if (!caps?.d1 || !caps.d1CellOps) {
-    throw new OfControlError(409, `Cell does not support ${resource.kind} storage purge`)
+    const missing = [
+      caps?.d1 === true ? null : 'd1',
+      caps?.d1CellOps === true ? null : 'd1CellOps',
+    ].filter(Boolean) as string[]
+    throw cellCapabilityMissingError(
+      cell,
+      missing,
+      caps,
+      `Cell does not support ${resource.kind} storage purge`
+    )
   }
   const [pending] = await rows(
     runner,

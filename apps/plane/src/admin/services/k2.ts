@@ -16,6 +16,7 @@ import {
   withAdvisoryLocks,
 } from '../context.js'
 import { requireApiKeyOp } from '../apiKeys.js'
+import { cellCapabilityMissingError } from '../../capabilityMissing.js'
 import type { Context } from 'hono'
 
 const streamName = z.string().regex(/^[A-Za-z0-9_-]{1,256}$/)
@@ -244,7 +245,16 @@ export function registerK2Service(app: Hono, deps: AdminDeps): void {
       )
       const caps = capabilityRow?.capabilities as { d1?: boolean; d1CellOps?: boolean } | null
       if (!caps?.d1 || !caps.d1CellOps) {
-        throw new OfControlError(409, 'Cell does not support K2 storage purge')
+        const missing = [
+          caps?.d1 === true ? null : 'd1',
+          caps?.d1CellOps === true ? null : 'd1CellOps',
+        ].filter(Boolean) as string[]
+        throw cellCapabilityMissingError(
+          cell,
+          missing,
+          caps,
+          'Cell does not support K2 storage purge'
+        )
       }
       const [pending] = await rows(
         lockClient,

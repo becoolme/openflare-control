@@ -19,6 +19,7 @@ import {
   type WorkflowDeclarationInput,
 } from './services/workflows.js'
 import { acquireAdvisoryXactLocks } from './workerVersionLocks.js'
+import { cellCapabilityMissingError } from '../capabilityMissing.js'
 
 /** Minimal scope every Git deployment operation is fenced to. */
 export interface DeploymentResourceScope {
@@ -477,10 +478,11 @@ export async function applyFlagshipApps(
   if (Array.isArray(raw) && raw.length === 0) return []
   const capabilities = await loadCellCapabilities(client, scope.cellId)
   if (capabilities?.flagship !== true) {
-    throw new OfControlError(
-      409,
-      'Cell does not support flagship bindings',
-      'OF_CELL_CAPABILITY_MISSING'
+    throw cellCapabilityMissingError(
+      scope.cellId,
+      ['flagship'],
+      capabilities,
+      'Cell does not support flagship bindings'
     )
   }
   const apps = normalizeFlagshipApps(raw)
@@ -536,7 +538,7 @@ export async function applyWorkflowArchive(
   const capabilities = await loadCellCapabilities(client, scope.cellId)
   for (const declaration of declarations) {
     const prepared = prepareWorkflowDeclaration(declaration)
-    assertWorkflowCapabilities(capabilities, prepared, scope.workerName)
+    assertWorkflowCapabilities(scope.cellId, capabilities, prepared, scope.workerName)
     await writeWorkflowDeclaration(client, {
       cell: scope.cellId,
       team: scope.teamId,

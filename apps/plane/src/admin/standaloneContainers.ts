@@ -66,6 +66,7 @@ import {
   preemptHostnameClaim,
 } from '../hostnames.js'
 import { mutateCellAndPublish } from '../publish.js'
+import { cellCapabilityMissingError } from '../capabilityMissing.js'
 import {
   POSTGRES_SERVER_CERT_SECRET,
   POSTGRES_SERVER_KEY_SECRET,
@@ -586,11 +587,7 @@ export async function writeAudit(
 async function assertCapability(db: Db, cell: string): Promise<void> {
   const [row] = await rows(db, 'select capabilities from plane_cells where cluster_id=$1', [cell])
   if ((row?.capabilities as OfCellCapabilities | null)?.standaloneContainers !== true)
-    throw new OfControlError(
-      409,
-      'Cell lacks capability: standaloneContainers',
-      'standalone_containers_unsupported'
-    )
+    throw cellCapabilityMissingError(cell, ['standaloneContainers'], row?.capabilities)
 }
 
 /** Stopping renders the signed `stopped` field, which an older cell
@@ -599,11 +596,7 @@ async function assertCapability(db: Db, cell: string): Promise<void> {
 async function assertStoppedStateCapability(db: Db, cell: string): Promise<void> {
   const [row] = await rows(db, 'select capabilities from plane_cells where cluster_id=$1', [cell])
   if ((row?.capabilities as OfCellCapabilities | null)?.containerStoppedState !== true)
-    throw new OfControlError(
-      409,
-      'Cell lacks capability: containerStoppedState',
-      'container_stopped_state_unsupported'
-    )
+    throw cellCapabilityMissingError(cell, ['containerStoppedState'], row?.capabilities)
 }
 
 /** A non-terminal cross-cell migration owns the container's placement,
@@ -633,11 +626,7 @@ async function cellCapabilities(db: Db, cell: string): Promise<OfCellCapabilitie
 async function assertTcpPortsSupported(db: Db, cell: string, spec: ContainerSpec): Promise<void> {
   if (!spec.ports.some((p) => p.protocol === 'tcp')) return
   if ((await cellCapabilities(db, cell))?.containerTcpPorts !== true)
-    throw new OfControlError(
-      409,
-      'Cell lacks capability: containerTcpPorts',
-      'container_tcp_ports_unsupported'
-    )
+    throw cellCapabilityMissingError(cell, ['containerTcpPorts'], await cellCapabilities(db, cell))
 }
 
 export async function loadContainer(
@@ -5680,11 +5669,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         'OF_CONTAINER_STOPPED'
       )
     if ((await cellCapabilities(deps, cell))?.containerExec !== true)
-      throw new OfControlError(
-        409,
-        'Cell lacks capability: containerExec',
-        'OF_CONTAINER_EXEC_UNSUPPORTED'
-      )
+      throw cellCapabilityMissingError(cell, ['containerExec'], await cellCapabilities(deps, cell))
     const containerId = s(container.container_id)
     const timeoutMs = body.timeoutMs ?? CONTAINER_EXEC_DEFAULT_TIMEOUT_MS
     const execId = newExecId()
@@ -6505,10 +6490,10 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
   async function requirePublicTcpPool(db: Db, cell: string): Promise<OfPublicTcpCapability> {
     const pool = publicTcpCapabilityOf(await cellCapabilities(db, cell))
     if (!pool)
-      throw new OfControlError(
-        409,
-        'Cell lacks capability: standaloneContainersPublicTcp',
-        'public_tcp_unsupported'
+      throw cellCapabilityMissingError(
+        cell,
+        ['standaloneContainersPublicTcp'],
+        await cellCapabilities(db, cell)
       )
     return pool
   }

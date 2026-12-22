@@ -20,7 +20,7 @@ import {
 import { recordAudit } from '../audit.js'
 import { acquireAdvisoryXactLocks } from './workerVersionLocks.js'
 import { requireApiKeyOp } from './apiKeys.js'
-import { cellCapabilityMissingError } from './workerVersionCreation.js'
+import { cellCapabilityMissingError } from '../capabilityMissing.js'
 import {
   DO_PRE_DEPLOY_CAPABILITY,
   DO_PRE_DEPLOY_LIST_OP_KIND,
@@ -36,7 +36,7 @@ const BASE = '/api/v1/cells/:cellId/teams/:teamId/workers/:name/durable-object-c
 async function requireCapability(deps: AdminDeps, cell: string): Promise<void> {
   const capabilities = await deps.store.cellCapabilities(cell)
   if (capabilities?.[DO_PRE_DEPLOY_CAPABILITY] !== true) {
-    throw cellCapabilityMissingError([DO_PRE_DEPLOY_CAPABILITY], capabilities)
+    throw cellCapabilityMissingError(cell, [DO_PRE_DEPLOY_CAPABILITY], capabilities)
   }
 }
 

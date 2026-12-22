@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { OfControlError } from 'openflare-control'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { errorResponse } from './routes.js'
+import { cellCapabilityMissingError } from './capabilityMissing.js'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -87,5 +88,46 @@ describe('errorResponse', () => {
     expect(res.status).toBe(503)
     expect(res.headers.get('Retry-After')).toBe('1')
     expect((await res.json()).error.code).toBe('OF_RESOURCE_BUSY')
+  })
+
+  it('serializes the unified capability refusal with machine-readable fields', async () => {
+    const app = new Hono()
+    app.onError((error, c) => errorResponse(c, error))
+    app.get('/capability', () => {
+      throw cellCapabilityMissingError('cell-a', ['containers', 'containerTcpPorts'], {
+        containers: false,
+      })
+    })
+
+    const res = await app.request('/capability')
+    expect(res.status).toBe(409)
+    await expect(res.json()).resolves.toEqual({
+      data: null,
+      error: {
+        code: 'OF_CELL_CAPABILITY_MISSING',
+        message: 'Cell cell-a lacks capabilities: containers, containerTcpPorts',
+        missing: ['containers', 'containerTcpPorts'],
+        cellId: 'cell-a',
+      },
+      errorId: expect.stringMatching(/^err_/),
+    })
+  })
+
+  it('describes an unreported capability inventory as retryable', async () => {
+    const app = new Hono()
+    app.onError((error, c) => errorResponse(c, error))
+    app.get('/capability-unknown', () => {
+      throw cellCapabilityMissingError('cell-b', ['containers'], null)
+    })
+
+    const res = await app.request('/capability-unknown')
+    expect(res.status).toBe(409)
+    const body = await res.json()
+    expect(body.error).toMatchObject({
+      code: 'OF_CELL_CAPABILITY_MISSING',
+      missing: ['containers'],
+      cellId: 'cell-b',
+    })
+    expect(body.error.message).toContain('has not reported its capabilities yet')
   })
 })

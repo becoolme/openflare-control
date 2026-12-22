@@ -13,6 +13,7 @@ import {
   rows,
   teamId,
 } from '../context.js'
+import { cellCapabilityMissingError } from '../../capabilityMissing.js'
 
 export const analyticsQueryInput = z
   .object({
@@ -48,10 +49,11 @@ export function registerAnalyticsService(app: Hono, deps: AdminDeps): void {
     // unguarded insert here leaks a permanent row per submission.
     const cell = c.req.param('cellId')
     if (!(await deps.store.cellCapabilities(cell))?.analyticsEngine) {
-      throw new OfControlError(
-        409,
-        'Cell does not support Analytics Engine queries',
-        'OF_CELL_CAPABILITY_MISSING'
+      throw cellCapabilityMissingError(
+        cell,
+        ['analyticsEngine'],
+        await deps.store.cellCapabilities(cell),
+        'Cell does not support Analytics Engine queries'
       )
     }
     const opId = randomUUID()

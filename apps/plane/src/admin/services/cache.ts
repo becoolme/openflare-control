@@ -13,6 +13,7 @@ import {
   teamId,
   workerName,
 } from '../context.js'
+import { cellCapabilityMissingError } from '../../capabilityMissing.js'
 
 // Workers Cache invalidation. The cell controller fans a CACHE_PURGE op out
 // to every pod's loopback purge endpoint (cache entries are pod-local and
@@ -76,7 +77,12 @@ export function registerCacheService(app: Hono, deps: AdminDeps): void {
     // report it instead of enqueueing an op nothing can ack.
     const caps = await deps.store.cellCapabilities(cell)
     if (!caps?.cachePurge) {
-      throw new OfControlError(409, 'Cell does not support cache purge')
+      throw cellCapabilityMissingError(
+        cell,
+        ['cachePurge'],
+        caps,
+        'Cell does not support cache purge'
+      )
     }
 
     const payload: Record<string, unknown> = { tenantId: team }

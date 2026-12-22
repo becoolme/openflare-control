@@ -15,6 +15,7 @@ import {
   type ContainerMigrationEnvSecretMeta,
 } from './containerMigrationShadow.js'
 import type { Row } from './storeRows.js'
+import { cellCapabilityMissingError } from './capabilityMissing.js'
 
 async function queryRows(client: PoolClient, sql: string, params: unknown[] = []): Promise<Row[]> {
   const res = await client.query(sql, params)
@@ -212,28 +213,31 @@ export async function planeCellStandaloneState(
   }
   const caps = await planeCellStandaloneCapabilities(client, clusterId)
   if ((entries.length || tombstones.length) && caps?.standaloneContainers !== true)
-    throw new OfControlError(
-      409,
-      'Cell lacks capability: standaloneContainers',
-      'standalone_containers_unsupported'
+    throw cellCapabilityMissingError(
+      clusterId,
+      ['standaloneContainers'],
+      caps,
+      'Cell lacks capability: standaloneContainers'
     )
   // An older cell rejects the unknown `stopped` field and refuses the
   // whole snapshot, so a stopped container never renders onto a cell
   // that does not claim the stopped-state capability (fail closed).
   if (entries.some((entry) => entry.stopped) && caps?.containerStoppedState !== true)
-    throw new OfControlError(
-      409,
-      'Cell lacks capability: containerStoppedState',
-      'container_stopped_state_unsupported'
+    throw cellCapabilityMissingError(
+      clusterId,
+      ['containerStoppedState'],
+      caps,
+      'Cell lacks capability: containerStoppedState'
     )
   if (
     caps?.containerTcpPorts !== true &&
     entries.some((entry) => entry.spec.ports.some((p) => p.protocol === 'tcp'))
   )
-    throw new OfControlError(
-      409,
-      'Cell lacks capability: containerTcpPorts',
-      'container_tcp_ports_unsupported'
+    throw cellCapabilityMissingError(
+      clusterId,
+      ['containerTcpPorts'],
+      caps,
+      'Cell lacks capability: containerTcpPorts'
     )
   const ids = entries.map((entry) => String(entry.row.container_id))
   const liveIds = live.map((r) => String(r.container_id))

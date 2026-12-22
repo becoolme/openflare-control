@@ -567,7 +567,9 @@ maybe('container migration management API e2e', () => {
     const bareFixture = await makeContainer()
     const bareRes = await createMigration(bareFixture, bare, 't-bare')
     expect(bareRes.status).toBe(409)
-    expect(bareRes.body.error.code).toBe('standalone_containers_unsupported')
+    expect(bareRes.body.error.code).toBe('OF_CELL_CAPABILITY_MISSING')
+    expect(bareRes.body.error.missing).toEqual(['standaloneContainers'])
+    expect(bareRes.body.error.cellId).toBe('t-bare')
 
     const drainingFixture = await makeContainer()
     const drainingRes = await createMigration(drainingFixture, draining, 't-draining')
@@ -577,7 +579,9 @@ maybe('container migration management API e2e', () => {
     const tcpFixture = await makeContainer({ tcp: true })
     const tcpRes = await createMigration(tcpFixture, noTcp, 't-notcp')
     expect(tcpRes.status).toBe(409)
-    expect(tcpRes.body.error.code).toBe('container_tcp_ports_unsupported')
+    expect(tcpRes.body.error.code).toBe('OF_CELL_CAPABILITY_MISSING')
+    expect(tcpRes.body.error.missing).toEqual(['containerTcpPorts'])
+    expect(tcpRes.body.error.cellId).toBe('t-notcp')
     const httpFixture = await makeContainer()
     const httpRes = await createMigration(httpFixture, noTcp, 't-http-ok')
     expect(httpRes.status).toBe(501)
@@ -586,21 +590,25 @@ maybe('container migration management API e2e', () => {
     const pubFixture = await makeContainer({ tcp: true, publicPort: true })
     const pubRes = await createMigration(pubFixture, noPublic, 't-nopub')
     expect(pubRes.status).toBe(409)
-    expect(pubRes.body.error.code).toBe('public_tcp_unsupported')
+    expect(pubRes.body.error.code).toBe('OF_CELL_CAPABILITY_MISSING')
+    expect(pubRes.body.error.missing).toEqual(['standaloneContainersPublicTcp'])
+    expect(pubRes.body.error.cellId).toBe('t-nopub')
 
     const volumeFixture = await makeContainer({ volume: true })
     const volumeRes = await createMigration(volumeFixture, noPublic, 't-noexec')
     expect(volumeRes.status).toBe(409)
-    expect(volumeRes.body.error.code).toBe('OF_CONTAINER_EXEC_UNSUPPORTED')
+    expect(volumeRes.body.error.code).toBe('OF_CELL_CAPABILITY_MISSING')
+    expect(volumeRes.body.error.missing).toEqual(['containerExec'])
+    expect(volumeRes.body.error.cellId).toBe('t-noexec')
   })
 
   it('refuses volume migration creation without the stopped-volume archive capability', async () => {
     const volumeFixture = await makeContainer({ volume: true, sourceCell: noArchive })
     const refused = await createMigration(volumeFixture, target, 't-no-stopped-archive')
     expect(refused.status).toBe(409)
-    expect(refused.body.error.code).toBe(
-      'OF_CONTAINER_MIGRATION_STOPPED_VOLUME_ARCHIVE_UNSUPPORTED'
-    )
+    expect(refused.body.error.code).toBe('OF_CELL_CAPABILITY_MISSING')
+    expect(refused.body.error.missing).toEqual(['containerStoppedVolumeArchive'])
+    expect(refused.body.error.cellId).toBe(noArchive)
     expect(refused.body.error.message).toContain('containerStoppedVolumeArchive')
     expect(refused.body.error.message).toContain('while the source container is stopped')
     const count = await pool.query(
@@ -624,7 +632,9 @@ maybe('container migration management API e2e', () => {
     const volumeFixture = await makeContainer({ volume: true })
     const refused = await createMigration(volumeFixture, noRestore, 't-no-restore')
     expect(refused.status).toBe(409)
-    expect(refused.body.error.code).toBe('OF_CONTAINER_MIGRATION_VOLUME_RESTORE_UNSUPPORTED')
+    expect(refused.body.error.code).toBe('OF_CELL_CAPABILITY_MISSING')
+    expect(refused.body.error.missing).toEqual(['containerVolumeRestore'])
+    expect(refused.body.error.cellId).toBe('t-no-restore')
     expect(refused.body.error.message).toContain('containerVolumeRestore')
     const count = await pool.query(
       'select count(*)::int as n from plane_container_migrations where container_id=$1',
@@ -734,7 +744,9 @@ maybe('container migration management API e2e', () => {
     try {
       const refused = await createMigration(volumeFixture, target, 't-source-no-backup')
       expect(refused.status).toBe(409)
-      expect(refused.body.error.code).toBe('OF_CONTAINER_MIGRATION_VOLUME_BACKUP_UNSUPPORTED')
+      expect(refused.body.error.code).toBe('OF_CELL_CAPABILITY_MISSING')
+      expect(refused.body.error.missing).toEqual(['containerVolumeBackup'])
+      expect(refused.body.error.cellId).toBe(source)
       expect(refused.body.error.message).toContain('containerVolumeBackup')
       const count = await pool.query(
         'select count(*)::int as n from plane_container_migrations where container_id=$1',

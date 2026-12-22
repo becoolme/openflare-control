@@ -9,6 +9,7 @@ import {
   rows,
   withAdvisoryLocks,
 } from './context.js'
+import { cellCapabilityMissingError } from '../capabilityMissing.js'
 
 const appId = z.string().regex(/^[A-Za-z0-9_.:-]{1,128}$/)
 
@@ -47,10 +48,11 @@ export function registerFlagship(app: Hono, deps: AdminDeps): void {
     if (!worker) throw new OfControlError(404, 'Team has no worker on this cell')
     const capabilities = await deps.store.cellCapabilities(c.req.param('cellId'))
     if (capabilities?.flagship !== true) {
-      throw new OfControlError(
-        409,
-        'Cell does not support flagship bindings',
-        'OF_CELL_CAPABILITY_MISSING'
+      throw cellCapabilityMissingError(
+        c.req.param('cellId'),
+        ['flagship'],
+        capabilities,
+        'Cell does not support flagship bindings'
       )
     }
     let config: string

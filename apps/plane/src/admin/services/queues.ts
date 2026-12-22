@@ -19,6 +19,7 @@ import {
   teamId,
   withAdvisoryLocks,
 } from '../context.js'
+import { cellCapabilityMissingError } from '../../capabilityMissing.js'
 import { enqueueOfSqlDrop } from './ofSqlDrop.js'
 
 const messageRetentionPeriodSeconds = z.number().int().min(60).max(1_209_600)
@@ -60,10 +61,11 @@ async function requireQueueMessageRetentionCapability(
   ])
   const capabilities = (row?.capabilities as OfCellCapabilities | null) ?? null
   if (!capabilities?.queueMessageRetention) {
-    throw new OfControlError(
-      409,
-      'Cell does not support queue message retention',
-      'OF_CELL_CAPABILITY_MISSING'
+    throw cellCapabilityMissingError(
+      cell,
+      ['queueMessageRetention'],
+      capabilities,
+      'Cell does not support queue message retention'
     )
   }
 }
@@ -464,10 +466,11 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
     app.post(`/api/v1/cells/:cellId/queues/:queueId/${operation}`, async (c) => {
       const cell = c.req.param('cellId')
       if (!(await deps.store.cellCapabilities(cell))?.queueHttpPull) {
-        throw new OfControlError(
-          409,
-          'Cell does not support HTTP pull consumers',
-          'OF_CELL_CAPABILITY_MISSING'
+        throw cellCapabilityMissingError(
+          cell,
+          ['queueHttpPull'],
+          await deps.store.cellCapabilities(cell),
+          'Cell does not support HTTP pull consumers'
         )
       }
       const id = parse(resourceId, c.req.param('queueId'))
@@ -482,10 +485,11 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
         body.dead_letter_queue &&
         !(await deps.store.cellCapabilities(cell))?.queueHttpDlq
       ) {
-        throw new OfControlError(
-          409,
-          'Cell does not support HTTP pull dead-letter queues',
-          'OF_CELL_CAPABILITY_MISSING'
+        throw cellCapabilityMissingError(
+          cell,
+          ['queueHttpDlq'],
+          await deps.store.cellCapabilities(cell),
+          'Cell does not support HTTP pull dead-letter queues'
         )
       }
       const client = await deps.pool.connect()

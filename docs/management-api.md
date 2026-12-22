@@ -57,6 +57,13 @@ time. The check also warns when a new code's stem uses both `*_UNKNOWN` and
 in the OpenAPI document are a later step; the registry is the current contract
 surface.
 
+A `409 OF_CELL_CAPABILITY_MISSING` error has two machine-readable fields in
+addition to `code` and `message`: `missing` is the array of cell capability
+keys the operation requires, and `cellId` is the target cell identity. Clients
+must branch on those fields rather than parsing the message. A cell that has
+not reported its inventory yet is treated as missing every required key; that
+case is retryable after the cell controller acknowledges a publication.
+
 For MCP clients, the plane also exposes an OAuth-protected meta-tool endpoint
 (`search`, `execute` and `access-request`) plus versioned task guides at `/mcp`;
 see [mcp.md](mcp.md).

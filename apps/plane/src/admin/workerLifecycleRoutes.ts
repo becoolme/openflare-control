@@ -27,7 +27,7 @@ import {
   parseStoredTrafficSplit,
 } from 'openflare-control'
 import { isAnyPreviewWorkerName } from '../previewNaming.js'
-import { cellCapabilityMissingError } from './workerVersionCreation.js'
+import { cellCapabilityMissingError } from '../capabilityMissing.js'
 import { lockWorkerEnvBeforeCell, mutateCellAndPublish } from '../publish.js'
 import { purgeWorkerMetrics } from '../metrics/purge.js'
 import { purgeQueuedWorkerLogs } from '../logstore/purge.js'
@@ -226,7 +226,7 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
       // same check later and leave an empty Worker behind.
       const caps = await deps.store.cellCapabilities(cell)
       const missing = missingCapabilities(templateRequiredCapabilities(template), caps)
-      if (missing.length > 0) throw cellCapabilityMissingError(missing, caps)
+      if (missing.length > 0) throw cellCapabilityMissingError(cell, missing, caps)
     }
     if (body.git && !body.creationKey)
       throw new OfControlError(400, 'A creation key is required for Git import')

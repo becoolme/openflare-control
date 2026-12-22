@@ -538,12 +538,6 @@
       "grandfathered": true
     },
     {
-      "code": "OF_CAPABILITY_UNSUPPORTED",
-      "meaning": "",
-      "stability": "undecided",
-      "grandfathered": true
-    },
-    {
       "code": "OF_CELL_BUDGET_EXCEEDED",
       "meaning": "",
       "stability": "undecided",
@@ -551,9 +545,8 @@
     },
     {
       "code": "OF_CELL_CAPABILITY_MISSING",
-      "meaning": "",
-      "stability": "undecided",
-      "grandfathered": true
+      "meaning": "The target cell does not report every capability bit required for the requested operation. The error object includes the missing capability keys in `missing` and the public target identity in `cellId`; a cell that has not reported yet is treated as missing and may be retried after its first acknowledgment.",
+      "stability": "contract"
     },
     {
       "code": "OF_CELL_DRAINING",
@@ -709,12 +702,6 @@
       "grandfathered": true
     },
     {
-      "code": "OF_CONTAINER_EXEC_UNSUPPORTED",
-      "meaning": "",
-      "stability": "undecided",
-      "grandfathered": true
-    },
-    {
       "code": "OF_CONTAINER_EXISTS",
       "meaning": "",
       "stability": "undecided",
@@ -811,12 +798,6 @@
       "grandfathered": true
     },
     {
-      "code": "OF_CONTAINER_MIGRATION_STOPPED_VOLUME_ARCHIVE_UNSUPPORTED",
-      "meaning": "",
-      "stability": "undecided",
-      "grandfathered": true
-    },
-    {
       "code": "OF_CONTAINER_MIGRATION_TARGET_CONFLICT",
       "meaning": "",
       "stability": "undecided",
@@ -847,19 +828,7 @@
       "grandfathered": true
     },
     {
-      "code": "OF_CONTAINER_MIGRATION_VOLUME_BACKUP_UNSUPPORTED",
-      "meaning": "",
-      "stability": "undecided",
-      "grandfathered": true
-    },
-    {
       "code": "OF_CONTAINER_MIGRATION_VOLUME_MISSING",
-      "meaning": "",
-      "stability": "undecided",
-      "grandfathered": true
-    },
-    {
-      "code": "OF_CONTAINER_MIGRATION_VOLUME_RESTORE_UNSUPPORTED",
       "meaning": "",
       "stability": "undecided",
       "grandfathered": true
@@ -3085,18 +3054,6 @@
       "grandfathered": true
     },
     {
-      "code": "OF_VOLUME_BACKUP_STOPPED_UNSUPPORTED",
-      "meaning": "",
-      "stability": "undecided",
-      "grandfathered": true
-    },
-    {
-      "code": "OF_VOLUME_BACKUP_UNSUPPORTED",
-      "meaning": "",
-      "stability": "undecided",
-      "grandfathered": true
-    },
-    {
       "code": "OF_VOLUME_NOT_FOUND",
       "meaning": "",
       "stability": "undecided",
@@ -3113,6 +3070,11 @@
       "meaning": "",
       "stability": "undecided",
       "grandfathered": true
+    },
+    {
+      "code": "OF_VOLUME_RESTORE_CELL_NOT_ACTIVE",
+      "meaning": "A volume restore targets a cell whose lifecycle status is not ACTIVE, so the cell refuses new restore work even if it reports the restore capability.",
+      "stability": "contract"
     },
     {
       "code": "OF_VOLUME_RESTORE_CONFIRMATION_STALE",
@@ -3152,12 +3114,6 @@
     },
     {
       "code": "OF_VOLUME_RESTORE_NOT_READY",
-      "meaning": "",
-      "stability": "undecided",
-      "grandfathered": true
-    },
-    {
-      "code": "OF_VOLUME_RESTORE_UNSUPPORTED",
       "meaning": "",
       "stability": "undecided",
       "grandfathered": true
