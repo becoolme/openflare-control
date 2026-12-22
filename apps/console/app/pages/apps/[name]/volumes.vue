@@ -89,6 +89,7 @@ const fmtBytes = (n: number | null | undefined) => {
   return `${(n / divisor).toLocaleString(locale.value, {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
+    useGrouping: false,
   })} ${unit}`
 }
 </script>
