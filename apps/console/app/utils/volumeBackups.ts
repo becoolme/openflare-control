@@ -363,6 +363,56 @@ export function backupFailure(
 export const backupStatusTone = (status: string) =>
   status === 'DONE' ? 'ok' : status === 'FAILED' || status === 'EXPIRED' ? 'err' : ''
 
+const VOLUME_BACKUP_STATUS_KEYS: Record<string, string> = {
+  PENDING: 'volumeBackups.status.PENDING',
+  RUNNING: 'volumeBackups.status.RUNNING',
+  UPLOADING: 'volumeBackups.status.UPLOADING',
+  DONE: 'volumeBackups.status.DONE',
+  FAILED: 'volumeBackups.status.FAILED',
+  EXPIRED: 'volumeBackups.status.EXPIRED',
+}
+
+/** Operator-facing volume-backup status. Unknown future statuses keep the
+ * existing lowercase wire rendering rather than exposing a translation key. */
+export function volumeBackupStatusLabel(status: string, t?: MessageTranslator): string {
+  const fallback = status.toLowerCase()
+  const key = VOLUME_BACKUP_STATUS_KEYS[status]
+  return t && key ? t(key) : fallback
+}
+
+const VOLUME_BACKUP_KIND_KEYS: Record<string, string> = {
+  manual: 'volumeBackups.kind.manual',
+  scheduled: 'volumeBackups.kind.scheduled',
+  'pre-deploy': 'volumeBackups.kind.preDeploy',
+  'host-change': 'volumeBackups.kind.hostChange',
+  migration: 'volumeBackups.kind.migration',
+}
+
+/** Operator-facing backup kind, with unknown future kinds left in wire form. */
+export function volumeBackupKindLabel(kind: string, t?: MessageTranslator): string {
+  const key = VOLUME_BACKUP_KIND_KEYS[kind]
+  return t && key ? t(key) : kind
+}
+
+const VOLUME_RESTORE_STATUS_KEYS: Record<string, string> = {
+  PREPARE_PENDING: 'volumeRestore.status.PREPARE_PENDING',
+  PREPARING: 'volumeRestore.status.PREPARING',
+  READY: 'volumeRestore.status.READY',
+  APPLY_PENDING: 'volumeRestore.status.APPLY_PENDING',
+  APPLYING: 'volumeRestore.status.APPLYING',
+  DONE: 'volumeRestore.status.DONE',
+  FAILED: 'volumeRestore.status.FAILED',
+  EXPIRED: 'volumeRestore.status.EXPIRED',
+}
+
+/** Operator-facing staged-restore status. Unknown future statuses keep the
+ * existing lowercase wire rendering with underscores expanded to spaces. */
+export function volumeRestoreStatusLabel(status: string, t?: MessageTranslator): string {
+  const fallback = status.toLowerCase().replaceAll('_', ' ')
+  const key = VOLUME_RESTORE_STATUS_KEYS[status]
+  return t && key ? t(key) : fallback
+}
+
 type Blankable = number | string | null | undefined
 const blank = (v: Blankable) => v === '' || v == null
 
@@ -370,13 +420,17 @@ const blank = (v: Blankable) => v === '' || v == null
  * Settings card: validate the system backup settings form. A blank field
  * stores null — backup-runner then uses its env default for that field.
  */
-export function settingsPayload(form: {
-  scheduleHours: Blankable
-  retentionCount: Blankable
-  retentionDays: Blankable
-}): ValidationResult<Record<string, number | null>, SettingsFieldErrorKey> {
+export function settingsPayload(
+  form: {
+    scheduleHours: Blankable
+    retentionCount: Blankable
+    retentionDays: Blankable
+  },
+  t?: MessageTranslator
+): ValidationResult<Record<string, number | null>, SettingsFieldErrorKey> {
   const errors: string[] = []
   const fieldErrors: FieldErrors<SettingsFieldErrorKey> = {}
+  const text = (key: string, fallback: string) => (t ? t(key) : fallback)
   const check = (
     field: SettingsFieldErrorKey,
     v: Blankable,
@@ -395,21 +449,24 @@ export function settingsPayload(form: {
       form.scheduleHours,
       0,
       720,
-      'Interval must be 0–720 hours (0 turns scheduled backups off).'
+      text(
+        'backupSettings.error.scheduleHours',
+        'Interval must be 0–720 hours (0 turns scheduled backups off).'
+      )
     ),
     retentionCount: check(
       'retentionCount',
       form.retentionCount,
       1,
       1000,
-      'Keep count must be 1–1000.'
+      text('backupSettings.error.retentionCount', 'Keep count must be 1–1000.')
     ),
     retentionDays: check(
       'retentionDays',
       form.retentionDays,
       0,
       3650,
-      'Keep days must be 0–3650 (0 = no age limit).'
+      text('backupSettings.error.retentionDays', 'Keep days must be 0–3650 (0 = no age limit).')
     ),
   }
   return errors.length ? { body: null, errors, fieldErrors } : { body, errors: [], fieldErrors: {} }
