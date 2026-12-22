@@ -10,7 +10,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { chromium, type Browser, type BrowserContextOptions, type Page } from 'playwright'
-import { api, bootHarness, type Harness, signedInContext } from './harness.js'
+import { TOKEN, api, bootHarness, type Harness, signedInContext } from './harness.js'
 
 const run =
   !!process.env.DATABASE_URL && existsSync(join(process.cwd(), '.output/public/index.html'))
@@ -147,6 +147,31 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
     return u.pathname + u.search
   }
 
+  async function readFeature(id: string) {
+    const planePort = (h.planeServer.address() as { port: number }).port
+    const read = await fetch(`http://127.0.0.1:${planePort}/api/v1/features`, {
+      headers: { authorization: `Bearer ${TOKEN}` },
+    })
+    if (!read.ok) throw new Error(`feature read failed: ${read.status}`)
+    const list = (await read.json()) as {
+      data: { features: { id: string; revision: number; status: string }[] }
+    }
+    const feature = list.data.features.find((entry) => entry.id === id)
+    if (!feature) throw new Error(`feature not found: ${id}`)
+    return feature
+  }
+
+  async function writeFeatureOverride(id: string, enabled: boolean | null) {
+    const planePort = (h.planeServer.address() as { port: number }).port
+    const feature = await readFeature(id)
+    const write = await fetch(`http://127.0.0.1:${planePort}/api/v1/system/features/${id}`, {
+      method: 'PUT',
+      headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ enabled, revision: feature.revision }),
+    })
+    if (!write.ok) throw new Error(`feature write failed: ${write.status} ${await write.text()}`)
+  }
+
   it('setup check failure renders an error with retry instead of the setup form', async () => {
     const ctx = await browser.newContext({
       baseURL: `http://127.0.0.1:${h.consolePort}`,
@@ -241,6 +266,54 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
       await expect.poll(() => link.getAttribute('aria-current'), { timeout: 2_000 }).toBe('page')
     } finally {
       await page.context().close()
+    }
+  })
+
+  it('turning a feature off gates its route, navigation and palette for an administrator', async () => {
+    const beforeCapabilities =
+      (
+        await h.pool.query<{ capabilities: unknown }>(
+          'select capabilities from plane_cells where cell_id=$1',
+          [cellA]
+        )
+      ).rows[0]?.capabilities ?? null
+    await h.pool.query(
+      "update plane_cells set capabilities=coalesce(capabilities,'{}'::jsonb)||$1::jsonb where cell_id=$2",
+      [JSON.stringify({ browser: true }), cellA]
+    )
+    let page: Page | null = null
+    try {
+      expect((await readFeature('browserRun')).status).toBe('on')
+      await writeFeatureOverride('browserRun', false)
+      page = await openPage('/browser-run')
+      await page.waitForURL((u) => u.pathname === '/feature-off')
+      expect(new URL(page.url()).searchParams.get('feature')).toBe('browserRun')
+      await page.getByRole('heading', { name: 'Feature turned off', exact: true }).waitFor()
+      await expect
+        .poll(() =>
+          page
+            .getByRole('navigation', { name: 'Sections' })
+            .getByRole('link', { name: 'Browser Run', exact: true })
+            .count()
+        )
+        .toBe(0)
+      expect(
+        await page
+          .getByRole('link', { name: 'Open feature settings', exact: true })
+          .getAttribute('href')
+      ).toBe('/settings#features')
+
+      await page.getByRole('button', { name: /Search or run a command/ }).click()
+      const palette = page.getByRole('dialog', { name: 'Command palette' })
+      await palette.waitFor()
+      expect(await palette.getByRole('link', { name: 'Browser Run', exact: true }).count()).toBe(0)
+    } finally {
+      if (page) await page.context().close()
+      await writeFeatureOverride('browserRun', null)
+      await h.pool.query('update plane_cells set capabilities=$1::jsonb where cell_id=$2', [
+        beforeCapabilities === null ? null : JSON.stringify(beforeCapabilities),
+        cellA,
+      ])
     }
   })
 
