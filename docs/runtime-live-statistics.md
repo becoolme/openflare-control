@@ -126,7 +126,9 @@ usage series（`GET .../workers/{name}/usage/series`）会把 meter batch 中可
 只累加已上报值，不会把缺失测量变成零；按更大的 step 合并多个分钟桶时同样只累加已上报值，全部缺失仍返回 `null`。
 
 契约场景 `metrics.worker.cpu-and-cold-starts` 部署一个消耗 CPU 的 Worker，等 usage
-series 出现真实请求后读回这两个字段。当前固定的 Runtime 契约版本尚未上报这些按 Worker
-指标（其 meter batch 文档明确省略 `cpuMs`），因此两个字段以 `runtime-gap` 登记，场景用
-`gteOrNull` 接受 `null`，但字段缺失或非法值仍判失败。Runtime 测量落地并更新契约版本后，
-应改用 `someGte` 要求真实的正值。
+series 出现真实请求后读回这两个字段。当前固定的 Runtime 契约版本已在 meter batch 中按
+Worker 上报冷启动（becoolme/openflare#1291），因此 `coldStarts` 以 `covered-observation`
+登记，场景用 `someGte` 要求至少一个已上报的非 `null` 值。Runtime 仍未上报按 Worker 的
+`cpuMs`（其 meter batch 文档明确省略该字段），所以 `cpuMs` 仍以 `runtime-gap` 登记，场景用
+`gteOrNull` 接受 `null`，但字段缺失或非法值仍判失败。Runtime 的 CPU 测量落地并更新契约版本后，
+`cpuMs` 也应改用 `someGte` 要求真实的正值。

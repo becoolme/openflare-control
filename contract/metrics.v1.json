@@ -1129,10 +1129,11 @@
         },
         {
           "path": "points[].coldStarts",
-          "status": "runtime-gap",
+          "status": "covered-observation",
           "owner": "metering",
-          "reason": "Pinned Runtime meter batches do not emit per-worker cold-start counts yet; Control folds and exposes the optional field with null for unreported buckets. The live scenario accepts null until the Runtime reports it.",
-          "sourceAnchor": "c.json"
+          "reason": "observation proof: the pinned Runtime meter batch reports per-worker cold starts (becoolme/openflare#1291) and the live scenario requires a reported non-null value with someGte",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.cpu-and-cold-starts"
         },
         {
           "path": "points[].cpuMs",
