@@ -10,7 +10,11 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { chromium, type Browser, type Page } from 'playwright'
-import { api, bootHarness, type Harness, signedInContext } from './harness.js'
+import { api, bootHarness, type Harness, SECRETS_KEY, signedInContext } from './harness.js'
+// @ts-expect-error -- same workspace source import as the plane factory
+import { createSecretsCipher } from '../../plane/src/secretsCipher.js'
+// @ts-expect-error -- same workspace source import as the plane factory
+import { secretContexts } from '../../plane/src/secretContexts.js'
 
 const run =
   !!process.env.DATABASE_URL && existsSync(join(process.cwd(), '.output/public/index.html'))
@@ -28,6 +32,8 @@ describe.skipIf(!run)('console features settings browser e2e', { timeout: 90_000
   const deploymentId = `dep_feat_${suffix}`
   const snapshotId = `snap_feat_${suffix}`
   const appsApi = `/api/v1/cells/${cell}/teams/${team}/containers`
+  const runtimeSecretRef = `ctrsec:${containerId}:RUNTIME_SECRET`
+  let cellToken = ''
 
   async function ok(method: string, path: string, body?: unknown) {
     const res = await api(h.consolePort, method, path, body)
@@ -81,12 +87,27 @@ describe.skipIf(!run)('console features settings browser e2e', { timeout: 90_000
       'update plane_containers set active_deployment_id=$1 where container_id=$2',
       [deploymentId, containerId]
     )
+    const cipher = createSecretsCipher(SECRETS_KEY)
+    await h.pool.query(
+      'insert into plane_container_secrets(container_id, key, value) values($1,$2,$3)',
+      [
+        containerId,
+        'RUNTIME_SECRET',
+        cipher.encrypt(
+          'runtime-secret-still-served',
+          secretContexts.containerSecret(containerId, 'RUNTIME_SECRET')
+        ),
+      ]
+    )
+    const token = await ok('POST', `/api/v1/cells/${cell}/token`)
+    cellToken = (token.body as { data?: { token?: string } }).data?.token ?? ''
+    if (!cellToken) throw new Error('cell token missing')
   }, 60_000)
 
   afterAll(async () => {
     await browser?.close()
     await h?.close()
-  })
+  }, 60_000)
 
   async function openPage(path: string): Promise<Page> {
     const ctx = await signedInContext(browser, h.consolePort, { baseURL: origin })
@@ -99,6 +120,19 @@ describe.skipIf(!run)('console features settings browser e2e', { timeout: 90_000
     await page.goto(path, { waitUntil: 'domcontentloaded', timeout: 20_000 })
     await page.getByRole('main').first().waitFor()
     return page
+  }
+
+  async function renderInputsSecret() {
+    const planePort = (h.planeServer.address() as { port: number }).port
+    const response = await fetch(
+      `http://127.0.0.1:${planePort}/api/internal/clusters/${cell}/of/render-inputs`,
+      { headers: { authorization: `Bearer ${cellToken}` } }
+    )
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as {
+      tenants?: Record<string, { secrets?: Record<string, string> }>
+    }
+    return body.tenants?.[team]?.secrets?.[runtimeSecretRef]
   }
 
   async function containerState() {
@@ -128,6 +162,7 @@ describe.skipIf(!run)('console features settings browser e2e', { timeout: 90_000
             .count()
         )
         .toBe(1)
+      expect(await renderInputsSecret()).toBe('runtime-secret-still-served')
       const before = await containerState()
       expect(before).toMatchObject({
         status: 'ACTIVE',
@@ -182,6 +217,7 @@ describe.skipIf(!run)('console features settings browser e2e', { timeout: 90_000
         deleted_at: null,
         active_deployment_id: deploymentId,
       })
+      expect(await renderInputsSecret()).toBe('runtime-secret-still-served')
 
       await page.goto('/apps', { waitUntil: 'domcontentloaded' })
       await page.waitForURL((url) => url.pathname === '/feature-off')
