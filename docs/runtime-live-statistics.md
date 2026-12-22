@@ -127,8 +127,8 @@ usage series（`GET .../workers/{name}/usage/series`）会把 meter batch 中可
 
 契约场景 `metrics.worker.cpu-and-cold-starts` 部署一个消耗 CPU 的 Worker，等 usage
 series 出现真实请求后读回这两个字段。当前固定的 Runtime 契约版本已在 meter batch 中按
-Worker 上报冷启动（becoolme/openflare#1291），因此 `coldStarts` 以 `covered-observation`
-登记，场景用 `someGte` 要求至少一个已上报的非 `null` 值。Runtime 仍未上报按 Worker 的
-`cpuMs`（其 meter batch 文档明确省略该字段），所以 `cpuMs` 仍以 `runtime-gap` 登记，场景用
-`gteOrNull` 接受 `null`，但字段缺失或非法值仍判失败。Runtime 的 CPU 测量落地并更新契约版本后，
-`cpuMs` 也应改用 `someGte` 要求真实的正值。
+Worker 上报冷启动（becoolme/openflare#1291）和 CPU 毫秒（becoolme/openflare#1332，
+测量自 workerd trace outcome 的 `cpuTime`，在任何日志采样或开关之前求和），因此两个字段
+都以 `covered-observation` 登记。`coldStarts` 的场景断言用 `someGte` 要求至少一个已上报的
+非 `null` 值；`cpuMs` 用 `someGte` 要求至少一个真实的正值（>= 1 毫秒），
+字段缺失或非法值仍判失败。
