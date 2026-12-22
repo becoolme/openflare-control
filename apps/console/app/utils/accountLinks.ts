@@ -236,7 +236,7 @@ export interface InviteInfo {
   email: string
   platformRole: 'admin' | 'member'
   teamId: string | null
-  teamRole: 'deployer' | 'viewer' | null
+  teamRole: 'deployer' | 'owner' | 'viewer' | null
   status: 'pending' | 'accepted' | 'revoked' | 'expired' | string
   createdBy: string
   createdAt: string | null

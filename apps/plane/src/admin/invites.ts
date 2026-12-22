@@ -29,13 +29,14 @@ import {
   requireOwnerFor,
   userLoginSchema,
 } from './users.js'
+import { TEAM_ROLES } from '../teamRoles.js'
 
 /**
  * Invitations (multi-user sign-in, phase 1).
  *
  *  - `POST/GET /api/v1/invites`, `DELETE /api/v1/invites/:id`: an owner or
  *    admin invites an email address as an admin (owners only) or a member,
- *    optionally into one team as deployer or viewer. The link is returned
+ *    optionally into one team as viewer, deployer or owner. The link is returned
  *    once and, with SMTP configured, emailed.
  *  - `POST /api/v1/invites/inspect` (public): what an invite offers.
  *  - `POST /api/v1/invites/accept` (public): create the user with the
@@ -45,7 +46,6 @@ import {
  */
 
 export const INVITE_TTL_MS = 7 * 24 * 3600_000
-const TEAM_ROLES = ['deployer', 'viewer'] as const
 const inviteToken = z.string().regex(INVITE_TOKEN)
 
 export const createInviteInput = z
@@ -430,11 +430,13 @@ export function registerInvites(app: Hono, deps: AdminDeps): void {
           'You already have a console user; this invitation adds nothing to it',
           'OF_INVITE_NOTHING_TO_ADD'
         )
-      // Never lower an existing grant: deployer stays deployer.
+      // Never lower an existing grant: owner stays owner, and deployer is
+      // not lowered by a viewer invitation. A higher invitation can upgrade.
       await db.query(
         `insert into plane_team_members (login, team_id, role) values ($1,$2,$3)
          on conflict (login, team_id) do update
-           set role = case when plane_team_members.role = 'deployer' then 'deployer'
+           set role = case when plane_team_members.role = 'owner' then 'owner'
+                           when plane_team_members.role = 'deployer' and excluded.role = 'viewer' then 'deployer'
                            else excluded.role end`,
         [session.login, invite.team_id, invite.team_role]
       )

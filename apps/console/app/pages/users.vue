@@ -61,7 +61,7 @@ const inviteForm = reactive({
   email: '',
   platformRole: 'member' as 'admin' | 'member',
   teamId: '',
-  teamRole: 'viewer' as 'deployer' | 'viewer',
+  teamRole: 'viewer' as 'deployer' | 'owner' | 'viewer',
 })
 const shownLink = ref<ShownLink | null>(null)
 const inviteDirty = computed(
@@ -402,6 +402,7 @@ function inviteRoleLabel(invite: InviteInfo) {
             }}<UiSelect v-model="inviteForm.teamRole">
               <option value="viewer">{{ t('users.teamRoles.viewer') }}</option>
               <option value="deployer">{{ t('users.teamRoles.deployer') }}</option>
+              <option value="owner">{{ t('users.teamRoles.owner') }}</option>
             </UiSelect></label
           >
         </template>

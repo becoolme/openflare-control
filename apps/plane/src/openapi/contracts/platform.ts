@@ -24,6 +24,7 @@ import {
   patchRegistryCredentialInput,
 } from '../../admin/registryCredentials.js'
 import { createTeamInput, patchTeamInput } from '../../admin/teams.js'
+import { teamRoleSchema } from '../../teamRoles.js'
 import { createLogExportInput, patchLogExportInput } from '../../logExport/config.js'
 import {
   backupSettingsInput,
@@ -463,7 +464,8 @@ export const platformContracts: Record<string, OperationContract> = {
       '`appPreviewsMax` is the lower app-only cap (zero disables app previews). ' +
       '`uploadStorageBytes` is the compressed build-context upload quota (`null` uses the platform default; zero disables uploads). ' +
       '`buildConcurrency`, `buildsMonth` and `buildMinutesMonth` are hard image-build limits (`null` uses the platform default; zero disables builds); enqueue returns 429 `OF_BUILD_QUOTA_EXCEEDED` naming the limiting dimension. ' +
-      '`imageStorageBytes` is checked at build completion before activation (`null` uses the platform default; zero disables the check); an over-quota completion fails the build with 429 `OF_BUILD_QUOTA_EXCEEDED` naming `imageStorageBytes`, deletes the pushed manifest, and leaves the previous deployment active.',
+      '`imageStorageBytes` is checked at build completion before activation (`null` uses the platform default; zero disables the check); an over-quota completion fails the build with 429 `OF_BUILD_QUOTA_EXCEEDED` naming `imageStorageBytes`, deletes the pushed manifest, and leaves the previous deployment active. ' +
+      'A team owner may patch only `allowMemberContainerDeploy`, and only with the member credential or a member console session: every other field stays with the instance owner/admin (403), and member API keys cannot patch the team at all (`OF_TEAM_OWNER_REQUIRED`).',
     body: patchTeamInput,
     response: z.looseObject({ team: Team }),
   },
@@ -594,17 +596,28 @@ export const platformContracts: Record<string, OperationContract> = {
       'Replaces the credential of an active member and revokes its member API keys and console sessions. Returns the new plaintext `ofm_` credential once; the plane stores only its hash.',
     response: memberCredentialView,
   },
+  'GET /api/v1/teams/:teamId/members': {
+    summary: 'List the members of one team',
+    description:
+      'Master-only for API credentials; a team owner may also read the list with the member credential or a member console session. Member API keys, viewers and deployers cannot.',
+    response: z.looseObject({
+      teamId: z.string(),
+      members: z.array(
+        z.looseObject({ login: z.string(), role: teamRoleSchema, revokedAt: timestamp })
+      ),
+    }),
+  },
   'PUT /api/v1/teams/:teamId/members/:login': {
     summary: 'Grant or change a team member role',
     description:
-      'Upserts the grant of an active member: an existing grant changes role, a missing grant is created. The response is the stored role.',
+      'Upserts the grant of an active member: an existing grant changes role, a missing grant is created. Instance owners/admins may make any change; a team owner may manage grants in that team but cannot remove or demote its last owner. Member API keys, viewers and deployers cannot use this authorization-management operation. The response is the stored role.',
     body: grantMemberRoleInput,
-    response: z.looseObject({ role: z.enum(['viewer', 'deployer']) }),
+    response: z.looseObject({ role: teamRoleSchema }),
   },
   'DELETE /api/v1/teams/:teamId/members/:login': {
     summary: 'Remove a team member grant',
     description:
-      'Removes only this team grant. The member account, its other team grants and its credential are untouched; deleting an absent grant still answers `removed: true`.',
+      'Removes only this team grant. Instance owners/admins may remove any grant; a team owner may remove grants in that team but not its last owner. Member API keys, viewers and deployers cannot. The member account, its other team grants and its credential are untouched; deleting an absent grant still answers `removed: true`.',
     response: z.looseObject({ removed: z.literal(true) }),
   },
   'GET /api/v1/teams/:teamId/edge-security': {

@@ -1052,6 +1052,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/teams/{teamId}/members"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/teams/{teamId}/mtls-certificates"
     },
     {
@@ -6405,13 +6409,15 @@
           "defaulted": false,
           "constraints": {
             "values": [
+              "viewer",
               "deployer",
-              "viewer"
+              "owner"
             ]
           },
           "values": [
+            "viewer",
             "deployer",
-            "viewer"
+            "owner"
           ]
         }
       ]
@@ -30551,13 +30557,15 @@
           "defaulted": false,
           "constraints": {
             "values": [
+              "viewer",
               "deployer",
-              "viewer"
+              "owner"
             ]
           },
           "values": [
+            "viewer",
             "deployer",
-            "viewer"
+            "owner"
           ]
         }
       ]
@@ -34929,6 +34937,54 @@
           "type": "string",
           "optional": false,
           "nullable": true,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/teams/{teamId}/members",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "members[].login",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "members[].revokedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "members[].role",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "viewer",
+              "deployer",
+              "owner"
+            ]
+          },
+          "values": [
+            "viewer",
+            "deployer",
+            "owner"
+          ]
+        },
+        {
+          "path": "teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
           "defaulted": false
         }
       ]
@@ -41505,13 +41561,15 @@
           "defaulted": false,
           "constraints": {
             "values": [
+              "viewer",
               "deployer",
-              "viewer"
+              "owner"
             ]
           },
           "values": [
+            "viewer",
             "deployer",
-            "viewer"
+            "owner"
           ]
         }
       ]
@@ -76275,13 +76333,15 @@
           "defaulted": false,
           "constraints": {
             "values": [
+              "viewer",
               "deployer",
-              "viewer"
+              "owner"
             ]
           },
           "values": [
+            "viewer",
             "deployer",
-            "viewer"
+            "owner"
           ]
         }
       ],
@@ -76403,13 +76463,15 @@
           "defaulted": false,
           "constraints": {
             "values": [
+              "viewer",
               "deployer",
-              "viewer"
+              "owner"
             ]
           },
           "values": [
+            "viewer",
             "deployer",
-            "viewer"
+            "owner"
           ]
         },
         {
@@ -76670,13 +76732,15 @@
           "defaulted": false,
           "constraints": {
             "values": [
+              "viewer",
               "deployer",
-              "viewer"
+              "owner"
             ]
           },
           "values": [
+            "viewer",
             "deployer",
-            "viewer"
+            "owner"
           ]
         }
       ]
@@ -77126,12 +77190,14 @@
           "constraints": {
             "values": [
               "viewer",
-              "deployer"
+              "deployer",
+              "owner"
             ]
           },
           "values": [
             "viewer",
-            "deployer"
+            "deployer",
+            "owner"
           ]
         },
         {
@@ -85350,12 +85416,14 @@
           "constraints": {
             "values": [
               "viewer",
-              "deployer"
+              "deployer",
+              "owner"
             ]
           },
           "values": [
             "viewer",
-            "deployer"
+            "deployer",
+            "owner"
           ]
         }
       ],
@@ -85370,12 +85438,14 @@
           "constraints": {
             "values": [
               "viewer",
-              "deployer"
+              "deployer",
+              "owner"
             ]
           },
           "values": [
             "viewer",
-            "deployer"
+            "deployer",
+            "owner"
           ]
         }
       ]

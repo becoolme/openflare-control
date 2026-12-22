@@ -8,7 +8,7 @@ const props = defineProps<{
   cell: string
   team: string
   name: string
-  role: 'viewer' | 'deployer'
+  role: 'viewer' | 'deployer' | 'owner'
 }>()
 const { t } = useI18n()
 const cellPath = '/api/v1/cells/' + encodeURIComponent(props.cell)
@@ -208,7 +208,11 @@ async function deploy() {
     >
     <UiSkeleton v-else :lines="4" />
   </section>
-  <section v-if="role === 'deployer'" class="card pnl" :aria-label="t('memberWorker.sourceAria')">
+  <section
+    v-if="role === 'deployer' || role === 'owner'"
+    class="card pnl"
+    :aria-label="t('memberWorker.sourceAria')"
+  >
     <div class="pnl-h">
       <h2 class="pnl-t">{{ t('memberWorker.source') }}</h2>
       <div class="pnl-acts"

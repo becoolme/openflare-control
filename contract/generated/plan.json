@@ -12165,6 +12165,22 @@
             "kind": "status-quo"
           },
           "evidence": "Production response mapping in apps/plane/src/admin/config.ts; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+        },
+        {
+          "operation": "GET /api/v1/teams/{teamId}/members",
+          "method": "GET",
+          "path": "/api/v1/teams/{teamId}/members",
+          "fields": [
+            "members[].login",
+            "members[].revokedAt",
+            "members[].role",
+            "teamId"
+          ],
+          "owner": "members",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/contracts/platform.ts mirrors the handler mapping in apps/plane/src/admin/members.ts; apps/plane/src/teamOwner.e2e.test.ts reads the team membership list through the real route as a team owner and asserts the login, role and revocation fields; apps/plane/src/openapi.unit.test.ts pins the generated document."
         }
       ],
       "file": "management-reads-members.v1.json"
@@ -479920,7 +479936,7 @@
         "email": "user@example.test",
         "platformRole": "admin",
         "teamId": "valid",
-        "teamRole": "deployer"
+        "teamRole": "viewer"
       },
       "input": {
         "kind": "invalid",
@@ -479966,7 +479982,7 @@
         "email": "user@example.test",
         "platformRole": "admin",
         "teamId": "valid",
-        "teamRole": "deployer"
+        "teamRole": "viewer"
       },
       "input": {
         "kind": "valid",
@@ -480011,7 +480027,7 @@
         "email": "user@example.test",
         "platformRole": "admin",
         "teamId": "valid",
-        "teamRole": "deployer"
+        "teamRole": "viewer"
       },
       "input": {
         "kind": "null",
@@ -480054,7 +480070,7 @@
         "email": "user@example.test",
         "platformRole": "admin",
         "teamId": "valid",
-        "teamRole": "deployer"
+        "teamRole": "viewer"
       },
       "input": {
         "kind": "omit",
@@ -480097,7 +480113,7 @@
         "email": "user@example.test",
         "platformRole": "admin",
         "teamId": "valid",
-        "teamRole": "deployer"
+        "teamRole": "viewer"
       },
       "input": {
         "kind": "invalid",
@@ -480143,7 +480159,7 @@
         "email": "user@example.test",
         "platformRole": "admin",
         "teamId": "valid",
-        "teamRole": "deployer"
+        "teamRole": "viewer"
       },
       "input": {
         "kind": "invalid",
@@ -480193,7 +480209,7 @@
         "email": "user@example.test",
         "platformRole": "admin",
         "teamId": "valid",
-        "teamRole": "deployer"
+        "teamRole": "viewer"
       },
       "input": {
         "kind": "invalid",
@@ -480243,7 +480259,7 @@
         "email": "user@example.test",
         "platformRole": "admin",
         "teamId": "valid",
-        "teamRole": "deployer"
+        "teamRole": "viewer"
       },
       "input": {
         "kind": "null",
@@ -480290,7 +480306,7 @@
         "email": "user@example.test",
         "platformRole": "admin",
         "teamId": "valid",
-        "teamRole": "deployer"
+        "teamRole": "viewer"
       },
       "input": {
         "kind": "omit",
@@ -480337,7 +480353,7 @@
         "email": "user@example.test",
         "platformRole": "admin",
         "teamId": "valid",
-        "teamRole": "deployer"
+        "teamRole": "viewer"
       },
       "input": {
         "kind": "invalid",
@@ -480381,7 +480397,7 @@
         "email": "user@example.test",
         "platformRole": "admin",
         "teamId": "valid",
-        "teamRole": "deployer"
+        "teamRole": "viewer"
       },
       "input": {
         "kind": "invalid",
@@ -480425,7 +480441,7 @@
         "email": "user@example.test",
         "platformRole": "admin",
         "teamId": "valid",
-        "teamRole": "deployer"
+        "teamRole": "viewer"
       },
       "input": {
         "kind": "invalid",
@@ -480469,7 +480485,7 @@
         "email": "user@example.test",
         "platformRole": "admin",
         "teamId": "valid",
-        "teamRole": "deployer"
+        "teamRole": "viewer"
       },
       "input": {
         "kind": "valid",
@@ -480512,7 +480528,7 @@
         "email": "user@example.test",
         "platformRole": "admin",
         "teamId": "valid",
-        "teamRole": "deployer"
+        "teamRole": "viewer"
       },
       "input": {
         "kind": "valid",
@@ -480555,7 +480571,7 @@
         "email": "user@example.test",
         "platformRole": "admin",
         "teamId": "valid",
-        "teamRole": "deployer"
+        "teamRole": "viewer"
       },
       "input": {
         "kind": "null",
@@ -480596,7 +480612,7 @@
         "email": "user@example.test",
         "platformRole": "admin",
         "teamId": "valid",
-        "teamRole": "deployer"
+        "teamRole": "viewer"
       },
       "input": {
         "kind": "omit",
@@ -480637,7 +480653,7 @@
         "email": "user@example.test",
         "platformRole": "admin",
         "teamId": "valid",
-        "teamRole": "deployer"
+        "teamRole": "viewer"
       },
       "input": {
         "kind": "invalid",
@@ -480674,20 +480690,22 @@
         "defaulted": false,
         "constraints": {
           "values": [
+            "viewer",
             "deployer",
-            "viewer"
+            "owner"
           ]
         },
         "values": [
+          "viewer",
           "deployer",
-          "viewer"
+          "owner"
         ]
       },
       "base": {
         "email": "user@example.test",
         "platformRole": "admin",
         "teamId": "valid",
-        "teamRole": "deployer"
+        "teamRole": "viewer"
       },
       "input": {
         "kind": "invalid",
@@ -480724,20 +480742,22 @@
         "defaulted": false,
         "constraints": {
           "values": [
+            "viewer",
             "deployer",
-            "viewer"
+            "owner"
           ]
         },
         "values": [
+          "viewer",
           "deployer",
-          "viewer"
+          "owner"
         ]
       },
       "base": {
         "email": "user@example.test",
         "platformRole": "admin",
         "teamId": "valid",
-        "teamRole": "deployer"
+        "teamRole": "viewer"
       },
       "input": {
         "kind": "null",
@@ -480771,20 +480791,22 @@
         "defaulted": false,
         "constraints": {
           "values": [
+            "viewer",
             "deployer",
-            "viewer"
+            "owner"
           ]
         },
         "values": [
+          "viewer",
           "deployer",
-          "viewer"
+          "owner"
         ]
       },
       "base": {
         "email": "user@example.test",
         "platformRole": "admin",
         "teamId": "valid",
-        "teamRole": "deployer"
+        "teamRole": "viewer"
       },
       "input": {
         "kind": "omit",
@@ -480818,20 +480840,22 @@
         "defaulted": false,
         "constraints": {
           "values": [
+            "viewer",
             "deployer",
-            "viewer"
+            "owner"
           ]
         },
         "values": [
+          "viewer",
           "deployer",
-          "viewer"
+          "owner"
         ]
       },
       "base": {
         "email": "user@example.test",
         "platformRole": "admin",
         "teamId": "valid",
-        "teamRole": "deployer"
+        "teamRole": "viewer"
       },
       "input": {
         "kind": "invalid",
@@ -482351,12 +482375,14 @@
         "constraints": {
           "values": [
             "viewer",
-            "deployer"
+            "deployer",
+            "owner"
           ]
         },
         "values": [
           "viewer",
-          "deployer"
+          "deployer",
+          "owner"
         ]
       },
       "base": {
@@ -482400,12 +482426,14 @@
         "constraints": {
           "values": [
             "viewer",
-            "deployer"
+            "deployer",
+            "owner"
           ]
         },
         "values": [
           "viewer",
-          "deployer"
+          "deployer",
+          "owner"
         ]
       },
       "base": {
@@ -482446,12 +482474,14 @@
         "constraints": {
           "values": [
             "viewer",
-            "deployer"
+            "deployer",
+            "owner"
           ]
         },
         "values": [
           "viewer",
-          "deployer"
+          "deployer",
+          "owner"
         ]
       },
       "base": {
@@ -482492,12 +482522,14 @@
         "constraints": {
           "values": [
             "viewer",
-            "deployer"
+            "deployer",
+            "owner"
           ]
         },
         "values": [
           "viewer",
-          "deployer"
+          "deployer",
+          "owner"
         ]
       },
       "base": {
@@ -532706,12 +532738,14 @@
         "constraints": {
           "values": [
             "viewer",
-            "deployer"
+            "deployer",
+            "owner"
           ]
         },
         "values": [
           "viewer",
-          "deployer"
+          "deployer",
+          "owner"
         ]
       },
       "base": {
@@ -532753,12 +532787,14 @@
         "constraints": {
           "values": [
             "viewer",
-            "deployer"
+            "deployer",
+            "owner"
           ]
         },
         "values": [
           "viewer",
-          "deployer"
+          "deployer",
+          "owner"
         ]
       },
       "base": {
@@ -532797,12 +532833,14 @@
         "constraints": {
           "values": [
             "viewer",
-            "deployer"
+            "deployer",
+            "owner"
           ]
         },
         "values": [
           "viewer",
-          "deployer"
+          "deployer",
+          "owner"
         ]
       },
       "base": {
@@ -532841,12 +532879,14 @@
         "constraints": {
           "values": [
             "viewer",
-            "deployer"
+            "deployer",
+            "owner"
           ]
         },
         "values": [
           "viewer",
-          "deployer"
+          "deployer",
+          "owner"
         ]
       },
       "base": {

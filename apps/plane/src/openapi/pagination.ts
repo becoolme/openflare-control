@@ -246,6 +246,7 @@ add(COMPLETE, [
   '/api/v1/git-deploy/installations',
   '/api/v1/identity/workers',
   '/api/v1/members',
+  '/api/v1/teams/:teamId/members',
   '/api/v1/metrics/alert-rules',
   '/api/v1/metrics/alerts',
   '/api/v1/notifications/channels',

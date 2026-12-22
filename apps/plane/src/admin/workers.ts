@@ -728,7 +728,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
           const grant = await client.query(
             `select 1 from plane_members m join plane_team_members t using(login)
              where m.login=$1 and m.credential_hash=$2 and m.revoked_at is null
-               and t.team_id=$3 and t.role='deployer' for share of m,t`,
+               and t.team_id=$3 and t.role in ('deployer','owner') for share of m,t`,
             [member.login, member.credentialHash, team]
           )
           if (!grant.rowCount) throw new OfControlError(403, 'Deployment permission changed')

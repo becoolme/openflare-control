@@ -4,6 +4,7 @@ import { OfControlError } from 'openflare-control'
 import { auditHint } from '../audit.js'
 import {
   type AdminDeps,
+  isMaster,
   isUniqueViolation,
   mapTeam,
   parse,
@@ -13,6 +14,7 @@ import {
 } from './context.js'
 import { lockTeamWorkerQuota } from '../teamQuotas.js'
 import { purgeTeamMetrics } from '../metrics/purge.js'
+import { canManageTeamWithRole, lockedActiveTeamRole } from '../teamRoles.js'
 import {
   DEFAULT_BUILD_CONCURRENCY,
   DEFAULT_BUILD_MINUTES_MONTH,
@@ -32,7 +34,7 @@ export const patchTeamInput = z
   .object({
     name: z.string().min(1).max(191).optional(),
     plan: z.string().min(1).max(64).optional(),
-    /** Owner/admin-only: lets `deployer` members write standalone containers. */
+    /** Instance owner/admin and team-owner managed: lets deploy-capable members write standalone containers. */
     allowMemberContainerDeploy: z.boolean().optional(),
     quotas: z
       .object({
@@ -152,6 +154,18 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
   app.patch('/api/v1/teams/:teamId', async (c) => {
     const id = c.req.param('teamId')
     const body = parse(patchTeamInput, await readJson(c))
+    const memberLogin = isMaster(c)
+      ? null
+      : ((c.get('member') as { login?: string } | undefined)?.login ?? null)
+    if (memberLogin && Object.keys(body).some((key) => key !== 'allowMemberContainerDeploy')) {
+      // Every caller here already holds the team owner role: admission denies
+      // viewers, deployers and member API keys before the handler. What remains
+      // is the instance-owner/admin boundary the member surface uses everywhere.
+      throw new OfControlError(
+        403,
+        'Team owners can change only the member container-deploy policy; instance owners and admins manage the rest'
+      )
+    }
     const client = await deps.pool.connect()
     try {
       await client.query('begin')
@@ -162,6 +176,20 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
         [id, body.name ?? null, body.plan ?? null, body.allowMemberContainerDeploy ?? null]
       )
       if (upd.rowCount === 0) throw new OfControlError(404, 'Team not found')
+      if (memberLogin) {
+        // The route-admission role check is only a snapshot. The update above
+        // holds the team row until commit; every membership mutation takes
+        // the same lock first, so re-reading the caller here linearizes this
+        // policy change against a concurrent owner revocation.
+        const callerRole = await lockedActiveTeamRole(client, id, memberLogin)
+        if (!callerRole || !canManageTeamWithRole(callerRole)) {
+          throw new OfControlError(
+            403,
+            'Changing team policy requires the team owner role with the member credential or a console session',
+            'OF_TEAM_OWNER_REQUIRED'
+          )
+        }
+      }
       if (body.quotas) {
         // `workersMax` is nullable and `null` is meaningful (unlimited), so it
         // cannot use coalesce like the other fields: an omitted value keeps

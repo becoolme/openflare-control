@@ -157,8 +157,8 @@ watch([team, selected], () => {
             <label class="control-field"
               >Team role
               <UiSelect v-model="role"
-                ><option value="viewer">Viewer</option
-                ><option value="deployer">Deployer</option></UiSelect
+                ><option value="viewer">Viewer</option><option value="deployer">Deployer</option
+                ><option value="owner">Owner</option></UiSelect
               ></label
             >
             <UiButton
@@ -225,7 +225,7 @@ watch([team, selected], () => {
                 ><UiBadge
                   v-for="(r, teamId) in m.grants"
                   :key="teamId"
-                  :tone="r === 'deployer' ? 'info' : 'neu'"
+                  :tone="r === 'owner' ? 'warn' : r === 'deployer' ? 'info' : 'neu'"
                   >{{ teamId }} · {{ r }}</UiBadge
                 ></span
               ><span v-else class="muted">No teams</span></td

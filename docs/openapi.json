@@ -854,7 +854,7 @@
       "post": {
         "operationId": "post_auth_invites_accept",
         "summary": "Accept an invitation as your existing member user",
-        "description": "Console session of a member user whose email is the invitation's (403 OF_INVITE_EMAIL_MISMATCH otherwise). Adds the invitation's team grant; an existing deployer grant is never lowered. An invitation that grants nothing to the caller is refused (409 OF_INVITE_NOTHING_TO_ADD). Audited as `invite.accept`.",
+        "description": "Console session of a member user whose email is the invitation's (403 OF_INVITE_EMAIL_MISMATCH otherwise). Adds the invitation's team grant; an existing grant is never lowered. An invitation that grants nothing to the caller is refused (409 OF_INVITE_NOTHING_TO_ADD). Audited as `invite.accept`.",
         "tags": [
           "management"
         ],
@@ -895,8 +895,9 @@
                         "teamRole": {
                           "type": "string",
                           "enum": [
+                            "viewer",
                             "deployer",
-                            "viewer"
+                            "owner"
                           ]
                         }
                       },
@@ -49584,8 +49585,9 @@
                                   {
                                     "type": "string",
                                     "enum": [
+                                      "viewer",
                                       "deployer",
-                                      "viewer"
+                                      "owner"
                                     ]
                                   },
                                   {
@@ -49682,7 +49684,7 @@
       "post": {
         "operationId": "post_invites",
         "summary": "Invite someone to become a console user",
-        "description": "Owner or admin only; inviting an admin needs an owner (403 OF_USERS_OWNER_REQUIRED). A member invitation may name one team (`teamRole` deployer or viewer, default viewer); an admin invitation cannot (admins reach every team). An email that already has a user is refused (409 OF_USER_EMAIL_TAKEN) unless the invitation adds a team grant to that member user. Returns the single-use `ofi_` token and link once; the link expires after seven days. With SMTP and CONSOLE_PUBLIC_ORIGIN configured the link is also emailed (`emailSent`). Audited as `invite.create`.",
+        "description": "Owner or admin only; inviting an admin needs an owner (403 OF_USERS_OWNER_REQUIRED). A member invitation may name one team (`teamRole` viewer, deployer or owner, default viewer); an admin invitation cannot (admins reach every team). An email that already has a user is refused (409 OF_USER_EMAIL_TAKEN) unless the invitation adds a team grant to that member user. Returns the single-use `ofi_` token and link once; the link expires after seven days. With SMTP and CONSOLE_PUBLIC_ORIGIN configured the link is also emailed (`emailSent`). Audited as `invite.create`.",
         "tags": [
           "management"
         ],
@@ -49714,8 +49716,9 @@
                   "teamRole": {
                     "type": "string",
                     "enum": [
+                      "viewer",
                       "deployer",
-                      "viewer"
+                      "owner"
                     ]
                   }
                 },
@@ -49765,8 +49768,9 @@
                                 {
                                   "type": "string",
                                   "enum": [
+                                    "viewer",
                                     "deployer",
-                                    "viewer"
+                                    "owner"
                                   ]
                                 },
                                 {
@@ -49930,8 +49934,9 @@
                                 {
                                   "type": "string",
                                   "enum": [
+                                    "viewer",
                                     "deployer",
-                                    "viewer"
+                                    "owner"
                                   ]
                                 },
                                 {
@@ -50253,8 +50258,9 @@
                             {
                               "type": "string",
                               "enum": [
+                                "viewer",
                                 "deployer",
-                                "viewer"
+                                "owner"
                               ]
                             },
                             {
@@ -50748,7 +50754,8 @@
                     "type": "string",
                     "enum": [
                       "viewer",
-                      "deployer"
+                      "deployer",
+                      "owner"
                     ]
                   }
                 },
@@ -55926,7 +55933,7 @@
       "patch": {
         "operationId": "patch_teams_by_teamId",
         "summary": "Update a team",
-        "description": "`requestsMonth` and `cpuMsMonth` are advisory reporting thresholds and never reject a request. `workersMax` is a hard Worker limit (`null` means unlimited; creation over it returns 409 `OF_TEAM_QUOTA_WORKERS`). `previewsMax` is a hard limit on concurrent live previews (Worker and app). `appPreviewsMax` is the lower app-only cap (zero disables app previews). `uploadStorageBytes` is the compressed build-context upload quota (`null` uses the platform default; zero disables uploads). `buildConcurrency`, `buildsMonth` and `buildMinutesMonth` are hard image-build limits (`null` uses the platform default; zero disables builds); enqueue returns 429 `OF_BUILD_QUOTA_EXCEEDED` naming the limiting dimension. `imageStorageBytes` is checked at build completion before activation (`null` uses the platform default; zero disables the check); an over-quota completion fails the build with 429 `OF_BUILD_QUOTA_EXCEEDED` naming `imageStorageBytes`, deletes the pushed manifest, and leaves the previous deployment active.",
+        "description": "`requestsMonth` and `cpuMsMonth` are advisory reporting thresholds and never reject a request. `workersMax` is a hard Worker limit (`null` means unlimited; creation over it returns 409 `OF_TEAM_QUOTA_WORKERS`). `previewsMax` is a hard limit on concurrent live previews (Worker and app). `appPreviewsMax` is the lower app-only cap (zero disables app previews). `uploadStorageBytes` is the compressed build-context upload quota (`null` uses the platform default; zero disables uploads). `buildConcurrency`, `buildsMonth` and `buildMinutesMonth` are hard image-build limits (`null` uses the platform default; zero disables builds); enqueue returns 429 `OF_BUILD_QUOTA_EXCEEDED` naming the limiting dimension. `imageStorageBytes` is checked at build completion before activation (`null` uses the platform default; zero disables the check); an over-quota completion fails the build with 429 `OF_BUILD_QUOTA_EXCEEDED` naming `imageStorageBytes`, deletes the pushed manifest, and leaves the previous deployment active. A team owner may patch only `allowMemberContainerDeploy`, and only with the member credential or a member console session: every other field stays with the instance owner/admin (403), and member API keys cannot patch the team at all (`OF_TEAM_OWNER_REQUIRED`).",
         "tags": [
           "teams"
         ],
@@ -57980,11 +57987,107 @@
         "x-mcp": false
       }
     },
+    "/api/v1/teams/{teamId}/members": {
+      "get": {
+        "operationId": "get_teams_by_teamId_members",
+        "summary": "List the members of one team",
+        "description": "Master-only for API credentials; a team owner may also read the list with the member credential or a member console session. Member API keys, viewers and deployers cannot.",
+        "tags": [
+          "teams",
+          "members"
+        ],
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "teamId": {
+                          "type": "string"
+                        },
+                        "members": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "login": {
+                                "type": "string"
+                              },
+                              "role": {
+                                "type": "string",
+                                "enum": [
+                                  "viewer",
+                                  "deployer",
+                                  "owner"
+                                ]
+                              },
+                              "revokedAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "login",
+                              "role",
+                              "revokedAt"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "teamId",
+                        "members"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        },
+        "x-mcp": false
+      }
+    },
     "/api/v1/teams/{teamId}/members/{login}": {
       "delete": {
         "operationId": "delete_teams_by_teamId_members_by_login",
         "summary": "Remove a team member grant",
-        "description": "Removes only this team grant. The member account, its other team grants and its credential are untouched; deleting an absent grant still answers `removed: true`.",
+        "description": "Removes only this team grant. Instance owners/admins may remove any grant; a team owner may remove grants in that team but not its last owner. Member API keys, viewers and deployers cannot. The member account, its other team grants and its credential are untouched; deleting an absent grant still answers `removed: true`.",
         "tags": [
           "teams",
           "members"
@@ -58053,7 +58156,7 @@
       "put": {
         "operationId": "put_teams_by_teamId_members_by_login",
         "summary": "Grant or change a team member role",
-        "description": "Upserts the grant of an active member: an existing grant changes role, a missing grant is created. The response is the stored role.",
+        "description": "Upserts the grant of an active member: an existing grant changes role, a missing grant is created. Instance owners/admins may make any change; a team owner may manage grants in that team but cannot remove or demote its last owner. Member API keys, viewers and deployers cannot use this authorization-management operation. The response is the stored role.",
         "tags": [
           "teams",
           "members"
@@ -58087,7 +58190,8 @@
                     "type": "string",
                     "enum": [
                       "viewer",
-                      "deployer"
+                      "deployer",
+                      "owner"
                     ]
                   }
                 },
@@ -58114,7 +58218,8 @@
                           "type": "string",
                           "enum": [
                             "viewer",
-                            "deployer"
+                            "deployer",
+                            "owner"
                           ]
                         }
                       },

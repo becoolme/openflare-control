@@ -285,7 +285,7 @@ create table if not exists plane_invites (
   email text not null,
   platform_role text not null check (platform_role in ('admin','member')),
   team_id text references plane_teams(team_id) on delete cascade,
-  team_role text check (team_role in ('deployer','viewer')),
+  team_role text check (team_role in ('viewer','deployer','owner')),
   created_by text not null,
   created_at timestamptz not null default now(),
   expires_at timestamptz not null,
@@ -488,9 +488,44 @@ create table if not exists plane_mfa_attempts (
 create table if not exists plane_team_members (
   team_id text not null references plane_teams(team_id) on delete cascade,
   login text not null references plane_members(login),
-  role text not null check (role in ('viewer','deployer')),
+  role text not null check (role in ('viewer','deployer','owner')),
   primary key (login,team_id)
 );
+
+-- Existing installations created the inline role checks before `owner`
+-- existed. Replace only a stale check; a fresh install already has the
+-- three-role constraint and bootstrapping must not rewrite it every time.
+-- Existing teams deliberately gain no owner row here: zero owners is a valid
+-- documented state until an instance owner or admin assigns the first one.
+do $$
+begin
+  if exists (
+    select 1 from pg_constraint
+     where conname = 'plane_invites_team_role_check'
+       and pg_get_constraintdef(oid) not like '%''owner''%'
+  ) then
+    alter table plane_invites drop constraint plane_invites_team_role_check;
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_invites_team_role_check'
+  ) then
+    alter table plane_invites add constraint plane_invites_team_role_check
+      check (team_role in ('viewer','deployer','owner'));
+  end if;
+  if exists (
+    select 1 from pg_constraint
+     where conname = 'plane_team_members_role_check'
+       and pg_get_constraintdef(oid) not like '%''owner''%'
+  ) then
+    alter table plane_team_members drop constraint plane_team_members_role_check;
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_team_members_role_check'
+  ) then
+    alter table plane_team_members add constraint plane_team_members_role_check
+      check (role in ('viewer','deployer','owner'));
+  end if;
+end $$;
 
 -- Renaming a user renames its member principal; its team grants and member
 -- API keys follow.
