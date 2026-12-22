@@ -1,0 +1,680 @@
+/**
+ * Optional feature registry and resolver.
+ *
+ * The registry is data only: it names the optional product features, the
+ * surfaces they own and the prerequisites that decide whether an enabled
+ * feature can run on this installation. Nothing here gates a route or job by
+ * itself; plane and console adapters resolve these definitions and apply the
+ * result in their own layer.
+ *
+ * Capability requirements are evaluated across the reported cell fleet. A
+ * cell satisfies a requirement when every `all` bit is true and, when `any`
+ * is non-empty, at least one `any` bit is true. One satisfying cell is enough
+ * to make the instance-scoped feature available. If no cell is known to
+ * satisfy it and at least one cell's capabilities are unknown, the result is
+ * `capability_unknown` rather than a false negative.
+ */
+import { OF_CELL_CAPABILITY_KEYS, type OfCellCapabilityKey } from './ofCapabilities.js'
+
+export const OF_FEATURE_STAGES = ['stable', 'beta', 'labs', 'deprecated'] as const
+export type OfFeatureStage = (typeof OF_FEATURE_STAGES)[number]
+
+/** Phase 1 has only installation-scoped features. */
+export const OF_FEATURE_SCOPES = ['instance'] as const
+export type OfFeatureScope = (typeof OF_FEATURE_SCOPES)[number]
+
+export const OF_FEATURE_WHEN_OFF = ['pause', 'continue'] as const
+export type OfFeatureWhenOff = (typeof OF_FEATURE_WHEN_OFF)[number]
+
+export interface OfFeatureCapabilityRequirement {
+  /** Every listed capability bit must be present on a cell. */
+  readonly all?: readonly OfCellCapabilityKey[]
+  /** At least one listed capability bit must be present on a cell. */
+  readonly any?: readonly OfCellCapabilityKey[]
+}
+
+export interface OfFeatureRequirements {
+  readonly capabilities?: OfFeatureCapabilityRequirement
+  /** Named provisioning check evaluated by the plane, for example
+   *  `imageBuildPipeline`. Missing and false results both mean not installed. */
+  readonly provisioned?: string
+}
+
+export interface OfFeatureBackgroundJob {
+  readonly id: string
+  /** `continue` is for cleanup/reconciliation that must finish work already
+   *  created while the feature was on; ordinary producers pause. */
+  readonly whenOff: OfFeatureWhenOff
+}
+
+export interface OfFeatureOwnership {
+  /** Keys used by the console side navigation. */
+  readonly navItems: readonly string[]
+  /** Console page templates such as `/apps/:name/deployments`. */
+  readonly consoleRoutes: readonly string[]
+  /** Product API templates in step-up catalog form: `METHOD /template`.
+   *  Private `/api/internal` runner and cell channels are implementation details,
+   *  not feature-owned product surfaces. */
+  readonly apiRoutes: readonly string[]
+  readonly backgroundJobs: readonly OfFeatureBackgroundJob[]
+  readonly mcpTools: readonly string[]
+}
+
+export interface OfFeatureDefinition {
+  /** Stable machine id. Once released, an id is never reused for another feature. */
+  readonly id: string
+  readonly stage: OfFeatureStage
+  /** The neutral installation default. Operator overrides are stored separately. */
+  readonly default: boolean
+  readonly scopes: readonly OfFeatureScope[]
+  readonly dependsOn: readonly string[]
+  readonly requires: OfFeatureRequirements
+  readonly owns: OfFeatureOwnership
+}
+
+export class OfFeatureRegistryError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'OfFeatureRegistryError'
+  }
+}
+
+function fail(message: string): never {
+  throw new OfFeatureRegistryError(message)
+}
+
+function validateStringList(
+  value: readonly string[] | undefined,
+  field: string,
+  featureId: string,
+  required = false
+): void {
+  if (value === undefined) {
+    if (required) fail(`feature ${featureId}: ${field} must be an array`)
+    return
+  }
+  if (!Array.isArray(value)) fail(`feature ${featureId}: ${field} must be an array`)
+  for (const entry of value) {
+    if (typeof entry !== 'string' || entry.length === 0) {
+      fail(`feature ${featureId}: ${field} entries must be non-empty strings`)
+    }
+  }
+}
+
+/** Validate a registry before resolution. This is deliberately runtime
+ * validation too: definitions are a compatibility boundary, not only literals
+ * checked by TypeScript. */
+export function validateFeatureDefinitions(definitions: readonly OfFeatureDefinition[]): void {
+  if (!Array.isArray(definitions)) fail('feature definitions must be an array')
+  const knownCapabilities = new Set<string>(OF_CELL_CAPABILITY_KEYS)
+  const byId = new Map<string, OfFeatureDefinition>()
+
+  for (const [index, definition] of definitions.entries()) {
+    if (!definition || typeof definition !== 'object' || Array.isArray(definition)) {
+      fail(`feature definition at index ${index} must be an object`)
+    }
+    const id = definition.id
+    if (typeof id !== 'string' || id.length === 0) {
+      fail(`feature definition at index ${index}: id must be a non-empty string`)
+    }
+    if (byId.has(id)) fail(`duplicate feature id: ${id}`)
+    byId.set(id, definition)
+
+    if (!OF_FEATURE_STAGES.includes(definition.stage)) {
+      fail(`feature ${id}: unknown stage ${String(definition.stage)}`)
+    }
+    if (
+      (definition.stage === 'beta' || definition.stage === 'labs') &&
+      definition.default === true
+    ) {
+      fail(`feature ${id}: beta and labs features cannot default to true`)
+    }
+    if (typeof definition.default !== 'boolean') fail(`feature ${id}: default must be boolean`)
+    if (!Array.isArray(definition.scopes) || definition.scopes.length === 0) {
+      fail(`feature ${id}: scopes must be a non-empty array`)
+    }
+    if (new Set(definition.scopes).size !== definition.scopes.length) {
+      fail(`feature ${id}: duplicate scope`)
+    }
+    for (const scope of definition.scopes) {
+      if (!OF_FEATURE_SCOPES.includes(scope)) fail(`feature ${id}: unknown scope ${String(scope)}`)
+    }
+
+    validateStringList(definition.dependsOn, 'dependsOn', id, true)
+    if (
+      !definition.requires ||
+      typeof definition.requires !== 'object' ||
+      Array.isArray(definition.requires)
+    ) {
+      fail(`feature ${id}: requires must be an object`)
+    }
+    if (
+      definition.requires.provisioned !== undefined &&
+      (typeof definition.requires.provisioned !== 'string' ||
+        definition.requires.provisioned.length === 0)
+    ) {
+      fail(`feature ${id}: requires.provisioned must be a non-empty string`)
+    }
+    const capabilities = definition.requires.capabilities
+    if (
+      capabilities !== undefined &&
+      (!capabilities || typeof capabilities !== 'object' || Array.isArray(capabilities))
+    ) {
+      fail(`feature ${id}: requires.capabilities must be an object`)
+    }
+    for (const [field, keys] of [
+      ['requires.capabilities.all', capabilities?.all],
+      ['requires.capabilities.any', capabilities?.any],
+    ] as const) {
+      validateStringList(keys, field, id)
+      for (const key of keys ?? []) {
+        if (!knownCapabilities.has(key)) fail(`feature ${id}: unknown capability key ${key}`)
+      }
+    }
+
+    if (!definition.owns || typeof definition.owns !== 'object' || Array.isArray(definition.owns)) {
+      fail(`feature ${id}: owns must be an object`)
+    }
+    validateStringList(definition.owns.navItems, 'owns.navItems', id, true)
+    validateStringList(definition.owns.consoleRoutes, 'owns.consoleRoutes', id, true)
+    validateStringList(definition.owns.apiRoutes, 'owns.apiRoutes', id, true)
+    validateStringList(definition.owns.mcpTools, 'owns.mcpTools', id, true)
+    for (const route of definition.owns.consoleRoutes) {
+      if (!route.startsWith('/')) fail(`feature ${id}: console route ${route} must start with /`)
+    }
+    for (const route of definition.owns.apiRoutes) {
+      if (!/^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) \/\S*$/.test(route)) {
+        fail(`feature ${id}: API route ${route} must use "METHOD /template" form`)
+      }
+    }
+    if (!Array.isArray(definition.owns.backgroundJobs)) {
+      fail(`feature ${id}: owns.backgroundJobs must be an array`)
+    }
+    for (const job of definition.owns.backgroundJobs) {
+      if (!job || typeof job.id !== 'string' || job.id.length === 0) {
+        fail(`feature ${id}: background job ids must be non-empty strings`)
+      }
+      if (!OF_FEATURE_WHEN_OFF.includes(job.whenOff)) {
+        fail(`feature ${id}: background job ${job.id} has unknown whenOff`)
+      }
+    }
+  }
+
+  for (const definition of definitions) {
+    for (const dependency of definition.dependsOn) {
+      if (!byId.has(dependency)) {
+        fail(`feature ${definition.id}: unknown dependsOn feature ${dependency}`)
+      }
+    }
+  }
+
+  const state = new Map<string, 'visiting' | 'done'>()
+  const visit = (id: string, stack: readonly string[]): void => {
+    if (state.get(id) === 'done') return
+    if (state.get(id) === 'visiting') {
+      const start = stack.indexOf(id)
+      fail(`feature dependency cycle: ${[...stack.slice(start), id].join(' -> ')}`)
+    }
+    state.set(id, 'visiting')
+    const definition = byId.get(id)!
+    for (const dependency of definition.dependsOn) visit(dependency, [...stack, id])
+    state.set(id, 'done')
+  }
+  for (const definition of definitions) visit(definition.id, [])
+}
+
+function owns(ownership: Partial<OfFeatureOwnership>): OfFeatureOwnership {
+  return {
+    navItems: ownership.navItems ?? [],
+    consoleRoutes: ownership.consoleRoutes ?? [],
+    apiRoutes: ownership.apiRoutes ?? [],
+    backgroundJobs: ownership.backgroundJobs ?? [],
+    mcpTools: ownership.mcpTools ?? [],
+  }
+}
+
+/**
+ * Phase-1 optional features. Every entry is stable and defaults on; effective
+ * availability is still constrained by provisioning, cell capabilities and
+ * dependencies. The API inventory names surfaces exclusive to each feature;
+ * shared worker deployment, publication, audit, operations and mixed
+ * worker/app inventory or credential routes stay outside this registry until
+ * their consumers adopt it.
+ */
+export const OF_FEATURE_DEFINITIONS = [
+  {
+    id: 'apps',
+    stage: 'stable',
+    default: true,
+    scopes: ['instance'],
+    dependsOn: [],
+    requires: { capabilities: { all: ['standaloneContainers'] } },
+    owns: owns({
+      navItems: ['Apps', 'Projects'],
+      consoleRoutes: [
+        '/apps',
+        '/apps/new',
+        '/apps/registry-credentials',
+        '/apps/:name',
+        '/apps/:name/services',
+        '/apps/:name/deployments',
+        '/apps/:name/metrics',
+        '/apps/:name/logs',
+        '/apps/:name/variables',
+        '/apps/:name/domains',
+        '/apps/:name/security',
+        '/apps/:name/volumes',
+        '/apps/:name/migration',
+        '/apps/:name/settings',
+        '/projects',
+        '/projects/:project',
+      ],
+      apiRoutes: [
+        'GET /api/v1/cells/:cellId/teams/:teamId/container-templates',
+        'GET /api/v1/cells/:cellId/teams/:teamId/app-catalog',
+        'GET /api/v1/cells/:cellId/teams/:teamId/app-catalog/:templateId',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers',
+        'POST /api/v1/cells/:cellId/teams/:teamId/compose/import',
+        'POST /api/v1/cells/:cellId/teams/:teamId/compose/deploy',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name',
+        'PATCH /api/v1/cells/:cellId/teams/:teamId/containers/:name',
+        'DELETE /api/v1/cells/:cellId/teams/:teamId/containers/:name',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/deployments',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/deployments',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/restart',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/stop',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/start',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/logs',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/metrics',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/volumes',
+        'POST /api/v1/cells/:cellId/teams/:teamId/container-stacks/:stackId/shared-values/:valueId/rotate',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/deploy-hook',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/deploy-hooks',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/deploy-hooks',
+        'DELETE /api/v1/cells/:cellId/teams/:teamId/containers/:name/deploy-hooks/:hookId',
+        'POST /api/v1/deploy-hooks/containers/:hookId/:secret/trigger',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/rollback/:deploymentId/plan',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/rollback',
+        'PUT /api/v1/cells/:cellId/teams/:teamId/containers/:name/rollback-settings',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/exec',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/exec',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/exec/:execId',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/vars',
+        'PUT /api/v1/cells/:cellId/teams/:teamId/containers/:name/vars',
+        'PUT /api/v1/cells/:cellId/teams/:teamId/containers/:name/vars/:key',
+        'DELETE /api/v1/cells/:cellId/teams/:teamId/containers/:name/vars/:key',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/secrets',
+        'PUT /api/v1/cells/:cellId/teams/:teamId/containers/:name/secrets',
+        'PUT /api/v1/cells/:cellId/teams/:teamId/containers/:name/secrets/:key',
+        'DELETE /api/v1/cells/:cellId/teams/:teamId/containers/:name/secrets/:key',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/secrets/:key/reveal',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/postgres-tls-ca',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/domains',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/domains',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/domains/:hostname/verify',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/domains/:hostname/domain-connect',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/hostnames/:hostname/domain-connect',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/domains/:hostname/tls-check',
+        'DELETE /api/v1/cells/:cellId/teams/:teamId/containers/:name/domains/:hostname',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/public-ports',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/public-ports',
+        'PATCH /api/v1/cells/:cellId/teams/:teamId/containers/:name/public-ports/:portName',
+        'DELETE /api/v1/cells/:cellId/teams/:teamId/containers/:name/public-ports/:portName',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/migrations',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/migrations/:migrationId',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/migrations/:migrationId/confirm-cutover',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/migrations/:migrationId/rollback',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/move',
+        'GET /api/v1/teams/:teamId/projects',
+        'POST /api/v1/teams/:teamId/projects',
+        'GET /api/v1/teams/:teamId/projects/:project',
+        'PATCH /api/v1/teams/:teamId/projects/:project',
+        'DELETE /api/v1/teams/:teamId/projects/:project',
+        'GET /api/v1/teams/:teamId/projects/:project/environments',
+        'POST /api/v1/teams/:teamId/projects/:project/environments',
+        'GET /api/v1/teams/:teamId/projects/:project/environments/:env',
+        'PATCH /api/v1/teams/:teamId/projects/:project/environments/:env',
+        'DELETE /api/v1/teams/:teamId/projects/:project/environments/:env',
+        'GET /api/v1/teams/:teamId/projects/:project/environments/:env/graph',
+      ],
+      backgroundJobs: [
+        { id: 'container-migration-reconcile', whenOff: 'continue' },
+        { id: 'postgres-tls-rotation', whenOff: 'continue' },
+      ],
+    }),
+  },
+  {
+    id: 'workerContainers',
+    stage: 'stable',
+    default: true,
+    scopes: ['instance'],
+    dependsOn: [],
+    requires: { capabilities: { all: ['containers'] } },
+    owns: owns({
+      consoleRoutes: ['/workers/:name/containers', '/containers/:path*'],
+      apiRoutes: ['GET /api/v1/cells/:cellId/containers/:className'],
+    }),
+  },
+  {
+    id: 'imageBuilds',
+    stage: 'stable',
+    default: true,
+    scopes: ['instance'],
+    dependsOn: ['apps'],
+    requires: { provisioned: 'imageBuildPipeline' },
+    owns: owns({
+      apiRoutes: [
+        'GET /api/v1/image-builds/settings',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/uploads',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/uploads/:uploadId/detection-preview',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/deployments/:deploymentId/cancel',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/deployments/:deploymentId/dockerfile',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/build-environment',
+        'PUT /api/v1/cells/:cellId/teams/:teamId/containers/:name/build-environment',
+        'DELETE /api/v1/cells/:cellId/teams/:teamId/containers/:name/build-environment/:variableName',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/deployments/:deploymentId/logs',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/deployments/:deploymentId/logs/:attempt/:stage',
+      ],
+      backgroundJobs: [{ id: 'image-build-queue-metrics', whenOff: 'pause' }],
+    }),
+  },
+  {
+    id: 'gitDeploy',
+    stage: 'stable',
+    default: true,
+    scopes: ['instance'],
+    dependsOn: [],
+    requires: { provisioned: 'gitDeploymentPipeline' },
+    owns: owns({
+      apiRoutes: [
+        'GET /api/v1/git-deploy/available-installations',
+        'GET /api/v1/git-deploy/installations/:installationId/catalog',
+        'GET /api/v1/git-deploy/connections',
+        'POST /api/v1/git-deploy/connections',
+        'GET /api/v1/git-deploy/connections/:connectionId',
+        'PATCH /api/v1/git-deploy/connections/:connectionId',
+        'GET /api/v1/git-deploy/installations',
+        'PUT /api/v1/git-deploy/installations/:installationId',
+        'GET /api/v1/git-deploy/installations/:installationId',
+        'GET /api/v1/git-deploy/github-app',
+        'POST /api/v1/git-deploy/github-app/manifest',
+        'GET /api/v1/git-deploy/github-app/manifest/callback',
+        'POST /api/v1/git-deploy/github-app/connect',
+        'PUT /api/v1/git-deploy/github-app/:appId/key',
+        'POST /api/v1/git-deploy/github-app/installations/start',
+        'GET /api/v1/git-deploy/github-app/install/callback',
+        'GET /api/v1/cells/:cellId/git-deploy/bindings',
+        'GET /api/v1/cells/:cellId/teams/:teamId/git-deploy/detection-preview',
+        'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/build-environment',
+        'PUT /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/build-environment',
+        'PUT /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/binding',
+        'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/binding',
+        'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/jobs',
+        'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/jobs/:jobId',
+        'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/jobs/:jobId/logs',
+        'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/jobs/:jobId/logs/:attempt/:stage',
+        'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/redeploy',
+        'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/jobs/:jobId/cancel',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/git-deploy/installations',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/git-deploy/installations/:installationId/catalog',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/git-deploy/installations/:installationId/detection-preview',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/binding',
+        'PUT /api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/binding',
+        'DELETE /api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/binding',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/redeploy',
+        'POST /api/integrations/github/webhook',
+        'POST /api/integrations/gitlab/webhook/:connectionId',
+        'POST /api/integrations/gitea/webhook/:connectionId',
+      ],
+    }),
+  },
+  {
+    id: 'previews',
+    stage: 'stable',
+    default: true,
+    scopes: ['instance'],
+    dependsOn: [],
+    requires: {},
+    owns: owns({
+      apiRoutes: [
+        'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/version-previews',
+        'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/version-previews/:previewId',
+        'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/version-previews/:previewId/link',
+        'DELETE /api/v1/cells/:cellId/teams/:teamId/workers/:name/version-previews/:previewId',
+        'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/versions/:versionId/preview',
+        'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/preview-settings',
+        'PUT /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/preview-settings',
+        'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/previews',
+        'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/previews/:previewId',
+        'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/previews/:previewId/link',
+        'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/previews/:previewId/approve',
+        'DELETE /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/previews/:previewId',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/preview-settings',
+        'PUT /api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/preview-settings',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/previews',
+        'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/previews/:previewId',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/previews/:previewId/link',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/previews/:previewId/approve',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/previews/:previewId/resume',
+        'DELETE /api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/previews/:previewId',
+      ],
+      backgroundJobs: [{ id: 'preview-sweep', whenOff: 'continue' }],
+    }),
+  },
+  {
+    id: 'browserRun',
+    stage: 'stable',
+    default: true,
+    scopes: ['instance'],
+    dependsOn: [],
+    requires: { capabilities: { all: ['browser'] } },
+    owns: owns({
+      navItems: ['BrowserRun'],
+      consoleRoutes: ['/browser-run'],
+      apiRoutes: [
+        'GET /api/v1/cells/:cellId/browser-run',
+        'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/browser-binding',
+        'POST /api/v1/cells/:cellId/teams/:teamId/browser-run/runner',
+        'GET /api/v1/cells/:cellId/teams/:teamId/browser-run/runs',
+        'GET /api/v1/cells/:cellId/teams/:teamId/browser-run/runs/:opId/artifact',
+        'POST /api/v1/cells/:cellId/teams/:teamId/browser-run/quick-actions/:action',
+      ],
+    }),
+  },
+  {
+    id: 'analytics',
+    stage: 'stable',
+    default: true,
+    scopes: ['instance'],
+    dependsOn: [],
+    requires: { capabilities: { all: ['analyticsEngine'] } },
+    owns: owns({
+      navItems: ['Analytics'],
+      consoleRoutes: ['/observability/analytics'],
+      apiRoutes: [
+        'POST /api/v1/cells/:cellId/analytics/query',
+        'GET /api/v1/cells/:cellId/analytics/datasets',
+        'GET /api/v1/cells/:cellId/analytics/ops/:opId',
+        'GET /api/v1/cells/:cellId/analytics/ops',
+      ],
+    }),
+  },
+  {
+    id: 'mcp',
+    stage: 'stable',
+    default: true,
+    scopes: ['instance'],
+    dependsOn: [],
+    requires: {},
+    owns: owns({
+      apiRoutes: [
+        'GET /.well-known/oauth-protected-resource/mcp',
+        'GET /.well-known/oauth-protected-resource',
+        'GET /.well-known/oauth-authorization-server',
+        'GET /.well-known/openid-configuration',
+        'POST /oauth/register',
+        'GET /oauth/authorize',
+        'POST /oauth/authorize',
+        'POST /oauth/token',
+        'POST /oauth/revoke',
+        'OPTIONS /mcp',
+        'GET /mcp',
+        'DELETE /mcp',
+        'POST /mcp',
+      ],
+      mcpTools: ['search', 'execute', 'access-request'],
+    }),
+  },
+] as const satisfies readonly OfFeatureDefinition[]
+
+validateFeatureDefinitions(OF_FEATURE_DEFINITIONS)
+
+export type OfFeatureId = (typeof OF_FEATURE_DEFINITIONS)[number]['id']
+
+export type OfFeatureUnavailableReason =
+  | { readonly code: 'not_installed'; readonly check: string }
+  | {
+      readonly code: 'capability_missing'
+      readonly missingKeys: readonly OfCellCapabilityKey[]
+      readonly cells: readonly string[]
+    }
+  | { readonly code: 'dependency_off'; readonly featureIds: readonly string[] }
+  | { readonly code: 'capability_unknown'; readonly cells: readonly string[] }
+
+export interface OfFeatureState {
+  readonly status: 'on' | 'off' | 'unavailable'
+  readonly reason?: OfFeatureUnavailableReason
+  readonly overridden: boolean
+  readonly default: boolean
+  readonly stage: OfFeatureStage
+}
+
+export interface OfFeatureCellCapabilityInput {
+  readonly id: string
+  /** Null/undefined means the plane has no capability answer for this cell yet. */
+  readonly capabilities: Partial<Record<OfCellCapabilityKey, boolean>> | null | undefined
+}
+
+export interface ResolveOfFeaturesInput {
+  readonly definitions: readonly OfFeatureDefinition[]
+  /** Stored instance overrides. Rows for unknown feature ids are ignored so an
+   *  older control plane tolerates rows written by a newer one. */
+  readonly overrides?: Readonly<Record<string, boolean>>
+  /** Named provisioning check results; exactly true means installed. */
+  readonly provisioning?: Readonly<Record<string, boolean>>
+  readonly cells?: readonly OfFeatureCellCapabilityInput[]
+}
+
+function ownEntry(record: Readonly<Record<string, boolean>> | undefined, key: string): unknown {
+  return record && Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined
+}
+
+function capabilityRequirementKeys(
+  requirement: OfFeatureCapabilityRequirement
+): readonly OfCellCapabilityKey[] {
+  const out: OfCellCapabilityKey[] = []
+  for (const key of [...(requirement.all ?? []), ...(requirement.any ?? [])]) {
+    if (!out.includes(key)) out.push(key)
+  }
+  return out
+}
+
+function capabilityFailure(
+  requirement: OfFeatureCapabilityRequirement,
+  cells: readonly OfFeatureCellCapabilityInput[]
+): OfFeatureUnavailableReason | undefined {
+  const all = requirement.all ?? []
+  const any = requirement.any ?? []
+  if (all.length === 0 && any.length === 0) return undefined
+
+  const missingKeys = new Set<OfCellCapabilityKey>()
+  const missingCells = new Set<string>()
+  const unknownCells: string[] = []
+  let satisfied = false
+
+  for (const cell of cells) {
+    const capabilities = cell.capabilities
+    if (!capabilities) {
+      unknownCells.push(cell.id)
+      continue
+    }
+    const allPresent = all.every((key) => capabilities[key] === true)
+    const anyPresent = any.length === 0 || any.some((key) => capabilities[key] === true)
+    if (allPresent && anyPresent) {
+      satisfied = true
+      continue
+    }
+    missingCells.add(cell.id)
+    for (const key of all) if (capabilities[key] !== true) missingKeys.add(key)
+    if (!anyPresent) for (const key of any) missingKeys.add(key)
+  }
+
+  if (satisfied) return undefined
+  if (cells.length === 0) return { code: 'capability_unknown', cells: [] }
+  if (unknownCells.length > 0) return { code: 'capability_unknown', cells: unknownCells }
+  const orderedKeys = capabilityRequirementKeys(requirement).filter((key) => missingKeys.has(key))
+  return {
+    code: 'capability_missing',
+    missingKeys: orderedKeys,
+    cells: [...missingCells],
+  }
+}
+
+/** Resolve every known feature id to its effective state. Unknown override
+ * rows never appear in the result and never make resolution fail. */
+export function resolveFeatureStates(
+  input: ResolveOfFeaturesInput
+): Record<string, OfFeatureState> {
+  validateFeatureDefinitions(input.definitions)
+  const byId = new Map(input.definitions.map((definition) => [definition.id, definition]))
+  const states = new Map<string, OfFeatureState>()
+  const cells = input.cells ?? []
+
+  const resolveOne = (definition: OfFeatureDefinition): OfFeatureState => {
+    const memo = states.get(definition.id)
+    if (memo) return memo
+
+    const override = ownEntry(input.overrides, definition.id)
+    const overridden = typeof override === 'boolean'
+    const enabled = overridden ? override : definition.default
+    const base = { overridden, default: definition.default, stage: definition.stage }
+    const finish = (state: OfFeatureState): OfFeatureState => {
+      states.set(definition.id, state)
+      return state
+    }
+
+    if (!enabled) return finish({ ...base, status: 'off' })
+
+    const blockedDependencies = definition.dependsOn.filter((dependency) => {
+      const dependencyDefinition = byId.get(dependency)!
+      return resolveOne(dependencyDefinition).status !== 'on'
+    })
+    if (blockedDependencies.length > 0) {
+      return finish({
+        ...base,
+        status: 'unavailable',
+        reason: { code: 'dependency_off', featureIds: blockedDependencies },
+      })
+    }
+
+    const provisioningCheck = definition.requires.provisioned
+    if (provisioningCheck && ownEntry(input.provisioning, provisioningCheck) !== true) {
+      return finish({
+        ...base,
+        status: 'unavailable',
+        reason: { code: 'not_installed', check: provisioningCheck },
+      })
+    }
+
+    if (definition.requires.capabilities) {
+      const failure = capabilityFailure(definition.requires.capabilities, cells)
+      if (failure) return finish({ ...base, status: 'unavailable', reason: failure })
+    }
+
+    return finish({ ...base, status: 'on' })
+  }
+
+  for (const definition of input.definitions) resolveOne(definition)
+  return Object.fromEntries(states)
+}
