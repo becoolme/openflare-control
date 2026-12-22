@@ -1,5 +1,68 @@
 # Changelog
 
+## 2026-12-22 — 0.19.3: feature switches, team owners, upgrade convergence and per-worker CPU
+
+0.19.3 carries 25 reviewed changes since 0.19.2. The headline changes:
+
+- **Optional feature switches.** Operators can turn platform features on and off from the console or the API without a restart, and team owners can switch the core primitives off for their own team.
+- **Team owner role.** A new `owner` team role can manage the team's own memberships.
+- **Pre-deploy Durable Object snapshot restore.** Operators can list and restore the snapshots taken before a deploy.
+- **Upgrade convergence.** Upgrades now converge every installer-generated credential, so older installs reach fresh-install state without manual `.env` edits.
+- **Per-worker CPU.** Per-worker CPU milliseconds are now measured end to end.
+
+The pinned Runtime moves to OpenFlare `becoolme/openflare#1334`, which carries workerd `of-20261222-8b7727e`. Read the upgrade notes first.
+
+### Upgrade notes
+
+- **Pinned Runtime bump.** The contract the plane validates against now points at OpenFlare `becoolme/openflare#1334` (#2311, #2313). Deployments that pin the runtime by revision must move together with this release.
+- **Cell capability refusals share one error code.** Requests that a cell cannot serve now answer `409 OF_CELL_CAPABILITY_MISSING` (#2310).
+  - The error carries machine-readable `missing` capability keys and the `cellId`.
+  - It replaces `OF_CAPABILITY_UNSUPPORTED`, `OF_CONTAINER_EXEC_UNSUPPORTED`, the lower-case `*_unsupported` codes, and the volume backup, restore and migration capability codes.
+  - Scripts that matched those codes must match the new code instead.
+  - A restore whose target cell is not active answers the new `OF_VOLUME_RESTORE_CELL_NOT_ACTIVE`.
+- **Feature state gates optional surfaces** (#2297, #2299, #2300, #2301).
+  - Every registered feature defaults to on, so nothing disappears on upgrade.
+  - Exception: an install that set `PLANE_MCP_ENABLED=0` has that setting imported once as a stored `mcp` override, and from then on the stored override wins.
+  - Turning a feature off makes its exclusive API routes, OpenAPI entries, MCP tools, webhooks and jobs answer `404 OF_FEATURE_DISABLED`, without a restart.
+  - The console hides the matching pages.
+  - Existing workloads and resources are never stopped or deleted.
+  - `PLANE_IMAGE_BUILDS` stays a provisioning check in deployment configuration.
+- **Upgrades backfill installer-generated credentials** (#2282, #2284, #2285).
+  - The updater now adds the nine service credentials the installer mints on fresh installs, together with `OF_TRAFFIC_ANALYTICS_TOKEN` and `PLANE_BACKUP_TOKEN`.
+  - Backfill is add-only: an existing value, including an explicit empty opt-out such as `OF_TRAFFIC_ANALYTICS_TOKEN=`, is never replaced.
+  - `POSTGRES_PASSWORD`, `PLANE_SIGNING_SECRET` and `PLANE_SECRETS_KEY` are never invented.
+- **`install.sh --repair-updater` can repair pre-0.19 installs** (#2281). It normalizes the legacy root-owned config root, release checkout and `updater-state` volume before recreating the updater. 0.19.3 is the first release whose updater image can be the target of such a repair.
+- **Team memberships gain an `owner` role** (#2298). Upgrades create no owner rows, so existing teams keep working unchanged until an administrator assigns one.
+
+### Features
+
+- Instance feature switches:
+  - A feature registry and resolver (#2297).
+  - Persisted overrides through `GET /api/v1/features` and `PUT /api/v1/system/features/:id` (#2299).
+  - Live gating in the plane and the console (#2300, #2301).
+  - A features settings page (#2308).
+- Team-scoped feature overrides (#2312). Team owners can hide Queues, Hyperdrive, Workflows, Durable Objects, R2 public access or D1 time travel for their team, within the instance ceiling.
+- A team owner role that manages its team's memberships and container-deploy policy (#2298).
+- Operators can list pre-deploy Durable Object snapshots, estimate the writes a restore would discard, and restore one after an explicit confirmation (#2263).
+- Per-worker CPU milliseconds in the usage series are covered by the pinned runtime, and the live scenario now requires a real measured value (#2307).
+
+### Console
+
+- Volume backup pages, settings and API key management are localized (#2305, #2309).
+- Control heights are unified, and new UI lints catch row misalignment, overlap and clipped fields (#2286).
+
+### Fixes
+
+- Build registry:
+  - The build-registry auth shim also serves port 443, so the bare registry host that new installs default to works for local builds (#2279, #2280).
+  - Build runners retry incomplete build-context downloads (#2277).
+- Per-worker cold starts are recorded as covered by the pinned runtime (#2304).
+- MySQL template image digests are refreshed (#2303).
+
+### Quality and CI
+
+- The upgrade lane covers a chained long-hop upgrade across several releases (#2306).
+
 ## 2026-12-21 — 0.19.2: publish fix for 0.19.1
 
 0.19.2 is 0.19.1 with a repaired release pipeline. The `v0.19.1` tag exists and its images were built and signed, but the run failed in the publishing job before the GitHub release was created. No installer assets or digest record were published, so no install can upgrade to it, and installs on 0.18.1 upgrade straight to 0.19.2. Read the 0.19.1 and 0.19.0 entries below for everything this release carries.
