@@ -184,6 +184,23 @@ export async function authorizeMemberRoute(
       'OF_TEAM_OWNER_REQUIRED'
     )
   }
+  // Team feature state is readable by every grant so the console can hide
+  // that team's disabled surfaces. Changing it is owner-only governance and,
+  // like membership governance, cannot be delegated to a personal member API key.
+  const teamFeaturesPath = pathname.match(
+    /^\/api\/v1\/teams\/([a-z0-9-]+)\/features(?:\/[A-Za-z][A-Za-z0-9]*(?:\/impact)?)?$/
+  )
+  if (teamFeaturesPath) {
+    const role = await teamRole(deps, member.login, teamFeaturesPath[1]!)
+    const bareList = read && /^\/api\/v1\/teams\/[a-z0-9-]+\/features$/.test(pathname)
+    if (role && bareList) return
+    if (role && canManageTeamWithRole(role) && !c.get('memberApiKey')) return
+    throw new OfControlError(
+      403,
+      'Team feature governance requires the team owner role with the member credential or a console session',
+      'OF_TEAM_OWNER_REQUIRED'
+    )
+  }
   // Team membership governance is owner-only inside the team. Instance
   // administrators enter the same handlers as the master principal; viewers
   // and deployers never read the membership list or change a grant.

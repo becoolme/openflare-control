@@ -567,7 +567,9 @@ operation in the [OpenAPI document](#openapi-document) as `x-openflare-scope`. W
 `/api/v1/backup-destinations` belongs to the `backups` resource. `GET
 /api/v1/features` uses `features:read`; writes under `/api/v1/system/features`
 are installation policy and stay master-only even for `features:write` or `*`.
-The master-only set and its classification are in
+`GET /api/v1/teams/{teamId}/features` is the scoped effective-state read and
+also uses `features:read`; its impact preview and override write are team
+governance, not API-key operations. The master-only set and its classification are in
 [security/authorization-inventory.md](security/authorization-inventory.md#master-only-classification).
 
 ### Member API keys

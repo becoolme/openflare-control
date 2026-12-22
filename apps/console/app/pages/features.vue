@@ -50,6 +50,12 @@ interface FeatureImpactSummary {
     activeBindings?: number
     livePreviews?: number
     registeredClients?: number
+    existingQueues?: number
+    existingHyperdrives?: number
+    existingWorkflows?: number
+    existingDurableObjectClasses?: number
+    publicR2Buckets?: number
+    existingD1Databases?: number
   }
 }
 

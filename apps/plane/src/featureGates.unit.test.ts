@@ -13,10 +13,12 @@ import {
   featureRouteVisible,
   featureVisibilityKey,
   filterManagementCatalogForFeatures,
+  filterRowsForTeamFeature,
   imageBuildsFeatureEnabled,
   isCoreBackgroundJob,
   mcpToolVisible,
   planeJobMayRun,
+  teamIdFromWorkerId,
   type FeatureGateState,
 } from './featureGates.js'
 import { buildManagementCatalog } from './mcp/catalog.js'
@@ -122,6 +124,126 @@ describe('featureMiddleware', () => {
   })
 })
 
+describe('team-scoped feature middleware', () => {
+  const teamFlags = (off: Readonly<Record<string, boolean>>): FeatureGateState => ({
+    isOn: () => true,
+    isOff: () => false,
+    isTeamOff: (feature, team) => off[`${feature}:${team}`] === true,
+  })
+
+  it('hides a team-owned route only for the team whose override is off', async () => {
+    const app = new Hono()
+    app.onError((error, c) => errorResponse(c, error))
+    app.use('/api/v1/*', featureMiddleware(teamFlags({ 'workflows:team-a': true }), {} as never))
+    app.get('/api/v1/cells/:cellId/teams/:teamId/workers/:name/workflows', (c) =>
+      c.json({ data: { workflows: [] } })
+    )
+
+    const off = await app.request('/api/v1/cells/cell-a/teams/team-a/workers/worker-a/workflows')
+    expect(off.status).toBe(404)
+    await expect(off.json()).resolves.toMatchObject({
+      error: { code: 'OF_FEATURE_DISABLED', feature: 'workflows' },
+    })
+    const on = await app.request('/api/v1/cells/cell-a/teams/team-b/workers/worker-a/workflows')
+    expect(on.status).toBe(200)
+  })
+
+  it('reads the create-body team without consuming the handler body', async () => {
+    const app = new Hono()
+    app.onError((error, c) => errorResponse(c, error))
+    app.use('/api/v1/*', featureMiddleware(teamFlags({ 'queues:team-a': true }), {} as never))
+    app.post('/api/v1/cells/:cellId/queues', async (c) =>
+      c.json({ data: { body: await c.req.json() } }, 201)
+    )
+
+    const off = await app.request('/api/v1/cells/cell-a/queues', {
+      method: 'POST',
+      body: JSON.stringify({ teamId: 'team-a', name: 'jobs' }),
+    })
+    expect(off.status).toBe(404)
+    const on = await app.request('/api/v1/cells/cell-a/queues', {
+      method: 'POST',
+      body: JSON.stringify({ teamId: 'team-b', name: 'jobs' }),
+    })
+    expect(on.status).toBe(201)
+    await expect(on.json()).resolves.toEqual({
+      data: { body: { teamId: 'team-b', name: 'jobs' } },
+    })
+  })
+
+  it('resolves a cell-level resource id back to its owning team', async () => {
+    const pool = {
+      query: async (sql: string, params: unknown[]) => {
+        expect(sql).toContain('plane_queues')
+        expect(params).toEqual(['queue-a', 'cell-a'])
+        return { rows: [{ team_id: 'team-a' }] }
+      },
+    }
+    const app = new Hono()
+    app.onError((error, c) => errorResponse(c, error))
+    app.use('/api/v1/*', featureMiddleware(teamFlags({ 'queues:team-a': true }), pool as never))
+    app.patch('/api/v1/cells/:cellId/queues/:queueId', (c) => c.json({ data: { ok: true } }))
+
+    const res = await app.request('/api/v1/cells/cell-a/queues/queue-a', { method: 'PATCH' })
+    expect(res.status).toBe(404)
+    await expect(res.json()).resolves.toMatchObject({
+      error: { code: 'OF_FEATURE_DISABLED', feature: 'queues' },
+    })
+  })
+
+  it('does not let a decoy query team override the create-body team', async () => {
+    const app = new Hono()
+    app.onError((error, c) => errorResponse(c, error))
+    app.use('/api/v1/*', featureMiddleware(teamFlags({ 'queues:team-a': true }), {} as never))
+    app.post('/api/v1/cells/:cellId/queues', (c) => c.json({ data: { ok: true } }, 201))
+
+    const res = await app.request('/api/v1/cells/cell-a/queues?teamId=team-b', {
+      method: 'POST',
+      body: JSON.stringify({ teamId: 'team-a', name: 'jobs' }),
+    })
+    expect(res.status).toBe(404)
+    await expect(res.json()).resolves.toMatchObject({
+      error: { code: 'OF_FEATURE_DISABLED', feature: 'queues' },
+    })
+  })
+})
+
+describe('team-scoped aggregate row filtering', () => {
+  it('drops only rows owned by off teams and memoizes team verdicts', () => {
+    let lookups = 0
+    const featureFlags: FeatureGateState = {
+      isOn: () => true,
+      isOff: () => false,
+      isTeamOff: (_feature, team) => {
+        lookups += 1
+        return team === 'team-a'
+      },
+    }
+    const rows = [
+      { id: 'a1', team: 'team-a' },
+      { id: 'b1', team: 'team-b' },
+      { id: 'a2', team: 'team-a' },
+      { id: 'system' },
+    ]
+    expect(filterRowsForTeamFeature(featureFlags, 'queues', rows, (row) => row.team)).toEqual([
+      { id: 'b1', team: 'team-b' },
+      { id: 'system' },
+    ])
+    expect(lookups).toBe(2)
+  })
+
+  it('returns every row when the state service predates team overrides', () => {
+    const rows = [{ team: 'team-a' }]
+    expect(filterRowsForTeamFeature(flags(), 'queues', rows, (row) => row.team)).toEqual(rows)
+  })
+
+  it('does not filter by a partial worker id prefix', () => {
+    expect(teamIdFromWorkerId('team-a:worker')).toBe('team-a')
+    expect(teamIdFromWorkerId('team-a')).toBeNull()
+    expect(teamIdFromWorkerId(':worker')).toBeNull()
+  })
+})
+
 describe('feature visibility in OpenAPI and MCP', () => {
   it('removes off-feature operations from OpenAPI and restores them by key', () => {
     const off = flags({ previews: false })
@@ -155,9 +277,11 @@ describe('feature visibility in OpenAPI and MCP', () => {
 
 describe('background job feature gates', () => {
   it('pauses only pause jobs while their feature is off and always runs continue jobs', () => {
-    const off = flags({ imageBuilds: false, previews: false, apps: false })
+    const off = flags({ imageBuilds: false, previews: false, apps: false, r2PublicAccess: false })
     expect(planeJobMayRun(off, 'image-build-queue-metrics')).toBe(false)
     expect(planeJobMayRun(flags({ imageBuilds: true }), 'image-build-queue-metrics')).toBe(true)
+    expect(planeJobMayRun(off, 'r2-public-domain-verification-sweep')).toBe(false)
+    expect(planeJobMayRun(flags(), 'r2-public-domain-verification-sweep')).toBe(true)
 
     // Cleanup/reconciliation is deliberately not paused: previews, migration,
     // certificate rotation, retention, backups and publication renewal keep

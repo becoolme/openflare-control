@@ -300,6 +300,12 @@ const ENTRIES: Record<StepUpCategory, readonly StepUpCatalogEntry[]> = {
       'Remove a member from a team',
       ['DELETE /api/v1/teams/:teamId/members/:login'],
     ],
+    [
+      'teams.features.update',
+      'high',
+      'Change a team feature override',
+      ['PUT /api/v1/teams/:teamId/features/:id'],
+    ],
     ['api_keys.create', 'critical', 'Create an API key', ['POST /api/v1/api-keys']],
     [
       'api_keys.update',

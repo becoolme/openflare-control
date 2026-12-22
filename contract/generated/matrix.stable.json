@@ -6936,6 +6936,14 @@
     {"adapter":"derivedOperationParser","base":{"lists":[{"entries":["192.0.2.0/24"],"id":"valid","name":"valid"}],"revision":0,"rules":[{"action":"skip","burst":1,"enabled":true,"groups":[[{"field":"path","name":"","op":"is","value":"/login"}]],"host":"valid","id":"login-rule","name":"valid","period":1,"port":"valid","priority":0,"rate":1,"resource":"valid","simulate":true,"skipRules":["target"]},{"action":"block","burst":1,"enabled":true,"groups":[[{"field":"path","name":"","op":"is","value":"/login"}]],"host":"valid","id":"target","name":"valid","period":1,"port":"valid","priority":0,"rate":1,"resource":"valid","simulate":true}]},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-zA-Z0-9_-]{1,64}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":true,"path":"rules[].skipRules[]","type":"string"},"expect":{"outcome":"reject","reason":"missing-target-id"},"id":"derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].skipRules[].omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"PUT /api/v1/teams/{teamId}/edge-security","operationPart":"body","owner":"derived-zod-surface","path":"rules[].skipRules[]","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"lists":[{"entries":["192.0.2.0/24"],"id":"valid","name":"valid"}],"revision":0,"rules":[{"action":"skip","burst":1,"enabled":true,"groups":[[{"field":"path","name":"","op":"is","value":"/login"}]],"host":"valid","id":"login-rule","name":"valid","period":1,"port":"valid","priority":0,"rate":1,"resource":"valid","simulate":true,"skipRules":["not valid!"]},{"action":"block","burst":1,"enabled":true,"groups":[[{"field":"path","name":"","op":"is","value":"/login"}]],"host":"valid","id":"not valid!","name":"valid","period":1,"port":"valid","priority":0,"rate":1,"resource":"valid","simulate":true}]},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-zA-Z0-9_-]{1,64}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":true,"path":"rules[].skipRules[]","type":"string"},"expect":{"outcome":"reject","reason":"pattern"},"id":"derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].skipRules[].pattern-negative","input":{"expectReject":true,"kind":"invalid","label":"pattern-negative","reason":"pattern","value":"not valid!"},"kind":"derived-parser-input","layer":"structure","operationKey":"PUT /api/v1/teams/{teamId}/edge-security","operationPart":"body","owner":"derived-zod-surface","path":"rules[].skipRules[]","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"lists":[{"entries":["192.0.2.0/24"],"id":"valid","name":"valid"}],"revision":0,"rules":[{"action":"skip","burst":1,"enabled":true,"groups":[[{"field":"path","name":"","op":"is","value":"/login"}]],"host":"valid","id":"login-rule","name":"valid","period":1,"port":"valid","priority":0,"rate":1,"resource":"valid","simulate":true,"skipRules":["target"]},{"action":"block","burst":1,"enabled":true,"groups":[[{"field":"path","name":"","op":"is","value":"/login"}]],"host":"valid","id":"target","name":"valid","period":1,"port":"valid","priority":0,"rate":1,"resource":"valid","simulate":true}]},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-zA-Z0-9_-]{1,64}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":true,"path":"rules[].skipRules[]","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.PUT_api_v1_teams_teamId_edge_security.body.rules[].skipRules[].wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"PUT /api/v1/teams/{teamId}/edge-security","operationPart":"body","owner":"derived-zod-surface","path":"rules[].skipRules[]","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"enabled":true,"revision":0},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":true,"optional":false,"path":"enabled","type":"boolean"},"expect":{"outcome":"accept","presence":"keep-null"},"id":"derived.operation.PUT_api_v1_teams_teamId_features_id.body.enabled.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"PUT /api/v1/teams/{teamId}/features/{id}","operationPart":"body","owner":"derived-zod-surface","path":"enabled","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"enabled":true,"revision":0},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":true,"optional":false,"path":"enabled","type":"boolean"},"expect":{"outcome":"reject","reason":"required-omitted"},"id":"derived.operation.PUT_api_v1_teams_teamId_features_id.body.enabled.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"PUT /api/v1/teams/{teamId}/features/{id}","operationPart":"body","owner":"derived-zod-surface","path":"enabled","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"enabled":true,"revision":0},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":true,"optional":false,"path":"enabled","type":"boolean"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.PUT_api_v1_teams_teamId_features_id.body.enabled.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"PUT /api/v1/teams/{teamId}/features/{id}","operationPart":"body","owner":"derived-zod-surface","path":"enabled","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"enabled":true,"revision":0},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"integer":true,"minimum":0,"minimumInclusive":true,"numberFormat":"safeint"},"defaulted":false,"nullable":false,"optional":false,"path":"revision","type":"number"},"expect":{"outcome":"reject","reason":"below-min"},"id":"derived.operation.PUT_api_v1_teams_teamId_features_id.body.revision.below-min","input":{"expectReject":true,"kind":"invalid","label":"below-min","reason":"below-min","value":-1},"kind":"derived-parser-input","layer":"structure","operationKey":"PUT /api/v1/teams/{teamId}/features/{id}","operationPart":"body","owner":"derived-zod-surface","path":"revision","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"enabled":true,"revision":0},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"integer":true,"minimum":0,"minimumInclusive":true,"numberFormat":"safeint"},"defaulted":false,"nullable":false,"optional":false,"path":"revision","type":"number"},"expect":{"outcome":"accept","presence":"value","value":0},"id":"derived.operation.PUT_api_v1_teams_teamId_features_id.body.revision.min","input":{"kind":"valid","label":"min","value":0},"kind":"derived-parser-input","layer":"structure","operationKey":"PUT /api/v1/teams/{teamId}/features/{id}","operationPart":"body","owner":"derived-zod-surface","path":"revision","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"enabled":true,"revision":0},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"integer":true,"minimum":0,"minimumInclusive":true,"numberFormat":"safeint"},"defaulted":false,"nullable":false,"optional":false,"path":"revision","type":"number"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.PUT_api_v1_teams_teamId_features_id.body.revision.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"PUT /api/v1/teams/{teamId}/features/{id}","operationPart":"body","owner":"derived-zod-surface","path":"revision","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"enabled":true,"revision":0},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"integer":true,"minimum":0,"minimumInclusive":true,"numberFormat":"safeint"},"defaulted":false,"nullable":false,"optional":false,"path":"revision","type":"number"},"expect":{"outcome":"reject","reason":"required-omitted"},"id":"derived.operation.PUT_api_v1_teams_teamId_features_id.body.revision.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"PUT /api/v1/teams/{teamId}/features/{id}","operationPart":"body","owner":"derived-zod-surface","path":"revision","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"enabled":true,"revision":0},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"integer":true,"minimum":0,"minimumInclusive":true,"numberFormat":"safeint"},"defaulted":false,"nullable":false,"optional":false,"path":"revision","type":"number"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.PUT_api_v1_teams_teamId_features_id.body.revision.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":"1"},"kind":"derived-parser-input","layer":"structure","operationKey":"PUT /api/v1/teams/{teamId}/features/{id}","operationPart":"body","owner":"derived-zod-surface","path":"revision","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"role":"viewer"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"values":["viewer","deployer","owner"]},"defaulted":false,"nullable":false,"optional":false,"path":"role","type":"enum","values":["viewer","deployer","owner"]},"expect":{"outcome":"reject","reason":"invalid-choice"},"id":"derived.operation.PUT_api_v1_teams_teamId_members_login.body.role.invalid-choice","input":{"expectReject":true,"kind":"invalid","label":"invalid-choice","reason":"invalid-choice","value":"__invalid__"},"kind":"derived-parser-input","layer":"structure","operationKey":"PUT /api/v1/teams/{teamId}/members/{login}","operationPart":"body","owner":"derived-zod-surface","path":"role","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"role":"viewer"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"values":["viewer","deployer","owner"]},"defaulted":false,"nullable":false,"optional":false,"path":"role","type":"enum","values":["viewer","deployer","owner"]},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.PUT_api_v1_teams_teamId_members_login.body.role.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"PUT /api/v1/teams/{teamId}/members/{login}","operationPart":"body","owner":"derived-zod-surface","path":"role","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"role":"viewer"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"values":["viewer","deployer","owner"]},"defaulted":false,"nullable":false,"optional":false,"path":"role","type":"enum","values":["viewer","deployer","owner"]},"expect":{"outcome":"reject","reason":"required-omitted"},"id":"derived.operation.PUT_api_v1_teams_teamId_members_login.body.role.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"PUT /api/v1/teams/{teamId}/members/{login}","operationPart":"body","owner":"derived-zod-surface","path":"role","status":"supported","surface":"zod-operation-body"},
@@ -15718,6 +15726,21 @@
           "operation": "system.features.update",
           "owner": "features",
           "path": "/api/v1/system/features/{id}"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/featureFlags.e2e.test.ts",
+          "fields": [
+            "enabled",
+            "revision"
+          ],
+          "io": "body",
+          "method": "PUT",
+          "operation": "team.features.update",
+          "owner": "features",
+          "path": "/api/v1/teams/{teamId}/features/{id}"
         }
       ],
       "operations": [
@@ -15764,6 +15787,51 @@
           "method": "PUT",
           "owner": "features",
           "path": "/api/v1/system/features/{id}",
+          "source": "admin/features.ts#registerFeatures"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "description": "Resolved team feature state. Team owners and administrator-shaped callers receive status, instance ceiling, override marker and compare-and-swap revision; other team members receive only the effective feature id and on bit.",
+          "evidence": [
+            "apps/plane/src/featureFlags.e2e.test.ts"
+          ],
+          "id": "team.features.get",
+          "input": [],
+          "method": "GET",
+          "owner": "features",
+          "path": "/api/v1/teams/{teamId}/features",
+          "source": "admin/features.ts#registerFeatures"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "description": "Read-only preview of disabling one team-scoped feature. Counts are limited to the team and the answer carries the fresh compare-and-swap revision.",
+          "evidence": [
+            "apps/plane/src/featureFlags.e2e.test.ts"
+          ],
+          "id": "team.features.impact",
+          "input": [],
+          "method": "GET",
+          "owner": "features",
+          "path": "/api/v1/teams/{teamId}/features/{id}/impact",
+          "source": "admin/features.ts#registerFeatures"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "description": "Compare-and-swap one team feature override inside the instance ceiling. `enabled: null` clears the override; enabling evaluates the instance ceiling and disabling returns an impact summary.",
+          "evidence": [
+            "apps/plane/src/featureFlags.e2e.test.ts"
+          ],
+          "id": "team.features.update",
+          "input": [],
+          "method": "PUT",
+          "owner": "features",
+          "path": "/api/v1/teams/{teamId}/features/{id}",
           "source": "admin/features.ts#registerFeatures"
         }
       ],
@@ -15815,7 +15883,13 @@
             "impact.counts.activeBuilds",
             "impact.counts.activeBindings",
             "impact.counts.livePreviews",
-            "impact.counts.registeredClients"
+            "impact.counts.registeredClients",
+            "impact.counts.existingQueues",
+            "impact.counts.existingHyperdrives",
+            "impact.counts.existingWorkflows",
+            "impact.counts.existingDurableObjectClasses",
+            "impact.counts.publicR2Buckets",
+            "impact.counts.existingD1Databases"
           ],
           "method": "GET",
           "operation": "system.features.impact",
@@ -15844,12 +15918,107 @@
             "impact.counts.activeBuilds",
             "impact.counts.activeBindings",
             "impact.counts.livePreviews",
-            "impact.counts.registeredClients"
+            "impact.counts.registeredClients",
+            "impact.counts.existingQueues",
+            "impact.counts.existingHyperdrives",
+            "impact.counts.existingWorkflows",
+            "impact.counts.existingDurableObjectClasses",
+            "impact.counts.publicR2Buckets",
+            "impact.counts.existingD1Databases"
           ],
           "method": "PUT",
           "operation": "system.features.update",
           "owner": "features",
           "path": "/api/v1/system/features/{id}"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/featureFlags.e2e.test.ts",
+          "fields": [
+            "<root>"
+          ],
+          "method": "GET",
+          "operation": "team.features.get",
+          "owner": "features",
+          "path": "/api/v1/teams/{teamId}/features"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/featureFlags.e2e.test.ts",
+          "fields": [
+            "feature.id",
+            "feature.status",
+            "feature.reason.code",
+            "feature.reason.featureIds[]",
+            "feature.reason.check",
+            "feature.reason.missingKeys[]",
+            "feature.reason.cells[]",
+            "feature.overridden",
+            "feature.default",
+            "feature.stage",
+            "feature.revision",
+            "feature.instance.status",
+            "feature.instance.overridden",
+            "feature.instance.revision",
+            "impact.message",
+            "impact.counts.existingApps",
+            "impact.counts.activeBuilds",
+            "impact.counts.activeBindings",
+            "impact.counts.livePreviews",
+            "impact.counts.registeredClients",
+            "impact.counts.existingQueues",
+            "impact.counts.existingHyperdrives",
+            "impact.counts.existingWorkflows",
+            "impact.counts.existingDurableObjectClasses",
+            "impact.counts.publicR2Buckets",
+            "impact.counts.existingD1Databases"
+          ],
+          "method": "GET",
+          "operation": "team.features.impact",
+          "owner": "features",
+          "path": "/api/v1/teams/{teamId}/features/{id}/impact"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/featureFlags.e2e.test.ts",
+          "fields": [
+            "feature.id",
+            "feature.status",
+            "feature.reason.code",
+            "feature.reason.featureIds[]",
+            "feature.reason.check",
+            "feature.reason.missingKeys[]",
+            "feature.reason.cells[]",
+            "feature.overridden",
+            "feature.default",
+            "feature.stage",
+            "feature.revision",
+            "feature.instance.status",
+            "feature.instance.overridden",
+            "feature.instance.revision",
+            "impact.message",
+            "impact.counts.existingApps",
+            "impact.counts.activeBuilds",
+            "impact.counts.activeBindings",
+            "impact.counts.livePreviews",
+            "impact.counts.registeredClients",
+            "impact.counts.existingQueues",
+            "impact.counts.existingHyperdrives",
+            "impact.counts.existingWorkflows",
+            "impact.counts.existingDurableObjectClasses",
+            "impact.counts.publicR2Buckets",
+            "impact.counts.existingD1Databases"
+          ],
+          "method": "PUT",
+          "operation": "team.features.update",
+          "owner": "features",
+          "path": "/api/v1/teams/{teamId}/features/{id}"
         }
       ],
       "schemaVersion": 1,
@@ -29329,6 +29498,51 @@
       "method": "PUT",
       "owner": "features",
       "path": "/api/v1/system/features/{id}",
+      "source": "admin/features.ts#registerFeatures"
+    },
+    {
+      "basis": {
+        "kind": "status-quo"
+      },
+      "description": "Resolved team feature state. Team owners and administrator-shaped callers receive status, instance ceiling, override marker and compare-and-swap revision; other team members receive only the effective feature id and on bit.",
+      "evidence": [
+        "apps/plane/src/featureFlags.e2e.test.ts"
+      ],
+      "id": "team.features.get",
+      "input": [],
+      "method": "GET",
+      "owner": "features",
+      "path": "/api/v1/teams/{teamId}/features",
+      "source": "admin/features.ts#registerFeatures"
+    },
+    {
+      "basis": {
+        "kind": "status-quo"
+      },
+      "description": "Read-only preview of disabling one team-scoped feature. Counts are limited to the team and the answer carries the fresh compare-and-swap revision.",
+      "evidence": [
+        "apps/plane/src/featureFlags.e2e.test.ts"
+      ],
+      "id": "team.features.impact",
+      "input": [],
+      "method": "GET",
+      "owner": "features",
+      "path": "/api/v1/teams/{teamId}/features/{id}/impact",
+      "source": "admin/features.ts#registerFeatures"
+    },
+    {
+      "basis": {
+        "kind": "status-quo"
+      },
+      "description": "Compare-and-swap one team feature override inside the instance ceiling. `enabled: null` clears the override; enabling evaluates the instance ceiling and disabling returns an impact summary.",
+      "evidence": [
+        "apps/plane/src/featureFlags.e2e.test.ts"
+      ],
+      "id": "team.features.update",
+      "input": [],
+      "method": "PUT",
+      "owner": "features",
+      "path": "/api/v1/teams/{teamId}/features/{id}",
       "source": "admin/features.ts#registerFeatures"
     },
     {

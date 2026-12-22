@@ -5750,9 +5750,9 @@ create table if not exists plane_runtime_settings (
   payload text not null
 );
 
--- Persisted operator overrides for the control-plane feature registry. Phase
--- one is installation-wide only; the composite key leaves room for narrower
--- scopes without migrating rows or relaxing the primary key.
+-- Persisted operator overrides for the control-plane feature registry. The
+-- composite scope key carries installation-wide and team-scoped rows without
+-- migrating rows or relaxing the primary key.
 create table if not exists plane_feature_overrides (
   scope text not null,
   scope_id text not null,

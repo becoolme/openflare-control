@@ -1,6 +1,7 @@
 import type { Hono } from 'hono'
 import { OfControlError } from 'openflare-control'
 import { type AdminDeps, rows } from './context.js'
+import { filterRowsForTeamFeature, teamIdFromWorkerId } from '../featureGates.js'
 
 export function registerDoAlarmService(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/do-alarms', async (c) => {
@@ -22,10 +23,30 @@ export function registerDoAlarmService(app: Hono, deps: AdminDeps): void {
         },
       })
     }
+    const payload =
+      row.payload && typeof row.payload === 'object' && !Array.isArray(row.payload)
+        ? (row.payload as Record<string, unknown>)
+        : {}
+    const filterRefs = (value: unknown) =>
+      Array.isArray(value)
+        ? filterRowsForTeamFeature(deps.featureFlags, 'durableObjects', value, (entry) => {
+            if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null
+            const tenantId = (entry as { tenantId?: unknown }).tenantId
+            if (typeof tenantId === 'string') return tenantId
+            const workerId = (entry as { workerId?: unknown }).workerId
+            return typeof workerId === 'string' ? teamIdFromWorkerId(workerId) : null
+          })
+        : []
     return c.json({
       data: {
         updatedAt: row.updated_at,
-        snapshot: row.payload,
+        snapshot: {
+          ...payload,
+          entries: filterRefs(payload.entries),
+          unknown: filterRefs(payload.unknown),
+          truncated: filterRefs(payload.truncated),
+          observed: filterRefs(payload.observed),
+        },
       },
     })
   })

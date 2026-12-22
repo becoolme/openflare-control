@@ -38,7 +38,7 @@ credentials or platform settings, and never becomes an instance owner/admin.
 | List, grant, change or remove memberships in the same team                  | no            | no              | yes          | yes, every team      |
 | Transfer team ownership (add another owner, then demote/remove oneself)     | no            | no              | yes          | yes, every team      |
 | Change the team's member container-deploy policy                            | no            | no              | yes          | yes, every team      |
-| Future team-level policy switches                                           | no            | no              | yes          | yes, every team      |
+| Change team feature overrides inside the instance ceiling                   | no            | no              | yes          | yes, every team      |
 | Create/rotate/revoke member accounts, manage users/invites, quotas or plans | no            | no              | no           | yes                  |
 | Create or delete teams                                                      | no            | no              | no           | yes                  |
 
@@ -51,8 +51,8 @@ admission snapshot. `PUT`/`DELETE /api/v1/teams/{teamId}/members/{login}`
 stay closed to operator API keys through the master-only `members` segment.
 Member API keys (`ofp_`) may use the owner's inherited deploy-capable surface
 inside their team/scope subset, but no member-key scope — including `*` —
-admits membership reads/changes or the team-policy patch; those governance
-actions need the member credential or console session.
+admits membership reads/changes, the team-policy patch or team feature-override
+writes; those governance actions need the member credential or console session.
 
 A team may validly have zero, one or several owners. Upgrade intentionally
 creates no owner rows: older schemas record no trustworthy team creator, so
@@ -554,86 +554,92 @@ log redaction are part of the isolation boundary.
 ## Master-only classification
 
 Every operation that was master-only for API keys (the
-`x-openflare-master-only` set in `docs/openapi.json`; 103 operations at the
-time of this audit) is listed here with its class and decision. The 11
-fallout operations are now mapped to resource scopes, leaving 97 deliberate or
-member-feature operations master-only. Add a row here when a new master-only
-operation is introduced.
+`x-openflare-master-only` set in `docs/openapi.json`; 104 operations) is
+listed here with its class and decision: 76 deliberate credential or security
+administration operations and 28 member self-service operations. The 11
+fallout operations are now mapped to resource scopes instead. Add a row here
+when a new master-only operation is introduced.
 
-### Deliberate master-only (credential or security administration) (69)
+### Deliberate master-only (credential or security administration) (76)
 
-| Method | Path                                                                                    | Reason / decision                                                                             |
-| ------ | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| GET    | `/api/v1/api-keys`                                                                      | Operator API key management; key management must never be key-automatable.                    |
-| POST   | `/api/v1/api-keys`                                                                      | Operator API key management; key management must never be key-automatable.                    |
-| DELETE | `/api/v1/api-keys/{id}`                                                                 | Operator API key management; key management must never be key-automatable.                    |
-| PATCH  | `/api/v1/api-keys/{id}`                                                                 | Operator API key management; key management must never be key-automatable.                    |
-| GET    | `/api/v1/audit-events`                                                                  | Audit log read and console report; audit management must never be key-automatable.            |
-| POST   | `/api/v1/audit-events`                                                                  | Audit log read and console report; audit management must never be key-automatable.            |
-| GET    | `/api/v1/auth/member-api-keys`                                                          | Member personal API key list/mint/revoke; credential management, console session only.        |
-| POST   | `/api/v1/auth/member-api-keys`                                                          | Member personal API key list/mint/revoke; credential management, console session only.        |
-| DELETE | `/api/v1/auth/member-api-keys/{id}`                                                     | Member personal API key list/mint/revoke; credential management, console session only.        |
-| GET    | `/api/v1/auth/step-up/actions`                                                          | Second-factor step-up catalog/policy; requireMasterToken gate, admin session only.            |
-| GET    | `/api/v1/auth/step-up/policy`                                                           | Second-factor step-up catalog/policy; requireMasterToken gate, admin session only.            |
-| PUT    | `/api/v1/auth/step-up/policy`                                                           | Second-factor step-up catalog/policy; requireMasterToken gate, admin session only.            |
-| GET    | `/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hooks`                  | Durable deploy-hook token management; credential minting stays master-only.                   |
-| POST   | `/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hooks`                  | Durable deploy-hook token management; credential minting stays master-only.                   |
-| DELETE | `/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hooks/{hookId}`         | Durable deploy-hook token management; credential minting stays master-only.                   |
-| GET    | `/api/v1/cells/{cellId}/teams/{teamId}/secrets-store`                                   | Team secret values injected into Workers; master-only segment with handler gate.              |
-| DELETE | `/api/v1/cells/{cellId}/teams/{teamId}/secrets-store/{storeId}/{secretName}`            | Team secret values injected into Workers; master-only segment with handler gate.              |
-| PUT    | `/api/v1/cells/{cellId}/teams/{teamId}/secrets-store/{storeId}/{secretName}`            | Team secret values injected into Workers; master-only segment with handler gate.              |
-| GET    | `/api/v1/cells/{cellId}/teams/{teamId}/secrets-store/{storeId}/{secretName}/references` | Team secret values injected into Workers; master-only segment with handler gate.              |
-| GET    | `/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/api-tokens`                       | Per-worker `ofw_` token management; credential minting stays master-only.                     |
-| POST   | `/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/api-tokens`                       | Per-worker `ofw_` token management; credential minting stays master-only.                     |
-| DELETE | `/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/api-tokens/{tokenId}`             | Per-worker `ofw_` token management; credential minting stays master-only.                     |
-| GET    | `/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-hooks`                     | Durable deploy-hook token management; credential minting stays master-only.                   |
-| POST   | `/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-hooks`                     | Durable deploy-hook token management; credential minting stays master-only.                   |
-| DELETE | `/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-hooks/{hookId}`            | Durable deploy-hook token management; credential minting stays master-only.                   |
-| POST   | `/api/v1/cells/{cellId}/token`                                                          | Cell pull token issuance/rotation; credential minting stays master-only.                      |
-| GET    | `/api/v1/certificates`                                                                  | Imported certificate material (including private keys) and import.                            |
-| POST   | `/api/v1/certificates/import`                                                           | Imported certificate material (including private keys) and import.                            |
-| POST   | `/api/v1/cli-auth/approve`                                                              | CLI browser-login approval that mints an operator `ofk_` key.                                 |
-| GET    | `/api/v1/cli-auth/requests/{id}`                                                        | CLI browser-login approval that mints an operator `ofk_` key.                                 |
-| POST   | `/api/v1/cli-auth/requests/{id}/approve`                                                | CLI browser-login approval that mints an operator `ofk_` key.                                 |
-| GET    | `/api/v1/edge/tokens`                                                                   | Edge-router token mint/list/revoke; credential management.                                    |
-| POST   | `/api/v1/edge/tokens`                                                                   | Edge-router token mint/list/revoke; credential management.                                    |
-| DELETE | `/api/v1/edge/tokens/{tokenHash}`                                                       | Edge-router token mint/list/revoke; credential management.                                    |
-| GET    | `/api/v1/invites`                                                                       | Console user invitation management; account setup surface.                                    |
-| POST   | `/api/v1/invites`                                                                       | Console user invitation management; account setup surface.                                    |
-| DELETE | `/api/v1/invites/{id}`                                                                  | Console user invitation management; account setup surface.                                    |
-| GET    | `/api/v1/member-api-keys`                                                               | Member API key administration and policy; credential management.                              |
-| DELETE | `/api/v1/member-api-keys/{id}`                                                          | Member API key administration and policy; credential management.                              |
-| GET    | `/api/v1/member-api-keys/policy`                                                        | Member API key administration and policy; credential management.                              |
-| PUT    | `/api/v1/member-api-keys/policy`                                                        | Member API key administration and policy; credential management.                              |
-| GET    | `/api/v1/members`                                                                       | Member principals, team grants, rotation and MFA reset; privilege boundary.                   |
-| POST   | `/api/v1/members`                                                                       | Member principals, team grants, rotation and MFA reset; privilege boundary.                   |
-| DELETE | `/api/v1/members/{login}`                                                               | Member principals, team grants, rotation and MFA reset; privilege boundary.                   |
-| DELETE | `/api/v1/members/{login}/mfa`                                                           | Member principals, team grants, rotation and MFA reset; privilege boundary.                   |
-| POST   | `/api/v1/members/{login}/rotate`                                                        | Member principals, team grants, rotation and MFA reset; privilege boundary.                   |
-| POST   | `/api/v1/system/update/channel`                                                         | Console updater proxy step-up hooks; interactive admin session only, not management API keys. |
-| PUT    | `/api/v1/system/features/{id}`                                                          | Installation feature policy; master-only even for `features:write` or `*`.                    |
-| POST   | `/api/v1/system/update/edge-mode`                                                       | Console updater proxy step-up hooks; interactive admin session only, not management API keys. |
-| POST   | `/api/v1/system/update/scale-zero`                                                      | Console updater proxy step-up hooks; interactive admin session only, not management API keys. |
-| POST   | `/api/v1/system/update/start`                                                           | Console updater proxy step-up hooks; interactive admin session only, not management API keys. |
-| GET    | `/api/v1/teams/{teamId}/cloudflare-tokens`                                              | Sealed team Cloudflare DNS token management; external credential.                             |
-| POST   | `/api/v1/teams/{teamId}/cloudflare-tokens`                                              | Sealed team Cloudflare DNS token management; external credential.                             |
-| DELETE | `/api/v1/teams/{teamId}/cloudflare-tokens/{id}`                                         | Sealed team Cloudflare DNS token management; external credential.                             |
-| GET    | `/api/v1/teams/{teamId}/edge-security`                                                  | Edge firewall/rate-limit policy and security events; requireMasterToken gate.                 |
-| PUT    | `/api/v1/teams/{teamId}/edge-security`                                                  | Edge firewall/rate-limit policy and security events; requireMasterToken gate.                 |
-| DELETE | `/api/v1/teams/{teamId}/members/{login}`                                                | Member principals, team grants, rotation and MFA reset; privilege boundary.                   |
-| PUT    | `/api/v1/teams/{teamId}/members/{login}`                                                | Member principals, team grants, rotation and MFA reset; privilege boundary.                   |
-| GET    | `/api/v1/teams/{teamId}/members`                                                        | Member principals, team grants, rotation and MFA reset; privilege boundary.                   |
-| GET    | `/api/v1/teams/{teamId}/mtls-certificates`                                              | Team mTLS client certificate private keys; master-only segment with handler gate.             |
-| POST   | `/api/v1/teams/{teamId}/mtls-certificates`                                              | Team mTLS client certificate private keys; master-only segment with handler gate.             |
-| DELETE | `/api/v1/teams/{teamId}/mtls-certificates/{certificateId}`                              | Team mTLS client certificate private keys; master-only segment with handler gate.             |
-| GET    | `/api/v1/teams/{teamId}/mtls-certificates/{certificateId}`                              | Team mTLS client certificate private keys; master-only segment with handler gate.             |
-| PUT    | `/api/v1/teams/{teamId}/mtls-certificates/{certificateId}`                              | Team mTLS client certificate private keys; master-only segment with handler gate.             |
-| GET    | `/api/v1/users`                                                                         | Console user account administration; password reset links and account changes.                |
-| POST   | `/api/v1/users`                                                                         | Console user account administration; password reset links and account changes.                |
-| GET    | `/api/v1/users/{login}`                                                                 | Console user account administration; password reset links and account changes.                |
-| PATCH  | `/api/v1/users/{login}`                                                                 | Console user account administration; password reset links and account changes.                |
-| POST   | `/api/v1/users/{login}/password-reset-link`                                             | Console user account administration; password reset links and account changes.                |
-| POST   | `/api/v1/users/{login}/rename`                                                          | Console user account administration; member self-rename is separately allow-listed.           |
+| Method | Path                                                                                    | Reason / decision                                                                               |
+| ------ | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| GET    | `/api/v1/api-keys`                                                                      | Operator API key management; key management must never be key-automatable.                      |
+| POST   | `/api/v1/api-keys`                                                                      | Operator API key management; key management must never be key-automatable.                      |
+| DELETE | `/api/v1/api-keys/{id}`                                                                 | Operator API key management; key management must never be key-automatable.                      |
+| PATCH  | `/api/v1/api-keys/{id}`                                                                 | Operator API key management; key management must never be key-automatable.                      |
+| GET    | `/api/v1/audit-events`                                                                  | Audit log read and console report; audit management must never be key-automatable.              |
+| POST   | `/api/v1/audit-events`                                                                  | Audit log read and console report; audit management must never be key-automatable.              |
+| GET    | `/api/v1/auth/member-api-keys`                                                          | Member personal API key list/mint/revoke; credential management, console session only.          |
+| POST   | `/api/v1/auth/member-api-keys`                                                          | Member personal API key list/mint/revoke; credential management, console session only.          |
+| DELETE | `/api/v1/auth/member-api-keys/{id}`                                                     | Member personal API key list/mint/revoke; credential management, console session only.          |
+| GET    | `/api/v1/auth/step-up/actions`                                                          | Second-factor step-up catalog/policy; requireMasterToken gate, admin session only.              |
+| GET    | `/api/v1/auth/step-up/policy`                                                           | Second-factor step-up catalog/policy; requireMasterToken gate, admin session only.              |
+| PUT    | `/api/v1/auth/step-up/policy`                                                           | Second-factor step-up catalog/policy; requireMasterToken gate, admin session only.              |
+| GET    | `/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hooks`                  | Durable deploy-hook token management; credential minting stays master-only.                     |
+| POST   | `/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hooks`                  | Durable deploy-hook token management; credential minting stays master-only.                     |
+| DELETE | `/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deploy-hooks/{hookId}`         | Durable deploy-hook token management; credential minting stays master-only.                     |
+| GET    | `/api/v1/cells/{cellId}/teams/{teamId}/secrets-store`                                   | Team secret values injected into Workers; master-only segment with handler gate.                |
+| DELETE | `/api/v1/cells/{cellId}/teams/{teamId}/secrets-store/{storeId}/{secretName}`            | Team secret values injected into Workers; master-only segment with handler gate.                |
+| PUT    | `/api/v1/cells/{cellId}/teams/{teamId}/secrets-store/{storeId}/{secretName}`            | Team secret values injected into Workers; master-only segment with handler gate.                |
+| GET    | `/api/v1/cells/{cellId}/teams/{teamId}/secrets-store/{storeId}/{secretName}/references` | Team secret values injected into Workers; master-only segment with handler gate.                |
+| GET    | `/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/api-tokens`                       | Per-worker `ofw_` token management; credential minting stays master-only.                       |
+| POST   | `/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/api-tokens`                       | Per-worker `ofw_` token management; credential minting stays master-only.                       |
+| DELETE | `/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/api-tokens/{tokenId}`             | Per-worker `ofw_` token management; credential minting stays master-only.                       |
+| GET    | `/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-hooks`                     | Durable deploy-hook token management; credential minting stays master-only.                     |
+| POST   | `/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-hooks`                     | Durable deploy-hook token management; credential minting stays master-only.                     |
+| DELETE | `/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-hooks/{hookId}`            | Durable deploy-hook token management; credential minting stays master-only.                     |
+| POST   | `/api/v1/cells/{cellId}/token`                                                          | Cell pull token issuance/rotation; credential minting stays master-only.                        |
+| GET    | `/api/v1/certificates`                                                                  | Imported certificate material (including private keys) and import.                              |
+| POST   | `/api/v1/certificates/import`                                                           | Imported certificate material (including private keys) and import.                              |
+| POST   | `/api/v1/cli-auth/approve`                                                              | CLI browser-login approval that mints an operator `ofk_` key.                                   |
+| GET    | `/api/v1/cli-auth/requests/{id}`                                                        | CLI browser-login approval that mints an operator `ofk_` key.                                   |
+| POST   | `/api/v1/cli-auth/requests/{id}/approve`                                                | CLI browser-login approval that mints an operator `ofk_` key.                                   |
+| GET    | `/api/v1/edge/tokens`                                                                   | Edge-router token mint/list/revoke; credential management.                                      |
+| POST   | `/api/v1/edge/tokens`                                                                   | Edge-router token mint/list/revoke; credential management.                                      |
+| DELETE | `/api/v1/edge/tokens/{tokenHash}`                                                       | Edge-router token mint/list/revoke; credential management.                                      |
+| GET    | `/api/v1/invites`                                                                       | Console user invitation management; account setup surface.                                      |
+| POST   | `/api/v1/invites`                                                                       | Console user invitation management; account setup surface.                                      |
+| DELETE | `/api/v1/invites/{id}`                                                                  | Console user invitation management; account setup surface.                                      |
+| GET    | `/api/v1/member-api-keys`                                                               | Member API key administration and policy; credential management.                                |
+| DELETE | `/api/v1/member-api-keys/{id}`                                                          | Member API key administration and policy; credential management.                                |
+| GET    | `/api/v1/member-api-keys/policy`                                                        | Member API key administration and policy; credential management.                                |
+| PUT    | `/api/v1/member-api-keys/policy`                                                        | Member API key administration and policy; credential management.                                |
+| GET    | `/api/v1/members`                                                                       | Member principals, team grants, rotation and MFA reset; privilege boundary.                     |
+| POST   | `/api/v1/members`                                                                       | Member principals, team grants, rotation and MFA reset; privilege boundary.                     |
+| DELETE | `/api/v1/members/{login}`                                                               | Member principals, team grants, rotation and MFA reset; privilege boundary.                     |
+| DELETE | `/api/v1/members/{login}/mfa`                                                           | Member principals, team grants, rotation and MFA reset; privilege boundary.                     |
+| POST   | `/api/v1/members/{login}/rotate`                                                        | Member principals, team grants, rotation and MFA reset; privilege boundary.                     |
+| POST   | `/api/v1/system/update/channel`                                                         | Console updater proxy step-up hooks; interactive admin session only, not management API keys.   |
+| GET    | `/api/v1/system/features/{id}/impact`                                                   | Installation feature switching preview; installation policy.                                    |
+| PUT    | `/api/v1/system/features/{id}`                                                          | Installation feature policy; master-only even for `features:write` or `*`.                      |
+| GET    | `/api/v1/teams/{teamId}/features/{id}/impact`                                           | Team feature switching preview; team-owner governance, not key automation.                      |
+| PUT    | `/api/v1/teams/{teamId}/features/{id}`                                                  | Team feature switches change authorization-relevant capabilities; interactive owner governance. |
+| POST   | `/api/v1/system/update/edge-mode`                                                       | Console updater proxy step-up hooks; interactive admin session only, not management API keys.   |
+| POST   | `/api/v1/system/update/scale-zero`                                                      | Console updater proxy step-up hooks; interactive admin session only, not management API keys.   |
+| POST   | `/api/v1/system/update/start`                                                           | Console updater proxy step-up hooks; interactive admin session only, not management API keys.   |
+| GET    | `/api/v1/teams/{teamId}/cloudflare-tokens`                                              | Sealed team Cloudflare DNS token management; external credential.                               |
+| POST   | `/api/v1/teams/{teamId}/cloudflare-tokens`                                              | Sealed team Cloudflare DNS token management; external credential.                               |
+| DELETE | `/api/v1/teams/{teamId}/cloudflare-tokens/{id}`                                         | Sealed team Cloudflare DNS token management; external credential.                               |
+| GET    | `/api/v1/teams/{teamId}/edge-security`                                                  | Edge firewall/rate-limit policy and security events; requireMasterToken gate.                   |
+| PUT    | `/api/v1/teams/{teamId}/edge-security`                                                  | Edge firewall/rate-limit policy and security events; requireMasterToken gate.                   |
+| DELETE | `/api/v1/teams/{teamId}/members/{login}`                                                | Member principals, team grants, rotation and MFA reset; privilege boundary.                     |
+| PUT    | `/api/v1/teams/{teamId}/members/{login}`                                                | Member principals, team grants, rotation and MFA reset; privilege boundary.                     |
+| GET    | `/api/v1/teams/{teamId}/members`                                                        | Member principals, team grants, rotation and MFA reset; privilege boundary.                     |
+| GET    | `/api/v1/teams/{teamId}/r2/tokens`                                                      | Team R2 credential management; credential minting stays master-only.                            |
+| POST   | `/api/v1/teams/{teamId}/r2/tokens`                                                      | Team R2 credential management; credential minting stays master-only.                            |
+| DELETE | `/api/v1/teams/{teamId}/r2/tokens/{tokenId}`                                            | Team R2 credential management; credential minting stays master-only.                            |
+| GET    | `/api/v1/teams/{teamId}/mtls-certificates`                                              | Team mTLS client certificate private keys; master-only segment with handler gate.               |
+| POST   | `/api/v1/teams/{teamId}/mtls-certificates`                                              | Team mTLS client certificate private keys; master-only segment with handler gate.               |
+| DELETE | `/api/v1/teams/{teamId}/mtls-certificates/{certificateId}`                              | Team mTLS client certificate private keys; master-only segment with handler gate.               |
+| GET    | `/api/v1/teams/{teamId}/mtls-certificates/{certificateId}`                              | Team mTLS client certificate private keys; master-only segment with handler gate.               |
+| PUT    | `/api/v1/teams/{teamId}/mtls-certificates/{certificateId}`                              | Team mTLS client certificate private keys; master-only segment with handler gate.               |
+| GET    | `/api/v1/users`                                                                         | Console user account administration; password reset links and account changes.                  |
+| POST   | `/api/v1/users`                                                                         | Console user account administration; password reset links and account changes.                  |
+| GET    | `/api/v1/users/{login}`                                                                 | Console user account administration; password reset links and account changes.                  |
+| PATCH  | `/api/v1/users/{login}`                                                                 | Console user account administration; password reset links and account changes.                  |
+| POST   | `/api/v1/users/{login}/password-reset-link`                                             | Console user account administration; password reset links and account changes.                  |
+| POST   | `/api/v1/users/{login}/rename`                                                          | Console user account administration; member self-rename is separately allow-listed.             |
 
 ### Member-feature (member self-service, not an operator-key surface) (28)
 

@@ -242,7 +242,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   // Feature visibility: after authentication and step-up, before any resource
   // handler. The middleware resolves the same matched route template shape as
   // step-up, so a disabled feature answers before the handler can act.
-  app.use('/api/v1/*', featureMiddleware(normalizedDeps.featureFlags))
+  app.use('/api/v1/*', featureMiddleware(normalizedDeps.featureFlags, normalizedDeps.pool))
 
   registerCells(app, normalizedDeps)
   registerMembers(app, normalizedDeps)

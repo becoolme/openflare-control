@@ -19,7 +19,14 @@ import { zhCN } from '~/locales/zh-CN'
 const routerPush = vi.hoisted(() => vi.fn())
 vi.mock('vue-router', async (importOriginal) => {
   const actual = await importOriginal<typeof import('vue-router')>()
-  return { ...actual, useRouter: () => ({ push: routerPush }) }
+  return {
+    ...actual,
+    useRouter: () => ({
+      push: routerPush,
+      replace: vi.fn(),
+      currentRoute: ref({ path: '/', meta: {} }),
+    }),
+  }
 })
 
 const wrappers: { unmount: () => void }[] = []

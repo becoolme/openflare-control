@@ -24,6 +24,7 @@ import {
   teamId,
   withAdvisoryLocks,
 } from '../context.js'
+import { filterRowsForTeamFeature } from '../../featureGates.js'
 import { secretContexts } from '../../secretContexts.js'
 
 function publicHyperdrive(row: Record<string, unknown>): Record<string, unknown> {
@@ -116,8 +117,11 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
         order by team_id, name`,
       [c.req.param('cellId'), team ?? null]
     )
+    const visible = filterRowsForTeamFeature(deps.featureFlags, 'hyperdrive', list, (row) =>
+      typeof row.team_id === 'string' ? row.team_id : null
+    )
     return c.json({
-      data: { hyperdrives: list.map((r) => publicHyperdrive(r as Record<string, unknown>)) },
+      data: { hyperdrives: visible.map((r) => publicHyperdrive(r as Record<string, unknown>)) },
     })
   })
 
