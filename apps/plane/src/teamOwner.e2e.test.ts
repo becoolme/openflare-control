@@ -502,6 +502,7 @@ maybe('team owner role e2e', () => {
           await adminPool.query(`drop database if exists ${database}`)
           break
         } catch {
+          // ignore: a just-closed migration connection can still hold the database; retry the drop
           await new Promise((resolve) => setTimeout(resolve, 100))
         }
       }
