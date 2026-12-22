@@ -135,15 +135,19 @@ export function featureRouteVisible(
   return !featureFlags.isOff(feature)
 }
 
-const FEATURE_TEAM_BODY_SCAN_BYTES = 65_536
+// Match the management API's ordinary 1 MiB JSON cap exactly. A smaller
+// scanner cap would not fail closed: whitespace padding could push a valid
+// create body past the scan while the handler still accepted it, bypassing
+// team admission. Bodies beyond 1 MiB are rejected by the resource handlers.
+const FEATURE_TEAM_BODY_SCAN_BYTES = 1024 * 1024
 
 async function bodyTeamId(c: Context): Promise<string | null> {
   if (!['POST', 'PUT', 'PATCH'].includes(c.req.method)) return null
   try {
     // The clone is only a second view of the stream: reading it without a
     // bound would let an oversized create body bypass the handler's memory
-    // cap before validation even starts. Team-scoped create bodies are far
-    // below this bound; anything larger is left to the handler's own error.
+    // cap before validation even starts. Anything larger is left to the
+    // handler's own body-cap error.
     const bodyStream = c.req.raw.clone().body
     if (!bodyStream) return null
     const reader = bodyStream.getReader()
@@ -209,54 +213,53 @@ async function featureRequestTeamId(
   featureId: string,
   params: Readonly<Record<string, string>>
 ): Promise<string | null> {
-  // A write body's teamId is authoritative over a query parameter: the
-  // handler writes the body value, so letting an unrelated `?teamId=` win
-  // would admit an off-team create behind an on-team decoy. Reads have no
-  // body and continue to use their filter query.
-  const direct =
-    params.teamId ??
-    (['POST', 'PUT', 'PATCH'].includes(c.req.method)
-      ? ((await bodyTeamId(c)) ?? c.req.query('teamId'))
-      : c.req.query('teamId'))
-  if (direct) return direct
+  // Precedence is path over body over query. A resource id in the path is
+  // authoritative because the operation targets exactly that row: a body or
+  // query teamId the handler ignores must not become a decoy that admits an
+  // off-team resource behind an on-team name. When the path carries no
+  // resource id (creates), the write body's teamId is authoritative over a
+  // query parameter because the handler writes the body value. Reads have no
+  // body and use their filter query.
+  if (params.teamId) return params.teamId
   const cell = params.cellId
-  if (!cell) return null
-  if (featureId === 'queues') {
-    const id = params.queueId
-    if (!id) return null
-    return lookupTeam(
-      pool,
-      'select team_id from plane_queues where queue_id=$1 and cluster_id=$2',
-      [id, cell]
-    )
+  if (cell) {
+    const resourceLookup = async (
+      id: string | undefined,
+      sql: string
+    ): Promise<string | null | undefined> => (id ? lookupTeam(pool, sql, [id, cell]) : undefined)
+    const resourceTeam =
+      featureId === 'queues'
+        ? await resourceLookup(
+            params.queueId,
+            'select team_id from plane_queues where queue_id=$1 and cluster_id=$2'
+          )
+        : featureId === 'hyperdrive'
+          ? await resourceLookup(
+              params.hyperdriveId,
+              'select team_id from plane_hyperdrives where hyperdrive_id=$1 and cluster_id=$2'
+            )
+          : featureId === 'r2PublicAccess'
+            ? await resourceLookup(
+                params.bucketName,
+                'select team_id from plane_r2_buckets where bucket_name=$1 and cluster_id=$2'
+              )
+            : featureId === 'd1TimeTravel'
+              ? await resourceLookup(
+                  params.databaseId,
+                  'select team_id from plane_d1_databases where database_id=$1 and cluster_id=$2'
+                )
+              : undefined
+    // undefined means the template carries no resource id for this feature;
+    // null means the row does not exist on this cell and the handler answers
+    // its own not-found, so no team admission applies either way.
+    if (resourceTeam !== undefined) return resourceTeam
   }
-  if (featureId === 'hyperdrive') {
-    const id = params.hyperdriveId
-    if (!id) return null
-    return lookupTeam(
-      pool,
-      'select team_id from plane_hyperdrives where hyperdrive_id=$1 and cluster_id=$2',
-      [id, cell]
-    )
+  if (['POST', 'PUT', 'PATCH'].includes(c.req.method)) {
+    const bodyTeam = await bodyTeamId(c)
+    if (bodyTeam) return bodyTeam
   }
-  if (featureId === 'r2PublicAccess') {
-    const id = params.bucketName
-    if (!id) return null
-    return lookupTeam(
-      pool,
-      'select team_id from plane_r2_buckets where bucket_name=$1 and cluster_id=$2',
-      [id, cell]
-    )
-  }
-  if (featureId === 'd1TimeTravel') {
-    const id = params.databaseId
-    if (!id) return null
-    return lookupTeam(
-      pool,
-      'select team_id from plane_d1_databases where database_id=$1 and cluster_id=$2',
-      [id, cell]
-    )
-  }
+  const queryTeam = c.req.query('teamId')
+  if (queryTeam) return queryTeam
   if (featureId === 'workflows' || featureId === 'durableObjects') {
     return workerIdTeam(c.req.query('workerId'))
   }

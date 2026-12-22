@@ -191,6 +191,29 @@ describe('team-scoped feature middleware', () => {
     })
   })
 
+  it('does not let a decoy body team override the path resource owner', async () => {
+    const pool = {
+      query: async (sql: string, params: unknown[]) => {
+        expect(sql).toContain('plane_queues')
+        expect(params).toEqual(['queue-a', 'cell-a'])
+        return { rows: [{ team_id: 'team-a' }] }
+      },
+    }
+    const app = new Hono()
+    app.onError((error, c) => errorResponse(c, error))
+    app.use('/api/v1/*', featureMiddleware(teamFlags({ 'queues:team-a': true }), pool as never))
+    app.patch('/api/v1/cells/:cellId/queues/:queueId', (c) => c.json({ data: { ok: true } }))
+
+    const res = await app.request('/api/v1/cells/cell-a/queues/queue-a?teamId=team-b', {
+      method: 'PATCH',
+      body: JSON.stringify({ teamId: 'team-b', deliveryDelaySeconds: 0 }),
+    })
+    expect(res.status).toBe(404)
+    await expect(res.json()).resolves.toMatchObject({
+      error: { code: 'OF_FEATURE_DISABLED', feature: 'queues' },
+    })
+  })
+
   it('does not let a decoy query team override the create-body team', async () => {
     const app = new Hono()
     app.onError((error, c) => errorResponse(c, error))
