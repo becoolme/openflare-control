@@ -234,6 +234,11 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'GET /api/v1/system/settings': authzUnavailable,
   'PUT /api/v1/system/settings': authzUnavailable,
   'GET /api/v1/features': reviewedAllowed,
+  'GET /api/v1/system/features/:id/impact': {
+    available: false,
+    reason:
+      'installation feature impact previews are part of feature switching, which can disable MCP itself, so they are not available via MCP',
+  },
   'PUT /api/v1/system/features/:id': {
     available: false,
     reason:

@@ -408,7 +408,11 @@
     {
       "id": "features",
       "owner": "features",
-      "api": ["GET /api/v1/features", "PUT /api/v1/system/features/{id}"],
+      "api": [
+        "GET /api/v1/features",
+        "GET /api/v1/system/features/{id}/impact",
+        "PUT /api/v1/system/features/{id}"
+      ],
       "bindings": [],
       "runtime": [],
       "inventory": [],

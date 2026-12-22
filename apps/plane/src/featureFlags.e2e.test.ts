@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { Pool } from 'pg'
 import { describe, expect, it } from 'vitest'
 import { createApp } from './routes.js'
-import { FeatureFlags } from './featureFlags.js'
+import { FEATURE_OVERRIDE_SCOPE, FEATURE_OVERRIDE_SCOPE_ID, FeatureFlags } from './featureFlags.js'
 import { base32Decode, hotp, totpStep } from './mfa/totp.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { createPlaneStore } from './store.js'
@@ -335,6 +335,63 @@ maybe('feature overrides e2e', () => {
         method: 'ping',
       })
       expect(restored.status).toBe(401)
+    })
+  }, 90000)
+
+  it('previews disable impact with the fresh feature revision without writing state', async () => {
+    await withPlane(async (fixture) => {
+      await fixture.pool.query(
+        `insert into plane_oauth_clients
+           (client_id, client_name, redirect_uris, grant_types, response_types)
+         values ('client-one', 'Client One', '[]'::jsonb, '[]'::jsonb, '[]'::jsonb)`
+      )
+      const enabled = await fixture.call('PUT', '/api/v1/system/features/mcp', admin, {
+        enabled: true,
+        revision: 0,
+      })
+      expect(enabled.status, enabled.text).toBe(200)
+
+      const preview = await fixture.call('GET', '/api/v1/system/features/mcp/impact', admin)
+      expect(preview.status, preview.text).toBe(200)
+      expect(preview.body.data).toEqual({
+        feature: {
+          id: 'mcp',
+          status: 'on',
+          overridden: true,
+          default: true,
+          stage: 'stable',
+          revision: 1,
+        },
+        impact: {
+          message: 'Existing resources are not stopped by this override.',
+          counts: { registeredClients: 1 },
+        },
+      })
+
+      await fixture.pool.query(
+        `update plane_feature_overrides
+            set revision=4
+          where scope=$1 and scope_id=$2 and feature_id='mcp'`,
+        [FEATURE_OVERRIDE_SCOPE, FEATURE_OVERRIDE_SCOPE_ID]
+      )
+      const replicated = await fixture.call('GET', '/api/v1/system/features/mcp/impact', admin)
+      expect(replicated.status, replicated.text).toBe(200)
+      expect(replicated.body.data.feature.revision).toBe(4)
+
+      const missing = await fixture.call(
+        'GET',
+        '/api/v1/system/features/not-a-feature/impact',
+        admin
+      )
+      expect(missing.status).toBe(404)
+      const writeKey = await mintApiKey(fixture, ['features:write'])
+      const denied = await fixture.call('GET', '/api/v1/system/features/mcp/impact', writeKey)
+      expect(denied.status).toBe(403)
+
+      const audit = await fixture.pool.query(
+        "select count(*)::int as count from plane_audit_events where action='feature.update'"
+      )
+      expect(audit.rows[0].count).toBe(1)
     })
   }, 90000)
 

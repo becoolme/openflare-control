@@ -302,6 +302,7 @@ export const FEATURE_CORE_API_ROUTES = [
   'GET /api/v1/edge/tokens',
   'DELETE /api/v1/edge/tokens/:tokenHash',
   'GET /api/v1/features',
+  'GET /api/v1/system/features/:id/impact',
   'PUT /api/v1/system/features/:id',
   'GET /api/v1/system/settings',
   'PUT /api/v1/system/settings',
