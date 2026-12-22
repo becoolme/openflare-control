@@ -89,6 +89,7 @@ import { AUDITED_RUNNER_ROUTES, auditMiddleware } from '../audit.js'
 import { registerAudit } from './audit.js'
 import { registerStepUp } from './stepUp.js'
 import { stepUpMiddleware } from '../stepUp/enforce.js'
+import { featureMiddleware, featureRouteVisible, featureVisibilityKey } from '../featureGates.js'
 import { registerSystemAdvisories } from './systemAdvisories.js'
 import { registerInstallationUpdate } from './installationUpdate.js'
 import {
@@ -238,6 +239,10 @@ export function createAdminApp(deps: AdminDeps): Hono {
   // matching (Hono resolves every handler up front, so the catalog action of
   // the matched route is known here), before any handler runs.
   app.use('/api/v1/*', stepUpMiddleware(normalizedDeps.pool))
+  // Feature visibility: after authentication and step-up, before any resource
+  // handler. The middleware resolves the same matched route template shape as
+  // step-up, so a disabled feature answers before the handler can act.
+  app.use('/api/v1/*', featureMiddleware(normalizedDeps.featureFlags))
 
   registerCells(app, normalizedDeps)
   registerMembers(app, normalizedDeps)
@@ -309,9 +314,19 @@ export function createAdminApp(deps: AdminDeps): Hono {
   // Machine-readable description of this surface, behind the same /api/v1
   // auth as everything it describes (any master, API-key or member
   // credential may read it). Built lazily from the final route table.
-  let openApi: string | undefined
+  const openApiCache = new Map<string, string>()
   app.get(OPENAPI_PATH, (c) => {
-    openApi ??= serializeOpenApiDocument(buildOpenApiDocument(app))
+    const key = featureVisibilityKey(normalizedDeps.featureFlags)
+    let openApi = openApiCache.get(key)
+    if (!openApi) {
+      openApi = serializeOpenApiDocument(
+        buildOpenApiDocument(app, {
+          visibleRoute: (method, path) =>
+            featureRouteVisible(normalizedDeps.featureFlags, method, path),
+        })
+      )
+      openApiCache.set(key, openApi)
+    }
     return c.body(openApi, 200, { 'content-type': 'application/json; charset=utf-8' })
   })
   return app

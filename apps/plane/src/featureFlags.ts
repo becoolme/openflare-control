@@ -245,6 +245,19 @@ export class FeatureFlags {
     }
   }
 
+  /** Effective enablement for admission checks. `off` and `unavailable` both
+   * answer false: either way the feature cannot start new work. */
+  isOn(featureId: string): boolean {
+    return this.resolve()[featureId]?.status === 'on'
+  }
+
+  /** Whether the feature is explicitly off. This is intentionally narrower
+   * than `!isOn`: an unavailable feature may still own existing resources and
+   * must not vanish merely because a capability answer is unknown. */
+  isOff(featureId: string): boolean {
+    return this.resolve()[featureId]?.status === 'off'
+  }
+
   /** One-way upgrade import for legacy PLANE_MCP_ENABLED=0. The marker row is
    * written even when an operator row already exists, so a race between two
    * booting replicas cannot apply the environment after either import pass. */

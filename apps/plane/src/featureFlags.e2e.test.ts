@@ -155,6 +155,189 @@ maybe('feature overrides e2e', () => {
     })
   }, 90000)
 
+  it('gates routes and OpenAPI dynamically when previews are disabled and re-enabled', async () => {
+    await withPlane(async (fixture) => {
+      const workerPreviews = '/api/v1/cells/cell-a/teams/team-a/workers/worker-a/version-previews'
+      const openApiPreviewPath =
+        '/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/version-previews'
+      const before = await fixture.call('GET', workerPreviews, admin)
+      expect(before.status).toBe(404)
+      expect(before.body.error.code).not.toBe('OF_FEATURE_DISABLED')
+      const documentBefore = await fixture.call('GET', '/api/v1/openapi.json', admin)
+      expect(documentBefore.status, documentBefore.text).toBe(200)
+      expect(documentBefore.body.paths[openApiPreviewPath]?.get).toBeDefined()
+
+      const disabled = await fixture.call('PUT', '/api/v1/system/features/previews', admin, {
+        enabled: false,
+        revision: 0,
+      })
+      expect(disabled.status, disabled.text).toBe(200)
+      const gated = await fixture.call('GET', workerPreviews, admin)
+      expect(gated.status).toBe(404)
+      expect(gated.body.error).toMatchObject({ code: 'OF_FEATURE_DISABLED', feature: 'previews' })
+      const documentWhileOff = await fixture.call('GET', '/api/v1/openapi.json', admin)
+      expect(documentWhileOff.status, documentWhileOff.text).toBe(200)
+      expect(documentWhileOff.body.paths[openApiPreviewPath]?.get).toBeUndefined()
+      expect(documentWhileOff.body.paths['/api/v1/cells']?.get).toBeDefined()
+
+      const reset = await fixture.call('PUT', '/api/v1/system/features/previews', admin, {
+        enabled: null,
+        revision: 1,
+      })
+      expect(reset.status, reset.text).toBe(200)
+      const restored = await fixture.call('GET', workerPreviews, admin)
+      expect(restored.status).toBe(404)
+      expect(restored.body.error.code).not.toBe('OF_FEATURE_DISABLED')
+      const documentRestored = await fixture.call('GET', '/api/v1/openapi.json', admin)
+      expect(documentRestored.status, documentRestored.text).toBe(200)
+      expect(documentRestored.body.paths[openApiPreviewPath]?.get).toBeDefined()
+    })
+  }, 90000)
+
+  it('omits off-feature operations from MCP search and restores them without restarting', async () => {
+    await withPlane(async (fixture) => {
+      const accessToken = `mcp_at_${randomBytes(32).toString('hex')}`
+      await fixture.pool.query(
+        `insert into plane_oauth_tokens
+           (access_token_hash,refresh_token_hash,client_id,resource,scope,principal_type,principal_id,principal_credential,credential_fingerprint,authorization_code_hash,access_token_expires_at,refresh_token_expires_at)
+         values ($1,null,$2,$3,'mcp','admin','admin',null,$4,null,now()+interval '1 hour',now()+interval '1 day')`,
+        [sha256(accessToken), 'feature-test-client', 'http://localhost/mcp', sha256(ADMIN)]
+      )
+      const previewPath = '/api/v1/cells/:cellId/teams/:teamId/workers/:name/version-previews'
+      const probe = `async () => ({
+        visible: spec.operations.some((op) => op.path === ${JSON.stringify(previewPath)}),
+        inPaths: Boolean(spec.paths[${JSON.stringify(previewPath)}]?.get),
+      })`
+      const search = async () => {
+        const response = await fixture.call(
+          'POST',
+          '/mcp',
+          {
+            authorization: `Bearer ${accessToken}`,
+            accept: 'application/json, text/event-stream',
+            'content-type': 'application/json',
+          },
+          {
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'tools/call',
+            params: { name: 'search', arguments: { code: probe } },
+          }
+        )
+        expect(response.status, response.text).toBe(200)
+        expect(response.body.result.isError).toBeUndefined()
+        return JSON.parse(response.body.result.content[0].text)
+      }
+
+      await expect(search()).resolves.toEqual({ visible: true, inPaths: true })
+      const disabled = await fixture.call('PUT', '/api/v1/system/features/previews', admin, {
+        enabled: false,
+        revision: 0,
+      })
+      expect(disabled.status, disabled.text).toBe(200)
+      await expect(search()).resolves.toEqual({ visible: false, inPaths: false })
+      const reset = await fixture.call('PUT', '/api/v1/system/features/previews', admin, {
+        enabled: null,
+        revision: 1,
+      })
+      expect(reset.status, reset.text).toBe(200)
+      await expect(search()).resolves.toEqual({ visible: true, inPaths: true })
+    })
+  }, 90000)
+
+  it('gates the MCP endpoints dynamically and keeps core routes available with every feature off', async () => {
+    await withPlane(async (fixture) => {
+      const mcpHeaders = {
+        accept: 'application/json, text/event-stream',
+        'content-type': 'application/json',
+      }
+      const before = await fixture.call('POST', '/mcp', mcpHeaders, {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'ping',
+      })
+      expect(before.status).toBe(401)
+      const webhookBefore = await fixture.call(
+        'POST',
+        '/api/integrations/github/webhook',
+        { 'content-type': 'application/json' },
+        {}
+      )
+      expect([401, 503]).toContain(webhookBefore.status)
+      expect(webhookBefore.body?.error?.code).not.toBe('OF_FEATURE_DISABLED')
+
+      for (const feature of [
+        'apps',
+        'workerContainers',
+        'imageBuilds',
+        'gitDeploy',
+        'previews',
+        'browserRun',
+        'analytics',
+        'mcp',
+      ]) {
+        const disabled = await fixture.call('PUT', `/api/v1/system/features/${feature}`, admin, {
+          enabled: false,
+          revision: 0,
+        })
+        expect(disabled.status, `${feature}: ${disabled.text}`).toBe(200)
+      }
+
+      const gated = await fixture.call('POST', '/mcp', mcpHeaders, {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'ping',
+      })
+      expect(gated.status).toBe(404)
+      expect(gated.body.error).toMatchObject({ code: 'OF_FEATURE_DISABLED', feature: 'mcp' })
+      for (const [method, path] of [
+        ['POST', '/oauth/token'],
+        ['GET', '/.well-known/oauth-authorization-server'],
+      ] as const) {
+        const surface = await fixture.call(method, path, {}, method === 'POST' ? {} : undefined)
+        expect(surface.status, `${method} ${path}: ${surface.text}`).toBe(404)
+        expect(surface.body.error).toMatchObject({ code: 'OF_FEATURE_DISABLED', feature: 'mcp' })
+      }
+      expect((await fixture.call('GET', '/api/v1/cells', admin)).status).toBe(200)
+      expect((await fixture.call('GET', '/api/v1/features', admin)).status).toBe(200)
+      expect((await fixture.call('GET', '/healthz', {})).status).toBe(200)
+
+      const webhookGated = await fixture.call(
+        'POST',
+        '/api/integrations/github/webhook',
+        { 'content-type': 'application/json' },
+        {}
+      )
+      expect(webhookGated.status).toBe(404)
+      expect(webhookGated.body.error).toMatchObject({
+        code: 'OF_FEATURE_DISABLED',
+        feature: 'gitDeploy',
+      })
+      for (const [method, path] of [
+        ['GET', '/api/internal/clusters/cell-a/of/desired'],
+        ['POST', '/api/internal/clusters/cell-a/of/meter/batch'],
+        ['POST', '/api/internal/git-deploy/jobs/claim'],
+        ['POST', '/api/internal/image-builds/jobs/claim'],
+      ] as const) {
+        const internal = await fixture.call(method, path, {}, method === 'POST' ? {} : undefined)
+        expect(internal.status, `${method} ${path}: ${internal.text}`).toBe(401)
+        expect(internal.body?.error?.code).not.toBe('OF_FEATURE_DISABLED')
+      }
+
+      const reset = await fixture.call('PUT', '/api/v1/system/features/mcp', admin, {
+        enabled: null,
+        revision: 1,
+      })
+      expect(reset.status, reset.text).toBe(200)
+      const restored = await fixture.call('POST', '/mcp', mcpHeaders, {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'ping',
+      })
+      expect(restored.status).toBe(401)
+    })
+  }, 90000)
+
   it('writes overrides transactionally, conflicts on stale revisions and replicates on refresh', async () => {
     await withPlane(async (fixture) => {
       const path = '/api/v1/system/features/mcp'

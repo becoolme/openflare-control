@@ -1409,6 +1409,7 @@ export type Error = {
   error: {
     code: string
     message: string
+    feature?: string
     action?: string
     label?: string
     methods?: Array<'passkey' | 'totp' | 'recovery'>

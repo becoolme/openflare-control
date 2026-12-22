@@ -16,7 +16,7 @@ import {
   type AppBuildOverrides,
   type AppBuildStrategyPreference,
 } from 'openflare-app-build'
-import { imageBuildStrategyVersionForPreference } from '../imageBuilds.js'
+import { imageBuildsFeatureEnabled } from '../featureGates.js'
 import {
   appBuildOverridesSchema,
   appBuildStrategyPreferenceSchema,
@@ -92,12 +92,9 @@ import {
   emitImageBuildTerminals,
   type ImageBuildTerminalMetricInput,
 } from '../metrics/imageBuilds.js'
-import {
-  attemptView,
-  cancelImageBuildWithClient,
-  insertBuildEvent,
-  lockImageBuildRow,
-} from '../imageBuilds.js'
+import { attemptView, cancelImageBuildWithClient } from '../imageBuilds.js'
+import { imageBuildStrategyVersionForPreference } from '../imageBuilds.js'
+import { insertBuildEvent, lockImageBuildRow } from '../imageBuilds.js'
 import {
   CONTAINER_VOLUME_RETENTION_MS,
   CUSTOM_DOMAIN_RATE_LIMIT_CODE,
@@ -1890,7 +1887,7 @@ export async function enqueueContainerBuildWithClient(
   }
   const overrides = normalizeBuildOverrides(input.overrides)
   const strategyVersion = imageBuildStrategyVersionForPreference(strategyPreference)
-  if (deps.imageBuilds?.enabled !== true) {
+  if (!imageBuildsFeatureEnabled(deps)) {
     throw new OfControlError(
       409,
       'Image builds are disabled on this control plane',
@@ -3375,7 +3372,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
   ) {
     const github = body.source.github
     const repository = repositoryOf(github.repository)
-    if (deps.imageBuilds?.enabled !== true) {
+    if (!imageBuildsFeatureEnabled(deps)) {
       throw new OfControlError(
         409,
         'Image builds are disabled on this control plane',

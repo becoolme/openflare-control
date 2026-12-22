@@ -324,16 +324,25 @@ export function startImageBuildQueueSampler(
   sink: ImageBuildMetricsSink,
   opts: {
     intervalMs?: number
+    /** Production passes the plane job runner so feature gates, leadership
+     * and duration metrics apply to every tick. The default keeps the
+     * historical in-process context wrapper for direct unit use. */
+    runJob?: <T>(work: () => Promise<T>, intervalMs: number) => Promise<T | undefined>
     log?: (msg: string, extra?: object) => void
     reportError?: (error: unknown) => void
   } = {}
 ): { stop(): void } {
   let stopped = false
   let running: Promise<void> | null = null
+  const intervalMs = opts.intervalMs ?? 60_000
+  const runJob =
+    opts.runJob ??
+    (<T>(work: () => Promise<T>): Promise<T> =>
+      runWithJobContext('image-build-queue-metrics', work))
   const tick = (): Promise<void> => {
     if (running) return running
     if (stopped) return Promise.resolve()
-    running = runWithJobContext('image-build-queue-metrics', async () => {
+    running = runJob(async () => {
       try {
         await sampleImageBuildQueue(pool, sink)
       } catch (error) {
@@ -343,13 +352,13 @@ export function startImageBuildQueueSampler(
             error: error instanceof Error ? error.message : String(error),
           })
       }
-    }).finally(() => {
+    }, intervalMs).finally(() => {
       running = null
     })
     return running
   }
   void tick()
-  const timer = setInterval(() => void tick(), opts.intervalMs ?? 60_000)
+  const timer = setInterval(() => void tick(), intervalMs)
   timer.unref()
   return {
     stop: () => {

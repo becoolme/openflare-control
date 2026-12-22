@@ -40,6 +40,7 @@ import {
   withAdvisoryLocks,
 } from './context.js'
 import { writeAudit } from './standaloneContainers.js'
+import { imageBuildsFeatureEnabled } from '../featureGates.js'
 import {
   emitImageBuildMetrics,
   imageBuildUploadPoints,
@@ -60,7 +61,7 @@ function mapUpload(row: UploadRow) {
 }
 
 export function uploadsEnabled(deps: AdminDeps): boolean {
-  return deps.imageBuilds?.enabled === true
+  return imageBuildsFeatureEnabled(deps)
 }
 
 export function uploadSettings(deps: AdminDeps) {

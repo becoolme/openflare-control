@@ -48,6 +48,7 @@ import {
 } from './observability.js'
 import { StepUpRequiredError } from './stepUp/enforce.js'
 import { FeatureUnavailableError } from './featureFlags.js'
+import { FeatureDisabledError, featureMiddleware } from './featureGates.js'
 import { isDatabaseBusyError } from './dbPool.js'
 
 export interface AppDeps {
@@ -248,6 +249,7 @@ export function errorResponse(c: Context, error: unknown, exporter?: ErrorExport
           message: error.message,
           ...(error instanceof StepUpRequiredError ? error.responseFields : {}),
           ...(error instanceof FeatureUnavailableError ? error.responseFields : {}),
+          ...(error instanceof FeatureDisabledError ? error.responseFields : {}),
         },
         errorId: report.errorId,
       },
@@ -409,6 +411,11 @@ export function createApp(deps: AppDeps): Hono {
     )
   }
 
+  // Git webhooks are product ingress owned by gitDeploy. Unlike user traffic,
+  // a disabled deployment feature must stop accepting new work here as well;
+  // cleanup jobs and already-deployed Workers continue independently.
+  app.use('/api/integrations/*', featureMiddleware(deps.featureFlags))
+
   // Fixed-path GitHub webhook ingress. This is deliberately separate from the
   // bearer-authenticated management API; the edge proxy is expected to expose
   // only this exact path on hooks.<base-domain> when gitdeploy is enabled.
@@ -478,6 +485,12 @@ export function createApp(deps: AppDeps): Hono {
   app.route('/', adminApp)
 
   if (deps.mcp?.enabled !== false) {
+    // The MCP feature is dynamic database state even though endpoint wiring is
+    // static. These exact public surfaces are owned by `mcp` in the registry;
+    // the middleware resolves the matched template and answers 404 while off.
+    app.use('/mcp', featureMiddleware(deps.featureFlags))
+    app.use('/oauth/*', featureMiddleware(deps.featureFlags))
+    app.use('/.well-known/*', featureMiddleware(deps.featureFlags))
     const mcpConfig: McpOauthConfig = {
       enabled: true,
       allowedOrigins: [],
@@ -488,7 +501,10 @@ export function createApp(deps: AppDeps): Hono {
     const catalog = buildManagementCatalog(adminApp)
     const principalDeps = { pool: deps.pool, adminToken: deps.adminToken, secrets: deps.secrets }
     app.route('/', createOAuthApp(principalDeps, mcpConfig))
-    app.route('/', createMcpApp(managementExecutor, catalog, principalDeps, mcpConfig))
+    app.route(
+      '/',
+      createMcpApp(managementExecutor, catalog, principalDeps, mcpConfig, deps.featureFlags)
+    )
   }
 
   return app

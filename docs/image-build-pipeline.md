@@ -752,10 +752,12 @@ Rollback keeps working without a rebuild:
   runner sees `cancelRequested: true` on the next heartbeat, aborts, and
   reports `CANCELED`. If the runner disappears, lease expiry makes the outcome
   terminal instead of leaving the deployment running forever.
-- The cancel route stays available while `PLANE_IMAGE_BUILDS` is off so an
-  operator can explicitly cancel a running build. A build that has already
-  completed activation cannot be canceled; the caller gets
-  `409 OF_BUILD_TERMINAL` and can roll back instead.
+- A build that has already completed activation cannot be canceled; the
+  caller gets `409 OF_BUILD_TERMINAL` and can roll back instead. An explicit
+  `imageBuilds` feature override hides the public cancel route with the rest of
+  the feature surface; attempt-fenced runner endpoints remain available so an
+  in-flight build can finish or report cancellation requested before the
+  override.
 - A canceled or failed build leaves the upload context until its TTL so the
   user can inspect logs and retry without re-uploading.
 
@@ -1236,9 +1238,12 @@ Implementation must update all of the following in the same change as the code:
 
 ## 17. Rollout and compatibility
 
-- The pipeline is behind `PLANE_IMAGE_BUILDS=1` (default off). When off, the
-  upload and upload-deploy endpoints return `409 OF_IMAGE_BUILDS_DISABLED`, and
-  no registry or build-runner service is required.
+- The pipeline is behind `PLANE_IMAGE_BUILDS=1` (default off). When the
+  pipeline is not provisioned, the feature is unavailable and the upload,
+  upload-deploy and runner-claim admission endpoints return
+  `409 OF_IMAGE_BUILDS_DISABLED`; no registry or build-runner service is
+  required. An operator can also disable the `imageBuilds` feature explicitly,
+  which hides its feature-owned public routes with `404 OF_FEATURE_DISABLED`.
 - Schema changes are additive. Existing deployments backfill to
   `status='ACTIVE'`, `source='image'`, `source_ref=NULL`, `build_id=NULL`.
 - The all-in-one composition adds the registry (upstream + auth shim) and

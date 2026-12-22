@@ -53,7 +53,13 @@ compare-and-swaps one instance override with `{enabled, revision}`; `enabled:
 null` clears the override. Enabling checks registry dependencies, installed
 pipeline provisioning and reported cell capabilities. Disabling returns an
 impact summary for resources that keep running. Replicas refresh the database
-rows on the same five-second cadence as runtime settings.
+rows on the same five-second cadence as runtime settings. An explicit `off`
+override removes the feature-owned management routes, product ingress,
+OpenAPI operations and MCP operations without restarting the plane; core
+routes, internal runner/cell channels and the feature API itself stay
+reachable. An `unavailable` feature does not start new work, but its routes
+remain visible so existing resources can still be inspected and their handlers
+can return the narrower admission error.
 
 The legacy `PLANE_MCP_ENABLED=0` state is imported once on upgrade as an MCP
 override written by actor `system` and audited as `feature.import`; after that

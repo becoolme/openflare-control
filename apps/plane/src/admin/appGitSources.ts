@@ -16,6 +16,7 @@ import type { PoolClient } from 'pg'
 import type { AppBuildOverrides } from 'openflare-app-build'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
+import { imageBuildsFeatureEnabled } from '../featureGates.js'
 import { normalizeBuildOverrides } from './standaloneContainers.js'
 import {
   appGitBindingInput,
@@ -153,7 +154,7 @@ export function registerAppGitSources(app: Hono, deps: AdminDeps): void {
     const params = appScope(c)
     const body: AppGitBindingInput = parse(appGitBindingInput, await readJson(c, 16 * 1024))
     const repository = repositoryOf(body.repository)
-    if (deps.imageBuilds?.enabled !== true) {
+    if (!imageBuildsFeatureEnabled(deps)) {
       throw new OfControlError(
         409,
         'Image builds are disabled on this control plane',
@@ -267,7 +268,7 @@ export function registerAppGitSources(app: Hono, deps: AdminDeps): void {
   app.post(`${appGitScope}/redeploy`, async (c) => {
     const params = appScope(c)
     parse(emptyBody, await readJsonOrEmpty(c, 1024))
-    if (deps.imageBuilds?.enabled !== true) {
+    if (!imageBuildsFeatureEnabled(deps)) {
       throw new OfControlError(
         409,
         'Image builds are disabled on this control plane',

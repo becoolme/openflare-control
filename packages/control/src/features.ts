@@ -108,6 +108,9 @@ export function validateFeatureDefinitions(definitions: readonly OfFeatureDefini
   if (!Array.isArray(definitions)) fail('feature definitions must be an array')
   const knownCapabilities = new Set<string>(OF_CELL_CAPABILITY_KEYS)
   const byId = new Map<string, OfFeatureDefinition>()
+  const apiRouteOwners = new Map<string, string>()
+  const backgroundJobOwners = new Map<string, string>()
+  const mcpToolOwners = new Map<string, string>()
 
   for (const [index, definition] of definitions.entries()) {
     if (!definition || typeof definition !== 'object' || Array.isArray(definition)) {
@@ -186,6 +189,14 @@ export function validateFeatureDefinitions(definitions: readonly OfFeatureDefini
       if (!/^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) \/\S*$/.test(route)) {
         fail(`feature ${id}: API route ${route} must use "METHOD /template" form`)
       }
+      const owner = apiRouteOwners.get(route)
+      if (owner) fail(`API route ${route} is owned by both ${owner} and ${id}`)
+      apiRouteOwners.set(route, id)
+    }
+    for (const tool of definition.owns.mcpTools) {
+      const owner = mcpToolOwners.get(tool)
+      if (owner) fail(`MCP tool ${tool} is owned by both ${owner} and ${id}`)
+      mcpToolOwners.set(tool, id)
     }
     if (!Array.isArray(definition.owns.backgroundJobs)) {
       fail(`feature ${id}: owns.backgroundJobs must be an array`)
@@ -197,6 +208,9 @@ export function validateFeatureDefinitions(definitions: readonly OfFeatureDefini
       if (!OF_FEATURE_WHEN_OFF.includes(job.whenOff)) {
         fail(`feature ${id}: background job ${job.id} has unknown whenOff`)
       }
+      const owner = backgroundJobOwners.get(job.id)
+      if (owner) fail(`background job ${job.id} is owned by both ${owner} and ${id}`)
+      backgroundJobOwners.set(job.id, id)
     }
   }
 
@@ -497,6 +511,9 @@ export const OF_FEATURE_DEFINITIONS = [
         'GET /api/v1/cells/:cellId/analytics/datasets',
         'GET /api/v1/cells/:cellId/analytics/ops/:opId',
         'GET /api/v1/cells/:cellId/analytics/ops',
+        'GET /api/v1/teams/:teamId/analytics',
+        'GET /api/v1/teams/:teamId/analytics/settings',
+        'PUT /api/v1/teams/:teamId/analytics/settings',
       ],
     }),
   },
