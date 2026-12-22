@@ -43,6 +43,9 @@ describe('feature registry validation', () => {
     expect(() =>
       defineOfFeatureRegistry([definition({ capabilities: ['notACapability' as never] })])
     ).toThrow(/unknown capability/)
+    expect(() =>
+      defineOfFeatureRegistry([definition({ provisioning: ['not-provisioned' as never] })])
+    ).toThrow(/unknown provisioning key/)
   })
 
   it('keeps the initial registry stable-only with no Labs entries', () => {
@@ -233,11 +236,11 @@ describe('feature resolution', () => {
         'build-runner': true,
         'git-runner': true,
         'preview-domain': true,
-        mcp: true,
       },
       capabilities: {
         containers: true,
         standaloneContainers: true,
+        browser: true,
         browserRun: true,
         analyticsEngine: true,
       },

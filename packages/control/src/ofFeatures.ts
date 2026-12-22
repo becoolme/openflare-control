@@ -8,7 +8,6 @@ export const OF_PROVISIONING_KEYS = [
   'build-runner',
   'git-runner',
   'preview-domain',
-  'mcp',
 ] as const
 export type OfProvisioningKey = (typeof OF_PROVISIONING_KEYS)[number]
 
@@ -71,6 +70,7 @@ export interface OfFeatureResolutionReport {
 }
 
 const FEATURE_KEY = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+const provisioningKeys = new Set<string>(OF_PROVISIONING_KEYS)
 const capabilityKeys = new Set<string>(OF_CELL_CAPABILITY_KEYS)
 const lifecycles = new Set<string>(OF_FEATURE_LIFECYCLES)
 
@@ -101,7 +101,11 @@ export function defineOfFeatureRegistry(
     uniqueValues('dependency', definition.id, definition.dependencies)
     uniqueValues('provisioning requirement', definition.id, definition.provisioning)
     uniqueValues('capability requirement', definition.id, definition.capabilities)
-    for (const key of definition.provisioning) validateFeatureKey('provisioning key', key)
+    for (const key of definition.provisioning) {
+      validateFeatureKey('provisioning key', key)
+      if (!provisioningKeys.has(key))
+        throw invalidRegistry(`${definition.id} requires unknown provisioning key ${key}`)
+    }
     for (const key of definition.capabilities) {
       if (!capabilityKeys.has(key))
         throw invalidRegistry(`${definition.id} requires unknown capability ${key}`)
@@ -285,7 +289,7 @@ export const OF_FEATURE_REGISTRY = defineOfFeatureRegistry([
     lifecycle: 'stable',
     dependencies: [],
     provisioning: [],
-    capabilities: ['browserRun'],
+    capabilities: ['browser', 'browserRun'],
   },
   {
     id: 'analytics-engine',
@@ -300,7 +304,7 @@ export const OF_FEATURE_REGISTRY = defineOfFeatureRegistry([
     title: 'MCP',
     lifecycle: 'stable',
     dependencies: [],
-    provisioning: ['mcp'],
+    provisioning: [],
     capabilities: [],
   },
 ])
