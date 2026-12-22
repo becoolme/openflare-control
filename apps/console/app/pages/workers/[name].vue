@@ -35,7 +35,9 @@ const tabs = computed(() => [
   { label: t('worker.tab.files'), name: 'workers-name-files', path: '/files' },
   { label: t('worker.tab.domains'), name: 'workers-name-domains', path: '/domains' },
     { label: t('nav.Security'),name:'workers-name-security',path:'/security'},
-  { label: t('worker.tab.analytics'), name: 'workers-name-analytics', path: '/analytics' },
+  ...(features.on('analytics')
+    ? [{ label: t('worker.tab.analytics'), name: 'workers-name-analytics', path: '/analytics' }]
+    : []),
   // Only when the feature is on, the active version declares `[[containers]]` and the cell runs them.
   ...(features.on('workerContainers') &&
     has('containers') &&

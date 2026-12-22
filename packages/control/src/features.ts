@@ -505,7 +505,7 @@ export const OF_FEATURE_DEFINITIONS = [
     requires: { capabilities: { all: ['analyticsEngine'] } },
     owns: owns({
       navItems: ['Analytics'],
-      consoleRoutes: ['/observability/analytics'],
+      consoleRoutes: ['/observability/analytics', '/workers/:name/analytics'],
       apiRoutes: [
         'POST /api/v1/cells/:cellId/analytics/query',
         'GET /api/v1/cells/:cellId/analytics/datasets',

@@ -111,6 +111,7 @@ describe('console feature route ownership', () => {
     expect(consoleRouteFeatureIds('/containers/api/Worker')).toEqual(['workerContainers'])
     expect(consoleRouteFeatureIds('/browser-run')).toEqual(['browserRun'])
     expect(consoleRouteFeatureIds('/observability/analytics')).toEqual(['analytics'])
+    expect(consoleRouteFeatureIds('/workers/api/analytics')).toEqual(['analytics'])
     expect(consoleRouteFeatureIds('/workers')).toEqual([])
   })
 })

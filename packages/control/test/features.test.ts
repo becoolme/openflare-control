@@ -64,7 +64,10 @@ describe('feature registry', () => {
 
     const analytics = OF_FEATURE_DEFINITIONS.find((feature) => feature.id === 'analytics')
     expect(analytics?.requires.capabilities?.all).toEqual(['analyticsEngine'])
-    expect(analytics?.owns.consoleRoutes).toEqual(['/observability/analytics'])
+    expect(analytics?.owns.consoleRoutes).toEqual([
+      '/observability/analytics',
+      '/workers/:name/analytics',
+    ])
   })
 
   it('assigns build-only container routes to imageBuilds rather than the base app surface', () => {
