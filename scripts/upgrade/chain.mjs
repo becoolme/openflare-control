@@ -1,37 +1,19 @@
-const CHAIN_TAG = /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-rc\.(0|[1-9][0-9]*))?$/
-
-function numericPart(text, tag) {
-  if (text.length > 9)
-    throw new Error(`release tag ${tag} has a version component that is too large`)
-  return Number(text)
-}
+import { compareReleaseVersions, parseReleaseVersion } from '../../apps/updater/lib/semver.mjs'
 
 export function parseReleaseChainTag(tag) {
-  const match = typeof tag === 'string' ? CHAIN_TAG.exec(tag) : null
-  if (!match) {
+  const parsed = parseReleaseVersion(tag)
+  if (!parsed) {
     throw new Error(
       `upgrade chain tags must be vX.Y.Z or vX.Y.Z-rc.N releases, got ${tag || '(empty)'}`
     )
   }
-  return {
-    tag,
-    major: numericPart(match[1], tag),
-    minor: numericPart(match[2], tag),
-    patch: numericPart(match[3], tag),
-    rc: match[4] === undefined ? null : numericPart(match[4], tag),
-  }
+  return parsed
 }
 
 export function compareReleaseChainTags(left, right) {
-  const a = parseReleaseChainTag(left)
-  const b = parseReleaseChainTag(right)
-  for (const part of ['major', 'minor', 'patch']) {
-    if (a[part] !== b[part]) return a[part] < b[part] ? -1 : 1
-  }
-  if (a.rc === b.rc) return 0
-  if (a.rc === null) return 1
-  if (b.rc === null) return -1
-  return a.rc === b.rc ? 0 : a.rc < b.rc ? -1 : 1
+  parseReleaseChainTag(left)
+  parseReleaseChainTag(right)
+  return compareReleaseVersions(left, right)
 }
 
 export function parseUpgradeChainValue(value) {
@@ -48,10 +30,13 @@ export function normalizeUpgradeChain({ baseline, candidate, via = [] }) {
   if (!candidate) throw new Error('upgrade chain requires a candidate release')
   const hops = [baseline, ...via, candidate]
   const seen = new Set()
+  // The in-panel updater never crosses stable/rc tracks; the historical
+  // replay must not widen that contract merely because it bypasses the
+  // time-dependent newest-train admission check.
   let track = null
   for (const tag of hops) {
     const parsed = parseReleaseChainTag(tag)
-    const tagTrack = parsed.rc === null ? 'stable' : 'rc'
+    const tagTrack = parsed.track
     if (track === null) track = tagTrack
     else if (tagTrack !== track) {
       throw new Error(
@@ -72,6 +57,7 @@ export function normalizeUpgradeChain({ baseline, candidate, via = [] }) {
     baseline,
     candidate,
     via: [...via],
+    track,
     hops,
     targets: hops.slice(1),
   }

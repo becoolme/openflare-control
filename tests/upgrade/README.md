@@ -46,8 +46,9 @@ oldest baseline through the intermediate release to the candidate, so upgrade
 state accumulated by a long-lived install is exercised rather than only fresh
 short-hop installs. Intermediate hops replay the updater's durable job engine
 because present-day admission correctly refuses targets that are no longer the
-newest published train; the final hop still starts through the updater HTTP
-API. Only published, non-draft, non-prerelease GitHub releases that carry
-`image-digests.txt` count: a git tag whose release was never published is not a
+newest published train. Every successful hop waits for the detached updater
+self-refresh to verify before the next hop starts; the final hop still starts
+through the updater HTTP API. Only published, non-draft, non-prerelease GitHub
+releases that carry `image-digests.txt` count: a git tag whose release was never published is not a
 candidate or a baseline. After a `Release images` run the workflow uses that
 run's tag as the candidate, and skips runs for rc tags or branch builds.

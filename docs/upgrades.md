@@ -1175,8 +1175,9 @@ hops use the updater's durable job engine directly: update admission correctly
 refuses a target that is no longer the newest published train, but that target
 was newest when the historical install originally passed through it. Those
 hops still use the same job record, backup, checkout, reconcile, rollout and
-self-refresh code and are polled through the job API; the final candidate hop
-starts through `POST /v1/update` like a direct upgrade:
+self-refresh code and are polled through the job API. Every successful hop waits
+for the detached updater self-refresh to verify before the next hop starts; the
+final candidate hop starts through `POST /v1/update` like a direct upgrade:
 
 - team, team member credential and a scoped API key;
 - a Worker with a variable, a worker secret, and KV, D1 and R2 bindings;

@@ -67,6 +67,8 @@ test('upgrade e2e runs a chained long-hop leg from the furthest baseline', () =>
   assert.match(script, /--via is not combinable with --git-deploy/)
   assert.match(script, /--via is not combinable with --rollback/)
   assert.match(drive, /updaterApi\('GET', '\/v1\/status'\)/)
+  assert.match(drive, /updaterSelfRefresh/)
+  assert.match(drive, /refresh\.state !== 'verified'/)
   assert.match(drive, /updaterApi\('POST', '\/v1\/update'/)
   assert.match(drive, /'exec', '-d', '-T', 'updater'/)
   assert.match(runner, /store\.create\(targetVersion\)/)

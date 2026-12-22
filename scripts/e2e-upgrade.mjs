@@ -279,7 +279,11 @@ export function materializeDeploymentEnv({
   envFile,
   ofctlPath,
   gitDeploy = false,
+  updateChannel = 'stable',
 }) {
+  if (!['stable', 'rc'].includes(updateChannel)) {
+    throw new Error(`updateChannel must be stable or rc, got ${updateChannel}`)
+  }
   const baseDomain = 'upgrade.test'
   const workerBaseDomain = 'workers.upgrade.test'
   const secrets = new Map()
@@ -315,6 +319,8 @@ export function materializeDeploymentEnv({
   // artifacts, so the candidate backup-runner explicitly opts in to plaintext
   // instead of relying on the removed insecure default.
   text = setEnvValue(text, 'OPENFLARE_BACKUP_ALLOW_PLAINTEXT', '1')
+  if (updateChannel !== 'stable')
+    text = setEnvValue(text, 'OPENFLARE_UPDATE_CHANNEL', updateChannel)
   text = setEnvValue(text, 'OF_PORT', String(INGRESS_PORT))
   text = setEnvValue(text, 'WORKERS_DNS_PORT', String(25353))
   // The updater and git-runner run unprivileged and use the socket group;
@@ -1002,6 +1008,7 @@ async function main() {
       envFile,
       ofctlPath: installedOfctl.path,
       gitDeploy: options.gitDeploy,
+      updateChannel: chain.track,
     })
     process.stdout.write(`upgrade e2e: baseline checkout ${baselineFixture.commit}\n`)
 

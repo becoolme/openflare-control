@@ -13,10 +13,18 @@ try {
     throw new Error('usage: node chain-update-runner.mjs <target> <job-id-file> <error-file>')
   }
   const updaterLib = (name) => import(`file:///app/lib/${name}`)
-  const [{ JobStore }, { performUpdate }, { updateChannelFromEnvText }] = await Promise.all([
+  const [
+    { JobStore },
+    { performUpdate },
+    { updateChannelFromEnvText },
+    { detectConfiguredVersion },
+    { versionTrack },
+  ] = await Promise.all([
     updaterLib('jobs.mjs'),
     updaterLib('update.mjs'),
     updaterLib('updateChannel.mjs'),
+    updaterLib('version.mjs'),
+    updaterLib('semver.mjs'),
   ])
   store = new JobStore(process.env.OPENFLARE_STATE_DIR ?? '/state')
   const active = await store.active()
@@ -25,13 +33,38 @@ try {
       `refusing to start ${targetVersion}; updater job ${active.id} is already active`
     )
   }
-  job = await store.create(targetVersion)
-  await writeFile(jobIdFile, `${job.id}\n`, 'utf8')
+  const interrupted = await store.interruptedBlockingJob()
+  if (interrupted) {
+    throw new Error(
+      `refusing to start ${targetVersion}; interrupted updater job ${interrupted.id} is unacknowledged`
+    )
+  }
   const envFile = process.env.OPENFLARE_ENV_FILE ?? '/var/lib/openflare/.env'
   const updateChannel = updateChannelFromEnvText(await readFile(envFile, 'utf8')).channel
+  const repoDir = process.env.OPENFLARE_REPO_DIR ?? '/openflare'
+  const composeFile = process.env.OPENFLARE_COMPOSE_FILE ?? 'docker-compose.all-in-one.yml'
+  const versionInfo = await detectConfiguredVersion(repoDir, composeFile, envFile, updateChannel)
+  if (!versionInfo.valid) {
+    throw new Error(
+      updateChannel === 'rc'
+        ? 'the deployment is not pinned to a readable stable or rc release tag (source builds/dev tags must be updated manually)'
+        : 'the deployment is not pinned to a stable release tag (source builds/dev tags must be updated manually)'
+    )
+  }
+  if (versionTrack(targetVersion) !== versionTrack(versionInfo.version)) {
+    throw new Error(
+      `refusing to update from ${versionInfo.version} (${versionTrack(versionInfo.version)}) to ${targetVersion} (${versionTrack(targetVersion)}): stable and rc release trains are never mixed by the updater`
+    )
+  }
+  const registry = process.env.OPENFLARE_REGISTRY ?? 'ghcr.io/becoolme'
+  if (!String(registry).replace(/\/+$/, '').startsWith('ghcr.io/')) {
+    throw new Error('in-panel update checks currently support the default ghcr.io release registry')
+  }
+  job = await store.create(targetVersion)
+  await writeFile(jobIdFile, `${job.id}\n`, 'utf8')
   await performUpdate(job, store, {
-    repoDir: process.env.OPENFLARE_REPO_DIR ?? '/openflare',
-    composeFile: process.env.OPENFLARE_COMPOSE_FILE ?? 'docker-compose.all-in-one.yml',
+    repoDir,
+    composeFile,
     envFile,
     updateChannel,
     ...(process.env.OPENFLARE_CONFIG_ROOT ? { configRoot: process.env.OPENFLARE_CONFIG_ROOT } : {}),

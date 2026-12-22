@@ -30,6 +30,27 @@ async function waitForUpdaterApi(deployment, targetVersion) {
   )
 }
 
+async function waitForUpdaterSelfRefresh(deployment, job, targetVersion) {
+  const refresh = await waitFor(
+    async () => {
+      const result = deployment.updaterApi('GET', '/v1/status')
+      if (result.status !== 200) throw new Error(`status poll ${result.status}: ${result.text}`)
+      const current = result.json?.data?.updaterSelfRefresh
+      if (!current || current.jobId !== job.id || current.state === 'pending') return null
+      return current
+    },
+    `updater self-refresh for ${targetVersion}`,
+    7 * 60_000,
+    2_000
+  )
+  if (refresh.state !== 'verified') {
+    throw new Error(
+      `updater self-refresh after ${targetVersion} ended ${refresh.state}: ${refresh.error ?? refresh.summary ?? 'no detail'}`
+    )
+  }
+  process.stdout.write(`upgrade e2e: updater self-refresh to ${targetVersion} verified\n`)
+}
+
 async function waitForUpdateJob(
   deployment,
   jobId,
@@ -54,6 +75,7 @@ async function waitForUpdateJob(
   )
 
   const updateSucceeded = job.status === 'SUCCEEDED'
+  if (updateSucceeded) await waitForUpdaterSelfRefresh(deployment, job, targetVersion)
   try {
     await deployment.waitHealthy(updateSucceeded ? composeWaitSeconds * 1000 : 120_000, {
       afterDeploy: true,
@@ -92,7 +114,7 @@ export async function runUpdaterUpdate(deployment, targetVersion, options) {
 }
 
 async function waitForChainRunnerJobId(jobIdFile, errorFile, targetVersion) {
-  const deadline = Date.now() + 30_000
+  const deadline = Date.now() + 60_000
   while (Date.now() < deadline) {
     if (existsSync(errorFile)) {
       throw new Error(

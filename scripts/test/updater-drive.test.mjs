@@ -32,7 +32,7 @@ function job(id, targetVersion) {
   return { id, targetVersion, status: 'SUCCEEDED', step: 'done', log: [] }
 }
 
-function deploymentHarness({ checkoutDir, onCompose } = {}) {
+function deploymentHarness({ checkoutDir, onCompose, refreshJobId } = {}) {
   const apiCalls = []
   const composeCalls = []
   return {
@@ -42,7 +42,18 @@ function deploymentHarness({ checkoutDir, onCompose } = {}) {
       checkoutDir,
       updaterApi(method, path, body) {
         apiCalls.push({ method, path, body })
-        if (method === 'GET' && path === '/v1/status') return { status: 200, json: { data: {} } }
+        if (method === 'GET' && path === '/v1/status') {
+          return {
+            status: 200,
+            json: {
+              data: {
+                updaterSelfRefresh: refreshJobId
+                  ? { jobId: refreshJobId, state: 'verified' }
+                  : null,
+              },
+            },
+          }
+        }
         if (method === 'POST' && path === '/v1/update') {
           return {
             status: 202,
@@ -77,7 +88,7 @@ function deploymentHarness({ checkoutDir, onCompose } = {}) {
 
 test('direct updater updates start through POST /v1/update and wait for the terminal job', async () => {
   await withPlaneHealthServer(async (planePort) => {
-    const harness = deploymentHarness()
+    const harness = deploymentHarness({ refreshJobId: 'api-job' })
     const result = await runUpdaterUpdate(harness.deployment, 'v1.2.0', {
       composeWaitSeconds: 1,
       planePort,
@@ -89,6 +100,7 @@ test('direct updater updates start through POST /v1/update and wait for the term
         ['GET', '/v1/status'],
         ['POST', '/v1/update'],
         ['GET', '/v1/jobs/api-job'],
+        ['GET', '/v1/status'],
       ]
     )
     assert.deepEqual(harness.apiCalls[1].body, {
@@ -109,6 +121,7 @@ test('historical updater updates detach the real job engine instead of POSTing a
       onCompose(args) {
         writeFileSync(args[7], 'chain-job\n', 'utf8')
       },
+      refreshJobId: 'chain-job',
     })
     const result = await runHistoricalUpdaterUpdate(harness.deployment, 'v1.1.0', {
       composeWaitSeconds: 1,
@@ -132,6 +145,7 @@ test('historical updater updates detach the real job engine instead of POSTing a
       [
         ['GET', '/v1/status'],
         ['GET', '/v1/jobs/chain-job'],
+        ['GET', '/v1/status'],
       ]
     )
   })
