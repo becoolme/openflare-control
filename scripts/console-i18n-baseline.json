@@ -17,9 +17,6 @@
     "components/AppUploadPanel.vue": {
       "template": 29
     },
-    "components/BackupSystemSettings.vue": {
-      "template": 21
-    },
     "components/BrowserRunQuickActions.vue": {
       "template": 1
     },
@@ -157,9 +154,6 @@
     },
     "pages/apps/[name]/settings.vue": {
       "template": 23
-    },
-    "pages/apps/[name]/volumes.vue": {
-      "template": 7
     },
     "pages/apps/registry-credentials.vue": {
       "template": 22

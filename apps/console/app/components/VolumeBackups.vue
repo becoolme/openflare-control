@@ -17,6 +17,9 @@ import {
   restoreCommand,
   restoreEvidence,
   unavailableReason,
+  volumeBackupKindLabel,
+  volumeBackupStatusLabel,
+  volumeRestoreStatusLabel,
   type BackupableVolume,
   type PolicyFieldErrorKey,
   type PolicyForm,
@@ -604,7 +607,7 @@ async function applyRestore() {
                   class="st"
                   :class="backupStatusTone(v.lastBackup.status)"
                   style="font-size: 12px"
-                  ><i></i>{{ v.lastBackup.status.toLowerCase() }}</span
+                  ><i></i>{{ volumeBackupStatusLabel(v.lastBackup.status, t) }}</span
                 >
                 <div class="muted">{{
                   fmtDate(v.lastBackup.finishedAt ?? v.lastBackup.createdAt)
@@ -931,10 +934,10 @@ async function applyRestore() {
       <div v-for="b in history ?? []" :key="b.id" class="vb-entry" :data-backup="b.id">
         <div class="vb-entry-h">
           <span class="st" :class="backupStatusTone(b.status)" style="font-size: 12.5px"
-            ><i></i>{{ b.status.toLowerCase() }}</span
+            ><i></i>{{ volumeBackupStatusLabel(b.status, t) }}</span
           >
           <span class="sm">{{ fmtDate(b.createdAt) }}</span>
-          <span class="sm muted">{{ b.kind }}</span>
+          <span class="sm muted">{{ volumeBackupKindLabel(b.kind, t) }}</span>
           <span class="sm mono">{{ fmtBytes(b.bytes) }}</span>
           <span v-if="b.stoppedContainer" class="sm muted">{{
             t('volumeBackups.history.containerStopped')
@@ -1059,7 +1062,7 @@ async function applyRestore() {
         <div class="dlg-body">
           <div class="vb-restore-status" :data-restore-status="restore.status">
             <span class="st" :class="backupStatusTone(restore.status)" style="font-size: 12.5px"
-              ><i></i>{{ restore.status.toLowerCase().replaceAll('_', ' ') }}</span
+              ><i></i>{{ volumeRestoreStatusLabel(restore.status, t) }}</span
             >
             <span class="sm mono muted">{{ restore.id }}</span>
             <span class="sm muted"

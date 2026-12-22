@@ -34,8 +34,8 @@ describe('ux feedback: components', () => {
     expect(s).toContain('{ data, pending, error, refresh }')
     expect(s).toContain('settingsLoaded')
     expect(s).toContain('!settingsLoaded')
-    expect(s).toContain('Loading backup settings')
-    expect(s).toContain('Retry')
+    expect(s).toContain(':label="t(\'backupSettings.loading\')"')
+    expect(s).toContain('@click="refresh()">{{ t(\'common.retry\') }}</UiButton>')
   })
 
   it('invalidates a compose preview when any reviewed input changes', () => {
@@ -242,8 +242,8 @@ describe('ux feedback: pages', () => {
     const s = src('app/pages/apps/[name]/volumes.vue')
     expect(s).toContain('backupsLoaded')
     expect(s).toContain('backupsError')
-    expect(s).toMatch(/>Unavailable</)
-    expect(s).toContain("backupsLoaded ? '—' : 'Unavailable'")
+    expect(s).toContain("t('appVolumes.unavailable')")
+    expect(s).toMatch(/backupsLoaded\s*\?\s*'—'\s*:\s*t\('appVolumes\.unavailable'\)/)
   })
 
   it('puts a Retry button next to the apps list error', () => {

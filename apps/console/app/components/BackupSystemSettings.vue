@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { nextTick, useTemplateRef } from 'vue'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { useI18n } from '~/composables/useI18n'
 import {
   settingsPayload,
   type BackupSettings,
@@ -14,6 +15,7 @@ import {
  * a blank field keeps the env default.
  */
 const action = useAction()
+const { t, locale } = useI18n()
 const { data, pending, error, refresh } = useLazyAsyncData('backup-settings', () =>
   consoleApi<{ settings: BackupSettings }>('/api/v1/backups/settings')
 )
@@ -74,7 +76,7 @@ async function save() {
   // Saving before the stored settings load (or after that load failed) would
   // send the blank fields as null and silently reset them to env defaults.
   if (!settingsLoaded.value || pending.value) return
-  const res = settingsPayload(form)
+  const res = settingsPayload(form, t)
   clearFieldErrors()
   Object.assign(fieldErrors, res.fieldErrors)
   const attached = new Set(Object.values(res.fieldErrors))
@@ -86,50 +88,54 @@ async function save() {
   const body = res.body
   const done = await action.run(
     () => consoleApi('/api/v1/backups/settings', { method: 'PUT', body: JSON.stringify(body) }),
-    { success: 'backup settings saved — backup-runner applies them within a minute' }
+    { success: t('backupSettings.savedToast') }
   )
   if (done !== undefined) {
     snapshotSettingsForm()
     await refresh()
   } else if (action.error.value) errors.value = [action.error.value]
 }
+const fmtDate = (iso: string | null | undefined) =>
+  iso ? new Date(iso).toLocaleString(locale.value) : '—'
 </script>
 
 <template>
   <section class="card pnl" data-backup-scope>
     <header class="pnl-h">
       <div class="pnl-hd">
-        <h2 class="pnl-t">What a system backup contains</h2>
+        <h2 class="pnl-t">{{ t('backupSettings.scopeTitle') }}</h2>
         <p class="pnl-sub">
-          Enough to rebuild the control plane on a new host with
-          <span class="mono">scripts/restore.sh</span>.
+          <I18nText keypath="backupSettings.scopeSubtitle">
+            <template #restoreScript><span class="mono">scripts/restore.sh</span></template>
+          </I18nText>
         </p>
       </div>
     </header>
     <div class="scope">
       <div>
-        <div class="scope-t" style="color: var(--ok)">Included</div>
+        <div class="scope-t" style="color: var(--ok)">{{ t('backupSettings.included') }}</div>
         <ul>
-          <li
-            >Control-plane Postgres database — teams, workers, routes, containers, encrypted
-            secrets</li
-          >
-          <li>Worker bundle and static asset stores</li>
-          <li
-            >Installer state — <span class="mono">.env</span>, generated secrets, rendered
-            configs</li
-          >
+          <li>{{ t('backupSettings.includedDatabase') }}</li>
+          <li>{{ t('backupSettings.includedBundles') }}</li>
+          <li>
+            <I18nText keypath="backupSettings.includedInstaller">
+              <template #envFile><span class="mono">.env</span></template>
+            </I18nText>
+          </li>
         </ul>
       </div>
       <div>
-        <div class="scope-t muted">Not included</div>
+        <div class="scope-t muted">{{ t('backupSettings.notIncluded') }}</div>
         <ul class="muted">
-          <li>Cell-local data — KV, D1, R2 objects, queue messages</li>
+          <li>{{ t('backupSettings.excludedCellData') }}</li>
           <li>
-            Container volumes — back them up per volume in the
-            <NuxtLink :to="{ query: { tab: 'apps' } }">Apps</NuxtLink> tab
+            <I18nText keypath="backupSettings.excludedVolumes">
+              <template #appsLink>
+                <NuxtLink :to="{ query: { tab: 'apps' } }">{{ t('backups.tab.apps') }}</NuxtLink>
+              </template>
+            </I18nText>
           </li>
-          <li>Container images, logs and metrics history</li>
+          <li>{{ t('backupSettings.excludedImages') }}</li>
         </ul>
       </div>
     </div>
@@ -138,18 +144,15 @@ async function save() {
   <section class="card pnl" data-backup-settings>
     <header class="pnl-h">
       <div class="pnl-hd">
-        <h2 class="pnl-t">Schedule and retention</h2>
-        <p class="pnl-sub">
-          Either retention rule deletes a backup (locally and on offsite destinations); the newest
-          successful backup is never deleted. Leave a field blank to use the installer default.
-        </p>
+        <h2 class="pnl-t">{{ t('backupSettings.title') }}</h2>
+        <p class="pnl-sub">{{ t('backupSettings.subtitle') }}</p>
       </div>
     </header>
-    <UiSkeleton v-if="pending && !data" :lines="4" label="Loading backup settings…" />
-    <p v-else-if="error" class="pnl-note" role="alert" style="color: var(--err)"
-      >Backup settings could not be loaded: {{ error.message }}
-      <UiButton size="sm" @click="refresh()">Retry</UiButton></p
-    >
+    <UiSkeleton v-if="pending && !data" :lines="4" :label="t('backupSettings.loading')" />
+    <p v-else-if="error" class="pnl-note" role="alert" style="color: var(--err)">
+      {{ t('backupSettings.loadFailed', { error: error.message }) }}
+      <UiButton size="sm" @click="refresh()">{{ t('common.retry') }}</UiButton>
+    </p>
     <form
       v-if="data"
       ref="settingsForm"
@@ -158,15 +161,15 @@ async function save() {
       @submit.prevent="save"
     >
       <label class="control-field"
-        >Back up every (hours, 0 = off)
+        >{{ t('backupSettings.scheduleHours') }}
         <input
           v-model.number="form.scheduleHours"
           class="inp mono"
           type="number"
           min="0"
           max="720"
-          placeholder="default"
-          aria-label="Schedule interval hours"
+          :placeholder="t('backupSettings.placeholderDefault')"
+          :aria-label="t('backupSettings.scheduleHoursAria')"
           :aria-invalid="!!fieldErrors.scheduleHours"
           :aria-describedby="fieldErrors.scheduleHours ? 'backup-schedule-hours-error' : undefined"
           @input="fieldErrors.scheduleHours = ''"
@@ -180,15 +183,15 @@ async function save() {
         >
       </label>
       <label class="control-field"
-        >Keep at most (backups)
+        >{{ t('backupSettings.retentionCount') }}
         <input
           v-model.number="form.retentionCount"
           class="inp mono"
           type="number"
           min="1"
           max="1000"
-          placeholder="default"
-          aria-label="Retention count"
+          :placeholder="t('backupSettings.placeholderDefault')"
+          :aria-label="t('backupSettings.retentionCountAria')"
           :aria-invalid="!!fieldErrors.retentionCount"
           :aria-describedby="
             fieldErrors.retentionCount ? 'backup-retention-count-error' : undefined
@@ -204,15 +207,15 @@ async function save() {
         >
       </label>
       <label class="control-field"
-        >Keep for (days, 0 = no limit)
+        >{{ t('backupSettings.retentionDays') }}
         <input
           v-model.number="form.retentionDays"
           class="inp mono"
           type="number"
           min="0"
           max="3650"
-          placeholder="default"
-          aria-label="Retention days"
+          :placeholder="t('backupSettings.placeholderDefault')"
+          :aria-label="t('backupSettings.retentionDaysAria')"
           :aria-invalid="!!fieldErrors.retentionDays"
           :aria-describedby="fieldErrors.retentionDays ? 'backup-retention-days-error' : undefined"
           @input="fieldErrors.retentionDays = ''"
@@ -227,15 +230,15 @@ async function save() {
       </label>
       <div class="pnl-form-acts span-all">
         <span v-if="errors.length" role="alert">{{ errors.join(' ') }}</span>
-        <span v-else-if="data?.settings.updatedAt" class="muted sm"
-          >saved {{ new Date(data.settings.updatedAt).toLocaleString() }}</span
-        >
+        <span v-else-if="data?.settings.updatedAt" class="muted sm">{{
+          t('backupSettings.savedAt', { date: fmtDate(data.settings.updatedAt) })
+        }}</span>
         <UiButton
           variant="primary"
           size="sm"
           type="submit"
           :disabled="action.pending.value || pending || !settingsLoaded"
-          >Save settings</UiButton
+          >{{ t('backupSettings.save') }}</UiButton
         >
       </div>
     </form>
