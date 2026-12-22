@@ -1,5 +1,5 @@
 import { config } from '@vue/test-utils'
-import { defineComponent, h } from 'vue'
+import { defineComponent, h, ref } from 'vue'
 import UiSelect from '../app/components/ui/Select.vue'
 import UiDialog from '../app/components/ui/Dialog.vue'
 import UiSegment from '../app/components/ui/Segment.vue'
@@ -57,3 +57,17 @@ stubs.UiDialog = UiDialog
 stubs.UiSegmented = UiSegmented
 stubs.UiSegment = UiSegment
 config.global.components = { ...config.global.components, ...stubs }
+
+// Nuxt also auto-imports useFeatures. Defaults are all on: tests that care
+// about a disabled or unresolved feature replace this with vi.stubGlobal.
+Object.assign(globalThis, {
+  useFeatures: () => ({
+    on: () => true,
+    status: () => 'on',
+    resolving: ref(false),
+    error: ref(null),
+    loaded: ref(true),
+    resolve: async () => undefined,
+    refresh: async () => undefined,
+  }),
+})

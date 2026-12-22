@@ -8,6 +8,7 @@ import type { CellInfo } from '~/composables/useConsoleApi'
 
 let activeCell: Ref<string>
 let cells: Ref<CellInfo[]>
+const featureOn = ref<Record<string, boolean>>({})
 
 const DialogStub = defineComponent({
   props: { open: { type: Boolean, default: false } },
@@ -37,6 +38,7 @@ beforeEach(() => {
   useI18n().setLocale('en')
   activeCell = ref('cell-1')
   cells = ref([cell('cell-1', 0), cell('local', 14)])
+  featureOn.value = {}
   const activeTeam = ref('team-1')
   const overlayState = reactive<Record<string, boolean>>({})
   for (const [name, value] of Object.entries({
@@ -67,6 +69,15 @@ beforeEach(() => {
       refresh: vi.fn(),
     }),
     useCellCapabilities: () => ({ has: () => false }),
+    useFeatures: () => ({
+      on: (id: string) => featureOn.value[id] !== false,
+      status: (id: string) => (featureOn.value[id] === false ? 'off' : 'on'),
+      resolving: ref(false),
+      error: ref(null),
+      loaded: ref(true),
+      resolve: vi.fn(async () => undefined),
+      refresh: vi.fn(async () => undefined),
+    }),
     useCopy: () => ({ copy: vi.fn() }),
     useRouter: () => ({ push: vi.fn() }),
     navigateTo: vi.fn(async () => undefined),
@@ -130,5 +141,26 @@ describe('workers empty state across cells', () => {
     const wrapper = await mountWorkersPage()
     expect(wrapper.text()).toContain('Team team-1 has no workers on no cell selected')
     expect(wrapper.find('[data-test="other-cells-hint"]').exists()).toBe(false)
+  })
+
+  it('hides worker templates owned by a feature that is not on', async () => {
+    cells.value = [
+      {
+        ...cell('cell-1', 0),
+        capabilities: { containers: true, analyticsEngine: true },
+      },
+    ]
+    featureOn.value = { workerContainers: false, analytics: true }
+    let wrapper = await mountWorkersPage()
+    let cards = wrapper.findAll('button.tpl').map((card) => card.text())
+    expect(cards.some((text) => text.includes('Container'))).toBe(false)
+    expect(cards.some((text) => text.includes('Analytics Engine'))).toBe(true)
+    wrapper.unmount()
+
+    featureOn.value = { workerContainers: true, analytics: false }
+    wrapper = await mountWorkersPage()
+    cards = wrapper.findAll('button.tpl').map((card) => card.text())
+    expect(cards.some((text) => text.includes('Container'))).toBe(true)
+    expect(cards.some((text) => text.includes('Analytics Engine'))).toBe(false)
   })
 })

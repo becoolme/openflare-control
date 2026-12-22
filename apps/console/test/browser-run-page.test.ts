@@ -46,9 +46,10 @@ describe('browser run console surface', () => {
     expect(page).not.toContain('env.BROWSER.fetch("http://browser/v1/devtools/browser"')
   })
 
-  it('is capability-gated in navigation like other opt-in runtime features', () => {
+  it('is feature-gated in navigation like other optional runtime features', () => {
     expect(nav).toContain("key: 'BrowserRun'")
-    expect(nav).toContain("requires: 'browser'")
+    expect(nav).toContain("feature: 'browserRun'")
+    expect(nav).not.toContain("requires: 'browser'")
   })
 
   it('replaces the quick action form instead of decorating it when no runner is provisioned', () => {

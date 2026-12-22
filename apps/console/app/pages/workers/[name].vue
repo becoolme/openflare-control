@@ -19,6 +19,8 @@ const name = computed(() => String((route.params as { name?: string }).name))
 const { detail, pending, error, notFound, refresh } = useWorkerDetail(name)
 const { activeCell, cells, resolving: cellResolving } = useCellSelection()
 const { has } = useCellCapabilities()
+const features = useFeatures()
+void features.resolve()
 const action = useAction()
 
 watch([name, activeCell, () => route.query.team], () => void refresh(), { immediate: true })
@@ -34,8 +36,10 @@ const tabs = computed(() => [
   { label: t('worker.tab.domains'), name: 'workers-name-domains', path: '/domains' },
     { label: t('nav.Security'),name:'workers-name-security',path:'/security'},
   { label: t('worker.tab.analytics'), name: 'workers-name-analytics', path: '/analytics' },
-  // Only when the active version declares `[[containers]]` and the cell runs them.
-  ...(has('containers') && declaredContainerClasses(detail.value).length > 0
+  // Only when the feature is on, the active version declares `[[containers]]` and the cell runs them.
+  ...(features.on('workerContainers') &&
+    has('containers') &&
+    declaredContainerClasses(detail.value).length > 0
     ? [{ label: t('worker.tab.containers'), name: 'workers-name-containers', path: '/containers' }]
     : []),
   { label: t('worker.tab.settings'), name: 'workers-name-settings', path: '/settings' },

@@ -28,6 +28,8 @@ import { ingestCellReport } from '../../plane/src/metrics/ingest.js'
 import { MemoryContainerUploadStore } from '../../plane/src/containerUploadStore.js'
 // @ts-expect-error -- same
 import { createGitHubBindingTestDeps } from '../../plane/src/gitProviders/githubBindingTesting.js'
+// @ts-expect-error -- same workspace source import as the plane factory
+import { FeatureFlags } from '../../plane/src/featureFlags.js'
 import type { S3TransportOptions } from '../../plane/src/s3Client.js'
 
 export const TOKEN = 'console-e2e-admin-token-000000000001'
@@ -141,8 +143,16 @@ export async function bootHarness(
   const pool = new Pool({ connectionString: base.toString() })
   await pool.query(await readFile(join(process.cwd(), '../plane/src/schema.sql'), 'utf8'))
   const logstore = testLogStore()
+  const featureFlags = new FeatureFlags(pool, {
+    provisioning: {
+      imageBuildPipeline: Boolean(options.imageBuilds),
+      gitDeploymentPipeline: Boolean(git?.gitRunnerToken),
+    },
+  })
+  await featureFlags.refresh()
   const app = createApp({
     ...git,
+    featureFlags,
     store: createPlaneStore(pool),
     pool,
     bundleStore: new MemoryBundles() as never,
@@ -194,16 +204,25 @@ export async function bootHarness(
         res.end(Buffer.from(buf))
       })
     const fail = () => res.writeHead(500).end()
+    // The real plane refreshes this cache on a timer. Console e2e changes
+    // capability rows directly in Postgres, so make the feature read itself
+    // observe those rows deterministically instead of racing that timer.
+    const refreshFeatures =
+      req.method === 'GET' && req.url?.split('?')[0] === '/api/v1/features'
+        ? featureFlags.refresh()
+        : Promise.resolve()
     if (writeDelay <= 0) {
-      app
-        .fetch(
-          new Request(`http://x${req.url}`, {
-            method: req.method,
-            headers: req.headers as never,
-            ...(req.method !== 'GET' && req.method !== 'HEAD'
-              ? { body: req, duplex: 'half' as const }
-              : {}),
-          })
+      refreshFeatures
+        .then(() =>
+          app.fetch(
+            new Request(`http://x${req.url}`, {
+              method: req.method,
+              headers: req.headers as never,
+              ...(req.method !== 'GET' && req.method !== 'HEAD'
+                ? { body: req, duplex: 'half' as const }
+                : {}),
+            })
+          )
         )
         .then(respond)
         .catch(fail)

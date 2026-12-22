@@ -12,7 +12,7 @@ RUN pnpm install --frozen-lockfile --prod=false --ignore-scripts
 COPY packages/control packages/control
 COPY packages/app-build packages/app-build
 COPY apps/console apps/console
-RUN pnpm --filter openflare-app-build build && pnpm --filter openflare-console build
+RUN pnpm --filter openflare-control build && pnpm --filter openflare-app-build build && pnpm --filter openflare-console build
 
 FROM node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
 ARG OPENFLARE_VERSION=dev

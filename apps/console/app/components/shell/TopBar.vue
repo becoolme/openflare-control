@@ -5,6 +5,7 @@ import { confirmDirtyDiscard, contextDirtyGuardActive } from '~/composables/useD
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { crumbDisplayLabel, type Crumb } from '../../utils/nav'
+import { consoleRouteFeatureIds } from '~/utils/features'
 import LanguageSwitcher from './LanguageSwitcher.vue'
 import ShellLogo from './Logo.vue'
 import ThemeToggle from './ThemeToggle.vue'
@@ -29,6 +30,8 @@ const {
   refresh: refreshTeams,
 } = useTeamSelection()
 const auth = useConsoleAuth()
+const features = useFeatures()
+void features.resolve()
 const toasts = useToasts()
 const signingOut = ref(false)
 async function signOut() {
@@ -213,17 +216,30 @@ watch(paletteQuery, () => {
   paletteActive.value = 0
 })
 
-const PAGES = computed(() => [
-  { kind: t('topbar.kind.page'), label: t('topbar.pages.workers'), to: '/workers' },
-  { kind: t('topbar.kind.page'), label: t('topbar.pages.d1'), to: '/d1' },
-  { kind: t('topbar.kind.page'), label: t('topbar.pages.kv'), to: '/kv' },
-  { kind: t('topbar.kind.page'), label: t('topbar.pages.r2'), to: '/r2' },
-  { kind: t('topbar.kind.page'), label: t('topbar.pages.queues'), to: '/queues' },
-  { kind: t('topbar.kind.page'), label: t('topbar.pages.durableObjects'), to: '/durable-objects' },
-  { kind: t('topbar.kind.page'), label: t('topbar.pages.workflows'), to: '/workflows' },
-  { kind: t('topbar.kind.page'), label: t('topbar.pages.hyperdrive'), to: '/hyperdrive' },
-  { kind: t('topbar.kind.page'), label: t('topbar.pages.storage'), to: '/storage' },
-])
+const PAGES = computed(() => {
+  const pages = [
+    { kind: t('topbar.kind.page'), label: t('topbar.pages.workers'), to: '/workers' },
+    { kind: t('topbar.kind.page'), label: t('nav.Apps'), to: '/apps' },
+    { kind: t('topbar.kind.page'), label: t('nav.Projects'), to: '/projects' },
+    { kind: t('topbar.kind.page'), label: t('topbar.pages.d1'), to: '/d1' },
+    { kind: t('topbar.kind.page'), label: t('topbar.pages.kv'), to: '/kv' },
+    { kind: t('topbar.kind.page'), label: t('topbar.pages.r2'), to: '/r2' },
+    { kind: t('topbar.kind.page'), label: t('topbar.pages.queues'), to: '/queues' },
+    {
+      kind: t('topbar.kind.page'),
+      label: t('topbar.pages.durableObjects'),
+      to: '/durable-objects',
+    },
+    { kind: t('topbar.kind.page'), label: t('topbar.pages.workflows'), to: '/workflows' },
+    { kind: t('topbar.kind.page'), label: t('nav.BrowserRun'), to: '/browser-run' },
+    { kind: t('topbar.kind.page'), label: t('topbar.pages.hyperdrive'), to: '/hyperdrive' },
+    { kind: t('topbar.kind.page'), label: t('nav.Analytics'), to: '/observability/analytics' },
+    { kind: t('topbar.kind.page'), label: t('topbar.pages.storage'), to: '/storage' },
+  ]
+  return pages.filter((page) =>
+    consoleRouteFeatureIds(page.to).every((feature) => features.on(feature))
+  )
+})
 const paletteItems = computed(() => {
   const q = paletteQuery.value.trim().toLowerCase()
   // Key the cached workers by cell: never offer another cell's workers,

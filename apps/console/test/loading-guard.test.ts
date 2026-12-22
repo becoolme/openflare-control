@@ -24,7 +24,7 @@ const EXEMPT: Record<string, string> = {
   'app/components/MetricAlertBanner.vue':
     'A warning that appears only when an alert fires; a placeholder would announce a problem.',
   'app/components/shell/SideNav.vue':
-    'Optional entries join the menu once the cell reports them; the rest of it works meanwhile.',
+    'Feature entries join the menu once installation state resolves; the rest of it works meanwhile.',
   'app/components/R2PublicAccessDialog.vue':
     'Re-reads the bucket after a change; the dialog already shows it and is disabled while busy.',
   'app/components/WorkerObservabilitySettings.vue':

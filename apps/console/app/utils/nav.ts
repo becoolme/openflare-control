@@ -1,3 +1,4 @@
+import type { OfFeatureId } from 'openflare-control/features'
 import type { RouteLocationRaw } from 'vue-router'
 import type { NavIconKey } from './localIcons'
 
@@ -9,9 +10,9 @@ export interface NavItem {
   count?: number
   /** Undefined when the design has no page for this section yet. */
   to?: RouteLocationRaw
-  /** Shown only when the active cell reports this capability as enabled
-   *  (an opt-in runtime feature such as containers); a list means any of them. */
-  requires?: string | readonly string[]
+  /** Optional installation feature owning this entry. Absent means core
+   *  navigation; capability prerequisites stay in the feature registry. */
+  feature?: OfFeatureId
 }
 
 export interface NavGroup {
@@ -98,7 +99,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
   {
     items: [
       { key: 'Security', label: 'Security', to: '/security' },
-      { key: 'Projects', label: 'Projects', to: '/projects', requires: 'standaloneContainers' },
+      { key: 'Projects', label: 'Projects', to: '/projects', feature: 'apps' },
     ],
   },
   {
@@ -106,9 +107,9 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     headingKey: 'nav.group.compute',
     items: [
       { key: 'Workers', label: 'Workers', to: '/workers' },
-      { key: 'Apps', label: 'Apps', to: '/apps', requires: 'standaloneContainers' },
+      { key: 'Apps', label: 'Apps', to: '/apps', feature: 'apps' },
       { key: 'Workflows', label: 'Workflows', to: '/workflows' },
-      { key: 'BrowserRun', label: 'Browser Run', to: '/browser-run', requires: 'browser' },
+      { key: 'BrowserRun', label: 'Browser Run', to: '/browser-run', feature: 'browserRun' },
     ],
   },
   {
@@ -123,7 +124,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
         key: 'Analytics',
         label: 'Analytics Engine',
         to: '/observability/analytics',
-        requires: 'analyticsEngine',
+        feature: 'analytics',
       },
     ],
   },

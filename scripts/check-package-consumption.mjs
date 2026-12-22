@@ -38,8 +38,14 @@ try {
       '--input-type=module',
       '-e',
       `import { serializeBinding, OF_CELL_CAPABILITY_KEYS } from 'openflare-control';
+       import { OF_FEATURE_DEFINITIONS } from 'openflare-control/features';
        const b = serializeBinding({ name: 'B', type: 'QUEUE', resourceId: 'b'.repeat(26), permissionRead: true, permissionWrite: false }, 'self', null, []);
-       if (b.type !== 'queue' || !OF_CELL_CAPABILITY_KEYS.includes('serviceProps')) process.exit(1);
+       if (
+         b.type !== 'queue' ||
+         !OF_CELL_CAPABILITY_KEYS.includes('serviceProps') ||
+         !OF_FEATURE_DEFINITIONS.some((feature) => feature.id === 'apps')
+       )
+         process.exit(1);
        console.log('OK: packed package imports and serializes');`,
     ],
     consumer

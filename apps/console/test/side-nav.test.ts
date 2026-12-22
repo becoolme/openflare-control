@@ -1,22 +1,40 @@
 import { mount } from '@vue/test-utils'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, nextTick, ref } from 'vue'
 import SideNav from '~/components/shell/SideNav.vue'
 import { NAV_FOOTER, NAV_GROUPS, NAV_SETTINGS } from '~/utils/nav'
 
-// SideNav relies on Nuxt auto-imports for the update hint; stub them out here.
-vi.stubGlobal('useUpdateAvailable', () => ({ latest: ref<string | null>(null) }))
-vi.stubGlobal('useUpdatePolling', () => {})
-const caps = ref<Record<string, boolean> | null>({
-  browser: true,
-  containers: true,
-  standaloneContainers: true,
-  analyticsEngine: true,
+// SideNav relies on Nuxt auto-imports for feature state, auth and the update
+// hint; stub them out here.
+const featureOn = ref<Record<string, boolean>>({})
+const principal = ref<{ kind: 'admin' | 'member'; login: string } | null>(null)
+const legacyBasicAuth = ref(false)
+
+beforeEach(() => {
+  featureOn.value = { apps: true, browserRun: true, analytics: true }
+  principal.value = { kind: 'admin', login: 'admin' }
+  legacyBasicAuth.value = false
+  vi.stubGlobal('useUpdateAvailable', () => ({ latest: ref<string | null>(null) }))
+  vi.stubGlobal('useUpdatePolling', () => {})
+  vi.stubGlobal('useFeatures', () => ({
+    on: (id: string) => featureOn.value[id] !== false,
+    status: (id: string) => (featureOn.value[id] === false ? 'off' : 'on'),
+    resolving: ref(false),
+    error: ref(null),
+    loaded: ref(true),
+    resolve: vi.fn(async () => undefined),
+    refresh: vi.fn(async () => undefined),
+  }))
+  vi.stubGlobal('useConsoleAuth', () => ({
+    principal,
+    legacyBasicAuth,
+    refresh: vi.fn(async () => undefined),
+  }))
 })
-vi.stubGlobal('useCellCapabilities', () => ({
-  caps,
-  has: (key: string) => caps.value?.[key] === true,
-}))
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 
 const NuxtLink = defineComponent({
   inheritAttrs: false,
@@ -80,40 +98,47 @@ describe('ShellSideNav', () => {
     nav.unmount()
   })
 
-  it('hides opt-in sections the active cell has not enabled', () => {
-    for (const value of [null, {}, { containers: false }, { standaloneContainers: false }]) {
-      caps.value = value
-      const nav = mountNav()
-      expect(nav.find('[data-k="Apps"]').exists()).toBe(false)
-      expect(nav.find('[data-k="BrowserRun"]').exists()).toBe(false)
-      expect(nav.find('[data-k="Analytics"]').exists()).toBe(false)
-      expect(nav.find('[data-k="Workflows"]').exists()).toBe(true)
-    }
-    // Worker-declared containers live on the worker; they add no nav entry.
-    caps.value = { containers: true }
-    expect(mountNav().find('[data-k="Apps"]').exists()).toBe(false)
-    expect(mountNav().find('[data-k="Projects"]').exists()).toBe(false)
-    caps.value = {
-      browser: true,
-      containers: true,
-      standaloneContainers: true,
-      analyticsEngine: true,
-    }
+  it('hides feature-owned sections while their feature is not on', () => {
+    featureOn.value = { apps: false, browserRun: true, analytics: true }
+    let nav = mountNav()
+    expect(nav.find('[data-k="Apps"]').exists()).toBe(false)
+    expect(nav.find('[data-k="Projects"]').exists()).toBe(false)
+    expect(nav.find('[data-k="BrowserRun"]').exists()).toBe(true)
+    expect(nav.find('[data-k="Analytics"]').exists()).toBe(true)
+
+    featureOn.value = { apps: true, browserRun: false, analytics: false }
+    nav = mountNav()
+    expect(nav.find('[data-k="Apps"]').exists()).toBe(true)
+    expect(nav.find('[data-k="BrowserRun"]').exists()).toBe(false)
+    expect(nav.find('[data-k="Analytics"]').exists()).toBe(false)
+    expect(nav.find('[data-k="Workflows"]').exists()).toBe(true)
   })
 
-  it('shows Apps right after Workers and Projects for cells that run apps', () => {
-    caps.value = { standaloneContainers: true }
+  it('shows Apps right after Workers and Projects when the apps feature is on', () => {
     const nav = mountNav()
     expect(nav.find('[data-k="Apps"]').attributes('href')).toBe('/apps')
     expect(nav.find('[data-k="Projects"]').attributes('href')).toBe('/projects')
     const keys = nav.findAll('[data-k]').map((el) => el.attributes('data-k'))
     expect(keys.indexOf('Apps')).toBe(keys.indexOf('Workers') + 1)
-    caps.value = {
-      browser: true,
-      containers: true,
-      standaloneContainers: true,
-      analyticsEngine: true,
-    }
+  })
+
+  it('hides the admin settings pages from member principals', async () => {
+    principal.value = { kind: 'member', login: 'member' }
+    const nav = mountNav('Audit')
+    await nav.get('button[data-k="Settings"]').trigger('click')
+    expect(
+      nav.findAll('.nv-pop [role="menuitem"]').map((item) => item.attributes('data-k'))
+    ).toEqual(['General'])
+  })
+
+  it('shows the admin settings pages to legacy basic-auth operators', async () => {
+    principal.value = null
+    legacyBasicAuth.value = true
+    const nav = mountNav('Audit')
+    await nav.get('button[data-k="Settings"]').trigger('click')
+    expect(
+      nav.findAll('.nv-pop [role="menuitem"]').map((item) => item.attributes('data-k'))
+    ).toEqual(['General', ...NAV_SETTINGS.map((item) => item.key)])
   })
 
   it('has no Containers entry any more', () => {
