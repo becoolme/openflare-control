@@ -163,7 +163,7 @@ async function copyToken() {
     await navigator.clipboard.writeText(createdToken.value)
   } catch {
     copied.value = false
-    useToasts().err(t('apiKeys.copyFailed'))
+    useToasts().err(t('adminApiKeys.copyFailed'))
     return
   }
   copied.value = true

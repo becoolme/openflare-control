@@ -1654,9 +1654,10 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
 
   'adminApiKeys.eyebrow': '访问',
   'adminApiKeys.description':
-    '面向管理 API 的受限凭据——可创建多个、可命名、可过期、可撤销。在 CI、脚本和集成中使用它们，而不是主管理员 Token。密钥只在创建时显示一次；系统仅存储其哈希值。密钥管理本身始终需要主 Token，因此泄露的密钥无法铸造新凭据。{workersScope} 和 {containersScope} 权限范围也会授权 Worker 和应用设置页面上显示的按请求部署钩子（{deployHook}）。',
+    '面向管理 API 的受限凭据——可创建多个、可命名、可过期、可撤销。在 CI、脚本和集成中使用它们，而不是主管理员令牌。密钥只在创建时显示一次；系统仅存储其哈希值。密钥管理本身始终需要主令牌，因此泄露的密钥无法创建新凭据。{workersScope} 和 {containersScope} 权限范围也会授权 Worker 和应用设置页面上显示的请求级部署 Hook（{deployHook}）。',
   'adminApiKeys.cloudflareDns': 'Cloudflare DNS',
   'adminApiKeys.copyNowTitle': '请立即复制此密钥——它不会再次显示',
+  'adminApiKeys.copyFailed': '复制失败 — 剪贴板不可用。请选择该密钥并手动复制。',
   'adminApiKeys.done': '完成',
   'adminApiKeys.new': '新建 API 密钥',
   'adminApiKeys.expiresAtOptional': '过期时间（可选）',
@@ -1868,7 +1869,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'deployHook.trigger': '触发部署',
   'deployHook.triggering': '触发中…',
   'deployHook.authHint':
-    '外部调用方使用带作用域的 API key（{scope}）或带 code:deploy 作用域的 Worker token 鉴权，可在 API keys 页面创建。',
+    '外部调用方使用带权限范围的 API 密钥（{scope}）或带 code:deploy 权限范围的 Worker 令牌鉴权，可在 API 密钥页面创建。',
   'deployHook.success': '部署 Hook 已接受：{action}。',
   'deployHook.successBuilt': '部署 Hook 已接受：{action}（构建已排队）。',
   'deployHook.action.git-redeploy': 'git 重新部署已排队',

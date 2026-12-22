@@ -203,7 +203,7 @@ describe('ux feedback: pages', () => {
 
   it('reports a failed one-time key copy instead of claiming success', () => {
     const s = src('app/pages/api-keys.vue')
-    expect(s).toContain("t('apiKeys.copyFailed')")
+    expect(s).toContain("t('adminApiKeys.copyFailed')")
     expect(s).toMatch(/catch \{[\s\S]{0,300}copied\.value = false/)
   })
 

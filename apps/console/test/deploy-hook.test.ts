@@ -201,6 +201,7 @@ describe('DeployHookCard', () => {
       environment: 'prod',
     })
     expect(wrapper.get('a[href="/api-keys"]').text()).toBe(translate('zh-CN', 'apiKeys.title'))
+    expect(wrapper.text()).not.toContain('API keys')
   })
 
   it('copies a curl with a placeholder credential, never a real key', async () => {
