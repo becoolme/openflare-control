@@ -69,6 +69,7 @@ describe('feature API route coverage', () => {
     }
     for (const route of [
       'GET /api/v1/features',
+      'GET /api/v1/system/features/:id/impact',
       'PUT /api/v1/system/features/:id',
       'GET /api/v1/cells',
       'POST /api/v1/cells/:cellId/publish',
@@ -88,6 +89,7 @@ describe('featureMiddleware', () => {
     app.get(previewRoute, (c) => c.json({ data: { previews: [] } }))
     app.get('/api/v1/cells', (c) => c.json({ data: { cells: [] } }))
     app.get('/api/v1/features', (c) => c.json({ data: { features: [] } }))
+    app.get('/api/v1/system/features/:id/impact', (c) => c.json({ data: { impact: {} } }))
     return app
   }
 
@@ -116,6 +118,7 @@ describe('featureMiddleware', () => {
     const app = appWithRoutes(flags({ previews: false, apps: false, mcp: false }))
     expect((await app.request('/api/v1/cells')).status).toBe(200)
     expect((await app.request('/api/v1/features')).status).toBe(200)
+    expect((await app.request('/api/v1/system/features/apps/impact')).status).toBe(200)
   })
 })
 

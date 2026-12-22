@@ -55529,6 +55529,197 @@
         "x-mcp": false
       }
     },
+    "/api/v1/system/features/{id}/impact": {
+      "get": {
+        "operationId": "get_system_features_by_id_impact",
+        "summary": "Preview the impact of disabling an instance feature (master only)",
+        "description": "Read-only confirmation aid for the console. The answer carries the freshly resolved feature (including the revision a compare-and-swap disable must send) and point-in-time counts of resources that keep running when the feature is disabled. A concurrent change after this read makes the write answer 409 `OF_FEATURE_CONFLICT`.",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "feature": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "on",
+                                "off",
+                                "unavailable"
+                              ]
+                            },
+                            "reason": {
+                              "type": "object",
+                              "properties": {
+                                "code": {
+                                  "type": "string",
+                                  "enum": [
+                                    "dependency_off",
+                                    "not_installed",
+                                    "capability_missing",
+                                    "capability_unknown"
+                                  ]
+                                },
+                                "featureIds": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "check": {
+                                  "type": "string"
+                                },
+                                "missingKeys": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "cells": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "required": [
+                                "code"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "overridden": {
+                              "type": "boolean"
+                            },
+                            "default": {
+                              "type": "boolean"
+                            },
+                            "stage": {
+                              "type": "string",
+                              "enum": [
+                                "stable",
+                                "beta",
+                                "labs",
+                                "deprecated"
+                              ]
+                            },
+                            "revision": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "status",
+                            "overridden",
+                            "default",
+                            "stage",
+                            "revision"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "impact": {
+                          "type": "object",
+                          "properties": {
+                            "message": {
+                              "type": "string"
+                            },
+                            "counts": {
+                              "type": "object",
+                              "properties": {
+                                "existingApps": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "activeBuilds": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "activeBindings": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "livePreviews": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "registeredClients": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "message",
+                            "counts"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "feature",
+                        "impact"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        },
+        "x-mcp": false
+      }
+    },
     "/api/v1/system/settings": {
       "get": {
         "operationId": "get_system_settings",

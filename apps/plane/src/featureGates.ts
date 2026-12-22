@@ -27,7 +27,11 @@ const coreApiRoutes = new Set<string>(FEATURE_CORE_API_ROUTES)
 
 /** The feature API is the control surface that re-enables a feature, so it
  * must remain reachable even when every optional feature is off. */
-const FEATURE_API_ROUTES = new Set(['GET /api/v1/features', 'PUT /api/v1/system/features/:id'])
+const FEATURE_API_ROUTES = new Set([
+  'GET /api/v1/features',
+  'GET /api/v1/system/features/:id/impact',
+  'PUT /api/v1/system/features/:id',
+])
 
 /** Owning feature for an exact `METHOD /route-template` pair, or undefined
  * for a core/shared route. The registry keys are already in step-up catalog

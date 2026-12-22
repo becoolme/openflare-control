@@ -15740,6 +15740,21 @@
           "basis": {
             "kind": "status-quo"
           },
+          "description": "Read-only preview of the impact of disabling one instance feature. The answer carries the freshly resolved feature, including the revision a compare-and-swap disable must send, and point-in-time counts of resources that keep running.",
+          "evidence": [
+            "apps/plane/src/featureFlags.e2e.test.ts"
+          ],
+          "id": "system.features.impact",
+          "input": [],
+          "method": "GET",
+          "owner": "features",
+          "path": "/api/v1/system/features/{id}/impact",
+          "source": "admin/features.ts#registerFeatures"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
           "description": "Compare-and-swap one instance feature override. `enabled: null` clears the override; enabling evaluates registry dependencies, provisioning and capabilities and disabling returns an impact summary.",
           "evidence": [
             "apps/plane/src/featureFlags.e2e.test.ts"
@@ -15777,6 +15792,35 @@
           "operation": "system.features.get",
           "owner": "features",
           "path": "/api/v1/features"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/featureFlags.e2e.test.ts",
+          "fields": [
+            "feature.id",
+            "feature.status",
+            "feature.reason.code",
+            "feature.reason.featureIds[]",
+            "feature.reason.check",
+            "feature.reason.missingKeys[]",
+            "feature.reason.cells[]",
+            "feature.overridden",
+            "feature.default",
+            "feature.stage",
+            "feature.revision",
+            "impact.message",
+            "impact.counts.existingApps",
+            "impact.counts.activeBuilds",
+            "impact.counts.activeBindings",
+            "impact.counts.livePreviews",
+            "impact.counts.registeredClients"
+          ],
+          "method": "GET",
+          "operation": "system.features.impact",
+          "owner": "features",
+          "path": "/api/v1/system/features/{id}/impact"
         },
         {
           "basis": {
@@ -29255,6 +29299,21 @@
       "method": "GET",
       "owner": "features",
       "path": "/api/v1/features",
+      "source": "admin/features.ts#registerFeatures"
+    },
+    {
+      "basis": {
+        "kind": "status-quo"
+      },
+      "description": "Read-only preview of the impact of disabling one instance feature. The answer carries the freshly resolved feature, including the revision a compare-and-swap disable must send, and point-in-time counts of resources that keep running.",
+      "evidence": [
+        "apps/plane/src/featureFlags.e2e.test.ts"
+      ],
+      "id": "system.features.impact",
+      "input": [],
+      "method": "GET",
+      "owner": "features",
+      "path": "/api/v1/system/features/{id}/impact",
       "source": "admin/features.ts#registerFeatures"
     },
     {

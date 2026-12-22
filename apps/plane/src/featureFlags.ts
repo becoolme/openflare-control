@@ -3,6 +3,7 @@ import {
   OfControlError,
   resolveFeatureStates,
   type OfFeatureCellCapabilityInput,
+  type OfFeatureState,
   type OfFeatureUnavailableReason,
 } from 'openflare-control'
 import type { Pool, PoolClient } from 'pg'
@@ -48,6 +49,10 @@ export const featureUpdateResult = z.strictObject({
   feature: featureStatus,
   impact: featureImpactSummary.optional(),
 })
+export const featureImpactResult = z.strictObject({
+  feature: featureStatus,
+  impact: featureImpactSummary,
+})
 export const featureMemberList = z.strictObject({
   features: z.array(z.strictObject({ id: z.string(), on: z.boolean() })),
 })
@@ -58,6 +63,7 @@ export type FeatureList = z.infer<typeof featureList>
 export type FeatureMemberList = z.infer<typeof featureMemberList>
 export type FeatureImpactSummary = z.infer<typeof featureImpactSummary>
 export type FeatureUpdateResult = z.infer<typeof featureUpdateResult>
+export type FeatureImpactResult = z.infer<typeof featureImpactResult>
 
 interface StoredOverrideRow {
   feature_id: unknown
@@ -131,6 +137,23 @@ function unavailableReasonView(
     return { code: reason.code, missingKeys: [...reason.missingKeys], cells: [...reason.cells] }
   }
   return { code: reason.code, cells: [...reason.cells] }
+}
+
+function featureStatusView(
+  featureId: string,
+  state: OfFeatureState,
+  revision: number
+): FeatureStatus {
+  const reason = unavailableReasonView(state.reason)
+  return {
+    id: featureId,
+    status: state.status,
+    ...(reason ? { reason } : {}),
+    overridden: state.overridden,
+    default: state.default,
+    stage: state.stage,
+    revision,
+  }
 }
 
 const booleanRows = (rows: StoredOverrideRow[]): Record<string, boolean> => {
@@ -220,19 +243,13 @@ export class FeatureFlags {
   view(): FeatureList {
     const states = this.resolve()
     return {
-      features: this.definitions.map((definition) => {
-        const state = states[definition.id]!
-        const reason = unavailableReasonView(state.reason)
-        return {
-          id: definition.id,
-          status: state.status,
-          ...(reason ? { reason } : {}),
-          overridden: state.overridden,
-          default: state.default,
-          stage: state.stage,
-          revision: this.revisionValues[definition.id] ?? 0,
-        }
-      }),
+      features: this.definitions.map((definition) =>
+        featureStatusView(
+          definition.id,
+          states[definition.id]!,
+          this.revisionValues[definition.id] ?? 0
+        )
+      ),
     }
   }
 
@@ -360,6 +377,30 @@ export class FeatureFlags {
     return {
       message: 'Existing resources are not stopped by this override.',
       counts,
+    }
+  }
+
+  /** Read-only disable impact preview for the confirmation dialog. The
+   *  revision travels with the answer so the write that follows remains the
+   *  same compare-and-swap operation; a concurrent change either appears here
+   *  or makes that write answer `OF_FEATURE_CONFLICT`. Counts are a point-in-
+   *  time operator aid, not a locking guarantee. */
+  async impactPreview(featureId: string): Promise<FeatureImpactResult> {
+    const definition = this.definitions.find((entry) => entry.id === featureId)
+    if (!definition) {
+      throw new OfControlError(404, `Unknown feature: ${featureId}`, 'OF_NOT_FOUND')
+    }
+    await this.refresh()
+    const client = await this.pool.connect()
+    try {
+      const impact = await this.impactSummary(client, featureId)
+      const state = this.resolve()[featureId]!
+      return {
+        feature: featureStatusView(featureId, state, this.revisionValues[featureId] ?? 0),
+        impact,
+      }
+    } finally {
+      client.release()
     }
   }
 
@@ -493,17 +534,8 @@ export class FeatureFlags {
       if (input.enabled === null) delete this.revisionValues[featureId]
       else this.revisionValues[featureId] = nextRevision
       const state = this.resolve()[featureId]!
-      const reason = unavailableReasonView(state.reason)
       return {
-        feature: {
-          id: featureId,
-          status: state.status,
-          ...(reason ? { reason } : {}),
-          overridden: state.overridden,
-          default: state.default,
-          stage: state.stage,
-          revision: input.enabled === null ? 0 : nextRevision,
-        },
+        feature: featureStatusView(featureId, state, input.enabled === null ? 0 : nextRevision),
         ...(impact ? { impact } : {}),
       }
     } catch (error) {

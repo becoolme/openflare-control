@@ -338,6 +338,53 @@ maybe('feature overrides e2e', () => {
     })
   }, 90000)
 
+  it('previews disable impact with the fresh feature revision without writing state', async () => {
+    await withPlane(async (fixture) => {
+      await fixture.pool.query(
+        `insert into plane_oauth_clients
+           (client_id, client_name, redirect_uris, grant_types, response_types)
+         values ('client-one', 'Client One', '[]'::jsonb, '[]'::jsonb, '[]'::jsonb)`
+      )
+      const enabled = await fixture.call('PUT', '/api/v1/system/features/mcp', admin, {
+        enabled: true,
+        revision: 0,
+      })
+      expect(enabled.status, enabled.text).toBe(200)
+
+      const preview = await fixture.call('GET', '/api/v1/system/features/mcp/impact', admin)
+      expect(preview.status, preview.text).toBe(200)
+      expect(preview.body.data).toEqual({
+        feature: {
+          id: 'mcp',
+          status: 'on',
+          overridden: true,
+          default: true,
+          stage: 'stable',
+          revision: 1,
+        },
+        impact: {
+          message: 'Existing resources are not stopped by this override.',
+          counts: { registeredClients: 1 },
+        },
+      })
+
+      const missing = await fixture.call(
+        'GET',
+        '/api/v1/system/features/not-a-feature/impact',
+        admin
+      )
+      expect(missing.status).toBe(404)
+      const writeKey = await mintApiKey(fixture, ['features:write'])
+      const denied = await fixture.call('GET', '/api/v1/system/features/mcp/impact', writeKey)
+      expect(denied.status).toBe(403)
+
+      const audit = await fixture.pool.query(
+        "select count(*)::int as count from plane_audit_events where action='feature.update'"
+      )
+      expect(audit.rows[0].count).toBe(1)
+    })
+  }, 90000)
+
   it('writes overrides transactionally, conflicts on stale revisions and replicates on refresh', async () => {
     await withPlane(async (fixture) => {
       const path = '/api/v1/system/features/mcp'

@@ -19,6 +19,16 @@ export function registerFeatures(app: Hono, deps: AdminDeps) {
     return c.json({ data: service().view() })
   })
 
+  app.get('/api/v1/system/features/:id/impact', async (c) => {
+    requireMasterToken(
+      c,
+      deps,
+      'OF_CREDENTIAL_MASTER_ONLY',
+      'Reading installation feature impact requires the master admin token'
+    )
+    return c.json({ data: await service().impactPreview(c.req.param('id')) })
+  })
+
   app.put('/api/v1/system/features/:id', async (c) => {
     requireMasterToken(
       c,

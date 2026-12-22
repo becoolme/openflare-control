@@ -39,6 +39,7 @@ import {
 import { alertRuleInput, alertRulePatch } from '../../metrics/userRules.js'
 import { settingsInput, settingsResponse } from '../../runtimeSettings.js'
 import {
+  featureImpactResult,
   featureList,
   featureMemberList,
   featureUpdateInput,
@@ -234,6 +235,12 @@ export const platformContracts: Record<string, OperationContract> = {
     description:
       'Any authenticated principal may read the effective feature state. Administrator-shaped credentials receive status, unavailable reason, stage, default, override marker and revision; member principals receive only feature ids and whether each feature is on.',
     response: z.union([featureList, featureMemberList]),
+  },
+  'GET /api/v1/system/features/:id/impact': {
+    summary: 'Preview the impact of disabling an instance feature (master only)',
+    description:
+      'Read-only confirmation aid for the console. The answer carries the freshly resolved feature (including the revision a compare-and-swap disable must send) and point-in-time counts of resources that keep running when the feature is disabled. A concurrent change after this read makes the write answer 409 `OF_FEATURE_CONFLICT`.',
+    response: featureImpactResult,
   },
   'PUT /api/v1/system/features/:id': {
     summary: 'Set or clear an instance feature override (master only)',

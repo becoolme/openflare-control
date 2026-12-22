@@ -408,7 +408,11 @@
     {
       "id": "features",
       "owner": "features",
-      "api": ["GET /api/v1/features", "PUT /api/v1/system/features/{id}"],
+      "api": [
+        "GET /api/v1/features",
+        "GET /api/v1/system/features/{id}/impact",
+        "PUT /api/v1/system/features/{id}"
+      ],
       "bindings": [],
       "runtime": [],
       "inventory": [],
@@ -1304,7 +1308,6 @@
       "runtime.ack.doPreDeployRestore": ["cells", "durable-objects"],
       "runtime.ack.mtlsCertificates": ["cells", "mtls-certificates"],
       "runtime.ack.workflowsQueueAdmission": ["cells", "workflows"],
-      "runtime.ack.doPreDeployRestore": ["cells", "durable-objects"],
       "runtime.cellReport.queueMessageRetention": ["cells", "queues"]
     }
   }

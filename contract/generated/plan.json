@@ -8647,6 +8647,21 @@
           "description": "Resolved installation feature state. Administrators receive status, unavailable reason, stage, default, override marker and revision; member principals receive only the feature id and whether it is on."
         },
         {
+          "id": "system.features.impact",
+          "method": "GET",
+          "path": "/api/v1/system/features/{id}/impact",
+          "owner": "features",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "source": "admin/features.ts#registerFeatures",
+          "input": [],
+          "evidence": [
+            "apps/plane/src/featureFlags.e2e.test.ts"
+          ],
+          "description": "Read-only preview of the impact of disabling one instance feature. The answer carries the freshly resolved feature, including the revision a compare-and-swap disable must send, and point-in-time counts of resources that keep running."
+        },
+        {
           "id": "system.features.update",
           "method": "PUT",
           "path": "/api/v1/system/features/{id}",
@@ -8701,6 +8716,35 @@
             "features[].default",
             "features[].stage",
             "features[].revision"
+          ],
+          "evidence": "apps/plane/src/featureFlags.e2e.test.ts"
+        },
+        {
+          "operation": "system.features.impact",
+          "method": "GET",
+          "path": "/api/v1/system/features/{id}/impact",
+          "owner": "features",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "fields": [
+            "feature.id",
+            "feature.status",
+            "feature.reason.code",
+            "feature.reason.featureIds[]",
+            "feature.reason.check",
+            "feature.reason.missingKeys[]",
+            "feature.reason.cells[]",
+            "feature.overridden",
+            "feature.default",
+            "feature.stage",
+            "feature.revision",
+            "impact.message",
+            "impact.counts.existingApps",
+            "impact.counts.activeBuilds",
+            "impact.counts.activeBindings",
+            "impact.counts.livePreviews",
+            "impact.counts.registeredClients"
           ],
           "evidence": "apps/plane/src/featureFlags.e2e.test.ts"
         },
@@ -21864,6 +21908,21 @@
         "apps/plane/src/featureFlags.e2e.test.ts"
       ],
       "description": "Resolved installation feature state. Administrators receive status, unavailable reason, stage, default, override marker and revision; member principals receive only the feature id and whether it is on."
+    },
+    {
+      "id": "system.features.impact",
+      "method": "GET",
+      "path": "/api/v1/system/features/{id}/impact",
+      "owner": "features",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "source": "admin/features.ts#registerFeatures",
+      "input": [],
+      "evidence": [
+        "apps/plane/src/featureFlags.e2e.test.ts"
+      ],
+      "description": "Read-only preview of the impact of disabling one instance feature. The answer carries the freshly resolved feature, including the revision a compare-and-swap disable must send, and point-in-time counts of resources that keep running."
     },
     {
       "id": "system.features.update",

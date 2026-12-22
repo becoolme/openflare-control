@@ -48,12 +48,15 @@ Optional platform features use the same live-operator model but are not free-for
 settings fields. `GET /api/v1/features` resolves every registry entry for any
 authenticated principal: operators receive status, unavailable reason, stage,
 default, override marker and revision; members receive only the feature id and
-whether it is on. `PUT /api/v1/system/features/{id}` is master-only and
-compare-and-swaps one instance override with `{enabled, revision}`; `enabled:
-null` clears the override. Enabling checks registry dependencies, installed
-pipeline provisioning and reported cell capabilities. Disabling returns an
-impact summary for resources that keep running. Replicas refresh the database
-rows on the same five-second cadence as runtime settings. An explicit `off`
+whether it is on. `GET /api/v1/system/features/{id}/impact` is the master-only
+read-only preview used by the console confirmation dialog; it answers the fresh
+feature revision plus point-in-time counts of resources that keep running.
+`PUT /api/v1/system/features/{id}` is master-only and compare-and-swaps one
+instance override with `{enabled, revision}`; `enabled: null` clears the
+override. Enabling checks registry dependencies, installed pipeline
+provisioning and reported cell capabilities. Disabling returns an impact
+summary for resources that keep running. Replicas refresh the database rows on
+the same five-second cadence as runtime settings. An explicit `off`
 override removes the feature-owned management routes, product ingress,
 OpenAPI operations and MCP operations without restarting the plane; core
 routes, internal runner/cell channels and the feature API itself stay
