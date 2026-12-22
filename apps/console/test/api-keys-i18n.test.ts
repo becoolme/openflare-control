@@ -13,8 +13,8 @@ const api = vi.fn()
 
 const simpleSelect = { template: '<select><slot /></select>' }
 const conditionalDialog = {
-  props: ['open'],
-  template: '<div v-if="open"><slot name="title" /><slot /></div>',
+  props: ['open', 'label'],
+  template: '<div v-if="open" :data-label="label"><slot name="title" /><slot /></div>',
 }
 
 beforeEach(() => {
@@ -79,7 +79,7 @@ describe('admin API keys localization', () => {
     const wrapper = mountApiKeysPage()
 
     expect(wrapper.get('.pg-head').text()).toContain(translate('zh-CN', 'adminApiKeys.eyebrow'))
-    expect(wrapper.get('.pg-head').text()).toContain(translate('zh-CN', 'apiKeys.title'))
+    expect(wrapper.get('.pg-head').text()).toContain(translate('zh-CN', 'adminApiKeys.title'))
     const description = translate('zh-CN', 'adminApiKeys.description')
       .replace('{workersScope}', 'workers:write')
       .replace('{containersScope}', 'containers:write')
@@ -132,6 +132,9 @@ describe('admin API keys localization', () => {
 
     expect(wrapper.text()).toContain(
       translate('zh-CN', 'adminApiKeys.revokeTitle', { label: 'ci-key' })
+    )
+    expect(wrapper.find('[data-label]').attributes('data-label')).toBe(
+      translate('zh-CN', 'adminApiKeys.revokeDialogLabel')
     )
     expect(wrapper.text()).toContain(translate('zh-CN', 'adminApiKeys.revokeBody'))
     expect(wrapper.text()).toContain(translate('zh-CN', 'adminApiKeys.revokeKey'))

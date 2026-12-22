@@ -1653,11 +1653,12 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'apiKeys.reload': '重新加载',
 
   'adminApiKeys.eyebrow': '访问',
+  'adminApiKeys.title': 'API 密钥',
   'adminApiKeys.description':
     '面向管理 API 的受限凭据——可创建多个、可命名、可过期、可撤销。在 CI、脚本和集成中使用它们，而不是主管理员令牌。密钥只在创建时显示一次；系统仅存储其哈希值。密钥管理本身始终需要主令牌，因此泄露的密钥无法创建新凭据。{workersScope} 和 {containersScope} 权限范围也会授权 Worker 和应用设置页面上显示的请求级部署 Hook（{deployHook}）。',
   'adminApiKeys.cloudflareDns': 'Cloudflare DNS',
   'adminApiKeys.copyNowTitle': '请立即复制此密钥——它不会再次显示',
-  'adminApiKeys.copyFailed': '复制失败 — 剪贴板不可用。请选择该密钥并手动复制。',
+  'adminApiKeys.copyFailed': '复制失败 — 剪贴板不可用。请选中该密钥并手动复制。',
   'adminApiKeys.done': '完成',
   'adminApiKeys.new': '新建 API 密钥',
   'adminApiKeys.expiresAtOptional': '过期时间（可选）',

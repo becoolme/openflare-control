@@ -1709,6 +1709,7 @@ export const en = {
   'apiKeys.reload': 'Reload',
 
   'adminApiKeys.eyebrow': 'Access',
+  'adminApiKeys.title': 'API keys',
   'adminApiKeys.description':
     'Scoped credentials for the management API — plural, labeled, expirable, revocable. Use them for CI, scripts and integrations instead of the master admin token. Keys are shown once at creation; only the hash is stored. Key management itself always requires the master token, so a leaked key can never mint new credentials. The {workersScope} and {containersScope} scopes also authorize the per-request deploy hooks ({deployHook}) shown on Worker and app settings pages.',
   'adminApiKeys.cloudflareDns': 'Cloudflare DNS',

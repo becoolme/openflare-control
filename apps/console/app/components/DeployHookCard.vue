@@ -46,7 +46,7 @@ const props = withDefaults(
 )
 const emit = defineEmits<{ triggered: [result: DeployHookResult] }>()
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const action = useAction()
 const { copy } = useCopy()
 
@@ -141,7 +141,7 @@ const createdSecretCurl = computed(() =>
     : ''
 )
 function fmtDate(iso: string | null): string {
-  return iso ? new Date(iso).toLocaleString() : '—'
+  return iso ? new Date(iso).toLocaleString(locale.value) : '—'
 }
 
 async function createSecretHook() {
@@ -245,7 +245,7 @@ async function revokeSecretHook(hookId: string) {
 
       <p class="muted" style="font-size: 12.5px; margin: 0">
         {{ t('deployHook.authHint', { scope: scopeHint }) }}
-        <NuxtLink to="/api-keys">{{ t('apiKeys.title') }}</NuxtLink>
+        <NuxtLink to="/api-keys">{{ t('adminApiKeys.title') }}</NuxtLink>
       </p>
 
       <div

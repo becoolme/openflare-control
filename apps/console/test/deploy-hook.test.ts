@@ -200,8 +200,41 @@ describe('DeployHookCard', () => {
       name: 'api',
       environment: 'prod',
     })
-    expect(wrapper.get('a[href="/api-keys"]').text()).toBe(translate('zh-CN', 'apiKeys.title'))
+    expect(wrapper.get('a[href="/api-keys"]').text()).toBe(translate('zh-CN', 'adminApiKeys.title'))
     expect(wrapper.text()).not.toContain('API keys')
+  })
+
+  it('formats secret hook timestamps in the active locale', async () => {
+    hookApi.list.mockResolvedValue({
+      hooks: [
+        {
+          id: 'dh_9',
+          label: 'nightly',
+          targetKind: 'app',
+          targetId: 'ctr_1',
+          teamId: 'team-1',
+          cellId: 'local',
+          createdAt: '2026-12-15T00:00:00Z',
+          lastUsedAt: '2026-12-16T00:00:00Z',
+          revokedAt: null,
+        },
+      ],
+    })
+    useI18n().setLocale('zh-CN')
+    const dateFormat = vi.spyOn(Date.prototype, 'toLocaleString')
+    try {
+      mountCard({
+        kind: 'container',
+        cell: 'local',
+        teamId: 'team-1',
+        name: 'web',
+        environment: 'production',
+      })
+      await flushPromises()
+      expect(dateFormat.mock.calls.some((args) => args[0] === 'zh-CN')).toBe(true)
+    } finally {
+      dateFormat.mockRestore()
+    }
   })
 
   it('copies a curl with a placeholder credential, never a real key', async () => {

@@ -176,7 +176,7 @@ async function copyToken() {
     <div class="pg-head">
       <div>
         <div class="gl" style="margin-bottom: 6px">{{ t('adminApiKeys.eyebrow') }}</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('apiKeys.title') }}</h1>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('adminApiKeys.title') }}</h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; max-width: 720px">
           <I18nText keypath="adminApiKeys.description">
             <template #workersScope><span class="mono">workers:write</span></template>
