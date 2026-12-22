@@ -3,7 +3,9 @@ name: Upgrade e2e
 # Replays a populated previous release through the in-panel updater to a
 # candidate release. Runs after a successful release publication (so the
 # candidate images exist) and nightly on the default branch against the newest
-# published release for the two previous releases. It never publishes anything.
+# published release for the two previous releases, including a chained long-hop
+# leg from the furthest baseline through the intermediate release. It never
+# publishes anything.
 on:
   workflow_run:
     workflows: ['Release images']
@@ -69,6 +71,10 @@ jobs:
           node --input-type=module <<'JS' >> "$GITHUB_OUTPUT"
           import { execFileSync } from 'node:child_process'
           const STABLE = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
+          const compareStableDescending = (left, right) => {
+            const [a, b] = [left.slice(1).split('.').map(Number), right.slice(1).split('.').map(Number)]
+            return b[0] - a[0] || b[1] - a[1] || b[2] - a[2]
+          }
           const env = process.env
           const published = execFileSync(
             'gh',
@@ -84,10 +90,7 @@ jobs:
             .split('\n')
             .map((line) => line.trim())
             .filter((tag) => STABLE.test(tag))
-            .sort((left, right) => {
-              const [a, b] = [left.slice(1).split('.').map(Number), right.slice(1).split('.').map(Number)]
-              return b[0] - a[0] || b[1] - a[1] || b[2] - a[2]
-            })
+            .sort(compareStableDescending)
           const isPublished = (tag) => published.includes(tag)
           let candidate = env.INPUT_CANDIDATE || ''
           if (!candidate && env.REF_TYPE === 'tag') candidate = env.REF_NAME
@@ -105,9 +108,17 @@ jobs:
           if (unpublished.length > 0) {
             throw new Error(`baselines must be published stable releases with image-digests.txt: ${unpublished.join(', ')}`)
           }
-          const baselines = requested.filter((tag) => tag !== candidate)
+          const baselines = requested.filter((tag) => tag !== candidate).sort(compareStableDescending)
           if (baselines.length === 0) throw new Error('upgrade e2e needs at least one previous release')
           const include = baselines.map((baseline) => ({ baseline, candidate }))
+          if (baselines.length > 1) {
+            include.push({
+              baseline: baselines[baselines.length - 1],
+              candidate,
+              via: baselines.slice(0, -1).reverse().join(','),
+              longHop: true,
+            })
+          }
           // One git-deploy leg from the closest previous release (#812):
           // the baseline installs with git deploy enabled and a root-owned
           // App key, and the candidate plane must boot with 0 restarts and
@@ -141,23 +152,25 @@ jobs:
         # changed secret, a lost object or a reset audit log before the real
         # upgrade runs.
         run: node --test scripts/test/upgrade-survival.test.mjs
-      - name: Upgrade populated ${{ matrix.baseline }} to ${{ matrix.candidate }}${{ matrix.gitDeploy && ' (git deploy)' || '' }}${{ matrix.rollback && ' (rollback)' || '' }}
+      - name: Upgrade populated ${{ matrix.baseline }} to ${{ matrix.candidate }}${{ matrix.longHop && ' (long hop)' || '' }}${{ matrix.gitDeploy && ' (git deploy)' || '' }}${{ matrix.rollback && ' (rollback)' || '' }}
         env:
           UPGRADE_E2E_KEEP: ${{ inputs.keep && '1' || '0' }}
           GIT_DEPLOY: ${{ matrix.gitDeploy && '1' || '' }}
           ROLLBACK_E2E: ${{ matrix.rollback && '1' || '' }}
+          LONG_HOP_VIA: ${{ matrix.via }}
         run: |
           mkdir -p upgrade-e2e-logs
           args=(--baseline "${{ matrix.baseline }}" --candidate "${{ matrix.candidate }}")
+          if [ -n "$LONG_HOP_VIA" ]; then args+=(--via "$LONG_HOP_VIA"); fi
           if [ -n "$GIT_DEPLOY" ]; then args+=(--git-deploy); fi
           if [ -n "$ROLLBACK_E2E" ]; then args+=(--rollback); fi
           if [ "${UPGRADE_E2E_KEEP:-0}" = "1" ]; then args+=(--keep); fi
           node scripts/e2e-upgrade.mjs "${args[@]}" 2>&1 \
-            | tee "upgrade-e2e-logs/${{ matrix.baseline }}-to-${{ matrix.candidate }}${{ matrix.gitDeploy && '-gitdeploy' || '' }}${{ matrix.rollback && '-rollback' || '' }}.log"
+            | tee "upgrade-e2e-logs/${{ matrix.baseline }}-to-${{ matrix.candidate }}${{ matrix.longHop && '-longhop' || '' }}${{ matrix.gitDeploy && '-gitdeploy' || '' }}${{ matrix.rollback && '-rollback' || '' }}.log"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: upgrade-e2e-${{ matrix.baseline }}-to-${{ matrix.candidate }}${{ matrix.gitDeploy && '-gitdeploy' || '' }}${{ matrix.rollback && '-rollback' || '' }}
+          name: upgrade-e2e-${{ matrix.baseline }}-to-${{ matrix.candidate }}${{ matrix.longHop && '-longhop' || '' }}${{ matrix.gitDeploy && '-gitdeploy' || '' }}${{ matrix.rollback && '-rollback' || '' }}
           path: upgrade-e2e-logs/
           if-no-files-found: warn
       - if: always()
