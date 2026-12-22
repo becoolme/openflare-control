@@ -84,7 +84,7 @@ input.inp {
   font-size: 13px;
 }
 input[type='file']::file-selector-button {
-  min-height: 28px;
+  min-height: 32px;
   margin-inline-end: 8px;
   padding: 0 9px;
   border: 1px solid var(--b2);
@@ -227,6 +227,15 @@ details.card > summary {
   gap: 8px;
   margin-left: auto;
 }
+/* Header toolbars use small buttons, so their fields are small too. */
+.pnl-acts :is(input:not([type='checkbox']):not([type='radio']), select:not(.ui-select__native)),
+.pnl-acts .ui-select.ui-select--default {
+  height: 28px;
+  min-height: 28px;
+  padding-top: 0;
+  padding-bottom: 0;
+  font-size: 12.5px;
+}
 details.card > summary {
   list-style: none;
 }
@@ -270,7 +279,15 @@ details.card.pnl[open] > summary {
   border-radius: 10px;
   background: var(--s2);
 }
-.pnl-form .control-field :is(input:not([type='checkbox']):not([type='radio']), select) {
+/* The minimum sizes the box that is drawn: for UiSelect that is the wrapper,
+   not its transparent native select, which must stay inside it. */
+.pnl-form
+  .control-field
+  :is(
+    input:not([type='checkbox']):not([type='radio']),
+    select:not(.ui-select__native),
+    .ui-select
+  ) {
   min-width: 160px;
 }
 .pnl-note {

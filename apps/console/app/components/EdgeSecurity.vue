@@ -436,14 +436,13 @@ function cancelRemove() {
         <UiButton
           v-for="key in tabs"
           :key="key"
-          size="sm"
           :aria-pressed="key === tab"
           :disabled="action.pending.value"
           @click="changeTab(key)"
           >{{ tr(key) }}</UiButton
         >
         <span class="grow" />
-        <select
+        <UiSelect
           v-if="current?.hosts.length && !edit && !list"
           v-model="selectedHost"
           :aria-label="tr('host')"
@@ -451,10 +450,9 @@ function cancelRemove() {
         >
           <option value="">{{ tr('host') }} / {{ tr('any') }}</option>
           <option v-for="h in current.hosts" :key="h">{{ h }}</option>
-        </select>
+        </UiSelect>
         <UiButton
           v-if="!edit && !list"
-          size="sm"
           :disabled="loading || action.pending.value"
           @click="refresh"
           >{{ tr('refresh') }}</UiButton
@@ -507,7 +505,7 @@ function cancelRemove() {
             /></label>
             <label v-if="!resource"
               >{{ tr('scope')
-              }}<select
+              }}<UiSelect
                 v-model="edit.resource"
                 :disabled="action.pending.value"
                 @change="resetScope(edit)"
@@ -516,20 +514,20 @@ function cancelRemove() {
                 <option v-for="x in data.resources" :key="x.id" :value="x.id"
                   >{{ x.kind }} / {{ x.name }} / {{ x.cell }}</option
                 >
-              </select></label
+              </UiSelect></label
             >
             <label v-if="target?.hosts.length && !edit.port"
               >{{ tr('host')
-              }}<select v-model="edit.host" :disabled="action.pending.value"
+              }}<UiSelect v-model="edit.host" :disabled="action.pending.value"
                 ><option value="">{{ tr('any') }}</option
-                ><option v-for="h in target.hosts" :key="h">{{ h }}</option></select
+                ><option v-for="h in target.hosts" :key="h">{{ h }}</option></UiSelect
               ></label
             >
             <label v-if="target?.ports.length && !edit.host"
               >{{ tr('port')
-              }}<select v-model="edit.port" :disabled="action.pending.value"
+              }}<UiSelect v-model="edit.port" :disabled="action.pending.value"
                 ><option value="">{{ tr('any') }}</option
-                ><option v-for="p in target.ports" :key="p">{{ p }}</option></select
+                ><option v-for="p in target.ports" :key="p">{{ p }}</option></UiSelect
               ></label
             >
           </div>
@@ -537,12 +535,12 @@ function cancelRemove() {
             <strong v-if="i">{{ tr('or') }}</strong>
             <div v-for="(m, j) in group" :key="j" class="row">
               <span v-if="j">{{ tr('and') }}</span>
-              <select
+              <UiSelect
                 v-model="m.field"
                 :aria-label="tr('field')"
                 :disabled="action.pending.value"
                 @change="resetMatch(m)"
-                ><option v-for="f in fields" :key="f" :value="f">{{ tr(f) }}</option></select
+                ><option v-for="f in fields" :key="f" :value="f">{{ tr(f) }}</option></UiSelect
               >
               <input
                 v-if="m.field === 'header'"
@@ -552,16 +550,16 @@ function cancelRemove() {
                 :aria-label="tr('header')"
                 :disabled="action.pending.value"
               />
-              <select
+              <UiSelect
                 v-model="m.op"
                 :aria-label="tr('operator')"
                 :disabled="action.pending.value"
                 @change="m.value = ''"
                 ><option v-for="op in operators(m.field)" :key="op" :value="op">{{
                   tr(op)
-                }}</option></select
+                }}</option></UiSelect
               >
-              <select
+              <UiSelect
                 v-if="m.field === 'list'"
                 v-model="m.value"
                 required
@@ -570,7 +568,7 @@ function cancelRemove() {
                 ><option disabled value="">{{ tr('list') }}</option
                 ><option v-for="l in data.lists" :key="l.id" :value="l.id">{{
                   l.name
-                }}</option></select
+                }}</option></UiSelect
               >
               <input
                 v-else-if="m.op !== 'missing'"
@@ -585,7 +583,6 @@ function cancelRemove() {
               />
               <UiButton
                 type="button"
-                size="sm"
                 :aria-label="tr('remove')"
                 :disabled="action.pending.value"
                 @click="removeMatch(edit, i, j)"
@@ -649,7 +646,7 @@ function cancelRemove() {
               /></label>
               <label
                 >{{ tr('countBy')
-                }}<select
+                }}<UiSelect
                   v-model="edit.countBy"
                   :aria-label="tr('countBy')"
                   :disabled="action.pending.value"
@@ -658,7 +655,7 @@ function cancelRemove() {
                     :key="key"
                     :value="key"
                     >{{ key === 'ip' ? 'IP' : tr(key) }}</option
-                  ></select
+                  ></UiSelect
                 ></label
               >
               <label
@@ -675,14 +672,14 @@ function cancelRemove() {
             </template>
             <label v-else
               >{{ tr('action')
-              }}<select
+              }}<UiSelect
                 v-model="edit.action"
                 :aria-label="tr('action')"
                 @change="changeAction(edit)"
                 :disabled="action.pending.value"
                 ><option value="block">{{ tr('block') }}</option
                 ><option value="log">{{ tr('log') }}</option
-                ><option value="skip">{{ tr('skip') }}</option></select
+                ><option value="skip">{{ tr('skip') }}</option></UiSelect
               ></label
             >
             <label
@@ -723,7 +720,7 @@ function cancelRemove() {
               variant="primary"
               :disabled="action.pending.value || invalidSkip || !!conflict"
               >{{ tr('save') }}</UiButton
-            ><UiButton size="sm" type="button" :disabled="action.pending.value" @click="close">{{
+            ><UiButton type="button" :disabled="action.pending.value" @click="close">{{
               tr('cancel')
             }}</UiButton></div
           >
@@ -751,7 +748,7 @@ function cancelRemove() {
             ><UiButton type="submit" variant="primary" :disabled="action.pending.value">{{
               tr('save')
             }}</UiButton
-            ><UiButton size="sm" type="button" :disabled="action.pending.value" @click="close">{{
+            ><UiButton type="button" :disabled="action.pending.value" @click="close">{{
               tr('cancel')
             }}</UiButton></div
           >
@@ -907,17 +904,8 @@ label {
   gap: 8px;
   flex-wrap: wrap;
 }
-input:not([type='checkbox']),
-select,
-textarea {
-  font: inherit;
-  background: transparent;
-  color: inherit;
-  border: 1px solid var(--b1);
-  border-radius: 6px;
-  padding: 8px;
-  max-width: 100%;
-}
+/* Fields take their look and 32px height from form-controls.css and UiSelect,
+   so they line up with each other and with the buttons beside them. */
 input[type='number'] {
   width: 90px;
 }

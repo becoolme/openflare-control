@@ -131,8 +131,8 @@ onMounted(() => load())
           </UiSelect>
         </label>
         <div class="pnl-form-acts span-all">
-          <UiButton size="sm" type="button" @click="reset">{{ t('common.clear') }}</UiButton>
-          <UiButton variant="primary" size="sm" type="submit" :loading="pending">{{ t('common.apply') }}</UiButton>
+          <UiButton type="button" @click="reset">{{ t('common.clear') }}</UiButton>
+          <UiButton variant="primary" type="submit" :loading="pending">{{ t('common.apply') }}</UiButton>
         </div>
       </form>
     </section>

@@ -134,7 +134,6 @@ async function remove(id: string) {
           />
           <UiButton
             type="submit"
-            size="sm"
             :disabled="action.pending.value || !token.trim() || !label.trim()"
             >{{ t('cf.add') }}</UiButton
           >

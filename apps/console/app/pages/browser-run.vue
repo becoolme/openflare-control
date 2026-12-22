@@ -466,15 +466,20 @@ const restSnippet = `# OpenFlare control-plane binding record
             >{{ fieldErrors.bindingName }}</span
           >
         </label>
-        <UiButton
-          variant="primary"
-          type="submit"
-          :disabled="action.pending.value || !overview?.capability"
-        >
-          <UiIcon name="plus" />{{
-            action.pending.value ? t('browserRun.attach.publishing') : t('browserRun.attach.submit')
-          }}
-        </UiButton>
+        <div class="br-attach-submit">
+          <span class="muted" aria-hidden="true">&nbsp;</span>
+          <UiButton
+            variant="primary"
+            type="submit"
+            :disabled="action.pending.value || !overview?.capability"
+          >
+            <UiIcon name="plus" />{{
+              action.pending.value
+                ? t('browserRun.attach.publishing')
+                : t('browserRun.attach.submit')
+            }}
+          </UiButton>
+        </div>
         <p
           v-if="workersError"
           role="alert"
@@ -698,7 +703,14 @@ const restSnippet = `# OpenFlare control-plane binding record
   grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.8fr) auto;
   gap: 10px;
   padding: 14px 16px;
-  align-items: end;
+  /* Top-aligned, so an error under one field does not move the other. */
+  align-items: start;
+}
+.br-attach-submit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
 }
 .br-attach > * {
   min-width: 0;

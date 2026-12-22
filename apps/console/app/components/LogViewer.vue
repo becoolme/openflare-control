@@ -112,7 +112,7 @@ function onLiveChange(event: Event) {
             @change="onLiveChange"
           />{{ t('logs.live') }}</label
         >
-        <UiButton type="submit" variant="primary" size="sm" :disabled="loading">{{
+        <UiButton type="submit" variant="primary" :disabled="loading">{{
           t('common.apply')
         }}</UiButton>
       </div>

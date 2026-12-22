@@ -254,7 +254,7 @@ async function save() {
         <UiButton type="submit" variant="primary" :disabled="saving">{{
           saving ? 'Saving…' : 'Save thresholds'
         }}</UiButton>
-        <UiButton type="button" size="sm" :disabled="saving" @click="cancelEdit">Cancel</UiButton>
+        <UiButton type="button" :disabled="saving" @click="cancelEdit">Cancel</UiButton>
       </form>
       <p v-if="note" role="status" class="pnl-note">{{ note }}</p>
       <p v-if="issue" role="alert">{{ issue }}</p>

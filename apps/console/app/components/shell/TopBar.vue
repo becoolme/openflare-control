@@ -477,7 +477,7 @@ function onPaletteKeydown(event: KeyboardEvent) {
         :title="t('topbar.signedInAs', { login: auth.principal.value.login })"
         >{{ auth.principal.value.login }}</span
       >
-      <UiButton size="sm" data-test="sign-out" :loading="signingOut" @click="signOut">{{
+      <UiButton data-test="sign-out" :loading="signingOut" @click="signOut">{{
         t('topbar.signOut')
       }}</UiButton>
     </span>

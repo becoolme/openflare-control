@@ -312,9 +312,7 @@ const resourceText = (row: OperationRow) =>
         :aria-invalid="!!rangeError"
         :aria-describedby="rangeError ? 'operations-range-error' : undefined"
       />
-      <UiButton type="submit" size="sm" :disabled="pending || !!rangeError">{{
-        t('common.apply')
-      }}</UiButton>
+      <UiButton type="submit" :disabled="pending || !!rangeError">{{ t('common.apply') }}</UiButton>
       <p v-if="rangeError" id="operations-range-error" class="op-range-error" role="alert">
         {{ rangeError }}
       </p>

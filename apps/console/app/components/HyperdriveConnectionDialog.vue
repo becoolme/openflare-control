@@ -331,7 +331,6 @@ async function submit() {
                 @blur="touched.password = true"
               />
               <UiButton
-                size="sm"
                 variant="secondary"
                 type="button"
                 :aria-label="

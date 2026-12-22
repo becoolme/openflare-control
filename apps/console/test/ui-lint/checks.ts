@@ -20,6 +20,13 @@
  *                 its border and baseline drift from its neighbours.
  *  - label-gap    the label (or heading) of the next field sits flush under a
  *                 field or button, so stacked form rows read as one block.
+ *  - row-align    controls side by side in one row differ in height, sit at
+ *                 different heights, or a checkbox label is not centred on
+ *                 the field next to it.
+ *  - overlap      two controls (or a control and a checkbox label) in one
+ *                 row overlap each other.
+ *  - field-clip   a select/input leaves less room between its paddings than
+ *                 its font needs, so the text is cut off at the bottom.
  *  - theme        a control paints a color that is not one of the page's
  *                 theme tokens (custom properties on :root), or a field's
  *                 background is far from the surface it sits on (a dark
@@ -39,6 +46,9 @@ export type UiLintRule =
   | 'no-gap'
   | 'label-gap'
   | 'table-cell'
+  | 'row-align'
+  | 'overlap'
+  | 'field-clip'
   | 'theme'
   | 'contrast'
 
@@ -57,6 +67,8 @@ export interface UiLintConfig {
   gapPx: number
   /** A label/heading closer than this (px) under a field counts as cramped. */
   labelGapPx: number
+  /** Controls side by side may differ in height or top by at most this (px). */
+  rowTolerancePx: number
   /** Text that introduces the next control (labels, headings, legends). */
   labels: string
   /** Ancestors whose children are meant to touch (tables, segmented groups…). */
@@ -86,6 +98,7 @@ export const DEFAULT_CONFIG: UiLintConfig = {
   nuisancePx: 6,
   gapPx: 2,
   labelGapPx: 6,
+  rowTolerancePx: 2,
   labels: 'label, legend, h1, h2, h3, h4, h5, h6, .csf-l, .ch-h, [role="heading"]',
   touchGroups:
     'table, [role="tablist"], [role="menu"], [role="listbox"], [role="radiogroup"], [role="group"], [role="toolbar"], .seg, .btn-group, .input-group',
@@ -307,6 +320,119 @@ export function inPageLint(cfg: UiLintConfig): RawViolation[] {
           : `touches ${sel(best.el)} below it (gap ${Math.round(best.gap)}px)`
       push('no-gap', a.el, what)
     }
+  }
+
+  // ---- row-align / overlap ---------------------------------------------------
+  // Controls laid out side by side should line up: same height, same top, and
+  // a checkbox label centred on the field next to it. Each item is compared
+  // with its nearest neighbour to the right in the same visual row.
+  const CHECK = 'input[type="checkbox"], input[type="radio"]'
+  // A native control laid transparently over a styled wrapper (a custom
+  // select) is drawn by the wrapper: measure that, and make sure the
+  // invisible control does not reach past it and swallow clicks next door.
+  const drawnBy = (el: Element) => {
+    const p = el.parentElement
+    if (!p || getComputedStyle(el).position !== 'absolute') return el
+    const r = el.getBoundingClientRect()
+    const b = p.getBoundingClientRect()
+    const by = Math.max(r.right - b.right, b.left - r.left, r.bottom - b.bottom, b.top - r.top)
+    if (by > 1 && !ignored(el, 'overlap'))
+      push(
+        'overlap',
+        el,
+        `transparent control reaches ${Math.round(by)}px past the box that draws it (${sel(p)}) and catches clicks there`
+      )
+    return p
+  }
+  /** Both sit in one flex row (a label + field pair counts as one item). */
+  const sameFlexRow = (a: Element, b: Element) => {
+    let p = a.parentElement
+    while (p && !p.contains(b)) p = p.parentElement
+    if (!p) return false
+    const cs = getComputedStyle(p)
+    return cs.display.includes('flex') && !cs.flexDirection.startsWith('column')
+  }
+  const rowItems = [
+    ...new Set(
+      all(cfg.controls)
+        .filter((el) => !el.matches(CHECK))
+        .map((el) =>
+          visible(el) || getComputedStyle(el).position === 'absolute' ? drawnBy(el) : el
+        )
+        .filter(visible)
+    ),
+    ...all('label').filter((el) => visible(el) && !!el.querySelector(CHECK)),
+  ]
+    .filter((el) => el.matches('label') || boxy(el))
+    .filter((el) => !(el.closest(cfg.touchGroups) && el.closest(cfg.touchGroups) !== el))
+    .map((el) => ({ el, r: el.getBoundingClientRect(), check: el.matches('label') }))
+  for (const a of rowItems) {
+    let best: { b: (typeof rowItems)[number]; gap: number } | null = null
+    for (const b of rowItems) {
+      if (a === b || a.el.contains(b.el) || b.el.contains(a.el)) continue
+      if (layer(a.el) !== layer(b.el)) continue
+      // b starts to the right of a's start and shares some of a's height.
+      if (b.r.left <= a.r.left + 1) continue
+      const overlapY = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top)
+      if (overlapY <= 0) continue
+      const gap = b.r.left - a.r.right
+      if (gap < -a.r.width / 2) continue
+      if (gap > 48 && !(gap <= 240 && sameFlexRow(a.el, b.el))) continue
+      if (!best || gap < best.gap) best = { b, gap }
+    }
+    if (!best) continue
+    const { b, gap } = best
+    if (ignored(b.el, 'row-align') && ignored(b.el, 'overlap')) continue
+    const overlapY = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top)
+    if (gap < -1 && overlapY > 2) {
+      push('overlap', a.el, `overlaps ${sel(b.el)} "${label(b.el)}" by ${Math.round(-gap)}px`)
+      continue
+    }
+    const tol = cfg.rowTolerancePx
+    const name = `${sel(b.el)} "${label(b.el)}"`
+    if (a.check || b.check) {
+      const mid = (r: DOMRect) => (r.top + r.bottom) / 2
+      const d = mid(b.r) - mid(a.r)
+      if (Math.abs(d) > tol + 1)
+        push(
+          'row-align',
+          a.el,
+          `centre is ${Math.round(Math.abs(d))}px ${d > 0 ? 'above' : 'below'} ${name} next to it`
+        )
+      continue
+    }
+    const dh = Math.round(a.r.height - b.r.height)
+    const dt = Math.round(b.r.top - a.r.top)
+    if (Math.abs(dh) > tol)
+      push(
+        'row-align',
+        a.el,
+        `${Math.round(a.r.height)}px tall next to ${name} (${Math.round(b.r.height)}px)`
+      )
+    else if (Math.abs(dt) > tol)
+      push(
+        'row-align',
+        a.el,
+        `top is ${Math.abs(dt)}px ${dt > 0 ? 'above' : 'below'} ${name} next to it`
+      )
+  }
+
+  // ---- field-clip ------------------------------------------------------------
+  for (const el of all(
+    'select, input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="hidden"])'
+  )) {
+    if (!visible(el)) continue
+    const cs = getComputedStyle(el)
+    if (cs.position === 'absolute' && Number(cs.opacity) < 0.05) continue
+    const fs = parseFloat(cs.fontSize)
+    const inner = el.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom)
+    const need = Math.ceil(fs * 1.15)
+    if (inner + 0.5 < need)
+      push(
+        'field-clip',
+        el,
+        `${Math.round(inner)}px between paddings for ${fs}px text (needs ≥ ${need}px); height ${el.clientHeight}px, padding ${cs.paddingTop}/${cs.paddingBottom}`
+      )
   }
 
   // ---- table-cell ------------------------------------------------------------

@@ -811,7 +811,7 @@ const timelineMetaOf = (row: LogRow) => {
         placeholder="where: fields.cacheStatus = HIT"
         :aria-label="t('logsExplorer.whereClause')"
       />
-      <UiButton type="submit" size="sm">{{ t('common.apply') }}</UiButton>
+      <UiButton type="submit">{{ t('common.apply') }}</UiButton>
     </form>
     <p
       v-if="!route.query.since"

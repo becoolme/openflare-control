@@ -536,7 +536,7 @@ async function copyEnv() {
           >{{ fieldErrors.newVarValue }}</span
         >
       </span>
-      <UiButton type="submit" variant="primary" size="sm" :disabled="action.pending.value"
+      <UiButton type="submit" variant="primary" :disabled="action.pending.value"
         ><UiIcon name="plus" :size="12" />{{ t('envVars.addVar') }}</UiButton
       >
     </form>
@@ -688,7 +688,7 @@ async function copyEnv() {
           >{{ fieldErrors.newSecretValue }}</span
         >
       </span>
-      <UiButton type="submit" variant="primary" size="sm" :disabled="action.pending.value"
+      <UiButton type="submit" variant="primary" :disabled="action.pending.value"
         ><UiIcon name="plus" :size="12" />{{ t('envVars.addSecret') }}</UiButton
       >
       <label v-if="fileSecrets" class="chk-inline muted kv-file"
@@ -789,7 +789,7 @@ async function copyEnv() {
   display: grid;
   grid-template-columns: minmax(140px, 220px) minmax(0, 1fr) auto;
   gap: 8px;
-  align-items: center;
+  align-items: start;
   padding: 10px 16px;
   border-top: 1px solid var(--b1);
 }

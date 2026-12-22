@@ -398,7 +398,7 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
             <label>{{ t('hyperdrive.detail.newPassword') }}
               <span style="display: flex; gap: 6px; align-items: center">
                 <input v-model="rotatePassword" class="inp" :type="rotateShow ? 'text' : 'password'" :aria-label="t('hyperdrive.detail.newPassword')" autocomplete="new-password" required maxlength="1024" style="flex: 1; min-width: 0" />
-                <UiButton size="sm" variant="secondary" type="button" :aria-label="rotateShow ? t('hyperdrive.hidePassword') : t('hyperdrive.showPassword')" @click="rotateShow = !rotateShow">{{ rotateShow ? t('hyperdrive.hide') : t('hyperdrive.show') }}</UiButton>
+                <UiButton variant="secondary" type="button" :aria-label="rotateShow ? t('hyperdrive.hidePassword') : t('hyperdrive.showPassword')" @click="rotateShow = !rotateShow">{{ rotateShow ? t('hyperdrive.hide') : t('hyperdrive.show') }}</UiButton>
               </span>
             </label>
             <p class="dlg-hint">{{ t('hyperdrive.detail.rotateHint') }}</p>
