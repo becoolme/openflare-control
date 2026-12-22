@@ -175,8 +175,8 @@ async function bodyTeamId(c: Context): Promise<string | null> {
       return typeof team === 'string' && team.length > 0 ? team : null
     }
   } catch {
-    // The resource handler owns body validation. A non-JSON or oversized body
-    // must not turn feature admission into a different error here.
+    // ignore: the resource handler owns body validation; a non-JSON or oversized
+    // body must not turn feature admission into a different error here.
   }
   return null
 }
