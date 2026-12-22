@@ -3,6 +3,7 @@ import {
   OF_FEATURE_DEFINITIONS,
   OfFeatureRegistryError,
   resolveFeatureStates,
+  resolveTeamFeatureStates,
   validateFeatureDefinitions,
   type OfFeatureDefinition,
 } from '../src/index.js'
@@ -45,11 +46,22 @@ describe('feature registry', () => {
       'browserRun',
       'analytics',
       'mcp',
+      'queues',
+      'hyperdrive',
+      'workflows',
+      'durableObjects',
+      'r2PublicAccess',
+      'd1TimeTravel',
     ])
     for (const feature of OF_FEATURE_DEFINITIONS) {
       expect(feature.stage).toBe('stable')
       expect(feature.default).toBe(true)
+    }
+    for (const feature of OF_FEATURE_DEFINITIONS.slice(0, 8)) {
       expect(feature.scopes).toEqual(['instance'])
+    }
+    for (const feature of OF_FEATURE_DEFINITIONS.slice(8)) {
+      expect(feature.scopes).toEqual(['instance', 'team'])
     }
     expect(OF_FEATURE_DEFINITIONS.find((feature) => feature.id === 'mcp')?.owns.mcpTools).toEqual([
       'search',
@@ -451,6 +463,78 @@ describe('feature resolver dependencies', () => {
   })
 })
 
+describe('team feature resolution', () => {
+  const teamFeature = definition({ id: 'teamFeature', scopes: ['instance', 'team'] })
+  const instanceOnly = definition({ id: 'instanceOnly' })
+  const definitions = [teamFeature, instanceOnly]
+  const base = { definitions, cells: [capableCell] }
+
+  it('omits instance-only features and follows the team default inside an enabled ceiling', () => {
+    const states = resolveTeamFeatureStates(base)
+    expect(Object.keys(states)).toEqual(['teamFeature'])
+    expect(states.teamFeature).toMatchObject({ status: 'on', overridden: false })
+  })
+
+  it('lets a team disable and re-enable inside the instance ceiling', () => {
+    expect(
+      resolveTeamFeatureStates({ ...base, teamOverrides: { teamFeature: false } }).teamFeature
+    ).toMatchObject({ status: 'off', overridden: true })
+    expect(
+      resolveTeamFeatureStates({ ...base, teamOverrides: { teamFeature: true } }).teamFeature
+    ).toMatchObject({ status: 'on', overridden: true })
+  })
+
+  it('makes instance off win over a team enable', () => {
+    const states = resolveTeamFeatureStates({
+      ...base,
+      overrides: { teamFeature: false },
+      teamOverrides: { teamFeature: true },
+    })
+    expect(states.teamFeature).toMatchObject({ status: 'off', overridden: true })
+  })
+
+  it('passes instance unavailability through as the ceiling rather than hiding it as off', () => {
+    const capabilityFeature = definition({
+      id: 'capabilityFeature',
+      scopes: ['instance', 'team'],
+      requires: { capabilities: { all: ['kv'] } },
+    })
+    const states = resolveTeamFeatureStates({
+      definitions: [capabilityFeature],
+      cells: [{ id: 'cell-a', capabilities: null }],
+      teamOverrides: { capabilityFeature: true },
+    })
+    expect(states.capabilityFeature).toMatchObject({
+      status: 'unavailable',
+      reason: { code: 'capability_unknown' },
+      overridden: true,
+    })
+  })
+
+  it('keeps beta and labs features opt-in per team even when the instance ceiling is enabled', () => {
+    const beta = definition({
+      id: 'betaFeature',
+      stage: 'beta',
+      default: false,
+      scopes: ['instance', 'team'],
+    })
+    const definitions = [beta]
+    const enabledCeiling = {
+      definitions,
+      cells: [capableCell],
+      overrides: { betaFeature: true },
+    }
+    expect(resolveTeamFeatureStates(enabledCeiling).betaFeature).toMatchObject({
+      status: 'off',
+      overridden: false,
+    })
+    expect(
+      resolveTeamFeatureStates({ ...enabledCeiling, teamOverrides: { betaFeature: true } })
+        .betaFeature
+    ).toMatchObject({ status: 'on', overridden: true })
+  })
+})
+
 describe('feature definition validation', () => {
   it('rejects duplicate feature ids', () => {
     expect(() =>
@@ -470,6 +554,15 @@ describe('feature definition validation', () => {
         validateFeatureDefinitions([definition({ id: 'x', stage, default: false })])
       ).not.toThrow()
     }
+  })
+
+  it('requires instance as the first scope because it is the ceiling', () => {
+    expect(() =>
+      validateFeatureDefinitions([definition({ id: 'x', scopes: ['team', 'instance'] })])
+    ).toThrow(/instance must be the first scope/)
+    expect(() =>
+      validateFeatureDefinitions([definition({ id: 'x', scopes: ['instance', 'team'] })])
+    ).not.toThrow()
   })
 
   it('rejects unknown dependency ids', () => {

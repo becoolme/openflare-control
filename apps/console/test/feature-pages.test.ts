@@ -22,14 +22,18 @@ afterEach(() => {
 describe('feature outcome pages', () => {
   it('names the disabled feature and links to its settings section', () => {
     const wrapper = mount(FeatureOffPage)
-    expect(wrapper.text()).toContain('The apps feature is turned off for this installation.')
+    expect(wrapper.text()).toContain(
+      'The apps feature is turned off for this installation or active team.'
+    )
     expect(wrapper.get('a[href="/settings/features"]').text()).toBe('Open feature settings')
   })
 
   it('does not trust an unknown feature query value', () => {
     featureQuery = `apps";alert(1);//`
     const wrapper = mount(FeatureOffPage)
-    expect(wrapper.text()).toContain('The selected feature is turned off for this installation.')
+    expect(wrapper.text()).toContain(
+      'The selected feature is turned off for this installation or active team.'
+    )
     expect(wrapper.text()).not.toContain('alert')
   })
 

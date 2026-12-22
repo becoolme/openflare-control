@@ -20,6 +20,7 @@ import {
   withAdvisoryLocks,
 } from '../context.js'
 import { cellCapabilityMissingError } from '../../capabilityMissing.js'
+import { filterRowsForTeamFeature } from '../../featureGates.js'
 import { enqueueOfSqlDrop } from './ofSqlDrop.js'
 
 const messageRetentionPeriodSeconds = z.number().int().min(60).max(1_209_600)
@@ -226,7 +227,13 @@ export function registerQueueService(app: Hono, deps: AdminDeps): void {
         order by team_id, name`,
       [c.req.param('cellId'), team ?? null]
     )
-    return c.json({ data: { queues: list } })
+    return c.json({
+      data: {
+        queues: filterRowsForTeamFeature(deps.featureFlags, 'queues', list, (row) =>
+          typeof row.team_id === 'string' ? row.team_id : null
+        ),
+      },
+    })
   })
 
   app.post('/api/v1/cells/:cellId/queues', async (c) => {

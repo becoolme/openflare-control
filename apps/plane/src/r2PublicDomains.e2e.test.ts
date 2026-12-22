@@ -381,6 +381,56 @@ maybe('R2 public bucket domain ownership', () => {
     expect(await publishedHostnames()).not.toContain(reserved)
   })
 
+  it('skips the legacy-domain sweep only for teams whose public access feature is off', async () => {
+    const bucket = `teamgate-${suffix}`
+    expect((await createBucket(teamB, bucket)).status).toBe(201)
+    expect(
+      (await call('PUT', `${base}/r2/buckets/${bucket}/public-access`, { enabled: true })).status
+    ).toBe(200)
+    const {
+      rows: [bucketRow],
+    } = await pool.query('select bucket_id, team_id from plane_r2_buckets where bucket_name=$1', [
+      bucket,
+    ])
+    const workerId = r2PublicWorkerId(bucketRow as { bucket_id: string; team_id: string })
+    const legacy = `legacy-teamgate-${suffix}.${BASE_DOMAIN}`
+    await pool.query(
+      `insert into plane_hostnames(id,hostname,worker_id,status,kind,team_id)
+       values($1,$2,$3,'VERIFIED','MANAGED',$4)`,
+      [randomUUID(), legacy, workerId, teamB]
+    )
+    const featureFlags = (off: boolean) => ({
+      isOn: () => true,
+      isOff: () => false,
+      isTeamOff: (feature: string, team: string) =>
+        off && feature === 'r2PublicAccess' && team === teamB,
+    })
+
+    const skipped = await sweepLegacyR2PublicDomainClaims({
+      pool,
+      signing,
+      defaultWorkerDomain: BASE_DOMAIN,
+      cellId: cell,
+      featureFlags: featureFlags(true),
+    })
+    expect(skipped).toEqual({ candidates: 0, cells: 0, downgraded: 0, published: 0, failed: 0 })
+    expect(await claim(legacy)).toMatchObject({ status: 'VERIFIED', kind: 'MANAGED' })
+
+    const swept = await sweepLegacyR2PublicDomainClaims({
+      pool,
+      signing,
+      defaultWorkerDomain: BASE_DOMAIN,
+      cellId: cell,
+      featureFlags: featureFlags(false),
+    })
+    expect(swept).toEqual({ candidates: 1, cells: 1, downgraded: 1, published: 1, failed: 0 })
+    expect(await claim(legacy)).toMatchObject({
+      status: 'PENDING',
+      kind: 'CUSTOM',
+      verification_token: expect.any(String),
+    })
+  })
+
   it('marks the public worker version superseded while public access is off', async () => {
     const bucket = `state-${suffix}`
     expect((await createBucket(teamA, bucket)).status).toBe(201)

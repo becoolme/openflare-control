@@ -7,6 +7,14 @@ restarting services. Keep deployment wiring, bootstrap secrets, and hard
 safety limits in deployment configuration. Document any unavoidable restart
 and the reason. See [configuration inventory](docs/runtime-settings.md).
 
+Register every new optional feature in the control feature registry with all
+surfaces it owns (navigation, console routes, API routes, background jobs and
+MCP tools). Keep deliberately shared or core API routes classified in the
+plane core-route inventory. Team-scoped features must resolve resource ids
+back to their owning team for admission, skip that team in feature-owned
+jobs and filter rows in cell-wide aggregate reads; see
+docs/runtime-settings.md.
+
 ## Upgrades outside the database
 
 An upgrade must bring an existing install to the state a fresh install of the

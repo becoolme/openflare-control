@@ -49,3 +49,17 @@ export function consoleRouteFeatureIds(path: string): OfFeatureId[] {
     definition.owns.consoleRoutes.some((template) => consoleRouteTemplateMatches(template, path))
   ).map((definition) => definition.id)
 }
+
+/** Feature ownership for a concrete route. Registry path templates are the
+ *  canonical inventory; page metadata covers ownership a path cannot express. */
+export function ownedConsoleFeatures(to: { path: string; meta?: unknown }): OfFeatureId[] {
+  const ids = consoleRouteFeatureIds(to.path)
+  const metaFeature = (to.meta as { feature?: unknown } | undefined)?.feature
+  if (
+    typeof metaFeature === 'string' &&
+    isKnownFeatureId(metaFeature) &&
+    !ids.includes(metaFeature)
+  )
+    ids.push(metaFeature)
+  return ids
+}

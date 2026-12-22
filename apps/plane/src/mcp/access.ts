@@ -234,6 +234,17 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'GET /api/v1/system/settings': authzUnavailable,
   'PUT /api/v1/system/settings': authzUnavailable,
   'GET /api/v1/features': reviewedAllowed,
+  'GET /api/v1/teams/:teamId/features': reviewedAllowed,
+  'GET /api/v1/teams/:teamId/features/:id/impact': {
+    available: false,
+    reason:
+      'team feature impact previews are part of feature switching, which changes authorization-relevant platform capabilities, so they are not available via MCP',
+  },
+  'PUT /api/v1/teams/:teamId/features/:id': {
+    available: false,
+    reason:
+      'team feature switches change authorization-relevant platform capabilities and require interactive team-owner governance, so they are not available via MCP',
+  },
   'GET /api/v1/system/features/:id/impact': {
     available: false,
     reason:

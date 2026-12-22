@@ -1,5 +1,6 @@
 import type { Hono } from 'hono'
 import { type AdminDeps, maskOrigin, rows } from '../context.js'
+import { filterRowsForTeamFeature } from '../../featureGates.js'
 import { registerD1Service } from './d1.js'
 import { registerHyperdriveService } from './hyperdrive.js'
 import { registerK2Service } from './k2.js'
@@ -96,6 +97,24 @@ export function registerServices(app: Hono, deps: AdminDeps): void {
         order by name`,
       scope
     )
+    const teamOf = (row: Record<string, unknown>) =>
+      typeof row.team_id === 'string' ? row.team_id : null
+    // The catalog itself is shared binding inventory and stays reachable,
+    // but rows owned by a team where the primitive is hidden must not leak
+    // back into cell-wide or another team's catalog view.
+    const visibleQueues = filterRowsForTeamFeature(deps.featureFlags, 'queues', queues, teamOf)
+    const visibleWorkflows = filterRowsForTeamFeature(
+      deps.featureFlags,
+      'workflows',
+      workflows,
+      teamOf
+    )
+    const visibleHyperdrive = filterRowsForTeamFeature(
+      deps.featureFlags,
+      'hyperdrive',
+      hyperdrive,
+      teamOf
+    )
     return c.json({
       data: {
         d1: d1.map((r) => ({
@@ -131,7 +150,7 @@ export function registerServices(app: Hono, deps: AdminDeps): void {
             permissionWrite: true,
           },
         })),
-        queues: queues.map((r) => ({
+        queues: visibleQueues.map((r) => ({
           queueId: r.queue_id,
           name: r.name,
           teamId: r.team_id,
@@ -146,7 +165,7 @@ export function registerServices(app: Hono, deps: AdminDeps): void {
               : { deliveryDelaySeconds: r.delivery_delay_seconds }),
           },
         })),
-        workflows: workflows.map((r) => ({
+        workflows: visibleWorkflows.map((r) => ({
           workflowId: r.workflow_id,
           bindingName: r.binding,
           configEtag: r.config_etag,
@@ -179,7 +198,7 @@ export function registerServices(app: Hono, deps: AdminDeps): void {
             permissionWrite: true,
           },
         })),
-        hyperdrive: hyperdrive.map((r) => ({
+        hyperdrive: visibleHyperdrive.map((r) => ({
           hyperdriveId: r.hyperdrive_id,
           teamId: r.team_id,
           name: r.name,

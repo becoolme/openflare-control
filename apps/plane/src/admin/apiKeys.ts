@@ -468,6 +468,20 @@ export function staticScopeRequirement(
   ) {
     return none
   }
+  // Team feature governance is master/admin or team-owner interactive
+  // governance, never an API-key operation. The bare effective-state read
+  // remains the scoped `features:read` surface through the generic mapping.
+  if (
+    segments.length > 5 &&
+    segments[0] === 'api' &&
+    segments[1] === 'v1' &&
+    segments[2] === 'teams' &&
+    segments[3] === PARAM &&
+    segments[4] === 'features'
+  ) {
+    return none
+  }
+
   const cellPath =
     segments.length >= 4 && segments[0] === 'api' && segments[1] === 'v1' && segments[2] === 'cells'
 

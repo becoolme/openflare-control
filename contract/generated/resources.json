@@ -5075,7 +5075,22 @@
           "typed": true
         },
         {
+          "key": "GET /api/v1/teams/{teamId}/features",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/teams/{teamId}/features/{id}/impact",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "PUT /api/v1/system/features/{id}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "PUT /api/v1/teams/{teamId}/features/{id}",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
         }
@@ -5102,7 +5117,15 @@
         "derived.operation.PUT_api_v1_system_features_id.body.revision.min",
         "derived.operation.PUT_api_v1_system_features_id.body.revision.null",
         "derived.operation.PUT_api_v1_system_features_id.body.revision.omit",
-        "derived.operation.PUT_api_v1_system_features_id.body.revision.wrong-type"
+        "derived.operation.PUT_api_v1_system_features_id.body.revision.wrong-type",
+        "derived.operation.PUT_api_v1_teams_teamId_features_id.body.enabled.null",
+        "derived.operation.PUT_api_v1_teams_teamId_features_id.body.enabled.omit",
+        "derived.operation.PUT_api_v1_teams_teamId_features_id.body.enabled.wrong-type",
+        "derived.operation.PUT_api_v1_teams_teamId_features_id.body.revision.below-min",
+        "derived.operation.PUT_api_v1_teams_teamId_features_id.body.revision.min",
+        "derived.operation.PUT_api_v1_teams_teamId_features_id.body.revision.null",
+        "derived.operation.PUT_api_v1_teams_teamId_features_id.body.revision.omit",
+        "derived.operation.PUT_api_v1_teams_teamId_features_id.body.revision.wrong-type"
       ]
     },
     {
