@@ -19,7 +19,7 @@ const feature = computed(() => {
       {{ t('featureOff.body', { feature }) }}
     </p>
     <div style="display: flex; gap: 14px; align-items: center; flex-wrap: wrap">
-      <NuxtLink class="lnk" to="/settings#features">{{ t('featureOff.openSettings') }}</NuxtLink>
+      <NuxtLink class="lnk" to="/settings/features">{{ t('featureOff.openSettings') }}</NuxtLink>
       <NuxtLink class="lnk" to="/workers">{{ t('featureOff.back') }}</NuxtLink>
     </div>
   </section>

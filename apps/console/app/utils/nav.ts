@@ -55,6 +55,7 @@ export const CRUMB_LABEL_KEYS: Record<string, string> = {
   deployments: 'crumbs.deployments',
   domains: 'crumbs.domains',
   'durable objects': 'crumbs.durableObjects',
+  features: 'crumbs.features',
   files: 'crumbs.files',
   hosts: 'crumbs.hosts',
   hyperdrive: 'crumbs.hyperdrive',
@@ -157,6 +158,7 @@ export const NAV_SETTINGS: readonly NavItem[] = [
   { key: 'Cells', label: 'Cells', to: '/cells' },
   { key: 'Hosts', label: 'Hosts', to: '/hosts' },
   { key: 'Backups', label: 'Backups', to: '/backups' },
+  { key: 'Features', label: 'Features', to: '/settings/features' },
   { key: 'API Keys', label: 'API Keys', to: '/api-keys' },
   { key: 'Audit', label: 'Audit log', to: '/audit' },
 ]
