@@ -4406,10 +4406,8 @@ export const en = {
     'Unavailable because the {check} pipeline is not installed.',
   'featuresSettings.reason.capabilityMissing':
     'Unavailable because no cell reports the required capability: {capabilities}.',
-  'featuresSettings.reason.capabilityUnknown':
-    'Unavailable while waiting for capability reports from: {cells}.',
-  'featuresSettings.reason.capabilityUnknownEmpty':
-    'Unavailable because no cell has reported its capabilities yet.',
+  'featuresSettings.reason.capabilityUnknown': 'Waiting for capability reports from: {cells}.',
+  'featuresSettings.reason.capabilityUnknownEmpty': 'No cell has reported its capabilities yet.',
   'featuresSettings.howToEnable': 'How to enable',
   'featuresSettings.reset': 'Reset to default',
   'featuresSettings.resetDone': '{name} reset to its default',

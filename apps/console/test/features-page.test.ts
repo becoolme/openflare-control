@@ -172,6 +172,24 @@ describe('features settings page', () => {
     ).toBe(true)
   })
 
+  it('shows an unknown capability answer as checking without a remediation link', async () => {
+    installApi([
+      feature('apps', {
+        status: 'unavailable',
+        reason: { code: 'capability_unknown', cells: ['cell-a'] },
+      }),
+    ])
+    const wrapper = await mountPage()
+    const row = wrapper.get('[data-test="feature-row-apps"]')
+    expect(row.text()).toContain('Checking…')
+    expect(row.text()).toContain('Waiting for capability reports from: cell-a')
+    expect(row.text()).not.toContain('How to enable')
+    expect(row.find('a').exists()).toBe(false)
+    expect(
+      (wrapper.get('[data-test="switch-feature-apps"]').element as HTMLButtonElement).disabled
+    ).toBe(true)
+  })
+
   it('does not present empty sections as known state when the first read fails', async () => {
     apiMock.mockImplementation(async () => {
       throw new Error('plane unavailable')

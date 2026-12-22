@@ -4211,8 +4211,8 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'featuresSettings.reason.notInstalled': '由于未安装 {check} 流水线而不可用。',
   'featuresSettings.reason.capabilityMissing':
     '由于没有 Cell 报告所需能力 {capabilities} 而不可用。',
-  'featuresSettings.reason.capabilityUnknown': '在等待以下 Cell 报告能力时不可用：{cells}。',
-  'featuresSettings.reason.capabilityUnknownEmpty': '尚无 Cell 报告能力，因此不可用。',
+  'featuresSettings.reason.capabilityUnknown': '正在等待以下 Cell 报告能力：{cells}。',
+  'featuresSettings.reason.capabilityUnknownEmpty': '尚无 Cell 报告能力。',
   'featuresSettings.howToEnable': '如何启用',
   'featuresSettings.reset': '重置为默认',
   'featuresSettings.resetDone': '已将 {name} 重置为默认',

@@ -4220,8 +4220,8 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'featuresSettings.reason.notInstalled': '由於未安裝 {check} 流水線而不可用。',
   'featuresSettings.reason.capabilityMissing':
     '由於沒有 Cell 回報所需能力 {capabilities} 而不可用。',
-  'featuresSettings.reason.capabilityUnknown': '在等待以下 Cell 回報能力時不可用：{cells}。',
-  'featuresSettings.reason.capabilityUnknownEmpty': '尚無 Cell 回報能力，因此不可用。',
+  'featuresSettings.reason.capabilityUnknown': '正在等待以下 Cell 回報能力：{cells}。',
+  'featuresSettings.reason.capabilityUnknownEmpty': '尚無 Cell 回報能力。',
   'featuresSettings.howToEnable': '如何啟用',
   'featuresSettings.reset': '重設為預設',
   'featuresSettings.resetDone': '已將 {name} 重設為預設',

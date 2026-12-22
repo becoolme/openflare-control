@@ -193,8 +193,14 @@ onMounted(async () => {
   await loadFeatures()
 })
 
+function capabilityChecking(feature: AdminFeature): boolean {
+  return feature.status === 'unavailable' && feature.reason?.code === 'capability_unknown'
+}
+
 function statusText(feature: AdminFeature): string {
-  if (activeWriteId.value === feature.id) return t('featuresSettings.checking')
+  if (activeWriteId.value === feature.id || capabilityChecking(feature)) {
+    return t('featuresSettings.checking')
+  }
   if (feature.status === 'on') return t('featuresSettings.status.on')
   if (feature.status === 'off') {
     return feature.overridden
@@ -204,9 +210,9 @@ function statusText(feature: AdminFeature): string {
   return t('featuresSettings.status.unavailable')
 }
 
-function statusTone(feature: AdminFeature): 'ok' | 'warn' | 'neu' {
+function statusTone(feature: AdminFeature): 'ok' | 'warn' | 'info' | 'neu' {
   if (feature.status === 'on') return 'ok'
-  if (feature.status === 'unavailable') return 'warn'
+  if (feature.status === 'unavailable') return capabilityChecking(feature) ? 'info' : 'warn'
   return 'neu'
 }
 
@@ -477,6 +483,7 @@ const impactCountEntries = computed(() => {
                 <p v-if="feature.status === 'unavailable' && feature.reason" class="feature-reason">
                   {{ reasonText(feature.reason) }}
                   <a
+                    v-if="feature.reason.code !== 'capability_unknown'"
                     :href="FEATURE_HELP_URL"
                     target="_blank"
                     rel="noopener noreferrer"
