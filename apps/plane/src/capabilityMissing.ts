@@ -18,10 +18,9 @@ export class CellCapabilityMissingError extends OfControlError {
     const missing = [...new Set(input.missing)]
     super(
       409,
-      input.message ??
-        (input.capabilities == null
-          ? `Cell ${input.cellId} has not reported its capabilities yet (required: ${missing.join(', ')}); retry once its cell controller has acknowledged a publication`
-          : `Cell ${input.cellId} lacks capabilities: ${missing.join(', ')}`),
+      input.capabilities == null
+        ? `Cell ${input.cellId} has not reported its capabilities yet (required: ${missing.join(', ')}); retry once its cell controller has acknowledged a publication`
+        : (input.message ?? `Cell ${input.cellId} lacks capabilities: ${missing.join(', ')}`),
       'OF_CELL_CAPABILITY_MISSING'
     )
     this.name = 'CellCapabilityMissingError'

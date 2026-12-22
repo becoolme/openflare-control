@@ -117,7 +117,7 @@ describe('errorResponse', () => {
     const app = new Hono()
     app.onError((error, c) => errorResponse(c, error))
     app.get('/capability-unknown', () => {
-      throw cellCapabilityMissingError('cell-b', ['containers'], null)
+      throw cellCapabilityMissingError('cell-b', ['containers'], null, 'Cell lacks containers')
     })
 
     const res = await app.request('/capability-unknown')
