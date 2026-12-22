@@ -7,6 +7,21 @@ restarting services. Keep deployment wiring, bootstrap secrets, and hard
 safety limits in deployment configuration. Document any unavoidable restart
 and the reason. See [configuration inventory](docs/runtime-settings.md).
 
+## Upgrades outside the database
+
+An upgrade must bring an existing install to the state a fresh install of the
+target release would have, without operator action. A preflight failure is a
+last resort for values that cannot be derived, not an upgrade path. When a
+change adds an env key, secret, secret file, volume, rendered config or
+host-level piece, give it an automatic path for existing installs: generate
+it in the updater (`generatedSecrets` in
+`apps/updater/release-requirements.json`), derive it in
+`scripts/all-in-one-reconcile.mjs`, or make absence behave like the fresh
+install. Record every installer-written env key in
+`scripts/upgrade/env-sources.json`; `scripts/test/upgrade-env-sources.test.mjs`
+fails until it is declared and consistent. Tracked in
+becoolme/openflare-control#2283.
+
 ## Console loading states
 
 Every console view that reads data shows `UiSkeleton`, `UiSkeletonRows` or
