@@ -245,7 +245,7 @@ async function revokeSecretHook(hookId: string) {
 
       <p class="muted" style="font-size: 12.5px; margin: 0">
         {{ t('deployHook.authHint', { scope: scopeHint }) }}
-        <NuxtLink to="/api-keys">API keys</NuxtLink>
+        <NuxtLink to="/api-keys">{{ t('apiKeys.title') }}</NuxtLink>
       </p>
 
       <div

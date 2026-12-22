@@ -32,7 +32,7 @@ interface TeamInfo {
   role: 'viewer' | 'deployer' | 'owner'
 }
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 const keys = ref<MemberApiKey[]>([])
 // The plane's GET response supplies the accepted member-usable scopes so this
@@ -236,7 +236,7 @@ async function copyToken() {
     note.value = ''
   }
 }
-const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : '—')
+const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString(locale.value) : '—')
 const scopeText = (key: MemberApiKey) =>
   key.scopes.includes('*') ? t('apiKeys.allResourceScopes') : key.scopes.join(', ')
 const teamText = (key: MemberApiKey) =>
@@ -257,9 +257,9 @@ const teamText = (key: MemberApiKey) =>
       role="alert"
       style="color: var(--err)"
       >{{ error }}
-      <UiButton v-if="initialLoadFailed" size="sm" :disabled="busy" @click="loadAll"
-        >Reload</UiButton
-      ></p
+      <UiButton v-if="initialLoadFailed" size="sm" :disabled="busy" @click="loadAll">{{
+        t('apiKeys.reload')
+      }}</UiButton></p
     >
     <p v-else-if="note" ref="feedbackEl" tabindex="-1" class="pnl-note" role="status">{{ note }}</p>
     <UiSkeleton v-if="!loaded && !error" :lines="2" />
@@ -330,7 +330,12 @@ const teamText = (key: MemberApiKey) =>
             ><input v-model="restrictTeams" type="checkbox" />
             {{ t('apiKeys.restrictTeams') }}</label
           >
-          <div v-if="restrictTeams" class="checks" role="group" aria-label="Allowed teams">
+          <div
+            v-if="restrictTeams"
+            class="checks"
+            role="group"
+            :aria-label="t('apiKeys.allowedTeams')"
+          >
             <label v-for="team in teams" :key="team.teamId" class="check"
               ><input
                 :checked="selectedTeams.includes(team.teamId)"
@@ -341,7 +346,7 @@ const teamText = (key: MemberApiKey) =>
             >
           </div>
           <p v-if="restrictTeams && !teamsValid" class="key-error" role="alert">
-            Select at least one team, or turn off Restrict teams.
+            {{ t('apiKeys.hint.teams') }}
           </p>
           <label class="check"
             ><input v-model="restrictScopes" type="checkbox" />
@@ -351,7 +356,7 @@ const teamText = (key: MemberApiKey) =>
             v-if="restrictScopes"
             class="checks scope-checks"
             role="group"
-            aria-label="Allowed scopes"
+            :aria-label="t('apiKeys.allowedScopes')"
           >
             <label v-for="scope in availableScopes" :key="scope" class="check"
               ><input
@@ -363,7 +368,7 @@ const teamText = (key: MemberApiKey) =>
             >
           </div>
           <p v-if="restrictScopes && !scopesValid" class="key-error" role="alert">
-            Select at least one scope, or turn off Restrict scopes.
+            {{ t('apiKeys.hint.scopes') }}
           </p>
         </div>
         <div class="control-row">
