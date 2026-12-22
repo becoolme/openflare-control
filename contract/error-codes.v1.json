@@ -1185,6 +1185,11 @@
       "grandfathered": true
     },
     {
+      "code": "OF_FEATURE_DISABLED",
+      "meaning": "The requested API route belongs to an optional feature disabled by an instance administrator.",
+      "stability": "contract"
+    },
+    {
       "code": "OF_FEATURE_TOKEN",
       "meaning": "",
       "stability": "undecided",
