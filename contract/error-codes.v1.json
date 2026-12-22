@@ -1186,7 +1186,7 @@
     },
     {
       "code": "OF_FEATURE_DISABLED",
-      "meaning": "The operation belongs to an optional feature that is disabled or unavailable on this installation.",
+      "meaning": "The operation belongs to an optional feature that is explicitly disabled on this installation.",
       "stability": "contract"
     },
     {

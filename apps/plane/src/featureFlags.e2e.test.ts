@@ -206,6 +206,13 @@ maybe('feature overrides e2e', () => {
         method: 'ping',
       })
       expect(before.status).toBe(401)
+      const webhookBefore = await fixture.call(
+        'POST',
+        '/api/integrations/github/webhook',
+        { 'content-type': 'application/json' },
+        {}
+      )
+      expect(webhookBefore.body?.error?.code).not.toBe('OF_FEATURE_DISABLED')
 
       for (const feature of [
         'apps',
@@ -234,6 +241,28 @@ maybe('feature overrides e2e', () => {
       expect((await fixture.call('GET', '/api/v1/cells', admin)).status).toBe(200)
       expect((await fixture.call('GET', '/api/v1/features', admin)).status).toBe(200)
       expect((await fixture.call('GET', '/healthz', {})).status).toBe(200)
+
+      const webhookGated = await fixture.call(
+        'POST',
+        '/api/integrations/github/webhook',
+        { 'content-type': 'application/json' },
+        {}
+      )
+      expect(webhookGated.status).toBe(404)
+      expect(webhookGated.body.error).toMatchObject({
+        code: 'OF_FEATURE_DISABLED',
+        feature: 'gitDeploy',
+      })
+      for (const [method, path] of [
+        ['GET', '/api/internal/clusters/cell-a/of/desired'],
+        ['POST', '/api/internal/clusters/cell-a/of/meter/batch'],
+        ['POST', '/api/internal/git-deploy/jobs/claim'],
+        ['POST', '/api/internal/image-builds/jobs/claim'],
+      ] as const) {
+        const internal = await fixture.call(method, path, {}, method === 'POST' ? {} : undefined)
+        expect(internal.status, `${method} ${path}: ${internal.text}`).toBe(401)
+        expect(internal.body?.error?.code).not.toBe('OF_FEATURE_DISABLED')
+      }
 
       const reset = await fixture.call('PUT', '/api/v1/system/features/mcp', admin, {
         enabled: null,
