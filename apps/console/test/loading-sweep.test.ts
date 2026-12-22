@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Component } from 'vue'
+import { OF_FEATURE_DEFINITIONS } from 'openflare-control/features'
 import { createHarness, showsLoading, type Harness } from './support/consoleHarness'
 
 /**
@@ -123,6 +124,10 @@ const app = {
 
 /** Reads that only decide which cell, team, worker or app a page is about. */
 const CONTEXT: [RegExp, () => unknown][] = [
+  [
+    /\/api\/v1\/features$/,
+    () => ({ features: OF_FEATURE_DEFINITIONS.map(({ id }) => ({ id, on: true })) }),
+  ],
   [
     /\/api\/v1\/cells$/,
     () => ({

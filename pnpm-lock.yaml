@@ -139,6 +139,9 @@ importers:
       openflare-app-build:
         specifier: workspace:*
         version: link:../../packages/app-build
+      openflare-control:
+        specifier: workspace:*
+        version: link:../../packages/control
       pg:
         specifier: ^8.13.0
         version: 8.23.1

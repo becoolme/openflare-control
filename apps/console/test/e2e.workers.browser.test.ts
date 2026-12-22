@@ -290,7 +290,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
 
   it('list: the Container template card follows the cell containers capability', async () => {
     // capCell never reported capabilities: the opt-in Container card stays
-    // hidden, and the requires-gated cards are disabled just as the plane
+    // hidden, and the capability-gated cards are disabled just as the plane
     // refuses them -- an unreported cell supports no optional bit.
     const bare = await openPage('/workers', capCell)
     await bare.getByRole('button', { name: /^Hello World/ }).waitFor()

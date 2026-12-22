@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick } from 'vue'
+import type { OfFeatureId } from 'openflare-control/features'
 import type { GitSource, GitInstallationInfo, GitBuildVariable } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
@@ -185,9 +186,11 @@ interface WorkerTemplate {
   /** Cell capabilities the template's first version needs. Mirrors
    * templateRequiredCapabilities in the plane, which refuses the create. */
   requires?: string[]
-  /** Opt-in cell feature: the template is hidden, not just disabled, unless
-   * the active cell reports it enabled. */
-  feature?: string
+  /** Optional installation feature that must be on for this template. */
+  feature?: OfFeatureId
+  /** Hide the card while the active cell does not satisfy `requires`; most
+   *  templates stay visible but disabled with the missing capabilities named. */
+  hideUnlessRequirementsMet?: boolean
 }
 const allTemplates: WorkerTemplate[] = [
   {
@@ -221,7 +224,8 @@ const allTemplates: WorkerTemplate[] = [
     titleKey: 'workers.template.container.title',
     blurbKey: 'workers.template.container.blurb',
     requires: ['containers'],
-    feature: 'containers',
+    feature: 'workerContainers',
+    hideUnlessRequirementsMet: true,
   },
   {
     key: 'kv-d1',
@@ -235,6 +239,7 @@ const allTemplates: WorkerTemplate[] = [
     titleKey: 'workers.template.analytics.title',
     blurbKey: 'workers.template.analytics.blurb',
     requires: ['analyticsEngine'],
+    feature: 'analytics',
   },
   {
     key: 'r2',
@@ -258,10 +263,23 @@ const allTemplates: WorkerTemplate[] = [
   },
 ]
 
-const { has: cellHas } = useCellCapabilities()
+const features = useFeatures()
+void features.resolve()
+
+/** Capabilities the active cell lacks for a template. Unreported capabilities
+ * fail closed like the plane; only the cells request still loading is exempt. */
+const cellCapabilities = computed(
+  () => cells.value.find((c) => c.cellId === activeCell.value)?.capabilities ?? null
+)
+function templateRequirementsMet(template: WorkerTemplate): boolean {
+  return (template.requires ?? []).every((key) => cellCapabilities.value?.[key] === true)
+}
 const templates = computed(() =>
   allTemplates
-    .filter((template) => !template.feature || cellHas(template.feature))
+    .filter((template) => !template.feature || features.on(template.feature))
+    .filter(
+      (template) => !template.hideUnlessRequirementsMet || templateRequirementsMet(template)
+    )
     .map((template) => ({
       ...template,
       title: t(template.titleKey),
@@ -269,11 +287,6 @@ const templates = computed(() =>
     }))
 )
 
-/** Capabilities the active cell lacks for a template. Unreported capabilities
- * fail closed like the plane; only the cells request still loading is exempt. */
-const cellCapabilities = computed(
-  () => cells.value.find((c) => c.cellId === activeCell.value)?.capabilities ?? null
-)
 function templateMissing(t: WorkerTemplate): string[] {
   return missingTemplateCapabilities(t.requires, cellCapabilities.value, !cellsPending.value)
 }

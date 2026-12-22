@@ -864,22 +864,23 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     ])
   }
 
-  it('Apps needs standalone apps; the Container template needs containers', async () => {
-    // A cell with standalone apps lists Apps right after Workers.
+  it('Apps nav follows installation state; the Container template needs cell containers', async () => {
+    // One standalone-capable cell makes the installation-wide Apps feature available.
     const apps = await openPage('/workers')
     await apps.locator('.side [data-k="Apps"]').waitFor(T)
     await apps.context().close()
 
-    // A cell with worker containers only shows the template but not Apps.
+    // Navigation is installation-wide rather than an active-cell capability
+    // answer; the apps-capable cell above keeps Apps visible here too.
     const withCaps = await openPage('/workers', tplCell)
     await withCaps.getByRole('button', { name: /^Container/ }).waitFor(T)
-    expect(await withCaps.locator('.side [data-k="Apps"]').count()).toBe(0)
+    expect(await withCaps.locator('.side [data-k="Apps"]').count()).toBe(1)
     await withCaps.context().close()
 
     await setCaps(noCapCell, { kv: true, d1: true })
     const page = await openPage('/workers', noCapCell)
     await page.getByRole('button', { name: /^Hello World/ }).waitFor(T)
-    expect(await page.locator('.side [data-k="Apps"]').count()).toBe(0)
+    expect(await page.locator('.side [data-k="Apps"]').count()).toBe(1)
     expect(await page.locator('.side [data-k="Workflows"]').count()).toBe(1)
     expect(await page.getByRole('button', { name: /^Container/ }).count()).toBe(0)
     // Other templates the cell cannot run stay visible but disabled.

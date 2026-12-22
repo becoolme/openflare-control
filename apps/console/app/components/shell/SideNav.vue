@@ -10,16 +10,27 @@ const label = (item: NavItem) =>
   t(`nav.${item.key.replace(/\s+(\w)/g, (_match, letter: string) => letter.toUpperCase())}`)
 
 const props = defineProps<{ active?: NavKey }>()
-const { has } = useCellCapabilities()
-const enabled = (item: NavItem) =>
-  !item.requires ||
-  (typeof item.requires === 'string' ? has(item.requires) : item.requires.some((cap) => has(cap)))
-const groups = computed(() => NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter(enabled) })))
+const features = useFeatures()
+const auth = useConsoleAuth()
+void features.resolve()
+void auth.refresh()
+const enabled = (item: NavItem) => !item.feature || features.on(item.feature)
+const groups = computed(() =>
+  NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter(enabled) })).filter(
+    (group) => group.items.length > 0
+  )
+)
 const footer = NAV_FOOTER.filter((item) => item.key !== 'Settings')
 const settingsItem = NAV_FOOTER.find((item) => item.key === 'Settings')!
+const adminSettings = computed(() =>
+  auth.legacyBasicAuth.value || auth.principal.value?.kind === 'admin' ? NAV_SETTINGS : []
+)
 // Settings and its admin pages share one footer row; the pages open in a
 // popover above it so they stay visible at the bottom of the sidebar.
-const settingsPages: readonly NavItem[] = [{ ...settingsItem, label: 'General' }, ...NAV_SETTINGS]
+const settingsPages = computed<readonly NavItem[]>(() => [
+  { ...settingsItem, label: 'General' },
+  ...adminSettings.value,
+])
 const inSettings = computed(
   () => props.active === 'Settings' || NAV_SETTINGS.some((item) => item.key === props.active)
 )

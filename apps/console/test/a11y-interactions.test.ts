@@ -596,6 +596,7 @@ describe('R2PublicAccessDialog accessible names', () => {
 })
 
 describe('command palette keyboard interaction', () => {
+  const featureOn = ref<Record<string, boolean>>({})
   const cellRefs = {
     cells: ref([{ cellId: 'cell-1', status: 'ACTIVE' }]),
     cellId: ref('cell-1'),
@@ -613,6 +614,7 @@ describe('command palette keyboard interaction', () => {
   }
 
   beforeEach(() => {
+    featureOn.value = { apps: true, browserRun: true, analytics: true }
     routerPush.mockReset()
     cellRefs.cells.value = [{ cellId: 'cell-1', status: 'ACTIVE' }]
     cellRefs.cellId.value = 'cell-1'
@@ -632,6 +634,15 @@ describe('command palette keyboard interaction', () => {
       signOut: vi.fn(),
     }))
     vi.stubGlobal('useToasts', () => ({ err: vi.fn() }))
+    vi.stubGlobal('useFeatures', () => ({
+      on: (id: string) => featureOn.value[id] !== false,
+      status: (id: string) => (featureOn.value[id] === false ? 'off' : 'on'),
+      resolving: ref(false),
+      error: ref(null),
+      loaded: ref(true),
+      resolve: vi.fn(async () => undefined),
+      refresh: vi.fn(async () => undefined),
+    }))
     vi.stubGlobal('useState', (_key: string, init: () => unknown) => ref(init()))
     vi.stubGlobal('useTheme', () => ({ theme: ref('light'), toggleTheme: vi.fn() }))
     vi.stubGlobal(
@@ -676,6 +687,21 @@ describe('command palette keyboard interaction', () => {
   function paletteLinkLabels(dialog: HTMLElement) {
     return [...dialog.querySelectorAll('.pal-item')].map((el) => el.textContent ?? '')
   }
+
+  it('omits pages owned by a feature that is not on', async () => {
+    featureOn.value = { apps: false, browserRun: false, analytics: true }
+    const w = mount(TopBar, { attachTo: document.body, props: { crumbs: [] } })
+    await w.get('button.search').trigger('click')
+    await flushPromises()
+    const dialog = document.body.querySelector<HTMLElement>('.dlg')!
+    const labels = paletteLinkLabels(dialog).join('\n')
+    expect(labels).not.toContain('Apps')
+    expect(labels).not.toContain('Projects')
+    expect(labels).not.toContain('Browser Run')
+    expect(labels).toContain('Analytics Engine')
+    expect(labels).toContain('Workers')
+    w.unmount()
+  })
   function deferred<T>() {
     let resolve!: (value: T) => void
     let reject!: (reason?: unknown) => void

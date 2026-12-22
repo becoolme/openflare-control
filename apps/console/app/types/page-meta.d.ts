@@ -1,4 +1,5 @@
 import type { RouteLocationNormalizedLoaded } from 'vue-router'
+import type { OfFeatureId } from 'openflare-control/features'
 import type { Crumb, NavKey } from '../utils/nav'
 
 /**
@@ -17,6 +18,9 @@ declare module '#app' {
     nav?: NavKey
     /** Top bar crumbs after the team and environment switchers. */
     crumbs?: (route: CrumbRoute) => Crumb[]
+    /** Optional feature owning this page when the registry path templates
+     *  cannot express the ownership. */
+    feature?: OfFeatureId
   }
 }
 
