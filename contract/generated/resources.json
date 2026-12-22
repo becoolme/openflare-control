@@ -6641,6 +6641,11 @@
           "typed": true
         },
         {
+          "key": "GET /api/v1/teams/{teamId}/members",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "POST /api/v1/members",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true

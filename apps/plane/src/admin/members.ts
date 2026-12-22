@@ -4,6 +4,7 @@ import { OfControlError } from 'openflare-control'
 import { z } from 'zod'
 import {
   type AdminDeps,
+  isMaster,
   parse,
   readJson,
   rows,
@@ -14,6 +15,13 @@ import {
 import { auditHint } from '../audit.js'
 import { legacyBasicPermitted, revokePrincipalSessions } from './authSessions.js'
 import { MEMBER_CREDENTIAL_REQUIRES_SESSION, memberCredentialUsable } from '../mfa/store.js'
+import {
+  canDeployWithTeamRole,
+  canManageTeamWithRole,
+  lockedActiveTeamRole,
+  teamRoleSchema,
+  type TeamRole,
+} from '../teamRoles.js'
 
 interface Member {
   login: string
@@ -31,7 +39,7 @@ const loginSchema = z
   .string()
   .regex(/^[a-z][a-z0-9_-]{0,62}$/)
   .refine((value) => value !== 'admin')
-const roleSchema = z.enum(['viewer', 'deployer'])
+const roleSchema = teamRoleSchema
 
 /** Body of `POST /api/v1/members`. The issued credential is returned once. */
 export const createMemberInput = z.object({ login: loginSchema, teamId, role: roleSchema }).strict()
@@ -159,12 +167,42 @@ export async function authorizeMemberRoute(
     return
   // The report query checks the current team grant in its own snapshot.
   if (read && /^\/api\/v1\/teams\/[a-z0-9-]+\/usage$/.test(pathname)) return
+  // Team-owner governance reaches only the narrow team-policy patch. The
+  // teams handler rejects every other field for a member principal.
+  const teamPatchPath = pathname.match(/^\/api\/v1\/teams\/([a-z0-9-]+)$/)
+  if (teamPatchPath && c.req.method === 'PATCH') {
+    const role = await teamRole(deps, member.login, teamPatchPath[1]!)
+    if (role && canManageTeamWithRole(role) && !c.get('memberApiKey')) return
+    throw new OfControlError(
+      403,
+      'Changing team policy requires the team owner role with the member credential or a console session',
+      'OF_TEAM_OWNER_REQUIRED'
+    )
+  }
+  // Team membership governance is owner-only inside the team. Instance
+  // administrators enter the same handlers as the master principal; viewers
+  // and deployers never read the membership list or change a grant.
+  const teamMembersPath = pathname.match(
+    /^\/api\/v1\/teams\/([a-z0-9-]+)\/members(?:\/[a-z][a-z0-9_-]{0,62})?$/
+  )
+  if (teamMembersPath && ['GET', 'PUT', 'DELETE'].includes(c.req.method)) {
+    const role = await teamRole(deps, member.login, teamMembersPath[1]!)
+    // A personal `ofp_` key can carry team deployment scopes, but it must not
+    // become an authorization-management credential when its owner later
+    // becomes a team owner. Governance needs the member credential/session.
+    if (role && canManageTeamWithRole(role) && !c.get('memberApiKey')) return
+    throw new OfControlError(
+      403,
+      'Membership governance requires the team owner role with the member credential or a console session',
+      'OF_TEAM_OWNER_REQUIRED'
+    )
+  }
   // Traffic analytics: any grant reads; only deployers may change the Top
   // Paths opt-in.
   const analyticsPath = pathname.match(/^\/api\/v1\/teams\/([a-z0-9-]+)\/analytics(?:\/settings)?$/)
   if (analyticsPath) {
     const role = await teamRole(deps, member.login, analyticsPath[1]!)
-    if (role && (read || role === 'deployer')) return
+    if (role && (read || canDeployWithTeamRole(role))) return
     throw new OfControlError(403, 'Membership does not grant this operation')
   }
   // Alert list: the route filters to the member's own teams.
@@ -180,7 +218,7 @@ export async function authorizeMemberRoute(
   const projectPath = pathname.match(/^\/api\/v1\/teams\/([a-z0-9-]+)\/projects(?:\/[^]*)?$/)
   if (projectPath) {
     const role = await teamRole(deps, member.login, projectPath[1]!)
-    if (role && (read || role === 'deployer')) return
+    if (role && (read || canDeployWithTeamRole(role))) return
     throw new OfControlError(403, 'Membership does not grant this operation')
   }
   // Event catalog is static and secret-free.
@@ -198,7 +236,7 @@ export async function authorizeMemberRoute(
   )
   if (notificationPath) {
     const role = await teamRole(deps, member.login, notificationPath[1]!)
-    if (role && (read || role === 'deployer')) return
+    if (role && (read || canDeployWithTeamRole(role))) return
     throw new OfControlError(403, 'Membership does not grant this operation')
   }
   // Team log exports: any grant reads destination metadata and delivery state
@@ -207,7 +245,7 @@ export async function authorizeMemberRoute(
   const logExportPath = pathname.match(/^\/api\/v1\/teams\/([a-z0-9-]+)\/log-exports(?:\/[^]*)?$/)
   if (logExportPath) {
     const role = await teamRole(deps, member.login, logExportPath[1]!)
-    if (role && (read || role === 'deployer')) return
+    if (role && (read || canDeployWithTeamRole(role))) return
     throw new OfControlError(403, 'Membership does not grant this operation')
   }
   // Standalone containers and their team registry credentials: viewers read
@@ -241,7 +279,8 @@ export async function authorizeMemberRoute(
     )
     if (
       grant &&
-      ((read && !writeLikeRead) || (grant.role === 'deployer' && grant.allowed === true))
+      ((read && !writeLikeRead) ||
+        (canDeployWithTeamRole(String(grant.role)) && grant.allowed === true))
     )
       return
     throw new OfControlError(403, 'Membership does not grant this operation')
@@ -277,7 +316,7 @@ export async function authorizeMemberRoute(
       where t.login=$1 and w.cluster_id=$2 and w.id=$3`,
       [member.login, cell, worker]
     )
-    if (grant && (!deployer || grant.role === 'deployer')) {
+    if (grant && (!deployer || canDeployWithTeamRole(String(grant.role)))) {
       member.workerId = worker
       return
     }
@@ -289,13 +328,13 @@ export async function teamRole(
   deps: AdminDeps,
   login: string,
   team: string
-): Promise<string | null> {
+): Promise<TeamRole | null> {
   const [grant] = await rows(
     deps,
     'select role from plane_team_members where login=$1 and team_id=$2',
     [login, team]
   )
-  return grant ? String(grant.role) : null
+  return grant ? (String(grant.role) as TeamRole) : null
 }
 
 export function registerMembers(app: Hono, deps: AdminDeps) {
@@ -382,6 +421,19 @@ export function registerMembers(app: Hono, deps: AdminDeps) {
       from plane_members m left join plane_team_members t using(login) group by m.login order by m.login`
     )
     return c.json({ data: { members } })
+  })
+  app.get('/api/v1/teams/:teamId/members', async (c) => {
+    const id = c.req.param('teamId')
+    const [team] = await rows(deps, 'select team_id from plane_teams where team_id=$1', [id])
+    if (!team) throw new OfControlError(404, 'Team not found', 'OF_TEAM_NOT_FOUND')
+    const members = await rows(
+      deps,
+      `select tm.login,tm.role,m.revoked_at as "revokedAt"
+         from plane_team_members tm join plane_members m using(login)
+        where tm.team_id=$1 order by tm.login`,
+      [id]
+    )
+    return c.json({ data: { teamId: id, members } })
   })
   app.post(base, async (c) => {
     const body = parse(createMemberInput, await readJson(c))
@@ -487,27 +539,113 @@ export function registerMembers(app: Hono, deps: AdminDeps) {
   })
   app.put(grantPath, async (c) => {
     const body = parse(grantMemberRoleInput, await readJson(c))
+    const result = await withTransaction(deps, async (db) => {
+      const id = c.req.param('teamId')
+      const login = c.req.param('login')
+      const [team] = await rows(db, 'select team_id from plane_teams where team_id=$1 for update', [
+        id,
+      ])
+      if (!team) throw new OfControlError(404, 'Team or active member not found')
+      if (!isMaster(c)) {
+        const callerRole = await lockedActiveTeamRole(db, id, c.get('member')?.login ?? '')
+        if (!callerRole || !canManageTeamWithRole(callerRole))
+          throw new OfControlError(
+            403,
+            'Membership governance requires the team owner role with the member credential or a console session',
+            'OF_TEAM_OWNER_REQUIRED'
+          )
+      }
+      const [account] = await rows(
+        db,
+        'select login from plane_members where login=$1 and revoked_at is null for share',
+        [login]
+      )
+      if (!account) throw new OfControlError(404, 'Team or active member not found')
+      const [existing] = await rows(
+        db,
+        'select role from plane_team_members where team_id=$1 and login=$2 for update',
+        [id, login]
+      )
+      if (existing?.role === 'owner' && body.role !== 'owner' && !isMaster(c)) {
+        const [owners] = await rows(
+          db,
+          `select count(*)::int as count
+             from plane_team_members tm join plane_members m on m.login=tm.login and m.revoked_at is null
+            where tm.team_id=$1 and tm.role='owner'`,
+          [id]
+        )
+        if (Number(owners?.count ?? 0) === 1) {
+          throw new OfControlError(
+            409,
+            'The last team owner cannot be demoted by a team owner; an instance owner or admin can do it',
+            'OF_TEAM_LAST_OWNER'
+          )
+        }
+      }
+      const [grant] = await rows(
+        db,
+        `insert into plane_team_members(team_id,login,role) values ($1,$2,$3)
+         on conflict(login,team_id) do update set role=excluded.role returning role`,
+        [id, login, body.role]
+      )
+      return { grant, previousRole: existing?.role == null ? null : String(existing.role) }
+    })
     auditHint(c, {
+      teamId: c.req.param('teamId'),
       resourceKind: 'member',
       resourceId: c.req.param('login'),
-      details: { role: body.role },
+      details: { role: body.role, previousRole: result.previousRole },
     })
-    const [grant] = await rows(
-      deps,
-      `insert into plane_team_members(team_id,login,role)
-      select t.team_id,m.login,$3 from plane_teams t, plane_members m where t.team_id=$1 and m.login=$2 and m.revoked_at is null
-      on conflict(login,team_id) do update set role=excluded.role returning role`,
-      [c.req.param('teamId'), c.req.param('login'), body.role]
-    )
-    if (!grant) throw new OfControlError(404, 'Team or active member not found')
-    return c.json({ data: grant })
+    return c.json({ data: result.grant })
   })
   app.delete(grantPath, async (c) => {
-    auditHint(c, { resourceKind: 'member', resourceId: c.req.param('login') })
-    await rows(deps, 'delete from plane_team_members where team_id=$1 and login=$2', [
-      c.req.param('teamId'),
-      c.req.param('login'),
-    ])
+    const result = await withTransaction(deps, async (db) => {
+      const id = c.req.param('teamId')
+      const login = c.req.param('login')
+      const [team] = await rows(db, 'select team_id from plane_teams where team_id=$1 for update', [
+        id,
+      ])
+      if (!team) throw new OfControlError(404, 'Team not found', 'OF_TEAM_NOT_FOUND')
+      if (!isMaster(c)) {
+        const callerRole = await lockedActiveTeamRole(db, id, c.get('member')?.login ?? '')
+        if (!callerRole || !canManageTeamWithRole(callerRole))
+          throw new OfControlError(
+            403,
+            'Membership governance requires the team owner role with the member credential or a console session',
+            'OF_TEAM_OWNER_REQUIRED'
+          )
+      }
+      const [existing] = await rows(
+        db,
+        'select role from plane_team_members where team_id=$1 and login=$2 for update',
+        [id, login]
+      )
+      if (existing?.role === 'owner' && !isMaster(c)) {
+        const [owners] = await rows(
+          db,
+          `select count(*)::int as count
+             from plane_team_members tm join plane_members m on m.login=tm.login and m.revoked_at is null
+            where tm.team_id=$1 and tm.role='owner'`,
+          [id]
+        )
+        if (Number(owners?.count ?? 0) === 1) {
+          throw new OfControlError(
+            409,
+            'The last team owner cannot be removed by a team owner; an instance owner or admin can do it',
+            'OF_TEAM_LAST_OWNER'
+          )
+        }
+      }
+      if (existing)
+        await db.query('delete from plane_team_members where team_id=$1 and login=$2', [id, login])
+      return { previousRole: existing?.role == null ? null : String(existing.role) }
+    })
+    auditHint(c, {
+      teamId: c.req.param('teamId'),
+      resourceKind: 'member',
+      resourceId: c.req.param('login'),
+      details: { previousRole: result.previousRole },
+    })
     return c.json({ data: { removed: true } })
   })
 }

@@ -2,6 +2,7 @@ import type { Hono } from 'hono'
 import { staticScopeRequirement } from '../admin/apiKeys.js'
 import type { OpenApiDocument } from '../openapi/document.js'
 import type { CatalogOperation, ManagementCatalog } from './catalog.js'
+import { canDeployWithTeamRole } from '../teamRoles.js'
 
 /** Exact operation decision. Sensitive operations must carry an explicit one:
  * `available: false` is a hard MCP refusal; `available: true` records that a
@@ -129,6 +130,7 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'GET /api/v1/setup': authUnavailable,
   'POST /api/v1/setup/verify': authUnavailable,
   'POST /api/v1/setup/complete': authUnavailable,
+  'GET /api/v1/teams/:teamId/members': authUnavailable,
   'PUT /api/v1/teams/:teamId/members/:login': authUnavailable,
   'DELETE /api/v1/teams/:teamId/members/:login': authUnavailable,
   'POST /api/v1/auth/sign-in': authUnavailable,
@@ -595,9 +597,9 @@ function memberCanUse(operation: CatalogOperation, grants: readonly MemberGrant[
   const read = operation.method === 'GET'
   const path = operation.path
   const anyGrant = grants.length > 0
-  const deployer = grants.some((grant) => grant.role === 'deployer')
+  const deployer = grants.some((grant) => canDeployWithTeamRole(grant.role))
   const containerDeployer = grants.some(
-    (grant) => grant.role === 'deployer' && grant.allow_member_container_deploy === true
+    (grant) => canDeployWithTeamRole(grant.role) && grant.allow_member_container_deploy === true
   )
 
   if (

@@ -33,6 +33,10 @@ describe('member API key scope vocabulary', () => {
   it('accepts *, usable scopes and rejects every unreachable operator scope', () => {
     expect(memberApiKeyScopeShape.safeParse(['*']).success).toBe(true)
     expect(memberApiKeyScopeShape.safeParse(['containers:write']).success).toBe(true)
+    // Team owners govern memberships with the member credential/session only:
+    // no member-key scope, not even *, admits that authorization surface.
+    expect(memberApiKeyScopeShape.safeParse(['members:read']).success).toBe(false)
+    expect(memberApiKeyScopeShape.safeParse(['members:write']).success).toBe(false)
     const allowed = new Set<string>(['*', ...MEMBER_API_KEY_SCOPES])
     for (const resource of API_KEY_RESOURCES) {
       for (const action of ['read', 'write']) {

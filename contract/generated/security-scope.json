@@ -993,6 +993,13 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/teams/{teamId}/members",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/teams/{teamId}/mtls-certificates",
       "scopes": [
         "teamId"

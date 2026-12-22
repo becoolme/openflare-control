@@ -23,6 +23,7 @@ import {
   verifyInput,
   verifyOptionsInput,
 } from '../../admin/mfa.js'
+import { teamRoleSchema } from '../../teamRoles.js'
 import {
   completePasswordResetInput,
   requestPasswordResetInput,
@@ -537,7 +538,7 @@ export const identityContracts: Record<string, OperationContract> = {
   'POST /api/v1/invites': {
     summary: 'Invite someone to become a console user',
     description:
-      'Owner or admin only; inviting an admin needs an owner (403 OF_USERS_OWNER_REQUIRED). A member invitation may name one team (`teamRole` deployer or viewer, default viewer); an admin invitation cannot (admins reach every team). An email that already has a user is refused (409 OF_USER_EMAIL_TAKEN) unless the invitation adds a team grant to that member user. Returns the single-use `ofi_` token and link once; the link expires after seven days. With SMTP and CONSOLE_PUBLIC_ORIGIN configured the link is also emailed (`emailSent`). Audited as `invite.create`.',
+      'Owner or admin only; inviting an admin needs an owner (403 OF_USERS_OWNER_REQUIRED). A member invitation may name one team (`teamRole` viewer, deployer or owner, default viewer); an admin invitation cannot (admins reach every team). An email that already has a user is refused (409 OF_USER_EMAIL_TAKEN) unless the invitation adds a team grant to that member user. Returns the single-use `ofi_` token and link once; the link expires after seven days. With SMTP and CONSOLE_PUBLIC_ORIGIN configured the link is also emailed (`emailSent`). Audited as `invite.create`.',
     body: createInviteInput,
     status: 201,
     response: z.looseObject({
@@ -570,7 +571,7 @@ export const identityContracts: Record<string, OperationContract> = {
       platformRole: z.enum(['admin', 'member']),
       teamId: z.string().nullable(),
       teamName: z.string().nullable(),
-      teamRole: z.enum(['deployer', 'viewer']).nullable(),
+      teamRole: teamRoleSchema.nullable(),
       invitedBy: z.string(),
       expiresAt: z.string(),
       existingUser: z.boolean(),
@@ -588,9 +589,9 @@ export const identityContracts: Record<string, OperationContract> = {
   'POST /api/v1/auth/invites/accept': {
     summary: 'Accept an invitation as your existing member user',
     description:
-      "Console session of a member user whose email is the invitation's (403 OF_INVITE_EMAIL_MISMATCH otherwise). Adds the invitation's team grant; an existing deployer grant is never lowered. An invitation that grants nothing to the caller is refused (409 OF_INVITE_NOTHING_TO_ADD). Audited as `invite.accept`.",
+      "Console session of a member user whose email is the invitation's (403 OF_INVITE_EMAIL_MISMATCH otherwise). Adds the invitation's team grant; an existing grant is never lowered. An invitation that grants nothing to the caller is refused (409 OF_INVITE_NOTHING_TO_ADD). Audited as `invite.accept`.",
     body: acceptInviteAsUserInput,
-    response: z.looseObject({ teamId: z.string(), teamRole: z.enum(['deployer', 'viewer']) }),
+    response: z.looseObject({ teamId: z.string(), teamRole: teamRoleSchema }),
   },
   'POST /api/v1/auth/password-reset': {
     summary: 'Ask for a password reset link by email',

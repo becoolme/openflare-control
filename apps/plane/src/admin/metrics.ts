@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import type { Series, SeriesPoint } from '../metrics/types.js'
 import { type AdminDeps, isMaster, parse, readJson } from './context.js'
+import { canDeployWithTeamRole } from '../teamRoles.js'
 import { teamRole } from './members.js'
 import { pgAlertStateStore } from '../metrics/alerts.js'
 import { recordAudit } from '../audit.js'
@@ -211,7 +212,7 @@ export function registerMetricsRoutes(app: Hono, deps: AdminDeps): void {
     if (keyTeams && !keyTeams.includes(rule.teamId)) return null
     const role = await teamRole(deps, a.login, rule.teamId)
     if (role === null) return null
-    return role === 'deployer' ? 'write' : 'read'
+    return canDeployWithTeamRole(role) ? 'write' : 'read'
   }
 
   app.get('/api/v1/metrics/alert-rules', async (c) => {
@@ -247,11 +248,11 @@ export function registerMetricsRoutes(app: Hono, deps: AdminDeps): void {
           'OF_ALERT_RULES_GLOBAL_ADMIN_ONLY'
         )
     } else if (!a.admin) {
-      // The admin token writes rules for any team; members need the
-      // deployer role on the rule's own team.
+      // The admin token writes rules for any team; members need a
+      // deploy-capable role on the rule's own team.
       if (!a.login) throw forbiddenMemberRuleWrite()
       const role = await teamRole(deps, a.login, input.teamId)
-      if (role !== 'deployer') throw forbiddenMemberRuleWrite()
+      if (!role || !canDeployWithTeamRole(role)) throw forbiddenMemberRuleWrite()
     }
     const rule = await createAlertRule(deps.pool, input)
     await writeAlertRuleAudit(deps, c, 'alert_rule.create', rule)

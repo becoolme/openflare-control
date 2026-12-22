@@ -395,6 +395,23 @@ describe('destructive confirmations', () => {
     expect(wrapper.text()).toContain('Published revision 7')
   })
 
+  it('MemberWorker offers the deploy surface to a team owner but not to a viewer', () => {
+    for (const [role, offered] of [
+      ['owner', true],
+      ['deployer', true],
+      ['viewer', false],
+    ] as const) {
+      const wrapper = mount(MemberWorker, {
+        props: { cell: 'cell-1', team: 'team-1', name: 'shop', role },
+        global,
+      })
+      expect(button(wrapper, 'Open source editor') !== undefined, `${role} source editor`).toBe(
+        offered
+      )
+      wrapper.unmount()
+    }
+  })
+
   it('MemberWorker moves focus into the reload and publish confirmations and back', async () => {
     api.mockImplementation(async (path: string) => {
       if (path.endsWith('/deployment-state')) return { activeVersionId: 'v1' }

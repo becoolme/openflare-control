@@ -393,7 +393,8 @@ Report-based history starts on upgrade and is kept in the plane's SQLite metrics
 
 ### Personal access
 
-Administrators manage team memberships under Settings → Team members. A login can
+Instance administrators manage team memberships under Settings → Team members,
+and a team owner can manage the memberships of its own team. A login can
 hold different roles in different teams. The credential is shown once at creation
 or rotation and is not recoverable later. If that response is lost, an operator
 must rotate the member credential again and capture that response: rotation
@@ -408,15 +409,22 @@ mutations require `X-OpenFlare-Console-Request: 1`.
 | GET / POST   | `/api/v1/members`                              | List accounts and grants, or create with `{login, teamId, role}`                |
 | POST         | `/api/v1/members/{login}/rotate`               | Replace the credential and return the new value                                 |
 | DELETE       | `/api/v1/members/{login}`                      | Revoke all access and reserve the audit identity                                |
+| GET          | `/api/v1/teams/{team}/members`                 | List the memberships of one team                                                |
 | PUT / DELETE | `/api/v1/teams/{team}/members/{login}`         | Grant or change `{role}`, or remove the membership                              |
 | DELETE       | `/api/v1/members/{login}/mfa`                  | Clear the member's second factors (app, passkeys, recovery codes), end sessions |
 | GET          | `/api/v1/identity`, `/api/v1/identity/workers` | Introspect the caller's credential, or list the Workers visible to that member  |
 
 A `viewer` can read team Worker logs, metrics and deployment state. A `deployer`
-can also read Worker source and deploy code with the current configuration.
-Versions and publications attribute member deployments to `member:<login>`.
-A role change applies to subsequent requests. Publication also checks the
-credential and role inside its transaction.
+can also read Worker source and deploy code with the current configuration. A
+team `owner` inherits every deployer capability in that team and can also list
+and change that team's memberships and its member container-deploy policy.
+Team owners cannot create, rotate or revoke member accounts, manage console
+users, or change team quotas/plans; those stay with the instance owner/admin.
+See [the authorization inventory](security/authorization-inventory.md) for the full permission matrix,
+first-owner upgrade rule and ownership-transfer/last-owner rules. Versions and
+publications attribute member deployments to `member:<login>`. A role change
+applies to subsequent requests. Publication also checks the credential and role
+inside its transaction.
 
 ### Second factor
 
@@ -590,7 +598,7 @@ list is fixed at creation — keys have no update route):
 | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | `workers:read`, `workers:write`             | worker metrics/usage/deployment state/version source and `GET /api/v1/identity/workers`; deploy-source, cron run and deploy-hook actions |
 | `containers:read`, `containers:write`       | team containers and registry credentials (writes add the deployer role and the team's `allow_member_container_deploy` check)             |
-| `teams:read`, `teams:write`                 | team usage, traffic analytics and analytics settings                                                                                     |
+| `teams:read`, `teams:write`                 | team usage, traffic analytics and analytics settings (team-owner membership/team-policy governance is outside every member-key scope)    |
 | `projects:read`, `projects:write`           | team projects and project environments                                                                                                   |
 | `notifications:read`, `notifications:write` | metric alerts, alert rules, notification event types and team notification channels                                                      |
 | `log-exports:read`, `log-exports:write`     | team worker-log export configuration and delivery state                                                                                  |

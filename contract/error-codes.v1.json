@@ -2773,6 +2773,16 @@
       "grandfathered": true
     },
     {
+      "code": "OF_TEAM_LAST_OWNER",
+      "meaning": "A team owner attempted to remove or demote the team's last owner; ownership must be transferred first or the change made by an instance owner or admin.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_TEAM_OWNER_REQUIRED",
+      "meaning": "The operation is team-owner membership or team-policy governance: it requires the team owner role exercised with the member credential or a member console session. Viewers, deployers, members without a grant and member API keys cannot use it; an instance owner or admin can.",
+      "stability": "contract"
+    },
+    {
       "code": "OF_TEAM_NOT_FOUND",
       "meaning": "",
       "stability": "undecided",

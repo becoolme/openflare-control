@@ -29,7 +29,7 @@ interface KeyListResponse {
 }
 interface TeamInfo {
   teamId: string
-  role: 'viewer' | 'deployer'
+  role: 'viewer' | 'deployer' | 'owner'
 }
 
 const { t } = useI18n()

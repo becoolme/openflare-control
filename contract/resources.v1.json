@@ -576,6 +576,7 @@
         "DELETE /api/v1/members/{login}",
         "DELETE /api/v1/teams/{teamId}/members/{login}",
         "GET /api/v1/members",
+        "GET /api/v1/teams/{teamId}/members",
         "POST /api/v1/members",
         "POST /api/v1/members/{login}/rotate",
         "PUT /api/v1/teams/{teamId}/members/{login}"

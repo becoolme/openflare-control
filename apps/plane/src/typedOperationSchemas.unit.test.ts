@@ -300,8 +300,9 @@ describe('P1 typed operation input schemas', () => {
     ).toBe(false)
     expect(
       createMemberInput.safeParse({ login: 'alice', teamId: 'team-1', role: 'owner' }).success
-    ).toBe(false)
+    ).toBe(true)
     expect(grantMemberRoleInput.safeParse({ role: 'deployer' }).success).toBe(true)
+    expect(grantMemberRoleInput.safeParse({ role: 'owner' }).success).toBe(true)
     expect(grantMemberRoleInput.safeParse({ role: 'admin' }).success).toBe(false)
   })
 

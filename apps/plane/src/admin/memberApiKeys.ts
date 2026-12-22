@@ -101,6 +101,8 @@ const POLICY_LOCK_KEY = 'member-api-key-policy'
  *   (writes additionally require a deployer grant and the team's
  *   `allow_member_container_deploy`).
  * - `teams` read/write: team usage, traffic analytics and analytics settings.
+ *   Team-owner membership and team-policy governance is deliberately outside
+ *   every scope (including `*`); it needs the member credential/session.
  * - `projects` read/write: team projects and their environments.
  * - `notifications` read/write: metric alerts, alert rules, event types and
  *   team notification channels.

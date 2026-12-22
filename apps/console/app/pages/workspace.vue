@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { confirmDirtyDiscard, dirtyGuardActive } from '~/composables/useDirtyGuard'
+import { useI18n } from '~/composables/useI18n'
 
 definePageMeta({ layout: false })
+const { t } = useI18n()
 const auth = useConsoleAuth()
 const toasts = useToasts()
 const signingOut = ref(false)
@@ -21,10 +23,14 @@ interface Worker {
   teamId: string
   workerId: string
   name: string
-  role: 'viewer' | 'deployer'
+  role: 'viewer' | 'deployer' | 'owner'
+}
+interface TeamGrant {
+  teamId: string
+  role: 'viewer' | 'deployer' | 'owner'
 }
 const { data, error, pending, refresh } = useLazyAsyncData('member-workers', () =>
-  consoleApi<{ workers: Worker[]; teams: {teamId:string}[] }>('/api/v1/identity/workers')
+  consoleApi<{ workers: Worker[]; teams: TeamGrant[] }>('/api/v1/identity/workers')
 )
 const id = ref('')
 const worker = computed(() => data.value?.workers.find((w) => w.workerId === id.value))
@@ -37,8 +43,9 @@ watch(
   { immediate: true }
 )
 const selectedTeam=ref('')
+const ownedTeams = computed(() => data.value?.teams.filter((team) => team.role === 'owner') ?? [])
 watch(data, (value)=>{
-  if(!value?.teams?.some(t=>t.teamId===selectedTeam.value))selectedTeam.value=value?.teams?.[0]?.teamId ?? ''
+  if(!value?.teams?.some((team) => team.teamId === selectedTeam.value))selectedTeam.value=value?.teams?.[0]?.teamId ?? ''
 },{immediate:true})
 // Switching workers remounts the editor (keyed by workerId), so picking
 // another worker discards unsaved edits exactly like a team/cell switch.
@@ -114,6 +121,12 @@ function guardWorkerSelection(value: unknown) {
       >
     </div>
     <TeamMonthlyUsage v-if="selectedTeam" :key="selectedTeam" :team="selectedTeam" />
+    <template v-if="ownedTeams.length">
+      <div class="pnl-h">
+        <h2 class="pnl-t">{{ t('workspace.teamMembership.title') }}</h2>
+      </div>
+      <TeamOwnerMembers v-for="team in ownedTeams" :key="team.teamId" :team="team.teamId" />
+    </template>
     <SecurityTwoFactor />
     <SecurityApiKeys />
     <SecuritySessions />

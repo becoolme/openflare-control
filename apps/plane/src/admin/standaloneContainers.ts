@@ -1823,7 +1823,7 @@ export async function assertMemberContainerDeployGrant(
        join plane_team_members t on t.login = m.login
        join plane_teams tm on tm.team_id = t.team_id
       where m.login=$1 and m.credential_hash=$2 and m.revoked_at is null
-        and t.team_id=$3 and t.role='deployer' and tm.allow_member_container_deploy
+        and t.team_id=$3 and t.role in ('deployer','owner') and tm.allow_member_container_deploy
       for share of m, t, tm`,
     [member.login, member.credentialHash, team]
   )
