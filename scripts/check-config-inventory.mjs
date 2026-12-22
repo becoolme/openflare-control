@@ -2,10 +2,10 @@
 /** I/pilot: canonical config inventory cross-consumer validation.
  *
  * apps/updater/release-requirements.json is the single canonical machine
- * inventory for installer/reconcile/updater required inputs. This checker
- * validates that unconditional secrets are visible to the independent setup,
- * compose and drill consumers, then executes the existing cross-consumer
- * contract tests. It deliberately records the execution boundary instead of
+ * inventory for installer/reconcile/updater required inputs and generated
+ * secrets. This checker validates that those secrets are visible to the
+ * independent setup, compose and drill consumers, then executes the existing
+ * cross-consumer contract tests. It deliberately records the execution boundary instead of
  * claiming a full non-root Linux install/upgrade drill. */
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -45,12 +45,30 @@ for (const entry of inventory.requiredEnv ?? []) {
   keys.add(entry.key)
 }
 const secretChecks = []
+const manifestGeneratedKeys = new Set((inventory.generatedSecrets ?? []).map((entry) => entry.key))
+// all-in-one-setup intentionally has no second key/length list: it renders
+// through the manifest-generated-secret planner. Treat that machine-checked
+// path as setup coverage only for keys the canonical manifest itself declares;
+// data-protecting secrets still need their explicit first-install writes.
+const setupUsesManifestGeneration =
+  setup.includes('planGeneratedSecrets') && setup.includes('release-requirements.json')
+const secretEntries = new Map()
 for (const entry of (inventory.requiredEnv ?? []).filter((item) => item.secret)) {
+  secretEntries.set(entry.key, entry)
+}
+// Generated secrets need cross-consumer evidence even when an explicit empty
+// value is a supported opt-out and they therefore are not hard requiredEnv
+// entries (currently the traffic analytics token).
+for (const entry of inventory.generatedSecrets ?? []) {
+  if (!secretEntries.has(entry.key)) secretEntries.set(entry.key, entry)
+}
+for (const entry of secretEntries.values()) {
   const key = entry.key
   const consumers = {
     canonicalInventory: true,
     compose: compose.includes(key),
-    setupGenerator: setup.includes(key),
+    setupGenerator:
+      setup.includes(key) || (setupUsesManifestGeneration && manifestGeneratedKeys.has(key)),
     installer: installer.includes(key),
     updaterDrill: drill.includes(key),
     ciWorkflow: ci.includes(key),
@@ -107,6 +125,7 @@ if (
 /** @type {Array<[string, string[]]>} */
 const testCommands = [
   ['node', ['--test', 'scripts/test/all-in-one-reconcile.test.mjs']],
+  ['node', ['--test', 'scripts/test/all-in-one-setup.test.mjs']],
   ['node', ['--test', 'scripts/test/all-in-one-compose.test.mjs']],
   ['node', ['--test', 'scripts/test/installer-release.test.mjs']],
 ]

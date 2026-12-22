@@ -78,7 +78,7 @@ The generated `.env` contains every secret in plain text. Do not commit it. See 
 node scripts/all-in-one-setup.mjs --upgrade-env
 ```
 
-`--upgrade-env` adds keys that a newer release needs and your file lacks (`OPENFLARE_UPDATER_TOKEN`, `PLANE_BACKUP_TOKEN`, `OF_CACHE_PURGE_TOKEN`, `OF_TRAFFIC_ANALYTICS_TOKEN`, the four `OF_R2_*` keys, `OPENFLARE_CONFIG_ROOT` and a commented `COMPOSE_PROFILES`). Existing values are never rotated. It regenerates the `database_url` and `postgres_password` secret files from your existing `POSTGRES_PASSWORD`, and fails if that variable is missing.
+`--upgrade-env` reads the release manifest's `generatedSecrets` list and adds exactly those keys when your file lacks them: `PLANE_ADMIN_TOKEN`, `CONSOLE_AUTH_PASSWORD`, `REDIS_PASSWORD`, `OPENFLARE_UPDATER_TOKEN`, `PLANE_BACKUP_TOKEN`, `OF_CACHE_PURGE_TOKEN`, `OF_TRAFFIC_ANALYTICS_TOKEN` and the four `OF_R2_*` object-storage keys. It also adds missing deployment paths (`OPENFLARE_CONFIG_ROOT` and `OPENFLARE_INSTALL_DIR`) and a commented `COMPOSE_PROFILES` hint. Existing assignments are never overwritten — including an explicitly empty `OF_TRAFFIC_ANALYTICS_TOKEN`, which remains a supported analytics opt-out — and data-protecting secrets such as `POSTGRES_PASSWORD`, `PLANE_SIGNING_SECRET` and `PLANE_SECRETS_KEY` are never invented. It regenerates the `database_url` and `postgres_password` secret files from your existing `POSTGRES_PASSWORD`, and fails if that variable is missing.
 
 ## Step 2: understand the image pin
 

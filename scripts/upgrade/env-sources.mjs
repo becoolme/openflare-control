@@ -71,6 +71,10 @@ function composeForms(text, key) {
 
 const STRICT_FORMS = new Set([':?', '?', '}'])
 
+function setupIncludesManifestPlanner(setup) {
+  return /planGeneratedSecrets\(\s*requirements/.test(setup)
+}
+
 /**
  * @param {object} input
  * @param {{keys: Record<string, {source: string, reason: string, enabledBy?: string}>}} input.sources
@@ -98,6 +102,16 @@ export function evaluateEnvSources(input) {
   }
   const generated = new Set((input.manifest.generatedSecrets ?? []).map((entry) => entry.key))
   const allCompose = [input.compose, ...input.overlays].join('\n')
+  // The setup and fixture consumers may either name a secret literally (the
+  // historical pinned lists) or derive every manifest secret programmatically.
+  // Their behavioral tests prove the derivation; this guard only has to
+  // prevent a quiet return to a separate hand-written key list.
+  const setupDerivesGenerated =
+    setupIncludesManifestPlanner(input.setup) && input.setup.includes('release-requirements.json')
+  const fixtureDerivesSecrets =
+    input.fixture.includes('secretEnvKeys') &&
+    input.fixture.includes('generatedSecretKeys(manifest)') &&
+    input.fixture.includes('requirement?.secret')
 
   for (const key of installerKeys) {
     if (!declared[key]) {
@@ -136,7 +150,7 @@ export function evaluateEnvSources(input) {
     if (entry.source === 'required' && !inRequired) {
       errors.push(`${where}: not in release-requirements.json requiredEnv`)
     }
-    if (entry.source !== 'required' && inRequired) {
+    if (entry.source !== 'required' && entry.source !== 'generated' && inRequired) {
       errors.push(`${where}: release-requirements.json requires it, so declare it required`)
     }
     if (entry.source === 'generated' && !inGenerated) {
@@ -153,11 +167,11 @@ export function evaluateEnvSources(input) {
       if (entry.source === 'required' && !required.get(key)?.secret) {
         errors.push(`${where}: requiredEnv entry must be marked secret`)
       }
-      if (!input.fixture.includes(`'${key}'`)) {
-        errors.push(`${where}: missing from the upgrade fixture SECRET_KEYS`)
+      if (!input.fixture.includes(`'${key}'`) && !fixtureDerivesSecrets) {
+        errors.push(`${where}: missing from the upgrade fixture secret materialization`)
       }
     }
-    if (entry.source === 'generated' && !input.setup.includes(key)) {
+    if (entry.source === 'generated' && !input.setup.includes(key) && !setupDerivesGenerated) {
       errors.push(`${where}: all-in-one-setup.mjs does not generate it`)
     }
 

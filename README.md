@@ -310,7 +310,7 @@ half-wired; the all-in-one e2e opts in for the source build.
 Per-hostname traffic analytics use the same shape: `[traffic_analytics]` in
 `cell-controller.toml` plus `OF_TRAFFIC_ANALYTICS_TOKEN` on both the of-host
 and cell-controller containers (of-secrets key `traffic-analytics-token`).
-An empty token leaves analytics off; `--upgrade-env` backfills it.
+An empty token leaves analytics off; managed upgrades and `--upgrade-env` backfill only a missing token.
 
 ## Deploy a worker
 

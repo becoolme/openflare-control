@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "description": "How an existing install obtains each env key the installer writes when it upgrades to this release, without operator action. scripts/test/upgrade-env-sources.test.mjs keeps this file complete and consistent with the installer, compose and apps/updater/release-requirements.json.",
   "sources": {
-    "required": "Listed in release-requirements.json requiredEnv (key or alias). Only for values every supported install already has, or that guard existing data; the preflight failure is a last resort, not an upgrade path.",
-    "generated": "Listed in release-requirements.json generatedSecrets; the updater creates it when absent.",
+    "required": "Listed in release-requirements.json requiredEnv (key or alias) and not generated. Only for values every supported install already has, or that guard existing data; the preflight failure is a last resort, not an upgrade path.",
+    "generated": "Listed in release-requirements.json generatedSecrets; the updater creates it when absent. It may also be required after generation so an explicit empty assignment fails loudly.",
     "derived": "all-in-one-reconcile.mjs computes and records it when absent.",
     "default": "Absent is correct for an existing install: every consumer falls back to the value a fresh install would get. Compose must not require it (no :? and no bare ${KEY}).",
     "feature": "Written only while the enabledBy switch is on; an install that never enabled the feature does not need it, and enabling it goes through reconfigure.",
@@ -32,8 +32,8 @@
       "reason": "Deployment identity written by every supported install; the manifest preflight is the safety net."
     },
     "CONSOLE_AUTH_PASSWORD": {
-      "source": "required",
-      "reason": "Protects existing data or sessions (database, cache, stored secrets, signed tokens, object storage); regenerating it would break the install, so a missing value must stop the upgrade."
+      "source": "generated",
+      "reason": "Installer-created service credential with no stored state keyed by it; existing assignments are preserved and the updater generates the credential only when an older install lacks it."
     },
     "CONSOLE_HOST": {
       "source": "required",
@@ -112,8 +112,8 @@
       "enabledBy": "OPENFLARE_ENABLE_GIT_DEPLOY"
     },
     "OF_CACHE_PURGE_TOKEN": {
-      "source": "required",
-      "reason": "Compose interpolates it with :?, so every running install already has it."
+      "source": "generated",
+      "reason": "Installer-created service credential with no stored state keyed by it; existing assignments are preserved and the updater generates the credential only when an older install lacks it."
     },
     "OF_CONTAINER_ALLOW_RUNC_DEV": {
       "source": "feature",
@@ -139,20 +139,20 @@
       "reason": "Compose falls back to the same value a fresh install writes."
     },
     "OF_R2_ACCESS_KEY": {
-      "source": "required",
-      "reason": "Protects existing data or sessions (database, cache, stored secrets, signed tokens, object storage); regenerating it would break the install, so a missing value must stop the upgrade."
+      "source": "generated",
+      "reason": "Installer-created service credential with no stored state keyed by it; existing assignments are preserved and the updater generates the credential only when an older install lacks it."
     },
     "OF_R2_BINDING_ACCESS_KEY": {
-      "source": "required",
-      "reason": "Protects existing data or sessions (database, cache, stored secrets, signed tokens, object storage); regenerating it would break the install, so a missing value must stop the upgrade."
+      "source": "generated",
+      "reason": "Installer-created object-store binding credential. silo-init creates the MinIO binding user idempotently from the env values on every boot, so a value generated when an older install lacks the key converges without touching stored objects; existing assignments are never rotated."
     },
     "OF_R2_BINDING_SECRET_KEY": {
-      "source": "required",
-      "reason": "Protects existing data or sessions (database, cache, stored secrets, signed tokens, object storage); regenerating it would break the install, so a missing value must stop the upgrade."
+      "source": "generated",
+      "reason": "Installer-created object-store binding credential. silo-init creates the MinIO binding user idempotently from the env values on every boot, so a value generated when an older install lacks the key converges without touching stored objects; existing assignments are never rotated."
     },
     "OF_R2_SECRET_KEY": {
-      "source": "required",
-      "reason": "Protects existing data or sessions (database, cache, stored secrets, signed tokens, object storage); regenerating it would break the install, so a missing value must stop the upgrade."
+      "source": "generated",
+      "reason": "Installer-created service credential with no stored state keyed by it; existing assignments are preserved and the updater generates the credential only when an older install lacks it."
     },
     "OF_STANDALONE_ENFORCE_DISK_QUOTA": {
       "source": "feature",
@@ -419,8 +419,8 @@
       "reason": "Compose falls back to the same value a fresh install writes."
     },
     "OPENFLARE_UPDATER_TOKEN": {
-      "source": "required",
-      "reason": "Updater credential; required only while the update profile is active."
+      "source": "generated",
+      "reason": "Installer-created service credential with no stored state keyed by it; existing assignments are preserved and the updater generates the credential only when an older install lacks it."
     },
     "OPENFLARE_UPDATER_URL": {
       "source": "default",
@@ -439,8 +439,8 @@
       "reason": "Deployment identity written by every supported install; the manifest preflight is the safety net."
     },
     "PLANE_ADMIN_TOKEN": {
-      "source": "required",
-      "reason": "Shared admin credential between plane, console and ofctl that every supported install records; rotating it on upgrade would lock out existing clients."
+      "source": "generated",
+      "reason": "Installer-created service credential with no stored state keyed by it; existing assignments are preserved and the updater generates the credential only when an older install lacks it."
     },
     "PLANE_API_HOST": {
       "source": "default",
@@ -501,8 +501,8 @@
       "reason": "Protects existing data or sessions (database, cache, stored secrets, signed tokens, object storage); regenerating it would break the install, so a missing value must stop the upgrade."
     },
     "REDIS_PASSWORD": {
-      "source": "required",
-      "reason": "Protects existing data or sessions (database, cache, stored secrets, signed tokens, object storage); regenerating it would break the install, so a missing value must stop the upgrade."
+      "source": "generated",
+      "reason": "Installer-created service credential with no stored state keyed by it; existing assignments are preserved and the updater generates the credential only when an older install lacks it."
     },
     "TRAEFIK_LOG_LEVEL": {
       "source": "required",

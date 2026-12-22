@@ -156,3 +156,30 @@ test('a derived key reconcile never mentions fails', () => {
     )
   )
 })
+
+test('manifest-derived setup and fixture secret coverage cannot silently disappear', () => {
+  const input = realInput()
+  const withoutSetupPlanner = evaluateEnvSources({
+    ...input,
+    setup: input.setup.replaceAll('planGeneratedSecrets', 'missingGeneratedSecretPlanner'),
+  })
+  assert.ok(
+    withoutSetupPlanner.some((error) =>
+      error.startsWith('PLANE_ADMIN_TOKEN (generated): all-in-one-setup.mjs does not generate it')
+    ),
+    withoutSetupPlanner.join('\n')
+  )
+
+  const withoutFixtureDerivation = evaluateEnvSources({
+    ...input,
+    fixture: input.fixture.replaceAll('secretEnvKeys', 'disabledSecretEnvKeys'),
+  })
+  assert.ok(
+    withoutFixtureDerivation.some((error) =>
+      error.startsWith(
+        'POSTGRES_PASSWORD (required): missing from the upgrade fixture secret materialization'
+      )
+    ),
+    withoutFixtureDerivation.join('\n')
+  )
+})

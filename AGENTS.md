@@ -172,6 +172,9 @@ Further rules:
 - Keep the description current. When review or a rebase changes the scope,
   the section numbering or the merge order, update the title and description
   to match.
+- When a change adds or moves deployment state outside the database, answer
+  this review question in the description: "non-database migration: how does
+  an existing install get this state on upgrade?"
 - Do not add AI attribution lines such as `Co-Authored-By` or "Generated with"
   to the description or to commits.
 
