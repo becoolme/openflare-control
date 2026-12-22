@@ -36,7 +36,9 @@ describe('feature registry validation', () => {
   it('rejects malformed ids, repeated requirements and unknown capabilities', () => {
     expect(() => defineOfFeatureRegistry([definition({ id: 'Feature' })])).toThrow(/kebab-case/)
     expect(() =>
-      defineOfFeatureRegistry([definition({ provisioning: ['runtime', 'runtime'] })])
+      defineOfFeatureRegistry([
+        definition({ provisioning: ['container-runtime', 'container-runtime'] }),
+      ])
     ).toThrow(/repeats a provisioning/)
     expect(() =>
       defineOfFeatureRegistry([definition({ capabilities: ['notACapability' as never] })])
@@ -56,6 +58,7 @@ describe('feature registry validation', () => {
       'standalone-containers',
       'image-builds',
       'git-deployments',
+      'git-previews',
       'browser-run',
       'analytics-engine',
       'mcp',
@@ -174,7 +177,7 @@ describe('feature resolution', () => {
       definition({
         id: 'dependent',
         dependencies: ['base'],
-        provisioning: ['runtime'],
+        provisioning: ['container-runtime'],
         capabilities: ['containers'],
       }),
     ])
@@ -194,19 +197,54 @@ describe('feature resolution', () => {
     ).toMatchObject({ reason: 'not_installed' })
     expect(
       resolveOfFeature(registry, 'dependent', {
-        provisioning: { runtime: true },
+        provisioning: { 'container-runtime': true },
         capabilities: {},
       })
     ).toMatchObject({ reason: 'capability_missing' })
   })
 
-  it('ignores unknown or malformed stored overrides while reporting the unknown ids', () => {
+  it('ignores unknown stored overrides while reporting their ids', () => {
     const registry = defineOfFeatureRegistry([definition({ id: 'known' })])
     const report = resolveOfFeatures(registry, {
-      overrides: { future: false, malformed: 'yes' as never },
+      overrides: { future: false },
     })
-    expect(report.unknownOverrides).toEqual(['future', 'malformed'])
+    expect(report.unknownOverrides).toEqual(['future'])
     expect(report.features[0]).toMatchObject({ id: 'known', status: 'on', overridden: false })
+  })
+
+  it('fails closed when a known stored override is not a boolean', () => {
+    const registry = defineOfFeatureRegistry([definition({ id: 'known' })])
+    const report = resolveOfFeatures(registry, {
+      overrides: { known: 'false' as never },
+    })
+    expect(report.features[0]).toMatchObject({
+      id: 'known',
+      enabled: false,
+      overridden: true,
+      status: 'off',
+    })
+  })
+
+  it('keeps every initial feature on in a provisioned and capable install', () => {
+    const report = resolveOfFeatures(OF_FEATURE_REGISTRY, {
+      provisioning: {
+        'container-runtime': true,
+        'build-registry': true,
+        'build-runner': true,
+        'git-runner': true,
+        'preview-domain': true,
+        mcp: true,
+      },
+      capabilities: {
+        containers: true,
+        standaloneContainers: true,
+        browserRun: true,
+        analyticsEngine: true,
+      },
+    })
+    expect(report.features.map((feature) => [feature.id, feature.status])).toEqual(
+      OF_FEATURE_REGISTRY.definitions.map((feature) => [feature.id, 'on'])
+    )
   })
 
   it('returns null for a feature outside the registry', () => {

@@ -1186,7 +1186,7 @@
     },
     {
       "code": "OF_FEATURE_DISABLED",
-      "meaning": "The requested API route belongs to an optional feature disabled by an instance administrator.",
+      "meaning": "The requested API route belongs to an optional feature that is currently disabled for the instance.",
       "stability": "contract"
     },
     {

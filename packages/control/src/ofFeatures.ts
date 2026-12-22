@@ -2,6 +2,16 @@ import { OF_CELL_CAPABILITY_KEYS, type OfCellCapabilityKey } from './ofCapabilit
 
 export const OF_FEATURE_DISABLED_ERROR_CODE = 'OF_FEATURE_DISABLED' as const
 
+export const OF_PROVISIONING_KEYS = [
+  'container-runtime',
+  'build-registry',
+  'build-runner',
+  'git-runner',
+  'preview-domain',
+  'mcp',
+] as const
+export type OfProvisioningKey = (typeof OF_PROVISIONING_KEYS)[number]
+
 export const OF_FEATURE_LIFECYCLES = ['stable', 'beta', 'labs'] as const
 export type OfFeatureLifecycle = (typeof OF_FEATURE_LIFECYCLES)[number]
 
@@ -20,7 +30,7 @@ export interface OfFeatureDefinition {
   readonly title: string
   readonly lifecycle: OfFeatureLifecycle
   readonly dependencies: readonly string[]
-  readonly provisioning: readonly string[]
+  readonly provisioning: readonly OfProvisioningKey[]
   readonly capabilities: readonly OfCellCapabilityKey[]
 }
 
@@ -31,7 +41,7 @@ export interface OfFeatureRegistry {
 
 export interface OfFeatureResolutionInput {
   readonly overrides?: Readonly<Record<string, boolean>>
-  readonly provisioning?: Readonly<Record<string, boolean>>
+  readonly provisioning?: Readonly<Partial<Record<OfProvisioningKey, boolean>>>
   readonly capabilities?: Readonly<Partial<Record<OfCellCapabilityKey, boolean>>> | null
 }
 
@@ -51,7 +61,7 @@ export interface OfFeatureResolution {
   readonly status: OfFeatureStatus
   readonly reason?: OfFeatureUnavailableReason
   readonly blockingDependencies: readonly OfFeatureDependencyBlock[]
-  readonly missingProvisioning: readonly string[]
+  readonly missingProvisioning: readonly OfProvisioningKey[]
   readonly missingCapabilities: readonly OfCellCapabilityKey[]
 }
 
@@ -134,8 +144,8 @@ export function ofFeatureDefaultEnabled(lifecycle: OfFeatureLifecycle): boolean 
 }
 
 function overrideValue(input: OfFeatureResolutionInput, id: string): boolean | undefined {
-  const value = input.overrides?.[id]
-  return value === true || value === false ? value : undefined
+  if (!Object.hasOwn(input.overrides ?? {}, id)) return undefined
+  return input.overrides?.[id] === true
 }
 
 function dependencyBlock(resolution: OfFeatureResolution): OfFeatureDependencyBlock {
@@ -259,6 +269,14 @@ export const OF_FEATURE_REGISTRY = defineOfFeatureRegistry([
     lifecycle: 'stable',
     dependencies: [],
     provisioning: ['git-runner'],
+    capabilities: [],
+  },
+  {
+    id: 'git-previews',
+    title: 'Git previews',
+    lifecycle: 'stable',
+    dependencies: ['git-deployments'],
+    provisioning: ['preview-domain'],
     capabilities: [],
   },
   {
