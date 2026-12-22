@@ -24,8 +24,9 @@ const OUT = process.env.UI_LINT_OUT
 
 /** Buttons that open a create/edit dialog or inline form. Destructive or
  * fire-and-forget actions (Delete, Deploy, Run…) are deliberately absent. */
+// "+ Field" / "+ And" / "+ Or" grow condition builders such as the firewall rule form.
 const OPENERS =
-  /^\s*(\+\s*)?(Create|New|Add|Attach|Upload|Import|Bind|Invite|Generate|Connect|Register|Edit|Rename|Configure|Set|Change|Schedule|Query|Copy to|Move|Write|Put|Assign|Paste|Endpoints|Public access|Bulk|Back up|Registry|Scan)\b/i
+  /^\s*(\+\s*(Field|Condition|And|Or)\b|(\+\s*)?(Create|New|Add|Attach|Upload|Import|Bind|Invite|Generate|Connect|Register|Edit|Rename|Configure|Set|Change|Schedule|Query|Copy to|Move|Write|Put|Assign|Paste|Endpoints|Public access|Bulk|Back up|Registry|Scan)\b)/i
 const MAX_PAGES = 120
 
 describe.skipIf(!run)('ui lint crawl', () => {
@@ -192,6 +193,14 @@ describe.skipIf(!run)('ui lint crawl', () => {
     const page = await openPage(path)
     try {
       await record(page, await lintThemes(page, { where: path }), path)
+      // Collapsed panels (e.g. Settings > Step-up) hide whole forms: open them all and lint again.
+      const closed = page.locator('main details:not([open])')
+      if (await closed.count()) {
+        await closed.evaluateAll((ds) => ds.forEach((d) => ((d as HTMLDetailsElement).open = true)))
+        await settle(page)
+        const where = `${path} with panels open`
+        await record(page, await lintThemes(page, { where, contrast: false }), where)
+      }
       const buttons = page.locator('main button, main a.btn')
       const tried = new Set<string>()
       for (let i = 0; i < (await buttons.count()); i++) {
@@ -222,6 +231,9 @@ describe.skipIf(!run)('ui lint crawl', () => {
           await settle(page)
           const where = `${path} after "${name}"`
           await record(page, await lintThemes(page, { where, contrast: false }), where)
+          // The expansion can add or hide buttons before index i (e.g. "+ Condition"
+          // replaces "+ New rule"); rescan from the start, `tried` skips repeats.
+          i = -1
         }
       }
       return await discover(page)

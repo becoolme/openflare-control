@@ -445,6 +445,8 @@ defineExpose({ el: native, open: show, close })
   inset: 0;
   width: 100% !important;
   height: 100% !important;
+  min-width: 0 !important;
+  max-width: none !important;
   min-height: 0 !important;
   margin: 0;
   padding: 0 !important;

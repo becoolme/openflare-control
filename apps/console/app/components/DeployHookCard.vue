@@ -234,20 +234,10 @@ async function revokeSecretHook(hookId: string) {
             :aria-label="t('deployHook.hookUrl')"
             style="flex: 1"
           />
-          <UiButton
-            variant="secondary"
-            size="sm"
-            data-test="deploy-hook-copy-url"
-            @click="copy(hookPath)"
-          >
+          <UiButton variant="secondary" data-test="deploy-hook-copy-url" @click="copy(hookPath)">
             {{ t('deployHook.copyUrl') }}
           </UiButton>
-          <UiButton
-            variant="secondary"
-            size="sm"
-            data-test="deploy-hook-copy-curl"
-            @click="copy(hookCurl)"
-          >
+          <UiButton variant="secondary" data-test="deploy-hook-copy-curl" @click="copy(hookCurl)">
             {{ t('deployHook.copyCurl') }}
           </UiButton>
         </span>
@@ -288,7 +278,6 @@ async function revokeSecretHook(hookId: string) {
               />
               <UiButton
                 variant="secondary"
-                size="sm"
                 data-test="deploy-hook-secret-copy-url"
                 @click="copy(createdSecretUrl)"
               >
@@ -296,7 +285,6 @@ async function revokeSecretHook(hookId: string) {
               </UiButton>
               <UiButton
                 variant="secondary"
-                size="sm"
                 data-test="deploy-hook-secret-copy-curl"
                 @click="copy(createdSecretCurl)"
               >
@@ -319,7 +307,6 @@ async function revokeSecretHook(hookId: string) {
             />
             <UiButton
               variant="secondary"
-              size="sm"
               data-test="deploy-hook-secret-create"
               :disabled="!secretLabel.trim() || action.pending.value"
               @click="createSecretHook"

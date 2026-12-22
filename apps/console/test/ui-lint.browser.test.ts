@@ -132,6 +132,79 @@ describe('ui lint rules', () => {
     expect(await rules(table('<td><span style="display:flex">b</span></td>'))).toEqual([])
   })
 
+  it('row-align: controls side by side differ in height or top', async () => {
+    const row = (inner: string, align = 'center') =>
+      `<div style="display:flex;align-items:${align};gap:12px;width:700px">${inner}</div>`
+    // The firewall form: a 38px input next to a 32px select.
+    expect(
+      await rules(
+        row(
+          `<input style="height:38px;box-sizing:border-box"><select style="height:32px"><option>All</option></select>`
+        )
+      )
+    ).toContain('row-align')
+    // A primary button next to a smaller secondary one.
+    expect(
+      await rules(
+        row(
+          `<button style="height:34px">Publish</button><button style="height:28px">Cancel</button>`
+        )
+      )
+    ).toContain('row-align')
+    // Step-up: fields bottom-aligned because one has a hint under it.
+    const field = (ctl: string, hint = '') =>
+      `<label style="display:grid;gap:5px">Label${ctl}${hint}</label>`
+    expect(
+      await rules(
+        row(
+          field('<input style="height:32px;box-sizing:border-box">', '<span>1 to 60</span>') +
+            field('<input style="height:32px;box-sizing:border-box">'),
+          'flex-end'
+        )
+      )
+    ).toContain('row-align')
+    // A checkbox label pinned to the bottom of a taller row.
+    expect(
+      await rules(
+        row(
+          `<input style="height:60px;box-sizing:border-box"><label><input type="checkbox"> Ask at sign-in</label>`,
+          'flex-end'
+        )
+      )
+    ).toContain('row-align')
+    // Matching controls on one line are fine.
+    expect(
+      await rules(
+        row(
+          `<input style="height:32px;box-sizing:border-box"><select style="height:32px;box-sizing:border-box"><option>All</option></select><button style="height:32px;box-sizing:border-box">Go</button><label><input type="checkbox"> On</label>`
+        )
+      )
+    ).toEqual([])
+  })
+
+  it('overlap: a transparent native select reaching past its wrapper', async () => {
+    const wrap = (w: number) =>
+      `<div style="display:flex;gap:12px;align-items:center">
+        <span style="position:relative;display:inline-block;width:140px;height:30px;border:1px solid #888;border-radius:6px;box-sizing:border-box">
+          <select style="position:absolute;left:0;top:0;width:${w}px;height:100%;opacity:0"><option>Not required</option></select></span>
+        <label><input type="checkbox"> Ask at sign-in</label></div>`
+    expect(await rules(wrap(160))).toContain('overlap')
+    expect(await rules(wrap(140))).toEqual([])
+  })
+
+  it('field-clip: select text cut off by its padding', async () => {
+    expect(
+      await rules(
+        `<select style="height:30px;padding:8px;font-size:13px;box-sizing:border-box"><option>App / clickhouse</option></select>`
+      )
+    ).toContain('field-clip')
+    expect(
+      await rules(
+        `<select style="height:32px;padding:4px 8px;font-size:13px;box-sizing:border-box"><option>App / clickhouse</option></select>`
+      )
+    ).toEqual([])
+  })
+
   it('contrast: unreadable button text', async () => {
     expect(
       await rules(`<button style="background:#3b82f6;color:#60a5fa">Deploy</button>`)

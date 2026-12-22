@@ -142,7 +142,7 @@ const fmt = (ms:number)=>new Date(ms).toLocaleTimeString()
       <input v-model="form.workers" :aria-label="t('tail.workerIdsAria')" :placeholder="t('tail.workerIdsPlaceholder')" style="min-width:280px;flex:1">
       <UiSelect v-model="form.level" :aria-label="t('common.level')"><option value="">{{ t('tail.allLevels') }}</option><option>debug</option><option>info</option><option>warn</option><option>error</option></UiSelect>
       <input v-model="form.q" :aria-label="t('tail.messageContainsAria')" :placeholder="t('tail.messageContainsAria')">
-      <UiButton type="submit" size="sm">{{ t('common.apply') }}</UiButton>
+      <UiButton type="submit">{{ t('common.apply') }}</UiButton>
     </form>
     <section class="card" style="padding:0">
       <div style="padding:10px 14px;border-bottom:1px solid var(--b1);display:flex;gap:10px;align-items:center">

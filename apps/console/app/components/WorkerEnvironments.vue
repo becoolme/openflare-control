@@ -297,7 +297,7 @@ const diff = computed(() => {
       </p>
       <UiButton type="submit" variant="primary" :disabled="action.pending.value || !targetValid">{{
         creatingTarget ? t('workerEnvironments.saveCreate') : t('runtimeSettings.save')
-      }}</UiButton><UiButton size="sm" :disabled="action.pending.value" @click="cancelEditing">{{
+      }}</UiButton><UiButton :disabled="action.pending.value" @click="cancelEditing">{{
         t('common.cancel')
       }}</UiButton>
       <template v-if="data?.project && !confirmUnlink">

@@ -366,7 +366,7 @@ async function copySecret(secret: string) {
         <option v-if="teamsPending && !teams.length" disabled value="__loading">{{ t('common.loading') }}</option>
         <option v-for="team in teams" :key="team.teamId" :value="team.teamId">{{ t('notifications.teamOption', { name: team.name || team.teamId }) }}</option>
       </UiSelect>
-      <UiButton v-if="!scope && activeTeam" size="sm" @click="scope = activeTeam">{{ t('notifications.useActiveTeam') }}</UiButton>
+      <UiButton v-if="!scope && activeTeam" @click="scope = activeTeam">{{ t('notifications.useActiveTeam') }}</UiButton>
     </div>
 
     <div v-if="teamsError" role="alert" data-test="notification-team-scope-error" class="card" style="padding: 12px 16px; color: var(--err); font-size: 13px">

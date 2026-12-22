@@ -324,7 +324,9 @@ a {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  height: 34px;
+  /* Same height as inputs and selects (form-controls.css), so a button
+     beside a field lines up with it. */
+  height: 32px;
   padding: 0 12px;
   border-radius: 8px;
   font: inherit;

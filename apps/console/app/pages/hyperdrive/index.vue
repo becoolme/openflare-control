@@ -251,7 +251,7 @@ async function submitDelete() {
               <label class="dlg-field">{{ t('hyperdrive.password') }}
                 <span style="display: flex; gap: 6px; align-items: center">
                   <input v-model="createPassword" class="inp" :placeholder="t('hyperdrive.ifNotInUri')" :type="showCreatePassword ? 'text' : 'password'" :aria-label="t('hyperdrive.password')" maxlength="1024" autocomplete="new-password" style="flex: 1; min-width: 0" />
-                  <UiButton size="sm" variant="secondary" type="button" :aria-label="showCreatePassword ? t('hyperdrive.hidePassword') : t('hyperdrive.showPassword')" @click="showCreatePassword = !showCreatePassword">{{ showCreatePassword ? t('hyperdrive.hide') : t('hyperdrive.show') }}</UiButton>
+                  <UiButton variant="secondary" type="button" :aria-label="showCreatePassword ? t('hyperdrive.hidePassword') : t('hyperdrive.showPassword')" @click="showCreatePassword = !showCreatePassword">{{ showCreatePassword ? t('hyperdrive.hide') : t('hyperdrive.show') }}</UiButton>
                 </span>
               </label>
             </div>

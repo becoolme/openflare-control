@@ -1392,7 +1392,7 @@ const publicObjectLinks = computed(() => {
             @keydown.enter="applySearch"
           />
         </div>
-        <UiButton variant="secondary" size="sm" @click="applySearch">{{
+        <UiButton variant="secondary" @click="applySearch">{{
           t('common.search')
         }}</UiButton>
         <span class="muted" style="font-size: 12px">{{ t('r2Objects.searchHint') }}</span>

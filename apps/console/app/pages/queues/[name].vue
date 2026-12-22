@@ -866,16 +866,15 @@ watch(
             <UiButton
               type="submit"
               variant="primary"
-              size="sm"
               :disabled="action.pending.value || !delayValid"
               >{{ t('common.save') }}</UiButton
             >
-            <UiButton variant="secondary" size="sm" @click="editing = false">{{ t('common.cancel') }}</UiButton>
+            <UiButton variant="secondary" @click="editing = false">{{ t('common.cancel') }}</UiButton>
             <span v-if="!delayValid" class="q-err">{{ t('queueDetail.error.delayRange') }}</span>
           </template>
           <template v-else>
             <span class="num">{{ localizedSecondsHint(queue.delivery_delay_seconds ?? 0) }}</span>
-            <UiButton variant="secondary" size="sm" @click="startEdit">{{ t('common.edit') }}</UiButton>
+            <UiButton variant="secondary" @click="startEdit">{{ t('common.edit') }}</UiButton>
           </template>
         </form>
         <UiBanner v-if="retentionUnsupported" tone="info" icon="info" style="margin-top: 12px">
@@ -906,11 +905,10 @@ watch(
             <UiButton
               type="submit"
               variant="primary"
-              size="sm"
               :disabled="action.pending.value || !retentionValid || retentionUnsupported"
               >{{ t('common.save') }}</UiButton
             >
-            <UiButton variant="secondary" size="sm" @click="retentionEditing = false">{{ t('common.cancel') }}</UiButton>
+            <UiButton variant="secondary" @click="retentionEditing = false">{{ t('common.cancel') }}</UiButton>
             <span v-if="!retentionValid" class="q-err">{{ t('queueDetail.retention.range') }}</span>
           </template>
           <template v-else>
@@ -926,7 +924,6 @@ watch(
             <UiButton
               v-else
               variant="secondary"
-              size="sm"
               :disabled="retentionUnsupported"
               @click="startRetentionEdit"
               >{{ t('common.edit') }}</UiButton
@@ -1065,14 +1062,12 @@ watch(
           /></datalist>
           <UiButton
             type="submit"
-            size="sm"
             :variant="queue.http_pull ? 'secondary' : 'primary'"
             :disabled="action.pending.value || !configValid || pullBlocked"
             >{{ queue.http_pull ? t('queueDetail.pull.saveConsumer') : t('common.enable') }}</UiButton
           >
           <UiButton
             v-if="queue.http_pull"
-            size="sm"
             variant="secondary"
             :disabled="action.pending.value"
             @click="setPull(false)"

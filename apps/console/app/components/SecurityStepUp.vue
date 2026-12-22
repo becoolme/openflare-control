@@ -465,13 +465,16 @@ const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 'â
   color: var(--err);
   font-size: 12.5px;
 }
+/* Fields line up by their top edge, so a hint under one field does not push
+   its neighbour down; the switches each get a line of their own below. */
 .su-settings {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
+  align-items: flex-start;
   gap: 12px 16px;
 }
 .su-check {
+  flex-basis: 100%;
   display: flex;
   align-items: center;
   gap: 6px;
