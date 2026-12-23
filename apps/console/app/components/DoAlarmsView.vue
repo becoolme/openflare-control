@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { relativeTime, shortId, type AlarmData } from '~/utils/durableObjects'
+import { useI18n } from '~/composables/useI18n'
+import {
+  relativeTimeParts,
+  shortId,
+  type AlarmData,
+  type RelativeTimePart,
+} from '~/utils/durableObjects'
 
 const props = defineProps<{
   activeCell: string
@@ -9,6 +15,11 @@ const props = defineProps<{
   error: string | null
 }>()
 const emit = defineEmits<{ refresh: [] }>()
+const { t, locale } = useI18n()
+function relativeText(value: RelativeTimePart) {
+  const direction = value.direction === 'future' ? 'in' : 'ago'
+  return t(`doClass.time.${direction}.${value.unit}`, { count: value.count })
+}
 
 const now = ref(Date.now())
 let clock: ReturnType<typeof setInterval> | undefined
@@ -41,7 +52,7 @@ const entries = computed(() =>
     .sort((a, b) => a.atMs - b.atMs)
 )
 const total = computed(() => props.data?.snapshot.entries.length ?? 0)
-const fmt = (v: number | string) => new Date(v).toLocaleString()
+const fmt = (v: number | string) => new Date(v).toLocaleString(locale.value)
 
 const copied = ref('')
 async function copy(text: string) {
@@ -51,7 +62,7 @@ async function copy(text: string) {
     setTimeout(() => copied.value === text && (copied.value = ''), 1500)
   } catch {
     copied.value = ''
-    useToasts().err('Copy failed — clipboard unavailable. Select the id and copy it manually.')
+    useToasts().err(t('doAlarms.copyFailed'))
   }
 }
 </script>
@@ -60,68 +71,85 @@ async function copy(text: string) {
   <div class="wrap pg-durable-objects do-page">
     <div class="do-head">
       <div>
-        <div class="gl" style="margin-bottom: 6px">Durable Objects</div>
+        <div class="gl" style="margin-bottom: 6px">{{ t('doList.title') }}</div>
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">
-          Alarm index
+          {{ t('doAlarms.title') }}
         </h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
-          Cell-reported earliest alarms and classes whose scan could not be trusted.
+          {{ t('doAlarms.subtitle') }}
         </p>
       </div>
       <div class="do-acts">
-        <UiButton to="/durable-objects" variant="secondary" size="sm">All classes</UiButton>
-        <UiButton variant="secondary" size="sm" :disabled="props.pending" @click="emit('refresh')"
-          >Refresh</UiButton
+        <UiButton to="/durable-objects" variant="secondary" size="sm">{{
+          t('doClass.allClasses')
+        }}</UiButton>
+        <UiButton
+          variant="secondary"
+          size="sm"
+          :disabled="props.pending"
+          @click="emit('refresh')"
+          >{{ t('common.refresh') }}</UiButton
         >
       </div>
     </div>
 
     <UiError v-if="props.error" :message="props.error" />
-    <div v-else-if="!props.activeCell" class="card" style="padding: 18px">Select a cell.</div>
+    <div v-else-if="!props.activeCell" class="card" style="padding: 18px">{{
+      t('doClass.selectCell')
+    }}</div>
     <div v-else-if="props.pending && !props.data" class="card" style="padding: 18px"
       ><UiSkeleton :lines="4"
     /></div>
     <div v-else-if="!props.data" class="card" style="padding: 18px">
-      No alarm snapshot reported by this cell yet. The cell controller pushes one every collection
-      interval.
+      {{ t('doAlarms.noSnapshot') }}
     </div>
     <template v-else>
       <div class="do-metrics">
-        <UiMetricCard label="Known alarms">
+        <UiMetricCard :label="t('doAlarms.knownAlarms')">
           <template #value>{{ props.data.snapshot.entries.length }}</template>
         </UiMetricCard>
-        <UiMetricCard label="Observed classes">
+        <UiMetricCard :label="t('doAlarms.observedClasses')">
           <template #value>{{ props.data.snapshot.observed.length }}</template>
         </UiMetricCard>
-        <UiMetricCard label="Unknown classes">
+        <UiMetricCard :label="t('doAlarms.unknownClasses')">
           <template #value>{{ props.data.snapshot.unknown.length }}</template>
         </UiMetricCard>
-        <UiMetricCard label="Truncated classes">
+        <UiMetricCard :label="t('doAlarms.truncatedClasses')">
           <template #value>{{ props.data.snapshot.truncated.length }}</template>
         </UiMetricCard>
       </div>
       <div class="muted" style="font-size: 12.5px">
-        Snapshot updated {{ props.data.updatedAt ? fmt(props.data.updatedAt) : '—' }}
+        {{
+          t('doAlarms.snapshotUpdated', {
+            time: props.data.updatedAt ? fmt(props.data.updatedAt) : '—',
+          })
+        }}
       </div>
 
       <section class="card" style="padding: 16px 18px">
         <div class="ch-h do-alarm-h">
-          <span class="t">Earliest alarms</span>
-          <span class="v"
-            >{{ entries.length }}{{ entries.length !== total ? ` of ${total}` : '' }}</span
-          >
+          <span class="t">{{ t('doAlarms.earliestAlarms') }}</span>
+          <span class="v">{{
+            entries.length !== total
+              ? t('doList.filteredCount', { filtered: entries.length, total })
+              : entries.length
+          }}</span>
           <div style="flex: 1"></div>
           <label class="do-filter"
-            >Worker
-            <select v-model="workerFilter" aria-label="Filter by worker" @change="classFilter = ''">
-              <option value="">All workers</option>
+            >{{ t('secretReferences.worker') }}
+            <select
+              v-model="workerFilter"
+              :aria-label="t('doAlarms.filterByWorker')"
+              @change="classFilter = ''"
+            >
+              <option value="">{{ t('doAlarms.allWorkers') }}</option>
               <option v-for="w in workers" :key="w" :value="w">{{ w }}</option>
             </select></label
           >
           <label class="do-filter"
-            >Class
-            <select v-model="classFilter" aria-label="Filter by class key">
-              <option value="">All classes</option>
+            >{{ t('doList.class') }}
+            <select v-model="classFilter" :aria-label="t('doAlarms.filterByClassKey')">
+              <option value="">{{ t('doClass.allClasses') }}</option>
               <option v-for="k in classKeys" :key="k" :value="k">{{ shortId(k) }}</option>
             </select></label
           >
@@ -130,17 +158,17 @@ async function copy(text: string) {
           <table class="tbl rg">
             <thead>
               <tr>
-                <th>fires</th>
-                <th>tenant</th>
-                <th>worker</th>
-                <th>class key</th>
-                <th>object</th>
+                <th>{{ t('doAlarms.col.fires') }}</th>
+                <th>{{ t('doAlarms.col.tenant') }}</th>
+                <th>{{ t('doAlarms.col.worker') }}</th>
+                <th>{{ t('doAlarms.col.classKey') }}</th>
+                <th>{{ t('doAlarms.col.object') }}</th>
               </tr>
             </thead>
             <tbody>
               <tr v-if="entries.length === 0">
                 <td colspan="5" class="muted">
-                  {{ total ? 'No alarms match the filters.' : 'No pending alarms.' }}
+                  {{ total ? t('doAlarms.noMatch') : t('doAlarms.noPending') }}
                 </td>
               </tr>
               <tr
@@ -148,7 +176,8 @@ async function copy(text: string) {
                 :key="`${e.tenantId}:${e.workerId}:${e.classKey}:${e.objectId}`"
               >
                 <td class="mono" :title="fmt(e.atMs)"
-                  >{{ relativeTime(e.atMs, now) }} <div class="sm muted">{{ fmt(e.atMs) }}</div></td
+                  >{{ relativeText(relativeTimeParts(e.atMs, now)) }}
+                  <div class="sm muted">{{ fmt(e.atMs) }}</div></td
                 >
                 <td>{{ e.tenantId }}</td>
                 <td class="mono">{{ e.workerId }}</td>
@@ -157,9 +186,9 @@ async function copy(text: string) {
                   ><button
                     type="button"
                     class="do-copy"
-                    :aria-label="`Copy class key ${e.classKey}`"
+                    :aria-label="t('doAlarms.copyClassKey', { id: e.classKey })"
                     @click="copy(e.classKey)"
-                    >{{ copied === e.classKey ? 'copied' : 'copy' }}</button
+                    >{{ copied === e.classKey ? t('doClass.copied') : t('doClass.copy') }}</button
                   ></td
                 >
                 <td class="mono dim"
@@ -167,9 +196,9 @@ async function copy(text: string) {
                   ><button
                     type="button"
                     class="do-copy"
-                    :aria-label="`Copy object id ${e.objectId}`"
+                    :aria-label="t('doClass.copyObjectId', { id: e.objectId })"
                     @click="copy(e.objectId)"
-                    >{{ copied === e.objectId ? 'copied' : 'copy' }}</button
+                    >{{ copied === e.objectId ? t('doClass.copied') : t('doClass.copy') }}</button
                   ></td
                 >
               </tr>
@@ -183,13 +212,15 @@ async function copy(text: string) {
         class="card"
         style="padding: 16px 18px"
       >
-        <div class="ch-h"><span class="t">Unsafe classes</span></div>
+        <div class="ch-h"
+          ><span class="t">{{ t('doAlarms.unsafeClasses') }}</span></div
+        >
         <div
           v-for="c in props.data.snapshot.unknown"
           :key="`u:${c.tenantId}:${c.classKey}`"
           class="mig"
         >
-          <UiBadge tone="err">unknown</UiBadge>
+          <UiBadge tone="err">{{ t('doAlarms.badgeUnknown') }}</UiBadge>
           <span class="mono" :title="c.classKey">
             {{ c.tenantId }} / {{ c.workerId }} / {{ shortId(c.classKey) }}
           </span>
@@ -199,7 +230,7 @@ async function copy(text: string) {
           :key="`t:${c.tenantId}:${c.classKey}`"
           class="mig"
         >
-          <UiBadge tone="warn">truncated</UiBadge>
+          <UiBadge tone="warn">{{ t('doAlarms.badgeTruncated') }}</UiBadge>
           <span class="mono" :title="c.classKey">
             {{ c.tenantId }} / {{ c.workerId }} / {{ shortId(c.classKey) }}
           </span>

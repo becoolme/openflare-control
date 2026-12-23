@@ -63,9 +63,9 @@ describe('previously unlabeled controls carry an accessible name', () => {
   it('cache-purge input is named for its mode, not the raw mode key', () => {
     const component = read('app/components/CachePurges.vue')
     expect(component).toContain(
-      `:aria-label="mode === 'tags' ? 'Cache tags to purge' : 'Path prefix to purge'"`
+      `:aria-label="mode === 'tags' ? t('cachePurges.tagsAria') : t('cachePurges.pathAria')"`
     )
     expect(component).not.toContain(':aria-label="mode"')
-    expect(component).toContain('aria-label="Purge mode"')
+    expect(component).toContain(`:aria-label="t('cachePurges.mode')"`)
   })
 })

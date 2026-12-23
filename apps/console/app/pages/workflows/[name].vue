@@ -13,7 +13,7 @@ definePageMeta({
   nav: 'Workflows',
   crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: 'workflows', to: '/workflows' }, { label: paramText(r.params.name), dynamic: true }],
 })
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const route = useRoute()
 const wfName = computed(() => String((route.params as { name?: string }).name))
 const { activeCell, resolving: cellResolving } = useCellSelection()
@@ -342,7 +342,7 @@ async function confirmTerminate() {
       <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('workflowDetail.loadFailed') }}</h1>
       <p role="alert" class="muted" style="font-size: 13.5px; color: var(--err)">{{ loadError }}</p>
       <UiButton variant="secondary" size="sm" @click="resolveWf()">{{ t('common.retry') }}</UiButton>
-      <NuxtLink class="lnk" to="/workflows" style="font-size: 13.5px; margin-left: 12px">← Back to workflows</NuxtLink>
+      <NuxtLink class="lnk" to="/workflows" style="font-size: 13.5px; margin-left: 12px">{{ t('workflowDetail.back') }}</NuxtLink>
     </div>
     <template v-else-if="wf">
     <div style="display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 16px">
@@ -372,7 +372,7 @@ async function confirmTerminate() {
         <thead><tr><th>{{ t('workflowDetail.instance') }}</th><th style="width: 140px">{{ t('common.status') }}</th><th style="width: 200px">{{ t('workflowDetail.lastSeen') }}</th></tr></thead>
         <tbody><tr v-for="instance in recent.instances" :key="instance.id">
           <td><button type="button" class="row-link wf-inst" :disabled="action.pending.value" :title="t('workflowDetail.inspectTitle', { id: instance.id })" @click="inspectId = instance.id; submitInspect()">{{ instance.id }}</button></td>
-          <td class="sm">{{ instance.status ? statusLabel(instance.status) : t('workflowDetail.unknownStatus') }}</td><td class="sm">{{ new Date(instance.lastSeen).toLocaleString() }}</td>
+          <td class="sm">{{ instance.status ? statusLabel(instance.status) : t('workflowDetail.unknownStatus') }}</td><td class="sm">{{ new Date(instance.lastSeen).toLocaleString(locale) }}</td>
         </tr></tbody>
       </table>
       <p v-else-if="instancesPending" class="pnl-empty" style="padding: 18px 16px">{{ t('workflowDetail.loadingInstances') }}</p>

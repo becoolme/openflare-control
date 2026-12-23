@@ -10,10 +10,13 @@ const existing = props.workflow
  *  starts as "editing a workflow from props" and flips if a create collides
  *  with a workflow that appeared in the meantime; the identity fields lock
  *  as soon as it flips, because the plane keys the etag check by name. */
+const { t } = useI18n()
 const configEtag = ref(existing?.configEtag ?? '')
 const editingExisting = ref(!!existing)
 const workflowGone = ref(false)
-const title = computed(() => (editingExisting.value ? 'Edit workflow' : 'Create workflow'))
+const title = computed(() =>
+  editingExisting.value ? t('workflowSettings.titleEdit') : t('workflowSettings.titleCreate')
+)
 const name = ref(existing?.name ?? '')
 const className = ref(existing?.className ?? '')
 const owner = ref(existing?.workerId ?? '')
@@ -65,7 +68,6 @@ const workflowDirty = computed(
     failure.value !== initialWorkflowDraft.failure
 )
 useDirtyGuard(workflowDirty)
-const { t } = useI18n()
 const loading = ref(true)
 const busy = ref(false)
 const error = ref('')
@@ -94,9 +96,9 @@ async function loadWorkers() {
     )
     workers.value = data.workers
   } catch (e) {
-    workersError.value =
-      'Could not load workers — use Retry to load the list again. ' +
-      (e instanceof Error ? e.message : String(e))
+    workersError.value = t('workflowSettings.loadWorkersFailed', {
+      message: e instanceof Error ? e.message : String(e),
+    })
   } finally {
     loading.value = false
   }
@@ -119,35 +121,27 @@ async function refreshWorkflowEtag(message: string) {
     if (!latest) {
       if (existing) {
         workflowGone.value = true
-        conflict.value =
-          message +
-          ' That workflow no longer exists on the server. Your edits are kept here — close this dialog and create the workflow again if you still need it.'
+        conflict.value = t('workflowSettings.conflictGone', { message })
       } else {
-        conflict.value =
-          message +
-          ' The matching workflow could not be found on the server. Your edits are kept here — saving again retries loading it.'
+        conflict.value = t('workflowSettings.conflictNotFound', { message })
       }
       return
     }
     configEtag.value = latest.configEtag
     const wasCreating = !existing
     editingExisting.value = true
-    conflict.value =
-      message +
-      (wasCreating
-        ? ' A workflow with this name already exists for this worker. Its latest version has been loaded and your edits were kept — review them, then save again to update that workflow with your edits.'
-        : ' The latest version has been loaded and your edits were kept — review them, then save again to apply them on top of the latest version.')
+    conflict.value = wasCreating
+      ? t('workflowSettings.conflictExists', { message })
+      : t('workflowSettings.conflictReloaded', { message })
   } catch {
-    conflict.value =
-      message +
-      ' The latest version could not be loaded. Your edits are kept here — saving again retries loading it.'
+    conflict.value = t('workflowSettings.conflictReloadFailed', { message })
   }
 }
 async function save() {
   const worker = selected.value
   if (!worker || busy.value) return
   if (!binding.value || !/^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/.test(binding.value)) {
-    error.value = 'Enter a valid binding name'
+    error.value = t('workflowSettings.error.invalidBinding')
     return
   }
   error.value = ''
@@ -209,11 +203,16 @@ async function save() {
     <form class="dlg-body" @submit.prevent="save">
       <fieldset class="wf-fields" :disabled="loading || busy">
         <label class="control-field wf-wide"
-          >Worker
-          <input v-if="editingExisting" aria-label="Worker" :value="owner" readonly />
-          <UiSelect v-else aria-label="Worker" v-model="owner" required
+          >{{ t('workflowSettings.worker') }}
+          <input
+            v-if="editingExisting"
+            :aria-label="t('workflowSettings.worker')"
+            :value="owner"
+            readonly
+          />
+          <UiSelect v-else :aria-label="t('workflowSettings.worker')" v-model="owner" required
             ><option disabled value="">{{
-              loading && !workers.length ? t('common.loading') : 'Select a worker'
+              loading && !workers.length ? t('common.loading') : t('workflowSettings.selectWorker')
             }}</option
             ><option v-for="w in workers" :key="w.workerId" :value="w.workerId"
               >{{ w.teamId }} / {{ w.name }}</option
@@ -221,7 +220,7 @@ async function save() {
           ></label
         >
         <label class="control-field"
-          >Workflow name
+          >{{ t('workflowSettings.workflowName') }}
           <input
             v-model.trim="name"
             class="mono"
@@ -232,10 +231,11 @@ async function save() {
             placeholder="order-pipeline"
         /></label>
         <label class="control-field"
-          >Binding name <input v-model="binding" class="mono" required maxlength="64"
+          >{{ t('workflowSettings.bindingName') }}
+          <input v-model="binding" class="mono" required maxlength="64"
         /></label>
         <label class="control-field"
-          >Class name
+          >{{ t('workflowSettings.className') }}
           <input
             v-model.trim="className"
             class="mono"
@@ -245,22 +245,24 @@ async function save() {
             placeholder="OrderPipeline"
         /></label>
         <label class="control-field"
-          >Class exported by
-          <UiSelect aria-label="Class exported by" v-model="target"
-            ><option value="">This Worker</option
+          >{{ t('workflowSettings.classExportedBy') }}
+          <UiSelect :aria-label="t('workflowSettings.classExportedBy')" v-model="target"
+            ><option value="">{{ t('workflowSettings.thisWorker') }}</option
             ><option v-for="w in targets" :key="w.workerId" :value="w.workerId">{{
               w.name
             }}</option></UiSelect
           ></label
         >
         <details class="wf-more wf-wide"
-          ><summary>Limits and retention</summary>
+          ><summary>{{ t('workflowSettings.limitsAndRetention') }}</summary>
           <div class="wf-fields wf-more-body">
             <label class="control-field"
-              >Step limit <input v-model="steps" type="number" min="1" max="100000"
+              >{{ t('workflowSettings.stepLimit') }}
+              <input v-model="steps" type="number" min="1" max="100000"
             /></label>
             <label class="control-field"
-              >Concurrency limit <input v-model="concurrency" type="number" min="1" max="4500"
+              >{{ t('workflowSettings.concurrencyLimit') }}
+              <input v-model="concurrency" type="number" min="1" max="4500"
             /></label>
             <label class="control-field"
               >{{ t('workflows.admissionModeLabel') }}
@@ -281,38 +283,40 @@ async function save() {
                 :disabled="admissionMode !== 'queue'"
             /></label>
             <label class="control-field"
-              >Successful run retention
+              >{{ t('workflowSettings.successRetention') }}
+              <!-- i18n-ignore: duration syntax parsed by the server -->
               <input v-model.trim="success" placeholder="7 days" :disabled="!!target"
             /></label>
             <label class="control-field"
-              >Failed run retention
+              >{{ t('workflowSettings.failureRetention') }}
+              <!-- i18n-ignore: duration syntax parsed by the server -->
               <input v-model.trim="failure" placeholder="30 days" :disabled="!!target"
             /></label>
             <p v-if="target" class="wf-retention-note wf-wide" role="note">
-              Retention applies only when the class is exported by this Worker.
+              {{ t('workflowSettings.retentionNote') }}
             </p>
           </div>
         </details>
       </fieldset>
       <p v-if="workersError" role="alert" class="wf-err"
         >{{ workersError }}
-        <UiButton size="sm" type="button" :disabled="loading || busy" @click="loadWorkers"
-          >Retry</UiButton
-        ></p
+        <UiButton size="sm" type="button" :disabled="loading || busy" @click="loadWorkers">{{
+          t('common.retry')
+        }}</UiButton></p
       >
       <p v-else-if="conflict" role="alert" class="wf-err" data-test="workflow-conflict">{{
         conflict
       }}</p>
       <p v-else-if="error" role="alert" class="wf-err">{{ error }}</p>
       <div class="dlg-acts"
-        ><UiButton type="button" variant="secondary" :disabled="busy" @click="emit('close')"
-          >Cancel</UiButton
-        >
+        ><UiButton type="button" variant="secondary" :disabled="busy" @click="emit('close')">{{
+          t('common.cancel')
+        }}</UiButton>
         <UiButton
           type="submit"
           variant="primary"
           :disabled="loading || busy || !selected || workflowGone"
-          >{{ editingExisting ? 'Save' : 'Create' }}</UiButton
+          >{{ editingExisting ? t('common.save') : t('common.create') }}</UiButton
         ></div
       >
     </form>

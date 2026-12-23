@@ -1,9 +1,25 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
 const props = defineProps<{ cell: string; revision: number | null }>()
 const status = ref('')
 const error = ref('')
 const checking = ref(false)
 const refreshKey = ref(0)
+const { t } = useI18n()
+const STATUS_KEYS: Record<string, string> = {
+  PENDING: 'configPublication.status.pending',
+  PARTIAL: 'configPublication.status.partial',
+  APPLIED: 'configPublication.status.applied',
+  REJECTED: 'configPublication.status.rejected',
+  SUPERSEDED: 'configPublication.status.superseded',
+}
+const stateText = computed(() => {
+  if (error.value) return error.value
+  if (checking.value) return t('configPublication.checking')
+  if (!status.value) return t('configPublication.status.unknown')
+  const key = STATUS_KEYS[status.value]
+  return key ? t(key) : status.value.toLowerCase()
+})
 watch(
   () => [props.cell, props.revision, refreshKey.value] as const,
   ([cell, revision], _, onCleanup) => {
@@ -30,7 +46,7 @@ watch(
       } catch (e) {
         if (!stopped) {
           checking.value = false
-          error.value = e instanceof Error ? e.message : 'Status unavailable'
+          error.value = e instanceof Error ? e.message : t('configPublication.statusUnavailable')
         }
       }
     }
@@ -42,17 +58,16 @@ watch(
 
 <template>
   <div class="card cfgpub-bar" role="status" :aria-busy="checking || undefined">
-    <span v-if="revision === null" class="cfgpub-txt">Saved · unpublished</span>
+    <span v-if="revision === null" class="cfgpub-txt">{{
+      t('configPublication.unpublished')
+    }}</span>
     <template v-else>
-      <span class="cfgpub-txt"
-        >Revision {{ revision }} ·
-        {{
-          error || (checking ? 'Checking publication…' : status.toLowerCase() || 'unknown')
-        }}</span
-      >
+      <span class="cfgpub-txt">{{
+        t('configPublication.revision', { revision, state: stateText })
+      }}</span>
       <div v-if="error || ['PENDING', 'PARTIAL'].includes(status)" class="pnl-acts">
         <UiButton variant="secondary" size="sm" @click="refreshKey++"
-          ><UiIcon name="redo" :size="12" />Refresh</UiButton
+          ><UiIcon name="redo" :size="12" />{{ t('common.refresh') }}</UiButton
         >
       </div>
     </template>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
 import { workerContainersPath } from '~/utils/containers'
 import {
   APPS_PAGE,
@@ -11,6 +12,7 @@ import {
  *  its Containers tab) plus apps it is linked to. Hidden when there are none. */
 const props = defineProps<{ cell: string; team: string; name: string; workerId: string }>()
 const { has } = useCellCapabilities()
+const { t } = useI18n()
 const rows = ref<ContainerListRow[]>([])
 const pending = ref(false)
 const error = ref('')
@@ -51,19 +53,21 @@ watch(
 
 <template>
   <section v-if="error" class="card" style="padding: 16px" data-related-containers-error>
-    <div class="ch-h"><span class="t">Related containers</span></div>
+    <div class="ch-h"
+      ><span class="t">{{ t('workerRelatedContainers.title') }}</span></div
+    >
     <p class="muted" role="alert" style="font-size: 12.5px; margin: 4px 0 0">
-      Could not load related containers: {{ error }}
-      <UiButton size="sm" @click="loadRelated">Retry</UiButton>
+      {{ t('workerRelatedContainers.loadError', { error }) }}
+      <UiButton size="sm" @click="loadRelated">{{ t('common.retry') }}</UiButton>
     </p>
   </section>
   <UiSkeleton v-else-if="pending && !rows.length" :lines="2" />
   <section v-else-if="rows.length" class="card" style="padding: 16px" data-related-containers>
     <div class="ch-h"
-      ><span class="t">Related containers</span
-      ><NuxtLink v-if="hasApps" :to="APPS_PAGE" class="muted" style="font-size: 12.5px"
-        >all apps →</NuxtLink
-      ></div
+      ><span class="t">{{ t('workerRelatedContainers.title') }}</span
+      ><NuxtLink v-if="hasApps" :to="APPS_PAGE" class="muted" style="font-size: 12.5px">{{
+        t('workerRelatedContainers.allApps')
+      }}</NuxtLink></div
     >
     <div
       v-for="r in rows"
@@ -92,7 +96,9 @@ watch(
       >
       <span style="display: flex; gap: 6px">
         <UiBadge :tone="isStandaloneRow(r) ? 'vio' : 'info'">{{
-          isStandaloneRow(r) ? 'app' : 'worker'
+          isStandaloneRow(r)
+            ? t('workerRelatedContainers.kindApp')
+            : t('workerRelatedContainers.kindWorker')
         }}</UiBadge>
         <UiBadge v-if="isStandaloneRow(r)" :tone="containerStatusTone(r.status)" dot>{{
           r.status

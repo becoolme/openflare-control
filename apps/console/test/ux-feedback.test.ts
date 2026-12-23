@@ -83,19 +83,20 @@ describe('ux feedback: components', () => {
   it('reports hidden files excluded from an asset directory', () => {
     const s = src('app/components/WorkerAssetDirectory.vue')
     expect(s).toContain('excludedPaths')
-    expect(s).toContain('hidden file')
+    expect(s).toContain('workerAssets.excludedMany')
     expect(s).toContain('.well-known')
   })
 
   it('explains why applying a queue consumer did nothing', () => {
     const s = src('app/components/WorkerQueueConsumers.vue')
-    expect(s).toContain('Queue list not loaded yet')
+    expect(s).toContain("t('queueConsumers.notLoaded')")
+    expect(src('app/locales/en.ts')).toContain('Queue list not loaded yet')
   })
 
   it('lets the workflow dialog retry loading workers without reopening', () => {
     const s = src('app/components/WorkflowSettings.vue')
     expect(s).toContain('async function loadWorkers()')
-    expect(s).toContain('Could not load workers')
+    expect(s).toContain('workflowSettings.loadWorkersFailed')
     expect(s).toContain('@click="loadWorkers"')
   })
 
@@ -133,8 +134,8 @@ describe('ux feedback: components', () => {
 
   it('reports clipboard failure on alarm copy buttons', () => {
     const s = src('app/components/DoAlarmsView.vue')
-    expect(s).toContain('useToasts().err')
-    expect(s).toContain('Select the id and copy it manually')
+    expect(s).toContain("useToasts().err(t('doAlarms.copyFailed'))")
+    expect(src('app/locales/en.ts')).toContain('Select the id and copy it manually')
   })
 
   it('makes the installation dialog static while a save is pending', () => {
@@ -160,8 +161,8 @@ describe('ux feedback: components', () => {
 
   it('explains why the settings group switcher is disabled while dirty', () => {
     const s = src('app/components/RuntimeSettings.vue')
-    expect(s).toContain('Save or discard changes first')
-    expect(s).toContain(':title="dirty ? \'Save or discard changes first\' : undefined"')
+    expect(src('app/locales/en.ts')).toContain('Save or discard changes first')
+    expect(s).toContain(':title="dirty ? t(\'runtimeSettings.saveOrDiscard\') : undefined"')
   })
 
   it('keeps the last chart on a failed history refresh, with a retry', () => {
@@ -185,7 +186,8 @@ describe('ux feedback: components', () => {
     const s = src('app/components/WorkerRelatedContainers.vue')
     expect(s).toContain('async function loadRelated()')
     expect(s).toContain('data-related-containers-error')
-    expect(s).toContain('Could not load related containers')
+    expect(s).toContain("t('workerRelatedContainers.loadError', { error })")
+    expect(src('app/locales/en.ts')).toContain('Could not load related containers: {error}')
   })
 })
 
