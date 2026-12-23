@@ -51,6 +51,7 @@ import {
 } from './upgrade/postgres-password-secret.mjs'
 import { normalizeUpgradeChain, parseUpgradeChainValue } from './upgrade/chain.mjs'
 import { runHistoricalUpdaterUpdate, runUpdaterUpdate } from './upgrade/updater-drive.mjs'
+import { checkFreshInstallParity } from './upgrade/fresh-parity.mjs'
 
 const RELEASE_REPO =
   process.env.OPENFLARE_RELEASE_REPO ?? 'https://github.com/becoolme/openflare-control.git'
@@ -66,6 +67,7 @@ function parseArgs(argv) {
     keep: false,
     gitDeploy: false,
     rollback: false,
+    stateDiff: false,
     root: null,
     repo: RELEASE_REPO,
     via: [],
@@ -75,6 +77,7 @@ function parseArgs(argv) {
     if (arg === '--keep') options.keep = true
     else if (arg === '--git-deploy') options.gitDeploy = true
     else if (arg === '--rollback') options.rollback = true
+    else if (arg === '--state-diff') options.stateDiff = true
     else if (arg === '--baseline') options.baseline = argv[++index]
     else if (arg === '--candidate') options.candidate = argv[++index]
     else if (arg === '--root') options.root = argv[++index]
@@ -99,6 +102,11 @@ function usage() {
   --rollback    after the upgrade checks, request the operator rollback to
                 the baseline through the updater API, verify it converges
                 back to the baseline release and that seeded data survived
+  --state-diff  after the upgrade checks, render a fresh install of the
+                candidate beside the upgraded one and fail on any
+                non-database drift: env keys, config-root files, modes and
+                groups, rendered config, volume ownership and the
+                effective compose model (issue #2283)
   --via TAGS    comma-separated intermediate releases to upgrade through in
                 ascending order before the candidate (repeatable); not
                 combinable with --git-deploy or --rollback
@@ -280,6 +288,7 @@ export function materializeDeploymentEnv({
   ofctlPath,
   gitDeploy = false,
   updateChannel = 'stable',
+  subnetOctet = 100 + (process.pid % 100),
 }) {
   if (!['stable', 'rc'].includes(updateChannel)) {
     throw new Error(`updateChannel must be stable or rc, got ${updateChannel}`)
@@ -307,7 +316,6 @@ export function materializeDeploymentEnv({
   })
   // Keep the test network out of the compose default subnet so a real
   // deployment on the same host can never collide with the lane.
-  const subnetOctet = 100 + (process.pid % 100)
   const traefikIp = `172.31.${subnetOctet}.250`
   text = setEnvValue(text, 'OF_NET_SUBNET', `172.31.${subnetOctet}.0/24`)
   text = setEnvValue(text, 'OF_TRAEFIK_IP', traefikIp)
@@ -1228,6 +1236,42 @@ async function main() {
           `${service} still runs ${evidence.image}, expected tag ${options.candidate}`
         )
       }
+    }
+    if (options.stateDiff) {
+      const upgradedProject = run('docker', [
+        'inspect',
+        '--format',
+        '{{index .Config.Labels "com.docker.compose.project"}}',
+        deployment.serviceContainer('plane'),
+      ]).trim()
+      const freshSubnetOctet = 100 + ((process.pid + 50) % 100)
+      checkFreshInstallParity({
+        run,
+        log: (message) => process.stdout.write(`upgrade e2e: ${message}\n`),
+        root,
+        candidateDir,
+        candidateVersion: candidateFixture.version,
+        materializeEnv: ({ configRoot: freshConfigRoot, envFile: freshEnvFile }) =>
+          materializeDeploymentEnv({
+            fixture: candidateFixture,
+            checkoutDir: candidateDir,
+            configRoot: freshConfigRoot,
+            envFile: freshEnvFile,
+            ofctlPath: installedOfctl.path,
+            gitDeploy: options.gitDeploy,
+            updateChannel: chain.track,
+            subnetOctet: freshSubnetOctet,
+          }),
+        profiles: ['update', 'tls', ...(options.gitDeploy ? ['gitdeploy'] : [])],
+        upgraded: {
+          project: upgradedProject,
+          composeArgs: deployment.baseArgs,
+          configRoot,
+        },
+      })
+      process.stdout.write(
+        `upgrade e2e: upgraded install matches a fresh ${candidateFixture.version} install outside the database\n`
+      )
     }
     // The candidate backup-runner must still run both its scheduled cadence
     // and a manual backup after the upgrade, including through the

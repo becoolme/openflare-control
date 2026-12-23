@@ -1174,6 +1174,7 @@ real release-to-release upgrade:
 node scripts/e2e-upgrade.mjs --baseline <previous-tag> --candidate <candidate-tag>
 node scripts/e2e-upgrade.mjs --baseline <previous-tag> --candidate <candidate-tag> --rollback
 node scripts/e2e-upgrade.mjs --baseline <oldest-tag> --via <intermediate-tag> --candidate <candidate-tag>
+node scripts/e2e-upgrade.mjs --baseline <oldest-tag> --via <intermediate-tag> --candidate <candidate-tag> --state-diff
 ```
 
 It installs the baseline release from its published images, seeds data only
@@ -1209,6 +1210,31 @@ rollback survived without data loss. If the plane schema changed between the
 two releases, it records the intentional `ROLLBACK_REQUIRES_BACKUP` refusal
 instead of treating the rollback as available.
 
+With `--state-diff` (#2283), after the upgrade checks the harness renders a
+fresh install of the candidate beside the upgraded one: the candidate env
+template, the candidate reconcile hook and the candidate `storage-init` in a
+separate compose project that starts no other service. A throwaway root
+container with no network then snapshots both installs read-only, so no env
+or secret value leaves it, and `scripts/upgrade/state-diff.mjs` fails on:
+
+- an env key a fresh install writes that the upgraded `.env` lacks or leaves
+  empty, classified by the candidate's `scripts/upgrade/env-sources.json`:
+  consumer defaults, installer bookkeeping and keys of an opt-in feature
+  that is off may be absent; an explicit empty generated key is an operator
+  opt-out;
+- a config-root file or directory that is missing, or differs in type,
+  permission bits or group (the owner uid records which process wrote it and
+  is not compared), and rendered `config/` content that differs after
+  replacing every env value with its key name;
+- a named volume root whose owner, group or mode differs;
+- an effective compose service, image, secret, mount or non-empty service env
+  value of a fresh install that the upgraded model lacks, which is how a
+  missing generated key turns into a silently disabled feature.
+
+Extra keys, files and services on the upgraded side are logged as legitimate
+differences. Known-bad inputs for every comparator live in
+`scripts/test/upgrade-state-diff.test.mjs`.
+
 Every release publishes `upgrade-fixture.json` next to `image-digests.txt`, so
 a replay uses the exact compose model, configuration manifest, env template and
 digest evidence from that tag. Older tags without the asset are resolved from
@@ -1219,13 +1245,16 @@ the tagged checkout plus `image-digests.txt`; see
 nightly on `main`, upgrading the two previous stable releases directly to the
 newest stable release. When two baselines are available it also runs a long-hop
 leg from the older baseline through the newer one to the candidate, plus one
-`--rollback` leg from the closest previous release.
+`--rollback` leg from the closest previous release. The long-hop leg (or the
+only baseline leg when one baseline exists) runs with `--state-diff`.
 Releases are read from the GitHub releases API: only published,
 non-draft, non-prerelease releases that carry `image-digests.txt` are candidates
 or baselines, so an unpublished tag never becomes a test leg. Release-image runs
 for rc tags or branch builds are skipped. It never publishes. The survival comparator has a known-bad
 self-check in `scripts/test/upgrade-survival.test.mjs`: a dropped row, changed
-secret, missing object or reset audit log must fail the suite.
+secret, missing object or reset audit log must fail the suite. The same step
+runs `scripts/test/upgrade-state-diff.test.mjs`, so the fresh-install state
+diff is proven to fail on known-bad drift before the real upgrade runs.
 
 Still outside this first slice: container workloads with volumes, public TCP
 ports, Traefik routers and issued certificates for custom domains, scheduled
