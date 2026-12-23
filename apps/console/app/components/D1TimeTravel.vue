@@ -36,7 +36,7 @@ const props = defineProps<{
   db: { database_id: string; team_id: string; cluster_id: string; name: string }
 }>()
 const emit = defineEmits<{ restored: [] }>()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 function modeLabel(mode: string): string {
   if (mode === 'dry run') return t('d1TimeTravel.modeDryRun')
   if (mode === 'restore') return t('d1TimeTravel.modeRestore')
@@ -235,7 +235,7 @@ const targetPayload = computed<TimeTravelPayload | null>(() => {
 /** Local-time hint next to the UTC-pinned picker. */
 const timestampLocal = computed(() => {
   const ms = parseUtcDatetimeLocal(timestampInput.value)
-  return ms === null ? null : formatLocalMs(ms)
+  return ms === null ? null : formatLocalMs(ms, locale.value)
 })
 
 type Preview =
@@ -504,7 +504,7 @@ async function submitRestore() {
             <UiKeyValueRow :label="t('d1TimeTravel.restoresTo')" value-class="mono">{{
               t('d1TimeTravel.restoresToValue', {
                 utc: formatUtcMs(previewOutcome.resolvedAtMs),
-                local: formatLocalMs(previewOutcome.resolvedAtMs),
+                local: formatLocalMs(previewOutcome.resolvedAtMs, locale),
                 lsn: previewOutcome.resolvedLsn,
               })
             }}</UiKeyValueRow>

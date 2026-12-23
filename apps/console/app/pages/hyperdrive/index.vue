@@ -61,9 +61,11 @@ useDirtyGuard(createDirty)
 // certain plane rejection — surface that before the round trip.
 const paramIssues = computed(() => {
   const raw = createOrigin.value.trim()
-  const encoding = userinfoEncodingProblem(raw)
+  const encoding = userinfoEncodingProblem(raw, t)
   if (encoding) return [encoding]
-  return parseHyperdriveOrigin(raw)?.paramIssues ?? []
+  return (parseHyperdriveOrigin(raw)?.paramIssueDetails ?? []).map((issue) =>
+    hyperdriveParamIssueText(issue, t)
+  )
 })
 const showCreatePassword = ref(false)
 /** Move credentials embedded in the connection string into the separate
@@ -97,9 +99,9 @@ async function submitCreate() {
   // A connection URI may embed credentials (postgres://user:pass@host/db) —
   // they are split out here because the plane stores them write-only and never
   // in the origin. Fields already filled win over the URI.
-  const encoding = userinfoEncodingProblem(createOrigin.value.trim())
+  const encoding = userinfoEncodingProblem(createOrigin.value.trim(), t)
   if (encoding) {
-    createError.value = `${encoding}.`
+    createError.value = encoding
     return
   }
   const parsed = parseHyperdriveOrigin(createOrigin.value.trim())
@@ -108,7 +110,9 @@ async function submitCreate() {
     return
   }
   if (parsed.paramIssues.length > 0) {
-    createError.value = t('hyperdrive.error.connectionParameters', { issues: parsed.paramIssues.join('; ') })
+    createError.value = t('hyperdrive.error.connectionParameters', {
+      issues: parsed.paramIssueDetails.map((issue) => hyperdriveParamIssueText(issue, t)).join('; '),
+    })
     return
   }
   if (parsed.user || parsed.password) {

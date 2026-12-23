@@ -244,7 +244,7 @@ async function loadSchema() {
       // Keep any previously loaded list under the error banner instead of
       // discarding it for a blank "no tables" claim.
       tablesLoaded.value = false
-      schemaError.value = opFailure(op)
+      schemaError.value = opFailure(op, t)
     }
   } catch (e) {
     if (db.value?.database_id !== databaseId) return

@@ -47,13 +47,16 @@ const emit = defineEmits<{ inserted: [rows: number]; viewRows: [] }>()
 const { t } = useI18n()
 
 const guard = computed(() =>
-  insertGuardReason({
-    tableType: props.tableType,
-    createSql: props.createSql,
-    readOnly: props.readOnly,
-    snapshot: props.snapshot,
-    canWrite: props.canWrite,
-  })
+  insertGuardReason(
+    {
+      tableType: props.tableType,
+      createSql: props.createSql,
+      readOnly: props.readOnly,
+      snapshot: props.snapshot,
+      canWrite: props.canWrite,
+    },
+    t
+  )
 )
 
 const mode = ref<'single' | 'multiple'>('single')
@@ -166,7 +169,7 @@ function toggleExpanded(column: D1Column) {
 
 /* ---------- validation ---------- */
 function validateSingle() {
-  fieldErrors.value = validateInsertRow(props.columns, single.value)
+  fieldErrors.value = validateInsertRow(props.columns, single.value, t)
   return Object.keys(fieldErrors.value).length === 0
 }
 /** Rows the user actually touched. Fresh empty grid rows are ignored so three
@@ -194,7 +197,7 @@ function validateGrid() {
   const errors: Record<string, string> = {}
   grid.value.forEach((row, i) => {
     if (!gridRowTouched(row, i)) return
-    for (const [column, message] of Object.entries(validateInsertRow(props.columns, row))) {
+    for (const [column, message] of Object.entries(validateInsertRow(props.columns, row, t))) {
       errors[`${i}:${column}`] = message
     }
   })
@@ -206,7 +209,7 @@ function validateGrid() {
 type InsertStatements = ReturnType<typeof buildInsertStatements>
 
 function failInsert(op: D1OpResult, committed: number) {
-  formError.value = `${opFailure(op)} ${
+  formError.value = `${opFailure(op, t)} ${
     committed
       ? t(committed === 1 ? 'd1Insert.partialOne' : 'd1Insert.partialMany', { count: committed })
       : t('d1Insert.noneCommitted')
@@ -274,7 +277,7 @@ async function runStatements(
         expiresAt: op.expiresAt ?? null,
       }
       pendingNotice.value = op.outcomeUnknown
-        ? opFailure(op)
+        ? opFailure(op, t)
         : t('d1Insert.stillRunningRemaining', { op: op.id })
       void followPendingInsert(gen)
       return
@@ -285,7 +288,7 @@ async function runStatements(
       // so pressing Insert again replays instead of duplicating, and say
       // so instead of claiming nothing was committed.
       busy.value = false
-      formError.value = `${opFailure(op)} ${
+      formError.value = `${opFailure(op, t)} ${
         committed
           ? t(committed === 1 ? 'd1Insert.unknownOutcomeOne' : 'd1Insert.unknownOutcomeMany', {
               count: committed,
@@ -326,7 +329,7 @@ async function insertRows(rows: InsertField[][]) {
   busy.value = true
   const gen = ++insertGen
   try {
-    const statements = buildInsertStatements(props.table, props.columns, rows)
+    const statements = buildInsertStatements(props.table, props.columns, rows, undefined, t)
     const prints = statements.map((s) => JSON.stringify([s.sql, s.params]))
     insertKeys.value = statements.map((_, i) =>
       insertKeyPrints.value[i] === prints[i] && insertKeys.value[i]
@@ -380,7 +383,7 @@ async function copySql() {
   }
   const valid = mode.value === 'single' ? validateSingle() : validateGrid()
   if (!valid) return
-  const sql = copyRowsAsSql(props.table, props.columns, rows)
+  const sql = copyRowsAsSql(props.table, props.columns, rows, t)
   try {
     await navigator.clipboard.writeText(sql)
     useToasts().ok(t('d1Insert.sqlCopied'))
@@ -408,9 +411,9 @@ function readPaste() {
   pasteRows.value = null
   if (!pasteText.value.trim()) return
   try {
-    const parsed = parsePastedRows(pasteText.value)
+    const parsed = parsePastedRows(pasteText.value, t)
     if (parsed.rows.length === 0) throw new Error(t('d1Insert.pasteNoRows'))
-    pasteRows.value = fieldsFromPastedRows(props.columns, parsed)
+    pasteRows.value = fieldsFromPastedRows(props.columns, parsed, t)
   } catch (e) {
     pasteError.value = e instanceof Error ? e.message : String(e)
   }

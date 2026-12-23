@@ -2,11 +2,8 @@
 import { useI18n } from '~/composables/useI18n'
 import { useId } from 'vue'
 import { containerInstanceLabel, type ContainerInstanceType } from '~/utils/containers'
-import {
-  INSTANCE_PRESETS,
-  specFieldErrors,
-  type ContainerSpecDraft,
-} from '~/utils/standaloneContainers'
+import { INSTANCE_PRESETS, type ContainerSpecDraft } from '~/utils/standaloneContainers'
+import { specFieldErrors } from '~/utils/containerSpecFieldErrors'
 import {
   REGISTRY_CREDENTIALS_PAGE,
   registryCredentialsPath,
@@ -31,7 +28,7 @@ const props = withDefaults(
 )
 const spec = defineModel<ContainerSpecDraft>({ required: true })
 const { t } = useI18n()
-const fieldErrors = computed(() => specFieldErrors(spec.value, props.volumeCount))
+const fieldErrors = computed(() => specFieldErrors(spec.value, props.volumeCount, t))
 function fieldError(error: string): string {
   return props.showErrors ? error : ''
 }

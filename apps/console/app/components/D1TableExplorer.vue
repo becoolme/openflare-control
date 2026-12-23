@@ -58,7 +58,7 @@ async function loadData() {
   if (seq !== dataSeq) return
   dataLoading.value = false
   if (op.status !== 'DONE') {
-    dataError.value = opFailure(op)
+    dataError.value = opFailure(op, t)
     rows.value = null
     return
   }
@@ -127,7 +127,7 @@ async function loadSchema() {
   if (seq !== schemaSeq) return
   schemaLoading.value = false
   if (op.status !== 'DONE') {
-    schemaError.value = opFailure(op)
+    schemaError.value = opFailure(op, t)
     schema.value = null
     return
   }
@@ -146,13 +146,16 @@ const indexOrigin = (o: string) =>
 /** Why the Add data tab cannot be used, or null when it can. Schema-derived
  *  reasons (views, virtual tables) appear once the schema has loaded. */
 const addGuardReason = computed(() =>
-  insertGuardReason({
-    tableType: schema.value?.tableType ?? null,
-    createSql: schema.value?.createSql ?? null,
-    readOnly: props.readOnly,
-    snapshot: props.snapshot,
-    canWrite: props.canWrite,
-  })
+  insertGuardReason(
+    {
+      tableType: schema.value?.tableType ?? null,
+      createSql: schema.value?.createSql ?? null,
+      readOnly: props.readOnly,
+      snapshot: props.snapshot,
+      canWrite: props.canWrite,
+    },
+    t
+  )
 )
 
 function reload() {

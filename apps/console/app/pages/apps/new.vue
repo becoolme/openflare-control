@@ -46,6 +46,7 @@ import {
   type CatalogTemplateStatus,
   type CatalogTemplateSummary,
   type ContainerTemplateInfo,
+  containerValidationMessage,
   type ContainerValidationError,
   type CreateDraft,
   type ImageBuildSettings,
@@ -97,11 +98,7 @@ const {
 const action = useAction()
 
 function localizedValidationError(error: ContainerValidationError): string {
-  const params: Record<string, string | number> = { ...(error.params ?? {}) }
-  if (error.cause) params.error = localizedValidationError(error.cause)
-  const key = `appsNew.validation.${error.code}`
-  const message = tr(key, params)
-  return message === key ? error.message : message
+  return containerValidationMessage(error, tr)
 }
 
 /* ---------- image builds ----------

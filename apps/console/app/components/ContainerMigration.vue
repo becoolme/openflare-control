@@ -82,7 +82,7 @@ const activeMigration = computed(
 )
 const timeline = computed(() =>
   migration.value
-    ? containerMigrationTimeline(migration.value.state, migration.value.rollbackOriginState)
+    ? containerMigrationTimeline(migration.value.state, migration.value.rollbackOriginState, t)
     : []
 )
 const plannedEndpoints = computed(() =>

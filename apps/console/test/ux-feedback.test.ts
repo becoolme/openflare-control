@@ -306,7 +306,7 @@ describe('ux feedback: pages', () => {
     expect(s).toContain("t('d1db.loadFailedTitle')")
     expect(src('app/locales/en.ts')).toContain('Database could not be loaded')
     expect(s).toContain('schemaError')
-    expect(s).toContain('schemaError.value = opFailure(op)')
+    expect(s).toContain('schemaError.value = opFailure(op, t)')
   })
 
   it('marks failed D1 stats unavailable, partial and retryable', () => {

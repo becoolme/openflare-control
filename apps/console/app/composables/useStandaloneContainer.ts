@@ -1,5 +1,6 @@
 import type { Ref } from 'vue'
 import { ConsoleApiError } from './useConsoleApi'
+import { useI18n } from './useI18n'
 import {
   normalizeStandaloneContainer,
   standaloneApiPath,
@@ -132,8 +133,7 @@ export function useStandaloneContainer(name: Ref<string>) {
         const matches = (list.containers ?? []).filter(
           (c) => c.kind === 'standalone' && c.name === containerName
         )
-        if (matches.length > 1)
-          throw new Error('Multiple teams have this container. Select it from Containers.')
+        if (matches.length > 1) throw new Error(useI18n().t('consoleApi.containerAmbiguousTeam'))
         if (!matches[0]) {
           commit({ detail: null, notFound: true, pending: false })
           return
@@ -141,7 +141,7 @@ export function useStandaloneContainer(name: Ref<string>) {
         resolvedTeam = matches[0].teamId
       } else {
         if (typeof requestedTeam !== 'string' || !requestedTeam)
-          throw new Error('Invalid container team.')
+          throw new Error(useI18n().t('consoleApi.containerInvalidTeam'))
         resolvedTeam = requestedTeam
       }
       const base = standaloneApiPath(cell, resolvedTeam, containerName)
