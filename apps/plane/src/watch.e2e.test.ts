@@ -313,6 +313,40 @@ maybe('watch endpoint e2e', () => {
     ])
   })
 
+  it('records cell operation status transitions on ACK', async () => {
+    const base = await watch('')
+    const since = base.body.data.cursor as number
+    const opId = `op-ack-${randomUUID()}`
+    await pool.query(
+      `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, team_id)
+       values ($1,$2,'','', 'WF_GET', '{}'::jsonb, $3)`,
+      [opId, cell, teamA]
+    )
+    const {
+      rows: [row],
+    } = await pool.query('select seq from plane_cell_ops where id=$1', [opId])
+    const ack = await call(
+      'POST',
+      `/api/internal/clusters/${cell}/of/cell-ops/ack`,
+      { acks: [{ seq: Number(row.seq), status: 'DONE', result: { ok: true } }] },
+      cellAuth
+    )
+    expect(ack.status, JSON.stringify(ack.body)).toBe(200)
+    expect(ack.body.data.acked).toBe(1)
+    const events = await watch(`kinds=cell_op.state_changed&since=${since}`)
+    expect(events.body.data.events).toHaveLength(2)
+    expect(
+      events.body.data.events.map((e: { payload: { status: string } }) => e.payload.status)
+    ).toEqual(['PENDING', 'DONE'])
+    expect(events.body.data.events[1].payload).toMatchObject({
+      cellId: cell,
+      opId,
+      kind: 'WF_GET',
+      status: 'DONE',
+      previousStatus: 'PENDING',
+    })
+  })
+
   it('enforces the events:read API-key scope', async () => {
     const allowed = await call('POST', '/api/v1/api-keys', {
       label: 'watch reader',
