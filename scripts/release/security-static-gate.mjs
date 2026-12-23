@@ -814,6 +814,25 @@ function unapprovedTemplateInterpolation(node, imports) {
     return undefined
   }
   if (approvedSqlFragmentCall(node, imports)) return undefined
+  if (ts.isObjectLiteralExpression(node)) {
+    // node-postgres also accepts a query config object. Only its text field is
+    // SQL; structured non-SQL query APIs may use the same method name with
+    // arbitrary string fields in an object argument.
+    for (const property of node.properties) {
+      if (
+        ts.isPropertyAssignment(property) &&
+        (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) &&
+        property.name.text === 'text'
+      ) {
+        const found = unapprovedTemplateInterpolation(
+          stripTypescriptWrapper(property.initializer),
+          imports
+        )
+        if (found) return found
+      }
+    }
+    return undefined
+  }
   let found
   ts.forEachChild(node, (child) => {
     if (!found) found = unapprovedTemplateInterpolation(child, imports)

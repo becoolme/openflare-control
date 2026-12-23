@@ -46,6 +46,11 @@ test('SQL query templates reject bare interpolation and accept the audited fragm
     ).length,
     1
   )
+  assert.ok(
+    forbiddenFindings(file, 'await client.query(`select ${table} where id=$1`, [id])').some(
+      (finding) => finding.includes('outside sqlFragment')
+    )
+  )
   assert.equal(
     sqlTemplateInterpolationFindings(
       file,
@@ -122,6 +127,21 @@ test('SQL query template gate follows pool receivers, wrappers, and every interp
       file,
       `${approvedImport}await db.query(\`select \${sqlFragment(columns)}\`)`
     ).length,
+    0
+  )
+  assert.equal(
+    sqlTemplateInterpolationFindings(file, 'await db.query({ text: `select ${columns}` })').length,
+    1
+  )
+  assert.equal(
+    sqlTemplateInterpolationFindings(
+      file,
+      `${approvedImport}await db.query({ text: \`select \${sqlFragment(columns)}\` })`
+    ).length,
+    0
+  )
+  assert.equal(
+    sqlTemplateInterpolationFindings(file, 'await logstore.query({ filter: `x${suffix}` })').length,
     0
   )
   assert.equal(
