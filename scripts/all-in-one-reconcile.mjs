@@ -50,6 +50,7 @@ import {
   validateRenderedBuildRegistry,
   validateRenderedCommon,
 } from './lib/all-in-one-reconcile-ingress.mjs'
+import { ensureAcmeCaDirectory } from './lib/all-in-one-reconcile-host-state.mjs'
 
 // Re-exported for existing consumers of this module's public surface; the
 // class itself lives in the ingress helper now.
@@ -1553,10 +1554,9 @@ export function runReconcile(options = {}) {
   if (socketGroup.written) {
     log(`reconcile: recorded ${DOCKER_SOCKET_GID_ENV}=${socketGroup.gid} from the Docker socket`)
   }
-  const postgresPasswordSecret = ensurePostgresPasswordSecret(input, values)
-  if (postgresPasswordSecret.created) {
+  if (ensurePostgresPasswordSecret(input, values).created)
     log('reconcile: materialized missing postgres_password secret file')
-  }
+  if (ensureAcmeCaDirectory(input).created) log('reconcile: created missing ACME CA directory')
 
   const rendered = renderTraefikConfigurations({ repo, input })
   log('reconcile: rendered Traefik configuration candidates')

@@ -336,6 +336,40 @@ A release that introduces a new required compose input must update this
 manifest in the same release commit. Otherwise the gate cannot protect that
 input.
 
+### Host state on existing installs
+
+Docker creates a missing short-form bind source as an empty root-owned
+directory, but it refuses to start a service whose long-form bind uses
+`create_host_path: false` or whose `file:` secret is missing. Those host paths
+are state an upgrade must either find or create, so
+`scripts/upgrade/host-state.json` declares every one of them in
+`docker-compose.all-in-one.yml` and its overlays, with exactly one source:
+
+- `required`: written by every supported install and listed in the manifest's
+  `requiredFiles`, so preflight stops the upgrade before any change when it is
+  missing (the static and dynamic Traefik config, `database_url` and both
+  Cloudflare tokens, the gitdeploy runner token);
+- `reconcile`: created by the reconcile hook before the first service recreate
+  (`acme-ca` at `0750`, add-only; `secrets/postgres_password` from the existing
+  `POSTGRES_PASSWORD`);
+- `feature`: only mounted while the named opt-in switch is on; while it is off
+  the compose default points at a checked-in placeholder.
+
+The census lives beside the manifest rather than in
+`release-requirements.json` because the updater parses the target manifest
+with an exact key set, and a new key there would make every older updater
+reject the release. `node --test scripts/test/upgrade-host-state.test.mjs`
+fails when a compose path is undeclared or stale, when a `required` path is
+not in the manifest, when a `reconcile` path is not converged by
+`scripts/lib/all-in-one-reconcile-host-state.mjs`, when a `feature` path
+disagrees with `env-sources.json`, or when `ofctl doctor` does not check a
+non-feature path.
+
+`ofctl doctor` reports the same paths as `host-state`. A missing `reconcile`
+path is fixed by the next `ofctl upgrade`; a missing `required` path has to be
+restored from a backup of the config root or rewritten with
+`ofctl install --reconfigure`. Doctor never creates either.
+
 ### Reconcile hook
 
 After checkout and after pinning `OPENFLARE_IMAGE_TAG`, the updater runs the
