@@ -36,6 +36,7 @@ describe('DATABASE_URL skip summary', () => {
       '/repo/apps/plane/src/api.e2e.test.ts': 'const url = process.env.DATABASE_URL',
       '/repo/apps/plane/src/other.e2e.test.ts': 'it.skip("manual", () => {})',
       '/repo/apps/plane/src/passed.e2e.test.ts': 'const url = process.env.DATABASE_URL',
+      '/repo/apps/plane/src/partial.e2e.test.ts': 'const url = process.env.DATABASE_URL',
       '/repo/apps/plane/src/store.conformance.test.ts': 'const url = process.env.DATABASE_URL',
     }
     const result = collectSkippedDatabaseFiles(
@@ -45,6 +46,15 @@ describe('DATABASE_URL skip summary', () => {
         module('src/authz.e2e.test.ts'),
         module('src/passed.e2e.test.ts', 'passed'),
         module('src/store.conformance.test.ts'),
+        {
+          ...module('src/partial.e2e.test.ts', 'passed'),
+          children: {
+            allTests: () => [
+              { result: () => ({ state: 'passed' }) },
+              { result: () => ({ state: 'skipped' }) },
+            ],
+          },
+        },
         module('src/missing.e2e.test.ts'),
       ],
       {
@@ -57,7 +67,7 @@ describe('DATABASE_URL skip summary', () => {
       }
     )
     expect(result).toEqual({
-      e2e: ['src/api.e2e.test.ts', 'src/authz.e2e.test.ts'],
+      e2e: ['src/api.e2e.test.ts', 'src/authz.e2e.test.ts', 'src/partial.e2e.test.ts'],
       other: ['src/store.conformance.test.ts'],
     })
   })

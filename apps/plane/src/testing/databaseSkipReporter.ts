@@ -5,6 +5,9 @@ export interface SkippedModuleLike {
   moduleId: string
   relativeModuleId: string
   state(): string
+  children?: {
+    allTests(): Iterable<{ result(): { state?: string } }>
+  }
 }
 
 export interface SkippedDatabaseFiles {
@@ -32,6 +35,14 @@ function normalizePath(file: string): string {
   return file.replaceAll('\\', '/')
 }
 
+function hasSkippedTest(module: SkippedModuleLike): boolean {
+  if (module.state() === 'skipped') return true
+  for (const test of module.children?.allTests() ?? []) {
+    if (test.result().state === 'skipped') return true
+  }
+  return false
+}
+
 /**
  * Collect test modules that were skipped because DATABASE_URL is unset.
  * Files that were skipped for another reason are ignored by requiring the
@@ -48,7 +59,7 @@ export function collectSkippedDatabaseFiles(
   const e2e = new Set<string>()
   const other = new Set<string>()
   for (const module of modules) {
-    if (module.state() !== 'skipped') continue
+    if (!hasSkippedTest(module)) continue
     let source: string
     try {
       source = readSource(module.moduleId)

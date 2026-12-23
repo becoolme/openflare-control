@@ -88,11 +88,6 @@ Without `DATABASE_URL`, vitest prints a trailing warning counting the skipped e2
 including the authorization negative matrix (`src/authz.e2e.test.ts`) when it was skipped.
 Set `REQUIRE_DATABASE_URL=1` to turn that skip into a failed run instead.
 
-These cases exercise create/patch validation ordering, duplicate creation, concurrent same-name
-creation, persistence, and independent SQL readback. `scripts/contract-matrix-missing-write-control.mjs`
-plants a success-without-write mutation in a temporary copy and requires the independent readback
-path to catch it.
-
 ## Real integrated R2 and worker-usage scenarios
 
 Prerequisites:

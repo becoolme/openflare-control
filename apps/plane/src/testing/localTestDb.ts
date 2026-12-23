@@ -151,7 +151,9 @@ export async function runLocalTestDb(deps: LocalTestDbDeps = {}): Promise<number
 
   try {
     const port = await reservePort()
-    const start = run('docker', dockerRunArgs(containerName, port), { timeout: 60_000 })
+    // Pulling the pinned image can take a while on a first run, so wait for it
+    // without an arbitrary timeout; the container itself is disposable.
+    const start = run('docker', dockerRunArgs(containerName, port))
     if (start.error || start.status !== 0) {
       err(
         `Failed to start disposable Postgres (${POSTGRES_IMAGE}) with Docker. Is Docker running?\n${describeFailure(start)}\n`
