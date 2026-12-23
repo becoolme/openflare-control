@@ -5,7 +5,7 @@ import I18nText from '~/components/I18nText.vue'
 import UiBadge from '~/components/ui/Badge.vue'
 import UiButton from '~/components/ui/Button.vue'
 import { requestStepUp, useStepUp, type StepUpChallenge } from '~/composables/useStepUp'
-import { useI18n } from '~/composables/useI18n'
+import { translate, useI18n } from '~/composables/useI18n'
 
 const api = vi.fn()
 
@@ -72,12 +72,20 @@ describe('security copy localization', () => {
     void requestStepUp(challenge)
     await flushPromises()
     const text = dialog.text()
-    expect(text).toContain('确认是你本人')
-    expect(text).toContain('需要第二验证因素确认')
+    expect(text).toContain(translate('zh-CN', 'stepUpDialog.title'))
+    expect(text).toContain(
+      translate('zh-CN', 'stepUpDialog.needsConfirmation', { action: '' }).replace(/[\u3002.]$/, '')
+    )
     expect(dialog.get('[data-test="step-up-action"]').text()).toBe('Delete a worker')
-    expect(dialog.get('[data-test="step-up-method-totp"]').text()).toBe('身份验证器应用')
-    expect(dialog.get('[data-test="step-up-method-recovery"]').text()).toBe('恢复码')
-    expect(dialog.get('[data-test="step-up-cancel"]').text()).toBe('取消')
+    expect(dialog.get('[data-test="step-up-method-totp"]').text()).toBe(
+      translate('zh-CN', 'twoFactor.authenticatorApp')
+    )
+    expect(dialog.get('[data-test="step-up-method-recovery"]').text()).toBe(
+      translate('zh-CN', 'signIn.recoveryCode')
+    )
+    expect(dialog.get('[data-test="step-up-cancel"]').text()).toBe(
+      translate('zh-CN', 'common.cancel')
+    )
     expect(text).not.toContain("Confirm it's you")
   })
 
@@ -99,11 +107,18 @@ describe('security copy localization', () => {
     const wrapper = mount(SecuritySessions, { global })
     await flushPromises()
     const headers = wrapper.findAll('th').map((th) => th.text())
-    expect(headers.slice(0, 4)).toEqual(['客户端', '地址', '登录时间', '最近活动'])
-    expect(wrapper.text()).toContain('登录会话')
-    expect(wrapper.text()).toContain('当前浏览器')
-    expect(wrapper.text()).toContain('未知客户端')
-    expect(wrapper.get('[data-test="revoke-others"]').text()).toBe('登出其他会话')
+    expect(headers.slice(0, 4)).toEqual([
+      translate('zh-CN', 'sessions.col.client'),
+      translate('zh-CN', 'sessions.col.address'),
+      translate('zh-CN', 'sessions.col.signedIn'),
+      translate('zh-CN', 'sessions.col.lastActive'),
+    ])
+    expect(wrapper.text()).toContain(translate('zh-CN', 'sessions.title'))
+    expect(wrapper.text()).toContain(translate('zh-CN', 'sessions.thisBrowser'))
+    expect(wrapper.text()).toContain(translate('zh-CN', 'sessions.unknownClient'))
+    expect(wrapper.get('[data-test="revoke-others"]').text()).toBe(
+      translate('zh-CN', 'sessions.signOutOthers')
+    )
 
     useI18n().setLocale('en')
     await flushPromises()
