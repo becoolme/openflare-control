@@ -272,6 +272,15 @@ add(COMPLETE_SNAPSHOT, [
 ])
 
 // ------------------------------------------------------------------ cursor
+add(
+  {
+    kind: 'cursor',
+    reason:
+      'Long-poll watch cursor: returns events after `since` and the next `cursor`; there is no final page.',
+  },
+  ['/api/v1/watch']
+)
+
 add(CURSOR, [
   '/api/v1/audit-events',
   '/api/v1/backups/volumes/:volumeId/history',

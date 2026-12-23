@@ -75,6 +75,19 @@ export function validValue(field) {
 
 function semanticValidValue(field) {
   if ((field.path === 'since' || field.path === 'until') && field.type === 'pipe') return 1
+  // Watch query cursors carry decimal seq values as strings.
+  if (
+    field.path === 'since' &&
+    field.type === 'string' &&
+    String(field.constraints?.pattern ?? '') === '^(0|[1-9][0-9]{0,15})$'
+  )
+    return '0'
+  if (
+    field.path === 'wait' &&
+    field.type === 'string' &&
+    String(field.constraints?.pattern ?? '') === '^(0|[1-9][0-9]{0,2})(\\.[0-9]{1,3})?$'
+  )
+    return '0'
   // Boolean query flags arrive as enum strings behind a transform.
   if (field.path === 'includeInternal' && field.type === 'pipe') return 'true'
   if (field.path === 'template.tag') return '18.7'

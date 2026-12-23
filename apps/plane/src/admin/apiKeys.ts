@@ -73,6 +73,7 @@ export const API_KEY_RESOURCES = [
   'flagship',
   'system',
   'features',
+  'events',
 ] as const
 
 export const apiKeyScopeShape = z
@@ -510,6 +511,18 @@ export function staticScopeRequirement(
     segments[3] === 'host'
   ) {
     return anyOf(['observability:read'])
+  }
+
+  // Cursor watch log. The route name is `watch`, not the `events` resource
+  // segment, so the API-key resource is mapped explicitly.
+  if (
+    segments.length === 3 &&
+    segments[0] === 'api' &&
+    segments[1] === 'v1' &&
+    segments[2] === 'watch'
+  ) {
+    if (method === 'GET' || method === 'HEAD') return anyOf(['events:read'])
+    return none
   }
 
   // Plane-wide system administration: runtime settings inherit the `system`

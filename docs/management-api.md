@@ -64,9 +64,39 @@ must branch on those fields rather than parsing the message. A cell that has
 not reported its inventory yet is treated as missing every required key; that
 case is retryable after the cell controller acknowledges a publication.
 
+A `410 OF_WATCH_CURSOR_EXPIRED` error carries `cursor` and `headCursor`
+fields in the error object so a watcher can resume from the head cursor.
+
 For MCP clients, the plane also exposes an OAuth-protected meta-tool endpoint
 (`search`, `execute` and `access-request`) plus versioned task guides at `/mcp`;
 see [mcp.md](mcp.md).
+
+## Event watch
+
+`GET /api/v1/watch` is the cursor-based change feed for controllers. It
+requires the `events:read` API-key scope (members and member API keys need the
+same scope; team-scoped principals only read events whose `team_id` is one of
+their current team grants, never platform-wide events).
+
+Query parameters:
+
+- `kinds` — optional comma-separated event kinds (`publication.created`,
+  `publication.acked`, `cell.status.changed`, `cell.capabilities.changed`,
+  `cell_op.state_changed`, `d1_op.state_changed`). Omit to receive every kind.
+- `since` — return events with `seq` greater than this cursor. Omit to start at
+  the current head cursor.
+- `wait` — long-poll seconds, clamped to 0-30 (default 0).
+
+The response is `{"data":{"events":[{"seq","kind","resourceKind","resourceId","teamId","payload","createdAt"}],"cursor":N}}`.
+Pass `cursor` as the next `since`; events are delivered once in ascending `seq`
+order with no duplicates. Each page carries at most 200 events.
+
+Retention keeps the last 24 hours or the newest 1,000,000 events, whichever is
+smaller, swept by the background retention job. A cursor older than the
+retained range answers `410 OF_WATCH_CURSOR_EXPIRED`; the error object carries
+`cursor` and `headCursor` (the current head), which the client can pass as the
+next `since` after relisting. Events are written in the same transaction as
+the state change they describe.
 
 ## Pagination
 

@@ -454,6 +454,21 @@ describe('master-only fallout scope mappings', () => {
   })
 })
 
+describe('events scope', () => {
+  it('is its own API-key resource and classifies the watch route as events:read', () => {
+    expect(API_KEY_RESOURCES).toContain('events')
+    expect(apiKeyScopeShape.safeParse(['events:read']).success).toBe(true)
+    expect(staticScopeRequirement('GET', ['api', 'v1', 'watch'])).toEqual({
+      type: 'anyOf',
+      scopes: ['events:read'],
+    })
+    expect(staticScopeRequirement('HEAD', ['api', 'v1', 'watch'])).toEqual({
+      type: 'anyOf',
+      scopes: ['events:read'],
+    })
+  })
+})
+
 describe('observability scope', () => {
   it('is its own API-key resource, accepted by the scope schema', () => {
     expect(API_KEY_RESOURCES).toContain('observability')

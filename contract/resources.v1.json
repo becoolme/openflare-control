@@ -395,6 +395,15 @@
       "runtimeSchemas": []
     },
     {
+      "id": "events",
+      "owner": "events",
+      "api": ["GET /api/v1/watch"],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
       "id": "flagship",
       "owner": "flagship",
       "api": [
@@ -1300,7 +1309,8 @@
       "backup-destinations-typed": ["backups"],
       "registry-credentials-typed": ["registry-credentials"],
       "mtls-certificates-typed": ["mtls-certificates"],
-      "d1-data-operations-typed": ["d1"]
+      "d1-data-operations-typed": ["d1"],
+      "watch-events": ["events"]
     },
     "runtime": {
       "runtime.ack.tailConsumers": ["cells", "workers"],
