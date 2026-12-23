@@ -1,5 +1,28 @@
 # Changelog
 
+## 2026-12-23 — 0.19.4: first published 0.19.x release after 0.19.2
+
+0.19.4 replaces 0.19.3, which was tagged but never published: the release gate's image-build lane read the image-build settings before the plane's feature state had caught up with the cell's new capabilities, so `release-images.yml` stopped before any image was pushed. No `v0.19.3` images, CLI assets or GitHub release exist. Upgrade from 0.19.2 straight to 0.19.4.
+
+0.19.4 ships everything listed under 0.19.3 below, plus the changes in this entry. Read the 0.19.3 upgrade notes as well; they apply unchanged to 0.19.4. Where they name 0.19.3 as the first release with a property (for example the first updater image that `install.sh --repair-updater` can target), read 0.19.4.
+
+### Upgrade notes
+
+- **Git-runner admin-token fallback is deprecated** (#2320). The fallback that lets git-runner queue endpoints accept the master admin token is removed in v0.22.0.
+  - Authentication is unchanged in this release.
+  - While `PLANE_GIT_RUNNER_TOKEN` is unset, the plane logs a startup warning and `GET /healthz` reports `diagnostics.gitRunnerAuth`.
+  - Set a scoped `PLANE_GIT_RUNNER_TOKEN` on the plane and the runner before v0.22.0. [Operations](docs/operations.md) describes the migration.
+
+### Fixes
+
+- The plane refreshes its feature state as soon as a cell reports changed capabilities, instead of waiting for the next 5-second refresh. Surfaces that depend on a capability, such as image builds, are enabled as soon as the cell reports it (#2323).
+
+### Internal
+
+- DATABASE_URL-gated test suites now warn loudly when they skip (#2319).
+- Superseded contract matrix reports moved to the archive (#2321).
+- The static security check forbids unaudited SQL query interpolation (#2322).
+
 ## 2026-12-22 — 0.19.3: feature switches, team owners, upgrade convergence and per-worker CPU
 
 0.19.3 carries 25 reviewed changes since 0.19.2. The headline changes:
