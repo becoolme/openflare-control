@@ -15,7 +15,7 @@
       "runtime": [
         {
           "variant": "Ai",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#AiBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#AiBinding"
         }
       ],
       "runtimeSchemas": [],
@@ -78,7 +78,7 @@
       "runtime": [
         {
           "variant": "AnalyticsEngine",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#AnalyticsEngineBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#AnalyticsEngineBinding"
         }
       ],
       "runtimeSchemas": [],
@@ -269,7 +269,7 @@
       "runtime": [
         {
           "variant": "Assets",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#AssetsBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/worker_items.rs#AssetsBinding"
         }
       ],
       "runtimeSchemas": [],
@@ -908,7 +908,7 @@
       "runtime": [
         {
           "variant": "Browser",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#BrowserBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#BrowserBinding"
         }
       ],
       "runtimeSchemas": [],
@@ -1983,11 +1983,11 @@
       ],
       "runtimeSchemas": [
         "openflare:snapshot-protocol/src/compute_desired.rs#ContainerDeletionDesired",
-        "openflare:snapshot-protocol/src/compute_desired.rs#ContainerDesired",
+        "openflare:snapshot-protocol/src/compute_desired/worker_items.rs#ContainerDesired",
         "openflare:snapshot-protocol/src/compute_desired.rs#ContainerEnvDesired",
         "openflare:snapshot-protocol/src/compute_desired.rs#ContainerHealthCheckDesired",
-        "openflare:snapshot-protocol/src/compute_desired.rs#ContainerInstanceDesired",
-        "openflare:snapshot-protocol/src/compute_desired.rs#ContainerNamedImageDesired",
+        "openflare:snapshot-protocol/src/compute_desired/worker_items.rs#ContainerInstanceDesired",
+        "openflare:snapshot-protocol/src/compute_desired/worker_items.rs#ContainerNamedImageDesired",
         "openflare:snapshot-protocol/src/compute_desired.rs#ContainerPortDesired",
         "openflare:snapshot-protocol/src/compute_desired.rs#ContainerPublicTcpDesired",
         "openflare:snapshot-protocol/src/compute_desired.rs#ContainerRouteDesired",
@@ -3693,7 +3693,7 @@
       "bindings": [],
       "runtime": [],
       "runtimeSchemas": [
-        "openflare:snapshot-protocol/src/compute_desired.rs#CronDesired"
+        "openflare:snapshot-protocol/src/compute_desired/worker_items.rs#CronDesired"
       ],
       "inventory": [
         {
@@ -3890,7 +3890,7 @@
       "runtime": [
         {
           "variant": "D1",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#D1Binding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#D1Binding"
         }
       ],
       "runtimeSchemas": [],
@@ -4418,12 +4418,12 @@
       "runtime": [
         {
           "variant": "DurableObject",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#DoBindingDesired"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#DoBindingDesired"
         }
       ],
       "runtimeSchemas": [
         "openflare:snapshot-protocol/src/compute_desired.rs#DeletionDesired",
-        "openflare:snapshot-protocol/src/compute_desired.rs#DoClassDesired"
+        "openflare:snapshot-protocol/src/compute_desired/worker_items.rs#DoClassDesired"
       ],
       "inventory": [
         {
@@ -5185,7 +5185,7 @@
       "runtime": [
         {
           "variant": "Flagship",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#FlagshipBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#FlagshipBinding"
         }
       ],
       "runtimeSchemas": [
@@ -5884,7 +5884,7 @@
       "runtime": [
         {
           "variant": "Hyperdrive",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#HyperdriveBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#HyperdriveBinding"
         }
       ],
       "runtimeSchemas": [],
@@ -6039,7 +6039,7 @@
       "runtime": [
         {
           "variant": "Images",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#ImagesBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#ImagesBinding"
         }
       ],
       "runtimeSchemas": [],
@@ -6221,7 +6221,7 @@
       "runtime": [
         {
           "variant": "K2",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#K2Binding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#K2Binding"
         }
       ],
       "runtimeSchemas": [],
@@ -6394,7 +6394,7 @@
       "runtime": [
         {
           "variant": "Kv",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#KvBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#KvBinding"
         }
       ],
       "runtimeSchemas": [],
@@ -8638,7 +8638,7 @@
       "runtime": [
         {
           "variant": "Pg",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#PgBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#PgBinding"
         }
       ],
       "runtimeSchemas": [],
@@ -8927,11 +8927,11 @@
       "runtime": [
         {
           "variant": "Queue",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#QueueBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#QueueBinding"
         }
       ],
       "runtimeSchemas": [
-        "openflare:snapshot-protocol/src/compute_desired.rs#QueueConsumerDesired"
+        "openflare:snapshot-protocol/src/compute_desired/worker_items.rs#QueueConsumerDesired"
       ],
       "inventory": [
         {
@@ -9382,7 +9382,7 @@
       "runtime": [
         {
           "variant": "R2",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#R2Binding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#R2Binding"
         }
       ],
       "runtimeSchemas": [],
@@ -9669,7 +9669,7 @@
       "runtime": [
         {
           "variant": "Ratelimit",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#RatelimitBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#RatelimitBinding"
         }
       ],
       "runtimeSchemas": [],
@@ -9882,7 +9882,7 @@
       "runtime": [
         {
           "variant": "Secret",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#SecretBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#SecretBinding"
         }
       ],
       "runtimeSchemas": [],
@@ -9980,7 +9980,7 @@
       "runtime": [
         {
           "variant": "SecretsStore",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#SecretsStoreBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#SecretsStoreBinding"
         }
       ],
       "runtimeSchemas": [],
@@ -10067,7 +10067,7 @@
       "runtime": [
         {
           "variant": "SendEmail",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#SendEmailBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#SendEmailBinding"
         }
       ],
       "runtimeSchemas": [],
@@ -10140,7 +10140,7 @@
       "runtime": [
         {
           "variant": "Service",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#ServiceBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#ServiceBinding"
         }
       ],
       "runtimeSchemas": [],
@@ -10311,7 +10311,7 @@
       "bindings": [],
       "runtime": [],
       "runtimeSchemas": [
-        "openflare:snapshot-protocol/src/compute_desired.rs#TailConsumerDesired"
+        "openflare:snapshot-protocol/src/compute_desired/worker_items.rs#TailConsumerDesired"
       ],
       "inventory": [
         {
@@ -10611,7 +10611,7 @@
       "runtime": [
         {
           "variant": "UnsafeEval",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#UnsafeEvalBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#UnsafeEvalBinding"
         }
       ],
       "runtimeSchemas": [],
@@ -11285,7 +11285,7 @@
       "runtime": [
         {
           "variant": "Var",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#VarBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#VarBinding"
         }
       ],
       "runtimeSchemas": [],
@@ -11395,7 +11395,7 @@
       "runtime": [
         {
           "variant": "Vectorize",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#VectorizeBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#VectorizeBinding"
         }
       ],
       "runtimeSchemas": [],
@@ -11509,7 +11509,7 @@
       "runtime": [
         {
           "variant": "VersionMetadata",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#VersionMetadataBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#VersionMetadataBinding"
         }
       ],
       "runtimeSchemas": [],
@@ -11543,7 +11543,7 @@
       "runtime": [
         {
           "variant": "WorkerLoader",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#WorkerLoaderBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#WorkerLoaderBinding"
         }
       ],
       "runtimeSchemas": [],
@@ -11799,7 +11799,7 @@
       "runtime": [
         {
           "variant": "Json",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#JsonBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#JsonBinding"
         }
       ],
       "runtimeSchemas": [
@@ -11808,9 +11808,9 @@
         "openflare:snapshot-protocol/src/compute_desired.rs#ObservabilityDesired",
         "openflare:snapshot-protocol/src/compute_desired.rs#TrafficAnalyticsDesired",
         "openflare:snapshot-protocol/src/compute_desired.rs#VersionDesired",
-        "openflare:snapshot-protocol/src/compute_desired.rs#BindingPermissions",
-        "openflare:snapshot-protocol/src/compute_desired.rs#RouteDesired",
-        "openflare:snapshot-protocol/src/compute_desired.rs#WorkerQuotas",
+        "openflare:snapshot-protocol/src/compute_desired/bindings.rs#BindingPermissions",
+        "openflare:snapshot-protocol/src/compute_desired/worker_items.rs#RouteDesired",
+        "openflare:snapshot-protocol/src/compute_desired/worker_items.rs#WorkerQuotas",
         "openflare:snapshot-protocol/src/traffic_split.rs#TrafficSplitDesired"
       ],
       "inventory": [
@@ -13316,7 +13316,7 @@
       "bindings": [],
       "runtime": [],
       "runtimeSchemas": [
-        "openflare:snapshot-protocol/src/compute_desired.rs#WorkflowDesired"
+        "openflare:snapshot-protocol/src/compute_desired/worker_items.rs#WorkflowDesired"
       ],
       "inventory": [
         {
