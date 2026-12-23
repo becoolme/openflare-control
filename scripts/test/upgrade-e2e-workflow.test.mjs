@@ -57,6 +57,13 @@ test('upgrade e2e runs a chained long-hop leg from the furthest baseline', () =>
   const upgrade = commands(workflow.jobs.upgrade)
   assert.match(upgrade, /LONG_HOP_VIA/)
   assert.match(upgrade, /--via "\$LONG_HOP_VIA"/)
+  assert.match(
+    resolve,
+    /include\[include\.length - 1\]\.stateDiff = true/,
+    'the longest leg diffs the upgraded install against a fresh candidate install (#2283)'
+  )
+  assert.match(upgrade, /args\+=\(--state-diff\)/)
+  assert.match(upgrade, /scripts\/test\/upgrade-state-diff\.test\.mjs/)
   const script = readFileSync(new URL('scripts/e2e-upgrade.mjs', root), 'utf8')
   const drive = readFileSync(new URL('scripts/upgrade/updater-drive.mjs', root), 'utf8')
   const runner = readFileSync(new URL('scripts/upgrade/chain-update-runner.mjs', root), 'utf8')
