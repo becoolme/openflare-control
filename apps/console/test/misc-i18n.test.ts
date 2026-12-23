@@ -7,7 +7,7 @@ import KitApiPage from '~/pages/kit/api.vue'
 import MetricsPage from '~/pages/observability/metrics.vue'
 import UiButton from '~/components/ui/Button.vue'
 import { useAction } from '~/composables/useAction'
-import { useI18n } from '~/composables/useI18n'
+import { translate, useI18n } from '~/composables/useI18n'
 
 const api = vi.fn()
 const passthrough = { template: '<div><slot /></div>' }
@@ -60,17 +60,19 @@ describe('misc console pages localization', () => {
     })
     await flushPromises()
 
-    expect(wrapper.text()).toContain('基础设施')
-    expect(wrapper.text()).toContain('边缘端点')
-    expect(wrapper.text()).toContain('未注册')
+    expect(wrapper.text()).toContain(translate('zh-CN', 'cellsPage.eyebrow'))
+    expect(wrapper.text()).toContain(translate('zh-CN', 'cellsPage.edgeEndpoints'))
+    expect(wrapper.text()).toContain(translate('zh-CN', 'cellsPage.notRegistered'))
     expect(wrapper.text()).toContain('scripts/enroll-node.sh')
     expect(wrapper.text()).not.toContain('Edge endpoints')
-    const drain = wrapper.findAll('button').find((b) => b.text() === '排空')
+    const drain = wrapper
+      .findAll('button')
+      .find((b) => b.text() === translate('zh-CN', 'cellsPage.drain'))
     expect(drain).toBeTruthy()
     await drain!.trigger('click')
     await flushPromises()
-    expect(wrapper.text()).toContain('排空 cell-1？')
-    expect(wrapper.text()).toContain('新的')
+    expect(wrapper.text()).toContain(translate('zh-CN', 'cellsPage.drainTitle', { cell: 'cell-1' }))
+    expect(wrapper.text()).toContain(translate('zh-CN', 'cellsPage.drainBodyNew'))
   })
 
   it('renders the usage page in Traditional Chinese with localized windows', async () => {
@@ -105,10 +107,10 @@ describe('misc console pages localization', () => {
     })
     await flushPromises()
 
-    expect(wrapper.text()).toContain('用量')
-    expect(wrapper.text()).toContain('24 小時')
-    expect(wrapper.text()).toContain('請求數')
-    expect(wrapper.text()).toContain('此時間範圍內尚無計量流量')
+    expect(wrapper.text()).toContain(translate('zh-TW', 'usagePage.title'))
+    expect(wrapper.text()).toContain(translate('zh-TW', 'usagePage.window.24h'))
+    expect(wrapper.text()).toContain(translate('zh-TW', 'usagePage.requests'))
+    expect(wrapper.text()).toContain(translate('zh-TW', 'usagePage.empty'))
     expect(wrapper.text()).not.toContain('No metered traffic')
   })
 
@@ -124,10 +126,10 @@ describe('misc console pages localization', () => {
     })
     await flushPromises()
 
-    expect(wrapper.text()).toContain('诊断')
-    expect(wrapper.text()).toContain('控制台 ↔ API 覆盖情况')
-    expect(wrapper.text()).toContain('请选择一个单元以探测其 API 覆盖情况')
-    expect(wrapper.text()).toContain('上次探测于')
+    expect(wrapper.text()).toContain(translate('zh-CN', 'kitApi.eyebrow'))
+    expect(wrapper.text()).toContain(translate('zh-CN', 'kitApi.title'))
+    expect(wrapper.text()).toContain(translate('zh-CN', 'kitApi.selectCell'))
+    expect(wrapper.text()).toContain(translate('zh-CN', 'kitApi.lastProbed', { time: '' }).trim())
     expect(api).not.toHaveBeenCalled()
   })
 })
