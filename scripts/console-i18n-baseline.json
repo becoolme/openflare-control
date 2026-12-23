@@ -23,20 +23,8 @@
     "components/CachePurges.vue": {
       "template": 13
     },
-    "components/ComposeImportReview.vue": {
-      "template": 20
-    },
     "components/ConfigPublication.vue": {
       "template": 1
-    },
-    "components/ContainerBuildSettings.vue": {
-      "template": 8
-    },
-    "components/ContainerMigration.vue": {
-      "template": 69
-    },
-    "components/ContainerSpecForm.vue": {
-      "template": 41
     },
     "components/CronTriggers.vue": {
       "template": 10
@@ -168,9 +156,6 @@
       "template": 20
     },
     "pages/cli-auth.vue": {
-      "template": 13
-    },
-    "pages/containers/[...path].vue": {
       "template": 13
     },
     "pages/durable-objects/index.vue": {
