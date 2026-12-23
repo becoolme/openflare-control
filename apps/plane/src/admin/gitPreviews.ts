@@ -36,6 +36,7 @@ import {
 import { secretContexts } from '../secretContexts.js'
 import { actorOf } from './standaloneContainers.js'
 import { containerName } from '../containerSpec.js'
+import { sqlFragment } from '../sqlFragment.js'
 
 const approvalLabelInput = z
   .string()
@@ -313,7 +314,7 @@ export function registerGitPreviews(app: Hono, deps: AdminDeps): void {
         const marked = await client.query(
           `update plane_git_previews
               set status='TEARDOWN_PENDING', teardown_status='DELETED', updated_at=now()
-            where binding_id=$1 and status in ${PREVIEW_LIVE_SQL} and status<>'TEARDOWN_PENDING'
+            where binding_id=$1 and status in ${sqlFragment(PREVIEW_LIVE_SQL)} and status<>'TEARDOWN_PENDING'
             returning preview_id`,
           [bindingId]
         )
@@ -436,7 +437,7 @@ export function registerGitPreviews(app: Hono, deps: AdminDeps): void {
     await deps.pool.query(
       `update plane_git_previews
           set status='TEARDOWN_PENDING', teardown_status='DELETED', updated_at=now()
-        where preview_id=$1 and status in ${PREVIEW_LIVE_SQL} and status<>'TEARDOWN_PENDING'`,
+        where preview_id=$1 and status in ${sqlFragment(PREVIEW_LIVE_SQL)} and status<>'TEARDOWN_PENDING'`,
       [previewId]
     )
     // Retries a pending teardown too; a terminal preview is a no-op.
@@ -529,7 +530,7 @@ export function registerGitPreviews(app: Hono, deps: AdminDeps): void {
         const marked = await client.query(
           `update plane_git_previews
               set status='TEARDOWN_PENDING', teardown_status='DELETED', updated_at=now()
-            where binding_id=$1 and status in ${PREVIEW_LIVE_SQL} and status<>'TEARDOWN_PENDING'
+            where binding_id=$1 and status in ${sqlFragment(PREVIEW_LIVE_SQL)} and status<>'TEARDOWN_PENDING'
             returning preview_id`,
           [bindingId]
         )
@@ -681,7 +682,7 @@ export function registerGitPreviews(app: Hono, deps: AdminDeps): void {
     await deps.pool.query(
       `update plane_git_previews
           set status='TEARDOWN_PENDING', teardown_status='DELETED', updated_at=now()
-        where preview_id=$1 and status in ${PREVIEW_LIVE_SQL} and status<>'TEARDOWN_PENDING'`,
+        where preview_id=$1 and status in ${sqlFragment(PREVIEW_LIVE_SQL)} and status<>'TEARDOWN_PENDING'`,
       [previewId]
     )
     await teardownPreviews(deps, [previewId])

@@ -19,6 +19,7 @@ import { secretContexts } from './secretContexts.js'
 import type { GitDeploymentStatus } from './gitDeployments.js'
 import type { GitJobConnection } from './gitDeployments.js'
 import type { GitProviderId } from './gitProviders/types.js'
+import { sqlFragment } from './sqlFragment.js'
 
 type Queryable = Pick<Pool, 'query'> | PoolClient
 
@@ -670,15 +671,15 @@ export async function sweepGitCommitStatusOutbox(db: Queryable): Promise<CommitS
   const expired = await db.query(
     `update plane_git_commit_statuses
         set status = 'failed', updated_at = now(),
-            last_error = 'expired: not delivered within ${COMMIT_STATUS_DELIVERY_DEADLINE_HOURS}h'
+            last_error = 'expired: not delivered within ${sqlFragment(COMMIT_STATUS_DELIVERY_DEADLINE_HOURS)}h'
                          || coalesce(' (last error: ' || last_error || ')', '')
       where status = 'pending'
-        and created_at < now() - interval '${COMMIT_STATUS_DELIVERY_DEADLINE_HOURS} hours'`
+        and created_at < now() - interval '${sqlFragment(COMMIT_STATUS_DELIVERY_DEADLINE_HOURS)} hours'`
   )
   const pruned = await db.query(
     `delete from plane_git_commit_statuses
       where status in ('delivered','failed')
-        and updated_at < now() - interval '${COMMIT_STATUS_RETENTION_DAYS} days'`
+        and updated_at < now() - interval '${sqlFragment(COMMIT_STATUS_RETENTION_DAYS)} days'`
   )
   const count = (result: unknown): number =>
     (result as { rowCount?: number | null } | undefined)?.rowCount ?? 0

@@ -37,6 +37,7 @@ import { revokeMemberCredentialGrants } from '../mcp/principal.js'
 import { rekeySecondFactors } from '../mfa/rekey.js'
 import { emailDeliveryAvailable, sendAccountEmail } from './accountLinks.js'
 import { loadStepUpPolicy } from '../stepUp/enforce.js'
+import { sqlFragment } from '../sqlFragment.js'
 
 /**
  * Console users (multi-user sign-in, phase 1): `plane_users` rows, their
@@ -712,7 +713,7 @@ export function registerUsers(app: Hono, deps: AdminDeps): void {
       // keep their principal id in step so revocation by login finds them.
       for (const table of ['plane_oauth_tokens', 'plane_oauth_authorization_codes'])
         await db.query(
-          `update ${table} set principal_id=$2 where principal_type='member' and principal_id=$1`,
+          `update ${sqlFragment(table)} set principal_id=$2 where principal_type='member' and principal_id=$1`,
           [login, to]
         )
       // `ofk_` keys an owner or admin minted stay theirs, so disabling the

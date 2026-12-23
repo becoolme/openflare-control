@@ -265,11 +265,13 @@ jobs:
         with: { version: 9.15.3 }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 26 }
-      # Neither check needs node_modules: the static gate uses Node built-ins
-      # and pnpm audit reads the lockfile, so skip installation.
+      # The static gate parses TypeScript source. Install dependencies without
+      # lifecycle scripts; the audit itself only reads the lockfile.
+      - run: pnpm install --frozen-lockfile --ignore-scripts
       # Static invariants: authentication middleware placement, scoped token
       # boundaries, bounded ingress/egress, shell-free process execution,
-      # container isolation, SSRF pinning, path confinement, and streaming proxying.
+      # container isolation, SSRF pinning, path confinement, audited SQL composition,
+      # and streaming proxying.
       - run: pnpm check:release-security
       # Production dependency audit. Build-only console dependencies are
       # devDependencies, so this lane is scoped to code that can actually ship

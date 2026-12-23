@@ -2,6 +2,7 @@ import type { Pool } from 'pg'
 import { logPlaneEvent } from '../observability.js'
 import { resolveBatchedDeleteOptions, type BatchedDeleteOptions } from '../retentionBatch.js'
 import type { LogStore } from './store.js'
+import { sqlFragment } from '../sqlFragment.js'
 
 export interface WorkerLogPurgeTargets {
   pool: Pick<Pool, 'query'>
@@ -49,7 +50,8 @@ export async function purgeWorkerLogs(
   try {
     const sql = 'delete from plane_logs where cell_id=$1 and worker_id=$2'
     if (throughMs === undefined) await targets.pool.query(sql, [cellId, workerId])
-    else await targets.pool.query(`${sql} and ts_ms<=$3`, [cellId, workerId, throughMs])
+    else
+      await targets.pool.query(`${sqlFragment(sql)} and ts_ms<=$3`, [cellId, workerId, throughMs])
   } catch (error) {
     // ignore: the first failure is rethrown after the logstore purge is attempted
     failure ??= error
@@ -141,7 +143,7 @@ async function sweepQueuedWorkerLogPurges(
                               where w.id=d.worker_id and w.cluster_id=d.cell_id)
                 then d.created_at else clock_timestamp() end) * 1000)::float8 as through_ms
        from plane_worker_log_deletions d
-       ${cursor}
+       ${sqlFragment(cursor)}
        order by d.cell_id, d.worker_id
        limit $1`,
       values

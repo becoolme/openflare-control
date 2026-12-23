@@ -41,6 +41,7 @@ import {
   type GitDeploymentExecutionOptions,
   type GitDeploymentTargetLock,
 } from './gitDeploymentPersistence.js'
+import { sqlFragment } from './sqlFragment.js'
 
 const CLAIM_CANDIDATE_RACED = Symbol('git-claim-candidate-raced')
 
@@ -113,7 +114,7 @@ export async function claimNextGitDeployment(
       await expireGitDeploymentLeasesWithClient(client)
       const selected = await client.query(
         `select d.*
-           ${CLAIMABLE_GIT_DEPLOYMENT_SQL}
+           ${sqlFragment(CLAIMABLE_GIT_DEPLOYMENT_SQL)}
           order by d.created_at asc, d.deployment_id asc
           limit 1`,
         [canClaimSealedBuild, forgeProviders]
@@ -126,7 +127,7 @@ export async function claimNextGitDeployment(
       await lockGitDeploymentQueue(client, target)
       const revalidated = await client.query(
         `select d.*
-           ${CLAIMABLE_GIT_DEPLOYMENT_SQL}
+           ${sqlFragment(CLAIMABLE_GIT_DEPLOYMENT_SQL)}
             and d.deployment_id=$3
             and d.target_type=$4
             and coalesce(d.container_id, d.worker_id)=$5
@@ -776,7 +777,7 @@ async function redeployGitTarget(
          from plane_git_repositories b
          left join plane_github_installations i on i.installation_id=b.installation_id
          left join plane_git_connections gc on gc.connection_id=b.connection_id
-        where b.target_type=$1 and b.${targetColumn}=$2
+        where b.target_type=$1 and b.${sqlFragment(targetColumn)}=$2
         for update of b`,
       [target.type, target.id]
     )
@@ -800,14 +801,14 @@ async function redeployGitTarget(
     const latest = await client.query(
       `select *
          from plane_git_deployments
-        where target_type=$1 and ${targetColumn}=$2
+        where target_type=$1 and ${sqlFragment(targetColumn)}=$2
           and lower(repo_owner)=lower($3)
           and lower(repo_name)=lower($4)
           and branch=$5
           and installation_id is not distinct from $6
           and provider=$7
           and connection_id is not distinct from $8
-          and not ${GIT_STALE_DEPLOYMENT_SQL}
+          and not ${sqlFragment(GIT_STALE_DEPLOYMENT_SQL)}
         order by created_at desc, deployment_id desc
         limit 1`,
       [
@@ -855,7 +856,7 @@ async function redeployGitTarget(
               error_code=coalesce(error_code,'SUPERSEDED'),
               finished_at=coalesce(finished_at,now()),
               updated_at=now()
-        where target_type=$1 and ${targetColumn}=$2 and status='QUEUED'
+        where target_type=$1 and ${sqlFragment(targetColumn)}=$2 and status='QUEUED'
         returning deployment_id`,
       [target.type, target.id]
     )

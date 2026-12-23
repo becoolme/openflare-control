@@ -8,6 +8,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import type { Context } from 'hono'
 import type { Pool } from 'pg'
 import type { GitHubAppApiDeps } from './gitProviders/githubAppApi.js'
+import { sqlFragment } from './sqlFragment.js'
 
 export const GITHUB_APP_STATE_TTL_MS = 10 * 60_000
 const STATE_TTL = '10 minutes'
@@ -40,7 +41,7 @@ export async function issueGitHubAppState(
   const hash = hashGitHubAppState(state)
   await pool.query(
     `insert into plane_github_app_states (state_hash, purpose, bound_to, app_id, expires_at)
-     values ($1,$2,$3,$4, now() + interval '${STATE_TTL}')`,
+     values ($1,$2,$3,$4, now() + interval '${sqlFragment(STATE_TTL)}')`,
     [hash, input.purpose, input.boundTo, input.appId ?? null]
   )
   // Opportunistic cleanup keeps the table bounded without a background job.

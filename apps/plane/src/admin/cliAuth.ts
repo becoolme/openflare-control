@@ -12,6 +12,7 @@ import {
   CLI_REGISTER_RATE_LIMIT,
   createIngressLimit,
 } from '../ingressRateLimit.js'
+import { sqlFragment } from '../sqlFragment.js'
 
 /**
  * Browser login for the `of` CLI (loopback + PKCE, like `wrangler login`).
@@ -94,7 +95,7 @@ async function loadPendingRequest(
     rows: [row],
   } = (await db.query(
     `select id,challenge,port,label,expires_at,used_at
-       from plane_cli_auth_requests where id=$1${lock ? ' for update' : ''}`,
+       from plane_cli_auth_requests where id=$1${sqlFragment(lock ? ' for update' : '')}`,
     [id]
   )) as { rows: PendingRequestRow[] }
   if (!row) throw requestUnknown()
@@ -425,9 +426,9 @@ export function registerCliAuth(app: Hono, deps: AdminDeps): void {
         const {
           rows: [live],
         } = await client.query(
-          `select s.credential_fingerprint, s.login, ${ADMIN_USER_COLUMNS}
+          `select s.credential_fingerprint, s.login, ${sqlFragment(ADMIN_USER_COLUMNS)}
              from plane_console_sessions s
-             ${ADMIN_USER_JOIN}
+             ${sqlFragment(ADMIN_USER_JOIN)}
             where s.id_hash=$1 and s.principal_kind='admin' and s.revoked_at is null
               and s.expires_at>now() and s.idle_expires_at>now()`,
           [String(row.approver_session_hash)]

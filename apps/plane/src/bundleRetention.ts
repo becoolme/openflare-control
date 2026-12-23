@@ -20,6 +20,7 @@ import {
   type BatchedDeleteResult,
 } from './retentionBatch.js'
 import { logPlaneEvent } from './observability.js'
+import { sqlFragment } from './sqlFragment.js'
 
 /** A bundle byte delete may be a remote request; keep the per-lock batch small. */
 const BUNDLE_OBJECT_BATCH = 200
@@ -197,7 +198,7 @@ async function bundleDigestState(
 ): Promise<{ registered: boolean; referenced: boolean }> {
   const { rows } = await client.query<{ registered: boolean; referenced: boolean }>(
     `select exists(select 1 from plane_bundle_objects b where b.digest=$1) as registered,
-            ${bundleDigestReferencePredicate('$1')} as referenced`,
+            ${sqlFragment(bundleDigestReferencePredicate('$1'))} as referenced`,
     [digest]
   )
   return rows[0] ?? { registered: false, referenced: false }
@@ -259,7 +260,7 @@ async function deleteBundleObject(
       inTransaction = true
       const res = await client.query(
         `delete from plane_bundle_objects b
-          where b.digest = $1 and ${unreferencedBundlePredicate('$2')}`,
+          where b.digest = $1 and ${sqlFragment(unreferencedBundlePredicate('$2'))}`,
         [digest, retentionDays]
       )
       if ((res.rowCount ?? 0) !== 1) {
@@ -325,7 +326,7 @@ export async function deleteFailedDeployBytes(
     const { rows } = await client.query(
       `select (
            exists(select 1 from plane_bundle_objects b where b.digest=$1)
-           or ${bundleDigestReferencePredicate('$1')}
+           or ${sqlFragment(bundleDigestReferencePredicate('$1'))}
          ) as referenced`,
       [digest]
     )
@@ -351,7 +352,7 @@ async function retryQueuedBundleObjectDeletes(
     if (after !== null) values.push(after)
     const result = await pool.query<{ digest: string }>(
       `select d.digest from plane_bundle_object_deletions d
-        ${after === null ? '' : 'where d.digest > $2'}
+        ${sqlFragment(after === null ? '' : 'where d.digest > $2')}
         order by d.digest
         limit $1`,
       values
@@ -407,7 +408,7 @@ async function reconcileOrphanedBundleClaims(
     const result = await pool.query<{ digest: string }>(
       `select distinct t.digest from plane_team_bundles t
         where not exists (select 1 from plane_bundle_objects b where b.digest = t.digest)
-          ${after === null ? '' : 'and t.digest > $2'}
+          ${sqlFragment(after === null ? '' : 'and t.digest > $2')}
         order by t.digest
         limit $1`,
       values
@@ -495,7 +496,7 @@ async function sweepBundleObjects(
   for (;;) {
     const { rows } = await pool.query<{ digest: string }>(
       `select b.digest from plane_bundle_objects b
-        where ${unreferencedBundlePredicate('$1')}
+        where ${sqlFragment(unreferencedBundlePredicate('$1'))}
         order by b.last_referenced_at, b.digest
         limit $2`,
       [retentionDays, BUNDLE_OBJECT_BATCH]

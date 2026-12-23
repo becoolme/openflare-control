@@ -14,6 +14,7 @@
  */
 import type { Pool, PoolClient } from 'pg'
 import { OfControlError } from 'openflare-control'
+import { sqlFragment } from './sqlFragment.js'
 
 export type InstallationQueryable = Pick<Pool, 'query'> | Pick<PoolClient, 'query'>
 
@@ -62,7 +63,7 @@ export async function loadGitHubInstallation(
   const result = await db.query(
     `select installation_id, account_login, status, app_id, private_key_secret_ref
        from plane_github_installations
-      where installation_id=$1${lock ? '\n      for update' : ''}`,
+      where installation_id=$1${sqlFragment(lock ? '\n      for update' : '')}`,
     [id]
   )
   const installation = result.rows[0] as GitHubInstallationRow | undefined

@@ -17,6 +17,7 @@ import {
   CONTAINER_MIGRATION_SOURCE_SHADOW_STATES,
   CONTAINER_MIGRATION_TARGET_EVIDENCE_STATES,
 } from './containerMigrationShadow.js'
+import { sqlFragment } from './sqlFragment.js'
 
 type Db = AdminDeps | PoolClient
 
@@ -194,7 +195,7 @@ export async function storeContainerStatus(
       await client.query(
         `insert into plane_container_instances
            (container_id, instance_id, cluster_id, deployment_id, state, restarts, started_at, last_exit, observed_at)
-         values ${values.join(',')}`,
+         values ${sqlFragment(values.join(','))}`,
         params
       )
     }

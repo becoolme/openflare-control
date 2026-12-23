@@ -11,6 +11,7 @@ import { Readable } from 'node:stream'
 import { enqueueBackupJob } from '../backupEnqueue.js'
 import { secretContexts } from '../secretContexts.js'
 import { blockedEgressHost } from '../outboundUrl.js'
+import { sqlFragment } from '../sqlFragment.js'
 
 const backupKind = z.enum(['manual', 'scheduled', 'pre-upgrade'])
 const jobId = z.string().regex(/^[0-9a-z]+$/)
@@ -361,7 +362,7 @@ export function registerBackups(app: Hono, deps: AdminDeps): void {
       sets.push('updated_at=now()')
       values.push(id)
       await deps.pool.query(
-        `update plane_backup_destinations set ${sets.join(', ')} where id=$${values.length}`,
+        `update plane_backup_destinations set ${sqlFragment(sets.join(', '))} where id=$${sqlFragment(values.length)}`,
         values
       )
     }

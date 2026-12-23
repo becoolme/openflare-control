@@ -42,6 +42,7 @@ import {
   publishCellInTransaction,
 } from '../publish.js'
 import { bumpWorkerVarsRevision } from '../workerVarsRevision.js'
+import { sqlFragment } from '../sqlFragment.js'
 
 const workerEnvValue = z.string().superRefine((value, ctx) => {
   // Postgres `text` cannot store NUL; without this check the value passes
@@ -130,10 +131,10 @@ async function assertEnvNameAvailable(
 ): Promise<void> {
   const otherTable = source === 'var' ? 'plane_secrets' : 'plane_vars'
   const [other] = (
-    await client.query(`select 1 from ${otherTable} where worker_id=$1 and key=$2 limit 1`, [
-      worker,
-      name,
-    ])
+    await client.query(
+      `select 1 from ${sqlFragment(otherTable)} where worker_id=$1 and key=$2 limit 1`,
+      [worker, name]
+    )
   ).rows
   if (other) {
     throw new OfControlError(

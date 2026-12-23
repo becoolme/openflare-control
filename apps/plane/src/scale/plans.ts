@@ -1,4 +1,5 @@
 import type { Pool } from 'pg'
+import { sqlFragment } from '../sqlFragment.js'
 
 /** JSON-shaped subset of PostgreSQL's EXPLAIN output that the suite inspects. */
 export interface PlanNode {
@@ -26,7 +27,7 @@ export async function explainJson(
   sql: string,
   params: unknown[] = []
 ): Promise<PlanNode> {
-  const { rows } = await pool.query<ExplainRow>(`explain (format json) ${sql}`, params)
+  const { rows } = await pool.query<ExplainRow>(`explain (format json) ${sqlFragment(sql)}`, params)
   const value = rows[0]?.['QUERY PLAN']
   if (!Array.isArray(value) || !value[0]?.Plan) {
     throw new PlanUnavailableError('EXPLAIN returned no JSON plan')

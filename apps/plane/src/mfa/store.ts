@@ -1,5 +1,6 @@
 import type { Pool, PoolClient } from 'pg'
 import { clearAttempts } from './attempts.js'
+import { sqlFragment } from '../sqlFragment.js'
 
 /**
  * Second-factor rows, keyed by `(principal_kind, login)`; the operator is
@@ -34,10 +35,10 @@ export async function hasSecondFactor(
   kind: MfaPrincipalKind,
   login: string
 ): Promise<boolean> {
-  const { rows } = await db.query(`select ${secondFactorExistsSql('$1', '$2')} as present`, [
-    kind,
-    login,
-  ])
+  const { rows } = await db.query(
+    `select ${sqlFragment(secondFactorExistsSql('$1', '$2'))} as present`,
+    [kind, login]
+  )
   return rows[0]?.present === true
 }
 

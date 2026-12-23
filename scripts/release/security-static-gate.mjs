@@ -21,8 +21,9 @@
  * cheap to check exactly.
  */
 import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { join, posix, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import ts from 'typescript'
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
 
@@ -744,6 +745,156 @@ export function zodMemoryGateProblems(path, text) {
   )
 }
 
+function sqlFragmentModule(file, specifier) {
+  if (!specifier.startsWith('.')) return false
+  const importer = posix.dirname(file.replaceAll('\\', '/'))
+  return posix.normalize(posix.join(importer, specifier)) === 'apps/plane/src/sqlFragment.js'
+}
+
+function stripTypescriptWrapper(expression) {
+  let current = expression
+  while (
+    ts.isParenthesizedExpression(current) ||
+    ts.isAsExpression(current) ||
+    ts.isSatisfiesExpression(current) ||
+    ts.isNonNullExpression(current) ||
+    ts.isTypeAssertionExpression(current)
+  ) {
+    current = current.expression
+  }
+  return current
+}
+
+function importedSqlFragments(file, sourceFile) {
+  const imports = new Set()
+  for (const statement of sourceFile.statements) {
+    if (
+      !ts.isImportDeclaration(statement) ||
+      !ts.isStringLiteral(statement.moduleSpecifier) ||
+      !sqlFragmentModule(file, statement.moduleSpecifier.text) ||
+      statement.importClause?.isTypeOnly
+    ) {
+      continue
+    }
+    const named = statement.importClause?.namedBindings
+    if (!named || !ts.isNamedImports(named)) continue
+    for (const element of named.elements) {
+      if (!element.isTypeOnly && (element.propertyName ?? element.name).text === 'sqlFragment') {
+        imports.add(element.name.text)
+      }
+    }
+  }
+  return imports
+}
+
+function approvedSqlFragmentReference(expression, imports) {
+  return ts.isIdentifier(expression) && imports.has(expression.text)
+}
+
+function approvedSqlFragmentCall(expression, imports) {
+  const unwrapped = stripTypescriptWrapper(expression)
+  return (
+    ts.isCallExpression(unwrapped) &&
+    approvedSqlFragmentReference(stripTypescriptWrapper(unwrapped.expression), imports) &&
+    unwrapped.arguments.length === 1
+  )
+}
+
+function unapprovedInterpolationInTemplate(template, imports) {
+  for (const span of template.templateSpans) {
+    if (!approvedSqlFragmentCall(span.expression, imports)) return span.expression
+  }
+  return undefined
+}
+
+function unapprovedTemplateInterpolation(node, imports) {
+  if (ts.isTemplateExpression(node)) return unapprovedInterpolationInTemplate(node, imports)
+  if (ts.isTaggedTemplateExpression(node)) {
+    if (ts.isTemplateExpression(node.template)) return node.template.templateSpans[0]?.expression
+    return undefined
+  }
+  if (approvedSqlFragmentCall(node, imports)) return undefined
+  if (ts.isObjectLiteralExpression(node)) {
+    // node-postgres also accepts a query config object. Only its text field is
+    // SQL; structured non-SQL query APIs may use the same method name with
+    // arbitrary string fields in an object argument.
+    for (const property of node.properties) {
+      if (
+        ts.isPropertyAssignment(property) &&
+        (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) &&
+        property.name.text === 'text'
+      ) {
+        const found = unapprovedTemplateInterpolation(
+          stripTypescriptWrapper(property.initializer),
+          imports
+        )
+        if (found) return found
+      }
+    }
+    return undefined
+  }
+  let found
+  ts.forEachChild(node, (child) => {
+    if (!found) found = unapprovedTemplateInterpolation(child, imports)
+  })
+  return found
+}
+
+function honoRequestReceiver(expression) {
+  const receiver = stripTypescriptWrapper(expression)
+  return (
+    ts.isPropertyAccessExpression(receiver) &&
+    receiver.name.text === 'req' &&
+    ts.isIdentifier(receiver.expression) &&
+    ['c', 'ctx'].includes(receiver.expression.text)
+  )
+}
+
+function sqlQueryReceiver(expression) {
+  // Hono's context request object has a query-param accessor with the same
+  // method name. Every other query-shaped plane receiver is treated as a
+  // potential SQL client so a new database handle name cannot bypass the gate.
+  return !honoRequestReceiver(expression)
+}
+
+/**
+ * Plane SQL may compose structural syntax (identifiers or fixed fragments),
+ * but every interpolation in a query template must cross the audited
+ * sqlFragment boundary. Bare interpolation is forbidden because the
+ * provenance of every interpolated value otherwise has to be re-established
+ * by a reviewer at each call site.
+ */
+export function sqlTemplateInterpolationFindings(path, text) {
+  if (!path.startsWith('apps/plane/src/') || !path.endsWith('.ts')) return []
+  const sourceFile = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
+  const imports = importedSqlFragments(path, sourceFile)
+  const findings = []
+
+  function visit(node) {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === 'query' &&
+      sqlQueryReceiver(node.expression.expression)
+    ) {
+      const first = node.arguments[0]
+      const template = first
+        ? unapprovedTemplateInterpolation(stripTypescriptWrapper(first), imports)
+        : undefined
+      if (template) {
+        const position = sourceFile.getLineAndCharacterOfPosition(template.getStart(sourceFile))
+        findings.push(
+          `SQL query text interpolates a value outside sqlFragment at line ${position.line + 1}; pass audited constant SQL fragments through sqlFragment`
+        )
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+
+  visit(sourceFile)
+  return findings
+}
+
 /** Source patterns that must never appear in production server-side code. */
 export function forbiddenFindings(path, text) {
   const findings = []
@@ -775,6 +926,7 @@ export function forbiddenFindings(path, text) {
   if (/\bchild_process\.(?:exec|execSync)\s*\(/.test(text)) {
     findings.push('child_process.exec uses a shell; use execFile/spawn with an argv array')
   }
+  findings.push(...sqlTemplateInterpolationFindings(path, text))
   return findings
 }
 

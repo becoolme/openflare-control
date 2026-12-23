@@ -19,6 +19,7 @@ import {
 } from '../context.js'
 import { filterOpsForApiKey, requireApiKeyOp } from '../apiKeys.js'
 import { enqueueStoragePurge } from './storagePurge.js'
+import { sqlFragment } from '../../sqlFragment.js'
 
 /** Column list for namespace responses, aliased to the camelCase wire keys
  * the management API uses everywhere else. Shared by the list and create
@@ -176,7 +177,7 @@ export function registerKvService(app: Hono, deps: AdminDeps): void {
         [namespaceId, physicalId, body.teamId, cell, body.title]
       )
       const found = await client.query(
-        `select ${KV_NAMESPACE_COLUMNS}
+        `select ${sqlFragment(KV_NAMESPACE_COLUMNS)}
            from plane_kv_namespaces where team_id=$1 and cluster_id=$2 and title=$3`,
         [body.teamId, cell, body.title]
       )
