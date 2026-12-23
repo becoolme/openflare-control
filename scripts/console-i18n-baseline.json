@@ -5,32 +5,8 @@
     "components/AdvisoryNotice.vue": {
       "template": 7
     },
-    "components/SecuritySessions.vue": {
-      "template": 13
-    },
-    "components/SecurityStepUp.vue": {
-      "template": 19
-    },
-    "components/SecurityTwoFactor.vue": {
-      "template": 33
-    },
-    "components/shell/TopBar.vue": {
-      "template": 2
-    },
     "components/StandalonePublicAccess.vue": {
       "template": 33
-    },
-    "components/StepUpDialog.vue": {
-      "template": 14
-    },
-    "components/TeamMembers.vue": {
-      "template": 15
-    },
-    "components/TeamMonthlyUsage.vue": {
-      "template": 11
-    },
-    "components/WorkerApiTokens.vue": {
-      "template": 11
     },
     "pages/alerts.vue": {
       "template": 31
@@ -43,9 +19,6 @@
     },
     "pages/cells.vue": {
       "template": 20
-    },
-    "pages/cli-auth.vue": {
-      "template": 13
     },
     "pages/kit/api.vue": {
       "template": 5
@@ -71,14 +44,8 @@
     "pages/r2/index.vue": {
       "template": 4
     },
-    "pages/settings.vue": {
-      "template": 14
-    },
     "pages/storage.vue": {
       "template": 7
-    },
-    "pages/workspace.vue": {
-      "template": 10
     }
   }
 }
