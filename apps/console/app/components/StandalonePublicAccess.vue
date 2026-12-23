@@ -10,6 +10,7 @@ import {
   type TemplateConnection,
 } from '~/utils/standaloneContainers'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { useI18n } from '~/composables/useI18n'
 /**
  * Connection info (template containers) and public TCP exposure
  * (containers-public-tcp-design) for a standalone container's Overview tab.
@@ -19,6 +20,7 @@ import { useDirtyGuard } from '~/composables/useDirtyGuard'
  */
 const props = defineProps<{ container: StandaloneContainer; apiPath: string }>()
 const emit = defineEmits<{ changed: [] }>()
+const { t } = useI18n()
 const { caps } = useCellCapabilities()
 const { copy } = useCopy()
 const action = useAction()
@@ -195,7 +197,11 @@ async function save() {
             method: 'POST',
             body: { portName: e.portName, ...body },
           }),
-    { success: e.existing ? `${e.portName} updated` : `${e.portName} exposed` }
+    {
+      success: e.existing
+        ? t('publicTcp.toast.updated', { port: e.portName })
+        : t('publicTcp.toast.exposed', { port: e.portName }),
+    }
   )
   if (done !== undefined) {
     editing.value = null
@@ -219,7 +225,7 @@ async function unexpose() {
       consoleApi(`${props.apiPath}/public-ports/${encodeURIComponent(portName)}`, {
         method: 'DELETE',
       }),
-    { success: `${portName} is internal again` }
+    { success: t('publicTcp.toast.internal', { port: portName }) }
   )
   if (done !== undefined) {
     removing.value = null
@@ -233,18 +239,19 @@ function listenerTone(p: ContainerPublicPort): 'ok' | 'warn' | 'err' | 'neu' {
   return p.listener.state === 'listening' ? 'ok' : 'err'
 }
 function listenerLabel(p: ContainerPublicPort): string {
-  if (p.status === 'SUSPENDED') return 'suspended'
-  return p.listener?.state ?? 'pending'
+  if (p.status === 'SUSPENDED') return t('publicTcp.listener.suspended')
+  if (!p.listener) return t('publicTcp.listener.pending')
+  return p.listener.state === 'listening' ? t('publicTcp.listener.listening') : p.listener.state
 }
 </script>
 
 <template>
   <section v-if="connection" class="card" style="padding: 16px" data-connection-card>
     <div class="ch-h">
-      <span class="t">Connection</span>
+      <span class="t">{{ t('publicTcp.connection') }}</span>
       <span class="muted" style="font-size: 12px"
         >{{ container.template?.id }} {{ container.template?.major }} ·
-        {{ revealed ? 'password is visible' : 'password is masked' }}</span
+        {{ revealed ? t('publicTcp.passwordVisible') : t('publicTcp.passwordMasked') }}</span
       >
       <UiButton
         v-if="canReveal"
@@ -253,39 +260,39 @@ function listenerLabel(p: ContainerPublicPort): string {
         data-test="toggle-password"
         :loading="revealAction.pending.value"
         @click="toggleReveal"
-        >{{ revealed ? 'Hide' : 'Show' }}</UiButton
+        >{{ revealed ? t('publicTcp.hide') : t('publicTcp.show') }}</UiButton
       >
     </div>
     <div v-if="shownConnection" class="sc-kv">
       <div v-if="revealed" data-revealed-password>
-        <span class="muted">Password</span>
+        <span class="muted">{{ t('publicTcp.password') }}</span>
         <span class="spa-val"
           ><span class="mono">{{ revealed.value }}</span
-          ><UiButton variant="secondary" size="sm" @click="copy(revealed.value)"
-            >Copy</UiButton
-          ></span
+          ><UiButton variant="secondary" size="sm" @click="copy(revealed.value)">{{
+            t('common.copy')
+          }}</UiButton></span
         >
       </div>
       <div data-connection="internal">
-        <span class="muted">Internal</span>
+        <span class="muted">{{ t('publicTcp.internal') }}</span>
         <span class="spa-val"
           ><span class="mono">{{ shownConnection.internal }}</span
-          ><UiButton variant="secondary" size="sm" @click="copy(shownConnection.internal)"
-            >Copy</UiButton
-          ></span
+          ><UiButton variant="secondary" size="sm" @click="copy(shownConnection.internal)">{{
+            t('common.copy')
+          }}</UiButton></span
         >
       </div>
       <div v-if="shownConnection.public && !publicUrlInTable" data-connection="public">
-        <span class="muted">Public</span>
+        <span class="muted">{{ t('publicTcp.public') }}</span>
         <span class="spa-val"
           ><span class="mono">{{ shownConnection.public }}</span
-          ><UiButton variant="secondary" size="sm" @click="copy(shownConnection.public)"
-            >Copy</UiButton
-          ></span
+          ><UiButton variant="secondary" size="sm" @click="copy(shownConnection.public)">{{
+            t('common.copy')
+          }}</UiButton></span
         >
       </div>
       <div v-if="usesVerifiedPublicTls" data-connection="postgres-ca">
-        <span class="muted">CA certificate</span>
+        <span class="muted">{{ t('publicTcp.caCertificate') }}</span>
         <span class="spa-val"
           ><span class="mono">openflare-postgres-ca.pem</span
           ><UiButton
@@ -294,7 +301,7 @@ function listenerLabel(p: ContainerPublicPort): string {
             data-test="download-postgres-ca"
             :loading="caDownloadAction.pending.value"
             @click="downloadPostgresCa"
-            >Download</UiButton
+            >{{ t('common.download') }}</UiButton
           ></span
         >
       </div>
@@ -302,9 +309,9 @@ function listenerLabel(p: ContainerPublicPort): string {
         <span class="muted">CLI</span>
         <span class="spa-val"
           ><span class="mono">{{ shownConnection.cli }}</span
-          ><UiButton variant="secondary" size="sm" @click="copy(shownConnection.cli)"
-            >Copy</UiButton
-          ></span
+          ><UiButton variant="secondary" size="sm" @click="copy(shownConnection.cli)">{{
+            t('common.copy')
+          }}</UiButton></span
         >
       </div>
     </div>
@@ -316,33 +323,37 @@ function listenerLabel(p: ContainerPublicPort): string {
     }}</UiBanner>
     <p class="muted" style="font-size: 12px; margin: 8px 0 0">
       <template v-if="!revealed">
-        Replace <span class="mono">***</span> with the generated password. Use Show when you need it
-        again; revealing it is confirmed and recorded in the audit log.
+        <I18nText keypath="publicTcp.maskedHint"
+          ><template #mask><span class="mono">***</span></template></I18nText
+        >
       </template>
-      <template v-else
-        >Copy what you need, then hide the password. It is not stored in the browser.</template
-      >
+      <template v-else>{{ t('publicTcp.revealedHint') }}</template>
       <template v-if="usesVerifiedPublicTls">
-        For verified public TLS, save the CA certificate as
-        <span class="mono">openflare-postgres-ca.pem</span> in the directory where you run
-        <span class="mono">psql</span>, or point <span class="mono">sslrootcert</span> at its path.
+        {{ ' '
+        }}<I18nText keypath="publicTcp.caHint"
+          ><template #file><span class="mono">openflare-postgres-ca.pem</span></template
+          ><template #psql><span class="mono">psql</span></template
+          ><template #sslrootcert><span class="mono">sslrootcert</span></template></I18nText
+        >
       </template>
     </p>
   </section>
 
   <section v-if="tcpPorts.length || exposed.length" class="card" style="padding: 0" data-public-tcp>
     <div style="padding: 12px 16px; border-bottom: 1px solid var(--b1)">
-      <span class="sec-t" style="font-size: 14px">Public TCP access</span>
-      <span class="muted" style="font-size: 12px; margin-left: 8px"
-        >off by default · plain TCP on the cell's IP, no TLS termination</span
-      >
+      <span class="sec-t" style="font-size: 14px">{{ t('publicTcp.title') }}</span>
+      <span class="muted" style="font-size: 12px; margin-left: 8px">{{
+        t('publicTcp.subtitle')
+      }}</span>
     </div>
     <UiBanner v-if="!cellServes" tone="info" icon="info" style="margin: 12px 16px">
-      This cell does not offer public TCP. On the host, run
-      <span class="mono"
-        >install.sh --reconfigure --standalone-public-tcp-address &lt;address&gt;</span
+      <I18nText keypath="publicTcp.notOffered"
+        ><template #command
+          ><span class="mono"
+            >install.sh --reconfigure --standalone-public-tcp-address &lt;address&gt;</span
+          ></template
+        ></I18nText
       >
-      and reload this page.
     </UiBanner>
     <table class="tbl">
       <tbody>
@@ -358,11 +369,13 @@ function listenerLabel(p: ContainerPublicPort): string {
               style="margin-left: 8px"
               data-test="copy-public"
               @click="copy(publicUrlFor(p) ?? publicEndpoint(p)!)"
-              >{{ publicUrlFor(p) ? 'Copy URL' : 'Copy' }}</UiButton
+              >{{ publicUrlFor(p) ? t('publicTcp.copyUrl') : t('common.copy') }}</UiButton
             >
           </td>
           <td class="sm">
-            <UiBadge v-if="p.openToInternet" tone="warn">open to internet</UiBadge>
+            <UiBadge v-if="p.openToInternet" tone="warn">{{
+              t('publicTcp.openToInternet')
+            }}</UiBadge>
             <span v-else class="mono dim">{{ p.allowCidrs.join(', ') }}</span>
           </td>
           <td>
@@ -377,62 +390,66 @@ function listenerLabel(p: ContainerPublicPort): string {
             </div>
           </td>
           <td style="text-align: right; white-space: nowrap">
-            <UiButton variant="secondary" size="sm" @click="openEdit(p)">Edit</UiButton>
+            <UiButton variant="secondary" size="sm" @click="openEdit(p)">{{
+              t('common.edit')
+            }}</UiButton>
             <UiButton
               variant="secondary"
               size="sm"
               style="margin-left: 6px"
               @click="removing = p.portName"
-              >Make internal</UiButton
+              >{{ t('publicTcp.makeInternal') }}</UiButton
             >
           </td>
         </tr>
         <tr v-for="p in unexposed" :key="p.name" :data-internal-port="p.name">
           <td class="mono">{{ p.name }}</td>
           <td class="mono dim">{{ container.name }}.internal:{{ p.containerPort }}</td>
-          <td colspan="2"><UiBadge tone="neu">Internal</UiBadge></td>
+          <td colspan="2"
+            ><UiBadge tone="neu">{{ t('publicTcp.internal') }}</UiBadge></td
+          >
           <td style="text-align: right">
             <UiButton
               variant="secondary"
               size="sm"
               :disabled="!cellServes"
               @click="openExpose(p.name)"
-              >Expose publicly</UiButton
+              >{{ t('publicTcp.exposePublicly') }}</UiButton
             >
           </td>
         </tr>
       </tbody>
     </table>
     <p v-if="exposed.some((p) => p.status === 'SUSPENDED')" class="muted spa-note">
-      Suspended ports keep their allocation but are not served, because the cell stopped offering
-      public TCP or moved its port range.
+      {{ t('publicTcp.suspendedNote') }}
     </p>
   </section>
 
   <UiDialog
     :open="!!editing"
-    :label="editing?.existing ? 'Edit public port' : 'Expose port publicly'"
+    :label="editing?.existing ? t('publicTcp.editLabel') : t('publicTcp.exposeLabel')"
     width="480px"
     @close="editing = null"
   >
     <template #title>{{
-      editing?.existing ? `Edit ${editing?.portName}` : `Expose ${editing?.portName}`
+      editing?.existing
+        ? t('publicTcp.editTitle', { port: editing?.portName ?? '' })
+        : t('publicTcp.exposeTitle', { port: editing?.portName ?? '' })
     }}</template>
     <div v-if="editing" class="dlg-body">
       <p class="dlg-hint">
-        Only these source ranges can connect. Use CIDR notation (address/prefix), one entry per
-        line:
-        <span class="mono">203.0.113.5/32</span> allows one IPv4 address (use
-        <span class="mono">/128</span> for one IPv6 address).
-        <span class="mono">0.0.0.0/0</span> (IPv4) or <span class="mono">::/0</span> (IPv6) allows
-        everyone and requires explicit confirmation. Raw TCP goes straight to your service, with no
-        OpenFlare edge filtering or TLS termination.
+        <I18nText keypath="publicTcp.cidrHint"
+          ><template #example><span class="mono">203.0.113.5/32</span></template
+          ><template #v6single><span class="mono">/128</span></template
+          ><template #v4all><span class="mono">0.0.0.0/0</span></template
+          ><template #v6all><span class="mono">::/0</span></template></I18nText
+        >
       </p>
       <textarea
         v-model="editing.cidrs"
         class="inp mono"
         rows="4"
-        aria-label="Allowed CIDRs"
+        :aria-label="t('publicTcp.allowedCidrs')"
         placeholder="203.0.113.5/32"
         spellcheck="false"
       />
@@ -441,16 +458,18 @@ function listenerLabel(p: ContainerPublicPort): string {
       </ul>
       <template v-if="wide">
         <UiBanner tone="warn" icon="warn"
-          ><b>0.0.0.0/0</b> or <b>::/0</b> allows anyone on the internet to connect directly to this
-          service. The change is recorded in the audit log.</UiBanner
+          ><I18nText keypath="publicTcp.wideWarning"
+            ><template #v4all><b>0.0.0.0/0</b></template
+            ><template #v6all><b>::/0</b></template></I18nText
+          ></UiBanner
         >
         <label class="csf-check"
           ><input
             v-model="editing.confirm"
             type="checkbox"
-            aria-label="I understand anyone on the internet can connect directly to this port"
+            :aria-label="t('publicTcp.confirmWide')"
           />
-          I understand anyone on the internet can connect directly to this port</label
+          {{ t('publicTcp.confirmWide') }}</label
         >
       </template>
       <label
@@ -458,12 +477,12 @@ function listenerLabel(p: ContainerPublicPort): string {
         class="csf-check"
       >
         <input type="checkbox" v-model="editing.showUnverifiedConnection" />
-        Show public URL and command (TLS not verified)
+        {{ t('publicTcp.showUnverified') }}
       </label>
       <div class="dlg-acts">
-        <UiButton variant="secondary" @click="editing = null">Cancel</UiButton>
+        <UiButton variant="secondary" @click="editing = null">{{ t('common.cancel') }}</UiButton>
         <UiButton variant="primary" :disabled="action.pending.value || !canSave" @click="save">{{
-          editing.existing ? 'Save' : 'Expose'
+          editing.existing ? t('common.save') : t('publicTcp.expose')
         }}</UiButton>
       </div>
     </div>
@@ -471,25 +490,24 @@ function listenerLabel(p: ContainerPublicPort): string {
 
   <UiDialog
     :open="!!removing"
-    label="Make port internal"
+    :label="t('publicTcp.makeInternalLabel')"
     width="400px"
     alert
     @close="removing = null"
   >
-    <template #title>Make {{ removing }} internal?</template>
+    <template #title>{{ t('publicTcp.makeInternalTitle', { port: removing ?? '' }) }}</template>
     <div class="dlg-body">
       <p class="muted" style="font-size: 13px; margin: 0">
-        Public connections are closed. The host port is held for 24 hours before it can be given to
-        another container.
+        {{ t('publicTcp.makeInternalBody') }}
       </p>
       <div class="dlg-acts">
-        <UiButton variant="secondary" @click="removing = null">Cancel</UiButton>
+        <UiButton variant="secondary" @click="removing = null">{{ t('common.cancel') }}</UiButton>
         <UiButton
           variant="primary"
           style="background: var(--err)"
           :disabled="action.pending.value"
           @click="unexpose"
-          >Make internal</UiButton
+          >{{ t('publicTcp.makeInternal') }}</UiButton
         >
       </div>
     </div>

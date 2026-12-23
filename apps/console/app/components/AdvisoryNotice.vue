@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import type { AdvisorySeverity, SystemAdvisory } from '../composables/useConsoleApi'
+import { useI18n } from '../composables/useI18n'
 import { useVisiblePolling } from '../composables/useVisiblePolling'
 import { renderAdvisoryMarkdown } from '../utils/advisoryMarkdown'
 import { safeHttpUrl } from '../utils/safeHttpUrl'
 
 const POLL_MS = 30 * 60 * 1000
+const { t } = useI18n()
 const { active, error, refresh, dismiss } = useAdvisories()
 const toasts = useToasts()
 const feedErrorDismissed = ref(false)
@@ -28,6 +30,17 @@ const tone = (severity: AdvisorySeverity): 'info' | 'warn' | 'err' =>
 const icon = (severity: AdvisorySeverity): 'warn' | 'info' =>
   tone(severity) === 'info' ? 'info' : 'warn'
 
+const SEVERITY_KEYS = {
+  info: 'advisory.severity.info',
+  low: 'advisory.severity.low',
+  medium: 'advisory.severity.medium',
+  high: 'advisory.severity.high',
+  critical: 'advisory.severity.critical',
+} as const
+// Unknown severities from a newer plane fall back to the raw value.
+const severityLabel = (severity: AdvisorySeverity) =>
+  severity in SEVERITY_KEYS ? t(SEVERITY_KEYS[severity]) : severity
+
 const remediation = (advisory: SystemAdvisory) =>
   renderAdvisoryMarkdown(advisory.remediation ?? advisory.summary)
 
@@ -36,7 +49,7 @@ async function acknowledge(advisory: SystemAdvisory) {
   dismissing.value = advisory.id
   try {
     await dismiss(advisory.id)
-    toasts.ok(`Acknowledged ${advisory.id}`)
+    toasts.ok(t('advisory.acknowledgedToast', { id: advisory.id }))
   } catch (e) {
     toasts.err(e instanceof Error ? e.message : String(e))
   } finally {
@@ -53,16 +66,13 @@ onMounted(() => {
 <template>
   <div v-if="error && !feedErrorDismissed" class="advisories" data-advisory-feed-error>
     <UiBanner tone="warn" icon="warn" role="status">
-      <span
-        >Advisory feed could not be loaded{{ ': ' + error }}. Active advisories may be
-        missing.</span
-      >
-      <UiButton size="sm" @click="retryFeed">Retry</UiButton>
+      <span>{{ t('advisory.feedFailed', { error: String(error) }) }}</span>
+      <UiButton size="sm" @click="retryFeed">{{ t('common.retry') }}</UiButton>
       <UiButton
         size="sm"
-        aria-label="Dismiss advisory feed error"
+        :aria-label="t('advisory.dismissFeedError')"
         @click="feedErrorDismissed = true"
-        >Dismiss</UiButton
+        >{{ t('common.dismiss') }}</UiButton
       >
     </UiBanner>
   </div>
@@ -76,7 +86,7 @@ onMounted(() => {
       <div class="advisory-row">
         <div class="advisory-body">
           <b>{{ advisory.title }}</b>
-          <span class="advisory-severity">{{ advisory.severity }}</span>
+          <span class="advisory-severity">{{ severityLabel(advisory.severity) }}</span>
           <p class="advisory-summary">{{ advisory.summary }}</p>
           <p
             v-if="advisory.remediation"
@@ -84,13 +94,17 @@ onMounted(() => {
             v-html="remediation(advisory)"
           />
           <p v-if="advisory.fixedIn" class="advisory-fixed">
-            Fixed in <b>{{ advisory.fixedIn }}</b>.
+            <I18nText keypath="advisory.fixedIn"
+              ><template #version
+                ><b>{{ advisory.fixedIn }}</b></template
+              ></I18nText
+            >
             <a
               v-if="advisoryUrl(advisory)"
               :href="advisoryUrl(advisory) ?? undefined"
               target="_blank"
               rel="noopener noreferrer"
-              >Details</a
+              >{{ t('common.details') }}</a
             >
           </p>
         </div>
@@ -98,11 +112,11 @@ onMounted(() => {
           type="button"
           class="advisory-dismiss"
           :disabled="dismissing === advisory.id"
-          :aria-label="`Dismiss advisory ${advisory.title}`"
+          :aria-label="t('advisory.dismissAria', { title: advisory.title })"
           :aria-busy="dismissing === advisory.id || undefined"
           @click="acknowledge(advisory)"
         >
-          {{ dismissing === advisory.id ? 'Dismissing…' : 'Dismiss' }}
+          {{ dismissing === advisory.id ? t('advisory.dismissing') : t('common.dismiss') }}
         </button>
       </div>
     </UiBanner>
@@ -128,26 +142,30 @@ onMounted(() => {
           "
           dot
         >
-          {{ modal.severity }}
+          {{ severityLabel(modal.severity) }}
         </UiBadge>
         <span class="mono dim">{{ modal.id }}</span>
       </div>
       <p>{{ modal.summary }}</p>
       <div v-if="modal.remediation" class="advisory-remediation" v-html="remediation(modal)" />
       <p v-if="modal.fixedIn" class="advisory-fixed">
-        Fixed in <b>{{ modal.fixedIn }}</b>.
-        <a v-if="modalUrl" :href="modalUrl" target="_blank" rel="noopener noreferrer"
-          >Read the advisory</a
+        <I18nText keypath="advisory.fixedIn"
+          ><template #version
+            ><b>{{ modal.fixedIn }}</b></template
+          ></I18nText
         >
+        <a v-if="modalUrl" :href="modalUrl" target="_blank" rel="noopener noreferrer">{{
+          t('advisory.readAdvisory')
+        }}</a>
       </p>
       <div class="advisory-actions">
         <UiButton
           variant="primary"
           :disabled="dismissing === modal.id"
-          :aria-label="`Acknowledge advisory ${modal.title}`"
+          :aria-label="t('advisory.acknowledgeAria', { title: modal.title })"
           @click="acknowledge(modal)"
         >
-          {{ dismissing === modal.id ? 'Dismissing…' : 'Acknowledge' }}
+          {{ dismissing === modal.id ? t('advisory.dismissing') : t('advisory.acknowledge') }}
         </UiButton>
       </div>
     </div>

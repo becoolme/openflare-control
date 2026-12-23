@@ -10,7 +10,9 @@ definePageMeta({
   nav: 'R2',
   crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'r2' }],
 })
-const { t } = useI18n()
+const { t, locale } = useI18n()
+// i18n-ignore: provider product names stay untranslated
+const BACKEND_NAMES = { 'cloudflare-r2': 'Cloudflare R2', s3: 'Amazon S3' } as const
 const { activeCell, resolving: cellResolving } = useCellSelection()
 const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
 const features = useFeatures()
@@ -308,7 +310,7 @@ function syncPublicAccess(updated: R2BucketInfo) {
           <input v-model="query" type="search" :placeholder="t('r2.filterPlaceholder')" :aria-label="t('r2.filterAria')" style="background: none; border: none; outline: none; color: inherit; font: inherit; width: 100%; padding: 7px 0" />
         </div>
         <div style="flex: 1"></div>
-        <span v-if="data && !cellResolving" class="muted" style="font-size: 12.5px">{{ filtered.length }} of {{ items.length }}</span>
+        <span v-if="data && !cellResolving" class="muted" style="font-size: 12.5px">{{ t('r2.filteredCount', { filtered: filtered.length, total: items.length }) }}</span>
       </div>
       <table class="tbl">
         <thead><tr><th>{{ t('r2.table.bucket') }}</th><th>{{ t('r2.table.backend') }}</th><th>{{ t('common.team') }}</th><th></th></tr></thead>
@@ -319,7 +321,7 @@ function syncPublicAccess(updated: R2BucketInfo) {
           <UiNoMatchesRow v-else-if="filtered.length === 0" :colspan="4" @clear="query = ''" />
           <UiLinkRow v-for="b in filtered" :key="b.bucket_name" :to="`/r2/${encodeURIComponent(b.bucket_name)}/objects`" @contextmenu="openRowMenu($event, b)">
             <td><div class="nm"><NuxtLink :to="`/r2/${encodeURIComponent(b.bucket_name)}/objects`">{{ b.bucket_name }}</NuxtLink></div><div class="sm">{{ b.bucket_id }}</div><div v-if="b.shared_storage === false" class="sm">{{ t('r2.legacy') }}</div></td>
-            <td><span>{{ b.backend?.type === 's3' ? 'Amazon S3' : b.backend ? 'Cloudflare R2' : t('r2.cellDefault') }}</span><div v-if="b.backend" class="sm" :title="b.checked_at ? new Date(b.checked_at).toLocaleString() : undefined">{{ b.backend.bucket }}/{{ b.backend.prefix }} · {{ b.backend_state }}<span v-if="b.last_probe && b.last_probe!=='connected'"> · {{ b.last_probe }}</span></div></td>
+            <td><span>{{ b.backend ? BACKEND_NAMES[b.backend.type === 's3' ? 's3' : 'cloudflare-r2'] : t('r2.cellDefault') }}</span><div v-if="b.backend" class="sm" :title="b.checked_at ? new Date(b.checked_at).toLocaleString(locale) : undefined">{{ b.backend.bucket }}/{{ b.backend.prefix }} · {{ b.backend_state }}<span v-if="b.last_probe && b.last_probe!=='connected'"> · {{ b.last_probe }}</span></div></td>
             <td><span class="wk">{{ b.team_id }}</span></td>
             <td style="text-align: right"><UiIconButton icon="more" :size="15" :label="t('common.moreActionsFor', { name: b.bucket_name })" @click.stop="openRowMenu($event, b)" /></td>
           </UiLinkRow>
@@ -332,7 +334,7 @@ function syncPublicAccess(updated: R2BucketInfo) {
       <form class="dlg-body" @submit.prevent="submitCreate">
             <label>{{ t('r2.bucketName') }} <input v-model="createName" class="inp mono" placeholder="my-bucket" autofocus required /></label>
 
-            <label>{{ t('r2.backend') }} <UiSelect v-model="backendType" :aria-label="t('r2.backend')"><option value="default">{{ t('r2.cellDefault') }}</option><option value="cloudflare-r2">Cloudflare R2</option><option value="s3">Amazon S3</option></UiSelect></label>
+            <label>{{ t('r2.backend') }} <UiSelect v-model="backendType" :aria-label="t('r2.backend')"><option value="default">{{ t('r2.cellDefault') }}</option><option value="cloudflare-r2">{{ BACKEND_NAMES['cloudflare-r2'] }}</option><option value="s3">{{ BACKEND_NAMES.s3 }}</option></UiSelect></label>
             <template v-if="backendType!=='default'">
               <div class="dlg-row">
                 <label class="dlg-field">{{ t('r2.remoteBucket') }} <input v-model.trim="remote.bucket" class="inp" required></label>

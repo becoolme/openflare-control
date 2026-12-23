@@ -42,7 +42,8 @@ onMounted(() => {
 })
 
 const action = useAction()
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const translate = t
 const removingRule = ref<AlertRule | null>(null)
 const {
   data: ruleData,
@@ -79,7 +80,7 @@ async function refresh() {
 }
 
 const teamName = (id: string | null) =>
-  id === null ? 'Platform' : (teams.value.find((t) => t.teamId === id)?.name || id)
+  id === null ? t('alerts.platform') : (teams.value.find((t) => t.teamId === id)?.name || id)
 const ruleById = computed(() => new Map(rules.value.map((r) => [`user:${r.ruleId}`, r])))
 const ruleLabel = (a: MetricAlert) => alertRuleLabel(a, ruleById.value.get(a.rule)?.name)
 
@@ -146,7 +147,7 @@ const matchError = computed(() => {
   for (const pair of text.split(',').map((part) => part.trim()).filter(Boolean)) {
     const separator = pair.indexOf('=')
     if (separator < 1 || !pair.slice(separator + 1).trim())
-      return 'Match filters must use key=value with a non-empty key and value.'
+      return t('alerts.error.match')
   }
   return ''
 })
@@ -161,23 +162,23 @@ type AlertErrorField =
 const fieldErrors = computed<Record<AlertErrorField, string>>(() => {
   const d = draft.value
   return {
-    name: d.name.trim() ? '' : 'Name is required.',
+    name: d.name.trim() ? '' : t('alerts.error.nameRequired'),
     metric: /^[a-z][a-z0-9_]{0,63}$/.test(d.metric)
       ? ''
-      : 'Metric must be a snake_case name.',
+      : t('alerts.error.metricName'),
     denominatorMetric:
       d.denominatorMetric && !/^[a-z][a-z0-9_]{0,63}$/.test(d.denominatorMetric)
-        ? 'Denominator metric must be a snake_case name.'
+        ? t('alerts.error.denominatorName')
         : d.denominatorMetric === d.metric && d.denominatorMetric
-          ? 'Denominator must differ from the metric.'
+          ? t('alerts.error.denominatorSame')
           : '',
-    threshold: Number.isFinite(d.threshold) ? '' : 'Threshold must be a number.',
+    threshold: Number.isFinite(d.threshold) ? '' : t('alerts.error.threshold'),
     // Fractional minutes are allowed so an edit round-trips a rule created
     // through the API with a forMs that is not a whole number of minutes.
     forMinutes:
       Number.isFinite(d.forMinutes) && d.forMinutes >= 1 && d.forMinutes <= 24 * 60
         ? ''
-        : 'Duration must be between 1 minute and 24 hours.',
+        : t('alerts.error.duration'),
     match: matchError.value,
   }
 })
@@ -306,12 +307,12 @@ async function runSubmit() {
     if (forMs !== editing.forMs) patch.forMs = forMs
     if (draft.value.rate !== editing.rate) patch.rate = draft.value.rate
     if (Object.keys(patch).length === 0) {
-      submitError.value = 'No changes to save.'
+      submitError.value = t('alerts.noChanges')
       return
     }
     const updated = await action.run(
       () => consoleApi(rulePath(editing), { method: 'PATCH', body: patch }),
-      { success: `Rule ${name} updated` }
+      { success: t('alerts.toast.updated', { name }) }
     )
     if (updated === undefined) {
       submitError.value = action.error.value
@@ -338,7 +339,7 @@ async function runSubmit() {
             rate: draft.value.rate,
           },
         }),
-      { success: `Rule ${name} created` }
+      { success: t('alerts.toast.created', { name }) }
     )
     if (created === undefined) {
       submitError.value = action.error.value
@@ -354,7 +355,11 @@ const rulePath = (rule: AlertRule) => `/api/v1/metrics/alert-rules/${encodeURICo
 async function toggle(rule: AlertRule) {
   const done = await action.run(
     () => consoleApi(rulePath(rule), { method: 'PATCH', body: { enabled: !rule.enabled } }),
-    { success: `${rule.name} ${rule.enabled ? 'disabled' : 'enabled'}` }
+    {
+      success: rule.enabled
+        ? t('alerts.toast.disabled', { name: rule.name })
+        : t('alerts.toast.enabled', { name: rule.name }),
+    }
   )
   if (done !== undefined) await refreshRules()
 }
@@ -369,7 +374,7 @@ async function confirmRemoveRule() {
   const rule = removingRule.value
   if (!rule || action.pending.value) return
   const done = await action.run(() => consoleApi(rulePath(rule), { method: 'DELETE' }), {
-    success: `${rule.name} deleted`,
+    success: t('alerts.toast.deleted', { name: rule.name }),
   })
   if (done === undefined) return
   removingRule.value = null
@@ -380,8 +385,11 @@ async function confirmRemoveRule() {
 function describe(rule: AlertRule): string {
   const cmp = rule.comparison === 'gt' ? '>' : '<'
   const what = rule.denominatorMetric ? `${rule.metric} / ${rule.denominatorMetric}` : rule.metric
-  const rate = rule.rate ? 'rate ' : ''
-  return `${rate}${what} ${cmp} ${rule.threshold} for ${Math.round(rule.forMs / 60000)} min`
+  const expr = `${what} ${cmp} ${rule.threshold}`
+  const minutes = Math.round(rule.forMs / 60000)
+  return rule.rate
+    ? t('alerts.conditionRate', { expr, minutes })
+    : t('alerts.condition', { expr, minutes })
 }
 const matchText = (rule: AlertRule) =>
   Object.entries(rule.match)
@@ -393,36 +401,36 @@ const matchText = (rule: AlertRule) =>
   <div class="wrap pg-alerts" style="display: flex; flex-direction: column; gap: 20px">
     <div class="pg-head">
       <div>
-        <div class="gl" style="margin-bottom: 6px">Operations</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">Alerts</h1>
+        <div class="gl" style="margin-bottom: 6px">{{ t('alerts.eyebrow') }}</div>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('alerts.title') }}</h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; max-width: 720px">
-          Metric alerts evaluate on every maintenance round. Built-in rules watch disk, host
-          memory, container memory and silent cells; add your own rules for any metric. Firing
-          and resolved alerts are delivered as <span class="mono">alert.firing</span> events to
-          your <NuxtLink to="/notifications" class="csf-link">notification channels</NuxtLink>.
+          <I18nText keypath="alerts.subtitle">
+            <template #event><span class="mono">alert.firing</span></template>
+            <template #channels><NuxtLink to="/notifications" class="csf-link">{{ t('alerts.notificationChannels') }}</NuxtLink></template>
+          </I18nText>
         </p>
       </div>
       <div style="display: flex; gap: 8px; flex-wrap: wrap">
-        <UiButton :loading="refreshing" @click="refresh"><UiIcon name="redo" />Refresh</UiButton>
+        <UiButton :loading="refreshing" @click="refresh"><UiIcon name="redo" />{{ t('common.refresh') }}</UiButton>
         <UiButton v-if="!showForm" variant="primary" @click="openForm">
-          <UiIcon name="plus" />New rule
+          <UiIcon name="plus" />{{ t('alerts.newRule') }}
         </UiButton>
       </div>
     </div>
 
     <div v-if="teamsError" role="alert" data-test="alert-team-scope-error" class="card" style="padding: 12px 16px; color: var(--err); font-size: 13px">
-      Could not load team scopes, so team alert rules may be shown by ID and new rules may default to platform scope: {{ teamsError }}
-      <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="teamsPending" @click="refreshTeams()">Retry</UiButton>
+      {{ t('alerts.teamScopesFailed', { error: String(teamsError) }) }}
+      <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="teamsPending" @click="refreshTeams()">{{ t('common.retry') }}</UiButton>
     </div>
 
     <section class="card pnl-alerts" style="padding: 0">
       <header class="sec-h">
-        <h2 class="pnl-t">Firing and recent alerts</h2>
-        <UiBadge v-if="firingCount" tone="err" dot>{{ firingCount }} firing</UiBadge>
+        <h2 class="pnl-t">{{ t('alerts.recentTitle') }}</h2>
+        <UiBadge v-if="firingCount" tone="err" dot>{{ t('alerts.firingCount', { count: firingCount }) }}</UiBadge>
       </header>
       <table class="tbl">
         <thead>
-          <tr><th>State</th><th>Rule</th><th>Subject</th><th>Value</th><th>Since</th></tr>
+          <tr><th>{{ t('alerts.col.state') }}</th><th>{{ t('alerts.col.rule') }}</th><th>{{ t('alerts.col.subject') }}</th><th>{{ t('alerts.col.value') }}</th><th>{{ t('alerts.col.since') }}</th></tr>
         </thead>
         <tbody>
           <UiSkeletonRows v-if="alertsPending && !alertData" :cols="5" />
@@ -430,40 +438,39 @@ const matchText = (rule: AlertRule) =>
             <td colspan="5" role="alert" style="padding: 18px; color: var(--err)">{{ alertsError.message }}</td>
           </tr>
           <tr v-else-if="alerts.length === 0">
-            <td colspan="5" class="muted" style="padding: 18px">No firing or recently resolved alerts.</td>
+            <td colspan="5" class="muted" style="padding: 18px">{{ t('alerts.emptyAlerts') }}</td>
           </tr>
           <tr v-for="a in alerts" v-else :key="`${a.rule}:${a.subject}`" data-alert-row>
-            <td><UiBadge :tone="a.state === 'firing' ? 'err' : 'ok'" dot>{{ a.state === 'firing' ? 'Firing' : 'Resolved' }}</UiBadge></td>
+            <td><UiBadge :tone="a.state === 'firing' ? 'err' : 'ok'" dot>{{ a.state === 'firing' ? t('alerts.state.firing') : t('alerts.state.resolved') }}</UiBadge></td>
             <td>
               <div style="font-weight: 500">{{ ruleLabel(a) }}</div>
               <div v-if="a.teamId" class="al-sub">{{ teamName(a.teamId) }}</div>
             </td>
             <td class="sm mono subj">{{ a.subject }}</td>
             <td class="sm mono" style="white-space: nowrap">{{ alertValue(a) || '—' }}</td>
-            <td class="al-sub" style="white-space: nowrap" :title="new Date(a.startedAt).toLocaleString()">{{ sinceLabel(a.startedAt) }}</td>
+            <td class="al-sub" style="white-space: nowrap" :title="new Date(a.startedAt).toLocaleString(locale)">{{ sinceLabel(a.startedAt) }}</td>
           </tr>
         </tbody>
       </table>
       <footer v-if="allAlerts.length > ALERT_PAGE" class="sec-f">
-        <span class="muted sm">Showing {{ alerts.length }} of {{ allAlerts.length }}</span>
-        <UiButton size="sm" @click="showAllAlerts = !showAllAlerts">{{ showAllAlerts ? 'Show fewer' : 'Show all' }}</UiButton>
+        <span class="muted sm">{{ t('alerts.showing', { shown: alerts.length, total: allAlerts.length }) }}</span>
+        <UiButton size="sm" @click="showAllAlerts = !showAllAlerts">{{ showAllAlerts ? t('alerts.showFewer') : t('alerts.showAll') }}</UiButton>
       </footer>
     </section>
 
     <section v-if="showForm" ref="alertForm" class="card pnl">
-      <header class="pnl-h"><h2 class="pnl-t">{{ editingRule ? 'Edit alert rule' : 'New alert rule' }}</h2></header>
+      <header class="pnl-h"><h2 class="pnl-t">{{ editingRule ? t('alerts.editTitle') : t('alerts.newTitle') }}</h2></header>
       <form ref="ruleForm" class="pnl-form pnl-grid" novalidate @submit.prevent="submit">
         <p v-if="editingRule" class="csf-hint span-all">
-          Scope, bucket, metric and denominator are fixed for a rule — delete and recreate the
-          rule to change them.
+          {{ t('alerts.lockedHint') }}
         </p>
-        <label class="control-field">Name
+        <label class="control-field">{{ t('common.name') }}
           <input
             v-model="draft.name"
             class="inp"
             maxlength="80"
-            placeholder="Container memory high"
-            aria-label="Rule name"
+            :placeholder="t('alerts.namePlaceholder')"
+            :aria-label="t('alerts.ruleName')"
             :aria-invalid="submitted && !!fieldErrors.name"
             :aria-describedby="submitted && fieldErrors.name ? 'alert-name-error' : undefined"
           >
@@ -471,29 +478,29 @@ const matchText = (rule: AlertRule) =>
             {{ fieldErrors.name }}
           </span>
         </label>
-        <label class="control-field">Scope
-          <UiSelect v-model="draft.scope" aria-label="Scope" :disabled="!!editingRule" @change="scopeIsDefault = false">
-            <option value="">Platform-wide (admin only)</option>
+        <label class="control-field">{{ t('alerts.scope') }}
+          <UiSelect v-model="draft.scope" :aria-label="t('alerts.scope')" :disabled="!!editingRule" @change="scopeIsDefault = false">
+            <option value="">{{ t('alerts.platformWide') }}</option>
             <option v-if="teamsPending && !teams.length" value="__loading" disabled>{{ t('common.loading') }}</option>
-            <option v-for="t in teams" :key="t.teamId" :value="t.teamId">Team: {{ t.name || t.teamId }}</option>
+            <option v-for="t in teams" :key="t.teamId" :value="t.teamId">{{ translate('alerts.teamOption', { team: t.name || t.teamId }) }}</option>
             <!-- A rule whose team is gone from the team list still has to show its stored scope. -->
             <option
               v-if="editingRule && draft.scope && !teams.some((t) => t.teamId === draft.scope)"
               :value="draft.scope"
-            >Team: {{ draft.scope }}</option>
+            >{{ translate('alerts.teamOption', { team: draft.scope }) }}</option>
           </UiSelect>
         </label>
-        <label class="control-field">Bucket
-          <UiSelect v-model="draft.bucket" aria-label="Bucket" :disabled="!!editingRule">
+        <label class="control-field">{{ t('alerts.bucket') }}
+          <UiSelect v-model="draft.bucket" :aria-label="t('alerts.bucket')" :disabled="!!editingRule">
             <option v-for="b in (editingRule || !draft.scope ? platformBuckets : teamBuckets)" :key="b" :value="b">{{ b }}</option>
           </UiSelect>
-          <span v-if="draft.scope" class="csf-hint">Team rules read container and tenant metrics.</span>
+          <span v-if="draft.scope" class="csf-hint">{{ t('alerts.teamBucketHint') }}</span>
         </label>
-        <label class="control-field">Metric
+        <label class="control-field">{{ t('alerts.metric') }}
           <input
             v-model="draft.metric"
             class="inp mono"
-            aria-label="Metric"
+            :aria-label="t('alerts.metric')"
             spellcheck="false"
             :disabled="!!editingRule"
             :aria-invalid="submitted && !!fieldErrors.metric"
@@ -503,11 +510,11 @@ const matchText = (rule: AlertRule) =>
             {{ fieldErrors.metric }}
           </span>
         </label>
-        <label class="control-field">Denominator (optional)
+        <label class="control-field">{{ t('alerts.denominatorOptional') }}
           <input
             v-model="draft.denominatorMetric"
             class="inp mono"
-            aria-label="Denominator metric"
+            :aria-label="t('alerts.denominatorMetric')"
             spellcheck="false"
             placeholder="memory_max_bytes"
             :disabled="!!editingRule"
@@ -524,21 +531,21 @@ const matchText = (rule: AlertRule) =>
           >
             {{ fieldErrors.denominatorMetric }}
           </span>
-          <span class="csf-hint">Compares metric ÷ denominator, e.g. 0.9 = 90%.</span>
+          <span class="csf-hint">{{ t('alerts.denominatorHint') }}</span>
         </label>
-        <label class="control-field">Comparison
-          <UiSelect v-model="draft.comparison" aria-label="Comparison">
-            <option value="gt">Greater than</option>
-            <option value="lt">Less than</option>
+        <label class="control-field">{{ t('alerts.comparison') }}
+          <UiSelect v-model="draft.comparison" :aria-label="t('alerts.comparison')">
+            <option value="gt">{{ t('alerts.greaterThan') }}</option>
+            <option value="lt">{{ t('alerts.lessThan') }}</option>
           </UiSelect>
         </label>
-        <label class="control-field">Threshold
+        <label class="control-field">{{ t('alerts.threshold') }}
           <input
             v-model.number="draft.threshold"
             class="inp mono"
             type="number"
             step="any"
-            aria-label="Threshold"
+            :aria-label="t('alerts.threshold')"
             :aria-invalid="submitted && !!fieldErrors.threshold"
             :aria-describedby="submitted && fieldErrors.threshold ? 'alert-threshold-error' : undefined"
           >
@@ -551,14 +558,14 @@ const matchText = (rule: AlertRule) =>
             {{ fieldErrors.threshold }}
           </span>
         </label>
-        <label class="control-field">For (minutes)
+        <label class="control-field">{{ t('alerts.forMinutes') }}
           <input
             v-model.number="draft.forMinutes"
             class="inp mono"
             type="number"
             min="1"
             max="1440"
-            aria-label="Duration minutes"
+            :aria-label="t('alerts.durationMinutes')"
             :aria-invalid="submitted && !!fieldErrors.forMinutes"
             :aria-describedby="submitted && fieldErrors.forMinutes ? 'alert-duration-error' : undefined"
           >
@@ -570,17 +577,17 @@ const matchText = (rule: AlertRule) =>
           >
             {{ fieldErrors.forMinutes }}
           </span>
-          <span class="csf-hint">Fires once the condition holds this long.</span>
+          <span class="csf-hint">{{ t('alerts.forHint') }}</span>
         </label>
-        <label class="control-field">Group by labels
-          <input v-model="draft.groupBy" class="inp mono" aria-label="Group by" spellcheck="false" placeholder="container_id,instance">
-          <span class="csf-hint">One alert per distinct label set.</span>
+        <label class="control-field">{{ t('alerts.groupByLabels') }}
+          <input v-model="draft.groupBy" class="inp mono" :aria-label="t('alerts.groupBy')" spellcheck="false" placeholder="container_id,instance">
+          <span class="csf-hint">{{ t('alerts.groupByHint') }}</span>
         </label>
-        <label class="control-field">Match (optional)
+        <label class="control-field">{{ t('alerts.matchOptional') }}
           <input
             v-model="draft.match"
             class="inp mono"
-            aria-label="Match"
+            :aria-label="t('alerts.match')"
             spellcheck="false"
             placeholder="k=v, k2=v2"
             :aria-invalid="submitted && !!matchError"
@@ -591,27 +598,27 @@ const matchText = (rule: AlertRule) =>
           </span>
         </label>
         <label class="chk-inline span-all">
-          <input v-model="draft.rate" type="checkbox" aria-label="Rate">
-          Compare the per-second counter rate instead of the raw value
+          <input v-model="draft.rate" type="checkbox" :aria-label="t('alerts.rate')">
+          {{ t('alerts.rateHint') }}
         </label>
         <ul v-if="submitted && formErrors.length" class="err-list span-all" role="alert">
           <li v-for="e in formErrors" :key="e">{{ e }}</li>
         </ul>
         <div class="pnl-form-acts span-all">
           <span v-if="submitError" role="alert">{{ submitError }}</span>
-          <UiButton size="sm" :disabled="action.pending.value" @click="closeForm">Cancel</UiButton>
-          <UiButton variant="primary" size="sm" type="submit" :disabled="action.pending.value" :loading="submitting">{{ submitting ? (editingRule ? 'Saving…' : 'Creating…') : editingRule ? 'Save changes' : 'Create rule' }}</UiButton>
+          <UiButton size="sm" :disabled="action.pending.value" @click="closeForm">{{ t('common.cancel') }}</UiButton>
+          <UiButton variant="primary" size="sm" type="submit" :disabled="action.pending.value" :loading="submitting">{{ submitting ? (editingRule ? t('common.saving') : t('common.creating')) : editingRule ? t('alerts.saveChanges') : t('alerts.createRule') }}</UiButton>
         </div>
       </form>
     </section>
 
     <section class="card" style="padding: 0">
       <header class="sec-h">
-        <h2 class="pnl-t">Custom rules</h2>
+        <h2 class="pnl-t">{{ t('alerts.customRules') }}</h2>
       </header>
       <table class="tbl">
         <thead>
-          <tr><th>Rule</th><th>Scope</th><th>Condition</th><th>Bucket</th><th>Status</th><th style="text-align: right"></th></tr>
+          <tr><th>{{ t('alerts.col.rule') }}</th><th>{{ t('alerts.scope') }}</th><th>{{ t('alerts.col.condition') }}</th><th>{{ t('alerts.bucket') }}</th><th>{{ t('common.status') }}</th><th style="text-align: right"></th></tr>
         </thead>
         <tbody>
           <UiSkeletonRows v-if="rulesPending && !ruleData" :cols="6" />
@@ -619,21 +626,21 @@ const matchText = (rule: AlertRule) =>
             <td colspan="6" role="alert" style="padding: 18px; color: var(--err)">{{ rulesError.message }}</td>
           </tr>
           <tr v-else-if="rules.length === 0">
-            <td colspan="6" class="muted" style="padding: 18px">No custom rules yet. Built-in alerts (disk, memory, cell silence) stay active regardless.</td>
+            <td colspan="6" class="muted" style="padding: 18px">{{ t('alerts.emptyRules') }}</td>
           </tr>
           <tr v-for="r in rules" v-else :key="r.ruleId" data-rule-row>
             <td style="font-weight: 500; min-width: 160px">{{ r.name }}</td>
             <td>{{ teamName(r.teamId) }}</td>
             <td class="sm mono">
               <div>{{ describe(r) }}</div>
-              <div v-if="matchText(r)" class="muted">where {{ matchText(r) }}</div>
+              <div v-if="matchText(r)" class="muted">{{ t('alerts.where', { match: matchText(r) }) }}</div>
             </td>
             <td class="sm mono">{{ r.bucket }}</td>
-            <td><UiBadge :tone="r.enabled ? 'ok' : 'neu'" dot>{{ r.enabled ? 'Enabled' : 'Disabled' }}</UiBadge></td>
+            <td><UiBadge :tone="r.enabled ? 'ok' : 'neu'" dot>{{ r.enabled ? t('alerts.enabled') : t('alerts.disabled') }}</UiBadge></td>
             <td><div class="tbl-acts">
-              <UiButton size="sm" :disabled="action.pending.value" :aria-label="`Edit ${r.name}`" @click="openEdit(r)">Edit</UiButton>
-              <UiButton size="sm" :disabled="action.pending.value" :aria-label="`${r.enabled ? 'Disable' : 'Enable'} ${r.name}`" @click="toggle(r)">{{ r.enabled ? 'Disable' : 'Enable' }}</UiButton>
-              <UiButton size="sm" class="danger" :disabled="action.pending.value" :aria-label="`Delete ${r.name}`" @click="remove(r)">Delete</UiButton>
+              <UiButton size="sm" :disabled="action.pending.value" :aria-label="t('alerts.editAria', { name: r.name })" @click="openEdit(r)">{{ t('common.edit') }}</UiButton>
+              <UiButton size="sm" :disabled="action.pending.value" :aria-label="r.enabled ? t('alerts.disableAria', { name: r.name }) : t('alerts.enableAria', { name: r.name })" @click="toggle(r)">{{ r.enabled ? t('common.disable') : t('common.enable') }}</UiButton>
+              <UiButton size="sm" class="danger" :disabled="action.pending.value" :aria-label="t('alerts.deleteAria', { name: r.name })" @click="remove(r)">{{ t('common.delete') }}</UiButton>
             </div></td>
           </tr>
         </tbody>
