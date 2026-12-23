@@ -71,6 +71,28 @@ node scripts/e2e-fullstack.mjs
 proves the API/cell/bundle/ACK wiring and answers `stub ok`). It needs
 `OF_HOST_BIN` built with `--features dev-stub` and `STUB_BIN`.
 
+## D1 sessions read-your-writes
+
+`scripts/e2e-d1-sessions.mjs` reuses the same plane build and Postgres
+database. It needs no workerd or of-host: it starts an `of-sql` writer, a
+cell-controller whose `[d1sql]` endpoint points at it, and an `of-sql
+follower` replica of the test database, then proves that bookmarks returned by
+plane write operations pin later reads to that commit on both the writer and
+the replica, and that a lagging replica refuses a newer bookmark with `409
+OF_REPLICA_STALE` instead of serving stale rows.
+
+```sh
+cargo build --locked -p cell-controller -p of-sql --bins   # in ../openflare
+
+DATABASE_URL=postgresql://postgres@127.0.0.1:5432/openflare_fullstack \
+RUNTIME_DIR=../openflare \
+node scripts/e2e-d1-sessions.mjs
+```
+
+`CELL_CONTROLLER_BIN` and `OF_SQL_BIN` override the binary paths,
+`D1_SESSIONS_VERBOSE=1` streams the process logs, and `D1_SESSIONS_KEEP=1`
+keeps the temporary data directories.
+
 ## Bundle format
 
 The management API stores the runtime's canonical stored document, keyed by
@@ -82,5 +104,7 @@ upload guard.
 ## CI
 
 The `e2e-fullstack` job checks out the runtime at `OPENFLARE_CONTRACT_REV`,
-builds the two bins, fetches the pinned workerd, and runs the script against a
-Postgres service. Failure prints the plane/cell-controller/of-host logs.
+builds the cell-controller, of-host, of-provider and of-sql bins, fetches the
+pinned workerd, and runs the full-stack script and then the D1 sessions script
+against a Postgres service. Failure prints the plane/cell-controller/of-host
+(or of-sql) logs.
