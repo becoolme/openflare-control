@@ -77,7 +77,7 @@ describe('ux feedback: components', () => {
   it('marks stale stage logs after a silent poll failure', () => {
     const s = src('app/components/GitStageLogs.vue')
     expect(s).toContain('lastPollError')
-    expect(s).toContain('Live refresh failed — showing last known logs')
+    expect(s).toContain("t('gitStageLogs.pollFailed'")
   })
 
   it('reports hidden files excluded from an asset directory', () => {
@@ -210,9 +210,9 @@ describe('ux feedback: pages', () => {
   it('blocks app-settings save while the volume count is unknown', () => {
     const s = src('app/pages/apps/[name]/settings.vue')
     expect(s).toContain('volumeCount = ref<number | null>(null)')
-    expect(s).toContain('Volume count not loaded yet')
+    expect(s).toContain("t('appSettings.volumeCountPending')")
     expect(s).toContain('async function loadVolumeCount()')
-    expect(s).toContain('Loading volume count…')
+    expect(s).toContain("t('appSettings.loadingVolumeCount')")
     expect(s).toContain('if (path === apiPath.value) volumeCount.value = count')
     expect(s).toContain(':disabled="action.pending.value || volumeCount === null"')
   })
@@ -256,7 +256,7 @@ describe('ux feedback: pages', () => {
     const s = src('app/pages/apps/registry-credentials.vue')
     expect(s).toContain('teamsError')
     expect(s).toContain('async function loadTeams()')
-    expect(s).toContain('Team list could not be loaded')
+    expect(s).toContain("t('registryCredentials.teamsError'")
   })
 
   it('keeps loaded audit events when an export fails, and disables exports in flight', () => {

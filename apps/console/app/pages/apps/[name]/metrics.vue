@@ -3,6 +3,7 @@ import { paramText } from '~/utils/routeParam'
 import type { ContainerMetricsInfo, MetricSeries } from '../../../composables/useConsoleApi'
 import { DEFAULT_METRIC_RANGE, metricWindow, type MetricRange } from '~/utils/metricRanges'
 import { formatBytes } from '~/utils/format'
+import { useI18n } from '~/composables/useI18n'
 
 definePageMeta({
   nav: 'Apps',
@@ -14,6 +15,7 @@ definePageMeta({
 })
 
 const route = useRoute()
+const { t, locale } = useI18n()
 const { activeCell } = useCellSelection()
 const name = computed(() => String((route.params as { name?: string }).name))
 // Resolved from the container itself, falling back to `?team=`.
@@ -22,9 +24,9 @@ const team = computed(() => teamId.value)
 /** Why nothing can be loaded, or null when a cell and team are known. */
 const missing = computed(() =>
   !activeCell.value
-    ? 'Select a cell to see app metrics.'
+    ? t('appMetrics.selectCell')
     : !team.value
-      ? 'Open this app from Apps so its team is known.'
+      ? t('appMetrics.teamUnknown')
       : null
 )
 
@@ -65,26 +67,29 @@ const pick = (metric: string, label: string, dashed = false) =>
     .map((s) => ({ label, points: s.points, dashed }))
 const cpu = computed(() => pick('cpu_cores', 'CPU'))
 const memory = computed(() => [
-  ...pick('memory_bytes', 'Used'),
-  ...pick('memory_max_bytes', 'Limit', true),
+  ...pick('memory_bytes', t('appMetrics.used')),
+  ...pick('memory_max_bytes', t('appMetrics.limit'), true),
 ])
 const network = computed(() => [
-  ...pick('net_rx_bytes', 'Received'),
-  ...pick('net_tx_bytes', 'Sent'),
+  ...pick('net_rx_bytes', t('appMetrics.received')),
+  ...pick('net_tx_bytes', t('appMetrics.sent')),
 ])
 const blockIo = computed(() => [
-  ...pick('blk_read_bytes', 'Read'),
-  ...pick('blk_write_bytes', 'Written'),
+  ...pick('blk_read_bytes', t('appMetrics.read')),
+  ...pick('blk_write_bytes', t('appMetrics.written')),
 ])
-const cores = (v: number) => `${v.toFixed(2)} cores`
-const perInterval = (v: number) => `${formatBytes(v)}/interval`
+const cores = (v: number) =>
+  t('appMetrics.cores', {
+    value: v.toLocaleString(locale.value, { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+  })
+const perInterval = (v: number) => t('appMetrics.perInterval', { value: formatBytes(v) })
 </script>
 
 <template>
   <div class="app-metrics">
     <div style="display: flex; justify-content: flex-end; flex-wrap: wrap" class="pnl-acts">
-      <UiSelect v-model="instance" aria-label="Instance">
-        <option value="">All</option>
+      <UiSelect v-model="instance" :aria-label="t('appOverview.instance')">
+        <option value="">{{ t('appMetrics.allInstances') }}</option>
         <option v-for="i in instances" :key="i" :value="i">{{ i }}</option>
       </UiSelect>
       <MetricRangePicker v-model="range" />
@@ -95,9 +100,9 @@ const perInterval = (v: number) => `${formatBytes(v)}/interval`
       class="card"
       style="padding: 16px 18px; color: var(--err)"
       role="alert"
-      >{{ error }} <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="load()">Retry</UiButton></section
+      >{{ error }} <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="load()">{{ t('common.retry') }}</UiButton></section
     >
-    <UiSkeletonPage v-else-if="pending && !data" label="Loading app metrics…" />
+    <UiSkeletonPage v-else-if="pending && !data" :label="t('appMetrics.loading')" />
     <template v-else-if="data">
       <div
         v-if="updating"
@@ -105,7 +110,7 @@ const perInterval = (v: number) => `${formatBytes(v)}/interval`
         class="muted"
         style="font-size: 12.5px"
         data-metrics-updating
-        >Updating…</div
+        >{{ t('appMetrics.updating') }}</div
       >
       <div
         class="mc-grid-wrap"
@@ -113,9 +118,9 @@ const perInterval = (v: number) => `${formatBytes(v)}/interval`
         :style="updating ? 'opacity: 0.55' : undefined"
       >
         <MetricChart data-chart="cpu" title="CPU" :series="cpu" :format="cores" />
-        <MetricChart data-chart="memory" title="Memory" :series="memory" :format="formatBytes" />
-        <MetricChart data-chart="network" title="Network" :series="network" :format="perInterval" />
-        <MetricChart data-chart="blockio" title="Block I/O" :series="blockIo" :format="perInterval" />
+        <MetricChart data-chart="memory" :title="t('appMetrics.memory')" :series="memory" :format="formatBytes" />
+        <MetricChart data-chart="network" :title="t('appMetrics.network')" :series="network" :format="perInterval" />
+        <MetricChart data-chart="blockio" :title="t('appMetrics.blockIo')" :series="blockIo" :format="perInterval" />
       </div>
     </template>
   </div>

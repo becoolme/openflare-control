@@ -159,8 +159,8 @@ onBeforeUnmount(() => {
         ></div
       >
       <p v-if="lastPollError && !error" role="alert" class="pnl-note"
-        >Live refresh failed — showing last known logs: {{ lastPollError }}
-        <UiButton size="sm" @click="load()">Retry</UiButton></p
+        >{{ t('gitStageLogs.pollFailed', { error: lastPollError }) }}
+        <UiButton size="sm" @click="load()">{{ t('common.retry') }}</UiButton></p
       >
       <p v-if="error" role="alert">{{ error }}</p><UiSkeleton v-else-if="pending" :lines="4" />
       <p v-else-if="!stages.length" class="pnl-empty">{{ t('gitStageLogs.empty') }}</p>

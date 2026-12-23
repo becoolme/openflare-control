@@ -23,6 +23,10 @@ import {
   type AppBuildDetectionPreview,
   type AppBuildOverrides,
 } from '~/utils/appBuildDetection'
+import I18nText from '~/components/I18nText.vue'
+import { useI18n } from '~/composables/useI18n'
+
+const { t } = useI18n()
 
 const props = withDefaults(
   defineProps<{
@@ -52,6 +56,12 @@ const state = computed<'pending' | 'empty' | 'none' | 'dockerfile' | 'generated'
 const evidence = computed(() => appBuildEvidence(plan.value, detection.value))
 const frameworkLabel = computed(() => appFrameworkLabel(detection.value?.framework))
 const confidence = computed(() => detection.value?.confidence ?? null)
+const confidenceLabel = computed(() => {
+  const level = confidence.value
+  if (level === 'high') return t('appBuildDetection.confidenceHigh')
+  if (level === 'low') return t('appBuildDetection.confidenceLow')
+  return String(level ?? '')
+})
 const templateId = computed(() => plan.value?.templateId ?? detection.value?.templateId ?? null)
 const generatedDockerfile = computed(() =>
   plan.value?.strategy === 'generated' ? plan.value.dockerfile : null
@@ -99,7 +109,7 @@ function onPortInput(event: Event) {
   }
   const port = Number(raw)
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    portError.value = 'Port must be a whole number between 1 and 65535.'
+    portError.value = t('appBuildDetection.portInvalid')
     return
   }
   portError.value = ''
@@ -114,17 +124,17 @@ function onPortInput(event: Event) {
     data-detection-state="pending"
     aria-live="polite"
   >
-    Checking the build context for a Dockerfile or a supported framework…
+    {{ t('appBuildDetection.pending') }}
   </div>
 
   <div v-else-if="state === 'none' && failure" class="abd" data-detection-state="none">
     <div class="abd-row">
-      <UiBadge tone="warn" dot>No match</UiBadge>
+      <UiBadge tone="warn" dot>{{ t('appBuildDetection.noMatch') }}</UiBadge>
       <span class="muted sm mono" data-detection-code>{{ failure.code }}</span>
     </div>
     <p class="abd-message" role="status" data-detection-message>{{ failure.message }}</p>
     <div v-if="failure.checked.length" class="abd-block">
-      <div class="muted abd-label">Checked</div>
+      <div class="muted abd-label">{{ t('appBuildDetection.checked') }}</div>
       <ul class="abd-list" data-detection-checked>
         <li v-for="item in failure.checked" :key="item">{{ item }}</li>
       </ul>
@@ -133,17 +143,18 @@ function onPortInput(event: Event) {
 
   <div v-else-if="state === 'dockerfile'" class="abd" data-detection-state="dockerfile">
     <div class="abd-row">
-      <UiBadge tone="ok" dot>Dockerfile found</UiBadge>
+      <UiBadge tone="ok" dot>{{ t('appBuildDetection.dockerfileFound') }}</UiBadge>
       <span v-if="plan?.dockerfilePath" class="mono sm" data-dockerfile-path>{{
         plan.dockerfilePath
       }}</span>
     </div>
     <p class="abd-message muted">
-      The repository Dockerfile is used as-is. Framework detection and app-build overrides are not
-      applied when a Dockerfile is present under <span class="mono">auto</span>.
+      <I18nText keypath="appBuildDetection.dockerfileBody">
+        <template #auto><span class="mono">auto</span></template>
+      </I18nText>
     </p>
     <div v-if="evidence.length" class="abd-block">
-      <div class="muted abd-label">Evidence</div>
+      <div class="muted abd-label">{{ t('appBuildDetection.evidence') }}</div>
       <ul class="abd-list" data-detection-evidence>
         <li v-for="item in evidence" :key="item">{{ item }}</li>
       </ul>
@@ -152,34 +163,34 @@ function onPortInput(event: Event) {
 
   <div v-else-if="state === 'generated' && plan" class="abd" data-detection-state="generated">
     <div class="abd-row">
-      <UiBadge tone="vio" dot>Generated</UiBadge>
+      <UiBadge tone="vio" dot>{{ t('appBuildDetection.generated') }}</UiBadge>
       <strong data-detected-framework>{{ frameworkLabel }}</strong>
       <UiBadge
         v-if="confidence"
         :tone="confidence === 'high' ? 'ok' : 'warn'"
         data-detection-confidence
-        >{{ confidence }} confidence</UiBadge
+        >{{ t('appBuildDetection.confidence', { level: confidenceLabel }) }}</UiBadge
       >
       <span v-if="templateId" class="muted sm mono" data-template-id>{{ templateId }}</span>
     </div>
 
     <div v-if="evidence.length" class="abd-block">
-      <div class="muted abd-label">Evidence</div>
+      <div class="muted abd-label">{{ t('appBuildDetection.evidence') }}</div>
       <ul class="abd-list" data-detection-evidence>
         <li v-for="item in evidence" :key="item">{{ item }}</li>
       </ul>
     </div>
 
     <details v-if="generatedDockerfile" class="abd-block abd-dockerfile" data-dockerfile-preview>
-      <summary>Generated Dockerfile</summary>
+      <summary>{{ t('appBuildDetection.generatedDockerfile') }}</summary>
       <pre class="abd-code" data-dockerfile-body>{{ generatedDockerfile }}</pre>
     </details>
 
     <div v-if="editable" class="abd-block abd-overrides" data-detection-overrides>
-      <div class="muted abd-label">Overrides</div>
+      <div class="muted abd-label">{{ t('appBuildDetection.overrides') }}</div>
       <div class="abd-fields">
         <label class="abd-field">
-          <span>Start command</span>
+          <span>{{ t('appBuildDetection.startCommand') }}</span>
           <input
             type="text"
             class="inp"
@@ -187,12 +198,12 @@ function onPortInput(event: Event) {
             autocomplete="off"
             spellcheck="false"
             :value="overrides.start ?? ''"
-            :placeholder="detectedStart ?? 'detected command'"
+            :placeholder="detectedStart ?? t('appBuildDetection.detectedCommand')"
             @input="onStartInput"
           />
         </label>
         <label class="abd-field abd-port">
-          <span>Port</span>
+          <span>{{ t('appBuildDetection.port') }}</span>
           <input
             type="number"
             class="inp"
@@ -201,7 +212,9 @@ function onPortInput(event: Event) {
             max="65535"
             inputmode="numeric"
             :value="portDraft"
-            :placeholder="detectedPort == null ? 'detected port' : String(detectedPort)"
+            :placeholder="
+              detectedPort == null ? t('appBuildDetection.detectedPort') : String(detectedPort)
+            "
             :aria-invalid="!!portError"
             :aria-describedby="portError ? 'abd-port-error' : undefined"
             @input="onPortInput"
@@ -212,19 +225,24 @@ function onPortInput(event: Event) {
         </label>
       </div>
       <p class="muted abd-effective" data-detection-effective>
-        Effective: <span class="mono">{{ effectiveStart ?? '—' }}</span> ·
-        <span class="mono">port {{ effectivePort ?? '—' }}</span>
-        <span v-if="overridesChanged" class="abd-override-note">override applied at build</span>
+        {{ t('appBuildDetection.effective') }}
+        <span class="mono">{{ effectiveStart ?? '—' }}</span> ·
+        <span class="mono">{{
+          t('appBuildDetection.effectivePort', { port: effectivePort ?? '—' })
+        }}</span>
+        <span v-if="overridesChanged" class="abd-override-note">{{
+          t('appBuildDetection.overrideApplied')
+        }}</span>
       </p>
     </div>
 
     <dl v-else class="abd-effective" data-detection-effective>
       <div>
-        <dt class="muted">Start command</dt>
+        <dt class="muted">{{ t('appBuildDetection.startCommand') }}</dt>
         <dd class="mono">{{ effectiveStart ?? '—' }}</dd>
       </div>
       <div>
-        <dt class="muted">Port</dt>
+        <dt class="muted">{{ t('appBuildDetection.port') }}</dt>
         <dd class="mono">{{ effectivePort ?? '—' }}</dd>
       </div>
     </dl>

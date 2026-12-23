@@ -283,7 +283,8 @@ describe('settings git connection management', () => {
 
     const section = page.get('section.git-connections')
     expect(section.text()).toContain('connection missing')
-    expect(section.text()).not.toContain('Edit connection')
+    expect(section.find('.dlg-h').exists()).toBe(false)
+    expect(section.text()).not.toContain('Replace access token')
     expect(mocks.patchGitConnection).not.toHaveBeenCalled()
   })
 

@@ -5,18 +5,6 @@
     "components/AdvisoryNotice.vue": {
       "template": 7
     },
-    "components/AppBuildDetection.vue": {
-      "template": 10
-    },
-    "components/AppGitImport.vue": {
-      "template": 17
-    },
-    "components/AppUploadDropZone.vue": {
-      "template": 8
-    },
-    "components/AppUploadPanel.vue": {
-      "template": 29
-    },
     "components/BrowserRunQuickActions.vue": {
       "template": 1
     },
@@ -70,15 +58,6 @@
     },
     "components/DoMigrations.vue": {
       "template": 26
-    },
-    "components/GitConnections.vue": {
-      "template": 24
-    },
-    "components/GitHubAppSettings.vue": {
-      "template": 1
-    },
-    "components/GitStageLogs.vue": {
-      "template": 1
     },
     "components/RuntimeSettings.vue": {
       "template": 2
@@ -139,24 +118,6 @@
     },
     "pages/alerts.vue": {
       "template": 31
-    },
-    "pages/apps/[name].vue": {
-      "template": 11
-    },
-    "pages/apps/[name]/deployments.vue": {
-      "template": 27
-    },
-    "pages/apps/[name]/index.vue": {
-      "template": 13
-    },
-    "pages/apps/[name]/metrics.vue": {
-      "template": 2
-    },
-    "pages/apps/[name]/settings.vue": {
-      "template": 23
-    },
-    "pages/apps/registry-credentials.vue": {
-      "template": 22
     },
     "pages/audit.vue": {
       "template": 3

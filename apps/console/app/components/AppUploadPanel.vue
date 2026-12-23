@@ -28,11 +28,7 @@ import {
   type DataTransferItemLike,
   type PackedBuildContext,
 } from '~/utils/buildContext'
-import {
-  appUploadPath,
-  buildContextOversizeMessage,
-  isBuildContextArchive,
-} from '~/utils/appUpload'
+import { appUploadPath, isBuildContextArchive } from '~/utils/appUpload'
 import {
   DNS_LABEL,
   appUploadCommand,
@@ -44,6 +40,18 @@ import {
 } from '~/utils/standaloneContainers'
 import { formatBytes } from '~/utils/format'
 import { focusControlById, isFieldValidationStatus, serverErrorField } from '~/utils/formValidation'
+import I18nText from '~/components/I18nText.vue'
+import { useI18n } from '~/composables/useI18n'
+
+const { t, locale } = useI18n()
+
+function oversizeMessage(bytes: number, maxBytes: number): string {
+  return t('appUpload.oversize', {
+    size: formatBytes(bytes),
+    limit: formatBytes(maxBytes),
+    command: cliCommand.value,
+  })
+}
 
 const props = withDefaults(
   defineProps<{
@@ -140,21 +148,17 @@ watch(dockerfilePath, rerunDetection)
 
 function packingErrorMessage(error: unknown): string {
   if (error instanceof BuildContextTooLargeError)
-    return buildContextOversizeMessage(error.bytes, error.maxBytes, cliCommand.value)
+    return oversizeMessage(error.bytes, error.maxBytes)
   if (error instanceof BuildContextError) {
-    if (error.code === 'BUILD_CONTEXT_ARCHIVE_UNSUPPORTED')
-      return 'Drop a project folder, a .zip or a .tar.gz archive.'
-    if (error.code === 'BUILD_CONTEXT_EMPTY') return 'That upload has no files to build.'
+    if (error.code === 'BUILD_CONTEXT_ARCHIVE_UNSUPPORTED') return t('appUpload.archiveUnsupported')
+    if (error.code === 'BUILD_CONTEXT_EMPTY') return t('appUpload.emptyUpload')
     return error.message
   }
   if (
     error instanceof Error &&
     /(directory|file system) entry cannot be read/.test(error.message)
   ) {
-    return (
-      'This browser cannot read a dropped folder. Save the project as a .zip or .tar.gz and drop ' +
-      `the archive, or run \`${cliCommand.value}\` from a terminal.`
-    )
+    return t('appUpload.folderUnreadable', { command: cliCommand.value })
   }
   return error instanceof Error ? error.message : String(error)
 }
@@ -270,12 +274,10 @@ function validateCreateFields(): boolean {
   fieldErrors.port = ''
   if (props.mode !== 'create') return true
   const name = draftName.value.trim()
-  if (!DNS_LABEL.test(name))
-    fieldErrors.name = 'Name must be a lowercase DNS label (a–z, 0–9, "-", at most 63 characters).'
-  else if (isReservedAppName(name))
-    fieldErrors.name = `"${name}" is reserved by the console; pick another name.`
+  if (!DNS_LABEL.test(name)) fieldErrors.name = t('appUpload.nameInvalid')
+  else if (isReservedAppName(name)) fieldErrors.name = t('appUpload.nameReserved', { name })
   if (!Number.isInteger(port.value) || port.value < 1 || port.value > 65535)
-    fieldErrors.port = 'Container port must be between 1 and 65535.'
+    fieldErrors.port = t('appUpload.portInvalid')
   return !fieldErrors.name && !fieldErrors.port
 }
 
@@ -328,7 +330,7 @@ function schedulePoll() {
   stopPolling()
   if (disposed || !result.value || terminal.value || pollError.value || isHidden()) return
   if (pollAttempts++ > 240) {
-    pollError.value = 'Stopped checking the build status after repeated polls.'
+    pollError.value = t('appUpload.pollStopped')
     return
   }
   pollTimer = setTimeout(() => {
@@ -349,7 +351,7 @@ async function pollStatus(): Promise<boolean> {
     )
     const found = (res.deployments ?? []).find((d) => d.deploymentId === current.deploymentId)
     if (disposed) return false
-    if (!found) throw new Error('the deployment is not in the deployments list yet')
+    if (!found) throw new Error(t('appUpload.deploymentMissing'))
     result.value = {
       ...current,
       status: found.status ?? current.status,
@@ -362,10 +364,10 @@ async function pollStatus(): Promise<boolean> {
   } catch (error) {
     if (disposed) return false
     pollFailures++
+    const reason = error instanceof Error ? error.message : String(error)
     pollError.value =
-      `Could not refresh the build status (${error instanceof Error ? error.message : String(error)}).` +
-      ' Showing the last known status.' +
-      (pollFailures > 1 ? ` (${pollFailures} consecutive failures)` : '')
+      t('appUpload.pollFailed', { reason }) +
+      (pollFailures > 1 ? ' ' + t('appUpload.pollFailures', { count: pollFailures }) : '')
     return false
   }
 }
@@ -411,18 +413,10 @@ function uploadErrorMessage(error: unknown): string {
   const code = (error as { code?: string } | null | undefined)?.code
   if (code === 'OF_BUILD_CONTEXT_TOO_LARGE') {
     if (packed.value && props.maxUploadBytes !== undefined)
-      return buildContextOversizeMessage(
-        packed.value.packedBytes,
-        props.maxUploadBytes,
-        cliCommand.value
-      )
-    return (
-      'The control plane refused this build context as too large. ' +
-      `Remove large files or run \`${cliCommand.value}\` from a terminal.`
-    )
+      return oversizeMessage(packed.value.packedBytes, props.maxUploadBytes)
+    return t('appUpload.refusedTooLarge', { command: cliCommand.value })
   }
-  if (code === 'OF_IMAGE_BUILDS_DISABLED')
-    return 'Image builds are disabled on this control plane; the upload was refused.'
+  if (code === 'OF_IMAGE_BUILDS_DISABLED') return t('appUpload.buildsDisabled')
   return error instanceof Error ? error.message : String(error)
 }
 
@@ -452,9 +446,7 @@ function buildSource(uploadId: string): Record<string, unknown> {
 async function submit() {
   if (!packed.value || submitting.value || props.disabled) return
   if (!plan.value) {
-    submitError.value =
-      detectionError.value?.message ??
-      'Build detection is still running; wait for the result before uploading.'
+    submitError.value = detectionError.value?.message ?? t('appUpload.detectionRunning')
     return
   }
   if (!validateCreateFields()) {
@@ -464,7 +456,7 @@ async function submit() {
   }
   const name = props.mode === 'create' ? draftName.value.trim() : (props.appName ?? '')
   if (!name) {
-    submitError.value = 'App name is required.'
+    submitError.value = t('appUpload.nameRequired')
     return
   }
   submitting.value = true
@@ -502,7 +494,7 @@ async function submit() {
     )
     if (disposed) return
     const deployment = started.deployment
-    if (!deployment) throw new Error('the plane did not return a deployment')
+    if (!deployment) throw new Error(t('appUpload.noDeployment'))
     const containerName = started.container?.name ?? name
     const teamId = started.container?.teamId ?? props.teamId
     result.value = {
@@ -570,7 +562,7 @@ const secretLabel = computed(
     />
 
     <p v-if="packing" class="muted" data-upload-packing style="font-size: 13px; margin: 0">
-      Packing the build context…
+      {{ t('appUpload.packing') }}
     </p>
     <UiBanner v-if="packError" tone="err" icon="warn" role="alert" data-upload-error>
       {{ packError }}
@@ -579,18 +571,28 @@ const secretLabel = computed(
     <template v-if="packed && !result">
       <div class="aup-summary" data-upload-summary>
         <span
-          ><strong>{{ packed.fileCount }}</strong> files</span
+          ><I18nText keypath="appUpload.files"
+            ><template #count
+              ><strong>{{ packed.fileCount }}</strong></template
+            ></I18nText
+          ></span
         >
         <span class="dim">·</span>
         <span
-          ><strong>{{ formatBytes(packed.packedBytes) }}</strong> packed</span
+          ><I18nText keypath="appUpload.packed"
+            ><template #size
+              ><strong>{{ formatBytes(packed.packedBytes) }}</strong></template
+            ></I18nText
+          ></span
         >
         <span class="dim">·</span>
         <span class="muted">{{
-          packed.dockerignoreApplied ? '.dockerignore applied' : 'no .dockerignore'
+          packed.dockerignoreApplied
+            ? t('appUpload.dockerignoreApplied')
+            : t('appUpload.noDockerignore')
         }}</span>
         <span v-if="packed.excludedFiles.length" class="muted" data-upload-excluded>
-          · {{ packed.excludedFiles.length }} excluded
+          · {{ t('appUpload.excluded', { count: packed.excludedFiles.length }) }}
         </span>
       </div>
 
@@ -602,8 +604,24 @@ const secretLabel = computed(
         data-upload-secrets
       >
         <span>
-          {{ includeSecrets ? 'Included' : 'Excluded' }} {{ packed.secretFiles.length }} file(s)
-          that look like secrets: <span class="mono">{{ secretLabel }}</span>.
+          <I18nText
+            v-if="includeSecrets"
+            keypath="appUpload.secretsIncluded"
+            :params="{ count: packed.secretFiles.length }"
+          >
+            <template #files
+              ><span class="mono">{{ secretLabel }}</span></template
+            >
+          </I18nText>
+          <I18nText
+            v-else
+            keypath="appUpload.secretsExcluded"
+            :params="{ count: packed.secretFiles.length }"
+          >
+            <template #files
+              ><span class="mono">{{ secretLabel }}</span></template
+            >
+          </I18nText>
         </span>
         <label class="aup-check">
           <input
@@ -612,25 +630,22 @@ const secretLabel = computed(
             data-upload-include-secrets
             @change="onIncludeSecrets"
           />
-          Include them anyway
+          {{ t('appUpload.includeSecrets') }}
         </label>
       </UiBanner>
 
       <div class="aup-build" data-upload-build>
         <label class="csf-f aup-dockerfile">
-          <span class="csf-l">Dockerfile path</span>
+          <span class="csf-l">{{ t('appUpload.dockerfilePath') }}</span>
           <input
             v-model="dockerfilePath"
             class="inp mono"
             placeholder="Dockerfile"
-            aria-label="Dockerfile path"
+            :aria-label="t('appUpload.dockerfilePath')"
             spellcheck="false"
             data-upload-dockerfile-path
           />
-          <span class="csf-hint"
-            >Used when the packed context contains this file; otherwise a supported framework is
-            built from a generated Dockerfile.</span
-          >
+          <span class="csf-hint">{{ t('appUpload.dockerfilePathHint') }}</span>
         </label>
         <AppBuildDetection
           :preview="detectionPreview"
@@ -644,20 +659,23 @@ const secretLabel = computed(
           role="alert"
           data-upload-detection-error
         >
-          Nothing was uploaded. Add a Dockerfile (or correct the path), add a supported framework
-          manifest, or run <span class="mono">{{ cliCommand }}</span> from a terminal.
+          <I18nText keypath="appUpload.detectionFailed">
+            <template #command
+              ><span class="mono">{{ cliCommand }}</span></template
+            >
+          </I18nText>
         </UiBanner>
       </div>
 
       <div v-if="mode === 'create'" class="csf-row aup-fields">
         <label class="csf-f">
-          <span class="csf-l">Name</span>
+          <span class="csf-l">{{ t('common.name') }}</span>
           <input
             id="app-upload-name"
             v-model="draftName"
             class="inp mono"
             placeholder="api"
-            aria-label="App name"
+            :aria-label="t('appUpload.appName')"
             spellcheck="false"
             data-upload-name
             :aria-invalid="fieldErrors.name ? 'true' : undefined"
@@ -667,12 +685,10 @@ const secretLabel = computed(
           <span v-if="fieldErrors.name" id="app-upload-name-error" class="csf-error" role="alert">{{
             fieldErrors.name
           }}</span>
-          <span v-else class="csf-hint"
-            >Lowercase DNS label; also the app's hostname inside its environment.</span
-          >
+          <span v-else class="csf-hint">{{ t('appUpload.nameHint') }}</span>
         </label>
         <label class="csf-f" style="max-width: 160px">
-          <span class="csf-l">Container port</span>
+          <span class="csf-l">{{ t('appUpload.containerPort') }}</span>
           <input
             id="app-upload-port"
             v-model.number="port"
@@ -680,7 +696,7 @@ const secretLabel = computed(
             type="number"
             min="1"
             max="65535"
-            aria-label="Container port"
+            :aria-label="t('appUpload.containerPort')"
             data-upload-port
             :aria-invalid="fieldErrors.port ? 'true' : undefined"
             :aria-describedby="fieldErrors.port ? 'app-upload-port-error' : undefined"
@@ -689,12 +705,11 @@ const secretLabel = computed(
           <span v-if="fieldErrors.port" id="app-upload-port-error" class="csf-error" role="alert">{{
             fieldErrors.port
           }}</span>
-          <span v-else class="csf-hint">Served over HTTP on the first port.</span>
+          <span v-else class="csf-hint">{{ t('appUpload.portHint') }}</span>
         </label>
       </div>
       <p v-else class="csf-hint">
-        The new deployment builds from the uploaded context and activates only when the build
-        succeeds.
+        {{ t('appUpload.deployHint') }}
       </p>
 
       <div
@@ -707,8 +722,8 @@ const secretLabel = computed(
         <span class="muted mono" style="font-size: 12px">
           {{
             submitting && uploadProgress < 100
-              ? `Uploading… ${uploadProgress}%`
-              : 'Starting the build…'
+              ? t('appUpload.uploadingPercent', { percent: uploadProgress })
+              : t('appUpload.startingBuild')
           }}
         </span>
       </div>
@@ -725,7 +740,7 @@ const secretLabel = computed(
           data-upload-reset
           @click="reset"
         >
-          Choose another
+          {{ t('appUpload.chooseAnother') }}
         </UiButton>
         <UiButton
           variant="primary"
@@ -737,16 +752,19 @@ const secretLabel = computed(
         >
           {{
             submitting
-              ? 'Uploading…'
+              ? t('appUpload.uploading')
               : mode === 'create'
-                ? 'Create app from upload'
-                : 'Upload and deploy'
+                ? t('appUpload.createFromUpload')
+                : t('appUpload.uploadAndDeploy')
           }}
         </UiButton>
       </div>
       <p class="csf-hint">
-        Larger projects can be deployed from a terminal with
-        <span class="mono">{{ cliCommand }}</span>.
+        <I18nText keypath="appUpload.cliHint">
+          <template #command
+            ><span class="mono">{{ cliCommand }}</span></template
+          >
+        </I18nText>
       </p>
     </template>
 
@@ -761,18 +779,22 @@ const secretLabel = computed(
           {{ result.status }}
         </UiBadge>
         <UiButton variant="secondary" size="sm" :to="result.link" data-upload-open>
-          {{ mode === 'create' ? 'Open app' : 'View deployments' }}
+          {{ mode === 'create' ? t('appUpload.openApp') : t('appUpload.viewDeployments') }}
         </UiButton>
       </div>
       <p class="csf-hint" style="margin: 0">
-        Deployment <span class="mono">{{ result.deploymentId }}</span> builds from the uploaded
-        context.
-        <template v-if="result.status === 'ACTIVE'">The app is running the built image.</template>
-        <template v-else-if="result.status === 'FAILED'"
-          >The build failed; the stage logs below keep the output.</template
-        >
-        <template v-else-if="pollError">This status may be out of date.</template>
-        <template v-else>The status and stage logs update as the build runs.</template>
+        <I18nText keypath="appUpload.resultDeployment">
+          <template #id
+            ><span class="mono">{{ result.deploymentId }}</span></template
+          >
+        </I18nText>
+        {{ ' ' }}
+        <template v-if="result.status === 'ACTIVE'">{{ t('appUpload.resultActive') }}</template>
+        <template v-else-if="result.status === 'FAILED'">{{
+          t('appUpload.resultFailed')
+        }}</template>
+        <template v-else-if="pollError">{{ t('appUpload.resultStale') }}</template>
+        <template v-else>{{ t('appUpload.resultRunning') }}</template>
       </p>
       <UiBanner
         v-if="pollError && !terminal"
@@ -783,9 +805,9 @@ const secretLabel = computed(
       >
         <span>
           {{ pollError }}
-          <span v-if="lastPollOkAt" class="muted"
-            >Last successful check {{ new Date(lastPollOkAt).toLocaleTimeString() }}.</span
-          >
+          <span v-if="lastPollOkAt" class="muted">{{
+            t('appUpload.lastCheck', { time: new Date(lastPollOkAt).toLocaleTimeString(locale) })
+          }}</span>
         </span>
         <UiButton
           variant="secondary"
@@ -794,7 +816,7 @@ const secretLabel = computed(
           data-upload-refresh-status
           @click="refreshStatusManually"
         >
-          {{ pollRefreshing ? 'Refreshing…' : 'Refresh status' }}
+          {{ pollRefreshing ? t('appUpload.refreshing') : t('appUpload.refreshStatus') }}
         </UiButton>
       </UiBanner>
       <div v-if="result.error" role="alert" class="aup-error" data-upload-build-error>
