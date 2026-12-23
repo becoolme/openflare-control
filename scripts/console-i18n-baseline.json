@@ -5,56 +5,8 @@
     "components/AdvisoryNotice.vue": {
       "template": 7
     },
-    "components/BrowserRunQuickActions.vue": {
-      "template": 1
-    },
-    "components/CachePurges.vue": {
-      "template": 13
-    },
-    "components/ConfigPublication.vue": {
-      "template": 1
-    },
-    "components/CronTriggers.vue": {
-      "template": 10
-    },
-    "components/DoAlarmsView.vue": {
-      "template": 22
-    },
-    "components/DoMigrations.vue": {
-      "template": 26
-    },
-    "components/RuntimeSettings.vue": {
-      "template": 2
-    },
     "components/StandalonePublicAccess.vue": {
       "template": 33
-    },
-    "components/WorkerAssetDirectory.vue": {
-      "template": 1
-    },
-    "components/WorkerModules.vue": {
-      "template": 4
-    },
-    "components/WorkerObservabilitySettings.vue": {
-      "template": 14
-    },
-    "components/WorkerQueueConsumers.vue": {
-      "template": 5
-    },
-    "components/WorkerRelatedContainers.vue": {
-      "template": 4
-    },
-    "components/WorkerTrafficSeries.vue": {
-      "template": 10
-    },
-    "components/WorkerVersionDiff.vue": {
-      "template": 2
-    },
-    "components/WorkerVersionSettings.vue": {
-      "template": 28
-    },
-    "components/WorkflowSettings.vue": {
-      "template": 13
     },
     "pages/alerts.vue": {
       "template": 31
@@ -67,12 +19,6 @@
     },
     "pages/cells.vue": {
       "template": 20
-    },
-    "pages/durable-objects/index.vue": {
-      "template": 1
-    },
-    "pages/hyperdrive/[name].vue": {
-      "template": 1
     },
     "pages/kit/api.vue": {
       "template": 5
@@ -100,12 +46,6 @@
     },
     "pages/storage.vue": {
       "template": 7
-    },
-    "pages/workers/[name]/deployments.vue": {
-      "template": 1
-    },
-    "pages/workflows/[name].vue": {
-      "template": 1
     }
   }
 }

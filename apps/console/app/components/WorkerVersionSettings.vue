@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
 import type { ContainerDeclaration } from '~/utils/containers'
 const props = defineProps<{
   cell: string
@@ -12,24 +13,29 @@ const props = defineProps<{
 const edits = defineModel<Record<string, unknown>>({ required: true })
 const invalid = defineModel<boolean>('invalid', { required: true })
 const emit = defineEmits<{ dirty: [value: boolean] }>()
+const { t } = useI18n()
 const fieldInvalid = ref(false)
 const containerInvalid = ref(false)
 const fields = [
-  ['crons', 'Cron triggers'],
-  ['compatibilityFlags', 'Compatibility flags'],
-  ['jsonVars', 'JSON variables'],
-  ['quotas', 'Limits'],
-  ['queueConsumers', 'Queue consumers'],
-  ['containers', 'Container declarations'],
-  ['observability', 'Observability'],
-  ['cache', 'Response cache'],
-  ['tailConsumers', 'Tail Workers'],
-  ['streamingTailConsumers', 'Streaming tail Workers'],
-  ['bindings', 'Binding definitions'],
+  ['crons', 'workerVersionSettings.field.crons'],
+  ['compatibilityFlags', 'workerVersionSettings.field.compatibilityFlags'],
+  ['jsonVars', 'workerVersionSettings.field.jsonVars'],
+  ['quotas', 'workerVersionSettings.field.quotas'],
+  ['queueConsumers', 'workerVersionSettings.field.queueConsumers'],
+  ['containers', 'workerVersionSettings.field.containers'],
+  ['observability', 'workerVersionSettings.field.observability'],
+  ['cache', 'workerVersionSettings.field.cache'],
+  ['tailConsumers', 'workerVersionSettings.field.tailConsumers'],
+  ['streamingTailConsumers', 'workerVersionSettings.field.streamingTailConsumers'],
+  ['bindings', 'workerVersionSettings.field.bindings'],
 ] as const
 const field = ref<string>(
   fields.some(([key]) => key === props.initialField) ? props.initialField! : 'crons'
 )
+const fieldLabel = computed(() => {
+  const key = fields.find(([name]) => name === field.value)?.[1]
+  return key ? t(key) : field.value
+})
 const openedFor = fields.some(([key]) => key === props.initialField)
 const root = useTemplateRef<HTMLDetailsElement>('root')
 onMounted(() => {
@@ -88,17 +94,18 @@ const conflicts = computed(() => {
 const localDirty = computed(() => jsonEditorDirty.value || !!error.value)
 watchEffect(() => emit('dirty', localDirty.value))
 const compatibilityError = computed(() => {
-  if (!date.value) return 'Choose a compatibility date'
+  if (!date.value) return t('workerVersionSettings.errorDate')
   const p = policy.value
   if (!p) return ''
-  if (date.value > p.maxDate) return 'Latest supported date: ' + p.maxDate
-  if (flags.value.length > p.maxFlags) return 'Maximum ' + p.maxFlags + ' compatibility flags'
+  if (date.value > p.maxDate) return t('workerVersionSettings.errorMaxDate', { date: p.maxDate })
+  if (flags.value.length > p.maxFlags)
+    return t('workerVersionSettings.errorMaxFlags', { max: p.maxFlags })
   const unknown = flags.value.find((f) => !p.flags.includes(f))
-  if (unknown) return 'Unsupported flag: ' + unknown
+  if (unknown) return t('workerVersionSettings.errorUnsupportedFlag', { flag: unknown })
   if (new Set(flags.value).size !== flags.value.length)
-    return 'Remove duplicate compatibility flags'
+    return t('workerVersionSettings.errorDuplicateFlags')
   const pair = p.conflicts.find(([a, b]) => flags.value.includes(a) && flags.value.includes(b))
-  return pair ? 'Conflicting flags: ' + pair.join(', ') : ''
+  return pair ? t('workerVersionSettings.errorConflictingFlags', { flags: pair.join(', ') }) : ''
 })
 watchEffect(() => {
   invalid.value = fieldInvalid.value || containerInvalid.value || !!compatibilityError.value
@@ -140,7 +147,9 @@ function editJson() {
   } catch (e) {
     fieldInvalid.value = true
     const detail = e instanceof Error ? e.message : ''
-    error.value = detail ? `Invalid JSON: ${detail}` : 'Invalid JSON'
+    error.value = detail
+      ? t('workerVersionSettings.invalidJsonDetail', { detail })
+      : t('workerVersionSettings.invalidJson')
   }
 }
 const triggers = computed(() => {
@@ -353,13 +362,14 @@ function addBinding() {
   const name = bindingName.value.trim()
   const selected = options.value.find((row) => row.binding.resourceId === resource.value)
   if (!/^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/.test(name)) {
-    resourceError.value = 'Enter a valid binding name'
+    resourceError.value = t('workerVersionSettings.errorBindingName')
     return
   }
   if (isCatalog(type.value) && !selected) {
     // A failed catalog load already explains itself (with its Retry); do
     // not also claim the user simply picked nothing.
-    if (!resourceLoadError.value) resourceError.value = 'Choose a resource'
+    if (!resourceLoadError.value)
+      resourceError.value = t('workerVersionSettings.errorChooseResource')
     return
   }
   const binding = selected?.binding
@@ -372,11 +382,11 @@ function addBinding() {
         b.storeId !== binding.storeId
     )
   ) {
-    resourceError.value = 'This Worker already binds the same secret name from another store'
+    resourceError.value = t('workerVersionSettings.errorSecretConflict')
     return
   }
   if (bindings.value.some((b) => b.name === name)) {
-    resourceError.value = 'Binding name already exists'
+    resourceError.value = t('workerVersionSettings.errorBindingExists')
     return
   }
   try {
@@ -393,11 +403,11 @@ function addBinding() {
 
 <template>
   <details ref="root" class="fsec version-settings" :open="openedFor || undefined">
-    <summary>Version settings</summary>
+    <summary>{{ t('workerVersionSettings.title') }}</summary>
     <div class="fsec-b">
       <div class="vs-grid">
         <label class="control-field"
-          >Compatibility date
+          >{{ t('workerVersionSettings.compatibilityDate') }}
           <input
             type="date"
             :value="date"
@@ -408,15 +418,15 @@ function addBinding() {
             "
         /></label>
         <label class="control-field"
-          >Version tag
+          >{{ t('workerVersionSettings.versionTag') }}
           <input
             maxlength="128"
-            placeholder="Optional"
+            :placeholder="t('workerVersionSettings.optional')"
             :value="currentValue('tag')"
             @input="edits = { ...edits, tag: ($event.target as HTMLInputElement).value }"
         /></label>
         <label class="control-field"
-          >Version metadata binding
+          >{{ t('workerVersionSettings.versionMetadata') }}
           <input
             class="mono"
             maxlength="64"
@@ -432,16 +442,19 @@ function addBinding() {
           />
         </label>
       </div>
-      <span v-if="policy" class="pnl-note vs-hint"
-        >Compatibility dates up to {{ policy.maxDate }} · workerd {{ policy.workerdVersion }}</span
-      >
+      <span v-if="policy" class="pnl-note vs-hint">{{
+        t('workerVersionSettings.compatibilityHint', {
+          date: policy.maxDate,
+          version: policy.workerdVersion,
+        })
+      }}</span>
       <p v-if="compatibilityError" role="alert">{{ compatibilityError }}</p>
       <label class="control-field"
-        >Change note
+        >{{ t('workerVersionSettings.changeNote') }}
         <textarea
           maxlength="512"
           rows="2"
-          placeholder="What changed in this version (optional)"
+          :placeholder="t('workerVersionSettings.changeNotePlaceholder')"
           :value="typeof edits.changeNote === 'string' ? edits.changeNote : ''"
           @input="edits = { ...edits, changeNote: ($event.target as HTMLTextAreaElement).value }"
         />
@@ -463,9 +476,12 @@ function addBinding() {
       <section class="fsec fsec-sub">
         <div class="fsec-h"
           ><span
-            >Resource bindings<span class="fsec-n"> · {{ bindings.length }}</span></span
+            >{{ t('workerVersionSettings.resourceBindings')
+            }}<span class="fsec-n"> · {{ bindings.length }}</span></span
           ><UiButton size="sm" @click="showResources = !showResources"
-            ><UiIcon name="plus" :size="12" />Choose resource</UiButton
+            ><UiIcon name="plus" :size="12" />{{
+              t('workerVersionSettings.chooseResource')
+            }}</UiButton
           ></div
         >
         <div class="fsec-b">
@@ -477,24 +493,31 @@ function addBinding() {
               class="vs-end"
               :disabled="invalid"
               @click="setBindings(bindings.filter((b) => b.name !== binding.name))"
-              >Remove</UiButton
+              >{{ t('workerVersionSettings.remove') }}</UiButton
             >
           </div>
-          <p v-if="!bindings.length && !showResources" class="pnl-empty">No resource bindings</p>
+          <p v-if="!bindings.length && !showResources" class="pnl-empty">
+            {{ t('workerVersionSettings.noBindings') }}
+          </p>
           <div v-if="showResources" class="binding-row pnl-form control-row vs-add">
-            <UiSelect v-model="type" aria-label="Binding type"
+            <UiSelect v-model="type" :aria-label="t('workerVersionSettings.bindingType')"
               ><option v-for="kind in types" :key="kind">{{ kind }}</option></UiSelect
             >
             <UiSelect
               v-if="isCatalog(type)"
               v-model="resource"
               :disabled="resourcesLoading"
-              aria-label="Resource"
-              ><option v-if="resourcesLoading" disabled value="">Loading resources…</option
-              ><option v-else-if="resourceLoadError" disabled value=""
-                >Could not load resources</option
-              ><option v-else-if="!options.length" disabled value="">No resources available</option
-              ><option v-else disabled value="">Resource</option
+              :aria-label="t('workerVersionSettings.resource')"
+              ><option v-if="resourcesLoading" disabled value="">{{
+                t('workerVersionSettings.loadingResources')
+              }}</option
+              ><option v-else-if="resourceLoadError" disabled value="">{{
+                t('workerVersionSettings.resourcesLoadFailed')
+              }}</option
+              ><option v-else-if="!options.length" disabled value="">{{
+                t('workerVersionSettings.noResources')
+              }}</option
+              ><option v-else disabled value="">{{ t('workerVersionSettings.resource') }}</option
               ><option
                 v-for="r in options"
                 :key="r.binding.resourceId"
@@ -503,19 +526,23 @@ function addBinding() {
               ></UiSelect
             >
             <RuntimeBindingFields :key="type" ref="runtimeFields" :kind="type" />
-            <input v-model="bindingName" placeholder="Binding name" aria-label="Binding name" />
-            <UiButton size="sm" variant="primary" :disabled="invalid" @click="addBinding"
-              >Add binding</UiButton
-            >
+            <input
+              v-model="bindingName"
+              :placeholder="t('workerVersionSettings.bindingName')"
+              :aria-label="t('workerVersionSettings.bindingName')"
+            />
+            <UiButton size="sm" variant="primary" :disabled="invalid" @click="addBinding">{{
+              t('workerVersionSettings.addBinding')
+            }}</UiButton>
             <span v-if="resourceLoadError" role="alert" class="vs-wide"
-              >Could not load resources: {{ resourceLoadError }}
+              >{{ t('workerVersionSettings.resourcesLoadError', { error: resourceLoadError }) }}
               <UiButton
                 size="sm"
                 type="button"
                 style="margin-left: 10px"
                 :disabled="resourcesLoading"
                 @click="loadResources"
-                >Retry</UiButton
+                >{{ t('common.retry') }}</UiButton
               ></span
             >
             <span v-if="resourceError" role="alert" class="vs-wide">{{ resourceError }}</span>
@@ -524,14 +551,14 @@ function addBinding() {
       </section>
       <section class="fsec fsec-sub">
         <label class="fsec-h"
-          ><span>Configuration</span>
+          ><span>{{ t('workerVersionSettings.configuration') }}</span>
           <UiSelect
             v-model="field"
-            aria-label="Configuration"
+            :aria-label="t('workerVersionSettings.configuration')"
             class="vs-field"
             :disabled="fieldInvalid"
             ><option v-for="[key, label] in fields" :key="key" :value="key">{{
-              label
+              t(label)
             }}</option></UiSelect
           >
         </label>
@@ -539,34 +566,41 @@ function addBinding() {
           <fieldset
             v-if="field === 'compatibilityFlags'"
             class="flag-editor"
-            aria-label="Compatibility flags"
+            :aria-label="t('workerVersionSettings.field.compatibilityFlags')"
           >
             <div v-for="(flag, index) in flags" :key="index" class="binding-row vs-row">
               <code>{{ flag }}</code><UiButton
                 size="sm"
                 type="button"
                 class="vs-end"
-                :aria-label="'Remove ' + flag"
+                :aria-label="t('workerVersionSettings.removeFlag', { flag })"
                 @click="removeFlag(index)"
-                >Remove</UiButton
+                >{{ t('workerVersionSettings.remove') }}</UiButton
               >
             </div>
             <div v-if="policyError" role="alert" class="vs-alert"
-              >Could not load flags.
-              <UiButton size="sm" type="button" @click="reloadPolicy()">Retry</UiButton></div
+              >{{ t('workerVersionSettings.flagsLoadError') }}
+              <UiButton size="sm" type="button" @click="reloadPolicy()">{{
+                t('common.retry')
+              }}</UiButton></div
             >
             <UiSkeleton v-if="policyPending && !policy" :lines="3" />
             <template v-if="policy">
               <input
                 v-model="filterFlags"
                 type="search"
-                aria-label="Filter compatibility flags"
-                placeholder="Filter flags"
+                :aria-label="t('workerVersionSettings.filterFlagsAria')"
+                :placeholder="t('workerVersionSettings.filterFlags')"
               />
               <div class="binding-row">
-                <UiSelect v-model="selectedFlag" aria-label="Available compatibility flags">
+                <UiSelect
+                  v-model="selectedFlag"
+                  :aria-label="t('workerVersionSettings.availableFlags')"
+                >
                   <option value="" disabled>{{
-                    visibleFlags.length ? 'Choose flag' : 'No matching flags'
+                    visibleFlags.length
+                      ? t('workerVersionSettings.chooseFlag')
+                      : t('workerVersionSettings.noMatchingFlags')
                   }}</option>
                   <option
                     v-for="flag in visibleFlags"
@@ -575,7 +609,9 @@ function addBinding() {
                     :disabled="conflicts.has(flag)"
                     >{{ flag
                     }}{{
-                      conflicts.has(flag) ? ' · conflicts with ' + conflicts.get(flag) : ''
+                      conflicts.has(flag)
+                        ? t('workerVersionSettings.conflictsWith', { flag: conflicts.get(flag)! })
+                        : ''
                     }}</option
                   >
                 </UiSelect>
@@ -584,7 +620,7 @@ function addBinding() {
                   type="button"
                   :disabled="!selectedFlag || flags.length >= policy.maxFlags"
                   @click="addFlag"
-                  >Add flag</UiButton
+                  >{{ t('workerVersionSettings.addFlag') }}</UiButton
                 >
               </div>
             </template>
@@ -615,13 +651,16 @@ function addBinding() {
           <textarea
             v-else
             v-model="input"
-            :aria-label="field"
+            :aria-label="fieldLabel"
             class="mono inp vs-json"
             rows="5"
             @input="editJson"
           />
           <div v-if="error" role="alert" class="vs-alert"
-            >{{ error }} <UiButton size="sm" @click="readField">Discard invalid edit</UiButton></div
+            >{{ error }}
+            <UiButton size="sm" @click="readField">{{
+              t('workerVersionSettings.discardInvalid')
+            }}</UiButton></div
           >
         </div>
       </section>

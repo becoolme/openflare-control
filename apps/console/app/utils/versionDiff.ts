@@ -17,6 +17,12 @@ export interface VersionDiffRow {
   summary: string
 }
 
+/** Optional console translator (`useI18n().t`); English copy is used without one. */
+export type VersionDiffTranslator = (
+  key: string,
+  params?: Record<string, string | number>
+) => string
+
 export interface PublicationFailure {
   title: string
   detail: string
@@ -85,31 +91,35 @@ const names = (value: unknown, keys: string[]): string[] => {
   })
 }
 
-const summarize = (key: string, value: unknown): string => {
+const summarize = (key: string, value: unknown, t?: VersionDiffTranslator): string => {
+  const none = t ? t('versionDiff.none') : 'none'
   if (value === undefined) return '—'
   if (key === 'bundleSha256' && typeof value === 'string') return `${value.slice(0, 16)}…`
   if (key === 'varValues' || key === 'jsonVars') {
     if (!value || typeof value !== 'object') return '—'
     const keys = Object.keys(value as Record<string, unknown>).sort()
-    return keys.length ? keys.join(', ') : 'none'
+    return keys.length ? keys.join(', ') : none
   }
   if (key === 'modules') {
     const list = names(value, ['name', 'type'])
-    return list.length ? list.join(', ') : 'none'
+    return list.length ? list.join(', ') : none
   }
   if (key === 'bindings') {
     const list = names(value, ['name', 'type'])
-    return list.length ? list.join(', ') : 'none'
+    return list.length ? list.join(', ') : none
   }
   if (key === 'crons' || key === 'compatibilityFlags' || key === 'exportedClassNames') {
     const list = names(value, [])
-    return list.length ? list.join(', ') : 'none'
+    return list.length ? list.join(', ') : none
   }
   if (key === 'queueConsumers' || key === 'tailConsumers' || key === 'streamingTailConsumers') {
     const list = names(value, ['queue', 'name', 'worker'])
-    return list.length ? list.join(', ') : 'none'
+    return list.length ? list.join(', ') : none
   }
-  if (typeof value === 'boolean') return value ? 'yes' : 'no'
+  if (typeof value === 'boolean') {
+    if (!t) return value ? 'yes' : 'no'
+    return t(value ? 'versionDiff.yes' : 'versionDiff.no')
+  }
   if (typeof value === 'string' || typeof value === 'number') return String(value)
   if (value === null) return 'null'
   return pretty(value).replaceAll('\n', ' ').slice(0, 160)
@@ -119,17 +129,18 @@ const summarize = (key: string, value: unknown): string => {
 export function diffVersions(
   versions: readonly VersionLike[],
   from: string | null | undefined,
-  to: string | null | undefined
+  to: string | null | undefined,
+  t?: VersionDiffTranslator
 ): VersionDiffRow[] {
   const before = versions.find((version) => version.versionId === from)
   const after = versions.find((version) => version.versionId === to)
   if (!before || !after) return []
   return FIELD_ORDER.filter((key) => !sameVersionValue(before[key], after[key])).map((key) => ({
     key,
-    label: FIELD_LABELS[key] ?? key,
+    label: t && FIELD_LABELS[key] ? t(`versionDiff.field.${key}`) : (FIELD_LABELS[key] ?? key),
     before: pretty(before[key]),
     after: pretty(after[key]),
-    summary: `${summarize(key, before[key])} → ${summarize(key, after[key])}`,
+    summary: `${summarize(key, before[key], t)} → ${summarize(key, after[key], t)}`,
   }))
 }
 

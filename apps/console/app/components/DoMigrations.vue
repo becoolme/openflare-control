@@ -2,7 +2,7 @@
 import { useI18n } from '~/composables/useI18n'
 import { workerPath } from '~/utils/workerPath'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const props = defineProps<{
   cell: string
   team: string
@@ -41,7 +41,17 @@ type History = {
   ackReason: string | null
   createdAt: string
 }
-const mode = ref(props.focusClass ? 'Delete' : 'Create SQLite class')
+// i18n-ignore: operation ids double as the select's option values; labels come from MODE_LABEL_KEYS
+const MODES = ['Create SQLite class', 'Create KV class', 'Rename', 'Transfer', 'Delete'] as const
+type Mode = (typeof MODES)[number]
+const MODE_LABEL_KEYS: Record<Mode, string> = {
+  'Create SQLite class': 'doMigrations.mode.createSqlite',
+  'Create KV class': 'doMigrations.mode.createKv',
+  Rename: 'doMigrations.mode.rename',
+  Transfer: 'doMigrations.mode.transfer',
+  Delete: 'doMigrations.mode.delete',
+}
+const mode = ref<Mode>(props.focusClass ? 'Delete' : 'Create SQLite class')
 const name = ref('')
 const source = ref(props.focusClass ? owner + ':' + props.focusClass : '')
 const error = ref('')
@@ -82,21 +92,27 @@ const changes = computed<Changes>(() => {
       return { newSqliteClasses: [name.value] }
   }
 })
-const needSource = computed(() => ['Transfer', 'Rename', 'Delete'].includes(mode.value))
+const needSource = computed(() => (['Transfer', 'Rename', 'Delete'] as Mode[]).includes(mode.value))
 const ready = computed(
   () =>
     (!needSource.value || !!sourceClass.value) && (mode.value === 'Delete' || !!name.value.trim())
 )
+// One text run, so the description and revision read as one line.
+function historyLine(entry: History) {
+  return describe(entry.changes) + ' · ' + t('doMigrations.revision', { revision: entry.revision })
+}
 function describe(c: Changes) {
   return [
-    ...(c.newSqliteClasses ?? []).map((n) => 'Create SQLite class ' + n),
-    ...(c.newClasses ?? []).map((n) => 'Create KV class ' + n),
-    ...(c.renamedClasses ?? []).map((r) => 'Rename ' + r.from + ' → ' + r.to),
-    ...(c.deletedClasses ?? []).map((n) => 'Delete ' + n),
-    ...(c.transferredClasses ?? []).map(
-      (r) => 'Transfer ' + r.fromScript + '/' + r.from + ' → ' + r.to
+    ...(c.newSqliteClasses ?? []).map((n) => t('doMigrations.describe.createSqlite', { name: n })),
+    ...(c.newClasses ?? []).map((n) => t('doMigrations.describe.createKv', { name: n })),
+    ...(c.renamedClasses ?? []).map((r) =>
+      t('doMigrations.describe.rename', { from: r.from, to: r.to })
     ),
-  ].join(', ')
+    ...(c.deletedClasses ?? []).map((n) => t('doMigrations.describe.delete', { name: n })),
+    ...(c.transferredClasses ?? []).map((r) =>
+      t('doMigrations.describe.transfer', { script: r.fromScript, from: r.from, to: r.to })
+    ),
+  ].join(t('doMigrations.listSeparator'))
 }
 /** Does a migration touch `cls` (as created, deleted, renamed or transferred class)? */
 function touches(c: Changes, cls: string) {
@@ -157,7 +173,7 @@ async function refresh(more = false) {
     loading.value = false
   }
 }
-const operationDrafts: Record<string, { source: string; name: string }> = {}
+const operationDrafts: Partial<Record<Mode, { source: string; name: string }>> = {}
 watch(mode, (next, previous) => {
   operationDrafts[previous] = { source: source.value, name: name.value }
   const draft = operationDrafts[next]
@@ -192,8 +208,8 @@ async function submit(apply: boolean) {
       preview.value = null
       status.value =
         result.revision === null
-          ? 'Saved in control plane'
-          : 'Submitted · revision ' + result.revision
+          ? t('doMigrations.savedInControlPlane')
+          : t('doMigrations.submittedRevision', { revision: result.revision })
       await refresh()
     }
   } catch (e) {
@@ -208,39 +224,35 @@ async function submit(apply: boolean) {
 <template>
   <details class="card migrations" @toggle="toggle">
     <summary
-      ><span>{{ focusClass ? 'Migrations & deletion' : 'Durable Object migrations' }}</span
+      ><span>{{ focusClass ? t('doMigrations.titleFocus') : t('doMigrations.title') }}</span
       ><span class="pnl-sub">{{
-        focusClass
-          ? 'Migration history of this class; delete it'
-          : 'Create, rename, transfer or delete classes'
+        focusClass ? t('doMigrations.subtitleFocus') : t('doMigrations.subtitle')
       }}</span></summary
     >
     <div class="dm-body">
       <fieldset class="pnl-form control-row dm-form" :disabled="busy || loading">
         <span v-if="focusClass" class="control-field dm-focus"
-          >Delete class <code>{{ focusClass }}</code> declared by <code>{{ owner }}</code></span
+          ><I18nText keypath="doMigrations.focusDelete"
+            ><template #name
+              ><code>{{ focusClass }}</code></template
+            ><template #owner
+              ><code>{{ owner }}</code></template
+            ></I18nText
+          ></span
         >
         <label v-if="!focusClass" class="control-field"
-          >Operation
+          >{{ t('doMigrations.operation') }}
           <UiSelect v-model="mode"
-            ><option
-              v-for="v in [
-                'Create SQLite class',
-                'Create KV class',
-                'Rename',
-                'Transfer',
-                'Delete',
-              ]"
-              :key="v"
-              >{{ v }}</option
-            ></UiSelect
+            ><option v-for="v in MODES" :key="v" :value="v">{{
+              t(MODE_LABEL_KEYS[v])
+            }}</option></UiSelect
           ></label
         >
         <label v-if="needSource && !focusClass" class="control-field"
-          >Source class
+          >{{ t('doMigrations.sourceClass') }}
           <UiSelect v-model="source"
             ><option value="" disabled>{{
-              loading && !choices.length ? t('common.loading') : 'Select a class'
+              loading && !choices.length ? t('common.loading') : t('doMigrations.selectClass')
             }}</option
             ><option
               v-for="c in choices"
@@ -251,30 +263,36 @@ async function submit(apply: boolean) {
           ></label
         >
         <label v-if="mode !== 'Delete'" class="control-field"
-          >Target class <input v-model.trim="name" maxlength="64"
+          >{{ t('doMigrations.targetClass') }} <input v-model.trim="name" maxlength="64"
         /></label>
         <UiButton variant="primary" :disabled="!ready" @click="submit(false)">{{
-          focusClass ? 'Preview deletion' : 'Preview migration'
+          focusClass ? t('doMigrations.previewDeletion') : t('doMigrations.previewMigration')
         }}</UiButton>
         <div v-if="preview" class="preview">
           <strong>{{ describe(changes) }}</strong>
           <div
-            v-for="(list, label) in { Before: preview.before, After: preview.after }"
-            :key="label"
+            v-for="state in [
+              { key: 'before', label: t('doMigrations.before'), list: preview.before },
+              { key: 'after', label: t('doMigrations.after'), list: preview.after },
+            ]"
+            :key="state.key"
             class="dm-state"
           >
-            {{ label }} · <span v-if="!list.length" class="pnl-sub">No declarations</span>
-            <div v-for="c in list" :key="c.workerId + c.className"
+            {{ state.label }} ·
+            <span v-if="!state.list.length" class="pnl-sub">{{
+              t('doMigrations.noDeclarations')
+            }}</span>
+            <div v-for="c in state.list" :key="c.workerId + c.className"
               ><code>{{ c.workerId }} / {{ c.className }}</code> ·
               {{ c.enableSql ? 'SQLite' : 'KV' }} ·
-              {{ c.uniqueKey ? 'Existing storage key' : 'New storage key' }}</div
+              {{
+                c.uniqueKey ? t('doMigrations.existingStorageKey') : t('doMigrations.newStorageKey')
+              }}</div
             >
           </div>
-          <p v-if="mode === 'Delete'" class="pnl-note"
-            >Applying schedules deletion of the class and its stored objects.</p
-          >
+          <p v-if="mode === 'Delete'" class="pnl-note">{{ t('doMigrations.applyDeletionNote') }}</p>
           <UiButton size="sm" :class="{ danger: mode === 'Delete' }" @click="requestApply()">{{
-            mode === 'Delete' ? 'Apply deletion' : 'Apply migration'
+            mode === 'Delete' ? t('doMigrations.applyDeletion') : t('doMigrations.applyMigration')
           }}</UiButton>
         </div>
       </fieldset>
@@ -282,22 +300,22 @@ async function submit(apply: boolean) {
         status
       }}</p>
       <div class="pnl-h dm-history">
-        <h3 class="pnl-t">Migration history</h3>
+        <h3 class="pnl-t">{{ t('doMigrations.history') }}</h3>
         <div class="pnl-acts"
-          ><UiButton size="sm" :disabled="busy || loading" @click="refresh()"
-            >Refresh history</UiButton
-          ></div
+          ><UiButton size="sm" :disabled="busy || loading" @click="refresh()">{{
+            t('doMigrations.refreshHistory')
+          }}</UiButton></div
         >
       </div>
       <UiSkeleton v-if="loading && !shownHistory.length" :lines="3" />
-      <p v-else-if="!shownHistory.length && !error" class="pnl-empty"
-        >No recorded migrations{{ focusClass && history.length ? ' for this class' : '' }}.</p
-      >
+      <p v-else-if="!shownHistory.length && !error" class="pnl-empty">{{
+        focusClass && history.length ? t('doMigrations.emptyForClass') : t('doMigrations.empty')
+      }}</p>
       <ul v-if="shownHistory.length" class="dm-list"
         ><li v-for="entry in shownHistory" :key="entry.id">
-          {{ describe(entry.changes) }} · rev {{ entry.revision }} ·
-          <UiBadge tone="neu">{{ entry.ackStatus ?? 'No publication' }}</UiBadge> ·
-          {{ new Date(entry.createdAt).toLocaleString() }}
+          {{ historyLine(entry) }} ·
+          <UiBadge tone="neu">{{ entry.ackStatus ?? t('doMigrations.noPublication') }}</UiBadge> ·
+          {{ new Date(entry.createdAt).toLocaleString(locale) }}
           <NuxtLink
             v-if="entry.workerId !== owner"
             :to="workerPath({ teamId: team, name: entry.workerId.split(':')[1]! }, '/settings')"
@@ -307,9 +325,9 @@ async function submit(apply: boolean) {
         </li></ul
       >
       <div v-if="cursor" class="dm-more"
-        ><UiButton size="sm" :disabled="busy" :loading="loading" @click="refresh(true)"
-          >Older migrations</UiButton
-        ></div
+        ><UiButton size="sm" :disabled="busy" :loading="loading" @click="refresh(true)">{{
+          t('doMigrations.olderMigrations')
+        }}</UiButton></div
       >
     </div>
     <UiDialog
@@ -317,30 +335,35 @@ async function submit(apply: boolean) {
       width="min(440px, 100%)"
       alert
       static
-      :label="`Delete ${sourceClass}`"
+      :label="t('doMigrations.confirmLabel', { name: sourceClass })"
       @close="confirmOpen = false"
     >
-      <template #title>Delete {{ sourceClass }}?</template>
+      <template #title>{{ t('doMigrations.confirmTitle', { name: sourceClass }) }}</template>
       <form class="dlg-body" @submit.prevent="confirmApply">
         <p class="muted" style="font-size: 13px; margin: 0"
-          >The class and every stored object of it are scheduled for deletion. This cannot be
-          undone. Type <code>{{ sourceClass }}</code> to confirm.</p
+          ><I18nText keypath="doMigrations.confirmBody"
+            ><template #name
+              ><code>{{ sourceClass }}</code></template
+            ></I18nText
+          ></p
         >
         <input
           v-model="confirmText"
           class="inp"
-          aria-label="Type the class name to confirm"
+          :aria-label="t('doMigrations.confirmInputAria')"
           autocomplete="off"
           spellcheck="false"
         />
         <div class="dlg-acts">
-          <UiButton variant="secondary" type="button" @click="confirmOpen = false">Cancel</UiButton>
+          <UiButton variant="secondary" type="button" @click="confirmOpen = false">{{
+            t('common.cancel')
+          }}</UiButton>
           <UiButton
             variant="primary"
             type="submit"
             class="danger"
             :disabled="busy || confirmText !== sourceClass"
-            >Delete class</UiButton
+            >{{ t('doMigrations.deleteClass') }}</UiButton
           >
         </div>
       </form>

@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { nextTick, ref, useId } from 'vue'
+import { useI18n } from '~/composables/useI18n'
 interface Trigger {
   scheduleId: string
   expression: string
 }
 const props = defineProps<{ triggers: Trigger[]; disabled: boolean }>()
 const emit = defineEmits<{ change: [triggers: Trigger[]] }>()
+const { t } = useI18n()
 const id = ref('')
 const expression = ref('')
 const editing = ref<string | null>(null)
@@ -62,17 +64,15 @@ async function invalidScheduleId(message: string) {
 async function save() {
   const scheduleId = id.value.trim()
   if (!/^[A-Za-z0-9_.:-]+$/.test(scheduleId) || scheduleId.length > 128) {
-    await invalidScheduleId(
-      'Invalid schedule ID — use letters, digits, . _ : - only, up to 128 characters.'
-    )
+    await invalidScheduleId(t('cronTriggers.invalidId'))
     return
   }
-  if (props.triggers.some((t) => t.scheduleId === scheduleId && t.scheduleId !== editing.value)) {
-    await invalidScheduleId('Schedule ID already exists')
+  if (props.triggers.some((x) => x.scheduleId === scheduleId && x.scheduleId !== editing.value)) {
+    await invalidScheduleId(t('cronTriggers.duplicateId'))
     return
   }
   if (!editing.value && props.triggers.length >= 32) {
-    await invalidScheduleId('Maximum 32 schedules per Worker')
+    await invalidScheduleId(t('cronTriggers.maxSchedules', { max: 32 }))
     return
   }
   if (!previewed.value && !(await preview())) {
@@ -85,7 +85,7 @@ async function save() {
     'change',
     editing.value === null
       ? [...props.triggers, updated]
-      : props.triggers.map((t) => (t.scheduleId === editing.value ? updated : t))
+      : props.triggers.map((x) => (x.scheduleId === editing.value ? updated : x))
   )
   select()
 }
@@ -93,14 +93,14 @@ function remove(trigger: Trigger) {
   if (editing.value === trigger.scheduleId) select()
   emit(
     'change',
-    props.triggers.filter((t) => t.scheduleId !== trigger.scheduleId)
+    props.triggers.filter((x) => x.scheduleId !== trigger.scheduleId)
   )
 }
 </script>
 <template>
   <details class="fsec fsec-sub"
     ><summary
-      >Cron triggers<span class="fsec-n"> · {{ triggers.length }}</span></summary
+      >{{ t('cronTriggers.title') }}<span class="fsec-n"> · {{ triggers.length }}</span></summary
     >
     <fieldset :disabled="disabled" class="fsec-b cron-triggers">
       <div v-for="trigger in triggers" :key="trigger.scheduleId" class="cron-row">
@@ -108,17 +108,19 @@ function remove(trigger: Trigger) {
           trigger.expression
         }}</code>
         <div class="pnl-acts">
-          <UiButton size="sm" @click="select(trigger)">Edit</UiButton>
-          <UiButton size="sm" class="danger" @click="remove(trigger)">Remove</UiButton>
+          <UiButton size="sm" @click="select(trigger)">{{ t('common.edit') }}</UiButton>
+          <UiButton size="sm" class="danger" @click="remove(trigger)">{{
+            t('cronTriggers.remove')
+          }}</UiButton>
         </div>
       </div>
-      <p v-if="!triggers.length" class="pnl-empty">No cron triggers yet.</p>
+      <p v-if="!triggers.length" class="pnl-empty">{{ t('cronTriggers.empty') }}</p>
       <div class="pnl-form cron-form">
         <input
           :id="scheduleIdInputId"
           v-model="id"
-          placeholder="Schedule ID"
-          aria-label="Schedule ID"
+          :placeholder="t('cronTriggers.scheduleId')"
+          :aria-label="t('cronTriggers.scheduleId')"
           :aria-invalid="scheduleIdError ? true : undefined"
           :aria-describedby="scheduleIdError ? scheduleIdErrorId : undefined"
         />
@@ -127,24 +129,26 @@ function remove(trigger: Trigger) {
           v-model="expression"
           class="mono"
           placeholder="*/5 * * * *"
-          aria-label="Cron expression"
+          :aria-label="t('cronTriggers.expression')"
           :aria-invalid="expressionError ? true : undefined"
           :aria-describedby="expressionError ? expressionErrorId : undefined"
         />
-        <UiButton size="sm" :loading="busy" :disabled="!expression.trim()" @click="preview"
-          >Preview UTC</UiButton
-        >
+        <UiButton size="sm" :loading="busy" :disabled="!expression.trim()" @click="preview">{{
+          t('cronTriggers.previewUtc')
+        }}</UiButton>
         <UiButton
           variant="primary"
           size="sm"
           :disabled="busy || !id.trim() || !expression.trim()"
           @click="save"
-          >{{ editing ? 'Update trigger' : 'Add trigger' }}</UiButton
+          >{{ editing ? t('cronTriggers.update') : t('cronTriggers.add') }}</UiButton
         >
-        <UiButton v-if="editing" size="sm" @click="select()">Cancel edit</UiButton>
+        <UiButton v-if="editing" size="sm" @click="select()">{{
+          t('cronTriggers.cancelEdit')
+        }}</UiButton>
       </div>
       <p v-if="previewed" class="pnl-note">{{
-        times.length ? times.join(' · ') : 'No run in the next 8 years'
+        times.length ? times.join(' · ') : t('cronTriggers.noRun')
       }}</p>
       <p v-if="scheduleIdError" :id="scheduleIdErrorId" role="alert">{{ scheduleIdError }}</p>
       <p v-if="expressionError" :id="expressionErrorId" role="alert">{{ expressionError }}</p>

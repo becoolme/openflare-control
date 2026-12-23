@@ -97,12 +97,12 @@ async function save() {
         :aria-label="t('runtimeSettings.groupAria')"
         :value="active"
         :disabled="action.pending.value || dirty"
-        :title="dirty ? 'Save or discard changes first' : undefined"
+        :title="dirty ? t('runtimeSettings.saveOrDiscard') : undefined"
         @change="select(($event.target as HTMLSelectElement).value)"
       >
         <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.title }}</option>
       </select>
-      <span v-if="dirty" class="muted" role="status">Save or discard changes first</span>
+      <span v-if="dirty" class="muted" role="status">{{ t('runtimeSettings.saveOrDiscard') }}</span>
     </div>
     <UiSkeleton v-if="!selected && !action.error.value" :lines="4" />
     <div v-if="action.error.value" role="alert"
