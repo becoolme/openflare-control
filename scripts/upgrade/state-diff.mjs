@@ -54,12 +54,19 @@ export function parseEnvAssignments(text) {
 }
 
 const TRUTHY = new Set(['1', 'true', 'yes', 'on'])
-const isTruthy = (value) =>
-  TRUTHY.has(
-    String(value ?? '')
-      .trim()
-      .toLowerCase()
-  )
+const FALSY = new Set(['0', 'false', 'no', 'off'])
+const flagForm = (value) =>
+  String(value ?? '')
+    .trim()
+    .toLowerCase()
+const isTruthy = (value) => TRUTHY.has(flagForm(value))
+/** Boolean flag values are not secret, and the feature gate in diffEnvKeys
+ *  needs them, so the snapshot keeps them; every other value becomes 'set'. */
+const snapshotValue = (value) => {
+  if (value === '') return ''
+  const flag = flagForm(value)
+  return TRUTHY.has(flag) || FALSY.has(flag) ? flag : 'set'
+}
 
 /** Compare env key sets. `sources` is the candidate's parsed
  *  env-sources.json, or null when the candidate predates it; without a
@@ -425,14 +432,15 @@ export function snapshotVolumeRoots(root) {
 /** Snapshot one install laid out as <root>/config (the config root, with
  *  its .env) and <root>/volumes/<name>. Runs as root inside a throwaway
  *  container so updater-owned files are readable; env values never leave
- *  it: the env surface records only whether each key is set, and rendered
+ *  it: the env surface records only whether each key is set (boolean flags
+ *  keep their value, so feature gates still apply), and rendered
  *  config digests are taken after replacing every env value with its key. */
 export function collectInstallSnapshot(root) {
   const configRoot = join(root, 'config')
   const values = parseEnvAssignments(readFileSync(join(configRoot, '.env'), 'utf8'))
   const normalize = makeNormalizer(envValuePairs(values))
   return {
-    env: Object.fromEntries([...values].map(([key, value]) => [key, value === '' ? '' : 'set'])),
+    env: Object.fromEntries([...values].map(([key, value]) => [key, snapshotValue(value)])),
     tree: snapshotTree(configRoot, {
       contentFor: (relative) => relative.startsWith('config/'),
       normalize,
