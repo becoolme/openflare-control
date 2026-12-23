@@ -109,6 +109,7 @@ export default defineConfig({
           items: [
             { slug: 'operations/health-monitoring' },
             { slug: 'operations/upgrades' },
+            { slug: 'operations/features' },
             { slug: 'operations/backups' },
             { slug: 'operations/security' },
             { slug: 'operations/production-checklist' },
