@@ -1091,7 +1091,10 @@ describe('public TCP access card', () => {
   function mountCard(c: unknown) {
     return mount(StandalonePublicAccess, {
       props: { container: c as never, apiPath: base },
-      global: { components: { UiBadge, UiBanner, UiButton, UiIcon }, stubs: { teleport: true } },
+      global: {
+        components: { UiBadge, UiBanner, UiButton, UiIcon, I18nText },
+        stubs: { teleport: true },
+      },
     })
   }
 

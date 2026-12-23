@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ConsoleApiError } from '../../composables/useConsoleApi'
+import { useI18n } from '../../composables/useI18n'
 
 definePageMeta({
   crumbs: () => [{ label: 'kit' }, { label: 'api coverage' }],
@@ -12,7 +13,14 @@ type Row = {
   note: string
 }
 
+const { t, locale } = useI18n()
 const { activeCell, refresh, resolving: cellResolving } = useCellSelection()
+const STATUS_KEYS = {
+  live: 'kitApi.status.live',
+  partial: 'kitApi.status.partial',
+  missing: 'kitApi.status.missing',
+  error: 'kitApi.status.error',
+} as const
 const rows = ref<Row[]>([])
 const pending = ref(true)
 const error = ref<string | null>(null)
@@ -50,6 +58,7 @@ async function run() {
       consoleApi<{ queues: { queue_id: string }[] }>(`${base}/queues`),
       consoleApi<{ workflows: { workerId: string; name: string }[] }>(`${base}/services`),
     ])
+    // i18n-ignore: diagnostic probe rows name API surfaces and endpoint contracts verbatim
     const probes: [string, string, string][] = [
       ['Cells', '/api/v1/cells', 'list/select cells'],
       ['Teams + quotas', '/api/v1/teams', 'list/create/get/patch/delete'],
@@ -139,40 +148,41 @@ onMounted(run)
 <template>
   <div class="wrap" style="display: flex; flex-direction: column; gap: 20px">
     <div>
-      <div class="gl" style="margin-bottom: 6px">Diagnostics</div>
+      <div class="gl" style="margin-bottom: 6px">{{ t('kitApi.eyebrow') }}</div>
       <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">
-        Console ↔ API coverage
+        {{ t('kitApi.title') }}
       </h1>
       <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
-        Probes the live management API for the selected cell and lists the UI surfaces that still
-        have no endpoint. Missing rows are the backlog for the next API batch.
+        {{ t('kitApi.subtitle') }}
       </p>
     </div>
 
     <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
       <UiButton variant="secondary" size="sm" :disabled="pending" @click="run()">
-        {{ pending ? 'Probing…' : 'Refresh' }}
+        {{ pending ? t('kitApi.probing') : t('common.refresh') }}
       </UiButton>
       <span v-if="probedAt" class="muted" style="font-size: 12.5px">
-        Last probed {{ probedAt.toLocaleString() }}<template v-if="probedCell"> for cell <span class="mono">{{ probedCell }}</span></template>
+        <I18nText v-if="probedCell" keypath="kitApi.lastProbedCell" :params="{ time: probedAt.toLocaleString(locale) }"
+          ><template #cell><span class="mono">{{ probedCell }}</span></template></I18nText
+        ><template v-else>{{ t('kitApi.lastProbed', { time: probedAt.toLocaleString(locale) }) }}</template>
       </span>
     </div>
 
     <section class="card" style="padding: 0">
       <table class="tbl">
         <thead>
-          <tr><th>Feature</th><th>Endpoint</th><th>Status</th><th>Notes</th></tr>
+          <tr><th>{{ t('kitApi.col.feature') }}</th><th>{{ t('kitApi.col.endpoint') }}</th><th>{{ t('common.status') }}</th><th>{{ t('kitApi.col.notes') }}</th></tr>
         </thead>
         <tbody>
-          <UiSkeletonRows v-if="pending || cellResolving" :cols="4" label="Probing…" />
-          <tr v-else-if="error"><td colspan="4" style="padding: 18px; color: var(--err)"><span role="alert">{{ error }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="run()">Retry</UiButton></td></tr>
-          <tr v-else-if="!activeCell"><td colspan="4" class="muted" style="padding: 18px">Select a cell to probe its API coverage; no endpoints were checked.</td></tr>
+          <UiSkeletonRows v-if="pending || cellResolving" :cols="4" :label="t('kitApi.probing')" />
+          <tr v-else-if="error"><td colspan="4" style="padding: 18px; color: var(--err)"><span role="alert">{{ error }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="run()">{{ t('common.retry') }}</UiButton></td></tr>
+          <tr v-else-if="!activeCell"><td colspan="4" class="muted" style="padding: 18px">{{ t('kitApi.selectCell') }}</td></tr>
           <tr v-for="row in rows" :key="row.feature + row.endpoint">
             <td><div class="nm">{{ row.feature }}</div></td>
             <td class="mono" style="font-size: 12px">{{ row.endpoint }}</td>
             <td>
               <UiBadge :tone="row.status === 'live' ? 'ok' : row.status === 'partial' ? 'warn' : row.status === 'missing' ? 'neu' : 'err'" dot>
-                {{ row.status.toUpperCase() }}
+                {{ t(STATUS_KEYS[row.status]) }}
               </UiBadge>
             </td>
             <td class="muted" style="font-size: 12.5px">{{ row.note }}</td>

@@ -3,12 +3,13 @@ import { ConsoleApiError } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 definePageMeta({ nav: 'Resources', crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'binding resources' }] })
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const { activeCell, resolving: cellResolving } = useCellSelection()
 const { activeTeam, resolving: teamResolving } = useTeamSelection()
 const action = useAction()
 const products = ['Vectorize', 'K2', 'Secrets Store', 'Flagship', 'mTLS'] as const
 const product = ref<typeof products[number]>('Vectorize')
+const rotates = computed(() => product.value === 'Secrets Store' || product.value === 'mTLS')
 const base = computed(() => {
   const cell = '/api/v1/cells/' + encodeURIComponent(activeCell.value)
   const team = cell + '/teams/' + encodeURIComponent(activeTeam.value)
@@ -40,7 +41,7 @@ const { data, refresh, pending, error } = useLazyAsyncData(listKey, async (): Pr
   switch (product.value) {
     case 'Vectorize': {
       const { indexes } = await consoleApi<{ indexes: { index_id: string; name: string; dimensions: number; metric: string }[] }>(scoped)
-      return indexes.map(i => ({ id: i.index_id, name: i.name, detail: `${i.dimensions} dimensions · ${i.metric}` }))
+      return indexes.map(i => ({ id: i.index_id, name: i.name, detail: t('bindingResources.vectorDetail', { dimensions: i.dimensions, metric: i.metric }) }))
     }
     case 'K2': {
       const { streams } = await consoleApi<{ streams: { stream_id: string; name: string }[] }>(scoped)
@@ -48,11 +49,11 @@ const { data, refresh, pending, error } = useLazyAsyncData(listKey, async (): Pr
     }
     case 'Secrets Store': {
       const { secrets } = await consoleApi<{ secrets: { store_id: string; secret_name: string; workers?: string[] }[] }>(base.value)
-      return secrets.map(s => ({ id: s.store_id + '/' + s.secret_name, store: s.store_id, name: s.secret_name, detail: s.workers?.join(', ') || 'No active references' }))
+      return secrets.map(s => ({ id: s.store_id + '/' + s.secret_name, store: s.store_id, name: s.secret_name, detail: s.workers?.join(', ') || t('bindingResources.noReferences') }))
     }
     case 'Flagship': {
       const { apps } = await consoleApi<{ apps: { appId: string; config: unknown; updatedAt: string }[] }>(base.value)
-      return apps.map(a => ({ id: a.appId, name: a.appId, config: a.config, detail: new Date(a.updatedAt).toLocaleString() }))
+      return apps.map(a => ({ id: a.appId, name: a.appId, config: a.config, detail: new Date(a.updatedAt).toLocaleString(locale.value) }))
     }
     case 'mTLS': {
       const { certificates } = await consoleApi<{ certificates: {
@@ -65,7 +66,11 @@ const { data, refresh, pending, error } = useLazyAsyncData(listKey, async (): Pr
       return certificates.map(c => ({
         id: c.certificateId,
         name: c.name,
-        detail: `${c.status} · ${c.status === 'expired' ? 'expired' : 'expires'} ${new Date(c.notAfter).toLocaleString()} · revision ${c.revision}`,
+        detail: t(c.status === 'expired' ? 'bindingResources.mtlsDetailExpired' : 'bindingResources.mtlsDetail', {
+          status: c.status,
+          time: new Date(c.notAfter).toLocaleString(locale.value),
+          revision: c.revision,
+        }),
       }))
     }
   }
@@ -95,7 +100,7 @@ const secretError = computed(() =>
   product.value === 'Secrets Store' &&
   (secretTouched.value || secretSubmitAttempted.value) &&
   !secret.value
-    ? 'Enter a non-empty secret value.'
+    ? t('bindingResources.secretRequired')
     : ''
 )
 function formSnapshot() {
@@ -165,7 +170,7 @@ async function refreshSecretEtag(secretPath: string): Promise<'refreshed' | 'gon
   }
 }
 function conflictMessage(): string {
-  return action.errorDetail.value?.message ?? action.error.value ?? 'Secret changed.'
+  return action.errorDetail.value?.message ?? action.error.value ?? t('bindingResources.secretChanged')
 }
 watch(listKey, () => { close(true); notice.value = '' })
 function chooseProduct(next: typeof products[number]) {
@@ -224,7 +229,7 @@ async function save() {
           : consoleApi(targetBase, { method: 'POST', body })
       }
     }
-  }, { success: 'Saved' })
+  }, { success: t('bindingResources.saved') })
   if (result !== undefined) { close(true); await refresh(); return }
   if (product.value === 'Secrets Store' && editing.value && action.errorDetail.value?.status === 412) {
     const secretPath = targetBase + '/' + encodeURIComponent(store.value) + '/' + encodeURIComponent(name.value)
@@ -235,13 +240,13 @@ async function save() {
       // A create that collided with a secret saved in the meantime becomes
       // a rotate of that secret; the typed value is kept either way.
       editingExisting.value = true
-      secretConflict.value = message + ' The latest version has been loaded and the value you typed was kept — review it, then save again to apply it on top of the latest version.'
+      secretConflict.value = message + ' ' + t('bindingResources.conflict.saveRefreshed')
     } else if (outcome === 'gone') {
       loadedReferences('', false)
       editingExisting.value = false
-      secretConflict.value = message + ' The secret no longer exists on the server. The value you typed was kept — saving again will create it.'
+      secretConflict.value = message + ' ' + t('bindingResources.conflict.saveGone')
     } else {
-      secretConflict.value = message + ' The latest version could not be loaded. Saving again retries loading it; or cancel and reopen to start over.'
+      secretConflict.value = message + ' ' + t('bindingResources.conflict.saveFailed')
     }
   }
 }
@@ -281,7 +286,7 @@ async function remove() {
     const response = await consoleApi<{ opId?: string }>(path, {
       method: 'DELETE', headers: product.value === 'Secrets Store' ? { 'If-Match': '"' + secretEtag.value + '"' } : undefined,
     })
-    if (!response.opId) return 'Deleted'
+    if (!response.opId) return t('bindingResources.deleted')
     const op = await waitForOp(cell, response.opId, 12000)
     return `${op.status} · ${response.opId}${op.error ? ' · ' + op.error : ''}`
   })
@@ -293,13 +298,13 @@ async function remove() {
     if (removing.value !== row) return
     const message = conflictMessage()
     if (outcome === 'refreshed') {
-      secretConflict.value = message + ' The latest version has been loaded — review the references above, then delete again only if it is still unreferenced.'
+      secretConflict.value = message + ' ' + t('bindingResources.conflict.deleteRefreshed')
     } else if (outcome === 'gone') {
-      notice.value = message + ' The secret no longer exists, so it was removed from the list.'
+      notice.value = message + ' ' + t('bindingResources.conflict.deleteGone')
       close(true)
       await refresh()
     } else {
-      secretConflict.value = message + ' The latest version could not be loaded. Deleting again retries loading it; or cancel and reopen to start over.'
+      secretConflict.value = message + ' ' + t('bindingResources.conflict.deleteFailed')
     }
   }
 }
@@ -307,36 +312,36 @@ async function remove() {
 
 <template>
   <div class="wrap resources">
-    <h1>Binding resources</h1>
-    <nav aria-label="Resource type"><UiButton v-for="p in products" :key="p" :variant="product === p ? 'primary' : 'secondary'" @click="chooseProduct(p)">{{ p }}</UiButton></nav>
+    <h1>{{ t('bindingResources.title') }}</h1>
+    <nav :aria-label="t('bindingResources.resourceType')"><UiButton v-for="p in products" :key="p" :variant="product === p ? 'primary' : 'secondary'" @click="chooseProduct(p)">{{ p }}</UiButton></nav>
     <section class="card" style="padding: 14px 16px">
-      <header><h2>{{ product }}</h2><UiButton :disabled="!scopeReady" @click="edit()">Add</UiButton><UiButton @click="refresh()">Refresh</UiButton></header>
+      <header><h2>{{ product }}</h2><UiButton :disabled="!scopeReady" @click="edit()">{{ t('bindingResources.add') }}</UiButton><UiButton @click="refresh()">{{ t('common.refresh') }}</UiButton></header>
       <p v-if="notice" role="status">{{ notice }}</p><p v-if="error" role="alert">{{ error.message }}</p>
-      <UiSkeleton v-else-if="scopeResolving || (pending && !data)" :lines="4" /><p v-else-if="!data?.length">No resources.</p>
+      <UiSkeleton v-else-if="scopeResolving || (pending && !data)" :lines="4" /><p v-else-if="!data?.length">{{ t('bindingResources.empty') }}</p>
       <table v-else class="tbl"><tbody><tr v-for="r in data" :key="r.id">
         <td>{{ r.store ? r.store + ' / ' : '' }}{{ r.name }}</td><td class="mono">{{ r.detail }}</td>
-        <td><UiButton v-if="product === 'Secrets Store' || product === 'Flagship' || product === 'K2' || product === 'mTLS'" size="sm" @click="edit(r)">{{ product === 'Secrets Store' || product === 'mTLS' ? 'Rotate' : 'Edit' }}</UiButton>
-        <UiButton size="sm" @click="confirmDelete(r)">Delete</UiButton></td>
+        <td><UiButton v-if="product === 'Secrets Store' || product === 'Flagship' || product === 'K2' || product === 'mTLS'" size="sm" @click="edit(r)">{{ rotates ? t('bindingResources.rotate') : t('common.edit') }}</UiButton>
+        <UiButton size="sm" @click="confirmDelete(r)">{{ t('common.delete') }}</UiButton></td>
       </tr></tbody></table>
     </section>
     <CachePurges v-if="activeTeam && activeCell" :key="activeCell + ':' + activeTeam" :team="activeTeam" :cell="activeCell" />
     <UiDialog :open="!!editing" :label="product" width="460px" :static="action.pending.value" @close="close()">
-      <template #title>{{ editingExisting ? (product === 'Secrets Store' || product === 'mTLS' ? 'Rotate' : 'Edit') : 'Add' }} · {{ product }}</template>
+      <template #title>{{ editingExisting ? (rotates ? t('bindingResources.rotate') : t('common.edit')) : t('bindingResources.add') }} · {{ product }}</template>
       <form v-if="editing" class="dlg-body resource-form" @submit.prevent="save">
-          <label v-if="product === 'Secrets Store'">Store <input v-model="store" class="inp" :readonly="editingExisting" required></label>
-          <label>Name <input v-model="name" class="inp" :readonly="editingExisting && (product === 'Secrets Store' || product === 'Flagship')" required></label>
+          <label v-if="product === 'Secrets Store'">{{ t('bindingResources.store') }} <input v-model="store" class="inp" :readonly="editingExisting" required></label>
+          <label>{{ t('common.name') }} <input v-model="name" class="inp" :readonly="editingExisting && (product === 'Secrets Store' || product === 'Flagship')" required></label>
           <template v-if="product === 'Vectorize'">
             <div class="dlg-row">
-              <label class="dlg-field">Dimensions <input v-model.number="dimensions" type="number" min="1" max="1536" required></label>
-              <label class="dlg-field">Metric <UiSelect v-model="metric"><option v-for="m in ['cosine','euclidean','dot-product']" :key="m">{{ m }}</option></UiSelect></label>
+              <label class="dlg-field">{{ t('bindingResources.dimensions') }} <input v-model.number="dimensions" type="number" min="1" max="1536" required></label>
+              <label class="dlg-field">{{ t('bindingResources.metric') }} <UiSelect v-model="metric"><option v-for="m in ['cosine','euclidean','dot-product']" :key="m">{{ m }}</option></UiSelect></label>
             </div>
           </template>
           <SecretReferences v-if="product === 'Secrets Store' && editingExisting" :cell="activeCell" :store="store" :secret="name" :team="activeTeam" @loaded="loadedReferences" />
-          <label v-if="product === 'Secrets Store'">Value
+          <label v-if="product === 'Secrets Store'">{{ t('bindingResources.value') }}
             <input
               id="binding-secret-value"
               v-model="secret"
-              aria-label="Value"
+              :aria-label="t('bindingResources.value')"
               type="password"
               autocomplete="new-password"
               class="inp"
@@ -361,23 +366,23 @@ async function remove() {
             </label>
             <p class="muted" style="font-size: 12.5px; margin: 0">{{ t('bindingResources.mtlsWriteOnlyHint') }}</p>
           </template>
-          <label v-if="product === 'Flagship'">Configuration <textarea v-model="config" rows="8" class="inp mono" required /></label>
+          <label v-if="product === 'Flagship'">{{ t('bindingResources.configuration') }} <textarea v-model="config" rows="8" class="inp mono" required /></label>
             <p v-if="secretConflict" role="alert" class="resource-error" data-test="secret-conflict">{{ secretConflict }}</p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" type="button" :disabled="action.pending.value" @click="close()">Cancel</UiButton>
-              <UiButton type="submit" variant="primary" :disabled="action.pending.value || (product === 'Secrets Store' && editingExisting && !secretEtag)">Save</UiButton>
+              <UiButton variant="secondary" type="button" :disabled="action.pending.value" @click="close()">{{ t('common.cancel') }}</UiButton>
+              <UiButton type="submit" variant="primary" :disabled="action.pending.value || (product === 'Secrets Store' && editingExisting && !secretEtag)">{{ t('common.save') }}</UiButton>
             </div>
           </form>
     </UiDialog>
     <UiDialog :open="!!removing" alert width="420px" :static="action.pending.value" @close="close()">
-      <template #title>Delete {{ removing?.name }}?</template>
+      <template #title>{{ t('bindingResources.deleteTitle', { name: removing?.name ?? '' }) }}</template>
       <div v-if="removing" class="dlg-body">
             <SecretReferences v-if="product === 'Secrets Store'" :cell="activeCell" :store="removing.store ?? ''" :secret="removing.name" :team="activeTeam" @loaded="loadedReferences" />
-            <p v-else class="muted" style="font-size: 13px">This resource is removed. This cannot be undone.</p>
+            <p v-else class="muted" style="font-size: 13px">{{ t('bindingResources.deleteBody') }}</p>
             <p v-if="secretConflict" role="alert" class="resource-error" data-test="secret-conflict">{{ secretConflict }}</p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" :disabled="action.pending.value" @click="close()">Cancel</UiButton>
-              <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value || (product === 'Secrets Store' && (!secretEtag || secretReferenced))" @click="remove">Delete</UiButton>
+              <UiButton variant="secondary" :disabled="action.pending.value" @click="close()">{{ t('common.cancel') }}</UiButton>
+              <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value || (product === 'Secrets Store' && (!secretEtag || secretReferenced))" @click="remove">{{ t('common.delete') }}</UiButton>
             </div>
           </div>
     </UiDialog>

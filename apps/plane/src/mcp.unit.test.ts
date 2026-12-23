@@ -195,12 +195,15 @@ describe('QuickJS MCP sandbox', () => {
   it('aborts execution and its dispatch when the caller signal fires', async () => {
     const controller = new AbortController()
     let dispatchAborted = false
+    let dispatchStarted!: () => void
+    const dispatching = new Promise<void>((resolve) => (dispatchStarted = resolve))
     const run = runInQuickJsSandbox({
       code: 'async () => await openflare.request({ method: "GET", path: "/api/v1/cells" })',
       timeoutMs: 5_000,
       signal: controller.signal,
       openflareRequest: (_request, signal) =>
         new Promise((_resolve, reject) => {
+          dispatchStarted()
           signal.addEventListener(
             'abort',
             () => {
@@ -212,7 +215,9 @@ describe('QuickJS MCP sandbox', () => {
         }),
     })
     const rejection = expect(run).rejects.toThrow(/aborted/i)
-    await new Promise((resolve) => setTimeout(resolve, 30))
+    // Abort only once the guest has reached the dispatch: a fixed sleep raced
+    // sandbox startup on loaded runners and aborted before any dispatch ran.
+    await dispatching
     controller.abort()
     await rejection
     expect(dispatchAborted).toBe(true)

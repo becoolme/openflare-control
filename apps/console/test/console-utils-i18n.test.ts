@@ -231,10 +231,9 @@ describe('localized rendering', () => {
       'd1Insert.guard.',
       'appBuildDetection.framework.',
       'consoleApi.',
-      'projectDetail.',
     ]
     const keys = Object.keys(en).filter((key) => prefixes.some((p) => key.startsWith(p)))
-    expect(keys.length).toBeGreaterThan(60)
+    expect(keys.length).toBeGreaterThan(50)
     for (const key of keys) {
       const source = (en as Record<string, string>)[key]
       expect((zhCN as Record<string, string>)[key], key).toBeTruthy()

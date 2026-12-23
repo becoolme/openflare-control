@@ -16,7 +16,7 @@ definePageMeta({
   crumbs: () => [{ label: 'audit log' }],
 })
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 const PAGE_SIZE = 100
 
@@ -86,7 +86,7 @@ async function exportAudit(format: 'csv' | 'json') {
   }
 }
 
-const fmtTime = (value: string) => new Date(value).toLocaleString()
+const fmtTime = (value: string) => new Date(value).toLocaleString(locale.value)
 const toggle = (id: string) => (expanded.value = expanded.value === id ? null : id)
 
 onMounted(() => load())
@@ -107,14 +107,14 @@ onMounted(() => load())
         <UiButton size="sm" data-export="json" :disabled="exportPending" @click="exportAudit('json')">{{ t('audit.exportJson') }}</UiButton>
       </div>
     </div>
-    <p v-if="exportError" role="alert" style="color: var(--err); margin: 0">Export failed: {{ exportError }}</p>
+    <p v-if="exportError" role="alert" style="color: var(--err); margin: 0">{{ t('audit.exportFailed', { error: exportError }) }}</p>
 
     <section class="card pnl">
       <form class="pnl-form pnl-grid audit-filters" @submit.prevent="load()">
         <label class="control-field">{{ t('ops.since') }}<input v-model="filters.since" type="datetime-local" class="inp" name="since"></label>
         <label class="control-field">{{ t('ops.until') }}<input v-model="filters.until" type="datetime-local" class="inp" name="until"></label>
         <label class="control-field">{{ t('audit.team') }}<input v-model="filters.team" class="inp" name="team" :placeholder="t('audit.teamIdPlaceholder')"></label>
-        <label class="control-field">{{ t('audit.action') }}<input v-model="filters.action" class="inp" name="action" list="audit-actions" placeholder="api_key.* or worker.deploy"></label>
+        <label class="control-field">{{ t('audit.action') }}<input v-model="filters.action" class="inp" name="action" list="audit-actions" :placeholder="t('audit.actionPlaceholder')"></label>
         <datalist id="audit-actions">
           <option value="security.*" />
           <option value="cloudflare.*" />
@@ -160,7 +160,7 @@ onMounted(() => load())
                   class="audit-row-toggle mono"
                   :aria-expanded="expanded === event.id"
                   :aria-controls="expanded === event.id ? `audit-detail-${index}` : undefined"
-                  :aria-label="`${expanded === event.id ? 'Collapse' : 'Expand'} audit event ${event.id}`"
+                  :aria-label="expanded === event.id ? t('audit.collapseEvent', { id: event.id }) : t('audit.expandEvent', { id: event.id })"
                   @click.stop="toggle(event.id)"
                 >{{ fmtTime(event.occurredAt) }}</button>
               </td>
