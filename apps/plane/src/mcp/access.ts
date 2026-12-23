@@ -214,6 +214,12 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'POST /api/v1/cells/:cellId/d1/databases/:databaseId/export': exportUnavailable,
   'POST /api/v1/cells/:cellId/d1/databases/:databaseId/exports/:opId/download-url':
     exportUnavailable,
+  // A Durable Object export packages one object's storage into a zip archive,
+  // and its download link is a bearer URL for that archive, same as D1.
+  'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/durable-objects/:className/exports':
+    exportUnavailable,
+  'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/durable-objects/:className/exports/:opId/download-url':
+    exportUnavailable,
   // The volume backup history presigns a bearer downloadUrl for every DONE
   // row, so the read is an export surface even though no archive bytes cross.
   'GET /api/v1/backups/volumes/:volumeId/history': exportUnavailable,
