@@ -9394,6 +9394,46 @@ EOF_BUILDS
   doctor_test_expect_line '^PASS  builds +builds profile off' || return 1
 }
 
+test_doctor_reports_feature_defaults() {
+  test_begin 'doctor names new-install features an upgraded install lacks, with the enable command, without failing'
+  doctor_test_fixture doctor-features-off
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" "features-off doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^INFO  features +Containers, Standalone containers and image builds off on this install \(new installs turn them on; upgrades keep them off\)$' || return 1
+  doctor_test_expect_line 'enable with: install\.sh --reconfigure --enable-containers --enable-standalone-containers --enable-builds$' || return 1
+  doctor_test_expect_line ' 0 failed$' || return 1
+  # INFO never counts as a warning.
+  if grep -Eq '^WARN  features' "$DOCTOR_TEST_OUT"; then
+    test_fail "feature defaults reported as a warning: $(cat "$DOCTOR_TEST_OUT")"
+    return 1
+  fi
+
+  # Shared trust mode never defaults Standalone, so it is not suggested.
+  doctor_test_fixture doctor-features-shared
+  printf 'OPENFLARE_TRUST_MODE=shared\nOPENFLARE_ENABLE_CONTAINERS=1\n' >>"$OPENFLARE_ENV_FILE"
+  doctor_test_run
+  doctor_test_expect_line '^INFO  features +image builds off on this install' || return 1
+  doctor_test_expect_line 'enable with: install\.sh --reconfigure --enable-builds$' || return 1
+  if grep -Fq -- '--enable-standalone-containers' "$DOCTOR_TEST_OUT"; then
+    test_fail "shared trust mode suggested Standalone: $(cat "$DOCTOR_TEST_OUT")"
+    return 1
+  fi
+
+  doctor_test_fixture doctor-features-builds-only
+  printf 'OPENFLARE_ENABLE_CONTAINERS=1\nOPENFLARE_ENABLE_STANDALONE_CONTAINERS=1\n' >>"$OPENFLARE_ENV_FILE"
+  doctor_test_run
+  doctor_test_expect_line '^INFO  features +image builds off on this install' || return 1
+
+  doctor_test_fixture doctor-features-on
+  printf 'OPENFLARE_ENABLE_CONTAINERS=1\nOPENFLARE_ENABLE_STANDALONE_CONTAINERS=1\nOPENFLARE_ENABLE_BUILDS=1\n' >>"$OPENFLARE_ENV_FILE"
+  doctor_test_run
+  doctor_test_expect_line '^PASS  features +Containers, Standalone containers and image builds match the new-install defaults$' || return 1
+  if grep -Eq '^INFO  features' "$DOCTOR_TEST_OUT"; then
+    test_fail "all-on install still got a feature hint: $(cat "$DOCTOR_TEST_OUT")"
+    return 1
+  fi
+}
+
 test_doctor_healthy_install_passes() {
   test_begin 'doctor reports PASS on a healthy install, exits 0 and never prints secrets'
   doctor_test_fixture doctor-healthy
@@ -12413,6 +12453,7 @@ INSTALLER_TESTS=(
   test_repair_updater
   test_doctor_cli_parsing
   test_doctor_healthy_install_passes
+  test_doctor_reports_feature_defaults
   test_doctor_reports_r2_stats
   test_doctor_reports_host_state
   test_doctor_rendered_cell_config_drift

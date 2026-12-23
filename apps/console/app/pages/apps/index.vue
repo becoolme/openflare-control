@@ -147,6 +147,10 @@ const splitImage = splitContainerImage
         <NuxtLink to="/workers">{{ t('apps.workersLink') }}</NuxtLink>
         {{ t('apps.unavailableAfter') }} <code>[[containers]]</code>{{ t('apps.unavailableEnd') }}
       </p>
+      <p class="muted" style="margin: 6px 0 0; font-size: 13px" data-enable-standalone-command>
+        {{ t('common.operatorEnableCommand') }}
+        <span class="mono">install.sh --reconfigure --enable-containers --enable-standalone-containers</span>
+      </p>
     </section>
 
     <section v-else-if="!supported && !loading" class="card" style="padding: 16px 18px" role="status">

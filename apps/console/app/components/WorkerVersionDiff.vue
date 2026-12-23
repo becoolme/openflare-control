@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { VersionInfo } from '~/composables/useConsoleApi'
+import { useI18n } from '~/composables/useI18n'
 import { diffVersions } from '~/utils/versionDiff'
 /** Human-readable diff of two worker versions. Rendered inside the
  *  deployments page's Compare dialog; `from`/`to` seed the selectors. */
@@ -16,29 +17,33 @@ watch(
   },
   { immediate: true }
 )
-const rows = computed(() => diffVersions(props.versions, from.value, to.value))
+const { t } = useI18n()
+const rows = computed(() => diffVersions(props.versions, from.value, to.value, t))
 </script>
 <template>
   <div class="version-diff">
     <div class="control-row">
       <label class="control-field"
-        >From
+        >{{ t('workerVersionDiff.from') }}
         <UiSelect v-model="from"
           ><option v-for="v in versions" :key="v.versionId">{{ v.versionId }}</option></UiSelect
         ></label
       >
       <label class="control-field"
-        >To
+        >{{ t('workerVersionDiff.to') }}
         <UiSelect v-model="to"
           ><option v-for="v in versions" :key="v.versionId">{{ v.versionId }}</option></UiSelect
         ></label
       >
     </div>
-    <p v-if="!rows.length" class="pnl-empty">No configuration or bundle changes</p>
+    <p v-if="!rows.length" class="pnl-empty">{{ t('workerVersionDiff.empty') }}</p>
     <div v-else class="vd-scroll">
       <table class="tbl" data-testid="version-diff-summary">
         <thead
-          ><tr><th>Change</th><th>Summary</th></tr></thead
+          ><tr
+            ><th>{{ t('workerVersionDiff.change') }}</th
+            ><th>{{ t('workerVersionDiff.summary') }}</th></tr
+          ></thead
         >
         <tbody
           ><tr v-for="row in rows" :key="row.key"
@@ -49,13 +54,15 @@ const rows = computed(() => diffVersions(props.versions, from.value, to.value))
         >
       </table>
       <details v-for="row in rows" :key="'raw-' + row.key" class="vd-raw">
-        <summary>{{ row.label }}: raw values</summary>
+        <summary>{{ t('workerVersionDiff.rawValues', { label: row.label }) }}</summary>
         <div class="vd-raw-grid">
           <div
-            ><div class="muted sm">From</div><pre>{{ row.before }}</pre>
+            ><div class="muted sm">{{ t('workerVersionDiff.from') }}</div
+            ><pre>{{ row.before }}</pre>
           </div>
           <div
-            ><div class="muted sm">To</div><pre>{{ row.after }}</pre>
+            ><div class="muted sm">{{ t('workerVersionDiff.to') }}</div
+            ><pre>{{ row.after }}</pre>
           </div>
         </div>
       </details>

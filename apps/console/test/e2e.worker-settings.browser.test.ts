@@ -698,7 +698,7 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
 
       // raw JSON edit: invalid → Discard restores the stored value
       await configSelect.selectOption('cache')
-      const raw = dialog.getByLabel('cache', { exact: true })
+      const raw = dialog.getByLabel('Response cache', { exact: true })
       expect(JSON.parse(await raw.inputValue())).toBeNull()
       await raw.fill('{ "enabled": ')
       const invalid = dialog.getByRole('alert').filter({ hasText: 'Invalid JSON' })
@@ -715,7 +715,7 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
       // valid raw JSON edit flows into the structured cron editor
       await configSelect.selectOption('crons')
       await dialog
-        .getByLabel('crons', { exact: true })
+        .getByLabel('Cron triggers', { exact: true })
         .fill('[{"scheduleId":"raw","expression":"0 0 * * *"}]')
       await dialog.locator('summary', { hasText: 'Cron triggers · 1' }).waitFor()
 

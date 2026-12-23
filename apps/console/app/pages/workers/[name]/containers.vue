@@ -30,6 +30,7 @@ const selected = computed(() => {
     <section v-else-if="!has('containers')" class="card" style="padding: 16px 18px" role="status">
       <div style="font-weight: 600">{{ t('worker.containers.notEnabledTitle') }}</div>
       <p class="muted" style="margin: 6px 0 0; font-size: 13px">{{ t('worker.containers.notEnabledBefore') }} <span class="mono">{{ activeCell || '—' }}</span> {{ t('worker.containers.notEnabledAfter') }}</p>
+      <p class="muted" style="margin: 6px 0 0; font-size: 13px" data-enable-containers-command>{{ t('common.operatorEnableCommand') }} <span class="mono">install.sh --reconfigure --enable-containers</span></p>
     </section>
     <section v-else-if="!classes.length" class="card" style="padding: 16px 18px" role="status" data-no-containers>
       <div style="font-weight: 600">{{ t('worker.containers.noContainersTitle') }}</div>

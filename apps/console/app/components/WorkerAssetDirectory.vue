@@ -173,6 +173,16 @@ function previewText(value: AssetRoutePreview) {
       return t('workerAssets.preview.workerRule', { rule: value.rule })
   }
 }
+const excludedSummary = computed(() => {
+  const count = excludedPaths.value.length
+  const shown = excludedPaths.value.slice(0, 3).join(', ')
+  const paths =
+    count > 3 ? t('workerAssets.excludedMore', { paths: shown, count: count - 3 }) : shown
+  return t(count === 1 ? 'workerAssets.excludedOne' : 'workerAssets.excludedMany', {
+    count,
+    paths,
+  })
+})
 function selectDirectory(event: Event) {
   error.value = ''
   completed.value = 0
@@ -280,10 +290,7 @@ defineExpose({ prepare })
       /></label>
       <p v-if="error" role="alert" class="asset-wide">{{ error }}</p>
       <p v-if="excludedPaths.length" role="status" class="asset-wide muted">
-        {{ excludedPaths.length }} hidden file{{ excludedPaths.length === 1 ? '' : 's' }} excluded
-        from the upload (paths with a segment starting with “.”, except .well-known):
-        {{ excludedPaths.slice(0, 3).join(', ')
-        }}{{ excludedPaths.length > 3 ? `, and ${excludedPaths.length - 3} more` : '' }}
+        {{ excludedSummary }}
       </p>
       <template v-if="entries.length">
         <details class="asset-wide"

@@ -10,7 +10,7 @@ definePageMeta({
   crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: paramText(r.params.name), dynamic: true, to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'deployments' }],
 })
 const route = useRoute()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const name = computed(() => String((route.params as { name?: string }).name))
 const { detail, pending, refresh } = useWorkerDetail(name)
 const { activeCell } = useCellSelection()
@@ -87,7 +87,7 @@ async function confirmActivate() {
   await Promise.all([refresh(), refreshPublications()])
 }
 const fmtTime = (iso: string | null | undefined) =>
-  iso ? new Date(iso).toLocaleString() : '—'
+  iso ? new Date(iso).toLocaleString(locale.value) : '—'
 
 /* Gradual deployments: the persisted weighted set (null = the worker serves
  * one version at 100%). Members all carry isActive on the row; the weights
@@ -374,7 +374,7 @@ useVisiblePolling(
       <div style="flex: 1"></div>
       <span class="muted" style="font-size: 12px">{{ t('deployments.note') }}</span>
     </div>
-    <div v-if="rolloutFailure" role="status" aria-label="Rollout status" style="padding: 10px 16px; border-bottom: 1px solid var(--b1); background: color-mix(in srgb, var(--warn, #d97706) 8%, transparent)">
+    <div v-if="rolloutFailure" role="status" :aria-label="t('deployments.rolloutStatus')" style="padding: 10px 16px; border-bottom: 1px solid var(--b1); background: color-mix(in srgb, var(--warn, #d97706) 8%, transparent)">
       <div style="font-size: 13px">
         <strong>{{ rolloutFailure.title }}</strong>
         <span v-if="publicationsPending" class="muted" style="font-size: 11.5px; margin-left: 8px">{{ t('deployments.refreshing') }}</span>
@@ -444,7 +444,7 @@ useVisiblePolling(
           </td>
           <td class="sm">
             <template v-if="pubByVersion.get(v.versionId)">
-              {{ pubByVersion.get(v.versionId)!.ackStatus.toLowerCase() }} · rev {{ pubByVersion.get(v.versionId)!.revision }}
+              {{ pubByVersion.get(v.versionId)!.ackStatus.toLowerCase() }} · {{ t('deployments.rev', { revision: pubByVersion.get(v.versionId)!.revision }) }}
             </template>
             <span v-else-if="publicationsError" class="muted">{{ t('common.unavailable') }}</span>
             <UiSkeleton v-else-if="publicationsPending" width="90px" :label="t('deployments.loading')" />

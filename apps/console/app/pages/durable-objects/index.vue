@@ -10,7 +10,7 @@ definePageMeta({
 /** Per-class stats requests are capped; beyond it the totals are marked partial. */
 const STATS_LIMIT = 100
 type ClassRow = { className: string; workerId: string; enableSql: boolean; workerActive?: boolean }
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const { activeCell, resolving: cellResolving } = useCellSelection()
 const { data, pending, error, refresh } = useLazyAsyncData(
   () => `do:${activeCell.value}`,
@@ -257,7 +257,7 @@ const workerLink = (id: string) => {
                 /></td>
                 <td class="num muted"><UiSkeleton v-if="statsLoading && !statsByClass[keyOf(c)]" width="64px" height="14px" /><template v-else>{{
                   statsByClass[keyOf(c)]?.sampledAt
-                    ? new Date(statsByClass[keyOf(c)]!.sampledAt!).toLocaleTimeString()
+                    ? new Date(statsByClass[keyOf(c)]!.sampledAt!).toLocaleTimeString(locale)
                     : failedStats[keyOf(c)]
                       ? t('doList.statsUnavailable')
                       : t('doList.waiting')
@@ -279,10 +279,9 @@ const workerLink = (id: string) => {
           <span v-if="classes.length > STATS_LIMIT"
             >{{ t('doList.statsLimit', { count: STATS_LIMIT }) }}</span
           >
-          <span v-if="Object.keys(failedStats).length"
-            >Stats unavailable for {{ Object.keys(failedStats).length }} class(es) — use Refresh
-            to retry.</span
-          >
+          <span v-if="Object.keys(failedStats).length">{{
+            t('doList.statsFailedCount', { count: Object.keys(failedStats).length })
+          }}</span>
         </div>
       </section>
     </div>

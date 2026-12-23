@@ -25,11 +25,11 @@ const error = ref('')
 const loadError = ref('')
 const loading = ref(false)
 const numericFields = [
-  ['maxBatchSize', 'Batch size', 1, 100, 1],
-  ['maxBatchTimeoutMs', 'Batch timeout (ms)', 0, 60000, 1000],
-  ['maxRetries', 'Retries', 0, 100, 1],
-  ['retryDelaySeconds', 'Retry delay (s)', 0, 86400, 1],
-  ['maxConcurrency', 'Concurrency', 1, 1000, 1],
+  ['maxBatchSize', 'queueConsumers.batchSize', 1, 100, 1],
+  ['maxBatchTimeoutMs', 'queueConsumers.batchTimeout', 0, 60000, 1000],
+  ['maxRetries', 'queueConsumers.retries', 0, 100, 1],
+  ['retryDelaySeconds', 'queueConsumers.retryDelay', 0, 86400, 1],
+  ['maxConcurrency', 'queueConsumers.concurrency', 1, 1000, 1],
 ] as const
 async function loadQueues() {
   if (loading.value) return
@@ -44,7 +44,9 @@ async function loadQueues() {
     )
     options.value = queues
   } catch (e) {
-    loadError.value = 'Could not load queues: ' + (e instanceof Error ? e.message : String(e))
+    loadError.value = t('queueConsumers.loadFailed', {
+      error: e instanceof Error ? e.message : String(e),
+    })
   } finally {
     loading.value = false
   }
@@ -67,7 +69,7 @@ function remove(id: string) {
 function save() {
   const source = options.value.find((q) => q.queue_id === form.value.queueId)
   if (!source) {
-    error.value = 'Queue list not loaded yet — reopen this section to retry, then apply again'
+    error.value = t('queueConsumers.notLoaded')
     return
   }
   const next: Consumer = { queueId: source.queue_id, queueName: source.name }
@@ -75,7 +77,7 @@ function save() {
     const value = form.value[key]
     if (value == null || String(value) === '') continue
     if (!Number.isInteger(value) || value < min || value > max || value % step !== 0) {
-      error.value = 'Invalid ' + label
+      error.value = t('queueConsumers.invalidField', { field: t(label) })
       return
     }
     next[key] = value
@@ -89,7 +91,7 @@ function save() {
 <template>
   <details class="fsec fsec-sub" @toggle="load"
     ><summary
-      >Queue consumers<span class="fsec-n"> · {{ consumers.length }}</span></summary
+      >{{ t('queueConsumers.title') }}<span class="fsec-n"> · {{ consumers.length }}</span></summary
     >
     <div
       v-if="loadError"
@@ -105,27 +107,34 @@ function save() {
       "
     >
       <span>{{ loadError }}</span>
-      <UiButton variant="secondary" size="sm" type="button" :disabled="loading" @click="loadQueues"
-        >Retry</UiButton
+      <UiButton
+        variant="secondary"
+        size="sm"
+        type="button"
+        :disabled="loading"
+        @click="loadQueues"
+        >{{ t('common.retry') }}</UiButton
       >
     </div>
     <fieldset :disabled="disabled || loading" class="fsec-b consumer-fields">
       <div v-for="c in consumers" :key="c.queueId" class="qc-row"
         ><code>{{ c.queueName }}</code>
         <span class="pnl-acts"
-          ><UiButton size="sm" @click="choose(c.queueId)">Edit</UiButton>
-          <UiButton size="sm" class="danger" @click="remove(c.queueId)">Remove</UiButton></span
+          ><UiButton size="sm" @click="choose(c.queueId)">{{ t('common.edit') }}</UiButton>
+          <UiButton size="sm" class="danger" @click="remove(c.queueId)">{{
+            t('queueConsumers.remove')
+          }}</UiButton></span
         >
       </div>
-      <p v-if="!consumers.length" class="pnl-empty">No queue consumers.</p>
+      <p v-if="!consumers.length" class="pnl-empty">{{ t('queueConsumers.empty') }}</p>
       <div class="pnl-form control-row qc-form">
         <label class="control-field"
-          >Queue
+          >{{ t('queueConsumers.queue') }}
           <UiSelect
             :value="form.queueId || ''"
             @change="choose(($event.target as HTMLSelectElement).value)"
             ><option disabled value="">{{
-              loading && !options.length ? t('common.loading') : 'Choose queue'
+              loading && !options.length ? t('common.loading') : t('queueConsumers.chooseQueue')
             }}</option
             ><option v-for="q in options" :key="q.queue_id" :value="q.queue_id">{{
               q.name
@@ -134,9 +143,9 @@ function save() {
         >
         <template v-if="form.queueId">
           <label class="control-field"
-            >Dead letter queue
+            >{{ t('queueConsumers.deadLetterQueue') }}
             <UiSelect v-model="form.deadLetterQueueId"
-              ><option :value="null">None</option
+              ><option :value="null">{{ t('queueConsumers.none') }}</option
               ><option
                 v-for="q in options.filter((q) => q.queue_id !== form.queueId)"
                 :key="q.queue_id"
@@ -149,16 +158,18 @@ function save() {
             v-for="[key, label, min, max, step] in numericFields"
             :key="key"
             class="control-field"
-            >{{ label }}
+            >{{ t(label) }}
             <input
               v-model.number="form[key]"
               type="number"
               :min="min"
               :max="max"
               :step="step"
-              placeholder="Default"
+              :placeholder="t('queueConsumers.default')"
           /></label>
-          <UiButton variant="primary" size="sm" @click="save">Apply consumer</UiButton>
+          <UiButton variant="primary" size="sm" @click="save">{{
+            t('queueConsumers.apply')
+          }}</UiButton>
         </template>
       </div>
       <span v-if="error" role="alert">{{ error }}</span>

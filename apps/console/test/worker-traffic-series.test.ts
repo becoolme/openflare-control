@@ -2,7 +2,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { computed, ref, watchEffect } from 'vue'
 import WorkerTrafficSeries from '~/components/WorkerTrafficSeries.vue'
-import { en, type ConsoleMessageKey } from '~/locales/en'
+import { useI18n } from '~/composables/useI18n'
 import { formatCount } from '~/utils/format'
 
 enableAutoUnmount(afterEach)
@@ -10,7 +10,7 @@ enableAutoUnmount(afterEach)
 vi.stubGlobal('ref', ref)
 vi.stubGlobal('computed', computed)
 vi.stubGlobal('watchEffect', watchEffect)
-vi.stubGlobal('useI18n', () => ({ t: (key: ConsoleMessageKey) => en[key] }))
+vi.stubGlobal('useI18n', useI18n)
 
 const api = vi.fn()
 vi.stubGlobal('consoleApi', api)

@@ -874,14 +874,16 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     // answer; the apps-capable cell above keeps Apps visible here too.
     const withCaps = await openPage('/workers', tplCell)
     await withCaps.getByRole('button', { name: /^Container/ }).waitFor(T)
-    expect(await withCaps.locator('.side [data-k="Apps"]').count()).toBe(1)
+    // Navigation hides feature-owned entries until /api/v1/features answers,
+    // which can land after the template rows render: wait, do not sample.
+    await withCaps.locator('.side [data-k="Apps"]').waitFor({ state: 'attached', ...T })
     await withCaps.context().close()
 
     await setCaps(noCapCell, { kv: true, d1: true })
     const page = await openPage('/workers', noCapCell)
     await page.getByRole('button', { name: /^Hello World/ }).waitFor(T)
-    expect(await page.locator('.side [data-k="Apps"]').count()).toBe(1)
-    expect(await page.locator('.side [data-k="Workflows"]').count()).toBe(1)
+    await page.locator('.side [data-k="Apps"]').waitFor({ state: 'attached', ...T })
+    await page.locator('.side [data-k="Workflows"]').waitFor({ state: 'attached', ...T })
     expect(await page.getByRole('button', { name: /^Container/ }).count()).toBe(0)
     // Other templates the cell cannot run stay visible but disabled.
     const cron = page.getByRole('button', { name: /^Cron job/ })
