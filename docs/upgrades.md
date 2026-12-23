@@ -20,8 +20,10 @@ Publishing, schema and key rotation are documented in
   `PLANE_GIT_RUNNER_TOKEN` still accepts the master admin token on the
   git-runner queue through the deprecated `ADMIN_FALLBACK` transition path.
   From v0.22.0 that path is removed and the scoped token is required. Custom
-  deployments must configure distinct plane and runner credentials before
-  upgrading; all-in-one installations already generate and mount them.
+  deployments must configure the same scoped credential as
+  `PLANE_GIT_RUNNER_TOKEN` on the plane and `GIT_RUNNER_TOKEN` on the runner,
+  distinct from the master admin token, before upgrading; all-in-one
+  installations already generate and mount that pair.
 
 ## Architecture
 

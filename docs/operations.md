@@ -6,8 +6,12 @@
 log and metrics ingest writer state under `ingestWriters` and the log
 read/delete worker state under `ingestReaders.logs`, with pending/active
 queue depth, crash count and rejected-overflow count so a stuck, restarting or
-overloaded worker is visible without access to plane internals. When the
-optional Prometheus exporter is enabled, the same writer state is exported as
+overloaded worker is visible without access to plane internals.
+`diagnostics.gitRunnerAuth` exposes only sanitized git-runner authentication
+state: whether the scoped token is configured, whether the deprecated
+`ADMIN_FALLBACK` path is active, its removal version and an operator warning.
+It never includes either credential. When the optional Prometheus exporter is
+enabled, the same writer state is exported as
 `openflare_ingest_writer_*` gauges and the reader state as separate
 `openflare_ingest_reader_*` gauges. Each writer keeps at most 16 ingest write
 requests in flight or queued; overload fails the ingest with a retryable
