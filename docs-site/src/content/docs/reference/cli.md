@@ -365,6 +365,7 @@ These commands exist in the usage text and manage control-plane rows. They follo
 | `of k2 ack\|nack\|extend` | **Unreleased CLI.** Settle or renew a batch: `ack\|nack <stream> <subscription-id> <batch-id> [--worker <id>]`, `extend … --worker <id>`. |
 | `of k2 config\|configure` | **Unreleased CLI.** Read retention, or set it with `--retention-seconds <n>`. |
 | `of vectorize list\|create\|delete` | Vectorize indexes. |
+| `of features list\|impact\|enable\|disable\|reset [<feature-id>] [--scope team\|instance] [--team <team-id>]` | **Unreleased CLI.** Platform feature switches for a team (default) or the installation. See [Features](/operations/features/). |
 | `of flagship list\|get\|put\|delete\|publish` | Feature-flag apps. Successful writes are published; `publish` is the manual recovery step. |
 | `of secrets-store list\|put\|delete\|publish` | Secrets Store secrets (values on stdin). |
 | `of workflows list\|upsert\|delete\|stats\|instances` | Workflow declarations and instances. |

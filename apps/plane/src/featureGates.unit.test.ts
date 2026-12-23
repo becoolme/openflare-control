@@ -229,6 +229,52 @@ describe('team-scoped feature middleware', () => {
       error: { code: 'OF_FEATURE_DISABLED', feature: 'queues' },
     })
   })
+
+  it('keeps Worker deploys that bind hidden primitives reachable for the team', async () => {
+    const teamScoped = OF_FEATURE_DEFINITIONS.filter((feature) =>
+      (feature.scopes as readonly string[]).includes('team')
+    ).map((feature) => feature.id)
+    expect(teamScoped).toEqual(
+      expect.arrayContaining(['queues', 'hyperdrive', 'workflows', 'durableObjects'])
+    )
+    const off = Object.fromEntries(teamScoped.map((feature) => [`${feature}:team-a`, true]))
+    const workerRoutes = [
+      ['POST', '/api/v1/cells/:cellId/teams/:teamId/workers/:name/deploy'],
+      ['POST', '/api/v1/cells/:cellId/teams/:teamId/workers/:name/deploy-source'],
+      ['PATCH', '/api/v1/cells/:cellId/teams/:teamId/workers/:name'],
+      ['GET', '/api/v1/cells/:cellId/teams/:teamId/workers/:name'],
+    ] as const
+    const app = new Hono()
+    app.onError((error, c) => errorResponse(c, error))
+    app.use('/api/v1/*', featureMiddleware(teamFlags(off), {} as never))
+    for (const [method, template] of workerRoutes) {
+      // A hidden primitive owns only its own management surface; the Worker
+      // deploy and runtime-config path is core, so existing bindings keep
+      // deploying and serving for the team that hid the primitive.
+      expect(featureForRoute(method, template)).toBeUndefined()
+      app.on(method, template, (c) => c.json({ data: { ok: true } }))
+    }
+    const bindings = {
+      teamId: 'team-a',
+      bindings: [
+        { type: 'queue', name: 'JOBS', queue_name: 'jobs' },
+        { type: 'durable_object_namespace', name: 'ROOM', class_name: 'Room' },
+        { type: 'hyperdrive', name: 'DB', id: 'hd-1' },
+        { type: 'workflow', name: 'FLOW', workflow_name: 'flow' },
+      ],
+    }
+    for (const [method, template] of workerRoutes) {
+      const path = template
+        .replace(':cellId', 'cell-a')
+        .replace(':teamId', 'team-a')
+        .replace(':name', 'worker-a')
+      const res = await app.request(path, {
+        method,
+        ...(method === 'GET' ? {} : { body: JSON.stringify(bindings) }),
+      })
+      expect(res.status, `${method} ${template}`).toBe(200)
+    }
+  })
 })
 
 describe('team-scoped aggregate row filtering', () => {

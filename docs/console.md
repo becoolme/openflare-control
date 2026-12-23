@@ -512,6 +512,16 @@ Saving replaces the whole set and is checked against the revision the editor loa
 
 Public Dockerfile inputs are supplied separately as build arguments when a build is enqueued. Build arguments can appear in image metadata, so never put secrets in them. If a build argument and a secret build variable share a name, the plane rejects the deployment request with `400 OF_BUILD_ARG_SECRET_COLLISION` while enqueueing the build, before creating the deployment or build rows. This check cannot run when the build environment is saved, because build arguments arrive with each deployment. If the secret is added while a build is already queued, that build instead fails when it is claimed with the same error code. Rename either the argument or the secret and deploy again.
 
+## Features
+
+Administrators switch optional platform features for the installation on
+**Settings → Features** (`/settings/features`); team owners hide team-scoped
+primitives for their own teams in the **Team features** panel on `/workspace`.
+Navigation entries and pages owned by an off feature disappear, and direct links
+land on `/feature-off`. The registry, scopes, instance ceiling and API are
+described in [runtime settings](runtime-settings.md#feature-overrides) and on the
+docs site page `docs-site/src/content/docs/operations/features.md`.
+
 ## Browser Run
 
 The left navigation contains **Browser Run** on cells that report the `browser`
