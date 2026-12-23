@@ -9028,6 +9028,17 @@ DOCTOR_TEST_DB_PASSWORD='doctor-db-password-81d0c3'
 # Sat, 05 Dec 2026 12:00:00 GMT
 DOCTOR_TEST_NOW=1796472000
 
+# The host paths docker compose mounts without creating them
+# (scripts/upgrade/host-state.json), as a fresh install leaves them.
+doctor_test_host_state() {
+  local root=$1 secret
+  mkdir -p "$root/acme-ca" "$root/secrets" "$root/config/traefik-dynamic"
+  : >"$root/config/traefik.yml"
+  for secret in database_url postgres_password cloudflare_zone_api_token cloudflare_dns_api_token git_runner_token; do
+    printf 'fixture\n' >"$root/secrets/$secret"
+  done
+}
+
 doctor_test_fixture() {
   local name=$1
   use_isolated_install_paths "$name"
@@ -9047,6 +9058,7 @@ POSTGRES_PASSWORD="$DOCTOR_TEST_DB_PASSWORD"
 OPENFLARE_BACKUP_AGE_RECIPIENTS="age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqs3290gq"
 EOF_DOCTOR
   chmod 600 "$OPENFLARE_ENV_FILE"
+  doctor_test_host_state "$OPENFLARE_CONFIG_ROOT"
   DOCTOR_TEST_MEMINFO="$TEST_TMP/$name/meminfo"
   printf 'MemTotal:        4028248 kB\nMemFree:          512000 kB\nMemAvailable:    2048000 kB\n' >"$DOCTOR_TEST_MEMINFO"
 
@@ -9398,6 +9410,7 @@ test_doctor_healthy_install_passes() {
   doctor_test_expect_line '^PASS  trust +mode single-owner \(Standalone containers disabled\)' || return 1
   doctor_test_expect_line '^PASS  memory ' || return 1
   doctor_test_expect_line '^PASS  disk ' || return 1
+  doctor_test_expect_line '^PASS  host-state +8 host paths docker compose mounts are present' || return 1
   doctor_test_expect_line '^PASS  clock +clock skew 4s' || return 1
   doctor_test_expect_line '^PASS  dns +console console.example.com -> 203.0.113.10 \(this host\)' || return 1
   doctor_test_expect_line '^PASS  dns +worker wildcard openflare-doctor-probe.example.com' || return 1
@@ -9450,6 +9463,39 @@ test_doctor_reports_r2_stats() {
   doctor_test_run
   assert_eq 1 "$DOCTOR_TEST_RC" "R2 stats legacy exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
   doctor_test_expect_line '^FAIL  r2-stats +bucket old-media uses legacy physical id vrt-aaaaaaaaaaaaaaaaaaaaaaaaaa' || return 1
+}
+
+test_doctor_reports_host_state() {
+  test_begin 'doctor FAILs on host paths docker compose mounts but never creates'
+
+  doctor_test_fixture doctor-host-state-reconcile
+  rmdir -- "$OPENFLARE_CONFIG_ROOT/acme-ca"
+  rm -f -- "$OPENFLARE_CONFIG_ROOT/secrets/postgres_password"
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" "missing reconciled paths exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^FAIL  host-state +missing host paths an upgrade creates: acme-ca, secrets/postgres_password$' || return 1
+  doctor_test_expect_line '-> the next ofctl upgrade \(reconcile\) creates them' || return 1
+  if grep -Eq '^FAIL  host-state +missing host paths docker compose mounts' "$DOCTOR_TEST_OUT"; then
+    test_fail "reconciled paths were reported as operator-restored: $(cat "$DOCTOR_TEST_OUT")"
+    return 1
+  fi
+
+  doctor_test_fixture doctor-host-state-required
+  rm -f -- "$OPENFLARE_CONFIG_ROOT/secrets/database_url" "$OPENFLARE_CONFIG_ROOT/config/traefik.yml"
+  rm -rf -- "$OPENFLARE_CONFIG_ROOT/acme-ca"
+  ln -s "$OPENFLARE_CONFIG_ROOT/config" "$OPENFLARE_CONFIG_ROOT/acme-ca"
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" "missing required paths exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^FAIL  host-state +missing host paths docker compose mounts: secrets/database_url, OPENFLARE_TRAEFIK_STATIC_CONFIG$' || return 1
+  doctor_test_expect_line '-> restore them from a backup of the config root' || return 1
+  doctor_test_expect_line '^FAIL  host-state +missing host paths an upgrade creates: acme-ca$' || return 1
+
+  # The git runner token is only mounted from the config root on git-deploy installs.
+  doctor_test_fixture doctor-host-state-no-gitdeploy
+  sed -i.bak -e 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=tls/' "$OPENFLARE_ENV_FILE"
+  rm -f -- "$OPENFLARE_CONFIG_ROOT/secrets/git_runner_token"
+  doctor_test_run
+  doctor_test_expect_line '^PASS  host-state +7 host paths docker compose mounts are present' || return 1
 }
 
 test_doctor_rendered_cell_config_drift() {
@@ -12368,6 +12414,7 @@ INSTALLER_TESTS=(
   test_doctor_cli_parsing
   test_doctor_healthy_install_passes
   test_doctor_reports_r2_stats
+  test_doctor_reports_host_state
   test_doctor_rendered_cell_config_drift
   test_doctor_reports_standalone_public_tcp
   test_doctor_reports_builds_profile
