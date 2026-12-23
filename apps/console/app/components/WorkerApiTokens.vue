@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { useI18n } from '~/composables/useI18n'
 const props = defineProps<{ cell: string; team: string; worker: string }>()
+const { t, locale } = useI18n()
 const path =
   '/api/v1/cells/' +
   encodeURIComponent(props.cell) +
@@ -9,11 +11,14 @@ const path =
   '/workers/' +
   encodeURIComponent(props.worker) +
   '/api-tokens'
-const grants = [
-  ['logs:read', 'Read logs'],
-  ['metrics:read', 'Read metrics'],
-  ['code:deploy', 'Deploy code'],
-] as const
+const grants = computed(
+  () =>
+    [
+      ['logs:read', t('workerApiTokens.scope.logsRead')],
+      ['metrics:read', t('workerApiTokens.scope.metricsRead')],
+      ['code:deploy', t('workerApiTokens.scope.codeDeploy')],
+    ] as const
+)
 type RecordInfo = {
   id: string
   label: string
@@ -102,18 +107,20 @@ async function revoke(id: string) {
 <template>
   <details class="card pnl tokens" @toggle="toggle"
     ><summary
-      ><span>Worker API tokens</span
-      ><span class="pnl-sub">Scoped tokens for logs, metrics and deploys</span></summary
+      ><span>{{ t('workerApiTokens.title') }}</span
+      ><span class="pnl-sub">{{ t('workerApiTokens.subtitle') }}</span></summary
     >
     <form class="pnl-form" @submit.prevent="issue"
       ><fieldset :disabled="pending || !!secret" class="control-row tok-fields">
         <label class="control-field"
-          >Token label <input v-model.trim="label" required maxlength="80"
+          >{{ t('workerApiTokens.label') }} <input v-model.trim="label" required maxlength="80"
         /></label>
         <label class="control-field"
-          >Expires in
+          >{{ t('workerApiTokens.expiresIn') }}
           <UiSelect v-model.number="days"
-            ><option v-for="n in [7, 30, 90]" :key="n" :value="n">{{ n }} days</option></UiSelect
+            ><option v-for="n in [7, 30, 90]" :key="n" :value="n">{{
+              t('workerApiTokens.days', { count: n })
+            }}</option></UiSelect
           ></label
         >
         <div class="tok-scopes">
@@ -122,31 +129,38 @@ async function revoke(id: string) {
           >
         </div>
         <p class="muted" style="font-size: 12.5px; margin: 0">
-          The Deploy code scope also covers this Worker's deploy hook (<span class="mono"
-            >POST …/workers/{{ worker }}/deploy-hook</span
-          >).
+          <I18nText keypath="workerApiTokens.deployHookNote"
+            ><template #endpoint
+              ><span class="mono">POST …/workers/{{ worker }}/deploy-hook</span></template
+            ></I18nText
+          >
         </p>
-        <UiButton variant="primary" type="submit" :disabled="!label || !selected.length"
-          >Create token</UiButton
-        >
+        <UiButton variant="primary" type="submit" :disabled="!label || !selected.length">{{
+          t('workerApiTokens.create')
+        }}</UiButton>
       </fieldset></form
     >
     <div v-if="secret" class="pnl-secret"
       ><label class="control-field"
-        >New token · shown once <input class="mono" readonly :value="secret" autocomplete="off"
+        >{{ t('workerApiTokens.newToken') }}
+        <input class="mono" readonly :value="secret" autocomplete="off"
       /></label>
       <div class="pnl-acts tok-secret-acts"
         ><UiButton size="sm" @click="copy(secret)"
-          ><UiIcon name="copy" :size="12" />Copy token</UiButton
-        ><UiButton size="sm" variant="primary" @click="dismissSecret">Done</UiButton></div
+          ><UiIcon name="copy" :size="12" />{{ t('workerApiTokens.copy') }}</UiButton
+        ><UiButton size="sm" variant="primary" @click="dismissSecret">{{
+          t('adminApiKeys.done')
+        }}</UiButton></div
       ></div
     >
     <p v-if="error" role="alert">{{ error }}</p>
     <table v-if="tokens.length" class="tbl"
       ><thead
         ><tr
-          ><th>Label</th><th>Permissions</th><th>Expiry</th
-          ><th class="tok-right" aria-label="Actions"></th></tr
+          ><th>{{ t('workerApiTokens.col.label') }}</th
+          ><th>{{ t('workerApiTokens.col.permissions') }}</th
+          ><th>{{ t('workerApiTokens.col.expiry') }}</th
+          ><th class="tok-right" :aria-label="t('common.actions')"></th></tr
       ></thead>
       <tbody
         ><tr v-for="r in tokens" :key="r.id"
@@ -156,28 +170,30 @@ async function revoke(id: string) {
             ><span class="tok-scopes-list"
               ><UiBadge v-for="s in r.scopes" :key="s" tone="neu">{{ s }}</UiBadge></span
             ></td
-          ><td>{{ new Date(r.expiresAt).toLocaleDateString() }}</td>
-          <td v-if="r.revokedAt" class="tok-right"><UiBadge tone="err" dot>Revoked</UiBadge></td
+          ><td>{{ new Date(r.expiresAt).toLocaleDateString(locale) }}</td>
+          <td v-if="r.revokedAt" class="tok-right"
+            ><UiBadge tone="err" dot>{{ t('workspace.teamMembership.revoked') }}</UiBadge></td
           ><td v-else-if="Date.parse(r.expiresAt) <= Date.now()" class="tok-right"
-            ><UiBadge tone="warn" dot>Expired</UiBadge></td
+            ><UiBadge tone="warn" dot>{{ t('workerApiTokens.expired') }}</UiBadge></td
           >
           <td v-else-if="confirm === r.id" class="tok-right"
             ><span class="pnl-acts tok-row-acts"
-              ><UiButton size="sm" class="danger" :disabled="pending" @click="revoke(r.id)"
-                >Confirm revoke</UiButton
-              ><UiButton size="sm" @click="confirm = ''">Cancel</UiButton></span
+              ><UiButton size="sm" class="danger" :disabled="pending" @click="revoke(r.id)">{{
+                t('sessions.confirmRevoke')
+              }}</UiButton
+              ><UiButton size="sm" @click="confirm = ''">{{ t('common.cancel') }}</UiButton></span
             ></td
           >
           <td v-else class="tok-right"
-            ><UiButton size="sm" class="danger" :disabled="pending" @click="confirm = r.id"
-              >Revoke</UiButton
-            ></td
+            ><UiButton size="sm" class="danger" :disabled="pending" @click="confirm = r.id">{{
+              t('sessions.revoke')
+            }}</UiButton></td
           >
         </tr></tbody
       ></table
     >
-    <UiSkeleton v-else-if="!loaded && !error" :lines="3" label="Loading API tokens…" />
-    <p v-else-if="loaded && !error" class="pnl-empty">No API tokens yet.</p>
+    <UiSkeleton v-else-if="!loaded && !error" :lines="3" :label="t('workerApiTokens.loading')" />
+    <p v-else-if="loaded && !error" class="pnl-empty">{{ t('workerApiTokens.empty') }}</p>
   </details>
 </template>
 <style scoped>

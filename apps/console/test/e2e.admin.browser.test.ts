@@ -1231,7 +1231,7 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     await expect.poll(() => secretBox.count()).toBe(0)
     expect(await grants()).toEqual([{ team_id: team, role: 'deployer' }])
     const memberRow = card.locator('tbody tr', { hasText: login })
-    await expect.poll(() => memberRow.textContent()).toContain(`${team} · deployer`)
+    await expect.poll(() => memberRow.textContent()).toContain(`${team} · Deployer`)
 
     // ---- row select fills the form from the table
     await loginInput.fill('')
@@ -1248,7 +1248,7 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     // ---- change role and save
     await card.getByLabel('Team role').selectOption('viewer')
     await card.getByRole('button', { name: 'Save team role' }).click()
-    await expect.poll(() => memberRow.textContent()).toContain(`${team} · viewer`)
+    await expect.poll(() => memberRow.textContent()).toContain(`${team} · Viewer`)
     expect(await grants()).toEqual([{ team_id: team, role: 'viewer' }])
 
     // ---- rotate credential (confirmed in an alert dialog)

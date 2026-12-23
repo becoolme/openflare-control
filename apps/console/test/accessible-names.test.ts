@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { en } from '~/locales/en'
 
 const read = (rel: string) => readFileSync(join(process.cwd(), rel), 'utf8')
 
@@ -28,9 +29,12 @@ describe('repeated row-menu buttons name their row', () => {
 describe('repeated remove and dismiss buttons name their target', () => {
   it('SecurityTwoFactor names each passkey and the authenticator app', () => {
     const component = read('app/components/SecurityTwoFactor.vue')
-    expect(component).toContain(':aria-label="`Remove passkey ${pk.nickname}`"')
-    expect(component).toContain(':aria-label="`Rename passkey ${pk.nickname}`"')
-    expect(component).toContain('aria-label="Remove authenticator app"')
+    expect(component).toContain(`:aria-label="t('twoFactor.removeAria', { name: pk.nickname })"`)
+    expect(component).toContain(`:aria-label="t('twoFactor.renameAria', { name: pk.nickname })"`)
+    expect(component).toContain(`:aria-label="t('twoFactor.removeTotp')"`)
+    expect(en['twoFactor.removeAria']).toBe('Remove passkey {name}')
+    expect(en['twoFactor.renameAria']).toBe('Rename passkey {name}')
+    expect(en['twoFactor.removeTotp']).toBe('Remove authenticator app')
   })
 
   it('AdvisoryNotice names each banner by its advisory title', () => {

@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import UiButton from '~/components/ui/Button.vue'
 import UiBadge from '~/components/ui/Badge.vue'
+import I18nText from '~/components/I18nText.vue'
 import { requestStepUp, useStepUp, type StepUpChallenge } from '~/composables/useStepUp'
 
 const api = vi.fn()
@@ -38,7 +39,7 @@ const StepUpDialog = (await import('~/components/StepUpDialog.vue')).default
 const SecurityStepUp = (await import('~/components/SecurityStepUp.vue')).default
 
 const global = {
-  components: { UiButton, UiBadge },
+  components: { UiButton, UiBadge, I18nText },
   stubs: { teleport: true, UiIcon: true, UiSkeleton: true },
 }
 
@@ -82,10 +83,14 @@ describe('StepUpDialog', () => {
     api.mockResolvedValue({ purpose: 'step_up', stepUpToken: 'ofsu_tok' })
     await dialog.get('form').trigger('submit')
     await flushPromises()
-    expect(proof).toHaveBeenCalledWith('step_up', {
-      action: 'workers.delete',
-      resource: '/api/v1/cells/c1/teams/t1/workers/app',
-    })
+    expect(proof).toHaveBeenCalledWith(
+      'step_up',
+      {
+        action: 'workers.delete',
+        resource: '/api/v1/cells/c1/teams/t1/workers/app',
+      },
+      expect.any(Function)
+    )
     expect(api).toHaveBeenCalledWith('/api/v1/auth/verify', {
       method: 'POST',
       body: {

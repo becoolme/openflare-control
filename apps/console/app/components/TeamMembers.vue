@@ -110,14 +110,19 @@ async function runChange(action: ChangeAction, name: string, teamId: string) {
       secret.value = result.credential
     } else if (action === 'save') {
       await consoleApi(grantPath, { method: 'PUT', body: { role: role.value } })
-      note.value = `Role saved for ${name} in ${teamId}.`
+      note.value = t('teamMembers.roleSaved', { name, team: teamId })
     } else {
       await consoleApi(action === 'remove' ? grantPath : accountPath, { method: 'DELETE' })
       note.value =
-        action === 'remove' ? `Removed ${name} from ${teamId}.` : `Revoked all access for ${name}.`
+        action === 'remove'
+          ? t('teamMembers.removed', { name, team: teamId })
+          : t('teamMembers.revokedAll', { name })
     }
     await reload()
   })
+}
+function roleLabel(r: string) {
+  return r === 'viewer' || r === 'deployer' || r === 'owner' ? t(`teamMembers.role.${r}`) : r
 }
 watch([team, selected], () => {
   role.value = selected.value?.grants[team.value] ?? 'viewer'
@@ -127,8 +132,8 @@ watch([team, selected], () => {
   <details class="card members" @toggle="toggle"
     ><summary
       ><span class="tm-ttl"
-        ><span class="tm-title">Team members</span
-        ><span class="muted tm-sub">Console logins and the role each one holds per team</span></span
+        ><span class="tm-title">{{ t('teamMembers.title') }}</span
+        ><span class="muted tm-sub">{{ t('teamMembers.subtitle') }}</span></span
       ><UiBadge v-if="loaded" tone="neu">{{ members.length }}</UiBadge></summary
     >
     <div class="tm-body">
@@ -136,11 +141,11 @@ watch([team, selected], () => {
         ><fieldset :disabled="busy || !!secret">
           <div class="tm-fields">
             <label class="control-field"
-              >Member login
+              >{{ t('teamMembers.memberLogin') }}
               <input
                 v-model.trim="login"
                 required
-                placeholder="e.g. alice"
+                :placeholder="t('teamMembers.loginPlaceholder')"
                 autocomplete="off"
                 pattern="[a-z][a-z0-9_\-]{0,62}"
                 list="member-logins"
@@ -149,46 +154,57 @@ watch([team, selected], () => {
               ><option v-for="m in members" :key="m.login" :value="m.login"
             /></datalist>
             <label class="control-field"
-              >Membership team
+              >{{ t('teamMembers.membershipTeam') }}
               <UiSelect v-model="team" required
-                ><option v-for="t in teams" :key="t.teamId">{{ t.teamId }}</option></UiSelect
+                ><option v-for="tm in teams" :key="tm.teamId">{{ tm.teamId }}</option></UiSelect
               ></label
             >
             <label class="control-field"
-              >Team role
+              >{{ t('teamMembers.teamRole') }}
               <UiSelect v-model="role"
-                ><option value="viewer">Viewer</option><option value="deployer">Deployer</option
-                ><option value="owner">Owner</option></UiSelect
+                ><option value="viewer">{{ t('teamMembers.role.viewer') }}</option
+                ><option value="deployer">{{ t('teamMembers.role.deployer') }}</option
+                ><option value="owner">{{ t('teamMembers.role.owner') }}</option></UiSelect
               ></label
             >
             <UiButton
               variant="primary"
               type="submit"
               :disabled="!team || !login || !!selected?.revokedAt"
-              >{{ selected ? 'Save team role' : 'Create member' }}</UiButton
+              >{{ selected ? t('teamMembers.saveRole') : t('teamMembers.createMember') }}</UiButton
             >
           </div>
           <div v-if="selected && !selected.revokedAt" class="tm-acts">
             <span class="muted"
-              >Account <b class="mono">{{ selected.login }}</b></span
+              ><I18nText keypath="teamMembers.account"
+                ><template #login
+                  ><b class="mono">{{ selected.login }}</b></template
+                ></I18nText
+              ></span
             >
             <span class="tm-grow"></span>
-            <UiButton v-if="selected.grants[team]" size="sm" type="button" @click="change('remove')"
-              >Remove from team</UiButton
+            <UiButton
+              v-if="selected.grants[team]"
+              size="sm"
+              type="button"
+              @click="change('remove')"
+              >{{ t('teamMembers.removeFromTeam') }}</UiButton
             >
             <UiButton size="sm" type="button" @click="change('rotate')"
-              ><UiIcon name="redo" :size="12" />Rotate credential</UiButton
+              ><UiIcon name="redo" :size="12" />{{ t('teamMembers.rotate') }}</UiButton
             >
-            <UiButton size="sm" type="button" class="tm-danger" @click="change('revoke')"
-              >Revoke all access</UiButton
-            >
+            <UiButton size="sm" type="button" class="tm-danger" @click="change('revoke')">{{
+              t('teamMembers.revokeAll')
+            }}</UiButton>
           </div>
         </fieldset></form
       >
       <div v-if="secret" class="tm-secret">
         <label class="control-field"
           ><span class="tm-lbl"
-            ><UiIcon name="key" :size="13" />Login credential for {{ subject }} · shown once</span
+            ><UiIcon name="key" :size="13" />{{
+              t('teamMembers.credentialFor', { name: subject })
+            }}</span
           ><input
             class="mono"
             readonly
@@ -197,17 +213,25 @@ watch([team, selected], () => {
             @focus="($event.target as HTMLInputElement).select()"
         /></label>
         <div class="tm-secret-acts">
-          <span class="muted">Copy it now — it cannot be shown again.</span>
+          <span class="muted">{{ t('teamMembers.copyNow') }}</span>
           <span class="tm-grow"></span>
-          <UiButton size="sm" @click="copy(secret)"><UiIcon name="copy" :size="12" />Copy</UiButton>
-          <UiButton size="sm" variant="primary" @click="secret = ''">Done</UiButton>
+          <UiButton size="sm" @click="copy(secret)"
+            ><UiIcon name="copy" :size="12" />{{ t('common.copy') }}</UiButton
+          >
+          <UiButton size="sm" variant="primary" @click="secret = ''">{{
+            t('adminApiKeys.done')
+          }}</UiButton>
         </div>
       </div>
       <p v-if="error" role="alert" class="tm-err">{{ error }}</p>
       <p v-else-if="note" role="status" class="tm-note">{{ note }}</p>
       <table v-if="members.length" class="tbl"
         ><thead
-          ><tr><th>Member</th><th>Teams and roles</th><th class="tm-st">Status</th></tr></thead
+          ><tr
+            ><th>{{ t('workspace.teamMembership.member') }}</th
+            ><th>{{ t('teamMembers.teamsAndRoles') }}</th
+            ><th class="tm-st">{{ t('common.status') }}</th></tr
+          ></thead
         ><tbody>
           <tr
             v-for="m in members"
@@ -226,20 +250,20 @@ watch([team, selected], () => {
                   v-for="(r, teamId) in m.grants"
                   :key="teamId"
                   :tone="r === 'owner' ? 'warn' : r === 'deployer' ? 'info' : 'neu'"
-                  >{{ teamId }} · {{ r }}</UiBadge
+                  >{{ teamId }} · {{ roleLabel(r) }}</UiBadge
                 ></span
-              ><span v-else class="muted">No teams</span></td
+              ><span v-else class="muted">{{ t('teamMembers.noTeams') }}</span></td
             ><td class="tm-st"
               ><UiBadge :tone="m.revokedAt ? 'err' : 'ok'" dot>{{
-                m.revokedAt ? 'Revoked' : 'Active'
+                m.revokedAt
+                  ? t('workspace.teamMembership.revoked')
+                  : t('workspace.teamMembership.active')
               }}</UiBadge></td
             ></tr
           >
         </tbody></table
       >
-      <p v-else-if="loaded" class="muted tm-empty"
-        >No members yet — create the first login above.</p
-      >
+      <p v-else-if="loaded" class="muted tm-empty">{{ t('teamMembers.empty') }}</p>
       <UiSkeleton v-else-if="!error" :lines="3" />
     </div>
     <UiDialog
