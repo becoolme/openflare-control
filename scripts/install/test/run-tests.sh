@@ -10362,6 +10362,10 @@ test_ofctl_version_and_shim_dispatch() {
     test_fail 'rollback is not recognised as an ofctl subcommand'
     return 1
   fi
+  if ! installer_ofctl_subcommand ext; then
+    test_fail 'ext is not recognised as an ofctl subcommand'
+    return 1
+  fi
   if ! installer_ofctl_subcommand config; then
     test_fail 'config is not recognised as an ofctl subcommand'
     return 1
@@ -11418,6 +11422,184 @@ test_ofctl_rollback_delegates_to_updater() {
     test_fail "rollback without the updater profile did not refuse: $(cat "$disabled_err")"
     return 1
   }
+}
+
+test_ofctl_ext_delegates_to_updater() {
+  test_begin 'ofctl ext install/upgrade/remove/list drive updater jobs with validated JSON'
+  local root digest image_a image_b
+  root=$(test_ofctl_fixture_installation ofctl-ext)
+  digest=$(printf 'a%.0s' {1..64})
+  image_a="registry.example.test/example/ext@sha256:$digest"
+  image_b="registry.example.test/example/ext@sha256:$(printf 'b%.0s' {1..64})"
+  local counter="$root/counter" post_body="$root/post-body" out
+  : >"$counter"
+  out=$(
+    installer_updater_exclusion_check() { return 0; }
+    ofctl_updater_require_container_or_die() { OFCTL_UPDATER_CONTAINER=ctr-updater; }
+    ofctl_updater_request() {
+      case "$1 $2" in
+        'POST /v1/extensions/install')
+          printf '%s' "$3" >"$OFCTL_TEST_POST_BODY"
+          printf '{"data":{"job":{"id":"ext-job-1","status":"QUEUED","kind":"extension.install"}}}'
+          ;;
+        'GET /v1/jobs/ext-job-1')
+          local count
+          count=$(wc -l <"$OFCTL_TEST_COUNTER" 2>/dev/null || printf 0)
+          if [[ $count -eq 0 ]]; then
+            printf '{"data":{"job":{"id":"ext-job-1","status":"RUNNING","step":"pull"}}}'
+          else
+            printf '{"data":{"job":{"id":"ext-job-1","status":"SUCCEEDED","step":"done"}}}'
+          fi
+          printf 'x\n' >>"$OFCTL_TEST_COUNTER"
+          ;;
+        *) return 1 ;;
+      esac
+    }
+    OFCTL_TEST_COUNTER=$counter
+    OFCTL_TEST_POST_BODY=$post_body
+    OFCTL_POLL_INTERVAL=0
+    ofctl_cmd_ext install sample-ext "$image_a" \
+      --scope kv:read,workers:write --scope kv:read \
+      --env FOO=bar \
+      --registry-username robot --registry-password-stdin \
+      --registry-server registry.example.test \
+      --config-root "$root/config" --env-file "$root/config/.env" <<<'registry-secret'
+  )
+  if [[ $out != *'extension install sample-ext: RUNNING (pull)'* || $out != *'extension install sample-ext succeeded'* ]]; then
+    test_fail "ext install did not stream the updater job: $out"
+    return 1
+  fi
+  if [[ $out == *registry-secret* ]]; then
+    test_fail 'ext install echoed the registry password'
+    return 1
+  fi
+  assert_eq \
+    "{\"id\":\"sample-ext\",\"image\":\"$image_a\",\"scopes\":[\"kv:read\",\"workers:write\"],\"env\":{\"FOO\":\"bar\"},\"registryAuth\":{\"username\":\"robot\",\"password\":\"registry-secret\",\"server\":\"registry.example.test\"}}" \
+    "$(cat "$post_body" 2>/dev/null || printf '')" \
+    'ext install did not send the exact install input' || return 1
+  rm -f -- "$root/config/.install.lock"
+
+  local list_json
+  list_json=$(
+    ofctl_updater_require_container_or_die() { OFCTL_UPDATER_CONTAINER=ctr-updater; }
+    ofctl_updater_request() {
+      [[ $1 == GET && $2 == /v1/extensions ]] || return 1
+      printf '{"data":{"extensions":[{"id":"sample-ext","image":"%s","scopes":["kv:read"],"service":"ext-sample-ext","installedAt":null,"updatedAt":null,"cleanupPending":null}]}}' "$OFCTL_TEST_IMAGE"
+    }
+    OFCTL_TEST_IMAGE=$image_a
+    ofctl_cmd_ext list --json --config-root "$root/config" --env-file "$root/config/.env"
+  )
+  if [[ $list_json != *'"id":"sample-ext"'* || $list_json != *'"service":"ext-sample-ext"'* ]]; then
+    test_fail "ext list --json did not print the updater response: $list_json"
+    return 1
+  fi
+
+  : >"$counter"
+  out=$(
+    installer_updater_exclusion_check() { return 0; }
+    ofctl_updater_require_container_or_die() { OFCTL_UPDATER_CONTAINER=ctr-updater; }
+    ofctl_updater_request() {
+      case "$1 $2" in
+        'POST /v1/extensions/upgrade')
+          printf '%s' "$3" >"$OFCTL_TEST_POST_BODY"
+          printf '{"data":{"job":{"id":"ext-job-2","status":"QUEUED"}}}'
+          ;;
+        'GET /v1/jobs/ext-job-2')
+          printf '{"data":{"job":{"id":"ext-job-2","status":"SUCCEEDED","step":"done"}}}\n'
+          ;;
+        *) return 1 ;;
+      esac
+    }
+    OFCTL_TEST_POST_BODY=$post_body
+    OFCTL_POLL_INTERVAL=0
+    ofctl_cmd_ext upgrade sample-ext "$image_b" \
+      --config-root "$root/config" --env-file "$root/config/.env"
+  )
+  [[ $out == *'extension upgrade sample-ext succeeded'* ]] || {
+    test_fail "ext upgrade did not stream the job: $out"
+    return 1
+  }
+  assert_eq "{\"id\":\"sample-ext\",\"image\":\"$image_b\"}" \
+    "$(cat "$post_body" 2>/dev/null || printf '')" \
+    'ext upgrade body drifted' || return 1
+  rm -f -- "$root/config/.install.lock"
+
+  out=$(
+    installer_updater_exclusion_check() { return 0; }
+    ofctl_updater_require_container_or_die() { OFCTL_UPDATER_CONTAINER=ctr-updater; }
+    ofctl_updater_request() {
+      case "$1 $2" in
+        'POST /v1/extensions/remove')
+          printf '%s' "$3" >"$OFCTL_TEST_POST_BODY"
+          printf '{"data":{"job":{"id":"ext-job-3","status":"QUEUED"}}}'
+          ;;
+        'GET /v1/jobs/ext-job-3')
+          printf '{"data":{"job":{"id":"ext-job-3","status":"SUCCEEDED","step":"done"}}}\n'
+          ;;
+        *) return 1 ;;
+      esac
+    }
+    OFCTL_TEST_POST_BODY=$post_body
+    OFCTL_POLL_INTERVAL=0
+    ofctl_cmd_ext remove sample-ext --purge \
+      --config-root "$root/config" --env-file "$root/config/.env"
+  )
+  [[ $out == *'extension remove sample-ext succeeded'* ]] || {
+    test_fail "ext remove did not stream the job: $out"
+    return 1
+  }
+  assert_eq '{"id":"sample-ext","purge":true}' \
+    "$(cat "$post_body" 2>/dev/null || printf '')" \
+    'ext remove body drifted' || return 1
+  rm -f -- "$root/config/.install.lock"
+
+  # Validation refuses malformed input before contacting the updater.
+  local err="$TEST_TMP/ofctl-ext-invalid.err" rc=0
+  (
+    trap - EXIT
+    ofctl_updater_request() { printf 'called\n' >"$TEST_TMP/ofctl-ext-invalid.called"; return 1; }
+    ofctl_cmd_ext install sample-ext "$image_a" \
+      --scope 'not a scope' \
+      --config-root "$root/config" --env-file "$root/config/.env"
+  ) >/dev/null 2>"$err" || rc=$?
+  assert_eq 65 "$rc" 'invalid scope exits as invalid input' || return 1
+  [[ ! -e "$TEST_TMP/ofctl-ext-invalid.called" ]] || {
+    test_fail 'a malformed ext install reached the updater'
+    return 1
+  }
+  grep -Fq 'invalid extension scope' "$err" || {
+    test_fail "invalid scope error missing: $(cat "$err")"
+    return 1
+  }
+  rm -f -- "$root/config/.install.lock"
+
+  # A failed extension job exits non-zero with E_EXTENSION_FAILED.
+  local failure_err="$TEST_TMP/ofctl-ext-failure.err" failure_rc=0
+  (
+    trap - EXIT
+    installer_updater_exclusion_check() { return 0; }
+    ofctl_updater_require_container_or_die() { OFCTL_UPDATER_CONTAINER=ctr-updater; }
+    ofctl_updater_request() {
+      case "$1 $2" in
+        'POST /v1/extensions/install')
+          printf '{"data":{"job":{"id":"ext-job-fail","status":"QUEUED"}}}'
+          ;;
+        'GET /v1/jobs/ext-job-fail')
+          printf '{"data":{"job":{"id":"ext-job-fail","status":"FAILED","step":"register","error":"did not register"}}}\n'
+          ;;
+        *) return 1 ;;
+      esac
+    }
+    OFCTL_POLL_INTERVAL=0
+    ofctl_cmd_ext install sample-ext "$image_a" --scope kv:read \
+      --config-root "$root/config" --env-file "$root/config/.env"
+  ) >/dev/null 2>"$failure_err" || failure_rc=$?
+  assert_eq 69 "$failure_rc" 'a failed extension job exits unavailable' || return 1
+  grep -Fq 'E_EXTENSION_FAILED' "$failure_err" || {
+    test_fail "failed extension job did not report E_EXTENSION_FAILED: $(cat "$failure_err")"
+    return 1
+  }
+  rm -f -- "$root/config/.install.lock"
 }
 
 test_ofctl_json_field_parsing() {
@@ -12734,6 +12916,7 @@ INSTALLER_TESTS=(
   test_ofctl_upgrade_delegates_to_updater
   test_ofctl_upgrade_concurrent_job_refusal
   test_ofctl_rollback_delegates_to_updater
+  test_ofctl_ext_delegates_to_updater
   test_ofctl_bootstrap_installs_and_execs
   test_acme_json_import_inputs
 )

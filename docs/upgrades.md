@@ -852,6 +852,38 @@ of the deployment returns to the previous release; the image pin and the
 running sidecar therefore disagree until the updater is recreated manually or
 on a later release. The console action is a later slice.
 
+## Extensions as Compose services
+
+The updater installs, upgrades and removes out-of-process extensions as extra
+Compose services through the same job engine. Each mutation is an updater job
+(`extension.install`, `extension.upgrade` or `extension.remove`) behind the
+existing bearer token and active/interrupted job gates:
+
+```text
+POST /v1/extensions/install   { id, image, scopes, registryAuth?, env? }
+POST /v1/extensions/upgrade   { id, image, registryAuth? }
+POST /v1/extensions/remove    { id, purge? }
+GET  /v1/extensions
+```
+
+`image` must be digest-only (`repo@sha256:<64 hex>`); mutable tags are refused.
+The generated override for `ext-<id>` runs on the internal `extensions` network
+(no egress, no host ports), drops all capabilities, sets `no-new-privileges`,
+uses a read-only root filesystem with a bounded `/tmp` tmpfs and resource
+limits, carries no Docker socket or bind mounts, and leaves the image's own
+HEALTHCHECK in effect. The extension credential is mounted as a Compose secret
+file rather than an environment value or the override file. Optional per-
+extension registry credentials are encrypted at rest in the updater state
+volume and never appear in job records or logs.
+
+`ofctl ext install|upgrade|remove|list` is the terminal front end. A failed
+install stops and removes the service, deletes the override, credential file
+and stored registry auth, and revokes the credential. A failed upgrade restores
+the previous override and re-creates the previous service. Removing an
+extension revokes its credential and keeps `extensions/<id>/config` unless
+`--purge` is passed. Core release upgrades only reconcile base Compose services,
+so installed extension containers are preserved.
+
 ## Interrupted jobs and the acknowledgment gate
 
 If the updater process dies while a job is active — host reboot, daemon

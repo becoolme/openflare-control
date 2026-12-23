@@ -116,6 +116,15 @@ Commands:
   rollback [--to TAG]             start the updater's rollback job to the
                                   previous release of the latest succeeded
                                   update and stream it
+  ext list [--json]               list installed extensions
+  ext install ID IMAGE --scope S [--env K=V]... [--registry-username U
+                                  --registry-password-stdin [--registry-server H]]
+                                  install a digest-pinned extension as a Compose service
+  ext upgrade ID IMAGE [--registry-username U --registry-password-stdin
+                                  [--registry-server H]]
+                                  upgrade an installed extension to a new digest
+  ext remove ID [--purge]         stop and remove an extension, revoke its
+                                  credential and keep its config unless --purge
   repair-updater                  repair only the updater container
   config get KEY                  print one non-secret configuration value
   config set KEY VALUE            change one non-secret value through the
@@ -151,8 +160,8 @@ Common options:
   --help                          show this help
 
 `ofctl` refuses to manage an installation pinned to a different release,
-except for `upgrade`, `rollback`, `doctor` and `status`. Every mutating command
-takes the installer lock and honours the updater-exclusion check.
+except for `upgrade`, `rollback`, `ext`, `doctor` and `status`. Every mutating
+command takes the installer lock and honours the updater-exclusion check.
 USAGE
 }
 
@@ -1727,10 +1736,11 @@ ofctl_updater_request_script() {
 const { readFileSync } = require('node:fs')
 
 async function main() {
-  const [method, path, body] = process.argv.slice(1)
+  const [method, path, bodyMode] = process.argv.slice(1)
   const tokenFile = process.env.OPENFLARE_UPDATER_TOKEN_FILE || '/run/secrets/openflare_updater_token'
   const token = readFileSync(tokenFile, 'utf8').trim()
   if (!token) throw new Error('updater token secret is empty')
+  const body = bodyMode === 'stdin' ? readFileSync(0, 'utf8') : ''
   const headers = { authorization: `Bearer ${token}` }
   // Bound every request: an updater whose event loop accepts the connection
   // but never answers must fail the call (and with it the upgrade/rollback
@@ -1758,8 +1768,15 @@ JS
 ofctl_updater_request() {
   local method=$1 path=$2 body=${3:-} script out rc=0
   script=$(ofctl_updater_request_script)
-  out=$(installer_controlled_docker exec "$OFCTL_UPDATER_CONTAINER" \
-    node -e "$script" "$method" "$path" "$body" 2>/dev/null) || rc=$?
+  # Request bodies can carry credentials (registry auth, environment values).
+  # Pipe them through stdin so they never appear in host or container argv.
+  if [[ -n $body ]]; then
+    out=$(printf '%s' "$body" | installer_controlled_docker exec -i "$OFCTL_UPDATER_CONTAINER" \
+      node -e "$script" "$method" "$path" stdin 2>/dev/null) || rc=$?
+  else
+    out=$(installer_controlled_docker exec "$OFCTL_UPDATER_CONTAINER" \
+      node -e "$script" "$method" "$path" '' 2>/dev/null) || rc=$?
+  fi
   printf '%s' "$out"
   return "$rc"
 }
@@ -1976,6 +1993,9 @@ ofctl_updater_stream_job_or_die() {
   if [[ $action == rollback ]]; then
     failure_code=E_ROLLBACK_FAILED
     timeout_code=E_ROLLBACK_TIMEOUT
+  elif [[ $action == extension* ]]; then
+    failure_code=E_EXTENSION_FAILED
+    timeout_code=E_EXTENSION_TIMEOUT
   fi
   while :; do
     rc=0
@@ -2197,6 +2217,290 @@ ofctl_cmd_rollback() {
   ofctl_updater_stream_job_or_die "$job_id" "$target" rollback
 }
 
+# --------------------------------------------------------------- extensions
+
+ofctl_ext_scopes_json() {
+  local raw=$1 out='' seen='' part
+  local -a parts=()
+  IFS=',' read -r -a parts <<<"$raw"
+  for part in "${parts[@]}"; do
+    part=${part//[[:space:]]/}
+    [[ -n $part ]] || die_input 'E_EXTENSION_INPUT' 'extension scopes must not be empty'
+    [[ $part == '*' || $part =~ ^[a-z0-9][a-z0-9-]*:(read|write)$ ]] || \
+      die_input 'E_EXTENSION_INPUT' "invalid extension scope: $part (use * or <resource>:read / <resource>:write)"
+    [[ ",$seen," == *",$part,"* ]] && continue
+    seen+="${seen:+,}$part"
+    if [[ -n $out ]]; then out+=','; fi
+    out+="\"$(ofctl_json_escape "$part")\""
+  done
+  [[ -n $out ]] || die_input 'E_EXTENSION_INPUT' 'at least one --scope is required'
+  printf '[%s]' "$out"
+}
+
+ofctl_ext_env_json() {
+  local pair key value out='' first=1
+  local -a pairs=("$@")
+  for pair in "${pairs[@]}"; do
+    [[ $pair == *=* ]] || die_input 'E_EXTENSION_INPUT' "--env requires KEY=VALUE: $pair"
+    key=${pair%%=*}
+    value=${pair#*=}
+    [[ $key =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || \
+      die_input 'E_EXTENSION_INPUT' "invalid --env variable name: $key"
+    case $key in
+      OPENFLARE_EXTENSION_ID|OPENFLARE_EXTENSION_CREDENTIAL_FILE|PLANE_URL)
+        die_input 'E_EXTENSION_INPUT' "environment variable $key is reserved for the updater"
+        ;;
+    esac
+    if ((first == 0)); then out+=','; fi
+    first=0
+    out+="\"$key\":\"$(ofctl_json_escape "$value")\""
+  done
+  printf '{%s}' "$out"
+}
+
+ofctl_ext_registry_auth_json() {
+  local username=$1 password=$2 server=${3:-}
+  [[ -n $username || -n $password || -n $server ]] || return 0
+  [[ -n $username ]] || die_input 'E_EXTENSION_INPUT' '--registry-password-stdin requires --registry-username'
+  [[ -n $password ]] || die_input 'E_EXTENSION_INPUT' '--registry-username requires --registry-password-stdin'
+  [[ $username != *$'\n'* && $username != *$'\r'* ]] || \
+    die_input 'E_EXTENSION_INPUT' 'registry username must be single-line'
+  local json
+  json=",\"registryAuth\":{\"username\":\"$(ofctl_json_escape "$username")\",\"password\":\"$(ofctl_json_escape "$password")\""
+  if [[ -n $server ]]; then
+    [[ $server =~ ^[A-Za-z0-9][A-Za-z0-9._:/-]*$ && $server != *..* ]] || \
+      die_input 'E_EXTENSION_INPUT' "invalid --registry-server: $server"
+    json+=",\"server\":\"$(ofctl_json_escape "$server")\""
+  fi
+  json+='}'
+  printf '%s' "$json"
+}
+
+ofctl_ext_read_registry_password_or_die() {
+  local password=''
+  IFS= read -r password || password=''
+  password=${password%$'\r'}
+  [[ -n $password ]] || die_input 'E_EXTENSION_INPUT' 'registry password on stdin is empty'
+  printf '%s' "$password"
+}
+
+ofctl_updater_start_extension_job_or_die() {
+  local action=$1 body=$2 context=$3 response rc=0 job_id
+  response=$(ofctl_updater_request POST "/v1/extensions/$action" "$body") || rc=$?
+  if ((rc != 0)); then
+    ofctl_updater_api_failure_or_die "$context" "$response" "$rc"
+  fi
+  job_id=$(ofctl_json_string_field "$response" id) || job_id=''
+  if [[ -z $job_id ]]; then
+    die_unavailable 'E_UPDATER_API' \
+      "the updater accepted the extension $action job but returned no job id: ${response:0:200}"
+  fi
+  printf '%s' "$job_id"
+}
+
+ofctl_ext_print_list() {
+  local response=$1
+  if ((OFCTL_JSON == 1)); then
+    printf '%s\n' "$response"
+    return 0
+  fi
+  if command_exists node; then
+    if printf '%s' "$response" | node -e '
+let raw = ""
+process.stdin.on("data", (chunk) => { raw += chunk })
+process.stdin.on("end", () => {
+  const doc = JSON.parse(raw)
+  const list = doc?.data?.extensions ?? doc?.extensions
+  if (!Array.isArray(list)) process.exit(2)
+  if (list.length === 0) {
+    process.stdout.write("(none)\n")
+    return
+  }
+  for (const ext of list) {
+    const scopes = Array.isArray(ext.scopes) ? ext.scopes.join(",") : ""
+    process.stdout.write(`${ext.id}\t${ext.image}\t${scopes}\n`)
+  }
+})'; then
+      return 0
+    fi
+    die_unavailable 'E_UPDATER_API' "the updater returned an unreadable extension list: ${response:0:200}"
+  fi
+  printf '%s\n' "$response"
+}
+
+ofctl_cmd_ext() {
+  ofctl_parse_options "$@"
+  set -- "${OFCTL_ARGS[@]}"
+  (($#)) || die_usage 'E_CLI' 'ext requires list, install, upgrade or remove'
+  local subcommand=$1
+  shift
+  case $subcommand in
+    list) ;;
+    install|upgrade|remove) ;;
+    *) die_usage 'E_CLI' 'ext requires list, install, upgrade or remove' ;;
+  esac
+
+  local id='' image='' scopes_csv='' registry_username='' registry_password_stdin=0 registry_server=''
+  local purge=0
+  local -a env_pairs=()
+  while (($#)); do
+    case $1 in
+      --scope)
+        [[ $subcommand == install ]] || die_usage 'E_CLI' '--scope belongs to ext install'
+        shift
+        (($#)) || die_usage 'E_CLI' '--scope requires a value'
+        if [[ -n $scopes_csv ]]; then scopes_csv+=",$1"; else scopes_csv=$1; fi
+        ;;
+      --scope=*)
+        [[ $subcommand == install ]] || die_usage 'E_CLI' '--scope belongs to ext install'
+        if [[ -n $scopes_csv ]]; then scopes_csv+=",${1#*=}"; else scopes_csv=${1#*=}; fi
+        ;;
+      --env)
+        [[ $subcommand == install ]] || die_usage 'E_CLI' '--env belongs to ext install'
+        shift
+        (($#)) || die_usage 'E_CLI' '--env requires KEY=VALUE'
+        env_pairs+=("$1")
+        ;;
+      --env=*)
+        [[ $subcommand == install ]] || die_usage 'E_CLI' '--env belongs to ext install'
+        env_pairs+=("${1#*=}")
+        ;;
+      --registry-username)
+        shift
+        (($#)) || die_usage 'E_CLI' '--registry-username requires a value'
+        registry_username=$1
+        ;;
+      --registry-username=*)
+        registry_username=${1#*=}
+        ;;
+      --registry-password-stdin)
+        registry_password_stdin=1
+        ;;
+      --registry-server)
+        shift
+        (($#)) || die_usage 'E_CLI' '--registry-server requires a value'
+        registry_server=$1
+        ;;
+      --registry-server=*)
+        registry_server=${1#*=}
+        ;;
+      --purge)
+        [[ $subcommand == remove ]] || die_usage 'E_CLI' '--purge belongs to ext remove'
+        purge=1
+        ;;
+      -*)
+        die_usage 'E_CLI' "unknown option: $1"
+        ;;
+      *)
+        if [[ -z $id ]]; then
+          id=$1
+        elif [[ -z $image ]]; then
+          image=$1
+        else
+          die_usage 'E_CLI' "unexpected positional argument: $1"
+        fi
+        ;;
+    esac
+    shift
+  done
+
+  if [[ $subcommand == list ]]; then
+    [[ -z $id && -z $image && -z $registry_username && $registry_password_stdin == 0 && -z $registry_server ]] || \
+      die_usage 'E_CLI' 'ext list takes no positional arguments'
+    ofctl_init
+    installation_load_or_die
+    if ! installation_updater_enabled; then
+      die_input 'E_UPDATER_DISABLED' \
+        'this installation does not have the updater enabled; enable it with: ofctl install --reconfigure --enable-updater'
+    fi
+    ofctl_updater_require_container_or_die
+    local response rc=0
+    response=$(ofctl_updater_request GET /v1/extensions) || rc=$?
+    if ((rc != 0)); then
+      ofctl_updater_api_failure_or_die 'unable to list extensions' "$response" "$rc"
+    fi
+    ofctl_ext_print_list "$response"
+    return 0
+  fi
+
+  [[ -n $id ]] || die_usage 'E_CLI' "ext $subcommand requires an extension id"
+  if [[ $subcommand == install || $subcommand == upgrade ]]; then
+    [[ -n $image ]] || die_usage 'E_CLI' "ext $subcommand requires an extension id and digest-pinned image"
+  else
+    [[ -z $image ]] || die_usage 'E_CLI' 'ext remove takes only an extension id'
+  fi
+  if [[ $subcommand == install ]]; then
+    [[ -n $scopes_csv ]] || die_input 'E_EXTENSION_INPUT' 'ext install requires at least one --scope'
+  fi
+  if [[ $subcommand == remove && ( -n $registry_username || $registry_password_stdin == 1 || -n $registry_server ) ]]; then
+    die_usage 'E_CLI' 'registry options belong to ext install and ext upgrade'
+  fi
+  if [[ -n $registry_server && $registry_password_stdin == 0 ]]; then
+    die_input 'E_EXTENSION_INPUT' '--registry-server requires --registry-username and --registry-password-stdin'
+  fi
+  if [[ $registry_password_stdin == 1 && -z $registry_username ]]; then
+    die_input 'E_EXTENSION_INPUT' '--registry-password-stdin requires --registry-username'
+  fi
+  if [[ -n $registry_username && $registry_password_stdin == 0 ]]; then
+    die_input 'E_EXTENSION_INPUT' '--registry-username requires --registry-password-stdin'
+  fi
+  # Validate input before touching the installation lock or the updater.
+  if [[ $subcommand == install ]]; then
+    ofctl_ext_scopes_json "$scopes_csv" >/dev/null
+    if ((${#env_pairs[@]})); then
+      ofctl_ext_env_json "${env_pairs[@]}" >/dev/null
+    fi
+  fi
+
+  ofctl_init
+  installation_load_or_die
+  installer_acquire_install_lock
+  installation_load_or_die
+  installation_resolve_overlays_or_die
+  installation_compose_argv
+  if ! installation_updater_enabled; then
+    die_input 'E_UPDATER_DISABLED' \
+      'this installation does not have the updater enabled; enable it with: ofctl install --reconfigure --enable-updater'
+  fi
+  if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+    log_info "dry-run: would start the updater extension $subcommand job for $id and stream it to completion"
+    return 0
+  fi
+  ofctl_begin_cross_release_mutation
+  ofctl_updater_require_container_or_die
+
+  local registry_password='' body
+  if ((registry_password_stdin == 1)); then
+    registry_password=$(ofctl_ext_read_registry_password_or_die)
+  fi
+  case $subcommand in
+    install)
+      local env_json='{}'
+      if ((${#env_pairs[@]})); then
+        env_json=$(ofctl_ext_env_json "${env_pairs[@]}")
+      fi
+      body="{\"id\":\"$(ofctl_json_escape "$id")\",\"image\":\"$(ofctl_json_escape "$image")\",\"scopes\":$(ofctl_ext_scopes_json "$scopes_csv"),\"env\":$env_json"
+      body+="$(ofctl_ext_registry_auth_json "$registry_username" "$registry_password" "$registry_server")}"
+      ;;
+    upgrade)
+      body="{\"id\":\"$(ofctl_json_escape "$id")\",\"image\":\"$(ofctl_json_escape "$image")\""
+      body+="$(ofctl_ext_registry_auth_json "$registry_username" "$registry_password" "$registry_server")}"
+      ;;
+    remove)
+      if ((purge == 1)); then
+        body="{\"id\":\"$(ofctl_json_escape "$id")\",\"purge\":true}"
+      else
+        body="{\"id\":\"$(ofctl_json_escape "$id")\"}"
+      fi
+      ;;
+  esac
+
+  local job_id
+  job_id=$(ofctl_updater_start_extension_job_or_die "$subcommand" "$body" \
+    "updater refused the extension $subcommand for $id") || exit $?
+  ofctl_updater_stream_job_or_die "$job_id" "$id" "extension $subcommand"
+}
+
 # --------------------------------------------------------------- uninstall
 
 ofctl_confirm_purge_or_die() {
@@ -2380,6 +2684,9 @@ ofctl_main() {
       ;;
     rollback)
       ofctl_cmd_rollback "$@"
+      ;;
+    ext)
+      ofctl_cmd_ext "$@"
       ;;
     uninstall)
       ofctl_cmd_uninstall "$@"

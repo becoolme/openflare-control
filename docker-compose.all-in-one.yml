@@ -237,7 +237,9 @@ services:
     # `gitdeploy` is the narrow runner<->plane control network; `builds`
     # carries plane<->build-runner<->registry-shim traffic (profile-gated
     # services; the network itself is inert while the profile is off).
-    networks: ['default', 'backend', 'gitdeploy', 'builds']
+    # `extensions` is the internal-only network installed extensions join:
+    # they can reach the plane (and the console proxy) but have no egress.
+    networks: ['default', 'backend', 'gitdeploy', 'builds', 'extensions']
     healthcheck:
       # node:slim has no curl — use the runtime itself.
       test:
@@ -311,7 +313,7 @@ services:
     ports: ['${CONSOLE_BIND:-127.0.0.1}:8788:8788']
     # C1: reaches the plane on `backend`; published by Traefik on `default`.
     # `updatectl` is the narrow console<->updater control network only.
-    networks: ['default', 'backend', 'updatectl']
+    networks: ['default', 'backend', 'updatectl', 'extensions']
     healthcheck:
       # node:slim has no curl — probe with the runtime itself. Hits the
       # unauthenticated /console-healthz liveness endpoint (server/main.mjs),
@@ -1699,6 +1701,11 @@ networks:
   # Console<->updater control network. Not internal: the updater needs egress
   # to query ghcr release tags. Tenant/cell containers do not join it.
   updatectl:
+  # Installed extension containers only: internal (no egress) and shared with
+  # the plane/console endpoints an extension must call. Tenant/cell containers
+  # do not join it.
+  extensions:
+    internal: true
   # Narrow plane<->git-runner control network. Not internal because the runner
   # must reach GitHub and the post-deploy HTTPS probe target; no host port is
   # published and tenant/cell containers do not join it.
