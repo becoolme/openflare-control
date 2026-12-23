@@ -97,6 +97,10 @@ const ready = computed(
   () =>
     (!needSource.value || !!sourceClass.value) && (mode.value === 'Delete' || !!name.value.trim())
 )
+// One text run, so the description and revision read as one line.
+function historyLine(entry: History) {
+  return describe(entry.changes) + ' · ' + t('doMigrations.revision', { revision: entry.revision })
+}
 function describe(c: Changes) {
   return [
     ...(c.newSqliteClasses ?? []).map((n) => t('doMigrations.describe.createSqlite', { name: n })),
@@ -309,8 +313,7 @@ async function submit(apply: boolean) {
       }}</p>
       <ul v-if="shownHistory.length" class="dm-list"
         ><li v-for="entry in shownHistory" :key="entry.id">
-          {{ describe(entry.changes) }} ·
-          {{ t('doMigrations.revision', { revision: entry.revision }) }} ·
+          {{ historyLine(entry) }} ·
           <UiBadge tone="neu">{{ entry.ackStatus ?? t('doMigrations.noPublication') }}</UiBadge> ·
           {{ new Date(entry.createdAt).toLocaleString(locale) }}
           <NuxtLink
