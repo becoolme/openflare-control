@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { en } from '~/locales/en'
 
 const pages = join(process.cwd(), 'app/pages/')
 const read = (file: string) => readFileSync(join(pages, file), 'utf8')
@@ -46,8 +47,12 @@ describe('filtered resource-list empty states', () => {
 describe('member workspace empty state', () => {
   it('explains who can grant access and offers refresh', () => {
     const src = read('workspace.vue')
-    expect(src).toContain('A team owner or admin grants worker access')
-    expect(src).toContain('Contact them directly, then refresh this page.')
-    expect(src).toContain('Refresh workers')
+    expect(src).toContain("t('workspace.noWorkersHint')")
+    expect(src).toContain("t('workspace.refreshWorkers')")
+    expect(en['workspace.noWorkersHint']).toContain('A team owner or admin grants worker access')
+    expect(en['workspace.noWorkersHint']).toContain(
+      'Contact them directly, then refresh this page.'
+    )
+    expect(en['workspace.refreshWorkers']).toBe('Refresh workers')
   })
 })

@@ -49,7 +49,7 @@ definePageMeta({
 })
 
 const status = ref<UpdateStatus | null>(null)
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const job = ref<UpdateJob | null>(null)
@@ -441,7 +441,11 @@ async function saveGitConnection() {
       editingId
         ? apiPatchGitConnection(editingId, normalizeGitConnectionPatchDraft(gitConnectionForm))
         : apiCreateGitConnection(normalizeGitConnectionCreateDraft(gitConnectionForm)),
-    { success: editing ? 'git connection updated' : 'git connection created' }
+    {
+      success: editing
+        ? t('settings.gitConnectionUpdated')
+        : t('settings.gitConnectionCreated'),
+    }
   )
   if (saved !== undefined) {
     closeGitConnectionDialog()
@@ -555,12 +559,13 @@ const statusTone = computed(() => {
   return 'ok' as const
 })
 const statusText = computed(() => {
-  if (jobActive.value) return `updating to ${job.value?.targetVersion}`
-  if (job.value?.status === 'FAILED') return 'last update failed'
-  if (job.value?.status === 'INTERRUPTED') return 'last update interrupted'
-  if (updateAvailable.value) return 'update available'
-  if (!supported.value) return 'manual update'
-  return 'up to date'
+  if (jobActive.value)
+    return t('settings.state.updating', { version: job.value?.targetVersion ?? '' })
+  if (job.value?.status === 'FAILED') return t('settings.state.lastFailed')
+  if (job.value?.status === 'INTERRUPTED') return t('settings.state.lastInterrupted')
+  if (updateAvailable.value) return t('settings.state.available')
+  if (!supported.value) return t('settings.state.manual')
+  return t('settings.state.upToDate')
 })
 
 const STEP_ORDER = [
@@ -583,21 +588,21 @@ const STEP_ORDER = [
  *  rather than failed, within EDGE_UPSTREAM_HOLD_MS) — the UI must say
  *  exactly when that window is happening instead of hiding behind a single
  *  progress bar. */
-const STEP_INFO: Record<string, { label: string; impact: 'none' | 'management' | 'tenant' }> = {
-  queued: { label: 'queued', impact: 'none' },
-  preflight: { label: 'preflight checks', impact: 'none' },
-  backup: { label: 'postgres backup', impact: 'none' },
-  checkout: { label: 'release checkout', impact: 'none' },
-  env: { label: 'pinning image tag', impact: 'none' },
-  plan: { label: 'planning reconciliation', impact: 'none' },
-  pull: { label: 'pulling images', impact: 'none' },
-  control: { label: 'updating control plane', impact: 'management' },
-  edge: { label: 'updating edge router (requests held)', impact: 'tenant' },
-  runtime: { label: 'updating worker runtime (requests held)', impact: 'tenant' },
-  console: { label: 'updating console', impact: 'management' },
-  verify: { label: 'verifying release', impact: 'none' },
-  rollback: { label: 'rolling back to previous release', impact: 'tenant' },
-  done: { label: 'done', impact: 'none' },
+const STEP_IMPACT: Record<string, 'none' | 'management' | 'tenant'> = {
+  queued: 'none',
+  preflight: 'none',
+  backup: 'none',
+  checkout: 'none',
+  env: 'none',
+  plan: 'none',
+  pull: 'none',
+  control: 'management',
+  edge: 'tenant',
+  runtime: 'tenant',
+  console: 'management',
+  verify: 'none',
+  rollback: 'tenant',
+  done: 'none',
 }
 /* ---------- update channel ----------
  * Channel switching is intentionally not a rollout job: it only changes which
@@ -730,19 +735,22 @@ async function submitEdgeSwitch() {
   }
 }
 
-const stepInfo = computed(
-  () => STEP_INFO[job.value?.step ?? ''] ?? { label: job.value?.step ?? '', impact: 'none' }
-)
+const stepInfo = computed(() => {
+  const step = job.value?.step ?? ''
+  const impact = STEP_IMPACT[step]
+  return impact
+    ? { label: t(`settings.step.${step}`), impact }
+    : { label: step, impact: 'none' as const }
+})
 const impactTone = computed(() => {
   if (stepInfo.value.impact === 'tenant') return 'err'
   if (stepInfo.value.impact === 'management') return 'warn'
   return 'neu'
 })
 const impactText = computed(() => {
-  if (stepInfo.value.impact === 'tenant') return 'tenant traffic interruption window'
-  if (stepInfo.value.impact === 'management')
-    return 'management-only interruption · tenants unaffected'
-  return 'no service impact'
+  if (stepInfo.value.impact === 'tenant') return t('settings.impact.tenant')
+  if (stepInfo.value.impact === 'management') return t('settings.impact.management')
+  return t('settings.impact.none')
 })
 const progress = computed(() => {
   if (!job.value) return 0
@@ -1038,8 +1046,7 @@ onBeforeUnmount(() => {
     </UiBanner>
     <UiBanner v-else-if="checkError" tone="warn" icon="warn">{{ checkError }}</UiBanner>
     <UiBanner v-else-if="status?.incompleteVersion" tone="info" icon="info">
-      {{ status.incompleteVersion }} is visible but is not a complete, digest-evidence-backed
-      release train, so it is not offered.
+      {{ t('settings.incompleteVersion', { version: status.incompleteVersion }) }}
     </UiBanner>
 
     <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
@@ -1069,7 +1076,7 @@ onBeforeUnmount(() => {
           statusLoading
             ? t('common.loading')
             : status?.checkedAt
-              ? new Date(status.checkedAt).toLocaleString()
+              ? new Date(status.checkedAt).toLocaleString(locale)
               : t('settings.notChecked')
         }}</UiMetricFoot>
       </UiMetricCard>
@@ -1122,10 +1129,10 @@ onBeforeUnmount(() => {
           <span class="mono pu-id">{{ platformJob.id }}</span>
         </div>
         <UiBanner v-if="pollError" tone="info" icon="redo">
-          Console is reconnecting while containers are recreated…
+          {{ t('settings.reconnecting') }}
         </UiBanner>
         <details v-if="platformJob.log?.length" class="pu-log">
-          <summary>Show log</summary>
+          <summary>{{ t('settings.showLog') }}</summary>
           <pre class="update-log">{{ platformJob.log.join('\n') }}</pre>
         </details>
       </div>
@@ -1141,9 +1148,11 @@ onBeforeUnmount(() => {
               platformJob.status
             }}</UiBadge>
             <template v-if="platformJob.status === 'SUCCEEDED'"
-              >Upgraded to {{ platformJob.targetVersion }}</template
+              >{{ t('settings.upgradedTo', { version: platformJob.targetVersion }) }}</template
             >
-            <template v-else>Upgrade to {{ platformJob.targetVersion }} did not finish</template>
+            <template v-else>{{
+              t('settings.upgradeUnfinished', { version: platformJob.targetVersion })
+            }}</template>
             <span class="mono pu-id">{{ platformJob.id }}</span>
           </div>
           <UiButton
@@ -1152,13 +1161,13 @@ onBeforeUnmount(() => {
             size="sm"
             @click="reloadConsole"
           >
-            Reload console
+            {{ t('settings.reloadConsole') }}
           </UiButton>
           <span v-else class="muted pu-pct">{{ progress }}% · {{ stepInfo.label }}</span>
         </div>
         <UiErrorDetail v-if="platformJob.error" :error="platformJob.error" />
         <details v-if="platformJob.log?.length" class="pu-log">
-          <summary>Show log</summary>
+          <summary>{{ t('settings.showLog') }}</summary>
           <pre class="update-log">{{ platformJob.log.join('\n') }}</pre>
         </details>
       </div>
@@ -1171,7 +1180,7 @@ onBeforeUnmount(() => {
         <div>
           <div class="pu-title">
             <span class="mono">{{ currentVersion }} → {{ latestVersion }}</span>
-            <UiBadge tone="warn" dot>update available</UiBadge>
+            <UiBadge tone="warn" dot>{{ t('settings.state.available') }}</UiBadge>
           </div>
           <div class="muted pu-sub">{{ t('settings.updateNote') }}</div>
         </div>
@@ -1182,13 +1191,15 @@ onBeforeUnmount(() => {
       <div v-else-if="!statusLoading && !jobActive && !showFinishedJob" class="pu-head" data-pu-state="current">
         <div class="pu-title">
           <UiBadge :tone="supported ? 'ok' : 'warn'" dot>{{
-            supported ? 'up to date' : 'manual update'
+            supported ? t('settings.state.upToDate') : t('settings.state.manual')
           }}</UiBadge>
           <span>{{ t('settings.noUpdate') }}</span>
         </div>
         <span class="muted pu-sub">{{
           status?.checkedAt
-            ? `checked ${new Date(status.checkedAt).toLocaleString()}`
+            ? t('settings.checkedAt', {
+                time: new Date(status.checkedAt).toLocaleString(locale),
+              })
             : t('settings.notChecked')
         }}</span>
       </div>
@@ -1211,11 +1222,17 @@ onBeforeUnmount(() => {
             <b>{{ advisory.title }}</b>
             <span class="muted"> {{ advisory.summary }}</span>
             <div v-if="advisory.fixedIn" class="upgrade-advisory-fixed">
-              Fixed in
-              <span class="mono" :class="{ 'fixed-target': advisoryFixedNow(advisory.fixedIn) }">
-                {{ advisory.fixedIn }}
-              </span>
-              <span v-if="advisoryFixedNow(advisory.fixedIn)">— this upgrade resolves it</span>
+              <I18nText keypath="settings.fixedIn"
+                ><template #version
+                  ><span
+                    class="mono"
+                    :class="{ 'fixed-target': advisoryFixedNow(advisory.fixedIn) }"
+                  >
+                    {{ advisory.fixedIn }}
+                  </span></template
+                ></I18nText
+              >
+              <span v-if="advisoryFixedNow(advisory.fixedIn)">{{ t('settings.resolves') }}</span>
             </div>
           </div>
           <a
@@ -1223,7 +1240,7 @@ onBeforeUnmount(() => {
             :href="safeHttpUrl(advisory.url, { allow: ['https:'] }) ?? undefined"
             target="_blank"
             rel="noopener noreferrer"
-            >Details</a
+            >{{ t('settings.details') }}</a
           >
         </div>
       </div>
@@ -1247,7 +1264,7 @@ onBeforeUnmount(() => {
             class="muted upgrade-advisory-unavailable"
             data-advisory-unavailable
           >
-            · Advisory feed unavailable — upgrade guidance cannot be shown right now.
+            · {{ t('settings.advisoryUnavailable') }}
           </span>
         </div>
         <UiButton

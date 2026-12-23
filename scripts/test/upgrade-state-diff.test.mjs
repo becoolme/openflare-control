@@ -276,16 +276,40 @@ function writeInstall(root, { envText, traefik, secretMode = 0o600 }) {
 test('collectInstallSnapshot records presence, never env or secret values', (t) => {
   const root = tempDir(t)
   writeInstall(root, {
-    envText: 'PLANE_ADMIN_TOKEN=secret-value-123\nEMPTY=\n',
+    envText: 'PLANE_ADMIN_TOKEN=secret-value-123\nEMPTY=\nOPENFLARE_ENABLE_BUILDS=" True "\n',
     traefik: 'token: secret-value-123\n',
   })
   const snapshot = collectInstallSnapshot(root)
-  assert.deepEqual(snapshot.env, { PLANE_ADMIN_TOKEN: 'set', EMPTY: '' })
+  assert.deepEqual(snapshot.env, {
+    PLANE_ADMIN_TOKEN: 'set',
+    EMPTY: '',
+    OPENFLARE_ENABLE_BUILDS: 'true',
+  })
   assert.equal(typeof snapshot.tree['config/traefik.yml'].digest, 'string')
   assert.equal(snapshot.tree['secrets/plane_admin_token'].digest, undefined)
   assert.equal(snapshot.tree['secrets/plane_admin_token'].mode, '0600')
   assert.ok(snapshot.volumes['updater-state'])
   assert.doesNotMatch(JSON.stringify(snapshot), /secret-value-123/)
+})
+
+test('feature gates survive the snapshot: an enabled feature missing its key fails', (t) => {
+  const snapshotOf = (envText) => {
+    const root = tempDir(t)
+    writeInstall(root, { envText, traefik: 'entryPoints: {}\n' })
+    return collectInstallSnapshot(root)
+  }
+  const fresh = snapshotOf(
+    'POSTGRES_PASSWORD=pw-value-1\nOPENFLARE_ENABLE_BUILDS=1\nOPENFLARE_BUILD_REGISTRY_TOKEN=tok-value-1\n'
+  )
+  const envFails = (upgradedEnv) =>
+    kinds(
+      diffInstallSnapshots({ upgraded: snapshotOf(upgradedEnv), fresh, sources: SOURCES }),
+      'fail'
+    ).filter((kind) => kind.startsWith('env:'))
+  assert.deepEqual(envFails('POSTGRES_PASSWORD=pw-value-2\nOPENFLARE_ENABLE_BUILDS=true\n'), [
+    'env:OPENFLARE_BUILD_REGISTRY_TOKEN:missing',
+  ])
+  assert.deepEqual(envFails('POSTGRES_PASSWORD=pw-value-2\nOPENFLARE_ENABLE_BUILDS=off\n'), [])
 })
 
 test('rendered config that differs only in env values compares equal', (t) => {

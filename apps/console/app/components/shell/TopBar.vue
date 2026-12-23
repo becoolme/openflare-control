@@ -583,15 +583,14 @@ function onPaletteKeydown(event: KeyboardEvent) {
               class="muted"
               style="padding: 14px 10px; font-size: 13px"
               role="status"
-              >Loading workers…</div
+              >{{ t('topbar.loadingWorkers') }}</div
             >
             <div
               v-else-if="paletteError"
               class="muted"
               style="padding: 14px 10px; font-size: 13px"
               role="alert"
-              >Couldn't load workers — pages are still available.
-              <span class="mono">{{ paletteError }}</span></div
+              >{{ t('topbar.workersLoadFailed') }} <span class="mono">{{ paletteError }}</span></div
             >
             <div
               v-else-if="paletteItems.length === 0"

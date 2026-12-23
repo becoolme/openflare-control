@@ -3,8 +3,10 @@
  *  revoke any one of them, or sign out everywhere else. */
 import { nextTick, watch } from 'vue'
 import type { ConsoleSessionInfo } from '~/composables/useConsoleAuth'
+import { useI18n } from '~/composables/useI18n'
 
 const { legacyBasicAuth, refresh: refreshAuth } = useConsoleAuth()
+const { t, locale } = useI18n()
 const sessions = ref<ConsoleSessionInfo[]>([])
 const loaded = ref(false)
 const busy = ref(false)
@@ -51,16 +53,16 @@ const others = computed(() => sessions.value.filter((s) => !s.current).length)
 watch(others, (count) => {
   if (count === 0 && confirmOthers.value) {
     // Only take focus back when it is inside the disappearing bar.
-    const bar = document.querySelector('[aria-label="Confirm sign out other sessions"]')
+    const bar = document.querySelector('[data-test="confirm-revoke-others-bar"]')
     const focusInBar = bar?.contains(document.activeElement) ?? false
     confirmOthers.value = false
     if (focusInBar) void restoreOthersFocus()
     else revokeOthersTrigger = null
   }
 })
-const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : '—')
+const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString(locale.value) : '—')
 function device(ua: string | null) {
-  if (!ua) return 'Unknown client'
+  if (!ua) return t('sessions.unknownClient')
   const browser = /Edg\//.test(ua)
     ? 'Edge'
     : /Firefox\//.test(ua)
@@ -81,7 +83,8 @@ function device(ua: string | null) {
           : /Linux/.test(ua)
             ? 'Linux'
             : null
-  return [browser, os].filter(Boolean).join(' on ') || ua.slice(0, 60)
+  if (browser && os) return t('sessions.browserOnOs', { browser, os })
+  return browser || os || ua.slice(0, 60)
 }
 
 const confirmRevoke = ref('')
@@ -135,7 +138,7 @@ async function revoke(id: string) {
   confirmRevoke.value = ''
   await run(async () => {
     await consoleApi(`/api/v1/auth/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' })
-    note.value = 'Session revoked.'
+    note.value = t('sessions.revoked')
     await reload()
   })
   await restoreRevokeFocus()
@@ -168,8 +171,8 @@ async function revokeOthers() {
     })
     note.value =
       result.revoked === 1
-        ? 'Signed out 1 other session.'
-        : `Signed out ${result.revoked} other sessions.`
+        ? t('sessions.signedOutOthers.one', { count: result.revoked })
+        : t('sessions.signedOutOthers.other', { count: result.revoked })
     await reload()
   })
   await restoreOthersFocus()
@@ -179,15 +182,15 @@ async function revokeOthers() {
 <template>
   <section v-if="!legacyBasicAuth" class="card pnl" data-test="security-sessions">
     <header class="pnl-h"
-      ><h3 class="pnl-t">Sign-in sessions</h3
-      ><span class="pnl-sub">Browsers signed in to this console as you</span
+      ><h3 class="pnl-t">{{ t('sessions.title') }}</h3
+      ><span class="pnl-sub">{{ t('sessions.subtitle') }}</span
       ><div class="pnl-acts"
         ><UiButton
           size="sm"
           data-test="revoke-others"
           :disabled="busy || others === 0"
           @click="armRevokeOthers"
-          >Sign out other sessions</UiButton
+          >{{ t('sessions.signOutOthers') }}</UiButton
         ></div
       ></header
     >
@@ -195,20 +198,31 @@ async function revokeOthers() {
       v-if="confirmOthers && others > 0"
       class="pnl-note"
       role="group"
-      aria-label="Confirm sign out other sessions"
+      :aria-label="t('sessions.confirmSignOutOthersAria')"
+      data-test="confirm-revoke-others-bar"
       @keydown.esc.prevent="cancelRevokeOthers"
     >
-      Sign out all {{ others }} other session{{ others === 1 ? '' : 's' }}? This browser stays
-      signed in.
+      {{
+        t(
+          others === 1
+            ? 'sessions.confirmSignOutOthers.one'
+            : 'sessions.confirmSignOutOthers.other',
+          {
+            count: others,
+          }
+        )
+      }}
       <UiButton
         size="sm"
         class="danger"
         data-test="confirm-revoke-others"
         :disabled="busy"
         @click="revokeOthers"
-        >Confirm sign out</UiButton
+        >{{ t('sessions.confirmSignOut') }}</UiButton
       >
-      <UiButton size="sm" :disabled="busy" @click="cancelRevokeOthers">Cancel</UiButton>
+      <UiButton size="sm" :disabled="busy" @click="cancelRevokeOthers">{{
+        t('common.cancel')
+      }}</UiButton>
     </div>
     <p
       v-if="error"
@@ -224,7 +238,7 @@ async function revokeOthers() {
         :disabled="busy"
         style="margin-left: 10px"
         @click="loadInitial"
-        >Retry</UiButton
+        >{{ t('common.retry') }}</UiButton
       ></p
     >
     <p v-else-if="note" ref="feedbackEl" tabindex="-1" class="pnl-note" role="status">{{ note }}</p>
@@ -232,15 +246,20 @@ async function revokeOthers() {
     <div v-else-if="loaded" style="overflow-x: auto">
       <table class="tbl" style="width: 100%; min-width: 560px">
         <thead
-          ><tr><th>Client</th><th>Address</th><th>Signed in</th><th>Last active</th><th></th></tr
+          ><tr
+            ><th>{{ t('sessions.col.client') }}</th
+            ><th>{{ t('sessions.col.address') }}</th
+            ><th>{{ t('sessions.col.signedIn') }}</th
+            ><th>{{ t('sessions.col.lastActive') }}</th
+            ><th></th></tr
         ></thead>
         <tbody>
           <tr v-for="s in sessions" :key="s.id" :data-session="s.id">
             <td
               >{{ device(s.userAgent) }}
-              <UiBadge v-if="s.current" tone="ok" style="margin-left: 6px"
-                >This browser</UiBadge
-              ></td
+              <UiBadge v-if="s.current" tone="ok" style="margin-left: 6px">{{
+                t('sessions.thisBrowser')
+              }}</UiBadge></td
             >
             <td class="mono">{{ s.ip ?? '—' }}</td>
             <td>{{ when(s.createdAt) }}</td>
@@ -252,21 +271,30 @@ async function revokeOthers() {
                   class="danger"
                   data-test="confirm-revoke-session"
                   :disabled="busy"
-                  :aria-label="`Confirm revoke ${device(s.userAgent)} session`"
-                  :title="`Revoke the ${device(s.userAgent)} session signed in at ${when(s.createdAt)}?`"
+                  :aria-label="t('sessions.confirmRevokeAria', { device: device(s.userAgent) })"
+                  :title="
+                    t('sessions.confirmRevokeTitle', {
+                      device: device(s.userAgent),
+                      time: when(s.createdAt),
+                    })
+                  "
                   @click="revoke(s.id)"
-                  >Confirm revoke</UiButton
+                  >{{ t('sessions.confirmRevoke') }}</UiButton
                 >
-                <UiButton size="sm" :disabled="busy" @click="cancelRevoke">Cancel</UiButton>
+                <UiButton size="sm" :disabled="busy" @click="cancelRevoke">{{
+                  t('common.cancel')
+                }}</UiButton>
               </span>
               <UiButton
                 v-else-if="!s.current"
                 size="sm"
                 data-test="revoke-session"
                 :disabled="busy"
-                :aria-label="`Revoke ${device(s.userAgent)} session signed in at ${when(s.createdAt)}`"
+                :aria-label="
+                  t('sessions.revokeAria', { device: device(s.userAgent), time: when(s.createdAt) })
+                "
                 @click="armRevoke($event, s.id)"
-                >Revoke</UiButton
+                >{{ t('sessions.revoke') }}</UiButton
               >
             </td>
           </tr>
