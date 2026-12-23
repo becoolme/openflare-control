@@ -37,3 +37,26 @@ test('the living matrix guide links to archived batch reports', () => {
   assert.match(matrix, /docs\/archive\/contract-test-matrix-audit\.md/)
   assert.doesNotMatch(matrix, /\]\(contract-test-matrix-(?:complete|expanded)\.md\)/)
 })
+
+test('links affected by the archive move resolve from docs/archive', () => {
+  const missing = []
+
+  for (const file of archivedDocs) {
+    const archivedPath = join(root, 'docs/archive', file)
+    const text = readFileSync(archivedPath, 'utf8')
+
+    for (const match of text.matchAll(/\[[^\]]*\]\(([^)]+)\)/g)) {
+      const target = match[1].split('#')[0]
+      if (!target || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(target)) continue
+      const relocated =
+        /^(?:\.\.\/)+/.test(target) || (!target.includes('/') && target.endsWith('.md'))
+      if (!relocated) continue
+
+      if (!existsSync(join(dirname(archivedPath), target))) {
+        missing.push(`${file}: ${target}`)
+      }
+    }
+  }
+
+  assert.deepEqual(missing, [])
+})
