@@ -3,6 +3,8 @@
  *  delete danger zone. Promotion is a PROMOTE cell op guarded by the current
  *  writer epoch/LSN so a stale view cannot promote over a newer writer. */
 import { apiDeleteD1 } from '../composables/useConsoleApi'
+import I18nText from '~/components/I18nText.vue'
+import { useI18n } from '~/composables/useI18n'
 
 export interface D1BoundWorker {
   workerId: string
@@ -33,6 +35,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ deleted: []; retryWorkers: [] }>()
 const action = useAction()
+const { t } = useI18n()
 const base = computed(
   () =>
     `/api/v1/cells/${encodeURIComponent(props.cell)}/d1/databases/${encodeURIComponent(props.db.database_id)}`
@@ -101,12 +104,12 @@ async function submitPromote() {
     if (op.status === 'DONE') {
       promoteOpen.value = false
       promoteReason.value = ''
-      useToasts().ok('writer promoted')
+      useToasts().ok(t('d1Settings.promoted'))
     } else if (op.status === 'PENDING') {
       promoteOpen.value = false
-      useToasts().ok('promotion queued — waiting for the cell')
+      useToasts().ok(t('d1Settings.promotionQueued'))
     } else {
-      promoteError.value = op.error ?? `op ${op.status}`
+      promoteError.value = op.error ?? t('d1Settings.opStatus', { status: op.status })
     }
     await loadWriter()
   } catch (e) {
@@ -128,7 +131,7 @@ function closeDelete() {
 }
 async function submitDelete() {
   const done = await action.run(() => apiDeleteD1(props.cell, props.db.database_id), {
-    success: `database ${props.db.name} deleted`,
+    success: t('d1Settings.deleted', { name: props.db.name }),
   })
   if (done !== undefined) {
     deleteOpen.value = false
@@ -142,25 +145,33 @@ const fmtTime = (iso: string | null | undefined) =>
 <template>
   <div class="d1s">
     <section class="card d1s-card">
-      <div class="d1s-h"><span class="sec-t">Database</span></div>
+      <div class="d1s-h"
+        ><span class="sec-t">{{ t('d1Settings.database') }}</span></div
+      >
       <div class="d1s-kv">
-        <UiKeyValueRow label="Name" value-class="mono">{{ db.name }}</UiKeyValueRow>
+        <UiKeyValueRow :label="t('d1Settings.name')" value-class="mono">{{
+          db.name
+        }}</UiKeyValueRow>
         <UiKeyValueRow
-          label="Database ID"
+          :label="t('d1Settings.databaseId')"
           value-class="mono"
           :value-title="db.database_id"
           value-wrap
           >{{ db.database_id }}</UiKeyValueRow
         >
-        <UiKeyValueRow label="Team" value-class="mono">{{ db.team_id }}</UiKeyValueRow>
-        <UiKeyValueRow label="Cell" value-class="mono">{{ db.cluster_id }}</UiKeyValueRow>
+        <UiKeyValueRow :label="t('d1Settings.team')" value-class="mono">{{
+          db.team_id
+        }}</UiKeyValueRow>
+        <UiKeyValueRow :label="t('d1Settings.cell')" value-class="mono">{{
+          db.cluster_id
+        }}</UiKeyValueRow>
       </div>
     </section>
 
-    <section class="card d1s-card" aria-label="Bound Workers">
+    <section class="card d1s-card" :aria-label="t('d1Settings.boundWorkers')">
       <div class="d1s-h">
-        <span class="sec-t">Bound Workers</span>
-        <span class="muted">Worker versions with a D1 binding to this database</span>
+        <span class="sec-t">{{ t('d1Settings.boundWorkers') }}</span>
+        <span class="muted">{{ t('d1Settings.boundWorkersHint') }}</span>
       </div>
       <div
         v-if="workersError"
@@ -173,16 +184,21 @@ const fmtTime = (iso: string | null | undefined) =>
           size="sm"
           style="margin-left: 10px"
           @click="emit('retryWorkers')"
-          >Retry</UiButton
+          >{{ t('common.retry') }}</UiButton
         ></div
       >
       <UiSkeletonRows v-else-if="!workers" :rows="2" :cols="4" />
-      <div v-else-if="workers.length === 0" class="muted d1s-pad" style="font-size: 13px"
-        >No Worker binds this database.</div
-      >
+      <div v-else-if="workers.length === 0" class="muted d1s-pad" style="font-size: 13px">{{
+        t('d1Settings.noWorkers')
+      }}</div>
       <table v-else class="tbl">
         <thead
-          ><tr><th>Worker</th><th>Team</th><th>Binding</th><th>Version</th></tr></thead
+          ><tr
+            ><th>{{ t('d1Settings.colWorker') }}</th
+            ><th>{{ t('d1Settings.colTeam') }}</th
+            ><th>{{ t('d1Settings.colBinding') }}</th
+            ><th>{{ t('d1Settings.colVersion') }}</th></tr
+          ></thead
         >
         <tbody>
           <tr v-for="w in workers" :key="w.workerId">
@@ -195,7 +211,7 @@ const fmtTime = (iso: string | null | undefined) =>
             <td class="mono sm">{{ w.bindingNames.map((n) => `env.${n}`).join(', ') || '—' }}</td>
             <td
               ><UiBadge :tone="w.active ? 'ok' : 'neu'">{{
-                w.active ? 'active' : 'older version'
+                w.active ? t('d1Settings.versionActive') : t('d1Settings.versionOlder')
               }}</UiBadge></td
             >
           </tr>
@@ -203,19 +219,17 @@ const fmtTime = (iso: string | null | undefined) =>
       </table>
     </section>
 
-    <section class="card d1s-card" aria-label="Writer">
+    <section class="card d1s-card" :aria-label="t('d1Settings.writer')">
       <div class="d1s-h">
-        <span class="sec-t">Writer</span>
-        <span class="muted"
-          >The replica that accepts writes; promotion moves it with a new epoch</span
-        >
+        <span class="sec-t">{{ t('d1Settings.writer') }}</span>
+        <span class="muted">{{ t('d1Settings.writerHint') }}</span>
         <div style="flex: 1"></div>
-        <NuxtLink :to="`/d1-writer?db=${encodeURIComponent(db.database_id)}`" class="d1s-link"
-          >Promotion history</NuxtLink
-        >
-        <UiButton variant="secondary" size="sm" :disabled="!writer" @click="promoteOpen = true"
-          >Promote writer</UiButton
-        >
+        <NuxtLink :to="`/d1-writer?db=${encodeURIComponent(db.database_id)}`" class="d1s-link">{{
+          t('d1Settings.promotionHistory')
+        }}</NuxtLink>
+        <UiButton variant="secondary" size="sm" :disabled="!writer" @click="promoteOpen = true">{{
+          t('d1Settings.promoteWriter')
+        }}</UiButton>
       </div>
       <div
         v-if="writerError"
@@ -229,27 +243,29 @@ const fmtTime = (iso: string | null | undefined) =>
           style="margin-left: 10px"
           :disabled="writerLoading"
           @click="loadWriter"
-          >Retry</UiButton
+          >{{ t('common.retry') }}</UiButton
         ></div
       >
       <UiSkeletonRows v-else-if="writerLoading && !writer" :rows="2" :cols="2" />
-      <div v-else-if="!writer" class="muted d1s-pad" style="font-size: 13px" role="status"
-        >Writer state unavailable.</div
-      >
+      <div v-else-if="!writer" class="muted d1s-pad" style="font-size: 13px" role="status">{{
+        t('d1Settings.writerUnavailable')
+      }}</div>
       <div v-else class="d1s-kv">
-        <UiKeyValueRow label="Epoch" value-class="mono">{{ writer.epoch }}</UiKeyValueRow>
+        <UiKeyValueRow :label="t('d1Settings.epoch')" value-class="mono">{{
+          writer.epoch
+        }}</UiKeyValueRow>
         <UiKeyValueRow
-          label="Address"
+          :label="t('d1Settings.address')"
           value-class="mono"
           :value-title="writer.addr ?? undefined"
           value-wrap
-          >{{ writer.addr ?? 'cell default' }}</UiKeyValueRow
+          >{{ writer.addr ?? t('d1Settings.cellDefault') }}</UiKeyValueRow
         >
         <UiKeyValueRow label="LSN" value-class="mono">{{ writer.lsn ?? '—' }}</UiKeyValueRow>
-        <UiKeyValueRow label="Updated" value-class="mono">{{
+        <UiKeyValueRow :label="t('d1Settings.updated')" value-class="mono">{{
           fmtTime(writer.updatedAt)
         }}</UiKeyValueRow>
-        <UiKeyValueRow v-if="lastPromotion" label="Last promotion">
+        <UiKeyValueRow v-if="lastPromotion" :label="t('d1Settings.lastPromotion')">
           <UiBadge
             :tone="
               lastPromotion.status === 'DONE'
@@ -267,19 +283,22 @@ const fmtTime = (iso: string | null | undefined) =>
       </div>
     </section>
 
-    <section class="card d1s-card d1s-danger" aria-label="Danger zone">
-      <div class="d1s-h"><span class="sec-t">Danger zone</span></div>
+    <section class="card d1s-card d1s-danger" :aria-label="t('d1Settings.dangerZone')">
+      <div class="d1s-h"
+        ><span class="sec-t">{{ t('d1Settings.dangerZone') }}</span></div
+      >
       <div class="d1s-row">
         <div>
-          <div style="font-weight: 600; font-size: 13.5px">Delete this database</div>
+          <div style="font-weight: 600; font-size: 13.5px">
+            {{ t('d1Settings.deleteThis') }}
+          </div>
           <div class="muted" style="font-size: 12.5px; margin-top: 2px">
-            <template v-if="workers?.length"
-              >{{ workers.length }} Worker{{ workers.length === 1 ? '' : 's' }} still bind{{
-                workers.length === 1 ? 's' : ''
-              }}
-              it — remove the binding before deleting.</template
-            >
-            <template v-else>Drops the SQLite file on the cell. This cannot be undone.</template>
+            <template v-if="workers?.length">{{
+              t(workers.length === 1 ? 'd1Settings.stillBoundOne' : 'd1Settings.stillBoundMany', {
+                count: workers.length,
+              })
+            }}</template>
+            <template v-else>{{ t('d1Settings.deleteHint') }}</template>
           </div>
         </div>
         <UiButton
@@ -288,46 +307,52 @@ const fmtTime = (iso: string | null | undefined) =>
           class="d1s-del"
           :disabled="!!workers?.length || (!workers && !workersError)"
           @click="openDelete"
-          >Delete database</UiButton
+          >{{ t('d1Settings.deleteDatabase') }}</UiButton
         >
       </div>
     </section>
 
     <UiDialog
       :open="promoteOpen"
-      label="Promote writer"
+      :label="t('d1Settings.promoteWriter')"
       width="440px"
       :static="promoting"
       @close="closePromote"
     >
-      <template #title>Promote writer</template>
+      <template #title>{{ t('d1Settings.promoteWriter') }}</template>
       <form class="dlg-body" @submit.prevent="submitPromote">
         <p class="dlg-hint">
-          Queues a PROMOTE op that bumps the writer epoch from
-          <span class="mono">{{ writer?.epoch }}</span>.
-          <template v-if="writer?.lsn !== null && writer?.lsn !== undefined"
-            >It only applies if the writer is still at LSN
-            <span class="mono">{{ writer.lsn }}</span>.</template
+          <I18nText keypath="d1Settings.promoteHintEpoch"
+            ><template #epoch
+              ><span class="mono">{{ writer?.epoch }}</span></template
+            ></I18nText
           >
-          Refused while other operations on this database are pending.
+          <template v-if="writer?.lsn !== null && writer?.lsn !== undefined">
+            <I18nText keypath="d1Settings.promoteHintLsn"
+              ><template #lsn
+                ><span class="mono">{{ writer.lsn }}</span></template
+              ></I18nText
+            ></template
+          >
+          {{ t('d1Settings.promoteHintRefused') }}
         </p>
         <label
-          >Reason <span class="dim">(optional)</span
-          ><input
+          >{{ t('d1Settings.reason') }}
+          <span class="dim">{{ t('d1Settings.optional') }}</span><input
             v-model="promoteReason"
             class="inp"
             maxlength="200"
-            placeholder="planned failover"
+            :placeholder="t('d1Settings.reasonPlaceholder')"
         /></label>
         <p v-if="promoteError" style="color: var(--err); font-size: 12.5px; margin: 0">{{
           promoteError
         }}</p>
         <div class="dlg-acts">
-          <UiButton variant="secondary" type="button" :disabled="promoting" @click="closePromote"
-            >Cancel</UiButton
-          >
+          <UiButton variant="secondary" type="button" :disabled="promoting" @click="closePromote">{{
+            t('d1Settings.cancel')
+          }}</UiButton>
           <UiButton variant="primary" type="submit" :disabled="promoting">{{
-            promoting ? 'Promoting…' : 'Promote'
+            promoting ? t('d1Settings.promoting') : t('d1Settings.promote')
           }}</UiButton>
         </div>
       </form>
@@ -335,23 +360,21 @@ const fmtTime = (iso: string | null | undefined) =>
 
     <UiDialog
       :open="deleteOpen"
-      label="Delete database"
+      :label="t('d1Settings.deleteDatabase')"
       width="420px"
       alert
       :static="action.pending.value"
       @close="closeDelete"
     >
-      <template #title>Delete {{ db.name }}?</template>
+      <template #title>{{ t('d1Settings.deleteTitle', { name: db.name }) }}</template>
       <form class="dlg-body" @submit.prevent="submitDelete">
-        <p class="muted" style="font-size: 13px; margin: 0"
-          >All tables and data are dropped on the cell. This cannot be undone.</p
-        >
+        <p class="muted" style="font-size: 13px; margin: 0">{{ t('d1Settings.deleteBody') }}</p>
         <label
-          >Type <span class="mono">{{ db.name }}</span> to confirm<input
-            v-model="deleteConfirm"
-            class="inp mono"
-            autocomplete="off"
-            spellcheck="false"
+          ><I18nText keypath="d1Settings.typeToConfirm"
+            ><template #name
+              ><span class="mono">{{ db.name }}</span></template
+            ></I18nText
+          ><input v-model="deleteConfirm" class="inp mono" autocomplete="off" spellcheck="false"
         /></label>
         <div class="dlg-acts">
           <UiButton
@@ -359,14 +382,16 @@ const fmtTime = (iso: string | null | undefined) =>
             type="button"
             :disabled="action.pending.value"
             @click="closeDelete"
-            >Cancel</UiButton
+            >{{ t('d1Settings.cancel') }}</UiButton
           >
           <UiButton
             variant="primary"
             type="submit"
             style="background: var(--err)"
             :disabled="deleteConfirm !== db.name || action.pending.value"
-            >{{ action.pending.value ? 'Deleting…' : 'Delete database' }}</UiButton
+            >{{
+              action.pending.value ? t('d1Settings.deleting') : t('d1Settings.deleteDatabase')
+            }}</UiButton
           >
         </div>
       </form>

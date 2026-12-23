@@ -3,6 +3,9 @@
  *  aggregation. The pane deliberately distinguishes "disabled", "enabled but
  *  waiting for the signed desired state/data-plane renewal", and "no matching
  *  traffic" — an empty table is never presented as proof that no queries ran. */
+import I18nText from '~/components/I18nText.vue'
+import { useI18n } from '~/composables/useI18n'
+
 const props = defineProps<{ path: string; tables?: string[] }>()
 const emit = defineEmits<{ openInConsole: [shape: string]; openTable: [table: string] }>()
 
@@ -35,6 +38,7 @@ interface InsightsResponse {
   queries: InsightRow[]
 }
 
+const { t, locale } = useI18n()
 const window = ref<'1h' | '24h' | '7d'>('24h')
 const sort = ref<'duration' | 'rows_read' | 'count' | 'rows_written'>('duration')
 const source = ref<'' | Source>('')
@@ -120,12 +124,12 @@ const fmtP99 = (row: InsightRow) => {
   if (row.p99Ms !== null) return fmtMs(row.p99Ms)
   return row.count - row.errors > 0 ? '>5s' : '—'
 }
-const num = (value: number) => value.toLocaleString('en-US')
+const num = (value: number) => value.toLocaleString(locale.value)
 const ago = (ms: number) => {
   const seconds = Math.max(0, Math.round((Date.now() - ms) / 1000))
-  if (seconds < 60) return `${seconds}s ago`
-  if (seconds < 3600) return `${Math.round(seconds / 60)}m ago`
-  return `${Math.round(seconds / 3600)}h ago`
+  if (seconds < 60) return t('d1db.ago.s', { count: seconds })
+  if (seconds < 3600) return t('d1db.ago.m', { count: Math.round(seconds / 60) })
+  return t('d1db.ago.h', { count: Math.round(seconds / 3600) })
 }
 
 watch([() => props.path, window, sort, source], () => void load(), { immediate: true })
@@ -135,10 +139,11 @@ watch([() => props.path, window, sort, source], () => void load(), { immediate: 
   <section class="card d1-insights">
     <div class="ins-head">
       <div>
-        <div class="sec-t">Query Insights</div>
+        <div class="sec-t">{{ t('d1Insights.title') }}</div>
         <div class="muted" style="font-size: 12.5px; margin-top: 3px">
-          Normalized query shapes only — literals are replaced with
-          <span class="mono">?</span> before leaving the data plane.
+          <I18nText keypath="d1Insights.subtitle"
+            ><template #placeholder><span class="mono">?</span></template></I18nText
+          >
         </div>
       </div>
       <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
@@ -148,7 +153,7 @@ watch([() => props.path, window, sort, source], () => void load(), { immediate: 
           size="sm"
           :disabled="toggling"
           @click="setEnabled(false)"
-          >Disable</UiButton
+          >{{ t('d1Insights.disable') }}</UiButton
         >
         <UiButton
           v-else-if="meta"
@@ -156,12 +161,12 @@ watch([() => props.path, window, sort, source], () => void load(), { immediate: 
           size="sm"
           :disabled="toggling"
           @click="setEnabled(true)"
-          >Enable insights</UiButton
+          >{{ t('d1Insights.enable') }}</UiButton
         >
         <UiIconButton
           icon="redo"
           :size="12"
-          label="Refresh"
+          :label="t('d1Insights.refresh')"
           style="width: 24px; height: 24px"
           @click="load"
         />
@@ -174,51 +179,72 @@ watch([() => props.path, window, sort, source], () => void load(), { immediate: 
     <template v-if="meta?.enabled">
       <div class="ins-controls">
         <label
-          >Window
+          >{{ t('d1Insights.window') }}
           <UiSelect v-model="window">
-            <option value="1h">1 hour</option><option value="24h">24 hours</option
-            ><option value="7d">7 days</option>
+            <option value="1h">{{ t('d1Insights.window1h') }}</option><option value="24h">{{
+              t('d1Insights.window24h')
+            }}</option
+            ><option value="7d">{{ t('d1Insights.window7d') }}</option>
           </UiSelect>
         </label>
         <label
-          >Sort
+          >{{ t('d1Insights.sort') }}
           <UiSelect v-model="sort">
-            <option value="duration">total duration</option
-            ><option value="rows_read">rows read</option> <option value="count">count</option
-            ><option value="rows_written">rows written</option>
+            <option value="duration">{{ t('d1Insights.sortDuration') }}</option><option
+              value="rows_read"
+              >{{ t('d1Insights.sortRowsRead') }}</option
+            >
+            <option value="count">{{ t('d1Insights.sortCount') }}</option><option
+              value="rows_written"
+              >{{ t('d1Insights.sortRowsWritten') }}</option
+            >
           </UiSelect>
         </label>
         <label
-          >Source
+          >{{ t('d1Insights.source') }}
           <UiSelect v-model="source">
-            <option value="">all</option><option value="worker">worker</option
-            ><option value="console">console</option> <option value="migration">migration</option
-            ><option value="internal">internal</option><option value="unknown">unknown</option>
+            <option value="">{{ t('d1Insights.sourceAll') }}</option><option value="worker">{{
+              t('d1Insights.sourceWorker')
+            }}</option
+            ><option value="console">{{ t('d1Insights.sourceConsole') }}</option>
+            <option value="migration">{{ t('d1Insights.sourceMigration') }}</option><option
+              value="internal"
+              >{{ t('d1Insights.sourceInternal') }}</option
+            ><option value="unknown">{{ t('d1Insights.sourceUnknown') }}</option>
           </UiSelect>
         </label>
       </div>
       <div class="muted" style="font-size: 12px">
-        <span v-if="meta.partial">Includes the live current minute; it can still change. </span>
+        <span v-if="meta.partial">{{ t('d1Insights.partial') }} </span>
         <span v-if="meta.approximate"
-          >High-cardinality overflow: {{ num(meta.droppedStatements) }} statements were not
-          shape-attributed, so leaders are approximate.
+          >{{ t('d1Insights.approximate', { count: num(meta.droppedStatements) }) }}
         </span>
-        <span>Latency percentiles are histogram approximations.</span>
+        <span>{{ t('d1Insights.percentiles') }}</span>
       </div>
-      <UiSkeleton v-if="loading" :lines="3" label="Loading insights…" />
+      <UiSkeleton v-if="loading" :lines="3" :label="t('d1Insights.loading')" />
       <div v-else-if="rows.length === 0" class="ins-empty">
-        No attributed query shapes in this window yet. Capture starts only after the signed desired
-        revision reaches the cell; traffic before enabling is never backfilled.
+        {{ t('d1Insights.empty') }}
       </div>
       <div v-else style="overflow-x: auto">
         <table class="tbl">
           <thead
             ><tr>
-              <th>Query shape</th><th>Source</th><th class="num">Count</th
-              ><th class="num">Rows read<br /><span class="dim">total / avg</span></th
-              ><th class="num">Rows written<br /><span class="dim">total / avg</span></th>
-              <th class="num">Total time</th><th class="num">Avg</th><th class="num">p99</th
-              ><th class="num">Max</th><th>Last seen</th>
+              <th>{{ t('d1Insights.colShape') }}</th><th>{{ t('d1Insights.colSource') }}</th
+              ><th class="num">{{ t('d1Insights.colCount') }}</th
+              ><th class="num"
+                >{{ t('d1Insights.colRowsRead') }}<br /><span class="dim">{{
+                  t('d1Insights.totalAvg')
+                }}</span></th
+              ><th class="num"
+                >{{ t('d1Insights.colRowsWritten') }}<br /><span class="dim">{{
+                  t('d1Insights.totalAvg')
+                }}</span></th
+              >
+              <th class="num">{{ t('d1Insights.colTotalTime') }}</th><th class="num">{{
+                t('d1Insights.colAvg')
+              }}</th
+              ><th class="num">p99</th><th class="num">{{ t('d1Insights.colMax') }}</th
+              ><th>{{ t('d1Insights.colLastSeen') }}</th>
             </tr></thead
           >
           <tbody>
@@ -227,7 +253,7 @@ watch([() => props.path, window, sort, source], () => void load(), { immediate: 
                 <button
                   type="button"
                   class="mono ins-shape"
-                  :title="`${row.shape}\nOpen in Console`"
+                  :title="`${row.shape}\n${t('d1Insights.openInConsole')}`"
                   @click="emit('openInConsole', row.shape)"
                   >{{ row.shape }}</button
                 >
@@ -237,7 +263,7 @@ watch([() => props.path, window, sort, source], () => void load(), { immediate: 
                     :key="table"
                     type="button"
                     class="mono"
-                    :title="`Open ${table} in Table explorer`"
+                    :title="t('d1Insights.openTable', { table })"
                     @click="emit('openTable', table)"
                     >{{ table }}</button
                   >
@@ -248,7 +274,9 @@ watch([() => props.path, window, sort, source], () => void load(), { immediate: 
               >
               <td class="mono num"
                 >{{ num(row.count)
-                }}<span v-if="row.errors" class="dim"> / {{ num(row.errors) }} err</span></td
+                }}<span v-if="row.errors" class="dim">
+                  / {{ t('d1Insights.errCount', { count: num(row.errors) }) }}</span
+                ></td
               >
               <td class="mono num"
                 >{{ num(row.rowsRead)
@@ -261,11 +289,7 @@ watch([() => props.path, window, sort, source], () => void load(), { immediate: 
               <td class="mono num">{{ fmtMs(row.totalDurationMs) }}</td>
               <td
                 class="mono num"
-                :title="
-                  row.avgDurationMs === null
-                    ? 'no completed statements — every observation errored'
-                    : undefined
-                "
+                :title="row.avgDurationMs === null ? t('d1Insights.noCompleted') : undefined"
                 >{{ fmtAvg(row) }}</td
               >
               <td
@@ -273,8 +297,8 @@ watch([() => props.path, window, sort, source], () => void load(), { immediate: 
                 :title="
                   row.p99Ms === null
                     ? row.count - row.errors > 0
-                      ? 'p99 is beyond the largest histogram bucket (5s)'
-                      : 'no completed statements — every observation errored'
+                      ? t('d1Insights.p99Beyond')
+                      : t('d1Insights.noCompleted')
                     : undefined
                 "
                 >{{ fmtP99(row) }}</td
@@ -286,11 +310,9 @@ watch([() => props.path, window, sort, source], () => void load(), { immediate: 
         </table>
       </div>
     </template>
-    <UiSkeleton v-else-if="!meta && !error" :lines="3" label="Loading insights…" />
+    <UiSkeleton v-else-if="!meta && !error" :lines="3" :label="t('d1Insights.loading')" />
     <div v-else-if="meta" class="ins-empty">
-      Query Insights is disabled for this database. Enabling it authorizes literal-free shape
-      capture through signed desired state; it never captures past traffic. Shapes can still reveal
-      table and column names and are stored in the control plane for up to 8 days.
+      {{ t('d1Insights.disabled') }}
     </div>
   </section>
 </template>

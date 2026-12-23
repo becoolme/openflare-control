@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
+
 interface WriterState {
   epoch: number
   addr: string | null
@@ -37,30 +39,31 @@ const props = withDefaults(
 const selected = defineModel<string>('selected', { required: true })
 const emit = defineEmits<{ refresh: []; refreshDatabases: [] }>()
 
-const fmt = (v: string | null) => (v ? new Date(v).toLocaleString() : '—')
+const { t, locale } = useI18n()
+const fmt = (v: string | null) => (v ? new Date(v).toLocaleString(locale.value) : '—')
 </script>
 
 <template>
   <div class="wrap pg-d1" style="display: flex; flex-direction: column; gap: 18px">
     <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div>
-        <div class="gl" style="margin-bottom: 6px">D1 writer</div>
+        <div class="gl" style="margin-bottom: 6px">{{ t('d1Writer.eyebrow') }}</div>
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">
-          Writer &amp; promotions
+          {{ t('d1Writer.title') }}
         </h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
-          Live writer epoch/address and the latest manual/automatic promotion attempts.
+          {{ t('d1Writer.subtitle') }}
         </p>
       </div>
       <div style="display: flex; gap: 8px; align-items: center">
-        <UiSelect v-model="selected" aria-label="D1 database" class="mono">
+        <UiSelect v-model="selected" :aria-label="t('d1Writer.databaseAria')" class="mono">
           <option v-for="db in props.databases ?? []" :key="db.database_id" :value="db.database_id">
             {{ db.name || db.database_id }}
           </option>
         </UiSelect>
-        <UiButton variant="secondary" :disabled="props.pending" @click="emit('refresh')"
-          >Refresh</UiButton
-        >
+        <UiButton variant="secondary" :disabled="props.pending" @click="emit('refresh')">{{
+          t('d1Writer.refresh')
+        }}</UiButton>
       </div>
     </div>
 
@@ -77,44 +80,46 @@ const fmt = (v: string | null) => (v ? new Date(v).toLocaleString() : '—')
         color: var(--err);
       "
     >
-      <span>D1 databases could not be loaded: {{ props.databasesError }}</span>
+      <span>{{ t('d1Writer.databasesLoadFailed', { error: props.databasesError }) }}</span>
       <UiButton
         size="sm"
         variant="secondary"
         :disabled="props.databasesPending"
         @click="emit('refreshDatabases')"
-        >Retry</UiButton
+        >{{ t('d1Writer.retry') }}</UiButton
       >
     </div>
     <UiError v-if="props.error" :message="props.error" />
-    <div v-else-if="!props.activeCell" class="card" style="padding: 18px">Select a cell.</div>
+    <div v-else-if="!props.activeCell" class="card" style="padding: 18px">
+      {{ t('d1Writer.selectCell') }}
+    </div>
     <div v-else-if="!selected && props.databasesPending" class="card" style="padding: 18px">
-      Loading D1 databases…
+      {{ t('d1Writer.loadingDatabases') }}
     </div>
     <div v-else-if="!selected && !props.databasesError" class="card" style="padding: 18px">
-      No D1 databases on this cell.
+      {{ t('d1Writer.noDatabases') }}
     </div>
     <UiSkeletonPage
       v-else-if="props.pending && !props.detail"
-      label="Loading writer and promotions…"
+      :label="t('d1Writer.loadingDetail')"
     />
     <template v-else-if="props.detail">
       <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
-        <UiMetricCard label="Writer epoch">
+        <UiMetricCard :label="t('d1Writer.epoch')">
           <template #value>{{ props.detail.writer.epoch }}</template>
           <UiMetricFoot>{{ selected }}</UiMetricFoot>
         </UiMetricCard>
-        <UiMetricCard label="Writer address">
+        <UiMetricCard :label="t('d1Writer.address')">
           <template #value>
             <span class="mono" style="font-size: 13px">
               {{ props.detail.writer.addr || 'static [ofSql].addr' }}
             </span>
           </template>
         </UiMetricCard>
-        <UiMetricCard label="Writer lsn">
+        <UiMetricCard :label="t('d1Writer.lsn')">
           <template #value>{{ props.detail.writer.lsn ?? '—' }}</template>
         </UiMetricCard>
-        <UiMetricCard label="Updated">
+        <UiMetricCard :label="t('d1Writer.updated')">
           <template #value>
             <span style="font-size: 13px">{{ fmt(props.detail.writer.updatedAt) }}</span>
           </template>
@@ -123,18 +128,20 @@ const fmt = (v: string | null) => (v ? new Date(v).toLocaleString() : '—')
 
       <section class="card" style="padding: 16px 18px">
         <div class="ch-h">
-          <span class="t">Promotions</span>
-          <span class="v">{{ props.detail.promotions.length }} recent</span>
+          <span class="t">{{ t('d1Writer.promotions') }}</span>
+          <span class="v">{{
+            t('d1Writer.recentCount', { count: props.detail.promotions.length })
+          }}</span>
         </div>
         <table class="tbl rg">
           <thead>
             <tr>
-              <th>Seq</th>
-              <th>Status</th>
-              <th>Epoch</th>
+              <th>{{ t('d1Writer.colSeq') }}</th>
+              <th>{{ t('d1Writer.colStatus') }}</th>
+              <th>{{ t('d1Writer.colEpoch') }}</th>
               <th>LSN</th>
-              <th>Created</th>
-              <th>Error</th>
+              <th>{{ t('d1Writer.colCreated') }}</th>
+              <th>{{ t('d1Writer.colError') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -144,7 +151,7 @@ const fmt = (v: string | null) => (v ? new Date(v).toLocaleString() : '—')
                 colspan="6"
                 class="muted"
                 style="padding: 18px 0 6px; text-align: center; font-family: inherit"
-                >No promotions yet.</td
+                >{{ t('d1Writer.noPromotions') }}</td
               >
             </tr>
             <tr v-for="p in props.detail.promotions" :key="p.id">
