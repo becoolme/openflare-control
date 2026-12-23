@@ -67,8 +67,15 @@ export function isBuildContextArchive(name: string): boolean {
 export function buildContextOversizeMessage(
   bytes: number,
   maxBytes: number,
-  cliCommand: string
+  cliCommand: string,
+  t?: (key: string, params?: Record<string, string | number>) => string
 ): string {
+  if (t)
+    return t('appUpload.oversize', {
+      size: formatBytes(bytes),
+      limit: formatBytes(maxBytes),
+      command: cliCommand,
+    })
   return (
     `This project packs to ${formatBytes(bytes)}, over the ${formatBytes(maxBytes)} upload limit. ` +
     `Nothing was uploaded. Remove large files (the packed size counts files after .dockerignore), ` +

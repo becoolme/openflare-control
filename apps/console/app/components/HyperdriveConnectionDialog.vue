@@ -8,7 +8,7 @@ import { nextTick } from 'vue'
  *  A full connection URL can be pasted to fill every field at once. */
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
-import type { HyperdriveParamIssue } from '~/utils/hyperdriveOrigin'
+import { hyperdriveParamIssueText, type HyperdriveParamIssue } from '~/utils/hyperdriveOrigin'
 
 const { t } = useI18n()
 const props = defineProps<{
@@ -67,13 +67,7 @@ function requestClose() {
 }
 const sslmodeOptions = SSLMODE_OPTIONS
 function paramIssueText(issue: HyperdriveParamIssue) {
-  if (issue.kind === 'unsupportedParam')
-    return t('hyperdriveConnection.paramIssue.unsupported', { key: issue.key })
-  if (issue.kind === 'duplicateParam')
-    return t('hyperdriveConnection.paramIssue.duplicate', { key: issue.key })
-  if (issue.kind === 'invalidSslmode')
-    return t('hyperdriveConnection.paramIssue.invalidSslmode', { value: issue.value })
-  return t('hyperdriveConnection.paramIssue.invalidSslrootcert')
+  return hyperdriveParamIssueText(issue, t)
 }
 /** Fill the fields from a pasted connection URL, then clear the paste box so
  *  the password does not linger in a plain-text input. */

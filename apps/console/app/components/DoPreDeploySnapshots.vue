@@ -28,7 +28,7 @@ const props = defineProps<{
   supported: boolean | null
 }>()
 const emit = defineEmits<{ restored: [] }>()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 const base = computed(
   () =>
@@ -325,7 +325,7 @@ onBeforeUnmount(() => {
   activeRestoreGeneration = 0
 })
 
-const localTitle = (ms: number) => `${formatLocalMs(ms)} · ${ms}`
+const localTitle = (ms: number) => `${formatLocalMs(ms, locale.value)} · ${ms}`
 const displayVersion = (value: string) => value || '—'
 </script>
 
@@ -519,7 +519,7 @@ const displayVersion = (value: string) => value || '—'
               </UiKeyValueRow>
               <UiKeyValueRow :label="t('doPreDeploy.snapshotTime')" value-class="mono">
                 {{ formatUtcMs(estimate.snapshotAtMs) }} ·
-                {{ formatLocalMs(estimate.snapshotAtMs) }}
+                {{ formatLocalMs(estimate.snapshotAtMs, locale) }}
               </UiKeyValueRow>
               <UiKeyValueRow :label="t('doPreDeploy.writesLost')" value-class="mono">
                 {{ formatDuration(estimate.writesLostMs) }} ({{ estimate.writesLostMs }} ms)

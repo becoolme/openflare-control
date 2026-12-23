@@ -22,6 +22,7 @@ import { useI18n } from '~/composables/useI18n'
 import { dirtyGuardActive } from '~/composables/useDirtyGuard'
 import {
   elideSslRootCert,
+  hyperdriveParamIssueText,
   parseHyperdriveOrigin,
   userinfoEncodingProblem,
 } from '~/utils/hyperdriveOrigin'
@@ -44,6 +45,7 @@ beforeEach(() => {
     definePageMeta: () => undefined,
     nextTick,
     parseHyperdriveOrigin,
+    hyperdriveParamIssueText,
     userinfoEncodingProblem,
     elideSslRootCert,
     workerPath,

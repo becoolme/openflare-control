@@ -46,7 +46,17 @@ export function canRollbackContainerMigration(state: ContainerMigrationState): b
   return rollbackStates.has(state)
 }
 
-export function migrationStateLabel(state: ContainerMigrationState): string {
+/** Optional console translator; without one the English labels are kept. */
+export type MigrationMessageTranslator = (
+  key: string,
+  params?: Record<string, string | number>
+) => string
+
+export function migrationStateLabel(
+  state: ContainerMigrationState,
+  t?: MigrationMessageTranslator
+): string {
+  if (t) return t(`containerMigration.state.${state}`)
   switch (state) {
     case 'planned':
       return 'Planned'
@@ -102,7 +112,8 @@ export interface MigrationTimelineEntry {
  * whose work was interrupted; later forward steps are not applicable. */
 export function containerMigrationTimeline(
   state: ContainerMigrationState,
-  rollbackOriginState: ContainerMigrationState | null = null
+  rollbackOriginState: ContainerMigrationState | null = null,
+  t?: MigrationMessageTranslator
 ): MigrationTimelineEntry[] {
   if (state === 'rolling-back' || state === 'rolled-back') {
     const origin =
@@ -115,18 +126,18 @@ export function containerMigrationTimeline(
     const entries = CONTAINER_MIGRATION_FORWARD_STATES.slice(0, originIndex + 1).map(
       (step, index): MigrationTimelineEntry => ({
         state: step,
-        label: migrationStateLabel(step),
+        label: migrationStateLabel(step, t),
         status: index < originIndex ? 'done' : 'interrupted',
       })
     )
     entries.push({
       state: 'rolling-back',
-      label: migrationStateLabel('rolling-back'),
+      label: migrationStateLabel('rolling-back', t),
       status: state === 'rolling-back' ? 'current' : 'done',
     })
     entries.push({
       state: 'rolled-back',
-      label: migrationStateLabel('rolled-back'),
+      label: migrationStateLabel('rolled-back', t),
       status: state === 'rolled-back' ? 'current' : 'pending',
     })
     return entries
@@ -137,7 +148,7 @@ export function containerMigrationTimeline(
   )
   return CONTAINER_MIGRATION_FORWARD_STATES.map((step, index) => ({
     state: step,
-    label: migrationStateLabel(step),
+    label: migrationStateLabel(step, t),
     status:
       state === 'done' || index < currentIndex
         ? 'done'

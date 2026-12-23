@@ -71,9 +71,6 @@
     "pages/durable-objects/index.vue": {
       "template": 1
     },
-    "pages/hyperdrive/[name].vue": {
-      "template": 1
-    },
     "pages/kit/api.vue": {
       "template": 5
     },
@@ -89,9 +86,6 @@
     "pages/observability/operations.vue": {
       "template": 1
     },
-    "pages/projects/[project].vue": {
-      "template": 10
-    },
     "pages/projects/index.vue": {
       "template": 7
     },
@@ -100,12 +94,6 @@
     },
     "pages/storage.vue": {
       "template": 7
-    },
-    "pages/workers/[name]/deployments.vue": {
-      "template": 1
-    },
-    "pages/workflows/[name].vue": {
-      "template": 1
     }
   }
 }

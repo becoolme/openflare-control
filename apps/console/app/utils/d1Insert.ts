@@ -14,6 +14,16 @@
  */
 import { quoteIdent, quoteText } from './d1'
 
+/** Optional console translator; without one the English messages are kept. */
+export type D1InsertTranslator = (key: string, params?: Record<string, string | number>) => string
+
+const msg = (
+  t: D1InsertTranslator | undefined,
+  key: string,
+  fallback: string,
+  params?: Record<string, string | number>
+): string => (t ? t(key, params) : fallback)
+
 /** A column as returned by `PRAGMA table_info`. */
 export interface D1Column {
   cid: number
@@ -91,7 +101,7 @@ const fail = (message: string): never => {
 }
 
 /** Hex (`0x…` or bare even-length hex) or base64 (everything else) to bytes. */
-export function blobBytes(raw: string): number[] {
+export function blobBytes(raw: string, t?: D1InsertTranslator): number[] {
   const text = raw.trim()
   if (!text) return []
   const hex = text.startsWith('0x') || text.startsWith('0X') ? text.slice(2) : null
@@ -102,29 +112,30 @@ export function blobBytes(raw: string): number[] {
       for (let i = 0; i < digits.length; i += 2) out.push(parseInt(digits.slice(i, i + 2), 16))
       return out
     }
-    if (hex !== null) fail('not valid hex bytes')
+    if (hex !== null) fail(msg(t, 'd1Insert.field.invalidHex', 'not valid hex bytes'))
   }
   const compact = text.replace(/\s+/g, '')
   if (!/^[A-Za-z0-9+/]*={0,2}$/.test(compact) || compact.length % 4 === 1) {
-    fail('not valid base64 bytes')
+    fail(msg(t, 'd1Insert.field.invalidBase64', 'not valid base64 bytes'))
   }
   try {
     const decoded = atob(compact)
     return Array.from(decoded, (ch) => ch.charCodeAt(0))
   } catch {
-    return fail('not valid base64 bytes')
+    return fail(msg(t, 'd1Insert.field.invalidBase64', 'not valid base64 bytes'))
   }
 }
 
 /** Parse one field into a D1 parameter value. `default` means "omit". */
 export function parseFieldValue(
   column: D1Column,
-  field: InsertField
+  field: InsertField,
+  t?: D1InsertTranslator
 ): { value: InsertValue | undefined; error: string | null } {
   if (field.mode === 'default') return { value: undefined, error: null }
   if (field.mode === 'null') {
     return column.notnull && !isAutoKey(column)
-      ? { value: undefined, error: 'this column is NOT NULL' }
+      ? { value: undefined, error: msg(t, 'd1Insert.field.notNull', 'this column is NOT NULL') }
       : { value: null, error: null }
   }
   const kind = inputKind(column)
@@ -132,21 +143,35 @@ export function parseFieldValue(
   if (kind === 'text') return { value: raw, error: null }
   if (kind === 'blob') {
     try {
-      return { value: blobBytes(raw), error: null }
+      return { value: blobBytes(raw, t), error: null }
     } catch (e) {
-      return { value: undefined, error: e instanceof Error ? e.message : 'invalid bytes' }
+      return {
+        value: undefined,
+        error:
+          e instanceof Error ? e.message : msg(t, 'd1Insert.field.invalidBytes', 'invalid bytes'),
+      }
     }
   }
   const text = raw.trim()
-  if (!text) return { value: undefined, error: 'enter a value or choose Default' }
+  if (!text)
+    return {
+      value: undefined,
+      error: msg(t, 'd1Insert.field.valueRequired', 'enter a value or choose Default'),
+    }
   if (kind === 'integer') {
-    if (!/^[+-]?\d+$/.test(text)) return { value: undefined, error: 'not an integer' }
+    if (!/^[+-]?\d+$/.test(text))
+      return { value: undefined, error: msg(t, 'd1Insert.field.notInteger', 'not an integer') }
     const n = Number(text)
-    if (!Number.isSafeInteger(n)) return { value: undefined, error: 'integer is out of range' }
+    if (!Number.isSafeInteger(n))
+      return {
+        value: undefined,
+        error: msg(t, 'd1Insert.field.integerOutOfRange', 'integer is out of range'),
+      }
     return { value: n, error: null }
   }
   const n = Number(text)
-  if (!Number.isFinite(n)) return { value: undefined, error: 'not a number' }
+  if (!Number.isFinite(n))
+    return { value: undefined, error: msg(t, 'd1Insert.field.notNumber', 'not a number') }
   return { value: n, error: null }
 }
 
@@ -156,17 +181,22 @@ export function parseFieldValue(
  */
 export function validateInsertRow(
   columns: D1Column[],
-  fields: InsertField[]
+  fields: InsertField[],
+  t?: D1InsertTranslator
 ): Record<string, string> {
   const errors: Record<string, string> = {}
   const byName = new Map(fields.map((f) => [f.column, f]))
   for (const column of columns) {
     const field = byName.get(column.name) ?? { column: column.name, mode: 'default', value: '' }
     if (field.mode === 'default' && column.notnull && !hasDefault(column)) {
-      errors[column.name] = 'NOT NULL column has no default; enter a value'
+      errors[column.name] = msg(
+        t,
+        'd1Insert.field.notNullNoDefault',
+        'NOT NULL column has no default; enter a value'
+      )
       continue
     }
-    const parsed = parseFieldValue(column, field)
+    const parsed = parseFieldValue(column, field, t)
     if (parsed.error) errors[column.name] = parsed.error
   }
   return errors
@@ -177,13 +207,13 @@ interface RowParts {
   params: unknown[]
 }
 
-function rowParts(columns: D1Column[], fields: InsertField[]): RowParts {
+function rowParts(columns: D1Column[], fields: InsertField[], t?: D1InsertTranslator): RowParts {
   const byName = new Map(fields.map((f) => [f.column, f]))
   const names: string[] = []
   const params: unknown[] = []
   for (const column of columns) {
     const field = byName.get(column.name) ?? { column: column.name, mode: 'default', value: '' }
-    const parsed = parseFieldValue(column, field)
+    const parsed = parseFieldValue(column, field, t)
     if (parsed.error) throw new Error(`${column.name}: ${parsed.error}`)
     if (field.mode === 'default') continue
     if (parsed.value === undefined) continue
@@ -197,9 +227,10 @@ function rowParts(columns: D1Column[], fields: InsertField[]): RowParts {
 export function buildInsertStatement(
   table: string,
   columns: D1Column[],
-  fields: InsertField[]
+  fields: InsertField[],
+  t?: D1InsertTranslator
 ): { sql: string; params: unknown[] } {
-  const parts = rowParts(columns, fields)
+  const parts = rowParts(columns, fields, t)
   if (parts.columns.length === 0) {
     return { sql: `INSERT INTO ${quoteIdent(table)} DEFAULT VALUES`, params: [] }
   }
@@ -218,7 +249,8 @@ export function buildInsertStatements(
   table: string,
   columns: D1Column[],
   rows: InsertField[][],
-  maxParams = 100
+  maxParams = 100,
+  t?: D1InsertTranslator
 ): InsertStatement[] {
   if (maxParams < 1) throw new Error('parameter limit must be positive')
   const out: InsertStatement[] = []
@@ -237,7 +269,7 @@ export function buildInsertStatements(
     pending = null
   }
   for (const fields of rows) {
-    const parts = rowParts(columns, fields)
+    const parts = rowParts(columns, fields, t)
     if (parts.columns.length === 0) {
       flush()
       out.push({ sql: `INSERT INTO ${quoteIdent(table)} DEFAULT VALUES`, params: [], rows: 1 })
@@ -245,7 +277,12 @@ export function buildInsertStatements(
     }
     if (parts.params.length > maxParams) {
       throw new Error(
-        `one row needs ${parts.params.length} parameters, above the ${maxParams}-parameter limit`
+        msg(
+          t,
+          'd1Insert.rowTooManyParams',
+          `one row needs ${parts.params.length} parameters, above the ${maxParams}-parameter limit`,
+          { count: parts.params.length, limit: maxParams }
+        )
       )
     }
     const signature = parts.columns.join('\u0000')
@@ -276,7 +313,12 @@ function literal(value: InsertValue): string {
  * `Copy as SQL`: literal INSERT statements for the current rows. Only this
  * path formats values into SQL; it is never sent to the database.
  */
-export function copyRowsAsSql(table: string, columns: D1Column[], rows: InsertField[][]): string {
+export function copyRowsAsSql(
+  table: string,
+  columns: D1Column[],
+  rows: InsertField[][],
+  t?: D1InsertTranslator
+): string {
   const statements: string[] = []
   let pending: { names: string[]; tuples: string[] } | null = null
   const flush = () => {
@@ -292,7 +334,7 @@ export function copyRowsAsSql(table: string, columns: D1Column[], rows: InsertFi
     const values: string[] = []
     for (const column of columns) {
       const field = byName.get(column.name) ?? { column: column.name, mode: 'default', value: '' }
-      const parsed = parseFieldValue(column, field)
+      const parsed = parseFieldValue(column, field, t)
       if (parsed.error) throw new Error(`${column.name}: ${parsed.error}`)
       if (field.mode === 'default' || parsed.value === undefined) continue
       names.push(column.name)
@@ -313,7 +355,7 @@ export function copyRowsAsSql(table: string, columns: D1Column[], rows: InsertFi
 }
 
 /** RFC 4180 CSV rows (quoted fields, embedded commas/quotes/newlines). */
-export function parseCsv(text: string): string[][] {
+export function parseCsv(text: string, t?: D1InsertTranslator): string[][] {
   const rows: string[][] = []
   let row: string[] = []
   let field = ''
@@ -368,7 +410,8 @@ export function parseCsv(text: string): string[][] {
     started = true
     i += 1
   }
-  if (quoted) throw new Error('unterminated quoted CSV field')
+  if (quoted)
+    throw new Error(msg(t, 'd1Insert.paste.csvUnterminated', 'unterminated quoted CSV field'))
   if (field !== '' || row.length > 0) pushRow()
   return rows
 }
@@ -383,22 +426,27 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
 
 /** Parse a CSV grid (first row is the header) or a JSON array of objects. */
-export function parsePastedRows(source: string): PastedRows {
+export function parsePastedRows(source: string, t?: D1InsertTranslator): PastedRows {
   const text = source.replace(/^\uFEFF/, '').trim()
-  if (!text) throw new Error('paste is empty')
+  if (!text) throw new Error(msg(t, 'd1Insert.paste.empty', 'paste is empty'))
   if (text.startsWith('[') || text.startsWith('{')) {
     let parsed: unknown
     try {
       parsed = JSON.parse(text)
     } catch (e) {
-      throw new Error(`invalid JSON: ${e instanceof Error ? e.message : String(e)}`, { cause: e })
+      const detail = e instanceof Error ? e.message : String(e)
+      throw new Error(msg(t, 'd1Insert.paste.invalidJson', `invalid JSON: ${detail}`, { detail }), {
+        cause: e,
+      })
     }
     const items = Array.isArray(parsed) ? parsed : [parsed]
-    if (items.length === 0) throw new Error('the JSON array is empty')
+    if (items.length === 0)
+      throw new Error(msg(t, 'd1Insert.paste.jsonEmpty', 'the JSON array is empty'))
     const rows: Record<string, unknown>[] = []
     const headers: string[] = []
     for (const item of items) {
-      if (!isPlainObject(item)) throw new Error('every JSON row must be an object')
+      if (!isPlainObject(item))
+        throw new Error(msg(t, 'd1Insert.paste.jsonRowObject', 'every JSON row must be an object'))
       const row: Record<string, unknown> = {}
       for (const [key, value] of Object.entries(item)) {
         if (!headers.includes(key)) headers.push(key)
@@ -406,20 +454,27 @@ export function parsePastedRows(source: string): PastedRows {
       }
       rows.push(row)
     }
-    if (headers.length === 0) throw new Error('the JSON rows have no columns')
+    if (headers.length === 0)
+      throw new Error(msg(t, 'd1Insert.paste.jsonNoColumns', 'the JSON rows have no columns'))
     return { format: 'json', headers, rows }
   }
-  const csv = parseCsv(text)
-  if (csv.length === 0) throw new Error('paste is empty')
+  const csv = parseCsv(text, t)
+  if (csv.length === 0) throw new Error(msg(t, 'd1Insert.paste.empty', 'paste is empty'))
   const headers = csv[0]!.map((h) => h.trim())
   if (headers.length === 0 || headers.every((h) => h === '')) {
-    throw new Error('CSV needs a header row')
+    throw new Error(msg(t, 'd1Insert.paste.csvHeaderRequired', 'CSV needs a header row'))
   }
-  if (new Set(headers).size !== headers.length) throw new Error('CSV header has duplicate names')
+  if (new Set(headers).size !== headers.length)
+    throw new Error(msg(t, 'd1Insert.paste.csvDuplicateHeader', 'CSV header has duplicate names'))
   const rows = csv.slice(1).map((fields, i) => {
     if (fields.length > headers.length) {
       throw new Error(
-        `CSV row ${i + 1} has ${fields.length} fields but the header has ${headers.length}`
+        msg(
+          t,
+          'd1Insert.paste.csvRowWidth',
+          `CSV row ${i + 1} has ${fields.length} fields but the header has ${headers.length}`,
+          { row: i + 1, fields: fields.length, headers: headers.length }
+        )
       )
     }
     const row: Record<string, unknown> = {}
@@ -436,20 +491,46 @@ const columnByName = (columns: D1Column[], name: string): D1Column | undefined =
   columns.find((c) => c.name.toLowerCase() === name.toLowerCase())
 
 /** JSON/CSV values may be strings, numbers, arrays (BLOB) or null. */
-function rawToFieldValue(column: D1Column, raw: unknown): { mode: FieldMode; value: string } {
+function rawToFieldValue(
+  column: D1Column,
+  raw: unknown,
+  t?: D1InsertTranslator
+): { mode: FieldMode; value: string } {
+  const name = column.name
   if (raw === null || raw === undefined) return { mode: 'null', value: '' }
   if (typeof raw === 'number') {
     return { mode: 'value', value: Number.isFinite(raw) ? String(raw) : '' }
   }
   if (typeof raw === 'boolean') {
-    throw new Error(`column ${column.name}: booleans are not supported, use 0 or 1`)
+    throw new Error(
+      msg(
+        t,
+        'd1Insert.paste.booleanUnsupported',
+        `column ${name}: booleans are not supported, use 0 or 1`,
+        { name }
+      )
+    )
   }
   if (Array.isArray(raw)) {
     if (inputKind(column) !== 'blob') {
-      throw new Error(`column ${column.name}: only BLOB columns accept JSON arrays`)
+      throw new Error(
+        msg(
+          t,
+          'd1Insert.paste.arrayNeedsBlob',
+          `column ${name}: only BLOB columns accept JSON arrays`,
+          { name }
+        )
+      )
     }
     if (!raw.every((v) => Number.isInteger(v) && v >= 0 && v <= 255)) {
-      throw new Error(`column ${column.name}: BLOB arrays must contain bytes 0-255`)
+      throw new Error(
+        msg(
+          t,
+          'd1Insert.paste.blobArrayBytes',
+          `column ${name}: BLOB arrays must contain bytes 0-255`,
+          { name }
+        )
+      )
     }
     return {
       mode: 'value',
@@ -457,7 +538,11 @@ function rawToFieldValue(column: D1Column, raw: unknown): { mode: FieldMode; val
     }
   }
   if (typeof raw !== 'string') {
-    throw new Error(`column ${column.name}: objects are not supported`)
+    throw new Error(
+      msg(t, 'd1Insert.paste.objectUnsupported', `column ${name}: objects are not supported`, {
+        name,
+      })
+    )
   }
   const kind = inputKind(column)
   if (raw === '' && kind !== 'text' && kind !== 'blob') return { mode: 'default', value: '' }
@@ -468,13 +553,29 @@ function rawToFieldValue(column: D1Column, raw: unknown): { mode: FieldMode; val
  * Map pasted rows onto table columns. Unknown headers/keys are an error (a
  * typo must not silently become a default); a missing key is omitted.
  */
-export function fieldsFromPastedRows(columns: D1Column[], pasted: PastedRows): InsertField[][] {
+export function fieldsFromPastedRows(
+  columns: D1Column[],
+  pasted: PastedRows,
+  t?: D1InsertTranslator
+): InsertField[][] {
   const mapping = new Map<string, D1Column>()
   for (const header of pasted.headers) {
     const column = columnByName(columns, header)
-    if (!column) throw new Error(`unknown column "${header}"`)
+    if (!column)
+      throw new Error(
+        msg(t, 'd1Insert.paste.unknownColumn', `unknown column "${header}"`, { name: header })
+      )
     if ([...mapping.values()].includes(column)) {
-      throw new Error(`column ${column.name} is mapped more than once`)
+      throw new Error(
+        msg(
+          t,
+          'd1Insert.paste.columnMappedTwice',
+          `column ${column.name} is mapped more than once`,
+          {
+            name: column.name,
+          }
+        )
+      )
     }
     mapping.set(header, column)
   }
@@ -483,7 +584,7 @@ export function fieldsFromPastedRows(columns: D1Column[], pasted: PastedRows): I
     for (const [header, column] of mapping) {
       if (!(header in row)) continue
       const field = fields.find((f) => f.column === column.name)!
-      Object.assign(field, rawToFieldValue(column, row[header]))
+      Object.assign(field, rawToFieldValue(column, row[header], t))
     }
     return fields
   })
@@ -503,11 +604,16 @@ export interface InsertGuardState {
 }
 
 /** Human reason the Add data tab is unavailable, or null when it can write. */
-export function insertGuardReason(state: InsertGuardState): string | null {
-  if (state.tableType === 'view') return 'Views are read-only and cannot take inserts.'
-  if (isVirtualTable(state.createSql)) return 'Virtual tables cannot take inserts.'
-  if (state.readOnly) return 'This database connection is read-only.'
-  if (state.snapshot) return 'Browsing a time-travel snapshot is read-only.'
-  if (state.canWrite === false) return 'You do not have write permission for this database.'
+export function insertGuardReason(state: InsertGuardState, t?: D1InsertTranslator): string | null {
+  if (state.tableType === 'view')
+    return msg(t, 'd1Insert.guard.view', 'Views are read-only and cannot take inserts.')
+  if (isVirtualTable(state.createSql))
+    return msg(t, 'd1Insert.guard.virtual', 'Virtual tables cannot take inserts.')
+  if (state.readOnly)
+    return msg(t, 'd1Insert.guard.readOnly', 'This database connection is read-only.')
+  if (state.snapshot)
+    return msg(t, 'd1Insert.guard.snapshot', 'Browsing a time-travel snapshot is read-only.')
+  if (state.canWrite === false)
+    return msg(t, 'd1Insert.guard.noWrite', 'You do not have write permission for this database.')
   return null
 }

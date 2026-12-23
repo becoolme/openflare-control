@@ -7,6 +7,7 @@ import { ConsoleApiError, apiDismissAdvisory, apiSystemAdvisories } from './useC
  * not surfaced as an error banner; any other failure (including a 503 from an
  * unreachable plane) still is.
  */
+// i18n-ignore: compared against the plane's wire message, never displayed
 const FEED_NOT_CONFIGURED = 'Advisory feed is not configured'
 
 function feedNotConfigured(e: unknown): boolean {

@@ -28,7 +28,11 @@ import {
   type DataTransferItemLike,
   type PackedBuildContext,
 } from '~/utils/buildContext'
-import { appUploadPath, isBuildContextArchive } from '~/utils/appUpload'
+import {
+  appUploadPath,
+  buildContextOversizeMessage,
+  isBuildContextArchive,
+} from '~/utils/appUpload'
 import {
   DNS_LABEL,
   appUploadCommand,
@@ -46,11 +50,7 @@ import { useI18n } from '~/composables/useI18n'
 const { t, locale } = useI18n()
 
 function oversizeMessage(bytes: number, maxBytes: number): string {
-  return t('appUpload.oversize', {
-    size: formatBytes(bytes),
-    limit: formatBytes(maxBytes),
-    command: cliCommand.value,
-  })
+  return buildContextOversizeMessage(bytes, maxBytes, cliCommand.value, t)
 }
 
 const props = withDefaults(

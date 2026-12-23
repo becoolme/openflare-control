@@ -374,7 +374,7 @@ useVisiblePolling(
       <div style="flex: 1"></div>
       <span class="muted" style="font-size: 12px">{{ t('deployments.note') }}</span>
     </div>
-    <div v-if="rolloutFailure" role="status" aria-label="Rollout status" style="padding: 10px 16px; border-bottom: 1px solid var(--b1); background: color-mix(in srgb, var(--warn, #d97706) 8%, transparent)">
+    <div v-if="rolloutFailure" role="status" :aria-label="t('deployments.rolloutStatus')" style="padding: 10px 16px; border-bottom: 1px solid var(--b1); background: color-mix(in srgb, var(--warn, #d97706) 8%, transparent)">
       <div style="font-size: 13px">
         <strong>{{ rolloutFailure.title }}</strong>
         <span v-if="publicationsPending" class="muted" style="font-size: 11.5px; margin-left: 8px">{{ t('deployments.refreshing') }}</span>

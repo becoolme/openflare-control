@@ -354,6 +354,7 @@ export const INSTANCE_PRESETS: readonly {
   label: string
   instance: ContainerInstanceType
 }[] = [
+  // i18n-ignore: T-shirt size codes are the same in every locale
   { id: 'xs', label: 'XS', instance: { vcpuMicros: 250_000, memoryMib: 256, diskMb: 2000 } },
   { id: 's', label: 'S', instance: { vcpuMicros: 500_000, memoryMib: 512, diskMb: 4000 } },
   { id: 'm', label: 'M', instance: { vcpuMicros: 1_000_000, memoryMib: 1024, diskMb: 4000 } },
@@ -377,6 +378,12 @@ export const DNS_LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/
 export const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
 const FORBIDDEN_MOUNT_ROOTS = ['/proc', '/sys', '/dev', '/run']
 
+/** Optional console translator; helpers fall back to their English copy. */
+export type ContainerMessageTranslator = (
+  key: string,
+  params?: Record<string, string | number>
+) => string
+
 /** Machine-readable validation failure with the historical English message as
  *  a fallback. Console pages can translate `code` and `params`; existing
  *  callers that are not localized yet keep using `message`. */
@@ -394,6 +401,20 @@ function validationError(
   cause?: ContainerValidationError
 ): ContainerValidationError {
   return { code, message, ...(params ? { params } : {}), ...(cause ? { cause } : {}) }
+}
+
+/** Localized text of a validation error (`appsNew.validation.<code>`), with
+ *  the English message when no translator is given or the key is missing. */
+export function containerValidationMessage(
+  error: ContainerValidationError,
+  t?: ContainerMessageTranslator
+): string {
+  if (!t) return error.message
+  const params: Record<string, string | number> = { ...(error.params ?? {}) }
+  if (error.cause) params.error = containerValidationMessage(error.cause, t)
+  const key = `appsNew.validation.${error.code}`
+  const message = t(key, params)
+  return message === key ? error.message : message
 }
 
 /** Returns a validation error, or null when `path` is an acceptable mount point.
@@ -426,8 +447,9 @@ export function mountPathErrorDetail(path: string): ContainerValidationError | n
 }
 
 /** Returns an error message, or null when `path` is an acceptable mount point. */
-export function mountPathError(path: string): string | null {
-  return mountPathErrorDetail(path)?.message ?? null
+export function mountPathError(path: string, t?: ContainerMessageTranslator): string | null {
+  const error = mountPathErrorDetail(path)
+  return error ? containerValidationMessage(error, t) : null
 }
 
 /** Volume size rule shared by the create form and its validators: the plane
@@ -441,8 +463,12 @@ export function volumeSizeErrorDetail(
 }
 
 /** Returns an error message, or null when `sizeGb` is an acceptable volume size. */
-export function volumeSizeError(sizeGb: number | null | undefined): string | null {
-  return volumeSizeErrorDetail(sizeGb)?.message ?? null
+export function volumeSizeError(
+  sizeGb: number | null | undefined,
+  t?: ContainerMessageTranslator
+): string | null {
+  const error = volumeSizeErrorDetail(sizeGb)
+  return error ? containerValidationMessage(error, t) : null
 }
 
 export interface ContainerEnvEntry {
@@ -661,90 +687,15 @@ export function specErrorDetails(
   return errors
 }
 
-export function specErrors(d: ContainerSpecDraft, volumeCount: number): string[] {
-  return specErrorDetails(d, volumeCount).map((error) => error.message)
+export function specErrors(
+  d: ContainerSpecDraft,
+  volumeCount: number,
+  t?: ContainerMessageTranslator
+): string[] {
+  return specErrorDetails(d, volumeCount).map((error) => containerValidationMessage(error, t))
 }
 
-/** Per-control version of `specErrors`; array entries align with `d.ports`. */
-export interface SpecFieldErrors {
-  image: string
-  ports: string
-  portNames: string[]
-  portNumbers: string[]
-  replicas: string
-  stopTimeout: string
-  healthCheckPort: string
-  healthCheckPath: string
-  healthCheckInterval: string
-  healthCheckTimeout: string
-  healthCheckRetries: string
-  healthCheckStartPeriod: string
-}
-
-export function specFieldErrors(d: ContainerSpecDraft, volumeCount: number): SpecFieldErrors {
-  const names = new Set<string>()
-  const portNames: string[] = []
-  const portNumbers: string[] = []
-  for (const p of d.ports) {
-    const nameErrors: string[] = []
-    if (!DNS_LABEL.test(p.name)) nameErrors.push('Port name must be a lowercase DNS label.')
-    if (names.has(p.name)) nameErrors.push('This port name is used twice.')
-    names.add(p.name)
-    portNames.push(nameErrors.join(' '))
-    portNumbers.push(
-      !Number.isInteger(p.containerPort) || p.containerPort! < 1 || p.containerPort! > 65535
-        ? 'Enter a container port between 1 and 65535.'
-        : ''
-    )
-  }
-  const ports: string[] = []
-  if (d.ports.length < 1) ports.push('Expose at least one port.')
-  if (d.ports.length > 16) ports.push('Use at most 16 ports.')
-  if (d.ports.filter((p) => p.protocol === 'tcp').length > 4) ports.push('Use at most 4 TCP ports.')
-  const hc = d.healthCheck
-  const integerError = (value: number, label: string) =>
-    !Number.isInteger(value) || value < 1 ? `Health check ${label} must be a positive integer.` : ''
-  return {
-    image: !d.image.trim()
-      ? 'Image is required.'
-      : /\s/.test(d.image.trim())
-        ? 'Image reference cannot contain spaces.'
-        : '',
-    ports: ports.join(' '),
-    portNames,
-    portNumbers,
-    replicas:
-      !Number.isInteger(d.replicas) || d.replicas < 1 || d.replicas > 8
-        ? 'Replicas must be between 1 and 8.'
-        : volumeCount > 0 && d.replicas !== 1
-          ? 'A container with volumes runs exactly one replica.'
-          : '',
-    stopTimeout:
-      d.stopTimeoutSecs !== null &&
-      (!Number.isInteger(d.stopTimeoutSecs) || d.stopTimeoutSecs < 1 || d.stopTimeoutSecs > 3600)
-        ? 'Enter 1–3600 seconds, or blank for the cell default.'
-        : '',
-    healthCheckPort:
-      hc.enabled && !names.has(hc.portName)
-        ? 'Choose one of the exposed ports.'
-        : hcOnTcpHttp(d)
-          ? 'An HTTP health check cannot target a TCP port.'
-          : '',
-    healthCheckPath:
-      hc.enabled && hc.kind === 'http' && !hc.path.startsWith('/')
-        ? 'Health check path must start with "/".'
-        : '',
-    healthCheckInterval: hc.enabled ? integerError(hc.intervalSecs, 'interval') : '',
-    healthCheckTimeout: hc.enabled ? integerError(hc.timeoutSecs, 'timeout') : '',
-    healthCheckRetries: hc.enabled ? integerError(hc.retries, 'retries') : '',
-    healthCheckStartPeriod:
-      hc.enabled && (!Number.isInteger(hc.startPeriodSecs) || hc.startPeriodSecs < 0)
-        ? 'Health check start period cannot be negative.'
-        : '',
-  }
-}
-
-function hcOnTcpHttp(d: ContainerSpecDraft): boolean {
+export function hcOnTcpHttp(d: ContainerSpecDraft): boolean {
   const hc = d.healthCheck
   return (
     hc.enabled &&
@@ -888,8 +839,8 @@ export function createErrorDetails(d: CreateDraft): ContainerValidationError[] {
   return errors
 }
 
-export function createErrors(d: CreateDraft): string[] {
-  return createErrorDetails(d).map((error) => error.message)
+export function createErrors(d: CreateDraft, t?: ContainerMessageTranslator): string[] {
+  return createErrorDetails(d).map((error) => containerValidationMessage(error, t))
 }
 
 function instanceFor(
@@ -1284,8 +1235,8 @@ export function templateErrorDetails(d: TemplateDraft): ContainerValidationError
   return errors
 }
 
-export function templateErrors(d: TemplateDraft): string[] {
-  return templateErrorDetails(d).map((error) => error.message)
+export function templateErrors(d: TemplateDraft, t?: ContainerMessageTranslator): string[] {
+  return templateErrorDetails(d).map((error) => containerValidationMessage(error, t))
 }
 
 /** Body for a template `POST …/containers`. */
@@ -1654,9 +1605,10 @@ export function catalogDraftErrorDetails(
 
 export function catalogDraftErrors(
   d: CatalogDraft,
-  detail: CatalogTemplateDetail | null
+  detail: CatalogTemplateDetail | null,
+  t?: ContainerMessageTranslator
 ): string[] {
-  return catalogDraftErrorDetails(d, detail).map((error) => error.message)
+  return catalogDraftErrorDetails(d, detail).map((error) => containerValidationMessage(error, t))
 }
 
 function catalogValueOverrides(
@@ -1744,16 +1696,17 @@ export function splitCidrs(text: string): string[] {
 }
 
 /** Light client-side check; the plane does the authoritative parse. */
-export function cidrError(cidr: string): string | null {
+export function cidrError(cidr: string, t?: ContainerMessageTranslator): string | null {
+  const msg = (key: string, fallback: string) => (t ? t(key, { cidr }) : fallback)
   const [addr, bits, extra] = cidr.split('/')
-  if (extra !== undefined || !addr) return `"${cidr}" is not a CIDR.`
+  if (extra !== undefined || !addr) return msg('containerCidr.notCidr', `"${cidr}" is not a CIDR.`)
   const v4 = IPV4.test(addr)
   const v6 = !v4 && addr.includes(':') && /^[0-9a-fA-F:.]+$/.test(addr)
-  if (!v4 && !v6) return `"${cidr}" is not an IP address or CIDR.`
+  if (!v4 && !v6) return msg('containerCidr.notAddress', `"${cidr}" is not an IP address or CIDR.`)
   if (bits !== undefined) {
     const n = Number(bits)
     if (!/^\d{1,3}$/.test(bits) || n > (v4 ? 32 : 128))
-      return `"${cidr}" has an invalid prefix length.`
+      return msg('containerCidr.invalidPrefix', `"${cidr}" has an invalid prefix length.`)
   }
   return null
 }

@@ -162,33 +162,45 @@ const validGitAccessToken = (value: string): boolean => /^[!-~]{10,512}$/.test(v
 export type GitConnectionValidationField =
   'provider' | 'displayName' | 'baseUrl' | 'accessToken' | 'tokenUsername' | 'status'
 
+/** Optional console translator; without one the English messages are kept. */
+export type GitMessageTranslator = (key: string, params?: Record<string, string | number>) => string
+
 export function validateGitConnectionDraftFields(
   draft: GitConnectionDraft,
-  mode: 'create' | 'edit'
+  mode: 'create' | 'edit',
+  t?: GitMessageTranslator
 ): Partial<Record<GitConnectionValidationField, string>> {
+  const msg = (key: string, fallback: string) => (t ? t(key) : fallback)
   const errors: Partial<Record<GitConnectionValidationField, string>> = {}
-  if (!['gitlab', 'gitea'].includes(draft.provider)) errors.provider = 'Invalid provider.'
+  if (!['gitlab', 'gitea'].includes(draft.provider))
+    errors.provider = msg('gitConnectionValidation.invalidProvider', 'Invalid provider.')
   const displayName = draft.displayName.trim()
   if (displayName.length === 0 || displayName.length > 100 || hasControlCharacters(displayName))
-    errors.displayName = 'Invalid display name.'
-  if (!isValidGitForgeBaseUrl(draft.baseUrl.trim())) errors.baseUrl = 'Invalid base URL.'
+    errors.displayName = msg('gitConnectionValidation.invalidDisplayName', 'Invalid display name.')
+  if (!isValidGitForgeBaseUrl(draft.baseUrl.trim()))
+    errors.baseUrl = msg('gitConnectionValidation.invalidBaseUrl', 'Invalid base URL.')
   const accessToken = draft.accessToken.trim()
-  if (mode === 'create' && !validGitAccessToken(accessToken))
-    errors.accessToken = 'Invalid access token.'
+  const invalidToken = msg('gitConnectionValidation.invalidAccessToken', 'Invalid access token.')
+  if (mode === 'create' && !validGitAccessToken(accessToken)) errors.accessToken = invalidToken
   if (mode === 'edit' && accessToken && !validGitAccessToken(accessToken))
-    errors.accessToken = 'Invalid access token.'
+    errors.accessToken = invalidToken
   const tokenUsername = draft.tokenUsername.trim()
   if (tokenUsername && !validGitTokenUsername(tokenUsername))
-    errors.tokenUsername = 'Invalid token username.'
-  if (!['ACTIVE', 'SUSPENDED', 'REMOVED'].includes(draft.status)) errors.status = 'Invalid status.'
+    errors.tokenUsername = msg(
+      'gitConnectionValidation.invalidTokenUsername',
+      'Invalid token username.'
+    )
+  if (!['ACTIVE', 'SUSPENDED', 'REMOVED'].includes(draft.status))
+    errors.status = msg('gitValidation.invalidStatus', 'Invalid status.')
   return errors
 }
 
 export function validateGitConnectionDraft(
   draft: GitConnectionDraft,
-  mode: 'create' | 'edit'
+  mode: 'create' | 'edit',
+  t?: GitMessageTranslator
 ): string | null {
-  return Object.values(validateGitConnectionDraftFields(draft, mode))[0] ?? null
+  return Object.values(validateGitConnectionDraftFields(draft, mode, t))[0] ?? null
 }
 
 /** Create input. A blank username uses the provider default; the webhook

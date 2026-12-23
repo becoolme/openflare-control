@@ -54,7 +54,7 @@ const state = computed<'pending' | 'empty' | 'none' | 'dockerfile' | 'generated'
 })
 
 const evidence = computed(() => appBuildEvidence(plan.value, detection.value))
-const frameworkLabel = computed(() => appFrameworkLabel(detection.value?.framework))
+const frameworkLabel = computed(() => appFrameworkLabel(detection.value?.framework, t))
 const confidence = computed(() => detection.value?.confidence ?? null)
 const confidenceLabel = computed(() => {
   const level = confidence.value

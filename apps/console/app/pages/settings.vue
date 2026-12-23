@@ -370,7 +370,7 @@ async function focusGitConnectionInvalid() {
 function validateGitConnectionForm(mode: 'create' | 'edit'): boolean {
   clearGitConnectionFieldErrors()
   gitConnectionFormError.value = null
-  Object.assign(gitConnectionFieldErrors, validateGitConnectionDraftFields(gitConnectionForm, mode))
+  Object.assign(gitConnectionFieldErrors, validateGitConnectionDraftFields(gitConnectionForm, mode, t))
   return !gitConnectionFieldOrder.some((field) => gitConnectionFieldErrors[field])
 }
 

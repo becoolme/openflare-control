@@ -139,7 +139,7 @@ const editingDirty = computed(() => {
 useDirtyGuard(editingDirty)
 const parsed = computed(() => (editing.value ? splitCidrs(editing.value.cidrs) : []))
 const cidrErrors = computed(() =>
-  parsed.value.map(cidrError).filter((e): e is string => e !== null)
+  parsed.value.map((cidr) => cidrError(cidr)).filter((e): e is string => e !== null)
 )
 const wide = computed(() => opensToInternet(parsed.value))
 const canSave = computed(

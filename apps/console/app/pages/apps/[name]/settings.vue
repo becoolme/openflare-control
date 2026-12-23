@@ -50,7 +50,7 @@ const errors = computed(() => {
   if (!draft.value) return []
   if (volumeCount.value === null)
     return [t('appSettings.volumeCountPending')]
-  return specErrors(draft.value, volumeCount.value)
+  return specErrors(draft.value, volumeCount.value, t)
 })
 const saveError = ref<string | null>(null)
 async function focusFirstInvalid() {

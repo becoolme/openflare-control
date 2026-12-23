@@ -342,7 +342,7 @@ async function confirmTerminate() {
       <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('workflowDetail.loadFailed') }}</h1>
       <p role="alert" class="muted" style="font-size: 13.5px; color: var(--err)">{{ loadError }}</p>
       <UiButton variant="secondary" size="sm" @click="resolveWf()">{{ t('common.retry') }}</UiButton>
-      <NuxtLink class="lnk" to="/workflows" style="font-size: 13.5px; margin-left: 12px">← Back to workflows</NuxtLink>
+      <NuxtLink class="lnk" to="/workflows" style="font-size: 13.5px; margin-left: 12px">{{ t('workflowDetail.back') }}</NuxtLink>
     </div>
     <template v-else-if="wf">
     <div style="display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 16px">

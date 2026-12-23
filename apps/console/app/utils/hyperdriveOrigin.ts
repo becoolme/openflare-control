@@ -70,37 +70,24 @@ export function parseHyperdriveOrigin(raw: string): ParsedHyperdriveOrigin | nul
   const password = decodeUserinfo(url.password)
   const paramIssues: string[] = []
   const paramIssueDetails: HyperdriveParamIssue[] = []
-  const issue = (detail: HyperdriveParamIssue, text: string) => {
+  const issue = (detail: HyperdriveParamIssue) => {
     paramIssueDetails.push(detail)
-    paramIssues.push(text)
+    paramIssues.push(hyperdriveParamIssueText(detail))
   }
   const seen = new Set<string>()
   for (const [key, value] of url.searchParams) {
     if (!SUPPORTED_PARAMS.has(key)) {
-      issue(
-        { kind: 'unsupportedParam', key },
-        `"${key}" is not supported — the runtime applies sslmode and sslrootcert only`
-      )
+      issue({ kind: 'unsupportedParam', key })
       continue
     }
     if (seen.has(key)) {
-      issue(
-        { kind: 'duplicateParam', key },
-        `"${key}" appears twice — a TLS posture must be unambiguous`
-      )
+      issue({ kind: 'duplicateParam', key })
       continue
     }
     seen.add(key)
-    if (key === 'sslmode' && !SSLMODE_VALUES.has(value))
-      issue(
-        { kind: 'invalidSslmode', value },
-        `sslmode "${value}" is invalid — expected disable, allow, prefer, require, verify-ca or verify-full`
-      )
+    if (key === 'sslmode' && !SSLMODE_VALUES.has(value)) issue({ kind: 'invalidSslmode', value })
     if (key === 'sslrootcert' && !value.includes('-----BEGIN CERTIFICATE-----'))
-      issue(
-        { kind: 'invalidSslrootcert' },
-        'sslrootcert must be percent-encoded PEM certificate content, not a file path'
-      )
+      issue({ kind: 'invalidSslrootcert' })
   }
   if (!url.username && !url.password)
     return { origin: raw, user: '', password: '', paramIssues, paramIssueDetails }
@@ -148,9 +135,45 @@ export function userinfoEncodingProblemDetails(
   return { characters: bad, fixes }
 }
 
-export function userinfoEncodingProblem(raw: string): string | null {
+/** Optional console translator; without one the English messages are kept. */
+export type HyperdriveMessageTranslator = (
+  key: string,
+  params?: Record<string, string | number>
+) => string
+
+/** Localized text of one connection-parameter issue. */
+export function hyperdriveParamIssueText(
+  issue: HyperdriveParamIssue,
+  t?: HyperdriveMessageTranslator
+): string {
+  if (issue.kind === 'unsupportedParam')
+    return t
+      ? t('hyperdriveConnection.paramIssue.unsupported', { key: issue.key })
+      : `"${issue.key}" is not supported — the runtime applies sslmode and sslrootcert only`
+  if (issue.kind === 'duplicateParam')
+    return t
+      ? t('hyperdriveConnection.paramIssue.duplicate', { key: issue.key })
+      : `"${issue.key}" appears twice — a TLS posture must be unambiguous`
+  if (issue.kind === 'invalidSslmode')
+    return t
+      ? t('hyperdriveConnection.paramIssue.invalidSslmode', { value: issue.value })
+      : `sslmode "${issue.value}" is invalid — expected disable, allow, prefer, require, verify-ca or verify-full`
+  return t
+    ? t('hyperdriveConnection.paramIssue.invalidSslrootcert')
+    : 'sslrootcert must be percent-encoded PEM certificate content, not a file path'
+}
+
+export function userinfoEncodingProblem(
+  raw: string,
+  t?: HyperdriveMessageTranslator
+): string | null {
   const problem = userinfoEncodingProblemDetails(raw)
   if (!problem) return null
+  if (t)
+    return t('hyperdriveConnection.error.userinfoEncoding', {
+      chars: problem.characters.join(' '),
+      fixes: problem.fixes,
+    })
   return `The username or password contains ${problem.characters.join(' ')} unencoded — percent-encode it in the URL (${problem.fixes}), or leave the credentials out of the URL and use the Username/Password fields`
 }
 

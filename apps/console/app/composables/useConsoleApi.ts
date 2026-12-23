@@ -19,6 +19,7 @@ import {
 } from '~/composables/useStepUp'
 import type { ContainerDeclaration } from '~/utils/containers'
 import { defaultCellId } from '~/utils/cellSelection'
+import { useI18n } from './useI18n'
 import {
   deployHookPath,
   type CreatedDeployHookToken,
@@ -559,7 +560,7 @@ export async function consoleApi<T>(
     if (!confirmation)
       throw new ConsoleApiError(
         403,
-        `Not confirmed: ${error.challenge.label} was cancelled.`,
+        useI18n().t('consoleApi.stepUpCancelled', { action: error.challenge.label }),
         STEP_UP_CANCELLED_CODE
       )
     const headers = new Headers(options.headers as HeadersInit | undefined)
@@ -588,7 +589,7 @@ export async function stepUpFetch(input: string, init: RequestInit = {}): Promis
   if (!confirmation)
     throw new ConsoleApiError(
       403,
-      `Not confirmed: ${challenge.label} was cancelled.`,
+      useI18n().t('consoleApi.stepUpCancelled', { action: challenge.label }),
       STEP_UP_CANCELLED_CODE
     )
   const headers = new Headers(init.headers)
@@ -611,7 +612,7 @@ export function attachmentFileName(header: string | null): string | null {
 export async function stepUpDownload(path: string, fallbackName: string): Promise<void> {
   const res = await stepUpFetch(path)
   if (!res.ok) {
-    let message = `download failed: HTTP ${res.status}`
+    let message = useI18n().t('consoleApi.downloadFailed', { status: res.status })
     let code: string | undefined
     try {
       const body = (await res.json()) as { error?: { message?: string; code?: string } }
@@ -676,7 +677,7 @@ async function consoleApiOnce<T>(path: string, options: Record<string, unknown>)
       }
     }
     const code = e.data?.error?.code
-    const message = e.data?.error?.message ?? 'request failed'
+    const message = e.data?.error?.message ?? useI18n().t('consoleApi.requestFailed')
     // The console session ended (signed out elsewhere, revoked, expired):
     // go back to the sign-in page instead of rendering a broken view.
     if (e.statusCode === 401 && SESSION_ENDED_CODES.has(code ?? '')) redirectToSignIn()
@@ -761,7 +762,7 @@ export class OpOutcomeUnknownError extends Error {
     readonly opId: string,
     readonly pollError?: unknown
   ) {
-    super(`operation submitted but its outcome is unknown (op ${opId}) — do not resend`)
+    super(useI18n().t('consoleApi.opOutcomeUnknown', { opId }))
     this.name = 'OpOutcomeUnknownError'
   }
 }
@@ -1835,8 +1836,7 @@ export function useWorkerDetail(name: Ref<string>) {
         )
         if (!isCurrent()) return
         const matches = list.workers.filter((w) => w.name === workerName)
-        if (matches.length > 1)
-          throw new Error('Multiple teams have this worker. Select it from Workers.')
+        if (matches.length > 1) throw new Error(useI18n().t('consoleApi.workerAmbiguousTeam'))
         if (!matches[0]) {
           commit({ detail: null, notFound: true, pending: false })
           return
@@ -1844,7 +1844,7 @@ export function useWorkerDetail(name: Ref<string>) {
         teamId = matches[0].teamId
       } else {
         if (typeof requestedTeam !== 'string' || !requestedTeam)
-          throw new Error('Invalid worker team.')
+          throw new Error(useI18n().t('consoleApi.workerInvalidTeam'))
         teamId = requestedTeam
       }
       const nextDetail = await consoleApi<WorkerDetail>(

@@ -207,7 +207,7 @@ const generatedBuild = (d: StandaloneDeployment) => d.build?.strategy === 'gener
 const buildTemplateId = (d: StandaloneDeployment) =>
   d.build?.templateId ?? d.build?.detection?.templateId ?? null
 const buildFramework = (d: StandaloneDeployment) =>
-  appFrameworkLabel(d.build?.framework ?? d.build?.detection?.framework ?? null)
+  appFrameworkLabel(d.build?.framework ?? d.build?.detection?.framework ?? null, t)
 const buildEvidence = (d: StandaloneDeployment) =>
   d.build ? appBuildEvidence(d.build, d.build.detection) : []
 

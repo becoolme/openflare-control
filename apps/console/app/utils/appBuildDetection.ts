@@ -66,6 +66,7 @@ export async function planPackedBuildContext(
   )
 }
 
+// i18n-ignore: framework product names; `static` is localized in appFrameworkLabel
 const FRAMEWORK_LABELS: Record<AppFramework, string> = {
   nuxt: 'Nuxt',
   next: 'Next.js',
@@ -81,8 +82,12 @@ const FRAMEWORK_LABELS: Record<AppFramework, string> = {
 }
 
 /** Human label for a detected or overridden framework. */
-export function appFrameworkLabel(framework: string | null | undefined): string {
-  if (!framework) return 'Unknown framework'
+export function appFrameworkLabel(
+  framework: string | null | undefined,
+  t?: (key: string) => string
+): string {
+  if (!framework) return t ? t('appBuildDetection.framework.unknown') : 'Unknown framework'
+  if (framework === 'static' && t) return t('appBuildDetection.framework.static')
   return FRAMEWORK_LABELS[framework as AppFramework] ?? framework
 }
 

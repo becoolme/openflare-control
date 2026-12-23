@@ -120,10 +120,11 @@ export function formatUtcMs(ms: number): string {
   return new Date(ms).toISOString().replace('T', ' ').slice(0, 19) + ' UTC'
 }
 
-/** Browser-local rendering for the "and locally" hint next to UTC instants. */
-export function formatLocalMs(ms: number): string {
+/** Browser-local rendering for the "and locally" hint next to UTC instants;
+ *  pass the console locale so month names follow the active language. */
+export function formatLocalMs(ms: number, locale = 'en-US'): string {
   if (!Number.isFinite(ms) || Math.abs(ms) > DATE_RANGE_MS) return '—'
-  return new Date(ms).toLocaleString('en-US', {
+  return new Date(ms).toLocaleString(locale, {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
