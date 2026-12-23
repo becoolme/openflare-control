@@ -19,6 +19,7 @@ import {
 } from '~/utils/passkeys'
 import { ConsoleApiError, consoleApi } from '~/composables/useConsoleApi'
 import { useStepUp } from '~/composables/useStepUp'
+import { useI18n } from '~/composables/useI18n'
 
 interface StepUpVerified {
   purpose: 'step_up'
@@ -26,6 +27,7 @@ interface StepUpVerified {
 }
 
 const { current, waiting, confirm: confirmStepUp, cancel } = useStepUp()
+const { t } = useI18n()
 const method = ref<SecondFactorMethod>('totp')
 const code = ref('')
 const busy = ref(false)
@@ -34,11 +36,11 @@ const error = ref('')
 const methods = computed(() =>
   current.value ? orderedMethods(current.value.methods, passkeySupport().ok) : []
 )
-const methodLabel: Record<SecondFactorMethod, string> = {
-  passkey: 'Passkey',
-  totp: 'Authenticator app',
-  recovery: 'Recovery code',
-}
+const methodLabel = computed<Record<SecondFactorMethod, string>>(() => ({
+  passkey: t('twoFactor.method.passkey'),
+  totp: t('twoFactor.authenticatorApp'),
+  recovery: t('signIn.recoveryCode'),
+}))
 
 watch(
   current,
@@ -66,7 +68,7 @@ async function submit() {
     const binding = { action: challenge.action, resource: challenge.resource }
     const proof =
       method.value === 'passkey'
-        ? await passkeyProof('step_up', binding)
+        ? await passkeyProof('step_up', binding, t)
         : { method: method.value, code: code.value.replace(/\s+/g, '') }
     const result = await consoleApi<StepUpVerified>('/api/v1/auth/verify', {
       method: 'POST',
@@ -79,7 +81,7 @@ async function submit() {
     error.value =
       e instanceof ConsoleApiError || e instanceof PasskeyRequestError
         ? e.message
-        : passkeyErrorMessage(e)
+        : passkeyErrorMessage(e, t)
   } finally {
     busy.value = false
   }
@@ -94,14 +96,14 @@ function dismiss() {
 <template>
   <UiDialog
     :open="current"
-    label="Confirm it's you"
+    :label="t('stepUpDialog.title')"
     width="min(440px, 100%)"
     alert
     static
     top
     @close="dismiss"
   >
-    <template #title>Confirm it's you</template>
+    <template #title>{{ t('stepUpDialog.title') }}</template>
     <form
       v-if="current"
       class="dlg-body"
@@ -110,15 +112,16 @@ function dismiss() {
       @keydown.esc.prevent="dismiss"
     >
       <p style="margin: 0; font-size: 13.5px"
-        ><strong data-test="step-up-action">{{ current.label }}</strong> needs a second-factor
-        confirmation.</p
+        ><I18nText keypath="stepUpDialog.needsConfirmation"
+          ><template #action
+            ><strong data-test="step-up-action">{{ current.label }}</strong></template
+          ></I18nText
+        ></p
       >
       <p class="dlg-hint" style="margin: 0">{{
-        current.mode === 'always'
-          ? 'This action asks every time; the confirmation covers this one request.'
-          : 'Other protected actions will not ask again for a few minutes.'
+        current.mode === 'always' ? t('stepUpDialog.always') : t('stepUpDialog.grace')
       }}</p>
-      <UiSegmented v-if="methods.length > 1" role="group" aria-label="Verify with">
+      <UiSegmented v-if="methods.length > 1" role="group" :aria-label="t('twoFactor.verifyWith')">
         <UiSegment
           v-for="m in methods"
           :key="m"
@@ -128,11 +131,11 @@ function dismiss() {
           >{{ methodLabel[m] }}</UiSegment
         >
       </UiSegmented>
-      <p v-if="method === 'passkey'" class="muted" style="margin: 0; font-size: 13px"
-        >Use a passkey registered for this account. Your browser will ask for it.</p
-      >
+      <p v-if="method === 'passkey'" class="muted" style="margin: 0; font-size: 13px">{{
+        t('stepUpDialog.passkeyHint')
+      }}</p>
       <label v-else class="dlg-field"
-        >{{ method === 'totp' ? 'Code from your authenticator app' : 'Recovery code'
+        >{{ method === 'totp' ? t('stepUpDialog.totpCode') : t('signIn.recoveryCode')
         }}<input
           v-model="code"
           name="step-up-code"
@@ -144,9 +147,9 @@ function dismiss() {
           autofocus
           data-test="step-up-code"
       /></label>
-      <p v-if="method === 'recovery'" class="dlg-hint" style="margin: 0"
-        >A recovery code works once; it is used up by this confirmation.</p
-      >
+      <p v-if="method === 'recovery'" class="dlg-hint" style="margin: 0">{{
+        t('stepUpDialog.recoveryHint')
+      }}</p>
       <p
         v-if="error"
         role="alert"
@@ -154,10 +157,11 @@ function dismiss() {
         style="color: var(--err); font-size: 12.5px; margin: 0"
         >{{ error }}</p
       >
-      <p v-if="waiting" class="dlg-hint" style="margin: 0"
-        >{{ waiting }} more {{ waiting === 1 ? 'request is' : 'requests are' }} waiting for a
-        confirmation.</p
-      >
+      <p v-if="waiting" class="dlg-hint" style="margin: 0">{{
+        t(waiting === 1 ? 'stepUpDialog.waiting.one' : 'stepUpDialog.waiting.other', {
+          count: waiting,
+        })
+      }}</p>
       <div class="dlg-acts">
         <UiButton
           variant="secondary"
@@ -165,10 +169,14 @@ function dismiss() {
           data-test="step-up-cancel"
           :disabled="busy"
           @click="dismiss"
-          >Cancel</UiButton
+          >{{ t('common.cancel') }}</UiButton
         >
         <UiButton variant="primary" type="submit" data-test="step-up-submit" :disabled="busy">{{
-          busy ? 'Checking…' : method === 'passkey' ? 'Use passkey' : 'Confirm'
+          busy
+            ? t('common.checking')
+            : method === 'passkey'
+              ? t('signIn.usePasskey')
+              : t('stepUpDialog.confirm')
         }}</UiButton>
       </div>
     </form>

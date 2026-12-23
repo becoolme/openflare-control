@@ -18,6 +18,7 @@ import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { ConsoleApiError, consoleApi } from '~/composables/useConsoleApi'
 import { useConsoleAuth } from '~/composables/useConsoleAuth'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { useI18n } from '~/composables/useI18n'
 
 type Mode = 'off' | 'grace' | 'always'
 type Preset = 'recommended' | 'strict' | 'off'
@@ -58,6 +59,7 @@ interface Draft {
 }
 
 const { principal, legacyBasicAuth, refresh: refreshAuth } = useConsoleAuth()
+const { t, locale } = useI18n()
 const categories = ref<CatalogCategory[]>([])
 const policy = ref<Policy | null>(null)
 const draft = reactive<Draft>({
@@ -73,20 +75,24 @@ const note = ref('')
 
 const isAdmin = computed(() => !legacyBasicAuth.value && principal.value?.kind === 'admin')
 
-const PRESETS: { id: Preset; label: string; hint: string }[] = [
+const PRESETS = computed<{ id: Preset; label: string; hint: string }[]>(() => [
   {
     id: 'recommended',
-    label: 'Recommended',
-    hint: 'Identity, secrets, destructive data and installation changes ask within the grace window.',
+    label: t('stepUpPolicy.preset.recommended'),
+    hint: t('stepUpPolicy.preset.recommendedHint'),
   },
-  { id: 'strict', label: 'Strict', hint: 'Every change asks within the grace window.' },
-  { id: 'off', label: 'Off', hint: 'Only the always-protected actions ask.' },
-]
-const MODE_LABEL: Record<Mode, string> = {
-  off: 'Off',
-  grace: 'Within grace',
-  always: 'Every time',
-}
+  {
+    id: 'strict',
+    label: t('stepUpPolicy.preset.strict'),
+    hint: t('stepUpPolicy.preset.strictHint'),
+  },
+  { id: 'off', label: t('stepUpPolicy.preset.off'), hint: t('stepUpPolicy.preset.offHint') },
+])
+const MODE_LABEL = computed<Record<Mode, string>>(() => ({
+  off: t('stepUpPolicy.mode.off'),
+  grace: t('stepUpPolicy.mode.grace'),
+  always: t('stepUpPolicy.mode.always'),
+}))
 const RISK_TONE = { low: 'neu', medium: 'info', high: 'warn', critical: 'err' } as const
 
 function resetDraft(p: Policy) {
@@ -162,14 +168,20 @@ async function put(body: Record<string, unknown>, done: string) {
 
 const pendingPreset = ref<Preset | null>(null)
 const pendingPresetLabel = computed(
-  () => PRESETS.find((p) => p.id === pendingPreset.value)?.label ?? pendingPreset.value ?? ''
+  () => PRESETS.value.find((p) => p.id === pendingPreset.value)?.label ?? pendingPreset.value ?? ''
 )
 const presetConfirmText = computed(() => {
-  const losses: string[] = []
-  if (policy.value?.preset === 'custom') losses.push('your custom per-action modes')
-  if (changes.value) losses.push('your unsaved edits')
-  const loss = losses.length ? `, and discards ${losses.join(' and ')}` : ''
-  return `Apply the ${pendingPresetLabel.value} preset? This saves immediately, replaces every action mode below${loss}.`
+  const custom = policy.value?.preset === 'custom'
+  const unsaved = !!changes.value
+  const key =
+    custom && unsaved
+      ? 'stepUpPolicy.presetConfirm.customAndUnsaved'
+      : custom
+        ? 'stepUpPolicy.presetConfirm.custom'
+        : unsaved
+          ? 'stepUpPolicy.presetConfirm.unsaved'
+          : 'stepUpPolicy.presetConfirm.plain'
+  return t(key, { preset: pendingPresetLabel.value })
 })
 // Once the draft is clean again there is nothing for an armed preset
 // confirmation to discard, so it must not lie in wait for the next edit â€”
@@ -224,16 +236,18 @@ function applyPreset(preset: Preset, event?: MouseEvent) {
     pendingPreset.value = preset
     return
   }
-  return run(() => put({ preset }, `${presetLabel(preset)} preset applied.`))
+  return run(() =>
+    put({ preset }, t('stepUpPolicy.presetApplied', { preset: presetLabel(preset) }))
+  )
 }
 function presetLabel(preset: Preset) {
-  return PRESETS.find((p) => p.id === preset)?.label ?? preset
+  return PRESETS.value.find((p) => p.id === preset)?.label ?? preset
 }
 async function confirmPreset() {
   const preset = pendingPreset.value
   pendingPreset.value = null
   if (!preset) return
-  await run(() => put({ preset }, `${presetLabel(preset)} preset applied.`))
+  await run(() => put({ preset }, t('stepUpPolicy.presetApplied', { preset: presetLabel(preset) })))
   await restorePresetFocus()
 }
 function save() {
@@ -241,7 +255,7 @@ function save() {
   if (!body || !graceValid.value) return
   pendingPreset.value = null
   presetTrigger = null
-  return run(() => put(body, 'Step-up policy saved.'))
+  return run(() => put(body, t('stepUpPolicy.saved')))
 }
 function discard() {
   pendingPreset.value = null
@@ -267,15 +281,14 @@ onMounted(async () => {
   await refreshAuth()
   if (isAdmin.value) await loadInitial()
 })
-const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 'â€”')
+const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString(locale.value) : 'â€”')
 </script>
 
 <template>
   <details v-if="isAdmin" class="card pnl" data-test="security-step-up">
     <summary
-      >Step-up<span class="pnl-sub"
-        >Which management actions ask for a second factor again</span
-      ></summary
+      >{{ t('stepUpPolicy.title')
+      }}<span class="pnl-sub">{{ t('stepUpPolicy.subtitle') }}</span></summary
     >
     <p v-if="error" role="alert" data-test="step-up-policy-error"
       >{{ error }}
@@ -285,7 +298,7 @@ const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 'â
         :disabled="busy"
         style="margin-left: 10px"
         @click="loadInitial"
-        >Retry</UiButton
+        >{{ t('common.retry') }}</UiButton
       ></p
     >
     <p v-else-if="note" class="pnl-note" role="status" data-test="step-up-policy-note">{{
@@ -295,8 +308,8 @@ const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 'â
 
     <template v-if="policy">
       <div class="su-presets">
-        <span class="control-field">Preset</span>
-        <UiSegmented role="group" aria-label="Preset">
+        <span class="control-field">{{ t('stepUpPolicy.preset') }}</span>
+        <UiSegmented role="group" :aria-label="t('stepUpPolicy.preset')">
           <UiSegment
             v-for="p in PRESETS"
             :key="p.id"
@@ -308,20 +321,16 @@ const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 'â
             >{{ p.label }}</UiSegment
           >
         </UiSegmented>
-        <UiBadge v-if="policy.preset === 'custom'" tone="info" data-test="step-up-preset-custom"
-          >Custom</UiBadge
-        >
+        <UiBadge v-if="policy.preset === 'custom'" tone="info" data-test="step-up-preset-custom">{{
+          t('stepUpPolicy.custom')
+        }}</UiBadge>
       </div>
-      <p class="pnl-note"
-        >A preset resets every action below. The console asks for a passkey, an authenticator code
-        or a recovery code when a protected action needs it. The admin token, API keys, worker
-        tokens and MCP clients are not asked: issuing each of them is itself protected.</p
-      >
+      <p class="pnl-note">{{ t('stepUpPolicy.presetNote') }}</p>
       <div
         v-if="pendingPreset"
         class="pnl-note"
         role="group"
-        aria-label="Confirm preset"
+        :aria-label="t('stepUpPolicy.confirmPreset')"
         data-test="step-up-preset-confirm-bar"
         @keydown.esc.prevent="cancelPreset"
       >
@@ -332,14 +341,17 @@ const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 'â
           data-test="step-up-preset-confirm"
           :disabled="busy"
           @click="confirmPreset"
-          >Apply {{ pendingPresetLabel }} preset</UiButton
+          >{{ t('stepUpPolicy.applyPreset', { preset: pendingPresetLabel }) }}</UiButton
         >
-        <UiButton size="sm" :disabled="busy" @click="cancelPreset">Cancel</UiButton>
+        <UiButton size="sm" :disabled="busy" @click="cancelPreset">{{
+          t('common.cancel')
+        }}</UiButton>
       </div>
 
       <form class="pnl-form su-settings" @submit.prevent="save">
         <label class="control-field"
-          >Grace minutes<input
+          >{{ t('stepUpPolicy.graceMinutes')
+          }}<input
             v-model.number="draft.graceMinutes"
             name="step-up-grace"
             class="inp"
@@ -354,20 +366,22 @@ const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 'â
               graceValid ? 'step-up-grace-hint' : 'step-up-grace-hint step-up-grace-error'
             "
           />
-          <span id="step-up-grace-hint" class="csf-hint">1 to 60 minutes.</span>
-          <span v-if="!graceValid" id="step-up-grace-error" class="su-error" role="alert"
-            >Grace minutes must be a whole number from 1 to 60.</span
-          ></label
+          <span id="step-up-grace-hint" class="csf-hint">{{ t('stepUpPolicy.graceHint') }}</span>
+          <span v-if="!graceValid" id="step-up-grace-error" class="su-error" role="alert">{{
+            t('stepUpPolicy.graceError')
+          }}</span></label
         >
         <label class="control-field"
-          >Require a second factor<UiSelect
+          >{{ t('stepUpPolicy.requireFactor')
+          }}<UiSelect
             v-model="draft.requireEnrollment"
-            aria-label="Require a second factor"
+            :aria-label="t('stepUpPolicy.requireFactor')"
             data-test="step-up-require-enrollment"
-            ><option v-if="policy?.requireEnrollmentMin !== 'admin'" value="off"
-              >Not required</option
-            ><option value="admin">For the admin</option
-            ><option value="everyone">For everyone</option></UiSelect
+            ><option v-if="policy?.requireEnrollmentMin !== 'admin'" value="off">{{
+              t('stepUpPolicy.require.off')
+            }}</option
+            ><option value="admin">{{ t('stepUpPolicy.require.admin') }}</option
+            ><option value="everyone">{{ t('stepUpPolicy.require.everyone') }}</option></UiSelect
           ></label
         >
         <label class="su-check"
@@ -377,7 +391,7 @@ const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 'â
             name="step-up-sign-in"
             data-test="step-up-sign-in"
           />
-          Ask for the second factor at sign-in</label
+          {{ t('stepUpPolicy.signInRequired') }}</label
         >
         <label class="su-check"
           ><input
@@ -386,7 +400,7 @@ const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 'â
             name="step-up-member-bearer"
             data-test="step-up-member-bearer"
           />
-          Let member credentials run protected actions without a step-up</label
+          {{ t('stepUpPolicy.memberBearer') }}</label
         >
       </form>
 
@@ -398,9 +412,12 @@ const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 'â
       >
         <summary
           ><span class="su-cat-t">{{ cat.label }}</span
-          ><span class="pnl-sub"
-            >{{ protectedCount(cat) }} of {{ cat.actions.length }} protected</span
-          ></summary
+          ><span class="pnl-sub">{{
+            t('stepUpPolicy.protectedCount', {
+              count: protectedCount(cat),
+              total: cat.actions.length,
+            })
+          }}</span></summary
         >
         <ul class="su-list">
           <li
@@ -412,19 +429,21 @@ const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 'â
             <div class="su-row-main">
               <span class="su-row-name">{{ a.label }}</span>
               <span class="pnl-note"
-                ><span class="mono">{{ a.id }}</span> Â· recommended
-                {{ MODE_LABEL[a.recommended].toLowerCase()
-                }}<template v-if="a.reserved"> Â· not enforced yet</template></span
+                ><span class="mono">{{ a.id }}</span> Â·
+                {{ t(`stepUpPolicy.recommended.${a.recommended}`)
+                }}<template v-if="a.reserved">
+                  Â· {{ t('stepUpPolicy.notEnforced') }}</template
+                ></span
               >
             </div>
-            <UiBadge :tone="RISK_TONE[a.risk]">{{ a.risk }}</UiBadge>
+            <UiBadge :tone="RISK_TONE[a.risk]">{{ t(`stepUpPolicy.risk.${a.risk}`) }}</UiBadge>
             <UiBadge v-if="a.alwaysProtected" tone="vio" data-test="step-up-locked"
-              ><UiIcon name="lock" :size="11" />Always protected</UiBadge
+              ><UiIcon name="lock" :size="11" />{{ t('stepUpPolicy.alwaysProtected') }}</UiBadge
             >
             <UiSelect
               v-model="draft.actions[a.id]"
               class="su-mode"
-              :aria-label="`Step-up for ${a.label}`"
+              :aria-label="t('stepUpPolicy.modeAria', { action: a.label })"
               :disabled="busy"
               :data-test="`step-up-mode-${a.id}`"
               ><option value="off" :disabled="a.alwaysProtected">{{ MODE_LABEL.off }}</option
@@ -436,18 +455,24 @@ const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 'â
       </details>
 
       <div class="pnl-acts su-foot">
-        <span v-if="policy.updatedAt" class="pnl-note"
-          >Last changed {{ since(policy.updatedAt)
-          }}<template v-if="policy.updatedBy"> by {{ policy.updatedBy }}</template></span
-        >
-        <UiButton type="button" :disabled="busy || !changes" @click="discard">Discard</UiButton>
+        <span v-if="policy.updatedAt" class="pnl-note">{{
+          policy.updatedBy
+            ? t('stepUpPolicy.lastChangedBy', {
+                time: since(policy.updatedAt),
+                who: policy.updatedBy,
+              })
+            : t('stepUpPolicy.lastChanged', { time: since(policy.updatedAt) })
+        }}</span>
+        <UiButton type="button" :disabled="busy || !changes" @click="discard">{{
+          t('common.discard')
+        }}</UiButton>
         <UiButton
           variant="primary"
           type="button"
           data-test="step-up-save"
           :disabled="busy || !changes || !graceValid"
           @click="save"
-          >Save changes</UiButton
+          >{{ t('stepUpPolicy.saveChanges') }}</UiButton
         >
       </div>
     </template>

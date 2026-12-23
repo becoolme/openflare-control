@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
+import { en } from '~/locales/en'
 import { defineComponent, h } from 'vue'
 import Button from '~/components/ui/Button.vue'
 
@@ -119,8 +120,12 @@ describe('ux feedback: components', () => {
     const s = src('app/components/shell/TopBar.vue')
     expect(s).toContain('paletteLoading')
     expect(s).toContain('paletteError')
-    expect(s).toContain('Loading workers…')
-    expect(s).toContain("Couldn't load workers — pages are still available")
+    expect(s).toContain("t('topbar.loadingWorkers')")
+    expect(s).toContain("t('topbar.workersLoadFailed')")
+    expect(en['topbar.loadingWorkers']).toBe('Loading workers…')
+    expect(en['topbar.workersLoadFailed']).toContain(
+      "Couldn't load workers — pages are still available"
+    )
   })
 
   it('shows the generated SQL when clipboard copy fails', () => {
@@ -175,9 +180,12 @@ describe('ux feedback: components', () => {
 
   it('confirms a saved team role, a removal and a revoke', () => {
     const s = src('app/components/TeamMembers.vue')
-    expect(s).toContain('Role saved for')
-    expect(s).toContain('Removed ${name} from')
-    expect(s).toContain('Revoked all access for')
+    expect(s).toContain("t('teamMembers.roleSaved'")
+    expect(s).toContain("t('teamMembers.removed'")
+    expect(s).toContain("t('teamMembers.revokedAll'")
+    expect(en['teamMembers.roleSaved']).toContain('Role saved for')
+    expect(en['teamMembers.removed']).toContain('Removed {name} from')
+    expect(en['teamMembers.revokedAll']).toContain('Revoked all access for')
     expect(s).toContain('role="status" class="tm-note"')
   })
 

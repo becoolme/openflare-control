@@ -40,7 +40,7 @@ type Gated =
   | { kind: 'remove-passkey'; passkey: PasskeyItem }
 
 const { principal, legacyBasicAuth, enrollmentRequired, refresh: refreshAuth } = useConsoleAuth()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const { copy } = useCopy()
 const toasts = useToasts()
 const status = ref<MfaStatus | null>(null)
@@ -173,8 +173,8 @@ function cancelEnrollment() {
 function showIssued(codes: string[], what: string) {
   issued.value = codes
   note.value = codes.length
-    ? `${what} Save your recovery codes now.`
-    : `${what} Your recovery codes are unchanged.`
+    ? t('twoFactor.note.saveCodes', { what })
+    : t('twoFactor.note.codesUnchanged', { what })
 }
 function confirmEnrollment() {
   return run(async () => {
@@ -185,7 +185,7 @@ function confirmEnrollment() {
     })
     enrollment.value = null
     confirmCode.value = ''
-    showIssued(result.recoveryCodes, 'Authenticator app enabled.')
+    showIssued(result.recoveryCodes, t('twoFactor.note.totpEnabled'))
     await reload()
   })
 }
@@ -217,7 +217,10 @@ function addPasskey() {
     )
     adding.value = false
     nickname.value = ''
-    showIssued(result.recoveryCodes, `Passkey "${result.passkey.nickname}" added.`)
+    showIssued(
+      result.recoveryCodes,
+      t('twoFactor.note.passkeyAdded', { name: result.passkey.nickname })
+    )
     await reload()
   })
 }
@@ -236,7 +239,7 @@ function renamePasskey() {
       body: { nickname: newName.value.trim() },
     })
     renaming.value = null
-    note.value = 'Passkey renamed.'
+    note.value = t('twoFactor.note.passkeyRenamed')
     await reload()
   })
 }
@@ -261,9 +264,9 @@ async function openGated(action: Gated) {
 const gatedLabel = computed(() => {
   const g = gated.value
   if (!g) return ''
-  if (g.kind === 'regenerate') return 'Issue new codes'
-  if (g.kind === 'remove-totp') return 'Remove authenticator app'
-  return `Remove "${g.passkey.nickname}"`
+  if (g.kind === 'regenerate') return t('twoFactor.gated.issueCodes')
+  if (g.kind === 'remove-totp') return t('twoFactor.removeTotp')
+  return t('twoFactor.gated.removePasskey', { name: g.passkey.nickname })
 })
 function submitGated() {
   const action = gated.value
@@ -280,7 +283,7 @@ function submitGated() {
         { method: 'POST', body }
       )
       issued.value = result.recoveryCodes
-      message = 'New recovery codes issued; the previous ones no longer work.'
+      message = t('twoFactor.note.codesRegenerated')
     } else {
       const path =
         action.kind === 'remove-totp'
@@ -290,11 +293,9 @@ function submitGated() {
       issued.value = []
       const what =
         action.kind === 'remove-totp'
-          ? 'Authenticator app removed.'
-          : `Passkey "${action.passkey.nickname}" removed.`
-      message = result.lastFactor
-        ? `${what} Two-factor authentication is off; your other sessions were signed out.`
-        : what
+          ? t('twoFactor.note.totpRemoved')
+          : t('twoFactor.note.passkeyRemoved', { name: action.passkey.nickname })
+      message = result.lastFactor ? t('twoFactor.note.lastFactorRemoved', { what }) : what
     }
     gated.value = null
     code.value = ''
@@ -311,35 +312,35 @@ const codesText = () => issued.value.join('\n') + '\n'
 async function copyCodes() {
   try {
     await navigator.clipboard.writeText(codesText())
-    toasts.ok('Recovery codes copied')
+    toasts.ok(t('twoFactor.codesCopied'))
   } catch {
-    toasts.err('copy failed — clipboard unavailable')
+    toasts.err(t('common.copyFailed'))
   }
 }
 function downloadCodes() {
   const who = principal.value?.login ?? 'console'
   downloadText(`openflare-recovery-codes-${who}.txt`, codesText(), 'text/plain')
 }
-const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : '—')
-const proofLabel: Record<ProofMethod, string> = {
-  passkey: 'Passkey',
-  totp: 'Authenticator code',
-  recovery: 'Recovery code',
-}
+const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString(locale.value) : '—')
+const proofLabel = computed<Record<ProofMethod, string>>(() => ({
+  passkey: t('twoFactor.method.passkey'),
+  totp: t('twoFactor.method.totp'),
+  recovery: t('signIn.recoveryCode'),
+}))
 </script>
 
 <template>
   <section v-if="!legacyBasicAuth" id="security" class="card pnl" data-test="security-two-factor">
     <header class="pnl-h"
-      ><h3 class="pnl-t">Two-factor authentication</h3
-      ><span class="pnl-sub">A passkey or an authenticator app code after your password</span
+      ><h3 class="pnl-t">{{ t('twoFactor.title') }}</h3
+      ><span class="pnl-sub">{{ t('twoFactor.subtitle') }}</span
       ><div v-if="status && anyFactor && !busyForm" class="pnl-acts"
         ><UiButton
           size="sm"
           data-test="mfa-regenerate"
           :disabled="busy"
           @click="openGated({ kind: 'regenerate' })"
-          >Regenerate recovery codes</UiButton
+          >{{ t('twoFactor.regenerate') }}</UiButton
         ></div
       ></header
     >
@@ -348,8 +349,7 @@ const proofLabel: Record<ProofMethod, string> = {
       tone="warn"
       icon="lock"
       data-test="mfa-enrollment-required"
-      >Set up a passkey or an authenticator app to continue. The security policy requires a second
-      factor for this account; the rest of the console is unavailable until one is on.</UiBanner
+      >{{ t('twoFactor.enrollmentRequired') }}</UiBanner
     >
     <p v-if="error" role="alert"
       >{{ error }}
@@ -359,39 +359,46 @@ const proofLabel: Record<ProofMethod, string> = {
         :disabled="busy"
         style="margin-left: 10px"
         @click="loadInitial"
-        >Retry</UiButton
+        >{{ t('common.retry') }}</UiButton
       ></p
     >
     <p v-else-if="note" class="pnl-note" role="status">{{ note }}</p>
     <UiSkeleton v-if="!status && !error" :lines="2" />
 
     <div v-if="issued.length" class="pnl-secret" data-test="mfa-recovery-codes">
-      <span class="control-field"
-        >Recovery codes · shown once. Each one signs you in once if you lose your passkeys and
-        authenticator app.</span
-      >
+      <span class="control-field">{{ t('twoFactor.codesShownOnce') }}</span>
       <ol class="mfa-codes mono">
         <li v-for="c in issued" :key="c">{{ c }}</li>
       </ol>
       <div class="pnl-acts"
-        ><UiButton size="sm" @click="copyCodes"><UiIcon name="copy" :size="12" />Copy</UiButton
-        ><UiButton size="sm" data-test="mfa-download" @click="downloadCodes">Download</UiButton
-        ><UiButton size="sm" variant="primary" data-test="mfa-codes-done" @click="issued = []"
-          >I saved them</UiButton
-        ></div
+        ><UiButton size="sm" @click="copyCodes"
+          ><UiIcon name="copy" :size="12" />{{ t('common.copy') }}</UiButton
+        ><UiButton size="sm" data-test="mfa-download" @click="downloadCodes">{{
+          t('common.download')
+        }}</UiButton
+        ><UiButton size="sm" variant="primary" data-test="mfa-codes-done" @click="issued = []">{{
+          t('twoFactor.savedThem')
+        }}</UiButton></div
       >
     </div>
 
     <template v-if="status">
       <p v-if="anyFactor" class="pnl-note" data-test="mfa-codes-status"
-        ><span data-test="mfa-remaining">{{ status.recoveryCodes.remaining }}</span> recovery
-        {{ status.recoveryCodes.remaining === 1 ? 'code' : 'codes' }} left</p
+        ><I18nText v-if="status.recoveryCodes.remaining === 1" keypath="twoFactor.codesLeft.one"
+          ><template #count
+            ><span data-test="mfa-remaining">{{ status.recoveryCodes.remaining }}</span></template
+          ></I18nText
+        ><I18nText v-else keypath="twoFactor.codesLeft.other"
+          ><template #count
+            ><span data-test="mfa-remaining">{{ status.recoveryCodes.remaining }}</span></template
+          ></I18nText
+        ></p
       >
 
       <!-- Passkeys -->
       <div class="mfa-section" data-test="mfa-passkeys">
         <div class="mfa-section-h"
-          ><h4 class="mfa-section-t">Passkeys</h4
+          ><h4 class="mfa-section-t">{{ t('twoFactor.passkeys') }}</h4
           ><UiButton
             v-if="passkeyUsable && !busyForm && !passkeyLimit"
             size="sm"
@@ -399,7 +406,7 @@ const proofLabel: Record<ProofMethod, string> = {
             data-test="passkey-add"
             :disabled="busy"
             @click="openAddPasskey"
-            >Add passkey</UiButton
+            >{{ t('twoFactor.addPasskey') }}</UiButton
           ></div
         >
         <div v-if="passkeySetup" class="mfa-setup" data-test="passkey-unavailable">
@@ -417,10 +424,9 @@ const proofLabel: Record<ProofMethod, string> = {
           data-test="passkey-unavailable"
           >{{ passkeyAvailability ? passkeySupportText(passkeyAvailability, t) : '' }}</p
         >
-        <p v-else-if="passkeyLimit" class="pnl-note"
-          >You have the maximum of {{ status.passkeys?.max }} passkeys. Remove one to add
-          another.</p
-        >
+        <p v-else-if="passkeyLimit" class="pnl-note">{{
+          t('twoFactor.passkeyLimit', { max: status.passkeys?.max ?? 20 })
+        }}</p>
         <form
           v-if="adding"
           class="pnl-form control-row"
@@ -428,17 +434,19 @@ const proofLabel: Record<ProofMethod, string> = {
           @submit.prevent="addPasskey"
         >
           <label class="control-field"
-            >Passkey name<input
+            >{{ t('twoFactor.passkeyName')
+            }}<input
               v-model="nickname"
               name="passkey-nickname"
               class="inp"
               autocomplete="off"
               maxlength="64"
-              placeholder="e.g. Alice's laptop"
+              :placeholder="t('twoFactor.passkeyNamePlaceholder')"
               required
           /></label>
           <label class="control-field"
-            >Current password<input
+            >{{ t('twoFactor.currentPassword')
+            }}<input
               v-model="password"
               name="passkey-password"
               type="password"
@@ -447,14 +455,19 @@ const proofLabel: Record<ProofMethod, string> = {
               maxlength="256"
               required
           /></label>
-          <UiButton variant="primary" type="submit" data-test="passkey-add-submit" :disabled="busy"
-            >Continue</UiButton
-          ><UiButton type="button" :disabled="busy" @click="closeForms">Cancel</UiButton>
+          <UiButton
+            variant="primary"
+            type="submit"
+            data-test="passkey-add-submit"
+            :disabled="busy"
+            >{{ t('setup.continue') }}</UiButton><UiButton
+            type="button"
+            :disabled="busy"
+            @click="closeForms"
+            >{{ t('common.cancel') }}</UiButton
+          >
         </form>
-        <p v-if="adding" class="pnl-note"
-          >The name shows in the audit log and identifies who signed in, since the admin account is
-          shared.</p
-        >
+        <p v-if="adding" class="pnl-note">{{ t('twoFactor.passkeyNameHint') }}</p>
         <ul v-if="passkeys.length" class="mfa-list" data-test="passkey-list">
           <li v-for="pk in passkeys" :key="pk.id" class="mfa-item" data-test="passkey-item">
             <form
@@ -463,49 +476,57 @@ const proofLabel: Record<ProofMethod, string> = {
               @submit.prevent="renamePasskey"
             >
               <label class="control-field"
-                >New name<input
+                >{{ t('twoFactor.newName')
+                }}<input
                   v-model="newName"
                   name="passkey-rename"
                   class="inp"
                   maxlength="64"
                   required
               /></label>
-              <UiButton variant="primary" type="submit" :disabled="busy">Save</UiButton
-              ><UiButton type="button" :disabled="busy" @click="renaming = null">Cancel</UiButton>
+              <UiButton variant="primary" type="submit" :disabled="busy">{{
+                t('common.save')
+              }}</UiButton><UiButton type="button" :disabled="busy" @click="renaming = null">{{
+                t('common.cancel')
+              }}</UiButton>
             </form>
             <div v-else class="mfa-item-main">
               <span class="mfa-item-name" data-test="passkey-name">{{ pk.nickname }}</span>
               <span class="pnl-note"
-                >Added {{ since(pk.createdAt) }} · last used {{ since(pk.lastUsedAt)
-                }}<template v-if="pk.backupEligible"> · synced</template></span
+                >{{
+                  t('twoFactor.passkeyMeta', {
+                    added: since(pk.createdAt),
+                    used: since(pk.lastUsedAt),
+                  })
+                }}<template v-if="pk.backupEligible"> · {{ t('twoFactor.synced') }}</template></span
               >
             </div>
             <div v-if="renaming !== pk.id && !busyForm" class="pnl-acts"
               ><UiButton
                 size="sm"
                 :disabled="busy"
-                :aria-label="`Rename passkey ${pk.nickname}`"
+                :aria-label="t('twoFactor.renameAria', { name: pk.nickname })"
                 @click="openRename(pk)"
-                >Rename</UiButton
+                >{{ t('twoFactor.rename') }}</UiButton
               ><UiButton
                 size="sm"
                 class="danger"
                 data-test="passkey-remove"
                 :disabled="busy"
-                :aria-label="`Remove passkey ${pk.nickname}`"
+                :aria-label="t('twoFactor.removeAria', { name: pk.nickname })"
                 @click="openGated({ kind: 'remove-passkey', passkey: pk })"
-                >Remove</UiButton
+                >{{ t('twoFactor.remove') }}</UiButton
               ></div
             >
           </li>
         </ul>
-        <p v-else-if="!adding" class="pnl-note">No passkeys.</p>
+        <p v-else-if="!adding" class="pnl-note">{{ t('twoFactor.noPasskeys') }}</p>
       </div>
 
       <!-- Authenticator app -->
       <div class="mfa-section" data-test="mfa-totp">
         <div class="mfa-section-h"
-          ><h4 class="mfa-section-t">Authenticator app</h4
+          ><h4 class="mfa-section-t">{{ t('twoFactor.authenticatorApp') }}</h4
           ><template v-if="!enrollment && !busyForm"
             ><UiButton
               v-if="status.totp.enrolled"
@@ -513,9 +534,9 @@ const proofLabel: Record<ProofMethod, string> = {
               class="danger"
               data-test="mfa-remove"
               :disabled="busy"
-              aria-label="Remove authenticator app"
+              :aria-label="t('twoFactor.removeTotp')"
               @click="openGated({ kind: 'remove-totp' })"
-              >Remove</UiButton
+              >{{ t('twoFactor.remove') }}</UiButton
             ><UiButton
               v-else
               size="sm"
@@ -523,7 +544,7 @@ const proofLabel: Record<ProofMethod, string> = {
               data-test="mfa-enroll"
               :disabled="busy"
               @click="openReauth"
-              >Set up authenticator app</UiButton
+              >{{ t('twoFactor.setUpTotp') }}</UiButton
             ></template
           ></div
         >
@@ -534,7 +555,8 @@ const proofLabel: Record<ProofMethod, string> = {
           @submit.prevent="startEnrollment"
         >
           <label class="control-field"
-            >Current password<input
+            >{{ t('twoFactor.currentPassword')
+            }}<input
               v-model="password"
               name="mfa-password"
               type="password"
@@ -543,28 +565,28 @@ const proofLabel: Record<ProofMethod, string> = {
               maxlength="256"
               required
           /></label>
-          <UiButton variant="primary" type="submit" data-test="mfa-reauth-submit" :disabled="busy"
-            >Continue</UiButton
-          ><UiButton type="button" :disabled="busy" @click="cancelReauth">Cancel</UiButton>
+          <UiButton
+            variant="primary"
+            type="submit"
+            data-test="mfa-reauth-submit"
+            :disabled="busy"
+            >{{ t('setup.continue') }}</UiButton><UiButton
+            type="button"
+            :disabled="busy"
+            @click="cancelReauth"
+            >{{ t('common.cancel') }}</UiButton
+          >
         </form>
 
         <div v-if="enrollment" class="mfa-enroll" data-test="mfa-enrollment">
-          <img
-            class="mfa-qr"
-            :src="qr"
-            width="176"
-            height="176"
-            alt="QR code for your authenticator app"
-          />
+          <img class="mfa-qr" :src="qr" width="176" height="176" :alt="t('twoFactor.qrAlt')" />
           <div class="mfa-enroll-side">
-            <p class="pnl-note"
-              >Scan the QR code with an authenticator app, or enter this key by hand (time-based, 6
-              digits, 30 seconds):</p
-            >
+            <p class="pnl-note">{{ t('twoFactor.scanHint') }}</p>
             <code class="mono mfa-secret" data-test="mfa-secret">{{ groupedSecret }}</code>
             <form class="control-row" @submit.prevent="confirmEnrollment">
               <label class="control-field"
-                >Code from the app<input
+                >{{ t('twoFactor.codeFromApp')
+                }}<input
                   v-model="confirmCode"
                   name="mfa-confirm-code"
                   class="inp mono"
@@ -573,19 +595,23 @@ const proofLabel: Record<ProofMethod, string> = {
                   maxlength="10"
                   required
               /></label>
-              <UiButton variant="primary" type="submit" data-test="mfa-confirm" :disabled="busy"
-                >Turn on</UiButton
-              ><UiButton type="button" :disabled="busy" @click="cancelEnrollment">Cancel</UiButton>
+              <UiButton variant="primary" type="submit" data-test="mfa-confirm" :disabled="busy">{{
+                t('twoFactor.turnOn')
+              }}</UiButton><UiButton type="button" :disabled="busy" @click="cancelEnrollment">{{
+                t('common.cancel')
+              }}</UiButton>
             </form>
-            <p class="pnl-note">This setup expires at {{ since(enrollment.expiresAt) }}.</p>
+            <p class="pnl-note">{{
+              t('twoFactor.setupExpires', { time: since(enrollment.expiresAt) })
+            }}</p>
           </div>
         </div>
         <p v-if="!enrollment" class="pnl-note" data-test="mfa-status">{{
           status.totp.enrolled
-            ? `On since ${since(status.totp.confirmedAt)}`
+            ? t('twoFactor.onSince', { time: since(status.totp.confirmedAt) })
             : anyFactor
-              ? 'Not set up.'
-              : 'Off. Your password alone signs you in.'
+              ? t('twoFactor.notSetUp')
+              : t('twoFactor.off')
         }}</p>
       </div>
 
@@ -593,9 +619,7 @@ const proofLabel: Record<ProofMethod, string> = {
         v-if="principal?.kind === 'member' && (busyForm || !anyFactor)"
         class="pnl-note"
         data-test="mfa-member-credential"
-        >Once a second factor is on, your member credential only signs you in here. API calls and
-        MCP clients that use it stop working; for automation, create a member API key below, limited
-        to the teams and scopes you need.</p
+        >{{ t('twoFactor.memberCredential') }}</p
       >
     </template>
 
@@ -607,14 +631,16 @@ const proofLabel: Record<ProofMethod, string> = {
       @submit.prevent="submitGated"
     >
       <label class="control-field"
-        >Verify with<UiSelect v-model="method" aria-label="Verify with"
+        >{{ t('twoFactor.verifyWith')
+        }}<UiSelect v-model="method" :aria-label="t('twoFactor.verifyWith')"
           ><option v-for="m in proofMethods" :key="m" :value="m">{{
             proofLabel[m]
           }}</option></UiSelect
         ></label
       >
       <label v-if="method !== 'passkey'" class="control-field"
-        >Code<input
+        >{{ t('twoFactor.code')
+        }}<input
           v-model="code"
           name="mfa-gated-code"
           class="inp mono"
@@ -628,8 +654,11 @@ const proofLabel: Record<ProofMethod, string> = {
         :class="gated.kind === 'regenerate' ? undefined : 'danger'"
         data-test="mfa-gated-submit"
         :disabled="busy"
-        >{{ gatedLabel }}</UiButton><UiButton type="button" :disabled="busy" @click="gated = null"
-        >Cancel</UiButton
+        >{{ gatedLabel }}</UiButton><UiButton
+        type="button"
+        :disabled="busy"
+        @click="gated = null"
+        >{{ t('common.cancel') }}</UiButton
       >
     </form>
   </section>

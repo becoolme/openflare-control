@@ -12,7 +12,7 @@ async function signOut() {
   signingOut.value = true
   try {
     if (!(await auth.signOut())) {
-      toasts.err('Sign-out failed: the session is still active. Check the connection and try again.')
+      toasts.err(t('topbar.signOutFailed'))
     }
   } finally {
     signingOut.value = false
@@ -65,41 +65,40 @@ function guardWorkerSelection(value: unknown) {
   <main class="wrap workspace">
     <div class="pg-head">
       <div>
-        <div class="gl" style="margin-bottom: 6px">Member workspace</div>
-        <h1 class="ws-title">My workers</h1>
-        <p class="muted ws-sub">Workers your membership grants access to, with recent activity and team usage.</p>
+        <div class="gl" style="margin-bottom: 6px">{{ t('workspace.eyebrow') }}</div>
+        <h1 class="ws-title">{{ t('workspace.title') }}</h1>
+        <p class="muted ws-sub">{{ t('workspace.subtitle') }}</p>
       </div>
       <div class="pg-head-acts">
         <UiSelect
           v-if="!error && data?.workers.length"
           v-model="id"
           :before-change="guardWorkerSelection"
-          aria-label="Worker"
+          :aria-label="t('workspace.workerSelect')"
           style="min-width: 260px"
           ><option v-for="w in data.workers" :key="w.workerId" :value="w.workerId"
             >{{ w.teamId }} / {{ w.name }} · {{ w.cellId }}</option
           ></UiSelect
         >
         <UiButton :disabled="pending" @click="refresh()"
-          ><UiIcon name="redo" :size="13" /> Refresh workers</UiButton
+          ><UiIcon name="redo" :size="13" /> {{ t('workspace.refreshWorkers') }}</UiButton
         >
         <UiButton
           v-if="auth.principal.value"
           data-test="sign-out"
           :disabled="signingOut"
-          :title="`Signed in as ${auth.principal.value.login}`"
+          :title="t('topbar.signedInAs', { login: auth.principal.value.login })"
           @click="signOut"
-          >Sign out</UiButton
+          >{{ t('topbar.signOut') }}</UiButton
         >
       </div>
     </div>
     <UiBanner v-if="error" tone="err" icon="warn">{{ error.message }}</UiBanner>
     <UiSkeleton v-else-if="pending && !data" :lines="2" />
     <section v-else-if="!data?.workers.length" class="card pnl">
-      <p class="pnl-empty">No assigned workers</p>
+      <p class="pnl-empty">{{ t('workspace.noWorkers') }}</p>
       <p class="muted" style="margin: 0; font-size: 13px; max-width: 560px">
-        A team owner or admin grants worker access by assigning your account a worker role.
-        Contact them directly, then refresh this page.
+        {{ t('workspace.noWorkersHint') }}
       </p>
     </section>
     <MemberWorker
@@ -111,11 +110,12 @@ function guardWorkerSelection(value: unknown) {
       :role="worker.role"
     />
     <div v-if="data && data.teams.length > 1" class="pnl-h">
-      <h2 class="pnl-t">Team usage</h2>
+      <h2 class="pnl-t">{{ t('workspace.teamUsage') }}</h2>
       <div class="pnl-acts"
-        ><UiSelect v-model="selectedTeam" aria-label="Usage team" style="min-width: 200px"
-          ><option v-for="t in data.teams" :key="t.teamId" :value="t.teamId">{{
-            t.teamId
+        ><UiSelect v-model="selectedTeam" :aria-label="t('workspace.usageTeam')"
+          style="min-width: 200px"
+          ><option v-for="tm in data.teams" :key="tm.teamId" :value="tm.teamId">{{
+            tm.teamId
           }}</option></UiSelect
         ></div
       >
