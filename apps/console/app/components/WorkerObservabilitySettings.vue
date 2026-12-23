@@ -3,8 +3,10 @@
  * sampling, and the opt-in masked request body capture toggle. Enabling
  * body capture requires an explicit confirmation because masked bodies are
  * stored in the logs for the instance retention period. */
+import { useI18n } from '~/composables/useI18n'
 const props = defineProps<{ configured?: Record<string, unknown> | null }>()
 const emit = defineEmits<{ change: [Record<string, unknown>]; validity: [boolean] }>()
+const { t } = useI18n()
 
 const initial = props.configured ?? {}
 const draft = reactive({
@@ -38,10 +40,12 @@ onMounted(async () => {
 })
 const captureDisabledByInstance = computed(() => instanceRequestBody.value === 'off')
 const retentionText = computed(() => {
-  if (logRetentionDays.value === null) return "the plane's log retention period"
-  if (logRetentionDays.value === 0) return 'indefinitely (no retention limit is configured)'
+  if (logRetentionDays.value === null) return t('workerObservability.retentionGeneric')
+  if (logRetentionDays.value === 0) return t('workerObservability.retentionIndefinite')
   const days = logRetentionDays.value
-  return `${days} day${days === 1 ? '' : 's'} (the plane log retention)`
+  return t(days === 1 ? 'workerObservability.retentionDay' : 'workerObservability.retentionDays', {
+    days,
+  })
 })
 
 const pendingEnable = ref(false)
@@ -65,7 +69,7 @@ const headSamplingError = computed(() => {
     !Number.isInteger(ppm) ||
     ppm < 0 ||
     ppm > 1_000_000
-    ? 'Head sampling rate must be a whole number from 0 to 1000000.'
+    ? t('workerObservability.headSamplingError', { max: 1_000_000 })
     : ''
 })
 const maxBytesError = computed(() => {
@@ -73,7 +77,7 @@ const maxBytesError = computed(() => {
   if (!maxBytes) return ''
   const n = Number(maxBytes)
   return !Number.isInteger(n) || n < 1 || n > 16_384
-    ? 'Maximum captured body bytes must be a whole number from 1 to 16384, or blank for 8192.'
+    ? t('workerObservability.maxBytesError', { max: 16_384, fallback: 8192 })
     : ''
 })
 
@@ -111,25 +115,28 @@ function cancelEnable() {
 <template>
   <div class="obs-settings">
     <div class="obs-row">
-      <label><input v-model="draft.enabled" type="checkbox" @change="commit" /> Enabled</label>
       <label
-        ><input v-model="draft.logsEnabled" type="checkbox" @change="commit" /> Log
-        collection</label
+        ><input v-model="draft.enabled" type="checkbox" @change="commit" />
+        {{ t('workerObservability.enabled') }}</label
       >
       <label
-        ><input v-model="draft.invocationLogs" type="checkbox" @change="commit" /> Invocation
-        logs</label
+        ><input v-model="draft.logsEnabled" type="checkbox" @change="commit" />
+        {{ t('workerObservability.logCollection') }}</label
+      >
+      <label
+        ><input v-model="draft.invocationLogs" type="checkbox" @change="commit" />
+        {{ t('workerObservability.invocationLogs') }}</label
       >
     </div>
     <label class="control-field obs-field">
-      Head sampling rate (ppm, 0–1000000)
+      {{ t('workerObservability.headSamplingLabel', { max: 1_000_000 }) }}
       <input
         v-model="draft.headSamplingRatePpm"
         type="number"
         min="0"
         max="1000000"
         step="1000"
-        aria-label="Head sampling rate ppm"
+        :aria-label="t('workerObservability.headSamplingAria')"
         :aria-invalid="!!headSamplingError"
         :aria-describedby="headSamplingError ? 'obs-head-sampling-error' : undefined"
         @input="commit"
@@ -145,46 +152,50 @@ function cancelEnable() {
           type="checkbox"
           :checked="draft.requestBodyCapture"
           :disabled="captureDisabledByInstance"
-          aria-label="Request body capture"
+          :aria-label="t('workerObservability.captureAria')"
           @change="onRequestBodyToggle"
         />
-        Record masked request bodies in logs
+        {{ t('workerObservability.captureLabel') }}
       </label>
       <p class="muted obs-note">
-        Off by default. When on, a masked copy of POST/PUT/PATCH/DELETE bodies (JSON, form and text,
-        up to the size bound below) is stored on the invocation record with sensitive values
-        replaced by [REDACTED].
+        {{ t('workerObservability.captureNote', { redacted: '[REDACTED]' }) }}
       </p>
       <p v-if="captureDisabledByInstance" class="obs-instance-off" role="note">
-        Request body capture is turned off for this instance by the operator
-        (PLANE_LOGS_REQUEST_BODY=off), so it cannot be enabled here.
+        {{ t('workerObservability.instanceOff', { setting: 'PLANE_LOGS_REQUEST_BODY=off' }) }}
       </p>
       <div
         v-if="pendingEnable"
         class="obs-confirm"
         role="alertdialog"
-        aria-label="Confirm request body capture"
+        :aria-label="t('workerObservability.confirmAria')"
       >
         <p>
-          Enable request body capture for this worker? Masked request bodies will be stored in the
-          logs for {{ retentionText }}. Sensitive values are replaced with [REDACTED] before
-          storage, but the rest of each body is stored as it was sent.
+          {{
+            t('workerObservability.confirmBody', {
+              retention: retentionText,
+              redacted: '[REDACTED]',
+            })
+          }}
         </p>
         <div class="obs-confirm-actions">
-          <UiButton size="sm" variant="primary" @click="confirmEnable">Enable capture</UiButton>
-          <UiButton size="sm" variant="secondary" @click="cancelEnable">Cancel</UiButton>
+          <UiButton size="sm" variant="primary" @click="confirmEnable">{{
+            t('workerObservability.enableCapture')
+          }}</UiButton>
+          <UiButton size="sm" variant="secondary" @click="cancelEnable">{{
+            t('common.cancel')
+          }}</UiButton>
         </div>
       </div>
       <div class="obs-row">
         <label class="control-field obs-field">
-          Max captured body bytes (blank = 8192, up to 16384)
+          {{ t('workerObservability.maxBytesLabel', { fallback: 8192, max: 16_384 }) }}
           <input
             v-model="draft.requestBodyMaxBytes"
             type="number"
             min="1"
             max="16384"
             placeholder="8192"
-            aria-label="Request body max bytes"
+            :aria-label="t('workerObservability.maxBytesAria')"
             :disabled="!draft.requestBodyCapture"
             :aria-invalid="!!maxBytesError"
             :aria-describedby="maxBytesError ? 'obs-body-max-error' : undefined"
@@ -201,7 +212,7 @@ function cancelEnable() {
             :disabled="!draft.requestBodyCapture"
             @change="commit"
           />
-          Partially mask emails and phone numbers
+          {{ t('workerObservability.maskContact') }}
         </label>
       </div>
     </div>

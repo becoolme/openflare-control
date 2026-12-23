@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import type { OpInfo } from '~/composables/useConsoleApi'
+import { useI18n } from '~/composables/useI18n'
 const props = defineProps<{ cell: string; team: string; worker?: string }>()
 const action = useAction()
+const { t, locale } = useI18n()
+// i18n-ignore: example cache tag values in the API's literal tag syntax
+const tagsPlaceholder = 'static, images'
 const mode = ref<'tags' | 'pathPrefix' | 'all'>('tags')
 const input = ref('')
 const confirming = ref(false)
@@ -44,7 +48,7 @@ async function purge() {
         ? {
             tags: input.value
               .split(',')
-              .map((t) => t.trim())
+              .map((tag) => tag.trim())
               .filter(Boolean),
           }
         : { pathPrefix: input.value.trim() }
@@ -60,8 +64,8 @@ async function purge() {
       if (op.status !== 'DONE' && op.status !== 'PENDING') {
         throw new Error(
           op.error
-            ? `Cache purge failed: ${op.error}`
-            : `Cache purge ${op.status.toLowerCase()} (op ${op.id})`
+            ? t('cachePurges.failed', { error: op.error })
+            : t('cachePurges.ended', { status: op.status.toLowerCase(), id: op.id })
         )
       }
       return op
@@ -69,8 +73,8 @@ async function purge() {
     {
       success: (op) =>
         op.status === 'DONE'
-          ? 'cache purge complete'
-          : `cache purge submitted — waiting for the cell (op ${op.id})`,
+          ? t('cachePurges.complete')
+          : t('cachePurges.submitted', { id: op.id }),
     }
   )
   await refresh()
@@ -84,63 +88,76 @@ onMounted(refresh)
 <template>
   <section class="card pnl cache-purge">
     <header class="pnl-h"
-      ><h3 class="pnl-t">Workers Cache</h3><span class="pnl-sub">Purge cached responses</span>
+      ><h3 class="pnl-t">{{ t('cachePurges.title') }}</h3
+      ><span class="pnl-sub">{{ t('cachePurges.subtitle') }}</span>
       <div class="pnl-acts"
         ><UiButton size="sm" :loading="busy" @click="refresh"
-          ><UiIcon name="redo" :size="12" />Refresh</UiButton
+          ><UiIcon name="redo" :size="12" />{{ t('common.refresh') }}</UiButton
         ></div
       ></header
     >
     <div class="pnl-form control-row">
       <template v-if="!worker">
         <label class="control-field"
-          >Team {{ team }}
-          <UiSelect v-model="mode" aria-label="Purge mode" :disabled="confirming"
-            ><option value="tags">Tags</option><option value="pathPrefix">Path prefix</option
-            ><option value="all">All entries</option></UiSelect
+          >{{ t('cachePurges.team', { team }) }}
+          <UiSelect v-model="mode" :aria-label="t('cachePurges.mode')" :disabled="confirming"
+            ><option value="tags">{{ t('cachePurges.modeTags') }}</option
+            ><option value="pathPrefix">{{ t('cachePurges.modePathPrefix') }}</option
+            ><option value="all">{{ t('cachePurges.modeAll') }}</option></UiSelect
           ></label
         >
         <input
           v-if="mode !== 'all'"
           v-model="input"
           :disabled="confirming"
-          :aria-label="mode === 'tags' ? 'Cache tags to purge' : 'Path prefix to purge'"
-          :placeholder="mode === 'tags' ? 'static, images' : '/assets/'"
+          :aria-label="mode === 'tags' ? t('cachePurges.tagsAria') : t('cachePurges.pathAria')"
+          :placeholder="mode === 'tags' ? tagsPlaceholder : '/assets/'"
         />
       </template>
       <template v-if="confirming"
-        ><span class="cp-confirm"
-          >Purge
-          {{
-            worker ? team + '/' + worker : team + ' · ' + (mode === 'all' ? 'all entries' : input)
-          }}?</span
+        ><span class="cp-confirm">{{
+          t('cachePurges.confirm', {
+            target: worker
+              ? team + '/' + worker
+              : team + ' · ' + (mode === 'all' ? t('cachePurges.allEntries') : input),
+          })
+        }}</span>
+        <UiButton
+          variant="primary"
+          class="danger"
+          :disabled="action.pending.value"
+          @click="purge"
+          >{{ t('cachePurges.confirmPurge') }}</UiButton
         >
-        <UiButton variant="primary" class="danger" :disabled="action.pending.value" @click="purge"
-          >Confirm purge</UiButton
-        >
-        <UiButton size="sm" @click="confirming = false">Cancel</UiButton></template
+        <UiButton size="sm" @click="confirming = false">{{
+          t('common.cancel')
+        }}</UiButton></template
       >
       <UiButton
         v-else
         variant="primary"
         :disabled="action.pending.value || (!worker && mode !== 'all' && !input.trim())"
         @click="confirming = true"
-        >Purge cache</UiButton
+        >{{ t('cachePurges.purge') }}</UiButton
       >
     </div>
     <p v-if="error || action.error.value" role="alert">{{ error || action.error.value }}</p>
     <table v-if="history.length" class="tbl"
       ><thead
-        ><tr><th>Requested</th><th>Target</th><th>Status</th></tr></thead
+        ><tr
+          ><th>{{ t('cachePurges.requested') }}</th
+          ><th>{{ t('cachePurges.target') }}</th
+          ><th>{{ t('common.status') }}</th></tr
+        ></thead
       >
       <tbody
         ><tr v-for="op in history" :key="op.id"
-          ><td>{{ op.createdAt && new Date(op.createdAt).toLocaleString() }}</td
+          ><td>{{ op.createdAt && new Date(op.createdAt).toLocaleString(locale) }}</td
           ><td>{{
             op.target.workerId ??
             op.target.tags?.join(', ') ??
             op.target.pathPrefix ??
-            'All team entries'
+            t('cachePurges.allTeamEntries')
           }}</td
           ><td
             ><UiBadge
@@ -153,8 +170,12 @@ onMounted(refresh)
         ></tbody
       >
     </table>
-    <UiSkeleton v-else-if="busy && !history.length" :lines="3" label="Loading purge history…" />
-    <p v-else-if="loaded && !error" class="pnl-empty">No purges yet.</p>
+    <UiSkeleton
+      v-else-if="busy && !history.length"
+      :lines="3"
+      :label="t('cachePurges.loadingHistory')"
+    />
+    <p v-else-if="loaded && !error" class="pnl-empty">{{ t('cachePurges.empty') }}</p>
   </section>
 </template>
 <style scoped>

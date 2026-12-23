@@ -322,7 +322,7 @@ const quickResultLang = computed(() =>
           rows="3"
           class="inp mono"
           style="font-size: 12.5px"
-          placeholder="<h1>Hello Browser Run</h1>"
+          :placeholder="t('browserRun.quick.htmlPlaceholder')"
         ></textarea>
       </label>
       <div class="muted" style="grid-column: 1 / -1; font-size: 12.5px">

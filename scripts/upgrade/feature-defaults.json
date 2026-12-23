@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "description": "What an upgrade does with each installer feature switch whose fresh-install default may differ from what an existing install stored. scripts/test/upgrade-feature-defaults.test.mjs keeps this file complete and consistent with the installer, doctor and console.",
+  "policies": {
+    "keep": "Upgrades keep the stored value. An install that never enabled the feature stays off, and doctor plus the console show the one command that enables it (enable).",
+    "enable": "Upgrades turn the feature on automatically. Only valid once a converging step (reconcile or the updater) does it, marked with an \"upgrade-enables: <KEY>\" comment; none does today."
+  },
+  "features": {
+    "OPENFLARE_ENABLE_CONTAINERS": {
+      "label": "Containers",
+      "freshInstall": "on",
+      "upgrade": "keep",
+      "enable": "--enable-containers",
+      "reason": "Needs gVisor (runsc) registered with dockerd and changes the sandbox that existing workloads run in, so it is never switched on behind the operator's back."
+    },
+    "OPENFLARE_ENABLE_STANDALONE_CONTAINERS": {
+      "label": "Standalone containers",
+      "freshInstall": "on",
+      "upgrade": "keep",
+      "enable": "--enable-standalone-containers",
+      "requires": "OPENFLARE_ENABLE_CONTAINERS",
+      "trustMode": "single-owner",
+      "reason": "Runs on the Containers runtime and, in shared trust mode, needs enforced disk quotas; new installs default it only in single-owner mode."
+    },
+    "OPENFLARE_ENABLE_BUILDS": {
+      "label": "image builds",
+      "freshInstall": "on",
+      "upgrade": "keep",
+      "enable": "--enable-builds",
+      "reason": "Adds a public registry hostname (DNS record and certificate) and a build runner with Docker access; the operator decides when an existing host takes that on."
+    },
+    "OPENFLARE_ENABLE_GIT_DEPLOY": {
+      "label": "git deploy",
+      "freshInstall": "off",
+      "upgrade": "keep",
+      "reason": "Needs a GitHub App the operator creates; off on new installs too."
+    }
+  }
+}

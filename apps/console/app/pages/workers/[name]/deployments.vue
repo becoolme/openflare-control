@@ -10,7 +10,7 @@ definePageMeta({
   crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: paramText(r.params.name), dynamic: true, to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'deployments' }],
 })
 const route = useRoute()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const name = computed(() => String((route.params as { name?: string }).name))
 const { detail, pending, refresh } = useWorkerDetail(name)
 const { activeCell } = useCellSelection()
@@ -87,7 +87,7 @@ async function confirmActivate() {
   await Promise.all([refresh(), refreshPublications()])
 }
 const fmtTime = (iso: string | null | undefined) =>
-  iso ? new Date(iso).toLocaleString() : '—'
+  iso ? new Date(iso).toLocaleString(locale.value) : '—'
 
 /* Gradual deployments: the persisted weighted set (null = the worker serves
  * one version at 100%). Members all carry isActive on the row; the weights
@@ -444,7 +444,7 @@ useVisiblePolling(
           </td>
           <td class="sm">
             <template v-if="pubByVersion.get(v.versionId)">
-              {{ pubByVersion.get(v.versionId)!.ackStatus.toLowerCase() }} · rev {{ pubByVersion.get(v.versionId)!.revision }}
+              {{ pubByVersion.get(v.versionId)!.ackStatus.toLowerCase() }} · {{ t('deployments.rev', { revision: pubByVersion.get(v.versionId)!.revision }) }}
             </template>
             <span v-else-if="publicationsError" class="muted">{{ t('common.unavailable') }}</span>
             <UiSkeleton v-else-if="publicationsPending" width="90px" :label="t('deployments.loading')" />

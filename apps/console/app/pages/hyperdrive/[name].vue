@@ -26,7 +26,7 @@ definePageMeta({
     { label: paramText(r.params.name), dynamic: true },
   ],
 })
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const hname = computed(() => String((route.params as { name?: string }).name))
@@ -268,7 +268,7 @@ watch([activeCell, hname, () => route.query.id], () => {
   void load()
 }, { immediate: true })
 
-const fmtDate = (s?: string) => (s ? new Date(s).toLocaleString() : '—')
+const fmtDate = (s?: string) => (s ? new Date(s).toLocaleString(locale.value) : '—')
 const activeCount = computed(() => workers.value?.filter((w) => w.active).length ?? 0)
 </script>
 
@@ -383,7 +383,7 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
           <template #title>{{ t('hyperdrive.detail.deployTitle', { name: hd.name }) }}</template>
           <form class="dlg-body" @submit.prevent="submitDeployWorker">
             <label>{{ t('workers.workerName') }} <input v-model="deployName" class="inp mono" autocomplete="off" spellcheck="false" required maxlength="63" autofocus /></label>
-            <!-- i18n-ignore: SQL statement shown verbatim -->
+            <!-- i18n-ignore: `select now()` is the SQL query the starter runs -->
             <p class="dlg-hint">{{ t('hyperdrive.detail.deployHintBefore') }} <span class="mono">{{ hd.team_id }}</span> {{ t('hyperdrive.detail.deployHintMiddle') }} <span class="mono">env.{{ bindingName }}</span>{{ t('hyperdrive.detail.deployHintAfter') }} <span class="mono">select now()</span>{{ t('hyperdrive.detail.deployHintEnd') }}</p>
             <p v-if="deployError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ deployError }}</p>
             <div class="dlg-acts">
