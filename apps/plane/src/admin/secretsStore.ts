@@ -11,6 +11,7 @@ import {
   withAdvisoryLocks,
 } from './context.js'
 import { secretContexts } from '../secretContexts.js'
+import { cellCapabilityMissingError } from '../capabilityMissing.js'
 
 const identifier = z.string().regex(/^[A-Za-z0-9_.-]{1,100}$/)
 
@@ -30,10 +31,11 @@ export function registerSecretsStore(app: Hono, deps: AdminDeps): void {
     if (!worker) throw new OfControlError(404, 'Team has no worker on this cell')
     const caps = await deps.store.cellCapabilities(cell)
     if (caps?.secretsStore !== true) {
-      throw new OfControlError(
-        409,
-        'Cell does not support Secrets Store',
-        'OF_CELL_CAPABILITY_MISSING'
+      throw cellCapabilityMissingError(
+        cell,
+        ['secretsStore'],
+        caps,
+        'Cell does not support Secrets Store'
       )
     }
   }

@@ -36,6 +36,8 @@ const route = useRoute()
 const dbName = computed(() => String((route.params as { db?: string }).db))
 const { activeCell, resolving: cellResolving } = useCellSelection()
 const { principal, legacyBasicAuth } = useConsoleAuth()
+const features = useFeatures()
+void features.resolve()
 /** D1 management pages are admin-only; a member session (or a future
  *  read-only credential) must not get the insert form. While the principal
  *  is still loading we do not flash the form disabled. */
@@ -56,7 +58,9 @@ const TABS = computed(
       { key: 'metrics', label: t('d1db.tab.metrics') },
       { key: 'insights', label: t('d1db.tab.insights') },
       { key: 'migrations', label: t('d1db.tab.migrations') },
-      { key: 'time-travel', label: t('d1db.tab.timeTravel') },
+      ...(features.on('d1TimeTravel')
+        ? [{ key: 'time-travel', label: t('d1db.tab.timeTravel') } as const]
+        : []),
       { key: 'transfer', label: t('d1db.tab.transfer') },
       { key: 'settings', label: t('d1db.tab.settings') },
     ] as const

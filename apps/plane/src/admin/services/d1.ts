@@ -21,6 +21,7 @@ import {
 } from '../context.js'
 import { filterOpsForApiKey } from '../apiKeys.js'
 import { enqueueOfSqlDrop } from './ofSqlDrop.js'
+import { cellCapabilityMissingError } from '../../capabilityMissing.js'
 import {
   D1_TRANSFER_ARTIFACT_ID_SHAPE,
   D1_TRANSFER_SHA256_HEADER,
@@ -942,7 +943,12 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
       d1Transfer?: boolean
     } | null
     if (!caps?.d1 || !caps.d1CellOps || !caps.d1Transfer) {
-      throw new OfControlError(409, 'Cell does not support D1 transfer')
+      const missing = [
+        caps?.d1 === true ? null : 'd1',
+        caps?.d1CellOps === true ? null : 'd1CellOps',
+        caps?.d1Transfer === true ? null : 'd1Transfer',
+      ].filter(Boolean) as string[]
+      throw cellCapabilityMissingError(cell, missing, caps, 'Cell does not support D1 transfer')
     }
   }
 

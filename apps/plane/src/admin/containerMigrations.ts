@@ -48,6 +48,7 @@ import {
 } from '../containerMigrationDriver.js'
 import { createPostgresContainerMigrationStore } from '../containerMigrationStore.js'
 import { preflightContainerMigration } from '../containerMigrationPreflight.js'
+import { cellCapabilityMissingError } from '../capabilityMissing.js'
 import {
   allocateMigrationPublicPorts,
   buildMigrationPublicTcpPlan,
@@ -111,7 +112,13 @@ const notFrozen = (detail: string) =>
   )
 
 /** Map a volume-readiness refusal to the creation route's specific 409. */
-function volumeReadinessError(refusal: MigrationVolumeReadinessRefusal): OfControlError {
+function volumeReadinessError(
+  refusal: MigrationVolumeReadinessRefusal,
+  sourceCellId: string,
+  targetCellId: string,
+  sourceCapabilities: OfCellCapabilities | null,
+  targetCapabilities: OfCellCapabilities | null
+): OfControlError {
   switch (refusal.reason) {
     case 'volume-missing':
       return new OfControlError(
@@ -121,25 +128,28 @@ function volumeReadinessError(refusal: MigrationVolumeReadinessRefusal): OfContr
         'OF_CONTAINER_MIGRATION_VOLUME_MISSING'
       )
     case 'source-stopped-volume-archive-unsupported':
-      return new OfControlError(
-        409,
+      return cellCapabilityMissingError(
+        sourceCellId,
+        ['containerStoppedVolumeArchive'],
+        sourceCapabilities,
         'Source cell lacks capability: containerStoppedVolumeArchive; ' +
-          'volume migration requires archiving volumes while the source container is stopped',
-        'OF_CONTAINER_MIGRATION_STOPPED_VOLUME_ARCHIVE_UNSUPPORTED'
+          'volume migration requires archiving volumes while the source container is stopped'
       )
     case 'source-volume-backup-unsupported':
-      return new OfControlError(
-        409,
+      return cellCapabilityMissingError(
+        sourceCellId,
+        ['containerVolumeBackup'],
+        sourceCapabilities,
         'Source cell lacks capability: containerVolumeBackup; ' +
-          'volume migration requires taking the final backup on the source cell',
-        'OF_CONTAINER_MIGRATION_VOLUME_BACKUP_UNSUPPORTED'
+          'volume migration requires taking the final backup on the source cell'
       )
     case 'target-volume-restore-unsupported':
-      return new OfControlError(
-        409,
+      return cellCapabilityMissingError(
+        targetCellId,
+        ['containerVolumeRestore'],
+        targetCapabilities,
         'Target cell lacks capability: containerVolumeRestore; ' +
-          'volume migration requires restoring the final backup on the target cell',
-        'OF_CONTAINER_MIGRATION_VOLUME_RESTORE_UNSUPPORTED'
+          'volume migration requires restoring the final backup on the target cell'
       )
     case 'backup-encryption-unsupported':
       return new OfControlError(
@@ -455,24 +465,27 @@ async function checkTargetCell(
     )
   const capabilities = (cell.capabilities as OfCellCapabilities | null) ?? null
   if (capabilities?.standaloneContainers !== true)
-    throw new OfControlError(
-      409,
-      'Target cell lacks capability: standaloneContainers',
-      'standalone_containers_unsupported'
+    throw cellCapabilityMissingError(
+      targetCellId,
+      ['standaloneContainers'],
+      capabilities,
+      'Target cell lacks capability: standaloneContainers'
     )
   if (spec.ports.some((p) => p.protocol === 'tcp') && capabilities?.containerTcpPorts !== true)
-    throw new OfControlError(
-      409,
-      'Target cell lacks capability: containerTcpPorts',
-      'container_tcp_ports_unsupported'
+    throw cellCapabilityMissingError(
+      targetCellId,
+      ['containerTcpPorts'],
+      capabilities,
+      'Target cell lacks capability: containerTcpPorts'
     )
   // Volume payload verification uses the mediated fixed-template exec channel
   // (never arbitrary shell). Containers without volumes need no exec capability.
   if (spec.volumes.length > 0 && capabilities?.containerExec !== true)
-    throw new OfControlError(
-      409,
-      'Target cell lacks capability: containerExec',
-      'OF_CONTAINER_EXEC_UNSUPPORTED'
+    throw cellCapabilityMissingError(
+      targetCellId,
+      ['containerExec'],
+      capabilities,
+      'Target cell lacks capability: containerExec'
     )
   const publicPorts = await rows(
     deps,
@@ -482,10 +495,11 @@ async function checkTargetCell(
   )
   const publicTcp = publicTcpCapabilityOf(capabilities)
   if (publicPorts.length > 0 && !publicTcp)
-    throw new OfControlError(
-      409,
-      'Target cell lacks capability: standaloneContainersPublicTcp',
-      'public_tcp_unsupported'
+    throw cellCapabilityMissingError(
+      targetCellId,
+      ['standaloneContainersPublicTcp'],
+      capabilities,
+      'Target cell lacks capability: standaloneContainersPublicTcp'
     )
   const [verified] = await rows(
     deps,
@@ -519,6 +533,7 @@ async function planMigrationPublicTcp(
     sourceAddress: string | null
     targetAddress: string | null
     targetPoolRange: readonly [number, number] | null
+    targetCapabilities: OfCellCapabilities | null
     publicPorts: Row[]
   }
 ): Promise<ContainerMigrationJsonObject> {
@@ -541,10 +556,11 @@ async function planMigrationPublicTcp(
     [input.targetCellId]
   )
   if (!input.targetPoolRange)
-    throw new OfControlError(
-      409,
-      'Target cell lacks capability: standaloneContainersPublicTcp',
-      'public_tcp_unsupported'
+    throw cellCapabilityMissingError(
+      input.targetCellId,
+      ['standaloneContainersPublicTcp'],
+      input.targetCapabilities,
+      'Target cell lacks capability: standaloneContainersPublicTcp'
     )
   const allocations = allocateMigrationPublicPorts({
     poolRange: input.targetPoolRange,
@@ -764,13 +780,21 @@ export function registerContainerMigrations(app: Hono, deps: AdminDeps): void {
       targetCapabilities: target.capabilities,
       backupAgeRecipients: deps.backupAgeRecipients,
     })
-    if (!readiness.ok) throw volumeReadinessError(readiness)
+    if (!readiness.ok)
+      throw volumeReadinessError(
+        readiness,
+        cell,
+        body.targetCellId,
+        sourceCapabilities,
+        target.capabilities
+      )
     const sourcePool = publicTcpCapabilityOf(sourceCapabilities)
     const publicTcpPlan = await planMigrationPublicTcp(deps, {
       targetCellId: body.targetCellId,
       sourceAddress: sourcePool?.address ?? null,
       targetAddress: target.publicTcp?.address ?? null,
       targetPoolRange: target.publicTcp?.portRange ?? null,
+      targetCapabilities: target.capabilities,
       publicPorts: target.publicPorts,
     })
     if (

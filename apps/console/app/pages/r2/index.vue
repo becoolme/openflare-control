@@ -13,6 +13,8 @@ definePageMeta({
 const { t } = useI18n()
 const { activeCell, resolving: cellResolving } = useCellSelection()
 const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
+const features = useFeatures()
+void features.resolve()
 const action = useAction()
 onMounted(() => {
   if (teams.value.length === 0) void refreshTeams()
@@ -238,7 +240,9 @@ const rowActions = computed(() => [
         { key: 'rotate', label: t('r2.rotateCredentials'), icon: 'key' },
       ]
     : []),
-  { key: 'public', label: t('r2.publicAccess'), icon: 'globe' },
+  ...(features.on('r2PublicAccess')
+    ? [{ key: 'public', label: t('r2.publicAccess'), icon: 'globe' }]
+    : []),
   { key: 'delete', label: rowMenu.item?.backend ? t('r2.detach') : t('common.delete'), icon: 'trash', danger: true },
 ])
 const router = useRouter()
@@ -378,7 +382,7 @@ function syncPublicAccess(updated: R2BucketInfo) {
           </form>
     </UiDialog>
     <R2PublicAccessDialog
-      v-if="publicAccess"
+      v-if="publicAccess && features.on('r2PublicAccess')"
       :cell="activeCell"
       :bucket="publicAccess"
       @close="publicAccess = null"

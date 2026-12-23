@@ -42,6 +42,31 @@ describe('useAction', () => {
     })
   })
 
+  it('preserves capability missing keys in the typed error detail', async () => {
+    const action = useAction()
+    await action.run(
+      async () => {
+        throw new ConsoleApiError(
+          409,
+          'Cell edge-1 lacks capabilities: standaloneContainers',
+          'OF_CELL_CAPABILITY_MISSING',
+          'err_cap_1',
+          ['standaloneContainers'],
+          'edge-1'
+        )
+      },
+      { silent: true }
+    )
+    expect(action.errorDetail.value).toEqual({
+      message: 'Cell edge-1 lacks capabilities: standaloneContainers',
+      code: 'OF_CELL_CAPABILITY_MISSING',
+      status: 409,
+      errorId: 'err_cap_1',
+      missing: ['standaloneContainers'],
+      cellId: 'edge-1',
+    })
+  })
+
   it('keeps untyped failures compatible without inventing a code or status', async () => {
     const action = useAction()
     await action.run(

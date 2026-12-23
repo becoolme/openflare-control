@@ -67,6 +67,7 @@ Object.assign(globalThis, {
     resolving: ref(false),
     error: ref(null),
     loaded: ref(true),
+    ready: ref(true),
     resolve: async () => undefined,
     refresh: async () => undefined,
   }),

@@ -323,7 +323,7 @@ export interface OfCellTx {
   /** Standalone containers: networks, worker network membership, serving
    * containers and container tombstones. Optional — stores without
    * standalone containers omit it. MUST throw 409
-   * `standalone_containers_unsupported` when the state is non-empty and the
+   * `OF_CELL_CAPABILITY_MISSING` when the state is non-empty and the
    * cell has not ACKed the `standaloneContainers` capability (never a silent
    * drop). */
   standaloneState?(now: Date): Promise<OfStandaloneState>

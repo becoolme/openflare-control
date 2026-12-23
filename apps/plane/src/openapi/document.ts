@@ -416,6 +416,16 @@ export function buildOpenApiDocument(
                   type: 'string',
                   description: 'OF_STEP_UP_REQUIRED: the resource path the step-up must name.',
                 },
+                missing: {
+                  type: 'array',
+                  items: { type: 'string' },
+                  description:
+                    'OF_CELL_CAPABILITY_MISSING: the required cell capability keys the target cell does not report.',
+                },
+                cellId: {
+                  type: 'string',
+                  description: 'OF_CELL_CAPABILITY_MISSING: the target cell identity.',
+                },
               },
               required: ['code', 'message'],
             },

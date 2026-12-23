@@ -39,10 +39,14 @@ import {
 import { alertRuleInput, alertRulePatch } from '../../metrics/userRules.js'
 import { settingsInput, settingsResponse } from '../../runtimeSettings.js'
 import {
+  featureImpactResult,
   featureList,
   featureMemberList,
   featureUpdateInput,
   featureUpdateResult,
+  teamFeatureImpactResult,
+  teamFeatureList,
+  teamFeatureUpdateResult,
 } from '../../featureFlags.js'
 import { analyticsQuery, analyticsSettingsInput } from '../../traffic/schema.js'
 import { MetricSeries, Op } from '../resourceSchemas.js'
@@ -235,12 +239,37 @@ export const platformContracts: Record<string, OperationContract> = {
       'Any authenticated principal may read the effective feature state. Administrator-shaped credentials receive status, unavailable reason, stage, default, override marker and revision; member principals receive only feature ids and whether each feature is on.',
     response: z.union([featureList, featureMemberList]),
   },
+  'GET /api/v1/system/features/:id/impact': {
+    summary: 'Preview the impact of disabling an instance feature (master only)',
+    description:
+      'Read-only confirmation aid for the console. The answer carries the freshly resolved feature (including the revision a compare-and-swap disable must send) and point-in-time counts of resources that keep running when the feature is disabled. A concurrent change after this read makes the write answer 409 `OF_FEATURE_CONFLICT`.',
+    response: featureImpactResult,
+  },
   'PUT /api/v1/system/features/:id': {
     summary: 'Set or clear an instance feature override (master only)',
     description:
       'Compare-and-swap one instance feature override. `enabled: null` clears the override. Enabling evaluates registry dependencies, provisioning and cell capabilities and answers 409 `OF_FEATURE_UNAVAILABLE` with the resolver reason when unmet; a stale revision answers 409 `OF_FEATURE_CONFLICT`. Disabling returns an impact summary for resources that continue running.',
     body: featureUpdateInput,
     response: featureUpdateResult,
+  },
+  'GET /api/v1/teams/:teamId/features': {
+    summary: 'Resolve team feature state',
+    description:
+      'Resolve team-scoped features inside the instance ceiling. Instance off always wins; beta and labs features additionally need an explicit team opt-in after the instance administrator enables the ceiling. Team owners and administrator-shaped credentials receive status, instance ceiling, override marker and revision; other team members receive only feature ids and whether each feature is on.',
+    response: z.union([teamFeatureList, featureMemberList]),
+  },
+  'GET /api/v1/teams/:teamId/features/:id/impact': {
+    summary: 'Preview the impact of disabling a team feature',
+    description:
+      'Read-only confirmation aid for team feature governance. The answer carries the freshly resolved team feature (including the revision a compare-and-swap disable must send) and point-in-time counts of that team’s resources that keep running when the surface is hidden. Available to the master/admin principal and team owners.',
+    response: teamFeatureImpactResult,
+  },
+  'PUT /api/v1/teams/:teamId/features/:id': {
+    summary: 'Set or clear a team feature override',
+    description:
+      'Compare-and-swap one team feature override. `enabled: null` clears the team override. Writes require the master/admin principal or the team owner role with the member credential or an interactive console session. Enabling answers 409 `OF_FEATURE_UNAVAILABLE` when the instance ceiling is off or unavailable; a stale revision answers 409 `OF_FEATURE_CONFLICT`. Disabling hides owned console, navigation, API and job surfaces without stopping already deployed Workers or resources.',
+    body: featureUpdateInput,
+    response: teamFeatureUpdateResult,
   },
   'GET /api/v1/backups/settings': {
     summary: 'Get system backup settings',

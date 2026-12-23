@@ -1162,11 +1162,22 @@ real release-to-release upgrade:
 ```sh
 node scripts/e2e-upgrade.mjs --baseline <previous-tag> --candidate <candidate-tag>
 node scripts/e2e-upgrade.mjs --baseline <previous-tag> --candidate <candidate-tag> --rollback
+node scripts/e2e-upgrade.mjs --baseline <oldest-tag> --via <intermediate-tag> --candidate <candidate-tag>
 ```
 
 It installs the baseline release from its published images, seeds data only
 through the public management API, then starts the upgrade through the real
-updater HTTP API and waits for the job to finish:
+updater HTTP API and waits for the job to finish. With `--via`, the same
+installation is upgraded through each intermediate release in ascending order
+before the candidate, modelling a long-lived install that accumulated generated
+configuration, secrets and volume state over several upgrades. Intermediate
+hops use the updater's durable job engine directly: update admission correctly
+refuses a target that is no longer the newest published train, but that target
+was newest when the historical install originally passed through it. Those
+hops still use the same job record, backup, checkout, reconcile, rollout and
+self-refresh code and are polled through the job API. Every successful hop waits
+for the detached updater self-refresh to verify before the next hop starts; the
+final candidate hop starts through `POST /v1/update` like a direct upgrade:
 
 - team, team member credential and a scoped API key;
 - a Worker with a variable, a worker secret, and KV, D1 and R2 bindings;
@@ -1194,8 +1205,10 @@ the tagged checkout plus `image-digests.txt`; see
 [`tests/upgrade/README.md`](../tests/upgrade/README.md).
 
 `.github/workflows/upgrade-e2e.yml` runs on successful release publication and
-nightly on `main`, upgrading the two previous stable releases to the newest
-stable release, plus one `--rollback` leg from the closest previous release.
+nightly on `main`, upgrading the two previous stable releases directly to the
+newest stable release. When two baselines are available it also runs a long-hop
+leg from the older baseline through the newer one to the candidate, plus one
+`--rollback` leg from the closest previous release.
 Releases are read from the GitHub releases API: only published,
 non-draft, non-prerelease releases that carry `image-digests.txt` are candidates
 or baselines, so an unpublished tag never becomes a test leg. Release-image runs

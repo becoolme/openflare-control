@@ -13,6 +13,7 @@ import {
   rows,
   teamId,
 } from '../context.js'
+import { cellCapabilityMissingError } from '../../capabilityMissing.js'
 
 export const analyticsQueryInput = z
   .object({
@@ -47,11 +48,13 @@ export function registerAnalyticsService(app: Hono, deps: AdminDeps): void {
     // expiry — retention only reaps ops that carry an expiry, so an
     // unguarded insert here leaks a permanent row per submission.
     const cell = c.req.param('cellId')
-    if (!(await deps.store.cellCapabilities(cell))?.analyticsEngine) {
-      throw new OfControlError(
-        409,
-        'Cell does not support Analytics Engine queries',
-        'OF_CELL_CAPABILITY_MISSING'
+    const capabilities = await deps.store.cellCapabilities(cell)
+    if (!capabilities?.analyticsEngine) {
+      throw cellCapabilityMissingError(
+        cell,
+        ['analyticsEngine'],
+        capabilities,
+        'Cell does not support Analytics Engine queries'
       )
     }
     const opId = randomUUID()

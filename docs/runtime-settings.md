@@ -48,18 +48,55 @@ Optional platform features use the same live-operator model but are not free-for
 settings fields. `GET /api/v1/features` resolves every registry entry for any
 authenticated principal: operators receive status, unavailable reason, stage,
 default, override marker and revision; members receive only the feature id and
-whether it is on. `PUT /api/v1/system/features/{id}` is master-only and
-compare-and-swaps one instance override with `{enabled, revision}`; `enabled:
-null` clears the override. Enabling checks registry dependencies, installed
-pipeline provisioning and reported cell capabilities. Disabling returns an
-impact summary for resources that keep running. Replicas refresh the database
-rows on the same five-second cadence as runtime settings. An explicit `off`
+whether it is on. `GET /api/v1/system/features/{id}/impact` is the master-only
+read-only preview used by the console confirmation dialog; it answers the fresh
+feature revision plus point-in-time counts of resources that keep running.
+`PUT /api/v1/system/features/{id}` is master-only and compare-and-swaps one
+instance override with `{enabled, revision}`; `enabled: null` clears the
+override. Enabling checks registry dependencies, installed pipeline
+provisioning and reported cell capabilities. Disabling returns an impact
+summary for resources that keep running. Replicas refresh the database rows on
+the same five-second cadence as runtime settings. An explicit `off`
 override removes the feature-owned management routes, product ingress,
 OpenAPI operations and MCP operations without restarting the plane; core
 routes, internal runner/cell channels and the feature API itself stay
 reachable. An `unavailable` feature does not start new work, but its routes
 remain visible so existing resources can still be inspected and their handlers
 can return the narrower admission error.
+
+Team-scoped features use the instance state as a ceiling. The stable core
+primitives `queues`, `hyperdrive`, `workflows`, `durableObjects`,
+`r2PublicAccess` and `d1TimeTravel` default on and can be hidden per team.
+`GET /api/v1/teams/{teamId}/features` resolves those entries: team owners and
+administrator-shaped callers receive the team status, instance ceiling,
+override marker and compare-and-swap revision, while other team members
+receive only the effective ids and on bits. Team owners using the member
+credential or an interactive console session (not a personal member API key)
+can read `GET /api/v1/teams/{teamId}/features/{id}/impact` and write
+`PUT /api/v1/teams/{teamId}/features/{id}` with `{enabled, revision}`;
+`enabled: null` clears the team override. Enabling cannot cross the instance
+ceiling and writes are audited as `feature.update` with scope `team`; the
+write is the step-up action `teams.features.update`. Hiding a primitive
+removes its team console/API surfaces, pauses feature-owned job work for
+that team and filters cell-wide aggregate reads, but does not stop deployed
+Workers or delete existing resources. Deleting a team deletes its override rows, so a reused team id
+does not inherit the old team's switches.
+
+### Registering an optional feature
+
+Every new optional feature must be registered in
+[packages/control/src/features.ts](../packages/control/src/features.ts) with
+its stage, default, scopes, dependencies, runtime requirements and every
+surface it owns: console navigation keys, console routes, product API routes,
+background jobs and MCP tools. Keep shared deployment, inventory, audit,
+credential and runner/cell channels out of the feature when they must remain
+available for existing resources, and classify those routes explicitly in
+`apps/plane/src/featureCoreRoutes.ts`. A team-scoped feature additionally
+needs resource-to-team admission in `apps/plane/src/featureGates.ts` and
+per-team filtering in every cell-wide aggregate read. Register new API
+operations in the resource and OpenAPI contracts and cover owner/viewer,
+instance-ceiling, audit, compare-and-swap and hidden-surface behavior in
+tests.
 
 The legacy `PLANE_MCP_ENABLED=0` state is imported once on upgrade as an MCP
 override written by actor `system` and audited as `feature.import`; after that

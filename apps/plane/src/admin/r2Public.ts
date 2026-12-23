@@ -22,6 +22,7 @@ import {
   validateManagedHostname,
 } from './context.js'
 import { mutateCellAndPublish, publishCellInTransaction } from '../publish.js'
+import { filterRowsForTeamFeature, type FeatureGateState } from '../featureGates.js'
 import { runPlaneCellClientTransaction } from '../planeCellTx.js'
 import { assertReleaseCooldownClear } from '../hostnames.js'
 import { assertTeamWorkerQuota, lockTeamWorkerQuota } from '../teamQuotas.js'
@@ -176,6 +177,7 @@ type R2HostnameOwnershipRow = {
   id: string
   hostname: string
   bucket_name: string
+  team_id: string
   cluster_id: string
 }
 
@@ -213,6 +215,7 @@ async function nonCustomR2HostnameRows(
         id: claim.id,
         hostname: claim.hostname,
         bucket_name: bucket.bucket_name,
+        team_id: bucket.team_id,
         cluster_id: bucket.cluster_id,
       },
     ]
@@ -235,13 +238,16 @@ export interface LegacyR2PublicDomainSweepDeps extends HostnamePolicyDeps {
   pool: Pool
   signing?: AdminDeps['signing']
   cellId?: string
+  featureFlags?: FeatureGateState
   onError?: (error: unknown, cellId: string) => void
 }
 
 export async function sweepLegacyR2PublicDomainClaims(
   deps: LegacyR2PublicDomainSweepDeps
 ): Promise<LegacyR2PublicDomainSweepResult> {
-  const initial = (await nonCustomR2HostnameRows(deps.pool, deps.cellId)).filter((row) =>
+  const visibleRows = (rows: readonly R2HostnameOwnershipRow[]) =>
+    filterRowsForTeamFeature(deps.featureFlags, 'r2PublicAccess', rows, (row) => row.team_id)
+  const initial = visibleRows(await nonCustomR2HostnameRows(deps.pool, deps.cellId)).filter((row) =>
     isLegacyR2Claim(deps, row)
   )
   const cells = [...new Set(initial.map((row) => row.cluster_id))].sort()
@@ -255,7 +261,7 @@ export async function sweepLegacyR2PublicDomainClaims(
   for (const cell of cells) {
     try {
       const outcome = await runPlaneCellClientTransaction(deps.pool, cell, async (tx, client) => {
-        const current = (await nonCustomR2HostnameRows(client, cell)).filter((row) =>
+        const current = visibleRows(await nonCustomR2HostnameRows(client, cell)).filter((row) =>
           isLegacyR2Claim(deps, row)
         )
         let downgraded = 0

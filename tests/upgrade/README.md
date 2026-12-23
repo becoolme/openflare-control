@@ -36,11 +36,19 @@ Run the suite locally with real Docker:
 
 ```sh
 node scripts/e2e-upgrade.mjs --baseline <previous-tag> --candidate <candidate-tag>
+node scripts/e2e-upgrade.mjs --baseline <oldest-tag> --via <intermediate-tag> --candidate <candidate-tag>
 ```
 
 The nightly workflow is `.github/workflows/upgrade-e2e.yml`; it picks the
 newest stable release as the candidate and the two previous stable releases as
-baselines. Only published, non-draft, non-prerelease GitHub releases that carry
-`image-digests.txt` count: a git tag whose release was never published is not a
+baselines. Besides the direct baseline legs, it runs a long-hop leg from the
+oldest baseline through the intermediate release to the candidate, so upgrade
+state accumulated by a long-lived install is exercised rather than only fresh
+short-hop installs. Intermediate hops replay the updater's durable job engine
+because present-day admission correctly refuses targets that are no longer the
+newest published train. Every successful hop waits for the detached updater
+self-refresh to verify before the next hop starts; the final hop still starts
+through the updater HTTP API. Only published, non-draft, non-prerelease GitHub
+releases that carry `image-digests.txt` count: a git tag whose release was never published is not a
 candidate or a baseline. After a `Release images` run the workflow uses that
 run's tag as the candidate, and skips runs for rc tags or branch builds.

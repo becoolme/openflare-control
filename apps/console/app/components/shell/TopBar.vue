@@ -5,7 +5,7 @@ import { confirmDirtyDiscard, contextDirtyGuardActive } from '~/composables/useD
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { crumbDisplayLabel, type Crumb } from '../../utils/nav'
-import { consoleRouteFeatureIds } from '~/utils/features'
+import { consoleRouteFeatureIds, ownedConsoleFeatures } from '~/utils/features'
 import LanguageSwitcher from './LanguageSwitcher.vue'
 import ShellLogo from './Logo.vue'
 import ThemeToggle from './ThemeToggle.vue'
@@ -94,6 +94,9 @@ function guardCellSelection(value: unknown) {
 function selectTeam(value: unknown) {
   teamId.value = selectionValue(value)
 }
+watch(activeTeam, (team, previous) => {
+  if (team !== previous) void features.refresh().then(enforceCurrentFeatureRoute)
+})
 function selectCell(value: unknown) {
   cellId.value = selectionValue(value)
 }
@@ -125,6 +128,26 @@ const cellStatusText = computed(() => {
   return t('topbar.cellUnknown')
 })
 const router = useRouter()
+
+/** Team selection is route context, but changing it is not a vue-router
+ * navigation. Re-apply the same feature ownership decision to the page that
+ * is already open; otherwise an operator could switch into a team where the
+ * primitive is off and keep its management surface on screen. */
+async function enforceCurrentFeatureRoute() {
+  const current = router.currentRoute.value
+  const featureIds = ownedConsoleFeatures({ path: current.path, meta: current.meta })
+  if (featureIds.length === 0) return
+  if (features.error.value && !features.ready.value) return
+  const disabled = featureIds.filter((id) => !features.on(id))
+  if (disabled.length === 0) return
+  await auth.refresh()
+  if (auth.legacyBasicAuth.value || auth.principal.value?.kind === 'admin') {
+    await router.replace({ path: '/feature-off', query: { feature: disabled[0] } })
+    return
+  }
+  await router.replace('/not-found')
+}
+
 const paletteOpen = ref(false)
 const paletteQuery = ref('')
 const paletteInput = ref<HTMLInputElement | null>(null)

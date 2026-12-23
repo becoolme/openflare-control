@@ -3,6 +3,7 @@ import type { Pool, PoolClient } from 'pg'
 import { OfControlError } from 'openflare-control'
 import { insertAuditEvent } from './audit.js'
 import { logPlaneEvent } from './observability.js'
+import { CellCapabilityMissingError, cellCapabilityMissingError } from './capabilityMissing.js'
 import { volumeBackupPayload } from './backupPayloads.js'
 import { RESTORE_PREPARE_ACTIVE, expireStuckVolumeRestores } from './volumeRestores.js'
 import { enqueueNotification } from './notifications/outbox.js'
@@ -291,8 +292,6 @@ export function mapPolicy(r: Row) {
 
 export type MintFailure =
   | 'OF_VOLUME_BACKUP_BUSY'
-  | 'OF_VOLUME_BACKUP_UNSUPPORTED'
-  | 'OF_VOLUME_BACKUP_STOPPED_UNSUPPORTED'
   | 'OF_VOLUME_BACKUP_NO_ENCRYPTION'
   | 'OF_VOLUME_BACKUP_NO_DESTINATION'
   | 'OF_VOLUME_BACKUP_NOT_MOUNTED'
@@ -394,19 +393,23 @@ async function prepareVolumeBackup(
   opts: MintOptions
 ): Promise<PreparedVolumeBackup> {
   if (volume.capabilities?.[VOLUME_BACKUP_CAPABILITY] !== true) {
-    throw new VolumeBackupRefused(
-      `Cell ${volume.cluster_id} lacks capability: ${VOLUME_BACKUP_CAPABILITY}`,
-      'OF_VOLUME_BACKUP_UNSUPPORTED'
+    throw cellCapabilityMissingError(
+      volume.cluster_id,
+      [VOLUME_BACKUP_CAPABILITY],
+      volume.capabilities,
+      `Cell ${volume.cluster_id} lacks capability: ${VOLUME_BACKUP_CAPABILITY}`
     )
   }
   if (
     volume.container_status === 'STOPPED' &&
     volume.capabilities?.[VOLUME_BACKUP_STOPPED_CAPABILITY] !== true
   ) {
-    throw new VolumeBackupRefused(
+    throw cellCapabilityMissingError(
+      volume.cluster_id,
+      [VOLUME_BACKUP_STOPPED_CAPABILITY],
+      volume.capabilities,
       `Cell ${volume.cluster_id} does not support volume backups of stopped containers ` +
-        `(missing capability: ${VOLUME_BACKUP_STOPPED_CAPABILITY})`,
-      'OF_VOLUME_BACKUP_STOPPED_UNSUPPORTED'
+        `(missing capability: ${VOLUME_BACKUP_STOPPED_CAPABILITY})`
     )
   }
   const recipients = deps.backupAgeRecipients ?? []
@@ -876,7 +879,10 @@ export async function scheduleDueVolumeBackups(
         await client.query('commit')
         scheduled++
       } catch (error) {
-        if (!(error instanceof VolumeBackupRefused)) {
+        if (
+          !(error instanceof VolumeBackupRefused) &&
+          !(error instanceof CellCapabilityMissingError)
+        ) {
           let rolledBack = true
           await client.query('rollback').catch(() => {
             rolledBack = false
@@ -893,7 +899,7 @@ export async function scheduleDueVolumeBackups(
         refused++
         // A still-running previous backup is not a failure; anything else
         // is an attempt that could not even start and must be visible.
-        if (error.reason === 'OF_VOLUME_BACKUP_BUSY') {
+        if (error instanceof VolumeBackupRefused && error.reason === 'OF_VOLUME_BACKUP_BUSY') {
           await client.query('commit')
           continue
         }
@@ -910,7 +916,7 @@ export async function scheduleDueVolumeBackups(
             volume.container_id,
             volume.name,
             volume.container_name,
-            `${error.reason}: ${error.message}`,
+            `${error.errorCode}: ${error.message}`,
           ]
         )
         await notifyVolumeBackupFailed(client, failed[0] as Row, 'refused', error.message)

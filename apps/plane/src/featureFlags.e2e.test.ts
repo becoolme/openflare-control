@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { Pool } from 'pg'
 import { describe, expect, it } from 'vitest'
 import { createApp } from './routes.js'
-import { FeatureFlags } from './featureFlags.js'
+import { FEATURE_OVERRIDE_SCOPE, FEATURE_OVERRIDE_SCOPE_ID, FeatureFlags } from './featureFlags.js'
 import { base32Decode, hotp, totpStep } from './mfa/totp.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { createPlaneStore } from './store.js'
@@ -108,6 +108,21 @@ async function insertMember(pool: Pool, login: string, credential: string) {
   await pool.query('insert into plane_members(login, credential_hash) values($1,$2)', [
     login,
     sha256(credential),
+  ])
+}
+
+async function insertTeam(pool: Pool, teamId: string) {
+  await pool.query('insert into plane_teams(team_id, name) values($1,$2)', [
+    teamId,
+    `Team ${teamId}`,
+  ])
+}
+
+async function grantTeamRole(pool: Pool, teamId: string, login: string, role: string) {
+  await pool.query('insert into plane_team_members(team_id, login, role) values($1,$2,$3)', [
+    teamId,
+    login,
+    role,
   ])
 }
 
@@ -338,6 +353,63 @@ maybe('feature overrides e2e', () => {
     })
   }, 90000)
 
+  it('previews disable impact with the fresh feature revision without writing state', async () => {
+    await withPlane(async (fixture) => {
+      await fixture.pool.query(
+        `insert into plane_oauth_clients
+           (client_id, client_name, redirect_uris, grant_types, response_types)
+         values ('client-one', 'Client One', '[]'::jsonb, '[]'::jsonb, '[]'::jsonb)`
+      )
+      const enabled = await fixture.call('PUT', '/api/v1/system/features/mcp', admin, {
+        enabled: true,
+        revision: 0,
+      })
+      expect(enabled.status, enabled.text).toBe(200)
+
+      const preview = await fixture.call('GET', '/api/v1/system/features/mcp/impact', admin)
+      expect(preview.status, preview.text).toBe(200)
+      expect(preview.body.data).toEqual({
+        feature: {
+          id: 'mcp',
+          status: 'on',
+          overridden: true,
+          default: true,
+          stage: 'stable',
+          revision: 1,
+        },
+        impact: {
+          message: 'Existing resources are not stopped by this override.',
+          counts: { registeredClients: 1 },
+        },
+      })
+
+      await fixture.pool.query(
+        `update plane_feature_overrides
+            set revision=4
+          where scope=$1 and scope_id=$2 and feature_id='mcp'`,
+        [FEATURE_OVERRIDE_SCOPE, FEATURE_OVERRIDE_SCOPE_ID]
+      )
+      const replicated = await fixture.call('GET', '/api/v1/system/features/mcp/impact', admin)
+      expect(replicated.status, replicated.text).toBe(200)
+      expect(replicated.body.data.feature.revision).toBe(4)
+
+      const missing = await fixture.call(
+        'GET',
+        '/api/v1/system/features/not-a-feature/impact',
+        admin
+      )
+      expect(missing.status).toBe(404)
+      const writeKey = await mintApiKey(fixture, ['features:write'])
+      const denied = await fixture.call('GET', '/api/v1/system/features/mcp/impact', writeKey)
+      expect(denied.status).toBe(403)
+
+      const audit = await fixture.pool.query(
+        "select count(*)::int as count from plane_audit_events where action='feature.update'"
+      )
+      expect(audit.rows[0].count).toBe(1)
+    })
+  }, 90000)
+
   it('writes overrides transactionally, conflicts on stale revisions and replicates on refresh', async () => {
     await withPlane(async (fixture) => {
       const path = '/api/v1/system/features/mcp'
@@ -458,6 +530,12 @@ maybe('feature overrides e2e', () => {
         gitDeploy: 'activeBindings',
         previews: 'livePreviews',
         mcp: 'registeredClients',
+        queues: 'existingQueues',
+        hyperdrive: 'existingHyperdrives',
+        workflows: 'existingWorkflows',
+        durableObjects: 'existingDurableObjectClasses',
+        r2PublicAccess: 'publicR2Buckets',
+        d1TimeTravel: 'existingD1Databases',
       }
       for (const [featureId, countKey] of Object.entries(countKeys)) {
         const disabled = await fixture.call('PUT', `/api/v1/system/features/${featureId}`, admin, {
@@ -685,5 +763,407 @@ maybe('feature overrides e2e', () => {
       },
       { consolePassword: true }
     )
+  }, 90000)
+
+  it('lets a team owner govern team-scoped primitives inside the instance ceiling', async () => {
+    await withPlane(async (fixture) => {
+      await insertTeam(fixture.pool, 'team-a')
+      const ownerCredential = 'ofm_' + randomBytes(32).toString('hex')
+      const viewerCredential = 'ofm_' + randomBytes(32).toString('hex')
+      await insertMember(fixture.pool, 'team-owner', ownerCredential)
+      await insertMember(fixture.pool, 'team-viewer', viewerCredential)
+      await grantTeamRole(fixture.pool, 'team-a', 'team-owner', 'owner')
+      await grantTeamRole(fixture.pool, 'team-a', 'team-viewer', 'viewer')
+      const owner = {
+        authorization: `Bearer ${ownerCredential}`,
+        'content-type': 'application/json',
+      }
+      const viewer = {
+        authorization: `Bearer ${viewerCredential}`,
+        'content-type': 'application/json',
+      }
+
+      const missingTeam = await fixture.call('GET', '/api/v1/teams/not-a-team/features', admin)
+      expect(missingTeam.status).toBe(404)
+      expect(missingTeam.body.error.code).toBe('OF_TEAM_NOT_FOUND')
+
+      const detailed = await fixture.call('GET', '/api/v1/teams/team-a/features', owner)
+      expect(detailed.status, detailed.text).toBe(200)
+      expect(detailed.body.data.features.map((feature: any) => feature.id)).toEqual([
+        'queues',
+        'hyperdrive',
+        'workflows',
+        'durableObjects',
+        'r2PublicAccess',
+        'd1TimeTravel',
+      ])
+      const queues = detailed.body.data.features.find((feature: any) => feature.id === 'queues')
+      expect(queues).toMatchObject({
+        status: 'on',
+        overridden: false,
+        default: true,
+        stage: 'stable',
+        revision: 0,
+        instance: { status: 'on', overridden: false, revision: 0 },
+      })
+      const narrow = await fixture.call('GET', '/api/v1/teams/team-a/features', viewer)
+      expect(narrow.status, narrow.text).toBe(200)
+      expect(narrow.body.data.features.find((feature: any) => feature.id === 'queues')).toEqual({
+        id: 'queues',
+        on: true,
+      })
+
+      const writeKey = await mintApiKey(fixture, ['features:write'])
+      const keyDenied = await fixture.call('GET', '/api/v1/teams/team-a/features', writeKey)
+      expect(keyDenied.status).toBe(403)
+      expect(keyDenied.body.error.code).toBe('OF_API_KEY_SCOPE')
+      const readKey = await mintApiKey(fixture, ['features:read'])
+      const keyRead = await fixture.call('GET', '/api/v1/teams/team-a/features', readKey)
+      expect(keyRead.status, keyRead.text).toBe(200)
+      const keyImpactDenied = await fixture.call(
+        'GET',
+        '/api/v1/teams/team-a/features/queues/impact',
+        readKey
+      )
+      expect(keyImpactDenied.status).toBe(403)
+      expect(keyImpactDenied.body.error.code).toBe('OF_API_KEY_SCOPE')
+
+      const impact = await fixture.call('GET', '/api/v1/teams/team-a/features/queues/impact', owner)
+      expect(impact.status, impact.text).toBe(200)
+      expect(impact.body.data.impact).toEqual({
+        message: 'Existing resources are not stopped by this override.',
+        counts: { existingQueues: 0 },
+      })
+
+      const stepUpDenied = await fixture.call(
+        'PUT',
+        '/api/v1/teams/team-a/features/queues',
+        owner,
+        {
+          enabled: false,
+          revision: 0,
+        }
+      )
+      expect(stepUpDenied.status).toBe(403)
+      expect(stepUpDenied.body.error).toMatchObject({
+        code: 'OF_STEP_UP_REQUIRED',
+        action: 'teams.features.update',
+      })
+
+      await fixture.pool.query(
+        `insert into plane_step_up_policy (id, member_bearer_allowed) values (1, true)
+         on conflict (id) do update set member_bearer_allowed=true`
+      )
+      const viewerDenied = await fixture.call(
+        'PUT',
+        '/api/v1/teams/team-a/features/queues',
+        viewer,
+        { enabled: false, revision: 0 }
+      )
+      expect(viewerDenied.status).toBe(403)
+      expect(viewerDenied.body.error.code).toBe('OF_TEAM_OWNER_REQUIRED')
+
+      const disabled = await fixture.call('PUT', '/api/v1/teams/team-a/features/queues', owner, {
+        enabled: false,
+        revision: 0,
+      })
+      expect(disabled.status, disabled.text).toBe(200)
+      expect(disabled.body.data.feature).toMatchObject({
+        id: 'queues',
+        status: 'off',
+        overridden: true,
+        revision: 1,
+        instance: { status: 'on', overridden: false, revision: 0 },
+      })
+      expect(disabled.body.data.impact).toEqual({
+        message: 'Existing resources are not stopped by this override.',
+        counts: { existingQueues: 0 },
+      })
+      const stored = await fixture.pool.query(
+        "select enabled, revision, updated_by from plane_feature_overrides where scope='team' and scope_id='team-a' and feature_id='queues'"
+      )
+      expect(stored.rows).toEqual([{ enabled: false, revision: 1, updated_by: 'team-owner' }])
+
+      const stale = await fixture.call('PUT', '/api/v1/teams/team-a/features/queues', owner, {
+        enabled: false,
+        revision: 0,
+      })
+      expect(stale.status).toBe(409)
+      expect(stale.body.error.code).toBe('OF_FEATURE_CONFLICT')
+
+      expect(fixture.replica.isTeamOff('queues', 'team-a')).toBe(false)
+      await fixture.replica.refresh()
+      expect(fixture.replica.isTeamOff('queues', 'team-a')).toBe(true)
+      expect(fixture.replica.isTeamOff('queues', 'team-b')).toBe(false)
+
+      const createHidden = await fixture.call('POST', '/api/v1/cells/cell-a/queues', admin, {
+        teamId: 'team-a',
+        name: 'jobs',
+      })
+      expect(createHidden.status).toBe(404)
+      expect(createHidden.body.error).toMatchObject({
+        code: 'OF_FEATURE_DISABLED',
+        feature: 'queues',
+      })
+      const listHidden = await fixture.call(
+        'GET',
+        '/api/v1/cells/cell-a/queues?teamId=team-a',
+        admin
+      )
+      expect(listHidden.status).toBe(404)
+      await fixture.pool.query(
+        "insert into plane_queues(queue_id, team_id, cluster_id, name) values('queue-a','team-a','cell-a','jobs')"
+      )
+      const patchHidden = await fixture.call(
+        'PATCH',
+        '/api/v1/cells/cell-a/queues/queue-a',
+        admin,
+        { deliveryDelaySeconds: 0 }
+      )
+      expect(patchHidden.status).toBe(404)
+      expect(patchHidden.body.error).toMatchObject({
+        code: 'OF_FEATURE_DISABLED',
+        feature: 'queues',
+      })
+
+      const instanceDisabled = await fixture.call('PUT', '/api/v1/system/features/queues', admin, {
+        enabled: false,
+        revision: 0,
+      })
+      expect(instanceDisabled.status, instanceDisabled.text).toBe(200)
+      const enableAboveCeiling = await fixture.call(
+        'PUT',
+        '/api/v1/teams/team-a/features/queues',
+        owner,
+        { enabled: true, revision: 1 }
+      )
+      expect(enableAboveCeiling.status).toBe(409)
+      expect(enableAboveCeiling.body.error).toMatchObject({
+        code: 'OF_FEATURE_UNAVAILABLE',
+        reason: { code: 'instance_off' },
+      })
+      const stillStored = await fixture.pool.query(
+        "select enabled, revision from plane_feature_overrides where scope='team' and scope_id='team-a' and feature_id='queues'"
+      )
+      expect(stillStored.rows).toEqual([{ enabled: false, revision: 1 }])
+
+      const audit = await fixture.pool.query(
+        `select actor_kind, actor_id, action, resource_kind, resource_id, details
+           from plane_audit_events
+          where action='feature.update' and details->>'scope'='team'
+          order by id`
+      )
+      expect(audit.rowCount).toBe(1)
+      expect(audit.rows[0]).toMatchObject({
+        actor_kind: 'member',
+        actor_id: 'team-owner',
+        resource_kind: 'feature',
+        resource_id: 'queues',
+      })
+      expect(audit.rows[0].details).toEqual({
+        scope: 'team',
+        scopeId: 'team-a',
+        from: null,
+        to: false,
+        stage: 'stable',
+      })
+    })
+  }, 90000)
+
+  it('filters cell-wide primitive reads per team without hiding other teams rows', async () => {
+    await withPlane(async (fixture) => {
+      await insertCell(fixture.pool, {})
+      await insertTeam(fixture.pool, 'team-a')
+      await insertTeam(fixture.pool, 'team-b')
+      for (const team of ['team-a', 'team-b']) {
+        await fixture.pool.query(
+          'insert into plane_workers(id, team_id, cluster_id, name) values($1,$2,$3,$4)',
+          [`${team}:worker`, team, 'cell-a', 'worker']
+        )
+        await fixture.pool.query(
+          'insert into plane_queues(queue_id, team_id, cluster_id, name) values($1,$2,$3,$4)',
+          [`queue-${team}`, team, 'cell-a', 'jobs']
+        )
+        await fixture.pool.query(
+          `insert into plane_hyperdrives(hyperdrive_id, team_id, cluster_id, name, origin)
+           values($1,$2,$3,$4,$5)`,
+          [
+            `hyperdrive-${team}`,
+            team,
+            'cell-a',
+            'pg',
+            'postgres://user:password@db.example.com:5432/app',
+          ]
+        )
+        await fixture.pool.query(
+          `insert into plane_do_classes(worker_id, class_name, unique_key)
+           values($1,$2,$3)`,
+          [`${team}:worker`, 'Counter', `do-${team}`]
+        )
+        await fixture.pool.query(
+          `insert into plane_workflows(workflow_id, worker_id, team_id, cluster_id, name, class_name)
+           values($1,$2,$3,$4,$5,$6)`,
+          [`workflow-${team}`, `${team}:worker`, team, 'cell-a', 'flow', 'Flow']
+        )
+        await fixture.pool.query(
+          `insert into plane_d1_databases(database_id, team_id, cluster_id, name)
+           values($1,$2,$3,$4)`,
+          [`d1${team === 'team-a' ? 'a'.repeat(24) : 'b'.repeat(24)}`, team, 'cell-a', 'db']
+        )
+        await fixture.pool.query(
+          `insert into plane_r2_buckets(bucket_name, bucket_id, team_id, cluster_id)
+           values($1,$2,$3,$4)`,
+          [`bucket-${team}`, `r2-${team}`, team, 'cell-a']
+        )
+      }
+
+      for (const feature of [
+        'queues',
+        'hyperdrive',
+        'durableObjects',
+        'workflows',
+        'r2PublicAccess',
+        'd1TimeTravel',
+      ]) {
+        const disabled = await fixture.call(
+          'PUT',
+          `/api/v1/teams/team-a/features/${feature}`,
+          admin,
+          { enabled: false, revision: 0 }
+        )
+        expect(disabled.status, `${feature}: ${disabled.text}`).toBe(200)
+      }
+
+      const queues = await fixture.call('GET', '/api/v1/cells/cell-a/queues', admin)
+      expect(queues.status, queues.text).toBe(200)
+      expect(queues.body.data.queues.map((row: any) => row.team_id)).toEqual(['team-b'])
+
+      const hyperdrives = await fixture.call('GET', '/api/v1/cells/cell-a/hyperdrive', admin)
+      expect(hyperdrives.status, hyperdrives.text).toBe(200)
+      expect(hyperdrives.body.data.hyperdrives.map((row: any) => row.team_id)).toEqual(['team-b'])
+
+      const classes = await fixture.call(
+        'GET',
+        '/api/v1/cells/cell-a/durable-object-classes',
+        admin
+      )
+      expect(classes.status, classes.text).toBe(200)
+      expect(classes.body.data.classes.map((row: any) => row.teamId)).toEqual(['team-b'])
+
+      const doStats = await fixture.call(
+        'GET',
+        '/api/v1/cells/cell-a/durable-objects/Counter/stats',
+        admin
+      )
+      expect(doStats.status, doStats.text).toBe(200)
+      expect(doStats.body.data.declarations).toEqual([{ workerId: 'team-b:worker', active: false }])
+
+      const doInstances = await fixture.call(
+        'GET',
+        '/api/v1/cells/cell-a/durable-objects/Counter/instances',
+        admin
+      )
+      expect(doInstances.status, doInstances.text).toBe(200)
+
+      const workflowInstances = await fixture.call(
+        'GET',
+        '/api/v1/cells/cell-a/workflows/flow/instances',
+        admin
+      )
+      expect(workflowInstances.status, workflowInstances.text).toBe(200)
+
+      const hiddenWorkflow = await fixture.call(
+        'GET',
+        '/api/v1/cells/cell-a/workflows/flow/instances?workerId=team-a%3Aworker',
+        admin
+      )
+      expect(hiddenWorkflow.status).toBe(404)
+      expect(hiddenWorkflow.body.error).toMatchObject({
+        code: 'OF_FEATURE_DISABLED',
+        feature: 'workflows',
+      })
+
+      const hiddenD1 = await fixture.call(
+        'POST',
+        `/api/v1/cells/cell-a/d1/databases/d1${'a'.repeat(24)}/time-travel`,
+        admin,
+        { atMs: 1, dryRun: true }
+      )
+      expect(hiddenD1.status).toBe(404)
+      expect(hiddenD1.body.error).toMatchObject({
+        code: 'OF_FEATURE_DISABLED',
+        feature: 'd1TimeTravel',
+      })
+      const visibleD1 = await fixture.call(
+        'POST',
+        `/api/v1/cells/cell-a/d1/databases/d1${'b'.repeat(24)}/time-travel`,
+        admin,
+        { atMs: 1, dryRun: true }
+      )
+      expect(visibleD1.body?.error?.code).not.toBe('OF_FEATURE_DISABLED')
+
+      const hiddenR2 = await fixture.call(
+        'PUT',
+        '/api/v1/cells/cell-a/r2/buckets/bucket-team-a/public-access',
+        admin,
+        { enabled: false }
+      )
+      expect(hiddenR2.status).toBe(404)
+      expect(hiddenR2.body.error).toMatchObject({
+        code: 'OF_FEATURE_DISABLED',
+        feature: 'r2PublicAccess',
+      })
+      const visibleR2 = await fixture.call(
+        'PUT',
+        '/api/v1/cells/cell-a/r2/buckets/bucket-team-b/public-access',
+        admin,
+        {}
+      )
+      expect(visibleR2.body?.error?.code).not.toBe('OF_FEATURE_DISABLED')
+    })
+  }, 90000)
+
+  it('keeps team feature governance to team-scoped features and cleans rows up with the team', async () => {
+    await withPlane(async (fixture) => {
+      await insertTeam(fixture.pool, 'team-a')
+      const notTeamScoped = await fixture.call('PUT', '/api/v1/teams/team-a/features/apps', admin, {
+        enabled: false,
+        revision: 0,
+      })
+      expect(notTeamScoped.status).toBe(404)
+      const unknown = await fixture.call(
+        'PUT',
+        '/api/v1/teams/team-a/features/not-a-feature',
+        admin,
+        {
+          enabled: false,
+          revision: 0,
+        }
+      )
+      expect(unknown.status).toBe(404)
+
+      const disabled = await fixture.call('PUT', '/api/v1/teams/team-a/features/queues', admin, {
+        enabled: false,
+        revision: 0,
+      })
+      expect(disabled.status, disabled.text).toBe(200)
+      const beforeDelete = await fixture.pool.query(
+        "select count(*)::int as count from plane_feature_overrides where scope='team' and scope_id='team-a'"
+      )
+      expect(beforeDelete.rows[0].count).toBe(1)
+      const deleted = await fixture.call('DELETE', '/api/v1/teams/team-a', admin)
+      expect(deleted.status, deleted.text).toBe(200)
+      const afterDelete = await fixture.pool.query(
+        "select count(*)::int as count from plane_feature_overrides where scope='team' and scope_id='team-a'"
+      )
+      expect(afterDelete.rows[0].count).toBe(0)
+
+      await insertTeam(fixture.pool, 'team-a')
+      const recreated = await fixture.call('GET', '/api/v1/teams/team-a/features', admin)
+      expect(recreated.status, recreated.text).toBe(200)
+      expect(
+        recreated.body.data.features.find((feature: any) => feature.id === 'queues')
+      ).toMatchObject({ status: 'on', overridden: false, revision: 0 })
+    })
   }, 90000)
 })

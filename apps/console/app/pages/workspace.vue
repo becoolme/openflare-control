@@ -126,10 +126,16 @@ function guardWorkerSelection(value: unknown) {
         <h2 class="pnl-t">{{ t('workspace.teamMembership.title') }}</h2>
       </div>
       <TeamOwnerMembers v-for="team in ownedTeams" :key="team.teamId" :team="team.teamId" />
+      <div class="pnl-h">
+        <h2 class="pnl-t">{{ t('workspace.teamFeatures.title') }}</h2>
+      </div>
+      <TeamFeatures v-for="team in ownedTeams" :key="`features-${team.teamId}`" :team="team.teamId" />
     </template>
     <SecurityTwoFactor />
     <SecurityApiKeys />
     <SecuritySessions />
+    <UiToasts />
+    <StepUpDialog />
   </main>
 </template>
 <style scoped>

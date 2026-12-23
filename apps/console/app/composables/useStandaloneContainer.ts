@@ -35,10 +35,26 @@ const empty = (): DetailState => ({
   unsupported: false,
 })
 
-export const UNSUPPORTED_CODE = 'standalone_containers_unsupported'
+export const CELL_CAPABILITY_MISSING_CODE = 'OF_CELL_CAPABILITY_MISSING'
+
+/** The unified 409 carries the machine-readable capability keys. Console
+ *  decisions must inspect `missing`; matching the code alone would confuse
+ *  "standalone containers are absent" with any other capability gate. */
+export function isMissingCellCapability(
+  e: { code?: string; status?: number; missing?: readonly string[] } | null | undefined,
+  capability: string
+): boolean {
+  return (
+    e?.status === 409 &&
+    e.code === CELL_CAPABILITY_MISSING_CODE &&
+    Array.isArray(e.missing) &&
+    e.missing.includes(capability)
+  )
+}
 
 export function isUnsupported(e: unknown): boolean {
-  return e instanceof ConsoleApiError && e.status === 409 && e.code === UNSUPPORTED_CODE
+  if (!(e instanceof ConsoleApiError)) return false
+  return isMissingCellCapability(e, 'standaloneContainers')
 }
 
 /** Normalizes GET …/secrets, which may answer `{keys}` (worker shape) or

@@ -5,7 +5,8 @@ import type { SecondFactorMethod } from '~/utils/passkeys'
  * Step-up confirmations (2FA step-up, #374). When the plane answers a
  * request with 403 `OF_STEP_UP_REQUIRED`, `consoleApi` hands the challenge
  * to {@link requestStepUp}; the one shared "Confirm it's you" dialog
- * (StepUpDialog.vue, mounted by the default layout) asks for a passkey, an
+ * (StepUpDialog.vue, mounted by the default layout and the layout-less
+ * member workspace) asks for a passkey, an
  * authenticator code or a recovery code, posts `/api/v1/auth/verify` with
  * `purpose: "step_up"` and settles the request:
  *

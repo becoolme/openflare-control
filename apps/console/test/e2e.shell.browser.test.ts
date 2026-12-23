@@ -301,7 +301,7 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
         await page
           .getByRole('link', { name: 'Open feature settings', exact: true })
           .getAttribute('href')
-      ).toBe('/settings#features')
+      ).toBe('/settings/features')
 
       await page.getByRole('button', { name: /Search or run a command/ }).click()
       const palette = page.getByRole('dialog', { name: 'Command palette' })

@@ -11,6 +11,7 @@ import { type AdminDeps, rows, withAdvisoryLocks, workerId } from './context.js'
 import { parseR2Stats, R2_STATS_TTL_MS } from './r2Stats.js'
 import { reauthorizeApiKeyAfterWait } from './apiKeys.js'
 import { isR2DataScope } from '../r2Scope.js'
+import { filterRowsForTeamFeature } from '../featureGates.js'
 
 /**
  * Meter rollups are per-minute buckets, so the bucket interval is the
@@ -724,15 +725,21 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
     // Classes of paused or never-deployed Workers stay visible (the class
     // list does not filter them either); `active` tells the console why no
     // instance data arrives for them.
-    const declared = await rows(
+    const declaredRows = await rows(
       deps,
-      `select w.id,c.created_at,
+      `select w.id,w.team_id,c.created_at,
               (w.status='ACTIVE' and w.active_version_id is not null) as active
          from plane_workers w
          join plane_do_classes c on c.worker_id = w.id
         where w.cluster_id=$1 and c.class_name=$2 and ($3::text is null or w.id=$3)
         order by w.id`,
       [cell, className, owner]
+    )
+    const declared = filterRowsForTeamFeature(
+      deps.featureFlags,
+      'durableObjects',
+      declaredRows,
+      (row) => (typeof row.team_id === 'string' ? row.team_id : null)
     )
     if (declared.length === 0) {
       throw new OfControlError(404, 'Durable Object class not found')
@@ -823,10 +830,16 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
     const snapshot = await loadResources(cell)
     const pairs: { workerId: string; set: CellReportInstanceSet | undefined }[] = []
     if (kind === 'workflow') {
-      const workflows = await rows(
+      const workflowRows = await rows(
         deps,
-        'select worker_id,service_worker_id from plane_workflows where cluster_id=$1 and name=$2 and ($3::text is null or worker_id=$3)',
+        'select worker_id,service_worker_id,team_id from plane_workflows where cluster_id=$1 and name=$2 and ($3::text is null or worker_id=$3)',
         [cell, name, owner]
+      )
+      const workflows = filterRowsForTeamFeature(
+        deps.featureFlags,
+        'workflows',
+        workflowRows,
+        (row) => (typeof row.team_id === 'string' ? row.team_id : null)
       )
       for (const w of workflows) {
         const wfSets = snapshot?.resources.workflows[String(w.service_worker_id ?? w.worker_id)]
@@ -835,13 +848,19 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
         pairs.push({ workerId: w.worker_id as string, set })
       }
     } else {
-      const workers = await rows(
+      const workerRows = await rows(
         deps,
-        `select w.id
+        `select w.id,w.team_id
            from plane_workers w
            join plane_do_classes c on c.worker_id=w.id
           where w.cluster_id=$1 and c.class_name=$2 and ($3::text is null or w.id=$3)`,
         [cell, name, owner]
+      )
+      const workers = filterRowsForTeamFeature(
+        deps.featureFlags,
+        'durableObjects',
+        workerRows,
+        (row) => (typeof row.team_id === 'string' ? row.team_id : null)
       )
       for (const w of workers) {
         const bucket = snapshot?.resources.durableObjects[w.id as string]
@@ -866,10 +885,16 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
     const cell = c.req.param('cellId')
     const name = c.req.param('name')
     const owner = c.req.query('workerId') ?? null
-    const workflows = await rows(
+    const workflowRows = await rows(
       deps,
-      'select worker_id,service_worker_id from plane_workflows where cluster_id=$1 and name=$2 and ($3::text is null or worker_id=$3)',
+      'select worker_id,service_worker_id,team_id from plane_workflows where cluster_id=$1 and name=$2 and ($3::text is null or worker_id=$3)',
       [cell, name, owner]
+    )
+    const workflows = filterRowsForTeamFeature(
+      deps.featureFlags,
+      'workflows',
+      workflowRows,
+      (row) => (typeof row.team_id === 'string' ? row.team_id : null)
     )
     if (workflows.length === 0) throw new OfControlError(404, 'Workflow not found')
     const list = await instanceList(cell, 'workflow', name, owner)
@@ -888,13 +913,19 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
     const cell = c.req.param('cellId')
     const className = c.req.param('className')
     const owner = c.req.query('workerId') ?? null
-    const declared = await rows(
+    const declaredRows = await rows(
       deps,
-      `select w.id
+      `select w.id,w.team_id
          from plane_workers w
          join plane_do_classes c on c.worker_id = w.id
         where w.cluster_id=$1 and c.class_name=$2 and ($3::text is null or w.id=$3)`,
       [cell, className, owner]
+    )
+    const declared = filterRowsForTeamFeature(
+      deps.featureFlags,
+      'durableObjects',
+      declaredRows,
+      (row) => (typeof row.team_id === 'string' ? row.team_id : null)
     )
     if (declared.length === 0) {
       throw new OfControlError(404, 'Durable Object class not found')

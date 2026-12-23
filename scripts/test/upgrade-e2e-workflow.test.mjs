@@ -35,6 +35,46 @@ test('upgrade e2e workflow is scheduled, candidate-aware and non-publishing', ()
   assert.match(commands(workflow.jobs.upgrade), /--candidate/)
 })
 
+test('upgrade e2e runs a chained long-hop leg from the furthest baseline', () => {
+  const workflow = load('.github/workflows/upgrade-e2e.yml')
+  const resolve = commands(workflow.jobs.resolve)
+  assert.match(resolve, /longHop: true/, 'matrix must include a chained long-hop leg')
+  assert.match(
+    resolve,
+    /\[\.\.\.new Set\(requested\.filter\(\(tag\) => tag !== candidate\)\)\]\.sort\(compareStableDescending\)/,
+    'manual baseline lists must be sorted semantically before closest/furthest legs are chosen'
+  )
+  assert.match(
+    resolve,
+    /baseline: baselines\[baselines\.length - 1\]/,
+    'the chained leg starts at the furthest supported baseline'
+  )
+  assert.match(
+    resolve,
+    /via: baselines\.slice\(0, -1\)\.reverse\(\)\.join\(','\)/,
+    'the chained leg passes every newer intermediate release in ascending order'
+  )
+  const upgrade = commands(workflow.jobs.upgrade)
+  assert.match(upgrade, /LONG_HOP_VIA/)
+  assert.match(upgrade, /--via "\$LONG_HOP_VIA"/)
+  const script = readFileSync(new URL('scripts/e2e-upgrade.mjs', root), 'utf8')
+  const drive = readFileSync(new URL('scripts/upgrade/updater-drive.mjs', root), 'utf8')
+  const runner = readFileSync(new URL('scripts/upgrade/chain-update-runner.mjs', root), 'utf8')
+  assert.match(script, /normalizeUpgradeChain/)
+  assert.match(script, /runHistoricalUpdaterUpdate/)
+  assert.match(script, /runUpdaterUpdate\(deployment, targetVersion, updateOptions\)/)
+  assert.match(script, /for \(const targetVersion of chain\.targets\)/)
+  assert.match(script, /--via is not combinable with --git-deploy/)
+  assert.match(script, /--via is not combinable with --rollback/)
+  assert.match(drive, /updaterApi\('GET', '\/v1\/status'\)/)
+  assert.match(drive, /updaterSelfRefresh/)
+  assert.match(drive, /refresh\.state !== 'verified'/)
+  assert.match(drive, /updaterApi\('POST', '\/v1\/update'/)
+  assert.match(drive, /'exec', '-d', '-T', 'updater'/)
+  assert.match(runner, /store\.create\(targetVersion\)/)
+  assert.match(runner, /performUpdate\(job, store/)
+})
+
 test('upgrade e2e runs one git-deploy leg from the closest previous release (#812)', () => {
   const workflow = load('.github/workflows/upgrade-e2e.yml')
   const resolve = commands(workflow.jobs.resolve)

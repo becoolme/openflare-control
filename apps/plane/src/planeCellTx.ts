@@ -23,6 +23,7 @@ import {
   type OfStandaloneState,
 } from 'openflare-control'
 import { dependentCounts, mapPublication, type Row } from './storeRows.js'
+import { cellCapabilityMissingError } from './capabilityMissing.js'
 import { enqueueWorkerLogPurge } from './logstore/purge.js'
 import { assertVersionVarsRevision, bumpWorkerVarsRevision } from './workerVarsRevision.js'
 import {
@@ -130,7 +131,12 @@ class PlaneCellTx {
       const projected = projectEdgePolicy(row.policy as EdgePolicy, resources.get(team)!)
       if (!projected) continue
       if ((row.capabilities as OfCellCapabilities | null)?.edgeSecurity !== true)
-        throw new OfControlError(409, 'Cell lacks capability: edgeSecurity')
+        throw cellCapabilityMissingError(
+          this.clusterId,
+          ['edgeSecurity'],
+          row.capabilities,
+          'Cell lacks capability: edgeSecurity'
+        )
       if (
         projected.rules.some(
           (r) =>
@@ -141,7 +147,12 @@ class PlaneCellTx {
         ) &&
         (row.capabilities as OfCellCapabilities | null)?.edgeSecurityV2 !== true
       )
-        throw new OfControlError(409, 'Cell lacks capability: edgeSecurityV2')
+        throw cellCapabilityMissingError(
+          this.clusterId,
+          ['edgeSecurityV2'],
+          row.capabilities,
+          'Cell lacks capability: edgeSecurityV2'
+        )
       result.set(team, projected)
     }
     return result

@@ -355,7 +355,7 @@ describe('retry affordances: every audited instance wires a retry to its loader'
     ['pages/workers/[name]/analytics.vue', '@click="load()"'],
     ['pages/apps/[name]/metrics.vue', '@click="load()"'],
     ['pages/apps/[name]/domains.vue', '@click="load()"'],
-    ['pages/apps/[name]/volumes.vue', 'Loading volumes…'],
+    ['pages/apps/[name]/volumes.vue', ':label="t(\'appVolumes.loading\')"'],
     ['pages/apps/registry-credentials.vue', '@click="refresh()"'],
     ['pages/projects/index.vue', '@click="refresh()"'],
     ['pages/containers/[...path].vue', 'error, refresh'],

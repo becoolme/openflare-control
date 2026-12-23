@@ -58,6 +58,30 @@ describe('consoleApi error identity', () => {
     })
     expect((failure as Error).message).toBe('internal error (errorId: err_plane_1)')
   })
+
+  it('preserves the unified capability payload on ConsoleApiError', async () => {
+    fetchMock.mockRejectedValue({
+      statusCode: 409,
+      data: {
+        data: null,
+        error: {
+          code: 'OF_CELL_CAPABILITY_MISSING',
+          message: 'Cell edge-1 lacks capabilities: standaloneContainers',
+          missing: ['standaloneContainers'],
+          cellId: 'edge-1',
+        },
+        errorId: 'err_cap_1',
+      },
+    })
+    const failure = await consoleApi('/api/v1/cells').catch((error: unknown) => error)
+    expect(failure).toMatchObject({
+      status: 409,
+      code: 'OF_CELL_CAPABILITY_MISSING',
+      missing: ['standaloneContainers'],
+      cellId: 'edge-1',
+      errorId: 'err_cap_1',
+    })
+  })
 })
 
 describe('consoleApi session expiry', () => {

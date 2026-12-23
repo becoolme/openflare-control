@@ -35,6 +35,7 @@ const PAGE_FOR: Record<string, string> = {
   '/notifications': 'notifications.vue',
   '/alerts': 'alerts.vue',
   '/settings': 'settings.vue',
+  '/settings/features': 'features.vue',
   '/binding-resources': 'binding-resources.vue',
   '/browser-run': 'browser-run.vue',
   '/storage': 'storage.vue',

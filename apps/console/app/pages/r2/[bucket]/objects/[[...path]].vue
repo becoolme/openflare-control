@@ -50,6 +50,8 @@ const prefixPath = computed(() =>
   r2PrefixFromRoute((route.params as { path?: string[] | string }).path, route.query.prefix)
 )
 const { activeCell, resolving: cellResolving } = useCellSelection()
+const features = useFeatures()
+void features.resolve()
 /* One action runner per operation kind: a pending upload must not swallow
  * a delete confirm, and a double-click only re-enters its own kind. */
 const deleteAction = useAction()
@@ -1312,6 +1314,7 @@ const publicObjectLinks = computed(() => {
       </div>
       <div class="r2o-acts">
         <UiButton
+          v-if="features.on('r2PublicAccess')"
           variant="secondary"
           :disabled="!bucketInfo"
           :title="bucketInfoError ? t('r2Objects.bucketInfoUnavailable') : undefined"
@@ -1858,7 +1861,7 @@ const publicObjectLinks = computed(() => {
     </UiDialog>
 
     <R2PublicAccessDialog
-      v-if="publicAccessOpen && bucketInfo"
+      v-if="publicAccessOpen && bucketInfo && features.on('r2PublicAccess')"
       :cell="activeCell"
       :bucket="bucketInfo"
       @close="publicAccessOpen = false"

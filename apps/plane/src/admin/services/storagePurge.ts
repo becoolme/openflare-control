@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import type { PoolClient } from 'pg'
-import { OfControlError, type OfCellCapabilities } from 'openflare-control'
+import type { OfCellCapabilities } from 'openflare-control'
 import { opSubmitterValues, rows, type OpSubmitter } from '../context.js'
+import { cellCapabilityMissingError } from '../../capabilityMissing.js'
 
 export type StoragePurgeKind = 'kv' | 'r2' | 'vectorize'
 
@@ -37,7 +38,16 @@ export async function enqueueStoragePurge(
   const caps = (capabilityRow?.capabilities as OfCellCapabilities | null) ?? null
   const capability = backendCapability(resource.kind)
   if (caps?.storagePurge !== true || caps[capability] !== true) {
-    throw new OfControlError(409, `Cell does not support ${label(resource.kind)} storage purge`)
+    const missing = [
+      caps?.storagePurge === true ? null : 'storagePurge',
+      caps?.[capability] === true ? null : capability,
+    ].filter(Boolean) as string[]
+    throw cellCapabilityMissingError(
+      cell,
+      missing,
+      caps,
+      `Cell does not support ${label(resource.kind)} storage purge`
+    )
   }
   // Only a still-deliverable op is reusable. An expired one is never
   // offered again (the pull scan filters on expires_at), so treating it as

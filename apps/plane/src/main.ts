@@ -841,6 +841,7 @@ const sweepR2PublicDomains = async (): Promise<void> => {
   const report = await sweepLegacyR2PublicDomainClaims({
     pool,
     signing,
+    featureFlags,
     defaultWorkerDomain,
     reservedWorkerLabels,
     onError: (error, cellId) => {

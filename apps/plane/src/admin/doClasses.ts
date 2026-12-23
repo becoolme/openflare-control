@@ -13,6 +13,7 @@ import {
   workerId,
   workerName,
 } from './context.js'
+import { filterRowsForTeamFeature } from '../featureGates.js'
 import { createPlaneCellTx } from '../store.js'
 import { autoPublishCell, mutateCellAndPublish } from '../publish.js'
 
@@ -119,7 +120,13 @@ export function registerDoClasses(app: Hono, deps: AdminDeps): void {
        order by d.class_name,w.id`,
       [c.req.param('cellId'), c.req.query('teamId') ?? null]
     )
-    return c.json({ data: { classes } })
+    return c.json({
+      data: {
+        classes: filterRowsForTeamFeature(deps.featureFlags, 'durableObjects', classes, (row) =>
+          typeof row.teamId === 'string' ? row.teamId : null
+        ),
+      },
+    })
   })
 
   app.get(base, async (c) => {

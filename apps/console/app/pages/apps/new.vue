@@ -4,7 +4,7 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { sameVersionValue } from '~/utils/versionDiff'
-import { UNSUPPORTED_CODE } from '~/composables/useStandaloneContainer'
+import { isMissingCellCapability } from '~/composables/useStandaloneContainer'
 import { retryKeepingFocus } from '~/utils/retryFocus'
 import type { BuildContextFileInput, DataTransferItemLike } from '~/utils/buildContext'
 import {
@@ -680,7 +680,7 @@ async function submitCatalog() {
   )
   if (res === undefined) {
     serverError.value = action.error.value ?? tr('appsNew.createFailed')
-    unsupported.value = action.errorDetail.value?.code === UNSUPPORTED_CODE
+    unsupported.value = isMissingCellCapability(action.errorDetail.value, 'standaloneContainers')
     return
   }
   catalogSubmittedDraft.value = draftSnapshot(ddraft)
@@ -717,7 +717,7 @@ async function submitTemplate() {
   )
   if (res === undefined) {
     serverError.value = action.error.value ?? tr('appsNew.createFailed')
-    unsupported.value = action.errorDetail.value?.code === UNSUPPORTED_CODE
+    unsupported.value = isMissingCellCapability(action.errorDetail.value, 'standaloneContainers')
     return
   }
   // The password is shown once: stay on this page until the user leaves.
@@ -758,7 +758,7 @@ async function submit() {
   )
   if (res === undefined) {
     serverError.value = action.error.value ?? tr('appsNew.createFailed')
-    unsupported.value = action.errorDetail.value?.code === UNSUPPORTED_CODE
+    unsupported.value = isMissingCellCapability(action.errorDetail.value, 'standaloneContainers')
     return
   }
   customSubmittedDraft.value = draftSnapshot(draft)

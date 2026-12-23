@@ -444,11 +444,18 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
         [id]
       )
       await client.query('delete from plane_containers where team_id=$1', [id])
+      // Feature override rows key their team through the polymorphic scope
+      // pair, so no database cascade can reach them. A recreated team id must
+      // not inherit the dead team's switches.
+      await client.query("delete from plane_feature_overrides where scope='team' and scope_id=$1", [
+        id,
+      ])
       // Audit events are append-only and outlive the team (retention prunes them).
       await client.query('delete from plane_projects where team_id=$1', [id])
       const deleted = await client.query('delete from plane_teams where team_id=$1', [id])
       if (deleted.rowCount === 0) throw new OfControlError(404, 'Team not found')
       await client.query('commit')
+      deps.featureFlags?.forgetTeam(id)
     } catch (error) {
       await client.query('rollback')
       throw error

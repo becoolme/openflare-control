@@ -5,7 +5,16 @@ import { consoleRouteFeatureIds, consoleRouteTemplateMatches } from '~/utils/fea
 import { NAV_FOOTER, NAV_GROUPS, NAV_SETTINGS } from '~/utils/nav'
 
 const consoleApiMock = vi.hoisted(() => vi.fn())
-vi.mock('~/composables/useConsoleApi', () => ({ consoleApi: consoleApiMock }))
+const teamSelectionMock = vi.hoisted(() => ({
+  activeTeam: { value: '' },
+  loaded: { value: true },
+  error: { value: null as string | null },
+  refresh: vi.fn(async () => undefined),
+}))
+vi.mock('~/composables/useConsoleApi', () => ({
+  consoleApi: consoleApiMock,
+  useTeamSelection: () => teamSelectionMock,
+}))
 
 type Middleware = (to: { path: string; meta?: unknown }) => Promise<unknown>
 
@@ -29,7 +38,8 @@ async function importMiddleware(): Promise<Middleware> {
 function featureStub(
   states: Partial<Record<OfFeatureId, string>>,
   error: string | null = null,
-  loaded = error === null
+  loaded = error === null,
+  ready = loaded
 ) {
   return {
     on: (id: OfFeatureId) => states[id] === 'on',
@@ -37,6 +47,7 @@ function featureStub(
     resolving: ref(false),
     error: ref(error),
     loaded: ref(loaded),
+    ready: ref(ready),
     resolve: vi.fn(async () => undefined),
     refresh: vi.fn(async () => undefined),
   }
@@ -50,6 +61,7 @@ async function runMiddleware(options: {
   legacyBasicAuth?: boolean
   featureError?: string | null
   featuresLoaded?: boolean
+  featuresReady?: boolean
 }) {
   const navigate = vi.fn((target: unknown, navigateOptions: unknown) => ({
     target,
@@ -59,7 +71,8 @@ async function runMiddleware(options: {
   const features = featureStub(
     options.states,
     options.featureError ?? null,
-    options.featuresLoaded ?? options.featureError == null
+    options.featuresLoaded ?? options.featureError == null,
+    options.featuresReady ?? options.featuresLoaded ?? options.featureError == null
   )
   vi.stubGlobal('useFeatures', () => features)
   const authRefresh = vi.fn(async () => undefined)
@@ -76,6 +89,10 @@ async function runMiddleware(options: {
 }
 
 afterEach(() => {
+  teamSelectionMock.activeTeam.value = ''
+  teamSelectionMock.loaded.value = true
+  teamSelectionMock.error.value = null
+  teamSelectionMock.refresh.mockClear()
   vi.unstubAllGlobals()
   vi.clearAllMocks()
 })
@@ -112,6 +129,10 @@ describe('console feature route ownership', () => {
     expect(consoleRouteFeatureIds('/browser-run')).toEqual(['browserRun'])
     expect(consoleRouteFeatureIds('/observability/analytics')).toEqual(['analytics'])
     expect(consoleRouteFeatureIds('/workers/api/analytics')).toEqual(['analytics'])
+    expect(consoleRouteFeatureIds('/queues/jobs')).toEqual(['queues'])
+    expect(consoleRouteFeatureIds('/hyperdrive/db')).toEqual(['hyperdrive'])
+    expect(consoleRouteFeatureIds('/workflows/billing')).toEqual(['workflows'])
+    expect(consoleRouteFeatureIds('/durable-objects/Counter')).toEqual(['durableObjects'])
     expect(consoleRouteFeatureIds('/workers')).toEqual([])
   })
 })
@@ -205,6 +226,60 @@ describe('useFeatures', () => {
     expect(features.error.value).toContain('malformed')
     expect(features.resolving.value).toBe(false)
     expect(features.loaded.value).toBe(false)
+  })
+
+  it('overlays team-scoped primitive state for the active team only', async () => {
+    teamSelectionMock.activeTeam.value = 'team-a'
+    const teamFeatures = [
+      'queues',
+      'hyperdrive',
+      'workflows',
+      'durableObjects',
+      'r2PublicAccess',
+      'd1TimeTravel',
+    ].map((id) => ({ id, status: id === 'queues' ? 'off' : 'on' }))
+    consoleApiMock.mockImplementation((path: string) => {
+      if (path === '/api/v1/features') {
+        return Promise.resolve({
+          features: [
+            { id: 'apps', status: 'on' },
+            { id: 'queues', status: 'on' },
+          ],
+        })
+      }
+      if (path === '/api/v1/teams/team-a/features') {
+        return Promise.resolve({ features: teamFeatures })
+      }
+      return Promise.reject(new Error(`unexpected read ${path}`))
+    })
+    const features = await importUseFeatures()
+    await features.refresh()
+
+    expect(features.on('queues')).toBe(false)
+    expect(features.status('hyperdrive')).toBe('on')
+    expect(features.on('apps')).toBe(true)
+    expect(consoleApiMock).toHaveBeenCalledWith('/api/v1/features', {
+      timeout: 10000,
+      retry: 0,
+    })
+    expect(consoleApiMock).toHaveBeenCalledWith('/api/v1/teams/team-a/features', {
+      timeout: 10000,
+      retry: 0,
+    })
+  })
+
+  it('treats an incomplete team feature answer as malformed instead of silently reopening it', async () => {
+    teamSelectionMock.activeTeam.value = 'team-a'
+    consoleApiMock.mockImplementation((path: string) => {
+      if (path === '/api/v1/features') return Promise.resolve({ features: [] })
+      if (path === '/api/v1/teams/team-a/features') {
+        return Promise.resolve({ features: [{ id: 'queues', status: 'off' }] })
+      }
+      return Promise.reject(new Error(`unexpected read ${path}`))
+    })
+    const features = await importUseFeatures()
+    await features.refresh()
+    expect(features.error.value).toContain('malformed')
   })
 })
 
@@ -305,6 +380,19 @@ describe('feature route middleware', () => {
       states: {},
       featureError: 'features unavailable',
       featuresLoaded: false,
+      principalKind: 'admin',
+    })
+    expect(result).toBeUndefined()
+    expect(navigate).not.toHaveBeenCalled()
+  })
+
+  it('fails open when the instance answered but the active team state never did', async () => {
+    const { result, navigate } = await runMiddleware({
+      path: '/queues',
+      states: { queues: 'on' },
+      featureError: 'team features unavailable',
+      featuresLoaded: true,
+      featuresReady: false,
       principalKind: 'admin',
     })
     expect(result).toBeUndefined()

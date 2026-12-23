@@ -26,6 +26,7 @@ import {
   sha256,
   workerId,
 } from '../context.js'
+import { cellCapabilityMissingError } from '../../capabilityMissing.js'
 import { filterOpsForApiKey, requireApiKeyOp } from '../apiKeys.js'
 
 const workflowNameSchema = z.string().regex(WORKFLOW_NAME_RE)
@@ -183,6 +184,7 @@ export function prepareWorkflowDeclaration(
 
 /** Cell capability gate for one workflow declaration. */
 export function assertWorkflowCapabilities(
+  cellId: string,
   capabilities: OfCellCapabilities | null,
   prepared: PreparedWorkflowDeclaration,
   workerName: string
@@ -200,11 +202,7 @@ export function assertWorkflowCapabilities(
   })
   const missing = missingCapabilities(required, capabilities)
   if (missing.length > 0) {
-    throw new OfControlError(
-      409,
-      `Cell lacks capabilities: ${missing.join(', ')}`,
-      'OF_CELL_CAPABILITY_MISSING'
-    )
+    throw cellCapabilityMissingError(cellId, missing, capabilities)
   }
 }
 
@@ -481,7 +479,7 @@ export function registerWorkflowService(app: Hono, deps: AdminDeps): void {
     const body = parse(createWorkflowInput, await readJson(c))
     const prepared = prepareWorkflowDeclaration(body)
     const capabilities = await deps.store.cellCapabilities(cell)
-    assertWorkflowCapabilities(capabilities, prepared, name)
+    assertWorkflowCapabilities(cell, capabilities, prepared, name)
 
     const { result: workflow, revision } = await mutateCellAndPublish(
       deps,

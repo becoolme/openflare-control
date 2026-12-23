@@ -979,6 +979,20 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/teams/{teamId}/features",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/features/{id}/impact",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/teams/{teamId}/log-exports",
       "scopes": [
         "teamId"
@@ -1966,6 +1980,13 @@
     {
       "method": "PUT",
       "path": "/api/v1/teams/{teamId}/edge-security",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/teams/{teamId}/features/{id}",
       "scopes": [
         "teamId"
       ]

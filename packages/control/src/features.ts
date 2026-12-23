@@ -19,8 +19,9 @@ import { OF_CELL_CAPABILITY_KEYS, type OfCellCapabilityKey } from './ofCapabilit
 export const OF_FEATURE_STAGES = ['stable', 'beta', 'labs', 'deprecated'] as const
 export type OfFeatureStage = (typeof OF_FEATURE_STAGES)[number]
 
-/** Phase 1 has only installation-scoped features. */
-export const OF_FEATURE_SCOPES = ['instance'] as const
+/** Installation state is the ceiling; team-scoped features may additionally
+ * carry one override per team inside that ceiling. */
+export const OF_FEATURE_SCOPES = ['instance', 'team'] as const
 export type OfFeatureScope = (typeof OF_FEATURE_SCOPES)[number]
 
 export const OF_FEATURE_WHEN_OFF = ['pause', 'continue'] as const
@@ -141,6 +142,9 @@ export function validateFeatureDefinitions(definitions: readonly OfFeatureDefini
     }
     for (const scope of definition.scopes) {
       if (!OF_FEATURE_SCOPES.includes(scope)) fail(`feature ${id}: unknown scope ${String(scope)}`)
+    }
+    if (definition.scopes[0] !== 'instance') {
+      fail(`feature ${id}: instance must be the first scope because it is the ceiling`)
     }
 
     validateStringList(definition.dependsOn, 'dependsOn', id, true)
@@ -543,6 +547,129 @@ export const OF_FEATURE_DEFINITIONS = [
       mcpTools: ['search', 'execute', 'access-request'],
     }),
   },
+
+  {
+    id: 'queues',
+    stage: 'stable',
+    default: true,
+    scopes: ['instance', 'team'],
+    dependsOn: [],
+    requires: {},
+    owns: owns({
+      navItems: ['Queues'],
+      consoleRoutes: ['/queues', '/queues/:name'],
+      apiRoutes: [
+        'GET /api/v1/cells/:cellId/queues',
+        'POST /api/v1/cells/:cellId/queues',
+        'PATCH /api/v1/cells/:cellId/queues/:queueId',
+        'POST /api/v1/cells/:cellId/queues/:queueId/messages',
+        'POST /api/v1/cells/:cellId/queues/:queueId/consumer/http',
+        'POST /api/v1/cells/:cellId/queues/:queueId/messages/pull',
+        'POST /api/v1/cells/:cellId/queues/:queueId/messages/ack',
+        'DELETE /api/v1/cells/:cellId/queues/:queueId',
+        'GET /api/v1/cells/:cellId/queues/:queueId/stats',
+      ],
+    }),
+  },
+  {
+    id: 'hyperdrive',
+    stage: 'stable',
+    default: true,
+    scopes: ['instance', 'team'],
+    dependsOn: [],
+    requires: {},
+    owns: owns({
+      navItems: ['Hyperdrive'],
+      consoleRoutes: ['/hyperdrive', '/hyperdrive/:name'],
+      apiRoutes: [
+        'GET /api/v1/cells/:cellId/hyperdrive',
+        'POST /api/v1/cells/:cellId/hyperdrive',
+        'GET /api/v1/cells/:cellId/hyperdrive/:hyperdriveId',
+        'DELETE /api/v1/cells/:cellId/hyperdrive/:hyperdriveId',
+        'PUT /api/v1/cells/:cellId/hyperdrive/:hyperdriveId/credential',
+        'PUT /api/v1/cells/:cellId/hyperdrive/:hyperdriveId/connection',
+        'GET /api/v1/cells/:cellId/hyperdrive/:hyperdriveId/workers',
+        'GET /api/v1/cells/:cellId/hyperdrive/:hyperdriveId/binding',
+      ],
+    }),
+  },
+  {
+    id: 'workflows',
+    stage: 'stable',
+    default: true,
+    scopes: ['instance', 'team'],
+    dependsOn: [],
+    requires: {},
+    owns: owns({
+      navItems: ['Workflows'],
+      consoleRoutes: ['/workflows', '/workflows/:name'],
+      apiRoutes: [
+        'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/workflows',
+        'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/workflows',
+        'DELETE /api/v1/cells/:cellId/teams/:teamId/workers/:name/workflows/:workflowName',
+        'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/workflows/:workflowName/ops',
+        'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/workflows/:workflowName/instances',
+        'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/workflows/:workflowName/ops',
+        'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/workflows/:workflowName/stats',
+        'GET /api/v1/cells/:cellId/workflows/:name/instances',
+      ],
+    }),
+  },
+  {
+    id: 'durableObjects',
+    stage: 'stable',
+    default: true,
+    scopes: ['instance', 'team'],
+    dependsOn: [],
+    requires: {},
+    owns: owns({
+      navItems: ['DurableObjects'],
+      consoleRoutes: ['/durable-objects', '/durable-objects/:class', '/do-alarms'],
+      apiRoutes: [
+        'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/durable-objects',
+        'GET /api/v1/cells/:cellId/durable-object-classes',
+        'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/durable-object-classes',
+        'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/durable-object-classes',
+        'DELETE /api/v1/cells/:cellId/teams/:teamId/workers/:name/durable-object-classes/:className',
+        'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/durable-object-classes/migrations',
+        'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/durable-object-classes/migrations/preview',
+        'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/durable-object-classes/migrations',
+        'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/durable-object-classes/:className/pre-deploy-snapshots',
+        'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/durable-object-classes/:className/pre-deploy-restore',
+        'GET /api/v1/cells/:cellId/do-alarms',
+        'GET /api/v1/cells/:cellId/durable-objects/:className/stats',
+        'GET /api/v1/cells/:cellId/durable-objects/:className/instances',
+      ],
+    }),
+  },
+  {
+    id: 'r2PublicAccess',
+    stage: 'stable',
+    default: true,
+    scopes: ['instance', 'team'],
+    dependsOn: [],
+    requires: {},
+    owns: owns({
+      apiRoutes: [
+        'PUT /api/v1/cells/:cellId/r2/buckets/:bucketName/public-access',
+        'POST /api/v1/cells/:cellId/r2/buckets/:bucketName/domains',
+        'POST /api/v1/cells/:cellId/r2/buckets/:bucketName/domains/:hostname/verify',
+        'DELETE /api/v1/cells/:cellId/r2/buckets/:bucketName/domains/:hostname',
+      ],
+      backgroundJobs: [{ id: 'r2-public-domain-verification-sweep', whenOff: 'pause' }],
+    }),
+  },
+  {
+    id: 'd1TimeTravel',
+    stage: 'stable',
+    default: true,
+    scopes: ['instance', 'team'],
+    dependsOn: [],
+    requires: {},
+    owns: owns({
+      apiRoutes: ['POST /api/v1/cells/:cellId/d1/databases/:databaseId/time-travel'],
+    }),
+  },
 ] as const satisfies readonly OfFeatureDefinition[]
 
 validateFeatureDefinitions(OF_FEATURE_DEFINITIONS)
@@ -694,4 +821,41 @@ export function resolveFeatureStates(
 
   for (const definition of input.definitions) resolveOne(definition)
   return Object.fromEntries(states)
+}
+
+export interface ResolveOfTeamFeaturesInput extends ResolveOfFeaturesInput {
+  /** Stored overrides for one team. Rows for unknown feature ids are ignored
+   *  exactly like instance rows for unknown ids. */
+  readonly teamOverrides?: Readonly<Record<string, boolean>>
+}
+
+/** Resolve the effective state inside one team. The instance result is the
+ * ceiling: instance `off` and `unavailable` pass through unchanged no matter
+ * what the team row says. When the instance is on, a team override wins over
+ * the registry default. Beta and labs entries cannot default on, so their
+ * instance enable is the administrator's opt-in permission and each team
+ * still needs its own `true` row before the feature turns on there. */
+export function resolveTeamFeatureStates(
+  input: ResolveOfTeamFeaturesInput
+): Record<string, OfFeatureState> {
+  const instanceStates = resolveFeatureStates(input)
+  const states: Record<string, OfFeatureState> = {}
+  for (const definition of input.definitions) {
+    if (!definition.scopes.includes('team')) continue
+    const instance = instanceStates[definition.id]!
+    const override = ownEntry(input.teamOverrides, definition.id)
+    const overridden = typeof override === 'boolean'
+    if (instance.status !== 'on') {
+      states[definition.id] = { ...instance, overridden }
+      continue
+    }
+    const enabled = overridden ? override : definition.default
+    states[definition.id] = {
+      status: enabled ? 'on' : 'off',
+      overridden,
+      default: definition.default,
+      stage: definition.stage,
+    }
+  }
+  return states
 }

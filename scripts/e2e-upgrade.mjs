@@ -14,10 +14,11 @@
 //
 // Usage:
 //   node scripts/e2e-upgrade.mjs --baseline <previous-tag> --candidate <candidate-tag>
+//   node scripts/e2e-upgrade.mjs --baseline <oldest-tag> --via <intermediate-tag> --candidate <candidate-tag>
 //   node scripts/e2e-upgrade.mjs --baseline <previous-tag> --candidate <candidate-tag> --keep
 //
 // The harness needs Docker (linux/amd64 release images), git, network access
-// to the release repository and ghcr.io, and ~15 minutes.
+// to the release repository and ghcr.io, and roughly 15 minutes per upgrade hop.
 
 import { generateKeyPairSync, randomBytes } from 'node:crypto'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -48,6 +49,8 @@ import {
   assertPostgresPasswordSecretMaterialized,
   postgresPasswordSecretPath,
 } from './upgrade/postgres-password-secret.mjs'
+import { normalizeUpgradeChain, parseUpgradeChainValue } from './upgrade/chain.mjs'
+import { runHistoricalUpdaterUpdate, runUpdaterUpdate } from './upgrade/updater-drive.mjs'
 
 const RELEASE_REPO =
   process.env.OPENFLARE_RELEASE_REPO ?? 'https://github.com/becoolme/openflare-control.git'
@@ -65,6 +68,7 @@ function parseArgs(argv) {
     rollback: false,
     root: null,
     repo: RELEASE_REPO,
+    via: [],
   }
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]
@@ -75,7 +79,11 @@ function parseArgs(argv) {
     else if (arg === '--candidate') options.candidate = argv[++index]
     else if (arg === '--root') options.root = argv[++index]
     else if (arg === '--repo') options.repo = argv[++index]
-    else if (arg === '--help' || arg === '-h') options.help = true
+    else if (arg === '--via') {
+      if (index + 1 >= argv.length)
+        throw new Error('--via requires a comma-separated release tag list')
+      options.via.push(...parseUpgradeChainValue(argv[++index]))
+    } else if (arg === '--help' || arg === '-h') options.help = true
     else throw new Error(`unknown argument: ${arg}`)
   }
   return options
@@ -91,6 +99,9 @@ function usage() {
   --rollback    after the upgrade checks, request the operator rollback to
                 the baseline through the updater API, verify it converges
                 back to the baseline release and that seeded data survived
+  --via TAGS    comma-separated intermediate releases to upgrade through in
+                ascending order before the candidate (repeatable); not
+                combinable with --git-deploy or --rollback
   --root DIR    use a specific temp root (default: a fresh directory below $TMPDIR)
   --repo URL    release repository (default: ${RELEASE_REPO})
 `)
@@ -268,7 +279,11 @@ export function materializeDeploymentEnv({
   envFile,
   ofctlPath,
   gitDeploy = false,
+  updateChannel = 'stable',
 }) {
+  if (!['stable', 'rc'].includes(updateChannel)) {
+    throw new Error(`updateChannel must be stable or rc, got ${updateChannel}`)
+  }
   const baseDomain = 'upgrade.test'
   const workerBaseDomain = 'workers.upgrade.test'
   const secrets = new Map()
@@ -304,6 +319,8 @@ export function materializeDeploymentEnv({
   // artifacts, so the candidate backup-runner explicitly opts in to plaintext
   // instead of relying on the removed insecure default.
   text = setEnvValue(text, 'OPENFLARE_BACKUP_ALLOW_PLAINTEXT', '1')
+  if (updateChannel !== 'stable')
+    text = setEnvValue(text, 'OPENFLARE_UPDATE_CHANNEL', updateChannel)
   text = setEnvValue(text, 'OF_PORT', String(INGRESS_PORT))
   text = setEnvValue(text, 'WORKERS_DNS_PORT', String(25353))
   // The updater and git-runner run unprivileged and use the socket group;
@@ -926,6 +943,18 @@ async function main() {
   if (options.candidate === options.baseline) {
     throw new Error('baseline and candidate must differ')
   }
+  const chain = normalizeUpgradeChain({
+    baseline: options.baseline,
+    candidate: options.candidate,
+    via: options.via,
+  })
+  if (chain.targets.length > 1 && options.gitDeploy) {
+    throw new Error('--via is not combinable with --git-deploy')
+  }
+  if (chain.targets.length > 1 && options.rollback) {
+    throw new Error('--via is not combinable with --rollback')
+  }
+  const upgradeRoute = chain.hops.join(' -> ')
   const root = resolve(
     options.root ??
       (() => {
@@ -954,14 +983,18 @@ async function main() {
   let succeeded = false
   let rollbackOutcome = null
   try {
-    process.stdout.write(
-      `upgrade e2e: baseline ${options.baseline} -> candidate ${options.candidate}\n`
-    )
+    process.stdout.write(`upgrade e2e: upgrade chain ${upgradeRoute}\n`)
     process.stdout.write(`upgrade e2e: root ${root}\n`)
     checkoutRelease(options.baseline, checkoutDir, options.repo)
-    checkoutRelease(options.candidate, candidateDir, options.repo)
     const baselineFixture = await loadFixture(options.baseline, checkoutDir)
-    const candidateFixture = await loadFixture(options.candidate, candidateDir)
+    const targetFixtures = new Map()
+    for (const target of chain.targets) {
+      const fixtureDir =
+        target === options.candidate ? candidateDir : join(root, `fixture-${target}`)
+      checkoutRelease(target, fixtureDir, options.repo)
+      targetFixtures.set(target, await loadFixture(target, fixtureDir))
+    }
+    const candidateFixture = targetFixtures.get(options.candidate)
     const installedOfctl = seedInstalledOfctl({
       checkoutDir,
       tag: options.baseline,
@@ -975,6 +1008,7 @@ async function main() {
       envFile,
       ofctlPath: installedOfctl.path,
       gitDeploy: options.gitDeploy,
+      updateChannel: chain.track,
     })
     process.stdout.write(`upgrade e2e: baseline checkout ${baselineFixture.commit}\n`)
 
@@ -1054,57 +1088,25 @@ async function main() {
       )
     }
     process.stdout.write(
-      'upgrade e2e: postgres_password secret file is absent before upgrade; candidate reconcile must create it\n'
+      'upgrade e2e: postgres_password secret file is absent before upgrade; the upgrade chain must materialize it\n'
     )
 
-    process.stdout.write(`upgrade e2e: requesting updater upgrade to ${options.candidate}\n`)
-    const started = deployment.updaterApi('POST', '/v1/update', {
-      targetVersion: options.candidate,
-      confirmTarget: options.candidate,
-    })
-    if (started.status !== 202) {
-      throw new Error(`update request failed: ${started.status} ${started.text}`)
-    }
-    const jobId = started.json?.data?.job?.id
-    if (!jobId) throw new Error(`update response has no job id: ${started.text}`)
-    process.stdout.write(`upgrade e2e: updater job ${jobId}\n`)
-
-    const job = await waitFor(
-      async () => {
-        const result = deployment.updaterApi('GET', `/v1/jobs/${jobId}`)
-        if (result.status !== 200) throw new Error(`job poll ${result.status}: ${result.text}`)
-        const current = result.json?.data?.job
-        if (!current) throw new Error('job poll returned no job')
-        if (current.status === 'QUEUED' || current.status === 'RUNNING') return null
-        return current
-      },
-      'updater job terminal',
-      20 * 60_000,
-      5_000
-    )
-    process.stdout.write(
-      `upgrade e2e: updater job ${job.id} ${job.status} step=${job.step}${job.error ? ` error=${job.error}` : ''}\n`
-    )
-
-    const updateSucceeded = job.status === 'SUCCEEDED'
-    try {
-      await deployment.waitHealthy(updateSucceeded ? COMPOSE_WAIT_SECONDS * 1000 : 120_000, {
-        afterDeploy: true,
-      })
-    } catch (error) {
-      if (!updateSucceeded) {
+    const upgradeJobs = []
+    const updateOptions = { composeWaitSeconds: COMPOSE_WAIT_SECONDS, planePort: PLANE_PORT }
+    let job = null
+    for (const targetVersion of chain.targets) {
+      job =
+        targetVersion === options.candidate
+          ? await runUpdaterUpdate(deployment, targetVersion, updateOptions)
+          : await runHistoricalUpdaterUpdate(deployment, targetVersion, updateOptions)
+      upgradeJobs.push({ targetVersion, id: job.id, status: job.status, step: job.step })
+      if (targetVersion !== options.candidate && job.status !== 'SUCCEEDED') {
         throw new Error(
-          `updater job ended ${job.status} and rollback health did not converge: ${error.message}\n\n${deployment.logsTail(120)}`,
-          { cause: error }
+          `intermediate upgrade to ${targetVersion} ended ${job.status}; the long-hop chain cannot continue\n\n${deployment.logsTail(120)}`
         )
       }
-      throw error
     }
-    await waitFor(
-      async () => (await fetch(`http://127.0.0.1:${PLANE_PORT}/healthz`)).ok,
-      'plane health after update',
-      180_000
-    )
+    const finalUpdateSucceeded = job.status === 'SUCCEEDED'
 
     // The installed CLI must now be the verified target release asset, not the
     // baseline bytes the harness seeded. This is the observable result of the
@@ -1141,7 +1143,7 @@ async function main() {
       throw error
     }
 
-    if (!updateSucceeded) {
+    if (!finalUpdateSucceeded) {
       throw new Error(
         `updater job ended ${job.status}; rollback survival snapshot passed, see the job log above`
       )
@@ -1394,11 +1396,11 @@ async function main() {
       }
     }
     process.stdout.write(
-      `upgrade e2e: survived ${options.baseline} -> ${options.candidate} without data loss; rollback backup present\n`
+      `upgrade e2e: survived ${upgradeRoute} without data loss; rollback backup present\n`
     )
     process.stdout.write(
       `${JSON.stringify(
-        { job, images, rollback: after.rollback, rollbackJob: rollbackOutcome },
+        { chain: upgradeJobs, job, images, rollback: after.rollback, rollbackJob: rollbackOutcome },
         null,
         2
       )}\n`
