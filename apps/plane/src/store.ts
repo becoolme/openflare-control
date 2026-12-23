@@ -60,8 +60,18 @@ const mapVersion = (r: Row): OfStoreVersion => {
   }
 }
 
+export interface PlaneStoreOptions {
+  /** Called after a cell report changed the stored capability set. The
+   * feature resolver caches capabilities, so the plane uses this to refresh
+   * that cache instead of serving the old answer until its next timer tick. */
+  onCellCapabilitiesChanged?: () => void
+}
+
 export class PlaneStore {
-  constructor(readonly pool: Pool) {}
+  constructor(
+    readonly pool: Pool,
+    private readonly options: PlaneStoreOptions = {}
+  ) {}
 
   private async rows(sql: string, params: unknown[] = [], client: Pool | PoolClient = this.pool) {
     const res = await client.query(sql, params)
@@ -576,7 +586,14 @@ export class PlaneStore {
   }
 
   async recordCellCapabilities(clusterId: string, caps: OfCellCapabilities): Promise<void> {
+    // Every ACK carries the capability set; only a changed set notifies, so
+    // steady-state reports do not trigger extra feature-cache reloads.
+    const [before] = await this.rows(
+      'select capabilities is distinct from $2::jsonb as changed from plane_cells where cluster_id=$1',
+      [clusterId, JSON.stringify(caps)]
+    )
     await this.runCellTransaction(clusterId, (tx) => tx.setCapabilities(caps))
+    if (before?.changed !== false) this.options.onCellCapabilitiesChanged?.()
   }
 
   async pruneTerminalPublications(opts: {
@@ -641,8 +658,8 @@ export class PlaneStore {
 }
 
 /** Wrap the reference store so unimplemented port methods fail loudly (501). */
-export function createPlaneStore(pool: Pool): OfControlStore {
-  const impl = new PlaneStore(pool)
+export function createPlaneStore(pool: Pool, options: PlaneStoreOptions = {}): OfControlStore {
+  const impl = new PlaneStore(pool, options)
   return new Proxy(impl as unknown as OfControlStore, {
     get(target, prop, receiver) {
       // Never fake promise/JSON protocol members: a thenable proxy would
