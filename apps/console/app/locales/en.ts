@@ -58,6 +58,7 @@ export const en = {
   'common.edit': 'Edit',
   'common.refresh': 'Refresh',
   'common.retry': 'Retry',
+  'common.operatorEnableCommand': 'Enable on a one-click install:',
   'common.details': 'Details',
   'common.later': 'Later',
   'common.reload': 'Reload console',

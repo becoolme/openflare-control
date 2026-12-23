@@ -336,6 +336,37 @@ A release that introduces a new required compose input must update this
 manifest in the same release commit. Otherwise the gate cannot protect that
 input.
 
+### Feature defaults on existing installs
+
+New installs turn on Containers, Standalone containers (single-owner trust
+mode only) and image builds when gVisor (`runsc`) is present. An upgrade does
+not: it keeps whatever the install stored, so an install made before those
+defaults existed stays with them off. Turning them on needs gVisor on the host
+and a registry for builds, which an upgrade cannot set up unattended.
+
+`scripts/upgrade/feature-defaults.json` declares this per switch: the
+new-install default (`freshInstall`), what an upgrade does (`upgrade`: `keep`
+or `enable`), and the installer option that enables it. Every switch the
+installer turns on for new installs, and every switch another key names as
+`enabledBy` in `env-sources.json`, needs an entry.
+`node --test scripts/test/upgrade-feature-defaults.test.mjs` fails when an
+entry is missing or disagrees with `installer_apply_fresh_install_feature_defaults`,
+when that function stops skipping existing installs, when a kept feature's
+enable option is not a real installer option, or when doctor or the console
+stops naming it. `enable` is refused until reconcile or the updater turns the
+switch on, marked with an `upgrade-enables: <KEY>` comment where it does.
+
+`install.sh --doctor` reports the gap as an `INFO` line, which never fails doctor:
+
+```text
+INFO  features         Containers, Standalone containers and image builds off on this install (new installs turn them on; upgrades keep them off)
+                       -> Containers need gVisor (runsc); enable with: install.sh --reconfigure --enable-containers --enable-standalone-containers --enable-builds
+```
+
+The console shows the matching command where the feature would be: the
+Standalone containers list, a worker's Containers tab and the image build
+step of a new container.
+
 ### Reconcile hook
 
 After checkout and after pinning `OPENFLARE_IMAGE_TAG`, the updater runs the

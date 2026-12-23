@@ -55,6 +55,7 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'common.edit': '編輯',
   'common.refresh': '重新整理',
   'common.retry': '重試',
+  'common.operatorEnableCommand': '在一鍵安裝的主機上啟用：',
   'common.details': '詳細資料',
   'common.later': '稍後',
   'common.reload': '重新載入控制台',

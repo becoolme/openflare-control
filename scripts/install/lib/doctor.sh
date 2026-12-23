@@ -47,6 +47,8 @@ doctor_report() {
     PASS) DOCTOR_PASS=$((DOCTOR_PASS + 1)) ;;
     WARN) DOCTOR_WARN=$((DOCTOR_WARN + 1)) ;;
     FAIL) DOCTOR_FAIL=$((DOCTOR_FAIL + 1)) ;;
+    # INFO is not a finding: it never counts and never changes the exit code.
+    INFO) ;;
   esac
   detail=${detail//$'\n'/ }
   detail=${detail//$'\r'/ }
@@ -1437,6 +1439,45 @@ doctor_check_builds_runtime() {
 
 # --------------------------------------------------------------------- main
 
+# New installs turn on Containers, Standalone containers (single-owner trust
+# mode) and image builds; an upgrade keeps what the install stored and never
+# turns them on (scripts/upgrade/feature-defaults.json, policy "keep"). So an
+# upgraded install that never opted in hears here, once per doctor run, which
+# features it lacks and the one command that enables them. Informational only.
+doctor_check_feature_defaults() {
+  local trust_mode
+  local -a off=() flags=()
+  trust_mode=$(doctor_env OPENFLARE_TRUST_MODE single-owner)
+  if [[ $(doctor_env OPENFLARE_ENABLE_CONTAINERS 0) != 1 ]]; then
+    off+=(Containers)
+    flags+=(--enable-containers)
+  fi
+  if [[ $trust_mode == single-owner && $(doctor_env OPENFLARE_ENABLE_STANDALONE_CONTAINERS 0) != 1 ]]; then
+    off+=('Standalone containers')
+    flags+=(--enable-standalone-containers)
+  fi
+  if [[ $(doctor_env OPENFLARE_ENABLE_BUILDS 0) != 1 ]]; then
+    off+=('image builds')
+    flags+=(--enable-builds)
+  fi
+  if ((${#off[@]} == 0)); then
+    doctor_report PASS features 'Containers, Standalone containers and image builds match the new-install defaults'
+    return 0
+  fi
+  local joined='' index
+  for index in "${!off[@]}"; do
+    if ((index == 0)); then
+      joined=${off[0]}
+    elif ((index == ${#off[@]} - 1)); then
+      joined+=" and ${off[$index]}"
+    else
+      joined+=", ${off[$index]}"
+    fi
+  done
+  doctor_report INFO features "$joined off on this install (new installs turn them on; upgrades keep them off)" \
+    "Containers need gVisor (runsc); enable with: install.sh --reconfigure ${flags[*]}"
+}
+
 installer_doctor_run() {
   DOCTOR_PASS=0
   DOCTOR_WARN=0
@@ -1464,6 +1505,7 @@ installer_doctor_run() {
     doctor_check_backup_destinations
     doctor_check_builds_profile
     doctor_check_builds_runtime
+    doctor_check_feature_defaults
   fi
   printf '\n%d passed, %d warnings, %d failed\n' "$DOCTOR_PASS" "$DOCTOR_WARN" "$DOCTOR_FAIL"
   ((DOCTOR_FAIL == 0))

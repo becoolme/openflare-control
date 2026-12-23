@@ -512,3 +512,15 @@ describe('app stack navigation', () => {
     )
   })
 })
+
+describe('apps unavailable on the cell', () => {
+  it('names the one-click command that enables Standalone containers', async () => {
+    vi.stubGlobal('useCellCapabilities', () => ({ has: () => false }))
+    const w = pageWith()
+    await flushPromises()
+    const banner = w.get('[data-apps-unavailable]')
+    expect(banner.get('[data-enable-standalone-command] .mono').text()).toBe(
+      'install.sh --reconfigure --enable-containers --enable-standalone-containers'
+    )
+  })
+})
