@@ -1,5 +1,47 @@
 # Changelog
 
+## 2026-12-24 — 0.19.5: Durable Object launch no longer holds a tenant down
+
+0.19.5 ships the runtime fixes for the 2026-12-23 outage: after a host restart with no clean-exit proof, the full integrity check of one large Durable Object class kept the whole tenant answering `503 host_starting` for minutes. The pinned Runtime moves to OpenFlare `becoolme/openflare#1350`.
+
+### Upgrade notes
+
+- **Pinned Runtime bump.** The contract the plane validates against now points at OpenFlare `becoolme/openflare#1350` (`ee7a435d`, #2344). Deployments that pin the runtime by revision must move together with this release.
+- **Requests are held while a tenant starts.** During a tenant's cold start after a host restart, of-host holds ingress requests instead of answering `503 host_starting` at once. The default `ingress.switchHoldMaxMs` rises from 30 s to 60 s; an explicit value in the of-host configuration is kept.
+- **New runtime alert.** `OpenflareDoClassDegraded` fires when a tenant has served for 15 minutes with a Durable Object class left out. The k8s `runtime-alerts` component carries it (#2344); the standalone compose profile reads the runtime's rule file directly.
+- **Existing installs keep their feature switches** (#2336). Upgrades never turn on Containers, Standalone containers or image builds for an install created before those became new-install defaults. `ofctl doctor` now lists the kept-off features with the exact `install.sh --reconfigure` command, and the console shows the same command where a feature is unavailable.
+- **Host paths compose needs are declared** (#2337). Reconcile now creates Traefik's `acme-ca` bind when it is missing, and `ofctl doctor` reports any other missing host path.
+
+### Runtime
+
+- A slow or failing Durable Object class no longer takes its tenant down at launch:
+  - Restore time no longer counts against the 30 s launch budget. The local check runs `PRAGMA quick_check` in full, then gives `PRAGMA integrity_check` a 5 s deadline per class (becoolme/openflare#1345).
+  - A class that fails to come up is left out and bound to a stand-in that answers with a retryable error, while every other class and worker launches (becoolme/openflare#1347, becoolme/openflare#1348).
+  - A background probe retries the left-out classes and switches back to the full generation once they pass (becoolme/openflare#1350).
+- Ingress holds requests during a tenant cold start (becoolme/openflare#1346).
+- The `of features` CLI lists and switches plane features (becoolme/openflare#1349).
+
+### Features
+
+- Durable Object export routes: export one object of a class as a ZIP and download it through a signed URL (#2326).
+
+### Console
+
+- Workers, workflows, Durable Objects, D1, containers, apps, security, team, helper and miscellaneous page copy is localized (#2330, #2331, #2332, #2333, #2334, #2335, #2340). CIDR errors on standalone public access are translated (#2342).
+
+### Fixes
+
+- Upgrade end-to-end snapshots keep boolean flag values, so feature-gated env keys are checked correctly (#2338).
+- Postgres and Redis template image digests are refreshed (#2343).
+
+### Internal
+
+- The feature registry guide is published (#2329).
+- Long-hop upgrades are diffed against a fresh candidate install (#2328).
+- D1 session read-your-writes is proven against a replica (#2327).
+- Flaky console nav and MCP sandbox tests wait for the state they assert (#2339, #2341).
+- The contract scripts read the runtime's split `compute_desired` module (#2344).
+
 ## 2026-12-23 — 0.19.4: first published 0.19.x release after 0.19.2
 
 0.19.4 replaces 0.19.3, which was tagged but never published: the release gate's image-build lane read the image-build settings before the plane's feature state had caught up with the cell's new capabilities, so `release-images.yml` stopped before any image was pushed. No `v0.19.3` images, CLI assets or GitHub release exist. Upgrade from 0.19.2 straight to 0.19.4.
