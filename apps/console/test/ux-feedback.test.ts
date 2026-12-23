@@ -49,12 +49,12 @@ describe('ux feedback: components', () => {
 
   it('renders a failed migration as an error, not a neutral note', () => {
     const s = src('app/components/D1Migrations.vue')
-    expect(s).toContain("return 'Applied'")
+    expect(s).toContain("t('d1Migrations.statusApplied')")
     expect(s).toContain("op.status === 'FAILED'")
-    expect(s).toContain('still not finished; check the database state before reapplying')
-    expect(s).toContain("note.startsWith('FAILED')")
-    expect(s).toContain('fix the SQL and reapply')
-    expect(s).toContain('migration applied successfully')
+    expect(s).toContain("kind: 'unfinished'")
+    expect(s).toContain("note?.kind === 'failed'")
+    expect(s).toContain('tone="err"')
+    expect(s).toContain('keypath="d1Migrations.lastAppliedOk"')
   })
 
   it('clears every transfer pending flag in finally and disables download while busy', () => {
@@ -63,7 +63,7 @@ describe('ux feedback: components', () => {
       expect(s, flag).toMatch(new RegExp(`finally \\{[^}]*${flag}\\.value = false`))
     expect(s).toContain('const downloading = ref(false)')
     expect(s).toContain(':disabled="downloading"')
-    expect(s).toContain('Downloading…')
+    expect(s).toContain("t('d1Transfer.downloading')")
   })
 
   it('keeps the paste .env dialog open and disables Cancel while saving', () => {
@@ -126,8 +126,8 @@ describe('ux feedback: components', () => {
   it('shows the generated SQL when clipboard copy fails', () => {
     const s = src('app/components/D1InsertPanel.vue')
     expect(s).toContain('manualSql')
-    expect(s).toContain('select the SQL manually below')
-    expect(s).toContain('Generated SQL — copy it manually')
+    expect(s).toContain("t('d1Insert.copyFailed')")
+    expect(s).toContain("t('d1Insert.manualSqlLabel')")
     expect(s).toContain('readonly')
   })
 

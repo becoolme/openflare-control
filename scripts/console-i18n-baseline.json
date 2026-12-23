@@ -41,30 +41,6 @@
     "components/CronTriggers.vue": {
       "template": 10
     },
-    "components/D1InsertPanel.vue": {
-      "template": 30
-    },
-    "components/D1Insights.vue": {
-      "template": 24
-    },
-    "components/D1Migrations.vue": {
-      "template": 9
-    },
-    "components/D1Settings.vue": {
-      "template": 28
-    },
-    "components/D1TableExplorer.vue": {
-      "template": 16
-    },
-    "components/D1TimeTravel.vue": {
-      "template": 57
-    },
-    "components/D1Transfer.vue": {
-      "template": 28
-    },
-    "components/D1WriterView.vue": {
-      "template": 10
-    },
     "components/DoAlarmsView.vue": {
       "template": 22
     },
