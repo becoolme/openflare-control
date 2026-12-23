@@ -69,6 +69,18 @@ test('SQL query templates reject bare interpolation and accept the audited fragm
     1
   )
   assert.equal(
+    sqlTemplateInterpolationFindings(file, 'await req.query(`select ${table}`)').length,
+    1
+  )
+  assert.equal(
+    sqlTemplateInterpolationFindings(
+      file,
+      "import { sqlFragment } from './not-sql-fragment.js'\n" +
+        'await client.query(`select ${sqlFragment(table)}`)'
+    ).length,
+    1
+  )
+  assert.equal(
     sqlTemplateInterpolationFindings(
       file,
       "import type { sqlFragment } from '../sqlFragment.js'\n" +

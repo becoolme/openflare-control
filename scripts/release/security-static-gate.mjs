@@ -821,17 +821,21 @@ function unapprovedTemplateInterpolation(node, imports) {
   return found
 }
 
-function sqlQueryReceiver(expression) {
+function honoRequestReceiver(expression) {
   const receiver = stripTypescriptWrapper(expression)
-  const name = ts.isIdentifier(receiver)
-    ? receiver.text
-    : ts.isPropertyAccessExpression(receiver)
-      ? receiver.name.text
-      : ''
-  // Hono's request object has a query-param accessor with the same method
-  // name. Every other query-shaped plane receiver is treated as a potential
-  // SQL client so a new database handle name cannot bypass the gate.
-  return !['req', 'request'].includes(name)
+  return (
+    ts.isPropertyAccessExpression(receiver) &&
+    receiver.name.text === 'req' &&
+    ts.isIdentifier(receiver.expression) &&
+    ['c', 'ctx'].includes(receiver.expression.text)
+  )
+}
+
+function sqlQueryReceiver(expression) {
+  // Hono's context request object has a query-param accessor with the same
+  // method name. Every other query-shaped plane receiver is treated as a
+  // potential SQL client so a new database handle name cannot bypass the gate.
+  return !honoRequestReceiver(expression)
 }
 
 /**
