@@ -636,6 +636,8 @@ export const OF_FEATURE_DEFINITIONS = [
         'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/durable-object-classes/migrations',
         'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/durable-object-classes/:className/pre-deploy-snapshots',
         'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/durable-object-classes/:className/pre-deploy-restore',
+        'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/durable-objects/:className/exports',
+        'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/durable-objects/:className/exports/:opId/download-url',
         'GET /api/v1/cells/:cellId/do-alarms',
         'GET /api/v1/cells/:cellId/durable-objects/:className/stats',
         'GET /api/v1/cells/:cellId/durable-objects/:className/instances',

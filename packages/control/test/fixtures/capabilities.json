@@ -20,6 +20,7 @@
   "d1",
   "d1CellOps",
   "d1Transfer",
+  "doExport",
   "doPreDeployRestore",
   "edgeSecurity",
   "edgeSecurityV2",

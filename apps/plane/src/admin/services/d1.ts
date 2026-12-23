@@ -41,6 +41,7 @@ import { orderD1MigrationRows } from './d1MigrationOrder.js'
 import { assertNoPendingD1Work, d1QueryOpId, withD1OpTransaction } from './d1Ops.js'
 import { d1SessionConstraint } from '../../d1Session.js'
 import { mutateCellAndPublish } from '../../publish.js'
+import { DO_EXPORT_OP_KIND, DO_EXPORT_TTL_MS } from '../../doExport.js'
 
 // Submission order is significant: reordering the same migrations is a different op.
 function migrationSetDigest(
@@ -1358,24 +1359,38 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
       if (!store) {
         throw new OfControlError(501, 'D1 transfer artifact store is not configured')
       }
-      // Re-join the live catalog row and the DONE EXPORT op: a URL minted
+      // Re-join the live catalog row and the DONE export op: a URL minted
       // before a DROP or team deletion must stop working the moment the
       // database is gone, even while the artifact row and bytes still
-      // survive (ops retention otherwise keeps them for days).
+      // survive (ops retention otherwise keeps them for days). Durable
+      // Object exports re-join the declaring worker's live class row (same
+      // storage key, same team) and stop serving once the short artifact
+      // TTL elapses.
       const [artifact] = await rows(
         deps,
-        `select a.cell_id, a.sha256, a.bytes from plane_d1_transfer_artifacts a
-         join plane_d1_databases d
-           on d.database_id = a.database_id
-          and d.cluster_id = a.cell_id
-          and d.team_id = a.team_id
+        `select a.cell_id, a.sha256, a.bytes, o.kind from plane_d1_transfer_artifacts a
          join plane_cell_ops o
            on o.id = a.op_id
           and o.cell_id = a.cell_id
           and o.resource_key = a.database_id
-         where a.artifact_id=$1 and a.direction='export'
-           and o.kind='EXPORT' and o.status='DONE'`,
-        [artifactId]
+         where a.artifact_id=$1 and a.direction='export' and o.status='DONE'
+           and (
+             (o.kind='EXPORT' and exists (
+               select 1 from plane_d1_databases d
+                where d.database_id = a.database_id
+                  and d.cluster_id = a.cell_id
+                  and d.team_id = a.team_id))
+             or (o.kind=$2
+               and a.created_at > now() - ($3::bigint * interval '1 millisecond')
+               and exists (
+                 select 1 from plane_do_classes k
+                   join plane_workers w on w.id = k.worker_id
+                  where k.worker_id = o.worker_id
+                    and k.unique_key = a.database_id
+                    and w.cluster_id = a.cell_id
+                    and w.team_id = a.team_id))
+           )`,
+        [artifactId, DO_EXPORT_OP_KIND, DO_EXPORT_TTL_MS]
       )
       if (!artifact) {
         throw new OfControlError(404, 'artifact not found', 'OF_ARTIFACT_NOT_FOUND')
@@ -1395,7 +1410,8 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
       return new Response(Readable.toWeb(nodeStream) as never, {
         status: 200,
         headers: {
-          'content-type': 'application/sql',
+          'content-type':
+            artifact.kind === DO_EXPORT_OP_KIND ? 'application/zip' : 'application/sql',
           'cache-control': 'no-store',
           [D1_TRANSFER_SHA256_HEADER]: String(artifact.sha256),
           [D1_TRANSFER_BYTES_HEADER]: String(artifact.bytes),

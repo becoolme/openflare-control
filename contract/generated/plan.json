@@ -20685,6 +20685,21 @@
           "evidence": "Production schemas doPreDeployListInput/doPreDeployRestoreInput in apps/plane/src/doPreDeploy.ts are shared by handlers and the OpenAPI registry; apps/plane/src/doPreDeploy.e2e.test.ts exercises op minting, capability refusal, strict DONE acknowledgement validation, audit attribution and authorization through real HTTP and PostgreSQL."
         },
         {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-objects/{className}/exports",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-objects/{className}/exports",
+          "io": "body",
+          "fields": [
+            "id",
+            "name"
+          ],
+          "owner": "durable-objects",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production schema doExportInput in apps/plane/src/doExport.ts is shared by the handler and the OpenAPI registry; apps/plane/src/doExport.e2e.test.ts exercises op minting, capability refusal, KV-only refusal, id validation, team admission limits, artifact upload, strict DONE acknowledgement validation and signed download through real HTTP and PostgreSQL."
+        },
+        {
           "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/environment",
           "method": "PUT",
           "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/environment",
@@ -20970,6 +20985,35 @@
             "kind": "status-quo"
           },
           "evidence": "The handlers in apps/plane/src/admin/doPreDeploy.ts return the shared asynchronous cell-operation acknowledgement shape and apps/plane/src/openapi/contracts/storage.ts registers the same schema; apps/plane/src/doPreDeploy.e2e.test.ts asserts opId, channel and statusUrl on real HTTP responses."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-objects/{className}/exports",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-objects/{className}/exports",
+          "fields": [
+            "channel",
+            "opId",
+            "statusUrl"
+          ],
+          "owner": "durable-objects",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The handlers in apps/plane/src/admin/doExport.ts return the shared asynchronous cell-operation acknowledgement and the signed download path shape registered in apps/plane/src/openapi/contracts/storage.ts; apps/plane/src/doExport.e2e.test.ts asserts them on real HTTP responses."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-objects/{className}/exports/{opId}/download-url",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-objects/{className}/exports/{opId}/download-url",
+          "fields": [
+            "expiresAt",
+            "path"
+          ],
+          "owner": "durable-objects",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The handlers in apps/plane/src/admin/doExport.ts return the shared asynchronous cell-operation acknowledgement and the signed download path shape registered in apps/plane/src/openapi/contracts/storage.ts; apps/plane/src/doExport.e2e.test.ts asserts them on real HTTP responses."
         },
         {
           "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/environment",
@@ -410983,6 +411027,317 @@
         "className": "valid",
         "enableSql": true,
         "transferFromWorkerId": "team-a:worker-a"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_durable_objects_className_exports.body.id.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-objects/{className}/exports",
+      "operationPart": "body",
+      "path": "id",
+      "derivedField": {
+        "path": "id",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "id": "valid",
+        "name": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_durable_objects_className_exports.body.id.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-objects/{className}/exports",
+      "operationPart": "body",
+      "path": "id",
+      "derivedField": {
+        "path": "id",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "id": "valid",
+        "name": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_durable_objects_className_exports.body.id.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-objects/{className}/exports",
+      "operationPart": "body",
+      "path": "id",
+      "derivedField": {
+        "path": "id",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "id": "valid",
+        "name": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_durable_objects_className_exports.body.name.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-objects/{className}/exports",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "id": "valid",
+        "name": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_durable_objects_className_exports.body.name.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-objects/{className}/exports",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "id": "valid",
+        "name": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_durable_objects_className_exports.body.name.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-objects/{className}/exports",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "id": "valid",
+        "name": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_durable_objects_className_exports.body.name.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-objects/{className}/exports",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "id": "valid",
+        "name": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_durable_objects_className_exports.body.name.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-objects/{className}/exports",
+      "operationPart": "body",
+      "path": "name",
+      "derivedField": {
+        "path": "name",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "id": "valid",
+        "name": "valid"
       },
       "input": {
         "kind": "invalid",

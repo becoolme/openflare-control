@@ -11,6 +11,7 @@ import { secretContexts } from '../secretContexts.js'
 import { normalizeQueueDropAck } from './queueDropAck.js'
 import { readJson } from '../requestJson.js'
 import { DEFAULT_D1_TRANSFER_MAX_BYTES, d1TransferExportRef } from '../d1TransferArtifacts.js'
+import { DO_EXPORT_OP_KIND, doExportResultRef } from '../doExport.js'
 import { VOLUME_BACKUP_OP_KIND } from '../volumeBackups.js'
 import { VOLUME_RESTORE_OP_KIND, markVolumeRestoreOpsDelivered } from '../volumeRestores.js'
 import {
@@ -662,10 +663,15 @@ export function registerCellOpsAckRoutes(
         // reference exactly matches the stored artifact metadata — same
         // honest-verification rule as the browser-run channel.
         const transferMaxBytes = deps.d1TransferArtifactMaxBytes ?? DEFAULT_D1_TRANSFER_MAX_BYTES
+        // Durable Object exports ride the same artifact channel; their DONE
+        // result carries the ZIP digest/size plus the `incomplete` flag and
+        // is verified against the stored row exactly like a D1 export.
         const transferRef =
           pendingLifecycle?.kind === 'EXPORT' && status === 'DONE'
             ? d1TransferExportRef(ack.result, pendingLifecycle.id, transferMaxBytes)
-            : 'none'
+            : pendingLifecycle?.kind === DO_EXPORT_OP_KIND && status === 'DONE'
+              ? doExportResultRef(ack.result, pendingLifecycle.id)
+              : 'none'
         if (transferRef === 'invalid') {
           malformed++
           continue

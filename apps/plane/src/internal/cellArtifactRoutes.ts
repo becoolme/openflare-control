@@ -20,6 +20,7 @@ import {
 } from '../d1TransferArtifacts.js'
 
 import type { AppDeps } from '../routes.js'
+import { DO_EXPORT_MAX_BYTES, DO_EXPORT_OP_KIND } from '../doExport.js'
 
 type ErrorResponder = (c: Context, error: unknown) => Response
 type CellAuthenticator = (c: Context, deps: AppDeps) => Promise<string>
@@ -166,7 +167,6 @@ export function registerCellArtifactRoutes(
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(opId)) {
         throw new OfControlError(400, 'Invalid transfer artifact op id')
       }
-      const maxBytes = deps.d1TransferArtifactMaxBytes ?? DEFAULT_D1_TRANSFER_MAX_BYTES
       const digest = c.req.header(D1_TRANSFER_SHA256_HEADER) ?? ''
       const declaredBytesHeader = c.req.header(D1_TRANSFER_BYTES_HEADER) ?? ''
       const declaredBytes = Number(declaredBytesHeader)
@@ -174,22 +174,25 @@ export function registerCellArtifactRoutes(
         !digestShape64.test(digest) ||
         !/^[0-9]+$/.test(declaredBytesHeader) ||
         !Number.isSafeInteger(declaredBytes) ||
-        declaredBytes <= 0 ||
-        declaredBytes > maxBytes
+        declaredBytes <= 0
       ) {
         throw new OfControlError(400, 'Invalid transfer artifact metadata')
       }
-      const declaredLength = Number(c.req.header('content-length') ?? '0')
-      if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
-        throw new OfControlError(413, 'Payload too large')
-      }
+      // D1 EXPORT ops are bound to a live database row; Durable Object
+      // exports are bound to the op's own team (the class may be dropped
+      // later, which the download path re-checks). Both share the artifact
+      // store and the per-team transfer quota.
       const [op] = (
         await deps.pool.query(
-          `select o.id, o.kind, o.status, o.expires_at, o.resource_key, d.team_id, d.database_id
+          `select o.id, o.kind, o.status, o.expires_at, o.resource_key,
+                  coalesce(d.team_id, o.team_id) as team_id
                from plane_cell_ops o
-               join plane_d1_databases d on d.database_id = o.resource_key and d.cluster_id = o.cell_id
-               where o.cell_id=$1 and o.id=$2`,
-          [cellId, opId]
+               left join plane_d1_databases d
+                 on o.kind='EXPORT' and d.database_id = o.resource_key and d.cluster_id = o.cell_id
+               where o.cell_id=$1 and o.id=$2
+                 and ((o.kind='EXPORT' and d.database_id is not null)
+                   or (o.kind=$3 and o.team_id is not null))`,
+          [cellId, opId, DO_EXPORT_OP_KIND]
         )
       ).rows as {
         id: string
@@ -198,16 +201,26 @@ export function registerCellArtifactRoutes(
         expires_at: unknown
         resource_key: string
         team_id: string
-        database_id: string
       }[]
-      if (!op || op.kind !== 'EXPORT') {
-        throw new OfControlError(404, 'D1 export op not found', 'OF_OP_NOT_FOUND')
+      if (!op) {
+        throw new OfControlError(404, 'Export op not found', 'OF_OP_NOT_FOUND')
+      }
+      const maxBytes =
+        op.kind === DO_EXPORT_OP_KIND
+          ? DO_EXPORT_MAX_BYTES
+          : (deps.d1TransferArtifactMaxBytes ?? DEFAULT_D1_TRANSFER_MAX_BYTES)
+      if (declaredBytes > maxBytes) {
+        throw new OfControlError(400, 'Invalid transfer artifact metadata')
+      }
+      const declaredLength = Number(c.req.header('content-length') ?? '0')
+      if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+        throw new OfControlError(413, 'Payload too large')
       }
       if (op.status !== 'PENDING') {
-        throw new OfControlError(409, 'D1 export op is already terminal')
+        throw new OfControlError(409, 'Export op is already terminal')
       }
       if (op.expires_at && new Date(String(op.expires_at)).getTime() <= Date.now()) {
-        throw new OfControlError(410, 'D1 export op has expired')
+        throw new OfControlError(410, 'Export op has expired')
       }
       if (!c.req.raw.body) {
         throw new OfControlError(400, 'Transfer artifact body is empty')
@@ -233,7 +246,7 @@ export function registerCellArtifactRoutes(
             { artifact_id: string; sha256: string; bytes: number } | undefined
           if (prior) {
             if (prior.sha256 !== digest) {
-              throw new OfControlError(409, 'D1 export op already has a different artifact')
+              throw new OfControlError(409, 'Export op already has a different artifact')
             }
             // Consume and discard the replayed bytes before answering: a
             // response sent with the body unread races the client's write
@@ -315,21 +328,23 @@ export function registerCellArtifactRoutes(
               await client.query('begin')
               const current = await client.query(
                 `select status, expires_at from plane_cell_ops
-                   where cell_id=$1 and id=$2 and kind='EXPORT' for update`,
-                [cellId, opId]
+                   where cell_id=$1 and id=$2 and kind=$3 for update`,
+                [cellId, opId, op.kind]
               )
               const row = current.rows[0] as { status: string; expires_at: unknown } | undefined
               if (!row || row.status !== 'PENDING') {
-                throw new OfControlError(409, 'D1 export op is already terminal')
+                throw new OfControlError(409, 'Export op is already terminal')
               }
               if (row.expires_at && new Date(String(row.expires_at)).getTime() <= Date.now()) {
-                throw new OfControlError(410, 'D1 export op has expired')
+                throw new OfControlError(410, 'Export op has expired')
               }
               await client.query(
                 `insert into plane_d1_transfer_artifacts
                    (artifact_id, cell_id, team_id, database_id, direction, op_id, sha256, bytes)
                  values ($1,$2,$3,$4,'export',$5,$6,$7)`,
-                [artifactId, cellId, op.team_id, op.database_id, opId, digest, stored.bytes]
+                // `database_id` carries the op's resource key: the D1 database
+                // id, or the Durable Object class storage key for DO_EXPORT.
+                [artifactId, cellId, op.team_id, op.resource_key, opId, digest, stored.bytes]
               )
               await client.query('commit')
               return { artifactId, bytes: stored.bytes, replay: false }
