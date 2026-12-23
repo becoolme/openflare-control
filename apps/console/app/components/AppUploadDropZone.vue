@@ -7,6 +7,9 @@
  */
 import type { BuildContextFileInput, DataTransferItemLike } from '~/utils/buildContext'
 import { pickerBuildContextInputs } from '~/utils/appUpload'
+import { useI18n } from '~/composables/useI18n'
+
+const { t } = useI18n()
 
 const props = withDefaults(
   defineProps<{
@@ -67,7 +70,7 @@ function onDrop(event: DragEvent) {
     :class="{ 'audz-off': disabled, 'audz-compact': compact }"
     data-upload-drop
     role="group"
-    :aria-label="compact ? 'Upload a project' : 'Drop a build context'"
+    :aria-label="compact ? t('appUploadDropZone.ariaCompact') : t('appUploadDropZone.aria')"
     @dragover.prevent
     @dragenter.prevent
     @drop.prevent="onDrop"
@@ -75,11 +78,10 @@ function onDrop(event: DragEvent) {
     <UiIcon name="upload" :size="compact ? 15 : 20" />
     <div class="audz-copy">
       <span style="font-weight: 600">{{
-        compact ? 'Drop a project here' : 'Drop a project folder, .zip or .tar.gz'
+        compact ? t('appUploadDropZone.titleCompact') : t('appUploadDropZone.title')
       }}</span>
       <span class="muted" style="font-size: 12.5px">
-        A folder becomes the build context. `.dockerignore` and obvious secret files are handled
-        before anything is uploaded.
+        {{ t('appUploadDropZone.body') }}
       </span>
     </div>
     <div class="audz-acts">
@@ -91,7 +93,7 @@ function onDrop(event: DragEvent) {
         data-upload-pick-folder
         @click.stop="chooseFolder"
       >
-        <UiIcon name="folder" :size="12" />Choose folder
+        <UiIcon name="folder" :size="12" />{{ t('appUploadDropZone.chooseFolder') }}
       </UiButton>
       <UiButton
         variant="secondary"
@@ -101,7 +103,7 @@ function onDrop(event: DragEvent) {
         data-upload-pick-archive
         @click.stop="chooseArchive"
       >
-        <UiIcon name="file" :size="12" />Choose archive
+        <UiIcon name="file" :size="12" />{{ t('appUploadDropZone.chooseArchive') }}
       </UiButton>
     </div>
     <input
@@ -127,7 +129,7 @@ function onDrop(event: DragEvent) {
       @change="onArchivePicked"
     />
     <p v-if="disabled" class="csf-hint" data-upload-off>
-      Image builds are disabled on this control plane, so uploads are refused.
+      {{ t('appUploadDropZone.disabled') }}
     </p>
   </div>
 </template>

@@ -49,7 +49,7 @@ const specForm = useTemplateRef<HTMLFormElement>('specForm')
 const errors = computed(() => {
   if (!draft.value) return []
   if (volumeCount.value === null)
-    return ['Volume count not loaded yet — retry loading volumes before saving.']
+    return [t('appSettings.volumeCountPending')]
   return specErrors(draft.value, volumeCount.value)
 })
 const saveError = ref<string | null>(null)
@@ -77,7 +77,7 @@ async function save() {
             : {}),
         },
       }),
-    { success: 'Spec saved — new deployment started' }
+    { success: t('appSettings.savedToast') }
   )
   if (done === undefined) {
     saveError.value = action.error.value
@@ -106,7 +106,7 @@ function closeRestart() {
   if (!action.pending.value) restartOpen.value = false
 }
 async function restart() {
-  const done = await action.run(() => consoleApi(`${apiPath.value}/restart`, { method: 'POST' }), { success: 'Restart requested' })
+  const done = await action.run(() => consoleApi(`${apiPath.value}/restart`, { method: 'POST' }), { success: t('appSettings.restartToast') })
   if (done !== undefined) {
     restartOpen.value = false
     await refresh()
@@ -119,14 +119,14 @@ function closeStop() {
   if (!action.pending.value) stopOpen.value = false
 }
 async function stop() {
-  const done = await action.run(() => consoleApi(`${apiPath.value}/stop`, { method: 'POST' }), { success: 'App stopped — volumes and deployment retained' })
+  const done = await action.run(() => consoleApi(`${apiPath.value}/stop`, { method: 'POST' }), { success: t('appSettings.stoppedToast') })
   if (done !== undefined) {
     stopOpen.value = false
     await refresh()
   }
 }
 async function start() {
-  const done = await action.run(() => consoleApi(`${apiPath.value}/start`, { method: 'POST' }), { success: 'App started' })
+  const done = await action.run(() => consoleApi(`${apiPath.value}/start`, { method: 'POST' }), { success: t('appSettings.startedToast') })
   if (done !== undefined) await refresh()
 }
 
@@ -147,7 +147,11 @@ async function submitDelete() {
   if (!c || !deleteReady.value) return
   const done = await action.run(
     () => consoleApi(`${apiPath.value}${purgeVolumes.value ? '?purgeVolumes=1' : ''}`, { method: 'DELETE' }),
-    { success: `app ${c.name} deleted${purgeVolumes.value ? ' with its volumes' : ''}` }
+    {
+      success: purgeVolumes.value
+        ? t('appSettings.deletedPurgedToast', { name: c.name })
+        : t('appSettings.deletedToast', { name: c.name }),
+    }
   )
   if (done !== undefined) {
     deleteOpen.value = false
@@ -159,11 +163,10 @@ async function submitDelete() {
 <template>
   <div v-if="container && draft" style="display: flex; flex-direction: column; gap: 16px">
     <UiBanner v-if="volumeError" tone="warn" icon="warn" role="alert">
-      Volume count could not be loaded: {{ volumeError }}. Saving is blocked until the count is
-      known.
-      <UiButton size="sm" @click="loadVolumeCount">Retry</UiButton>
+      {{ t('appSettings.volumeCountError', { error: volumeError }) }}
+      <UiButton size="sm" @click="loadVolumeCount">{{ t('common.retry') }}</UiButton>
     </UiBanner>
-    <UiSkeleton v-else-if="volumeLoading && volumeCount === null" label="Loading volume count…" />
+    <UiSkeleton v-else-if="volumeLoading && volumeCount === null" :label="t('appSettings.loadingVolumeCount')" />
     <AppProjectMove
       :key="`${apiPath}:move`"
       :api-path="apiPath"
@@ -186,9 +189,9 @@ async function submitDelete() {
           type="button"
           :disabled="!isDirty || action.pending.value"
           @click="resetOpen = true"
-          >Reset</UiButton
+          >{{ t('appSettings.reset') }}</UiButton
         >
-        <UiButton variant="primary" type="submit" :disabled="action.pending.value || volumeCount === null">{{ action.pending.value ? 'Saving…' : 'Save and deploy' }}</UiButton>
+        <UiButton variant="primary" type="submit" :disabled="action.pending.value || volumeCount === null">{{ action.pending.value ? t('common.saving') : t('appSettings.saveAndDeploy') }}</UiButton>
       </div>
     </form>
 
@@ -223,24 +226,24 @@ async function submitDelete() {
     />
 
     <section class="card" style="padding: 16px; display: flex; align-items: center; justify-content: space-between; gap: 16px">
-      <div><div class="sec-t" style="font-size: 14px">Restart</div><div class="muted" style="font-size: 12.5px">Replace every replica with the current deployment.</div></div>
-      <UiButton variant="secondary" :disabled="action.pending.value || stopped" @click="restartOpen = true"><UiIcon name="redo" :size="13" />Restart</UiButton>
+      <div><div class="sec-t" style="font-size: 14px">{{ t('appSettings.restartSection') }}</div><div class="muted" style="font-size: 12.5px">{{ t('appSettings.restartHint') }}</div></div>
+      <UiButton variant="secondary" :disabled="action.pending.value || stopped" @click="restartOpen = true"><UiIcon name="redo" :size="13" />{{ t('appSettings.restartSection') }}</UiButton>
     </section>
 
     <section class="card" style="padding: 16px; display: flex; align-items: center; justify-content: space-between; gap: 16px">
       <div>
-        <div class="sec-t" style="font-size: 14px">{{ stopped ? 'Start app' : 'Stop app' }}</div>
+        <div class="sec-t" style="font-size: 14px">{{ stopped ? t('appSettings.startApp') : t('appSettings.stopConfirm') }}</div>
         <div class="muted" style="font-size: 12.5px">
-          {{ stopped ? 'Start the retained deployment again; volumes and history are unchanged.' : 'Stop every replica while keeping volumes, deployment history and routes. Nothing is deleted.' }}
+          {{ stopped ? t('appSettings.startHint') : t('appSettings.stopHint') }}
         </div>
       </div>
-      <UiButton v-if="stopped" variant="secondary" :disabled="action.pending.value" @click="start"><UiIcon name="play" :size="13" />Start</UiButton>
-      <UiButton v-else variant="secondary" :disabled="action.pending.value" @click="stopOpen = true">Stop</UiButton>
+      <UiButton v-if="stopped" variant="secondary" :disabled="action.pending.value" @click="start"><UiIcon name="play" :size="13" />{{ t('appSettings.start') }}</UiButton>
+      <UiButton v-else variant="secondary" :disabled="action.pending.value" @click="stopOpen = true">{{ t('appSettings.stop') }}</UiButton>
     </section>
 
     <section class="card" style="padding: 16px; display: flex; align-items: center; justify-content: space-between; gap: 16px; border-color: var(--err)">
-      <div><div class="sec-t" style="font-size: 14px">Delete app</div><div class="muted" style="font-size: 12.5px">Stops it and removes its domains, variables and secrets. Volumes are kept unless you purge them.</div></div>
-      <UiButton variant="primary" style="background: var(--err)" @click="openDelete"><UiIcon name="trash" :size="13" />Delete</UiButton>
+      <div><div class="sec-t" style="font-size: 14px">{{ t('appSettings.deleteApp') }}</div><div class="muted" style="font-size: 12.5px">{{ t('appSettings.deleteHint') }}</div></div>
+      <UiButton variant="primary" style="background: var(--err)" @click="openDelete"><UiIcon name="trash" :size="13" />{{ t('common.delete') }}</UiButton>
     </section>
 
     <UiDialog :open="restartOpen" :label="t('appSettings.restartConfirm')" width="440px" alert :static="action.pending.value" @close="closeRestart">
@@ -265,31 +268,30 @@ async function submitDelete() {
       </div>
     </UiDialog>
 
-    <UiDialog :open="resetOpen" label="Reset settings" width="440px" alert @close="resetOpen = false">
-      <template #title>Discard unsaved changes?</template>
+    <UiDialog :open="resetOpen" :label="t('appSettings.resetSettings')" width="440px" alert @close="resetOpen = false">
+      <template #title>{{ t('appSettings.resetTitle') }}</template>
       <div class="dlg-body">
         <p class="muted" style="font-size: 13px; margin: 0">
-          Resetting replaces every unsaved edit (image, ports, replicas and health check) with the
-          stored spec. This cannot be undone.
+          {{ t('appSettings.resetBody') }}
         </p>
         <div class="dlg-acts">
-          <UiButton variant="secondary" @click="resetOpen = false">Cancel</UiButton>
-          <UiButton variant="primary" style="background: var(--err)" @click="reset">Reset settings</UiButton>
+          <UiButton variant="secondary" @click="resetOpen = false">{{ t('common.cancel') }}</UiButton>
+          <UiButton variant="primary" style="background: var(--err)" @click="reset">{{ t('appSettings.resetSettings') }}</UiButton>
         </div>
       </div>
     </UiDialog>
 
-    <UiDialog :open="deleteOpen" label="Delete app" width="440px" alert :static="action.pending.value" @close="closeDelete">
-      <template #title>Delete {{ container.name }}?</template>
+    <UiDialog :open="deleteOpen" :label="t('appSettings.deleteApp')" width="440px" alert :static="action.pending.value" @close="closeDelete">
+      <template #title>{{ t('appSettings.deleteTitle', { name: container.name }) }}</template>
       <div class="dlg-body">
-        <p class="muted" style="font-size: 13px; margin: 0">The app, its deployments, domains, variables and secrets are removed. This cannot be undone.</p>
-        <label class="csf-check"><input v-model="purgeVolumes" type="checkbox" aria-label="Also purge volumes" /> <span>Also <b>purge volumes</b> — their data is erased permanently</span></label>
-        <label v-if="purgeVolumes" class="csf-f">Type <span class="mono">{{ container.name }}</span> to confirm
-          <input v-model="confirmText" class="inp mono" aria-label="Confirm app name" autocomplete="off" />
+        <p class="muted" style="font-size: 13px; margin: 0">{{ t('appSettings.deleteBody') }}</p>
+        <label class="csf-check"><input v-model="purgeVolumes" type="checkbox" :aria-label="t('appSettings.purgeVolumesAria')" /> <span><I18nText keypath="appSettings.purgeVolumesLabel"><template #purge><b>{{ t('appSettings.purgeVolumes') }}</b></template></I18nText></span></label>
+        <label v-if="purgeVolumes" class="csf-f"><I18nText keypath="appSettings.typeToConfirm"><template #name><span class="mono">{{ container.name }}</span></template></I18nText>
+          <input v-model="confirmText" class="inp mono" :aria-label="t('appSettings.confirmNameAria')" autocomplete="off" />
         </label>
         <div class="dlg-acts">
-          <UiButton variant="secondary" :disabled="action.pending.value" @click="closeDelete">Cancel</UiButton>
-          <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value || !deleteReady" @click="submitDelete">{{ action.pending.value ? 'Deleting…' : purgeVolumes ? 'Delete and purge' : 'Delete app' }}</UiButton>
+          <UiButton variant="secondary" :disabled="action.pending.value" @click="closeDelete">{{ t('common.cancel') }}</UiButton>
+          <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value || !deleteReady" @click="submitDelete">{{ action.pending.value ? t('common.deleting') : purgeVolumes ? t('appSettings.deleteAndPurge') : t('appSettings.deleteApp') }}</UiButton>
         </div>
       </div>
     </UiDialog>
