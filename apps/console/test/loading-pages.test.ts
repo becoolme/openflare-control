@@ -6,6 +6,7 @@ import AppMetricsPage from '~/pages/apps/[name]/metrics.vue'
 import LegacyContainerPage from '~/pages/containers/[...path].vue'
 import WorkerAnalyticsPage from '~/pages/workers/[name]/analytics.vue'
 import WorkerIndexPage from '~/pages/workers/[name]/index.vue'
+import I18nText from '~/components/I18nText.vue'
 import UiBadge from '~/components/ui/Badge.vue'
 import UiButton from '~/components/ui/Button.vue'
 import UiMetricCard from '~/components/ui/MetricCard.vue'
@@ -171,7 +172,9 @@ describe('legacy container page loading', () => {
       error: ref(null),
     }))
     vi.stubGlobal('navigateTo', vi.fn())
-    return mount(LegacyContainerPage, { global: { stubs: { teleport: true } } })
+    return mount(LegacyContainerPage, {
+      global: { components: { I18nText }, stubs: { teleport: true } },
+    })
   }
 
   it('explains to select a cell instead of spinning forever with no cell', async () => {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
 import { ConsoleApiError } from '~/composables/useConsoleApi'
 import { workerContainersPath } from '~/utils/containers'
 import { isStandaloneRow, type ContainerListRow, type WorkerContainerRow } from '~/utils/standaloneContainers'
@@ -16,6 +17,7 @@ definePageMeta({
 })
 
 const route = useRoute()
+const { t } = useI18n()
 const { activeCell, resolving: cellResolving } = useCellSelection()
 const className = computed(() => {
   const raw = (route.params as { path?: string | string[] }).path
@@ -64,18 +66,27 @@ const { data, pending, error, refresh } = useLazyAsyncData(
 
 <template>
   <div class="wrap" style="display: flex; flex-direction: column; gap: 16px" data-legacy-container>
-    <section v-if="error" class="card" style="padding: 16px 18px; color: var(--err)" role="alert">{{ error.message }} <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">Retry</UiButton></section>
+    <section v-if="error" class="card" style="padding: 16px 18px; color: var(--err)" role="alert">{{ error.message }} <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton></section>
     <section v-else-if="!className || (!activeCell && !cellResolving)" class="card" style="padding: 16px 18px" role="status">
-      <div style="font-weight: 600">{{ !className ? 'No container class given' : 'Select a cell' }}</div>
+      <div style="font-weight: 600">{{ !className ? t('legacyContainer.noClass') : t('legacyContainer.selectCell') }}</div>
       <p class="muted" style="margin: 6px 0 0; font-size: 13px">
-        <template v-if="!className">This link does not name a container class. Open <NuxtLink to="/workers">Workers</NuxtLink> and choose a worker, then open its Containers tab.</template>
-        <template v-else>Select a cell to find the worker that declares <span class="mono">{{ className }}</span>, or open <NuxtLink to="/workers">Workers</NuxtLink> directly.</template>
+        <I18nText v-if="!className" keypath="legacyContainer.noClassBody">
+          <template #workers><NuxtLink to="/workers">{{ t('legacyContainer.workers') }}</NuxtLink></template>
+        </I18nText>
+        <I18nText v-else keypath="legacyContainer.selectCellBody">
+          <template #className><span class="mono">{{ className }}</span></template>
+          <template #workers><NuxtLink to="/workers">{{ t('legacyContainer.workers') }}</NuxtLink></template>
+        </I18nText>
       </p>
     </section>
-    <UiSkeletonPage v-else-if="pending || !data || data.state === 'redirect'" label="Finding the worker that declares this container…" />
+    <UiSkeletonPage v-else-if="pending || !data || data.state === 'redirect'" :label="t('legacyContainer.finding')" />
     <section v-else-if="data.state === 'ambiguous'" class="card" style="padding: 16px 18px" role="status" data-problem="409">
-      <div style="font-weight: 600">Several workers declare <span class="mono">{{ className }}</span></div>
-      <p class="muted" style="margin: 6px 0 10px; font-size: 13px">Pick the worker whose container you want to open.</p>
+      <div style="font-weight: 600">
+        <I18nText keypath="legacyContainer.ambiguousTitle">
+          <template #className><span class="mono">{{ className }}</span></template>
+        </I18nText>
+      </div>
+      <p class="muted" style="margin: 6px 0 10px; font-size: 13px">{{ t('legacyContainer.ambiguousBody') }}</p>
       <ul style="margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px">
         <li v-for="w in data.workers" :key="w.workerId">
           <NuxtLink :to="workerContainersPath({ teamId: w.teamId, name: w.workerName }, className)" :data-declaring-worker="w.workerName">{{ w.workerName }}</NuxtLink>
@@ -84,10 +95,12 @@ const { data, pending, error, refresh } = useLazyAsyncData(
       </ul>
     </section>
     <section v-else class="card" style="padding: 16px 18px" role="status" data-problem="404">
-      <div style="font-weight: 600">Container not found</div>
+      <div style="font-weight: 600">{{ t('legacyContainer.notFound') }}</div>
       <p class="muted" style="margin: 6px 0 0; font-size: 13px">
-        No active worker version on {{ activeCell || 'this cell' }} declares <span class="mono">{{ className }}</span>.
-        Worker containers are on each worker's Containers tab; see <NuxtLink to="/workers">Workers</NuxtLink>.
+        <I18nText keypath="legacyContainer.notFoundBody" :params="{ cell: activeCell || t('legacyContainer.thisCell') }">
+          <template #className><span class="mono">{{ className }}</span></template>
+          <template #workers><NuxtLink to="/workers">{{ t('legacyContainer.workers') }}</NuxtLink></template>
+        </I18nText>
       </p>
     </section>
   </div>

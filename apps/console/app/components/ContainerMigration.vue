@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
 /**
  * Cross-cell migration flow for one standalone app. The plane is the only
  * authority: this panel never infers completion from a button click; it reads
@@ -16,7 +17,6 @@ import {
   migrationEvidenceText,
   migrationPlanningAckRequired,
   migrationPlanningEndpoints,
-  migrationStateLabel,
   migrationStateTone,
   migrationStepErrorDetails,
   migrationStepStatusTone,
@@ -48,6 +48,7 @@ const props = defineProps<{
 const route = useRoute()
 const router = useRouter()
 const action = useAction()
+const { t, locale } = useI18n()
 const { cells, cellId: selectedCellId } = useCellSelection()
 
 const queryMigrationId = () =>
@@ -236,11 +237,11 @@ function openLookup() {
   lookupError.value = null
   const id = lookupId.value.trim()
   if (!id) {
-    lookupError.value = 'Enter a migration id.'
+    lookupError.value = t('containerMigration.lookup.required')
     return
   }
   if (/\s/.test(id) || id.length > 255) {
-    lookupError.value = 'Migration ids cannot contain whitespace and are at most 255 characters.'
+    lookupError.value = t('containerMigration.lookup.invalid')
     return
   }
   followMigration(id)
@@ -350,8 +351,8 @@ async function submitPlan() {
   planError.value = null
   if (!canSubmitPlan.value) {
     planError.value = automaticAckMissing.value
-      ? 'Acknowledge the public TCP endpoint change before arming automatic cutover.'
-      : 'Choose a target cell and a source retention window from 1 to 168 hours.'
+      ? t('containerMigration.plan.ackRequired')
+      : t('containerMigration.plan.invalid')
     return
   }
   const attempt = callerKeyForDraft()
@@ -372,7 +373,9 @@ async function submitPlan() {
       }),
     {
       success: (result) =>
-        result.resumed ? 'existing migration resumed' : 'migration planned — monitoring started',
+        result.resumed
+          ? t('containerMigration.toast.resumed')
+          : t('containerMigration.toast.planned'),
     }
   )
   if (created === undefined) {
@@ -411,7 +414,7 @@ async function submitRollback() {
         `${props.apiPath}/migrations/${encodeURIComponent(current.migrationId)}/rollback`,
         { method: 'POST', body }
       ),
-    { success: 'migration rollback requested' }
+    { success: t('containerMigration.toast.rollbackRequested') }
   )
   if (done === undefined) {
     rollbackError.value = mutationErrorText()
@@ -455,7 +458,7 @@ async function submitCutover() {
         `${props.apiPath}/migrations/${encodeURIComponent(current.migrationId)}/confirm-cutover`,
         { method: 'POST', body }
       ),
-    { success: 'cutover confirmed — point of no return reached' }
+    { success: t('containerMigration.toast.cutoverConfirmed') }
   )
   if (done === undefined) {
     cutoverError.value = mutationErrorText()
@@ -466,7 +469,9 @@ async function submitCutover() {
   await refreshMigration(true)
 }
 
-const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString() : '—')
+const fmtDate = (iso: string | null | undefined) =>
+  iso ? new Date(iso).toLocaleString(locale.value) : '—'
+const stateLabel = (state: ContainerMigration['state']) => t(`containerMigration.state.${state}`)
 </script>
 
 <template>
@@ -482,17 +487,14 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
         "
       >
         <div>
-          <div class="sec-t" style="font-size: 14px">Cross-cell migration</div>
+          <div class="sec-t" style="font-size: 14px">{{ t('containerMigration.title') }}</div>
           <p class="muted" style="font-size: 12.5px; margin: 5px 0 0; max-width: 760px">
-            Move this app and its volumes to another cell with a planned downtime window. The
-            migration freezes app mutations, quiesces the source before its final backup, verifies
-            the target, and only then moves routes and public TCP endpoints. Selecting the target
-            cell also trusts it with this app's secrets.
+            {{ t('containerMigration.intro') }}
           </p>
         </div>
-        <UiButton v-if="migration" variant="secondary" size="sm" @click="stopFollowing"
-          >Stop following</UiButton
-        >
+        <UiButton v-if="migration" variant="secondary" size="sm" @click="stopFollowing">{{
+          t('containerMigration.stopFollowing')
+        }}</UiButton>
       </div>
     </section>
 
@@ -504,8 +506,11 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
           class="muted"
           style="font-size: 12px; margin-top: 4px"
         >
-          The container is no longer readable on {{ props.cell }}. If cutover moved it, switch to
-          <span class="mono">{{ migration.targetCellId }}</span> and open this page again.
+          <I18nText keypath="containerMigration.notReadable" :params="{ cell: props.cell }">
+            <template #target
+              ><span class="mono">{{ migration.targetCellId }}</span></template
+            >
+          </I18nText>
         </div>
       </div>
     </UiBanner>
@@ -529,23 +534,31 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
       >
         <div style="min-width: 0">
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
-            <span class="sec-t" style="font-size: 14px">Migration</span>
+            <span class="sec-t" style="font-size: 14px">{{
+              t('containerMigration.migration')
+            }}</span>
             <span class="mono" style="font-size: 12.5px" data-migration-id>{{
               migration.migrationId
             }}</span>
             <UiBadge :tone="migrationStateTone(migration.state)" dot data-state-badge>{{
-              migrationStateLabel(migration.state)
+              stateLabel(migration.state)
             }}</UiBadge>
-            <UiBadge tone="neu">{{ migration.cutoverMode }} cutover</UiBadge>
+            <UiBadge tone="neu">{{
+              t(`containerMigration.cutoverBadge.${migration.cutoverMode}`)
+            }}</UiBadge>
           </div>
           <div class="muted mono" style="font-size: 12.5px; margin-top: 7px" data-migration-cells>
             {{ migration.sourceCellId }} → {{ migration.targetCellId }}
           </div>
           <div class="muted" style="font-size: 12px; margin-top: 4px">
-            created {{ fmtDate(migration.createdAt) }} · updated {{ fmtDate(migration.updatedAt) }}
-            <template v-if="migration.terminalAt">
-              · terminal {{ fmtDate(migration.terminalAt) }}</template
-            >
+            {{
+              t('containerMigration.timestamps', {
+                created: fmtDate(migration.createdAt),
+                updated: fmtDate(migration.updatedAt),
+              })
+            }}<template v-if="migration.terminalAt">{{
+              t('containerMigration.terminalAt', { at: fmtDate(migration.terminalAt) })
+            }}</template>
           </div>
         </div>
         <div style="display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap">
@@ -555,7 +568,7 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
             size="sm"
             data-switch-target
             @click="switchToTargetCell"
-            >Switch to {{ migration.targetCellId }}</UiButton
+            >{{ t('containerMigration.switchTo', { cell: migration.targetCellId }) }}</UiButton
           >
           <UiButton
             v-if="cutoverAvailable"
@@ -563,7 +576,7 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
             size="sm"
             data-open-cutover
             @click="openCutover"
-            >Confirm cutover</UiButton
+            >{{ t('containerMigration.confirmCutover') }}</UiButton
           >
           <UiButton
             v-if="rollbackAvailable"
@@ -572,7 +585,7 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
             data-open-rollback
             :disabled="action.pending.value"
             @click="openRollback"
-            >Roll back</UiButton
+            >{{ t('containerMigration.rollBack') }}</UiButton
           >
         </div>
       </div>
@@ -580,21 +593,17 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
       <div style="padding: 16px; display: flex; flex-direction: column; gap: 16px">
         <UiBanner v-if="migration.conflict" tone="err" icon="warn" data-migration-conflict>
           <div>
-            <b>Conflict — automatic migration is stopped.</b>
+            <b>{{ t('containerMigration.conflict.title') }}</b>
             <span v-if="migration.errorCode" class="mono" style="margin-left: 6px">{{
               migration.errorCode
             }}</span>
             <div style="margin-top: 4px">{{ migration.errorMessage }}</div>
             <div class="muted" style="font-size: 12px; margin-top: 6px">
-              Nothing is overwritten automatically. Inspect the target evidence before changing
-              anything externally.
-              <template v-if="rollbackAvailable"
-                >Rollback remains available because cutover has not started.</template
-              >
-              <template v-else
-                >Because cutover has started, rollback is closed; follow the operations
-                runbook.</template
-              >
+              {{ t('containerMigration.conflict.body') }}
+              <template v-if="rollbackAvailable">{{
+                t('containerMigration.conflict.rollbackOpen')
+              }}</template>
+              <template v-else>{{ t('containerMigration.conflict.rollbackClosed') }}</template>
             </div>
             <dl
               v-if="conflictRows.length"
@@ -629,8 +638,7 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
           icon="info"
           data-automatic-cutover
         >
-          Automatic cutover is armed with the creation-time endpoint digest. The reconciler confirms
-          it when this state is reached.
+          {{ t('containerMigration.automaticArmed') }}
         </UiBanner>
         <UiBanner
           v-if="migration.state === 'done'"
@@ -638,9 +646,11 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
           icon="info"
           data-migration-done-note
         >
-          The target applied the cutover publication. Source data remains retained until
-          <span class="mono">{{ fmtDate(migration.sourceRetainUntil) }}</span>; use the target cell
-          for the app's normal detail view.
+          <I18nText keypath="containerMigration.doneNote">
+            <template #until
+              ><span class="mono">{{ fmtDate(migration.sourceRetainUntil) }}</span></template
+            >
+          </I18nText>
         </UiBanner>
         <UiBanner
           v-if="migration.state === 'rolled-back'"
@@ -648,12 +658,13 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
           icon="info"
           data-migration-rolled-back-note
         >
-          Rollback is terminal. Target volume data was retained rather than deleted; inspect the
-          rollback step evidence before cleaning it externally.
+          {{ t('containerMigration.rolledBackNote') }}
         </UiBanner>
 
-        <section aria-label="Migration progress">
-          <div class="sec-t" style="font-size: 13px; margin-bottom: 8px">Progress</div>
+        <section :aria-label="t('containerMigration.progressAria')">
+          <div class="sec-t" style="font-size: 13px; margin-bottom: 8px">{{
+            t('containerMigration.progress')
+          }}</div>
           <ol
             style="
               list-style: none;
@@ -687,27 +698,30 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
                 background: entry.status === 'current' ? 'var(--accent-soft)' : 'transparent',
                 borderColor: entry.status === 'current' ? 'var(--accent)' : 'var(--b1)',
               }"
-              >{{ entry.label }}</li
+              >{{ stateLabel(entry.state) }}</li
             >
           </ol>
         </section>
 
-        <section aria-label="Public TCP endpoint handoff">
-          <div class="sec-t" style="font-size: 13px; margin-bottom: 8px">Endpoint handoff</div>
+        <section :aria-label="t('containerMigration.endpointHandoffAria')">
+          <div class="sec-t" style="font-size: 13px; margin-bottom: 8px">{{
+            t('containerMigration.endpointHandoff')
+          }}</div>
           <p
             v-if="plannedEndpoints.length === 0"
             class="muted"
             style="font-size: 12.5px; margin: 0"
             data-no-public-tcp
           >
-            No public TCP exposures move. HTTP hostnames stay attached to the app and follow its
-            placement at cutover.
+            {{ t('containerMigration.noPublicTcp') }}
           </p>
           <table v-else class="tbl" data-endpoint-plan>
             <thead
               ><tr
-                ><th>Port</th><th>Source endpoint</th><th>Target endpoint</th
-                ><th>Allowed CIDRs</th></tr
+                ><th>{{ t('containerMigration.col.port') }}</th
+                ><th>{{ t('containerMigration.col.sourceEndpoint') }}</th
+                ><th>{{ t('containerMigration.col.targetEndpoint') }}</th
+                ><th>{{ t('containerMigration.col.allowedCidrs') }}</th></tr
               ></thead
             >
             <tbody>
@@ -722,10 +736,14 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
                 }}</td>
                 <td class="mono">
                   {{ migrationEndpointText(row.targetAddress, row.targetHostPort) }}
-                  <span v-if="row.targetPortPending" class="muted">· port assigned at cutover</span>
+                  <span v-if="row.targetPortPending" class="muted"
+                    >· {{ t('containerMigration.portAssignedAtCutover') }}</span
+                  >
                 </td>
                 <td class="mono sm">{{
-                  row.allowCidrs.length ? row.allowCidrs.join(', ') : 'open'
+                  row.allowCidrs.length
+                    ? row.allowCidrs.join(', ')
+                    : t('containerMigration.cidrOpen')
                 }}</td>
               </tr>
             </tbody>
@@ -735,16 +753,16 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
             style="font-size: 11.5px; margin-top: 6px; overflow-wrap: anywhere"
             data-endpoint-digest
           >
-            endpoint diff digest {{ migration.endpointDiffDigest }}
+            {{ t('containerMigration.endpointDigest', { digest: migration.endpointDiffDigest }) }}
           </div>
           <div
             v-if="recordedEndpointChanges.length"
             style="margin-top: 10px"
             data-recorded-endpoint-changes
           >
-            <div class="sec-t" style="font-size: 12.5px; margin-bottom: 5px"
-              >Recorded cutover changes</div
-            >
+            <div class="sec-t" style="font-size: 12.5px; margin-bottom: 5px">{{
+              t('containerMigration.recordedChanges')
+            }}</div>
             <ul class="mono" style="margin: 0; padding-left: 18px; font-size: 12px">
               <li v-for="row in recordedEndpointChanges" :key="row.portName">
                 {{ row.portName }}:
@@ -755,19 +773,25 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
           </div>
         </section>
 
-        <section aria-label="Migration steps">
-          <div class="sec-t" style="font-size: 13px; margin-bottom: 8px">Step evidence</div>
+        <section :aria-label="t('containerMigration.stepsAria')">
+          <div class="sec-t" style="font-size: 13px; margin-bottom: 8px">{{
+            t('containerMigration.stepEvidence')
+          }}</div>
           <table class="tbl" data-migration-steps>
             <thead
               ><tr
-                ><th>Step</th><th>Attempt</th><th>Status</th><th>Evidence</th><th>Finished</th></tr
+                ><th>{{ t('containerMigration.col.step') }}</th
+                ><th>{{ t('containerMigration.col.attempt') }}</th
+                ><th>{{ t('containerMigration.col.status') }}</th
+                ><th>{{ t('containerMigration.col.evidence') }}</th
+                ><th>{{ t('containerMigration.col.finished') }}</th></tr
               ></thead
             >
             <tbody>
               <tr v-if="steps.length === 0">
-                <td colspan="5" class="muted" style="padding: 14px"
-                  >No step attempts recorded yet.</td
-                >
+                <td colspan="5" class="muted" style="padding: 14px">{{
+                  t('containerMigration.noSteps')
+                }}</td>
               </tr>
               <tr
                 v-for="step in steps"
@@ -784,9 +808,9 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
                   }}</UiBadge></td
                 >
                 <td class="sm" style="max-width: 520px">
-                  <div v-if="migrationStepWaiting(step)" class="mono" data-step-waiting
-                    >waiting: {{ migrationStepWaiting(step) }}</div
-                  >
+                  <div v-if="migrationStepWaiting(step)" class="mono" data-step-waiting>{{
+                    t('containerMigration.waiting', { reason: migrationStepWaiting(step) ?? '' })
+                  }}</div>
                   <div
                     v-if="step.error"
                     class="mono"
@@ -794,10 +818,12 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
                     data-step-error
                   >
                     {{ step.error.code }}: {{ step.error.message }}
-                    <span v-if="step.error.retryable === false">(non-retryable)</span>
+                    <span v-if="step.error.retryable === false">{{
+                      t('containerMigration.nonRetryable')
+                    }}</span>
                   </div>
                   <details v-if="migrationStepErrorDetails(step)" style="margin-top: 4px">
-                    <summary class="muted">error details</summary>
+                    <summary class="muted">{{ t('containerMigration.errorDetails') }}</summary>
                     <pre
                       class="mono"
                       style="
@@ -808,14 +834,18 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
                       "
                       >{{ migrationStepErrorDetails(step) }}</pre>
                   </details>
-                  <div v-if="step.cellOpId" class="muted mono"
-                    >cell operation {{ step.cellOpId }}</div
-                  >
+                  <div v-if="step.cellOpId" class="muted mono">{{
+                    t('containerMigration.cellOperation', { id: step.cellOpId })
+                  }}</div>
                   <div v-if="step.publicationRevision != null" class="muted mono">
-                    publication {{ step.publicationCellId }}#{{ step.publicationRevision }}
+                    {{
+                      t('containerMigration.publication', {
+                        ref: `${step.publicationCellId}#${step.publicationRevision}`,
+                      })
+                    }}
                   </div>
                   <details v-if="step.output" style="margin-top: 4px">
-                    <summary class="muted">output</summary>
+                    <summary class="muted">{{ t('containerMigration.output') }}</summary>
                     <pre
                       class="mono"
                       style="
@@ -840,11 +870,9 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
     </section>
 
     <section v-else class="card" style="padding: 16px" data-migration-empty>
-      <div class="sec-t" style="font-size: 14px">No migration is being followed</div>
+      <div class="sec-t" style="font-size: 14px">{{ t('containerMigration.empty.title') }}</div>
       <p class="muted" style="font-size: 12.5px; margin: 6px 0 12px; max-width: 720px">
-        The migration API is keyed by migration id and does not currently expose a container-scoped
-        list. Start a plan here, or paste the id returned by the API or runbook. The id is kept in
-        this page's URL while you follow it.
+        {{ t('containerMigration.empty.body') }}
       </p>
       <form
         style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap"
@@ -855,11 +883,13 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
           v-model="lookupId"
           class="inp mono"
           style="width: min(360px, 100%)"
-          aria-label="Migration id"
+          :aria-label="t('containerMigration.migrationIdAria')"
           placeholder="mig_…"
           autocomplete="off"
         />
-        <UiButton variant="secondary" type="submit">Open migration</UiButton>
+        <UiButton variant="secondary" type="submit">{{
+          t('containerMigration.openMigration')
+        }}</UiButton>
       </form>
       <p
         v-if="lookupError"
@@ -875,12 +905,9 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
       style="padding: 16px"
       data-migration-plan
     >
-      <div class="sec-t" style="font-size: 14px">Plan a migration</div>
+      <div class="sec-t" style="font-size: 14px">{{ t('containerMigration.plan.title') }}</div>
       <p class="muted" style="font-size: 12.5px; margin: 6px 0 12px; max-width: 760px">
-        Planning validates the frozen deployment, target capabilities, service-binding conflicts,
-        backup path and public TCP capacity. Creation is fail-closed on planes where the migration
-        executors are not installed; the exact plane error is shown here instead of pretending that
-        a migration started.
+        {{ t('containerMigration.plan.body') }}
       </p>
       <form
         style="
@@ -893,40 +920,52 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
         @submit.prevent="submitPlan"
       >
         <label class="dlg-field"
-          >Target cell
-          <UiSelect v-model="targetCellId" aria-label="Target cell" data-target-cell>
-            <option value="" disabled>Choose a cell</option>
+          >{{ t('containerMigration.plan.targetCell') }}
+          <UiSelect
+            v-model="targetCellId"
+            :aria-label="t('containerMigration.plan.targetCell')"
+            data-target-cell
+          >
+            <option value="" disabled>{{ t('containerMigration.plan.chooseCell') }}</option>
             <option v-for="cell in targetCells" :key="cell.cellId" :value="cell.cellId">{{
               cell.cellId
             }}</option>
           </UiSelect>
         </label>
         <label class="dlg-field"
-          >Cutover
-          <UiSelect v-model="cutoverMode" aria-label="Cutover mode" data-cutover-mode>
-            <option value="manual">manual confirmation</option>
-            <option value="automatic">automatic when verified</option>
+          >{{ t('containerMigration.plan.cutover') }}
+          <UiSelect
+            v-model="cutoverMode"
+            :aria-label="t('containerMigration.plan.cutoverModeAria')"
+            data-cutover-mode
+          >
+            <option value="manual">{{ t('containerMigration.plan.mode.manual') }}</option>
+            <option value="automatic">{{ t('containerMigration.plan.mode.automatic') }}</option>
           </UiSelect>
         </label>
         <label class="dlg-field"
-          >Source retention (hours)
+          >{{ t('containerMigration.plan.retention') }}
           <input
             v-model.number="sourceRetentionHours"
             class="inp mono"
             type="number"
             min="1"
             max="168"
-            aria-label="Source retention hours"
+            :aria-label="t('containerMigration.plan.retentionAria')"
             data-retention
           />
         </label>
         <div v-if="planningEndpoints.length" style="grid-column: 1 / -1" data-plan-endpoint-preview>
           <div class="sec-t" style="font-size: 12.5px; margin-bottom: 5px">
-            Public TCP endpoint preview
+            {{ t('containerMigration.plan.endpointPreview') }}
           </div>
           <table class="tbl">
             <thead
-              ><tr><th>Port</th><th>Source endpoint</th><th>Target endpoint</th></tr></thead
+              ><tr
+                ><th>{{ t('containerMigration.col.port') }}</th
+                ><th>{{ t('containerMigration.col.sourceEndpoint') }}</th
+                ><th>{{ t('containerMigration.col.targetEndpoint') }}</th></tr
+              ></thead
             >
             <tbody>
               <tr v-for="row in planningEndpoints" :key="row.portName">
@@ -936,7 +975,7 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
                 }}</td>
                 <td class="mono">
                   {{ migrationEndpointText(row.targetAddress, row.targetHostPort) }}
-                  <span class="muted">· port assigned at cutover</span>
+                  <span class="muted">· {{ t('containerMigration.portAssignedAtCutover') }}</span>
                 </td>
               </tr>
             </tbody>
@@ -946,8 +985,7 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
             style="color: var(--err); font-size: 12px; margin: 6px 0 0"
             data-target-public-tcp-missing
           >
-            The selected target does not report a public TCP pool; the plane will refuse this plan
-            until that capability exists.
+            {{ t('containerMigration.plan.targetPublicTcpMissing') }}
           </p>
           <p
             v-else-if="planningAckNeeded"
@@ -955,22 +993,25 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
             style="font-size: 12px; margin: 6px 0 0"
             data-planning-endpoint-change
           >
-            The public TCP edge address changes. Automatic cutover requires the acknowledgement
-            below before it can be armed.
+            {{ t('containerMigration.plan.endpointChange') }}
           </p>
         </div>
         <label v-if="cutoverMode === 'automatic'" class="chk-inline" style="align-self: center">
           <input
             v-model="acknowledgeAutomaticEndpointChange"
             type="checkbox"
-            aria-label="Acknowledge automatic endpoint change"
+            :aria-label="t('containerMigration.plan.automaticAckAria')"
             data-automatic-ack
           />
-          <span>Acknowledge the endpoint change if the target public TCP address differs</span>
+          <span>{{ t('containerMigration.plan.automaticAckLabel') }}</span>
         </label>
         <div style="display: flex; justify-content: flex-end; gap: 8px; grid-column: 1 / -1">
           <UiButton variant="primary" type="submit" :disabled="!canSubmitPlan" data-plan-submit>
-            {{ action.pending.value ? 'Planning…' : 'Plan migration' }}
+            {{
+              action.pending.value
+                ? t('containerMigration.plan.planning')
+                : t('containerMigration.plan.submit')
+            }}
           </UiButton>
         </div>
       </form>
@@ -980,7 +1021,7 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
         style="font-size: 12.5px; margin: 8px 0 0"
         data-no-target-cells
       >
-        No other ACTIVE cell is available as a target.
+        {{ t('containerMigration.plan.noTargetCells') }}
       </p>
       <p
         v-if="planError"
@@ -993,25 +1034,23 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
 
     <UiDialog
       :open="rollbackOpen"
-      label="Roll back migration"
+      :label="t('containerMigration.rollback.label')"
       width="480px"
       alert
       :static="action.pending.value"
       @close="closeRollback"
     >
-      <template #title>Roll back migration?</template>
+      <template #title>{{ t('containerMigration.rollback.title') }}</template>
       <form class="dlg-body" data-rollback-form @submit.prevent="submitRollback">
         <p class="muted" style="font-size: 13px; margin: 0">
-          Rollback stops migration data work, removes the target shadow once it is proven gone,
-          restarts the exact frozen deployment on the source, and keeps target volume data retained
-          rather than deleting it. This is available only before cutover.
+          {{ t('containerMigration.rollback.body') }}
         </p>
         <label class="dlg-field"
-          >Reason (optional)
+          >{{ t('containerMigration.rollback.reason') }}
           <input
             v-model="rollbackReason"
             class="inp"
-            aria-label="Rollback reason"
+            :aria-label="t('containerMigration.rollback.reasonAria')"
             maxlength="1024"
             autocomplete="off"
           />
@@ -1028,7 +1067,7 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
             type="button"
             :disabled="action.pending.value"
             @click="closeRollback"
-            >Cancel</UiButton
+            >{{ t('common.cancel') }}</UiButton
           >
           <UiButton
             variant="primary"
@@ -1036,7 +1075,11 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
             :disabled="action.pending.value"
             data-rollback-submit
           >
-            {{ action.pending.value ? 'Requesting…' : 'Request rollback' }}
+            {{
+              action.pending.value
+                ? t('containerMigration.rollback.requesting')
+                : t('containerMigration.rollback.submit')
+            }}
           </UiButton>
         </div>
       </form>
@@ -1044,26 +1087,33 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
 
     <UiDialog
       :open="cutoverOpen"
-      label="Confirm migration cutover"
+      :label="t('containerMigration.cutover.label')"
       width="min(560px, 100%)"
       alert
       :static="action.pending.value"
       @close="closeCutover"
     >
-      <template #title>Confirm cutover?</template>
+      <template #title>{{ t('containerMigration.cutover.title') }}</template>
       <form class="dlg-body" data-cutover-form @submit.prevent="submitCutover">
         <p class="muted" style="font-size: 13px; margin: 0">
-          Cutover is the point of no return: placement, hostnames and public TCP move to
-          <span class="mono">{{ migration?.targetCellId }}</span>, and rollback closes. The request
-          is bound to digest
-          <span class="mono" style="overflow-wrap: anywhere">{{
-            migration?.endpointDiffDigest
-          }}</span>; if the migration changed since this page read it, the plane refuses
-          confirmation.
+          <I18nText keypath="containerMigration.cutover.body">
+            <template #target
+              ><span class="mono">{{ migration?.targetCellId }}</span></template
+            >
+            <template #digest
+              ><span class="mono" style="overflow-wrap: anywhere">{{
+                migration?.endpointDiffDigest
+              }}</span></template
+            >
+          </I18nText>
         </p>
         <table v-if="plannedEndpoints.length" class="tbl" data-cutover-endpoint-review>
           <thead
-            ><tr><th>Port</th><th>Source</th><th>Target</th></tr></thead
+            ><tr
+              ><th>{{ t('containerMigration.col.port') }}</th
+              ><th>{{ t('containerMigration.col.source') }}</th
+              ><th>{{ t('containerMigration.col.target') }}</th></tr
+            ></thead
           >
           <tbody>
             <tr v-for="row in plannedEndpoints" :key="row.portName">
@@ -1073,7 +1123,9 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
               }}</td>
               <td class="mono">
                 {{ migrationEndpointText(row.targetAddress, row.targetHostPort) }}
-                <span v-if="row.targetPortPending" class="muted">· port assigned at cutover</span>
+                <span v-if="row.targetPortPending" class="muted"
+                  >· {{ t('containerMigration.portAssignedAtCutover') }}</span
+                >
               </td>
             </tr>
           </tbody>
@@ -1082,12 +1134,11 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
           <input
             v-model="acknowledgeCutoverEndpointChange"
             type="checkbox"
-            aria-label="Acknowledge endpoint change"
+            :aria-label="t('containerMigration.cutover.ackAria')"
             data-cutover-ack
           />
           <span>
-            I acknowledge that the public TCP edge address changes. The exact target host port is
-            assigned during cutover and recorded in the migration evidence.
+            {{ t('containerMigration.cutover.ackLabel') }}
           </span>
         </label>
         <p
@@ -1102,7 +1153,7 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
             type="button"
             :disabled="action.pending.value"
             @click="closeCutover"
-            >Cancel</UiButton
+            >{{ t('common.cancel') }}</UiButton
           >
           <UiButton
             variant="primary"
@@ -1111,7 +1162,11 @@ const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocal
               action.pending.value || (endpointAckNeeded && !acknowledgeCutoverEndpointChange)
             "
             data-cutover-submit
-            >{{ action.pending.value ? 'Confirming…' : 'Confirm cutover' }}</UiButton
+            >{{
+              action.pending.value
+                ? t('containerMigration.cutover.confirming')
+                : t('containerMigration.confirmCutover')
+            }}</UiButton
           >
         </div>
       </form>

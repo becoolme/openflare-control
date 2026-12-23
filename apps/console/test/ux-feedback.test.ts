@@ -44,7 +44,7 @@ describe('ux feedback: components', () => {
     expect(s).toContain('resetReview()')
     // An edit made while the review request is in flight must not inherit
     // the revision returned for the previous text.
-    expect(s).toContain('Input changed during review — review it again before deploying.')
+    expect(s).toContain("t('composeImport.inputChanged')")
   })
 
   it('renders a failed migration as an error, not a neutral note', () => {

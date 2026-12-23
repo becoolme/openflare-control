@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
 import { onBeforeUnmount } from 'vue'
 import {
   composeDiffValue,
@@ -20,6 +21,7 @@ const emit = defineEmits<{
   'busy-change': [busy: boolean]
 }>()
 const action = useAction()
+const { t } = useI18n()
 watch(action.pending, (busy) => emit('busy-change', busy), { immediate: true, flush: 'sync' })
 onBeforeUnmount(() => {
   if (action.pending.value) emit('busy-change', false)
@@ -77,14 +79,14 @@ async function review() {
             environment: environment.value,
           },
         }),
-      { success: 'Compose file reviewed' }
+      { success: t('composeImport.toast.reviewed') }
     )
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
     return
   }
   if (result === undefined) {
-    error.value = action.error.value ?? 'Review failed'
+    error.value = action.error.value ?? t('composeImport.reviewFailed')
     return
   }
   // The operator may have edited the input while the review was in flight;
@@ -94,7 +96,7 @@ async function review() {
     project.value !== reviewed.project ||
     environment.value !== reviewed.environment
   ) {
-    error.value = 'Input changed during review — review it again before deploying.'
+    error.value = t('composeImport.inputChanged')
     return
   }
   preview.value = result
@@ -118,7 +120,7 @@ async function deploy() {
             confirm: true,
           },
         }),
-      { success: 'Compose services deployed' }
+      { success: t('composeImport.toast.deployed') }
     )
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
@@ -126,7 +128,7 @@ async function deploy() {
     return
   }
   if (result === undefined) {
-    error.value = action.error.value ?? 'Deploy failed'
+    error.value = action.error.value ?? t('composeImport.deployFailed')
     const detail = action.errorDetail.value
     revisionChanged.value =
       detail?.code === 'OF_COMPOSE_REVISION_MISMATCH' ||
@@ -139,10 +141,13 @@ async function deploy() {
 }
 
 function changeSummary(service: ComposePreviewService): string {
-  if (service.action === 'conflict') return 'already deployed — rename or remove it before import'
-  if (service.action === 'resume')
-    return 'belongs to this exact revision — deploy adopts it instead of conflicting'
-  return 'new service'
+  if (service.action === 'conflict') return t('composeImport.change.conflict')
+  if (service.action === 'resume') return t('composeImport.change.resume')
+  return t('composeImport.change.new')
+}
+
+function counted(key: string, count: number): string {
+  return t(`composeImport.${key}.${count === 1 ? 'one' : 'many'}`, { count })
 }
 </script>
 
@@ -151,44 +156,42 @@ function changeSummary(service: ComposePreviewService): string {
     <div class="ch-h">
       <span class="t">docker-compose.yml</span>
       <UiBadge v-if="preview" :tone="preview.canDeploy ? 'ok' : 'warn'" dot>
-        {{ preview.services.length }} service{{ preview.services.length === 1 ? '' : 's' }}
+        {{ counted('services', preview.services.length) }}
       </UiBadge>
     </div>
     <p class="csf-hint" style="margin-top: 0">
-      Paste a compose file. The plane normalizes ports, volumes, env, health checks and
-      dependencies, and reports anything it cannot run instead of dropping it. Nothing is deployed
-      until you review and confirm the same revision.
+      {{ t('composeImport.intro') }}
     </p>
     <label class="csf-f">
-      <span class="csf-l">Compose file</span>
+      <span class="csf-l">{{ t('composeImport.composeFile') }}</span>
       <textarea
         v-model="text"
         class="inp mono"
         rows="14"
         spellcheck="false"
-        aria-label="Compose file"
+        :aria-label="t('composeImport.composeFile')"
         placeholder='services:&#10;  web:&#10;    image: nginx:1.27&#10;    ports: ["8080:80"]'
         data-compose-text
       />
     </label>
     <div class="csf-row">
       <label class="csf-f">
-        <span class="csf-l">Project</span>
+        <span class="csf-l">{{ t('composeImport.project') }}</span>
         <input
           v-model="project"
           class="inp mono"
-          placeholder="from compose name"
-          aria-label="Project"
+          :placeholder="t('composeImport.projectPlaceholder')"
+          :aria-label="t('composeImport.project')"
           data-compose-project
         />
       </label>
       <label class="csf-f">
-        <span class="csf-l">Environment</span>
+        <span class="csf-l">{{ t('composeImport.environment') }}</span>
         <input
           v-model="environment"
           class="inp mono"
           placeholder="production"
-          aria-label="Environment"
+          :aria-label="t('composeImport.environment')"
           data-compose-environment
         />
       </label>
@@ -201,26 +204,29 @@ function changeSummary(service: ComposePreviewService): string {
         data-compose-import
         @click="review"
       >
-        {{ action.pending.value ? 'Reviewing…' : 'Review import' }}
+        {{ action.pending.value ? t('composeImport.reviewing') : t('composeImport.reviewImport') }}
       </UiButton>
     </div>
   </section>
 
   <UiBanner v-if="error" tone="err" icon="warn" role="alert" data-compose-error>
     {{ error }}
-    <template v-if="revisionChanged"
-      >The file changed since review — review it again before deploying.</template
-    >
+    <template v-if="revisionChanged">{{ t('composeImport.revisionChanged') }}</template>
   </UiBanner>
 
   <section v-if="deployed" class="card csf-sec" data-compose-deployed>
     <div class="ch-h"
-      ><span class="t">Deployed from compose</span><UiBadge tone="ok" dot>done</UiBadge></div
+      ><span class="t">{{ t('composeImport.deployedTitle') }}</span
+      ><UiBadge tone="ok" dot>{{ t('composeImport.done') }}</UiBadge></div
     >
     <p class="csf-hint" style="margin-top: 0">
-      Created in
-      <span class="mono">{{ deployed.compose.project }}/{{ deployed.compose.environment }}</span
-      >. Add an HTTP domain on each app to serve HTTP; compose ports are imported as raw TCP.
+      <I18nText keypath="composeImport.deployedBody">
+        <template #target
+          ><span class="mono"
+            >{{ deployed.compose.project }}/{{ deployed.compose.environment }}</span
+          ></template
+        >
+      </I18nText>
     </p>
     <ul style="margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px">
       <li v-for="service in deployed.services" :key="service.name">
@@ -233,29 +239,37 @@ function changeSummary(service: ComposePreviewService): string {
         >
           {{ service.name }}
         </NuxtLink>
-        <span class="dim sm"> deployed</span>
+        <span class="dim sm"> {{ t('composeImport.deployed') }}</span>
       </li>
     </ul>
     <p v-if="deployed.skippedServices.length" class="csf-hint">
-      Skipped compose profiles: <span class="mono">{{ deployed.skippedServices.join(', ') }}</span>
+      <I18nText keypath="composeImport.skippedProfiles">
+        <template #profiles
+          ><span class="mono">{{ deployed.skippedServices.join(', ') }}</span></template
+        >
+      </I18nText>
     </p>
   </section>
 
   <template v-if="preview && !deployed">
     <section class="card csf-sec" data-compose-issues>
       <div class="ch-h">
-        <span class="t">Review</span>
+        <span class="t">{{ t('composeImport.review') }}</span>
         <UiBadge :tone="preview.canDeploy ? 'ok' : 'err'" dot>
-          {{ preview.canDeploy ? 'ready to deploy' : `${errors.length} blocking` }}
+          {{
+            preview.canDeploy
+              ? t('composeImport.readyToDeploy')
+              : t('composeImport.blocking', { count: errors.length })
+          }}
         </UiBadge>
       </div>
       <div class="nc-kv">
         <div
-          ><span class="muted">Revision</span
+          ><span class="muted">{{ t('composeImport.revision') }}</span
           ><span class="mono" data-compose-revision>{{ preview.revision.slice(0, 16) }}…</span></div
         >
         <div
-          ><span class="muted">Target</span
+          ><span class="muted">{{ t('composeImport.target') }}</span
           ><span class="mono"
             >{{ preview.compose.project }}/{{ preview.compose.environment }}</span
           ></div
@@ -277,7 +291,11 @@ function changeSummary(service: ComposePreviewService): string {
         </li>
       </ul>
       <p v-if="preview.skippedServices.length" class="csf-hint">
-        Skipped compose profiles: <span class="mono">{{ preview.skippedServices.join(', ') }}</span>
+        <I18nText keypath="composeImport.skippedProfiles">
+          <template #profiles
+            ><span class="mono">{{ preview.skippedServices.join(', ') }}</span></template
+          >
+        </I18nText>
       </p>
     </section>
 
@@ -290,22 +308,22 @@ function changeSummary(service: ComposePreviewService): string {
       <div class="ch-h">
         <span class="t mono">{{ service.name }}</span>
         <UiBadge :tone="service.action === 'conflict' ? 'warn' : 'ok'" dot>{{
-          service.action
+          t(`composeImport.action.${service.action}`)
         }}</UiBadge>
       </div>
       <p class="csf-hint" style="margin-top: 0">
-        {{ service.service.image }} · {{ service.service.ports.length }} port{{
-          service.service.ports.length === 1 ? '' : 's'
-        }}
-        · {{ service.service.volumes.length }} volume{{
-          service.service.volumes.length === 1 ? '' : 's'
-        }}
-        · {{ service.service.replicas }} replica{{ service.service.replicas === 1 ? '' : 's' }} ·
+        {{ service.service.image }} · {{ counted('ports', service.service.ports.length) }} ·
+        {{ counted('volumes', service.service.volumes.length) }} ·
+        {{ counted('replicas', service.service.replicas) }} ·
         {{ changeSummary(service) }}
       </p>
       <table v-if="service.changes.length" class="nc-diff">
         <thead
-          ><tr><th>Field</th><th>Deployed</th><th>After import</th></tr></thead
+          ><tr
+            ><th>{{ t('composeImport.col.field') }}</th
+            ><th>{{ t('composeImport.col.deployed') }}</th
+            ><th>{{ t('composeImport.col.afterImport') }}</th></tr
+          ></thead
         >
         <tbody>
           <tr
@@ -319,22 +337,21 @@ function changeSummary(service: ComposePreviewService): string {
           </tr>
         </tbody>
       </table>
-      <p v-else-if="service.action === 'conflict'" class="csf-hint"
-        >The deployed spec matches this service, but import never updates an existing container.</p
-      >
-      <p v-else-if="service.action === 'resume'" class="csf-hint"
-        >This container belongs to the same compose revision; deploying adopts it instead of
-        conflicting, then creates only the services still missing.</p
-      >
+      <p v-else-if="service.action === 'conflict'" class="csf-hint">{{
+        t('composeImport.conflictMatch')
+      }}</p>
+      <p v-else-if="service.action === 'resume'" class="csf-hint">{{
+        t('composeImport.resumeNote')
+      }}</p>
       <div class="nc-kv" style="margin-top: 10px">
         <div
-          ><span class="muted">Ports</span
+          ><span class="muted">{{ t('composeImport.kv.ports') }}</span
           ><span class="mono">{{
             service.service.ports.map((p) => `${p.containerPort}/tcp`).join(', ') || '—'
           }}</span></div
         >
         <div
-          ><span class="muted">Env names</span
+          ><span class="muted">{{ t('composeImport.kv.envNames') }}</span
           ><span class="mono">{{
             [
               ...service.service.env.map((e) => e.name),
@@ -343,13 +360,13 @@ function changeSummary(service: ComposePreviewService): string {
           }}</span></div
         >
         <div v-if="service.service.volumes.length"
-          ><span class="muted">Volumes</span
+          ><span class="muted">{{ t('composeImport.kv.volumes') }}</span
           ><span class="mono">{{
             service.service.volumes.map((v) => `${v.name}:${v.mountPath}`).join(', ')
           }}</span></div
         >
         <div v-if="service.service.dependsOn.length"
-          ><span class="muted">Depends on</span
+          ><span class="muted">{{ t('composeImport.kv.dependsOn') }}</span
           ><span class="mono">{{
             service.service.dependsOn.map((d) => d.service).join(', ')
           }}</span></div
@@ -366,19 +383,22 @@ function changeSummary(service: ComposePreviewService): string {
           data-compose-confirm-input
         />
         <span>
-          I reviewed revision <span class="mono">{{ preview.revision.slice(0, 16) }}…</span> and
-          want to deploy {{ preview.services.length }} service{{
-            preview.services.length === 1 ? '' : 's'
-          }}
-          to
-          <span class="mono">{{ preview.compose.project }}/{{ preview.compose.environment }}</span
-          >.
+          <I18nText
+            keypath="composeImport.confirm"
+            :params="{ services: counted('services', preview.services.length) }"
+          >
+            <template #revision
+              ><span class="mono">{{ preview.revision.slice(0, 16) }}…</span></template
+            >
+            <template #target
+              ><span class="mono"
+                >{{ preview.compose.project }}/{{ preview.compose.environment }}</span
+              ></template
+            >
+          </I18nText>
         </span>
       </label>
-      <p class="csf-hint"
-        >Services are created in dependency order. Existing containers with the same name block the
-        import; compose import never updates them.</p
-      >
+      <p class="csf-hint">{{ t('composeImport.orderHint') }}</p>
       <div style="display: flex; justify-content: flex-end">
         <UiButton
           variant="primary"
@@ -387,7 +407,11 @@ function changeSummary(service: ComposePreviewService): string {
           data-compose-deploy
           @click="deploy"
         >
-          {{ action.pending.value ? 'Deploying…' : `Deploy ${preview.services.length} services` }}
+          {{
+            action.pending.value
+              ? t('composeImport.deploying')
+              : t('composeImport.deployServices', { count: preview.services.length })
+          }}
         </UiButton>
       </div>
     </section>
