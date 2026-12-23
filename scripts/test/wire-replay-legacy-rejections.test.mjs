@@ -98,7 +98,7 @@ test('only the added keys are dropped from a legacy rejection', () => {
   const added = new Map([['capabilities', ['newBit']]])
   const reported = [
     issue(
-      'Unrecognized keys: "ai", "doPreDeployRestore", "mtlsCertificates", "newBit", "queueMessageRetention", "versionTrafficSplits", "workflowsQueueAdmission"'
+      'Unrecognized keys: "ai", "doExport", "doPreDeployRestore", "mtlsCertificates", "newBit", "queueMessageRetention", "versionTrafficSplits", "workflowsQueueAdmission"'
     ),
   ]
   assert.equal(sameIssues(reported, releaseAckAdditions), false)
