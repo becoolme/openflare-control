@@ -37,7 +37,7 @@ import {
   WEBHOOK_GLOBAL_RATE_LIMIT,
   WEBHOOK_RATE_LIMIT,
 } from './ingressRateLimit.js'
-import { resolveGitRunnerToken } from './gitRunnerAuth.js'
+import { gitRunnerAuthDiagnostics, resolveGitRunnerToken } from './gitRunnerAuth.js'
 import { resolveBuildRunnerToken } from './buildRunnerAuth.js'
 import {
   errorIdentityMiddleware,
@@ -390,6 +390,12 @@ export function createApp(deps: AppDeps): Hono {
       },
       ingestReaders: {
         logs: deps.logstore?.readerStatus() ?? null,
+      },
+      diagnostics: {
+        gitRunnerAuth: gitRunnerAuthDiagnostics({
+          adminToken: deps.adminToken,
+          gitRunnerToken,
+        }),
       },
     })
   )

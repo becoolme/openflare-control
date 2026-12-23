@@ -14,6 +14,15 @@ release that fixes them. A missing, stale or invalid signed feed is reported as
 Publishing, schema and key rotation are documented in
 [`docs/security/release-advisories.md`](security/release-advisories.md).
 
+## Scheduled authentication removals
+
+- **v0.22.0 — git-runner admin fallback.** Today a plane without
+  `PLANE_GIT_RUNNER_TOKEN` still accepts the master admin token on the
+  git-runner queue through the deprecated `ADMIN_FALLBACK` transition path.
+  From v0.22.0 that path is removed and the scoped token is required. Custom
+  deployments must configure distinct plane and runner credentials before
+  upgrading; all-in-one installations already generate and mount them.
+
 ## Architecture
 
 ```

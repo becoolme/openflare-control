@@ -11,6 +11,41 @@ export interface GitRunnerAuthConfig {
 
 export type GitRunnerAuthMethod = 'RUNNER_TOKEN' | 'ADMIN_FALLBACK'
 
+export const GIT_RUNNER_ADMIN_FALLBACK_REMOVAL_VERSION = 'v0.22.0'
+
+export interface GitRunnerAuthDiagnostics {
+  scopedTokenConfigured: boolean
+  adminFallbackActive: boolean
+  adminFallbackRemovalVersion: typeof GIT_RUNNER_ADMIN_FALLBACK_REMOVAL_VERSION
+  warning: string | null
+}
+
+export function gitRunnerAdminFallbackWarning(): string {
+  return (
+    'PLANE_GIT_RUNNER_TOKEN is not configured; git-runner endpoints accept the master admin token ' +
+    `through the deprecated ADMIN_FALLBACK authentication path. ADMIN_FALLBACK is scheduled for removal in ${GIT_RUNNER_ADMIN_FALLBACK_REMOVAL_VERSION}; ` +
+    'configure a distinct scoped git-runner token before upgrading.'
+  )
+}
+
+export function gitRunnerAuthDiagnostics(config: GitRunnerAuthConfig): GitRunnerAuthDiagnostics {
+  const adminFallbackActive = !config.gitRunnerToken && Boolean(config.adminToken)
+  return {
+    scopedTokenConfigured: Boolean(config.gitRunnerToken),
+    adminFallbackActive,
+    adminFallbackRemovalVersion: GIT_RUNNER_ADMIN_FALLBACK_REMOVAL_VERSION,
+    warning: adminFallbackActive ? gitRunnerAdminFallbackWarning() : null,
+  }
+}
+
+export function warnIfGitRunnerAdminFallbackActive(
+  config: GitRunnerAuthConfig,
+  warn: (message: string) => void
+): void {
+  const warning = gitRunnerAuthDiagnostics(config).warning
+  if (warning) warn(`[plane] ${warning}`)
+}
+
 /** Resolve the optional plane-side runner credential file-first. */
 export function resolveGitRunnerToken(configured?: string): string | undefined {
   if (configured !== undefined) return configured === '' ? undefined : configured
@@ -43,7 +78,8 @@ export function assertGitRunnerTokenIsDistinct(config: GitRunnerAuthConfig): voi
  * Explicit transition policy: once PLANE_GIT_RUNNER_TOKEN is configured it is
  * the only credential accepted here (even the admin bearer is rejected). When
  * it is absent, the admin bearer remains accepted solely so a pre-split runner
- * can be upgraded without a control-plane/runner lockstep deployment.
+ * can be upgraded without a control-plane/runner lockstep deployment. That
+ * fallback is deprecated and scheduled for removal in v0.22.0.
  */
 export function requireGitRunner(c: Context, config: GitRunnerAuthConfig): GitRunnerAuthMethod {
   const got = bearerToken(c)

@@ -55,6 +55,7 @@ import { importLegacyGitHubApp } from './githubAppImport.js'
 import { AdvisoryService, advisoryConfigFromEnv } from './advisories.js'
 import { attachPoolErrorHandler, dbPoolConfigFromEnv, dbPoolOptions } from './dbPool.js'
 import { envSecret, requireEnvSecret } from './envSecret.js'
+import { warnIfGitRunnerAdminFallbackActive } from './gitRunnerAuth.js'
 import { relyingParty } from './mfa/passkeys.js'
 import { parseReservedWorkerLabels } from './hostnames.js'
 import { parseDomainConnectConfig } from './domainConnect.js'
@@ -254,8 +255,9 @@ if (adminToken.length < 32) {
   throw new Error('PLANE_ADMIN_TOKEN must be at least 32 characters')
 }
 // PLANE_GIT_RUNNER_TOKEN_FILE is preferred by envSecret(). The scoped token is
-// optional only for the pre-split runner transition; once present it must be
-// strong and distinct because the plane refuses admin-bearer fallback.
+// optional only for the deprecated pre-split runner transition (removal target
+// v0.22.0); once present it must be strong and distinct because the plane
+// refuses admin-bearer fallback.
 const gitRunnerToken = envSecret('PLANE_GIT_RUNNER_TOKEN')
 if (gitRunnerToken) {
   if (gitRunnerToken.length < 32) {
@@ -265,6 +267,9 @@ if (gitRunnerToken) {
     throw new Error('PLANE_GIT_RUNNER_TOKEN must be distinct from PLANE_ADMIN_TOKEN')
   }
 }
+warnIfGitRunnerAdminFallbackActive({ adminToken, gitRunnerToken }, (message) =>
+  console.warn(message)
+)
 // Image builds use a third, dedicated credential scope. It is optional while
 // the feature is disabled or no runner is installed, but once configured it
 // must never collapse into either adjacent trust domain.

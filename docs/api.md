@@ -26,6 +26,14 @@ never taken from a request body.
 | POST   | `/cell-ops/ack`     | cell-op results (reference plane: accepted, none applied)           |
 | POST   | `/logs`             | worker log batches (accepted, dropped, optional fastDrain)          |
 
+## `GET /healthz`
+
+The unauthenticated liveness response also carries ingest queue state and a
+small sanitized authentication diagnostic. `diagnostics.gitRunnerAuth` reports
+whether a scoped git-runner token is configured, whether the deprecated
+`ADMIN_FALLBACK` path is active, the fallback removal version, and an operator
+warning when action is required. It never includes either credential.
+
 ## `GET /desired`
 
 Returns the stored signed envelope verbatim (the cell verifies these exact

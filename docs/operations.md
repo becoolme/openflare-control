@@ -570,9 +570,19 @@ statuses when that integration is enabled.
   explicit stable identity before it can start again. The Docker all-in-one
   installer persists the stable default `all-in-one` unless
   `OPENFLARE_GIT_RUNNER_ID` overrides it.
-- `GIT_RUNNER_TOKEN` or `GIT_RUNNER_TOKEN_FILE`: scoped plane credential. The
-  admin token is only the documented transitional fallback for planes that do
-  not yet issue scoped runner tokens.
+- `PLANE_GIT_RUNNER_TOKEN` or `PLANE_GIT_RUNNER_TOKEN_FILE`: plane-side scoped
+  runner credential. When set it must be at least 32 characters and distinct
+  from `PLANE_ADMIN_TOKEN`; the file form is preferred in compose or systemd
+  secret layouts. Leaving it unset keeps the deprecated `ADMIN_FALLBACK` path
+  alive: the plane accepts the master admin token on git-runner endpoints,
+  warns at startup, and reports the state as `diagnostics.gitRunnerAuth` on
+  `GET /healthz`. `ADMIN_FALLBACK` is scheduled for removal in v0.22.0; after
+  that removal an unset plane credential refuses git-runner authentication
+  entirely.
+- `GIT_RUNNER_TOKEN` or `GIT_RUNNER_TOKEN_FILE`: the runner's copy of that
+  scoped plane credential. The admin token is only the deprecated transitional
+  fallback for planes that do not yet issue scoped runner tokens; migrate both
+  sides to the scoped token before upgrading to v0.22.0.
 
 ## Retention
 
