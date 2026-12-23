@@ -16,6 +16,7 @@
     "seed": "tsx src/seed.ts",
     "seed:scale": "tsx src/scale/seed.ts",
     "test": "vitest run",
+    "test:db": "tsx src/testing/localTestDb.ts",
     "test:scale": "vitest run src/scale/scale.e2e.test.ts",
     "test:coverage": "vitest run --coverage",
     "maintain": "tsx src/maintain.ts",

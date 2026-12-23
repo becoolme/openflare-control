@@ -72,6 +72,22 @@ creation, persistence, and independent SQL readback. `scripts/contract-matrix-mi
 plants a success-without-write mutation in a temporary copy and requires the independent readback
 path to catch it.
 
+The plane test suite starts a disposable local database and runs against it with one command:
+
+```sh
+pnpm --filter openflare-plane test:db
+# forward vitest arguments to one file or filter:
+pnpm --filter openflare-plane test:db -- src/authz.e2e.test.ts
+```
+
+The helper uses the same digest-pinned Postgres 16 image as the CI `plane` job, waits for it to
+accept connections, runs the suite with `DATABASE_URL` pointing at the container, and removes
+the container when the run finishes.
+
+Without `DATABASE_URL`, vitest prints a trailing warning counting the skipped e2e files,
+including the authorization negative matrix (`src/authz.e2e.test.ts`) when it was skipped.
+Set `REQUIRE_DATABASE_URL=1` to turn that skip into a failed run instead.
+
 ## Real integrated R2 and worker-usage scenarios
 
 Prerequisites:
