@@ -73,10 +73,19 @@ function fakeExec({ repoDir, failUp = false, failRegistration = false } = {}) {
       if (failUp && upCount === 1) throw new Error('compose up --wait failed')
       return { stdout: '', stderr: '' }
     }
+    if (command === 'docker' && args[0] === 'compose' && args.includes('ps')) {
+      return {
+        stdout: JSON.stringify([
+          { Service: 'ext-sample', ID: 'container-sample', Name: 'project-ext-sample-1' },
+          { Service: 'unrelated', ID: 'container-unrelated', Name: 'project-unrelated-1' },
+        ]),
+        stderr: '',
+      }
+    }
     if (command === 'docker' && args[0] === 'compose' && args.includes('rm')) {
       return { stdout: '', stderr: '' }
     }
-    if (command === 'docker' && args[0] === 'rm') {
+    if (command === 'docker' && (args[0] === 'rm' || args[0] === 'stop')) {
       return { stdout: '', stderr: '' }
     }
     if (command === 'docker' && args[0] === 'exec') {
@@ -672,6 +681,45 @@ test('core update selection ignores installed extension services and preserves t
   )
   assert.equal(selected.includes('ext-sample'), false)
   assert.deepEqual(selectPullServices([...selected, 'ext-sample']), ['plane', 'console'])
+})
+
+test('remove falls back to project-scoped container enumeration when the override is gone', async () => {
+  const deployment = await makeDeployment()
+  try {
+    const install = await makeJob(deployment.stateDir, 'sample')
+    const plane = fakePlaneAdmin({ extensions: [{ id: 'sample', status: 'healthy' }] })
+    await performExtensionInstall(install.job, install.store, {
+      ...optionsFor(
+        deployment,
+        { id: 'sample', image: IMAGE_A, scopes: ['kv:read'], env: {} },
+        {
+          execTextImpl: fakeExec({ repoDir: deployment.repoDir }).execTextImpl,
+          planeAdmin: plane.admin,
+          registrationTimeoutMs: 100,
+          pollIntervalMs: 1,
+        }
+      ),
+    })
+    await rm(join(deployment.configRoot, 'extensions', 'sample', 'extension.yml'))
+
+    const remove = await makeJob(deployment.stateDir, 'sample')
+    const removeFake = fakeExec({ repoDir: deployment.repoDir })
+    await performExtensionRemove(remove.job, remove.store, {
+      ...optionsFor(
+        deployment,
+        { id: 'sample', purge: false },
+        { execTextImpl: removeFake.execTextImpl, planeAdmin: plane.admin }
+      ),
+    })
+    assert.equal((await remove.store.get(remove.job.id)).status, 'SUCCEEDED')
+    const stopCall = removeFake.calls.find((call) => call.args?.[0] === 'stop')
+    const rmCall = removeFake.calls.find((call) => call.args?.[0] === 'rm')
+    assert.deepEqual(stopCall.args, ['stop', 'container-sample'])
+    assert.deepEqual(rmCall.args, ['rm', 'container-sample'])
+    assert.ok(removeFake.calls.some((call) => call.args?.includes('--orphans=true')))
+  } finally {
+    await rm(deployment.root, { recursive: true, force: true })
+  }
 })
 
 test('failed install with revoke failure keeps cleanup metadata and redacts the token', async () => {

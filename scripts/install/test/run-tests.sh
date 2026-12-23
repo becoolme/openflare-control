@@ -11428,6 +11428,19 @@ test_ofctl_ext_delegates_to_updater() {
   test_begin 'ofctl ext install/upgrade/remove/list drive updater jobs with validated JSON'
   local root digest image_a image_b
   root=$(test_ofctl_fixture_installation ofctl-ext)
+  # Request bodies can carry registry passwords and env values; they must go
+  # over stdin instead of appearing in host/container argv.
+  local request_definition updater_script
+  request_definition=$(declare -f ofctl_updater_request)
+  if [[ $request_definition != *'exec -i'* || $request_definition != *'stdin'* ]]; then
+    test_fail 'ofctl_updater_request no longer passes request bodies via stdin'
+    return 1
+  fi
+  updater_script=$(ofctl_updater_request_script)
+  if [[ $updater_script != *"readFileSync(0, 'utf8')"* ]]; then
+    test_fail 'the embedded updater request script does not read stdin bodies'
+    return 1
+  fi
   digest=$(printf 'a%.0s' {1..64})
   image_a="registry.example.test/example/ext@sha256:$digest"
   image_b="registry.example.test/example/ext@sha256:$(printf 'b%.0s' {1..64})"

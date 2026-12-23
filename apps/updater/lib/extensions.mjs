@@ -13,6 +13,7 @@ import {
   composeProfilesForEnv,
   ensureDaemonPathAlias,
   inspectDaemonMounts,
+  parseComposePs,
   resolveDaemonRepoPath,
 } from './dockerCompose.mjs'
 import { createEnvSecretRedactor } from './redaction.mjs'
@@ -326,37 +327,57 @@ function defaultAdminFactory({ options, composeCtx, execTextImpl }) {
   return createPlaneExtensionAdmin({ request })
 }
 
+async function stopAndRemoveProjectService({ composeCtx, service, execTextImpl, log }) {
+  // Enumerate through this compose project (including orphans) instead of
+  // removing a container by name: an unrelated container outside the project
+  // must never be force-removed even if it happens to share a name.
+  const ps = await composeCtx.runRaw(['ps', '--all', '--orphans=true', '--format', 'json'], {
+    timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
+  })
+  const rows = parseComposePs(String(ps.stdout ?? '')).filter((row) => row.Service === service)
+  const handles = [...new Set(rows.map((row) => row.ID ?? row.Name).filter(Boolean))]
+  if (!handles.length) {
+    await log(`cleanup: no container for ${service} was present`)
+    return false
+  }
+  try {
+    await execTextImpl('docker', ['stop', ...handles], {
+      env: composeCtx.composeEnv,
+      timeoutMs: CONTAINER_REMOVE_TIMEOUT_MS,
+    })
+  } catch (error) {
+    if (!lookedLikeMissingContainer(error)) throw error
+  }
+  await execTextImpl('docker', ['rm', ...handles], {
+    env: composeCtx.composeEnv,
+    timeoutMs: CONTAINER_REMOVE_TIMEOUT_MS,
+  })
+  await log(`cleanup: removed container(s) for ${service}`)
+  return true
+}
+
 async function stopAndRemoveService({ composeCtx, overrideFile, service, execTextImpl, log }) {
-  let removed = false
   if (composeCtx && overrideFile && (await pathExists(overrideFile))) {
     try {
       await composeCtx.run(overrideFile, ['rm', '-f', '-s', service], {
         timeoutMs: CONTAINER_REMOVE_TIMEOUT_MS,
       })
-      removed = true
       await log(`cleanup: removed service ${service}`)
+      return
     } catch (error) {
       if (!lookedLikeMissingContainer(error)) {
         await log(
-          `cleanup: compose rm for ${service} failed, falling back to docker rm: ${
+          `cleanup: compose rm for ${service} failed, enumerating project containers: ${
             error instanceof Error ? error.message : String(error)
           }`
         )
       }
     }
   }
-  if (!removed) {
-    try {
-      await execTextImpl('docker', ['rm', '-f', `openflare-${service}`], {
-        timeoutMs: CONTAINER_REMOVE_TIMEOUT_MS,
-      })
-      removed = true
-      await log(`cleanup: removed container openflare-${service}`)
-    } catch (error) {
-      if (!lookedLikeMissingContainer(error)) throw error
-      await log(`cleanup: no container for ${service} was present`)
-    }
+  if (!composeCtx?.runRaw) {
+    throw new Error(`cannot remove ${service}: compose context is unavailable`)
   }
+  await stopAndRemoveProjectService({ composeCtx, service, execTextImpl, log })
 }
 
 async function failJob(store, job, step, message) {
