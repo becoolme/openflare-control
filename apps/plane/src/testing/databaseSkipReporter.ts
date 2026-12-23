@@ -64,6 +64,7 @@ export function collectSkippedDatabaseFiles(
     try {
       source = readSource(module.moduleId)
     } catch {
+      // ignore: a module whose source cannot be read (virtual or removed mid-run) cannot be attributed to DATABASE_URL.
       continue
     }
     if (!source.includes('DATABASE_URL')) continue
