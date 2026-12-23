@@ -6,8 +6,12 @@
 log and metrics ingest writer state under `ingestWriters` and the log
 read/delete worker state under `ingestReaders.logs`, with pending/active
 queue depth, crash count and rejected-overflow count so a stuck, restarting or
-overloaded worker is visible without access to plane internals. When the
-optional Prometheus exporter is enabled, the same writer state is exported as
+overloaded worker is visible without access to plane internals.
+`diagnostics.gitRunnerAuth` exposes only sanitized git-runner authentication
+state: whether the scoped token is configured, whether the deprecated
+`ADMIN_FALLBACK` path is active, its removal version and an operator warning.
+It never includes either credential. When the optional Prometheus exporter is
+enabled, the same writer state is exported as
 `openflare_ingest_writer_*` gauges and the reader state as separate
 `openflare_ingest_reader_*` gauges. Each writer keeps at most 16 ingest write
 requests in flight or queued; overload fails the ingest with a retryable
@@ -570,9 +574,19 @@ statuses when that integration is enabled.
   explicit stable identity before it can start again. The Docker all-in-one
   installer persists the stable default `all-in-one` unless
   `OPENFLARE_GIT_RUNNER_ID` overrides it.
-- `GIT_RUNNER_TOKEN` or `GIT_RUNNER_TOKEN_FILE`: scoped plane credential. The
-  admin token is only the documented transitional fallback for planes that do
-  not yet issue scoped runner tokens.
+- `PLANE_GIT_RUNNER_TOKEN` or `PLANE_GIT_RUNNER_TOKEN_FILE`: plane-side scoped
+  runner credential. When set it must be at least 32 characters and distinct
+  from `PLANE_ADMIN_TOKEN`; the file form is preferred in compose or systemd
+  secret layouts. Leaving it unset keeps the deprecated `ADMIN_FALLBACK` path
+  alive: the plane accepts the master admin token on git-runner endpoints,
+  warns at startup, and reports the state as `diagnostics.gitRunnerAuth` on
+  `GET /healthz`. `ADMIN_FALLBACK` is scheduled for removal in v0.22.0; after
+  that removal an unset plane credential refuses git-runner authentication
+  entirely.
+- `GIT_RUNNER_TOKEN` or `GIT_RUNNER_TOKEN_FILE`: the runner's copy of that
+  scoped plane credential. The admin token is only the deprecated transitional
+  fallback for planes that do not yet issue scoped runner tokens; migrate both
+  sides to the scoped token before upgrading to v0.22.0.
 
 ## Retention
 

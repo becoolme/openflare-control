@@ -17,7 +17,7 @@ it must fail if any boundary below is widened.
 | Member API key   | `ofp_` + 48 hex                                                                                                                   | `authorizeMemberApiKey` in `admin/memberApiKeys.ts` | Personal member automation: first the exact member allow-list/current role check, then the key's optional team subset, then the `ofk_` resource-scope vocabulary. Never reaches `/api/v1/auth/*`, credential-issuing or master-only routes. It inherits the owner role's deploy-capable surface, but team-owner membership and team-policy governance is outside every member-key scope, including `*`. Membership, role, revocation, expiry and policy are re-read on every request.                   |
 | Worker token     | `ofw_` + 64 hex                                                                                                                   | `authorizeWorkerToken` in `admin/workerTokens.ts`   | Exactly one worker: `logs:read` (the per-worker `.../workers/{name}/logs` route, the cell logs route narrowed by a single own `workerId`, and the observability log reads), `metrics:read`, `code:deploy` (`deploy-source`, `deployment-state`). Paths are compared against the token's own cell/team/name. Issued, listed and revoked only with the master token; expiry is capped at 90 days.                                                                                                         |
 | Cell (runtime)   | Per-cell token (`plane_cell_tokens`)                                                                                              | `routes.ts` internal routes                         | `/api/internal/clusters/:clusterId/...` for the cell in the URL only.                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| Git runner       | `PLANE_GIT_RUNNER_TOKEN` (must differ from the admin token; when unset, the admin token is accepted as a transition fallback)     | `gitRunnerAuth.ts`                                  | Runner lease/heartbeat/complete endpoints for git build jobs.                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| Git runner       | `PLANE_GIT_RUNNER_TOKEN` (must differ from the admin token; deprecated admin fallback when unset, removal v0.22.0)                | `gitRunnerAuth.ts`                                  | Runner lease/heartbeat/complete endpoints for git build jobs.                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | Build runner     | `PLANE_BUILD_RUNNER_TOKEN` (must differ from both the admin and git-runner tokens; there is no admin fallback)                    | `buildRunnerAuth.ts`                                | Claim, heartbeat, state, context, stage-log, completion, lease-release and terminal-failure endpoints under `/api/internal/image-builds`.                                                                                                                                                                                                                                                                                                                                                               |
 | Registry shim    | Bearer token derived as an HMAC from the shared build-registry credential secret (the raw secret is never transmitted)            | `internal/buildRegistryRevisionRoutes.ts`           | Exactly `GET /api/internal/build-registry/credential-revisions/:teamId`, returning the team's current hidden-credential revision. No management principal is accepted, and the response carries no password or ciphertext.                                                                                                                                                                                                                                                                              |
 
@@ -1105,6 +1105,21 @@ same flag and the upload limits so the console and the CLI can explain the
 disabled state before attempting an upload. It needs `containers:read` or
 `containers:write`, and members reach it through the container allow-list.
 Pinned by `containerUploads.e2e.test.ts`.
+
+## Git-runner queue
+
+The internal pull-model queue endpoints under `/api/internal/git-deploy` accept
+only the dedicated `PLANE_GIT_RUNNER_TOKEN` bearer once that credential is
+configured. The scoped credential must be at least 32 characters and differ
+from the admin token at startup. While the credential is unset, the master
+admin bearer remains accepted solely through the deprecated `ADMIN_FALLBACK`
+transition path so pre-split runners can upgrade without a lockstep deployment.
+That fallback is scheduled for removal in v0.22.0; after its removal an unset
+`PLANE_GIT_RUNNER_TOKEN` refuses git-runner authentication entirely, matching
+the build runner's posture. The plane emits a startup warning and exposes the
+sanitized state as `diagnostics.gitRunnerAuth` on `GET /healthz` whenever the
+fallback is active. Pinned by `gitDeployments.e2e.test.ts` and
+`gitRunnerAuth.test.ts`.
 
 ## Image-build runner queue
 
