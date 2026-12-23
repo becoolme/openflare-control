@@ -1,6 +1,8 @@
 # Contract matrix 第三批：剩余 binding 与公开统计字段
 
-> 本文保留该批历史验收。后续 6 项 Runtime 统计实现、当前源码与实测结果见 [Runtime 真实统计](runtime-live-statistics.md)。
+> 归档说明：作为当前执行参考，本文已由 [contract-test-matrix.md](../contract-test-matrix.md) 取代；保留第三批验收历史。
+
+> 本文保留该批历史验收。后续 6 项 Runtime 统计实现、当前源码与实测结果见 [Runtime 真实统计](../runtime-live-statistics.md)。
 
 本批目标是补齐第二批剩余 10 类 binding 的基础真实调用，并为全部 200 个公开统计字段建立可执行验证义务。
 统计结果区分事件证据、元数据读回、Runtime 缺口及环境阻塞；固定 null 不会提升为事件覆盖。

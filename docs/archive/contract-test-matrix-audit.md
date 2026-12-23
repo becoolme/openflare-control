@@ -1,6 +1,8 @@
 # Contract test matrix 首批验收
 
-> 本文保留该批历史验收。后续 6 项 Runtime 统计实现、当前源码与实测结果见 [Runtime 真实统计](runtime-live-statistics.md)。
+> 归档说明：作为当前执行参考，本文已由 [contract-test-matrix.md](../contract-test-matrix.md) 取代；保留首批验收历史。
+
+> 本文保留该批历史验收。后续 6 项 Runtime 统计实现、当前源码与实测结果见 [Runtime 真实统计](../runtime-live-statistics.md)。
 
 第三批新增 10 类 binding 与全部统计字段验证义务，见 [完整实测覆盖](contract-test-matrix-complete.md)。本页保留对应阶段的结果。
 
@@ -9,7 +11,7 @@
 
 验收日期：2026-12-06。范围按用户确认的“完成文档首批及当前修复”。设计依据为
 [设计文档](contract-test-matrix-design.zh-CN.md)的“首批实施及验收”；复现命令见
-[执行说明](contract-test-matrix.md)。本文件替代早期试跑的累计结论。
+[执行说明](../contract-test-matrix.md)。本文件替代早期试跑的累计结论。
 
 ## 首批结果
 
