@@ -2,6 +2,7 @@ import { browserBindingInput } from '../../admin/browserRun.js'
 import { cloudflareDnsStatus } from '../../admin/cloudflareDns.js'
 import { createDoClassInput, doMigrationInput } from '../../admin/doClasses.js'
 import { doPreDeployListInput, doPreDeployRestoreInput } from '../../doPreDeploy.js'
+import { doExportInput } from '../../doExport.js'
 import { putFlagshipAppInput } from '../../admin/flagship.js'
 import { d1OpsInput } from '../../admin/ops.js'
 import { createR2BucketDomainInput, putR2PublicAccessInput } from '../../admin/r2Public.js'
@@ -591,6 +592,37 @@ export const storageContracts: Record<string, OperationContract> = {
     body: doPreDeployRestoreInput,
     status: 202,
     response: cellAsyncOp,
+  },
+  [`POST ${W}/durable-objects/:className/exports`]: {
+    summary: 'Export one Durable Object to a downloadable SQLite archive',
+    description:
+      'Asynchronous: names exactly one object by `name` (the `idFromName` input) or `id` (a ' +
+      '64-hex id valid for the class namespace, else 400 OF_DO_EXPORT_INVALID_ID). The plane ' +
+      'derives the storage id itself; raw names are neither sent to the cell nor stored. Poll ' +
+      '`GET /api/v1/cells/{cellId}/ops/{opId}`; the DONE result is `{bytes,sha256,incomplete,' +
+      'stop,snapshot:{epoch,seq},replayedThroughLsn,artifactRef}` where `incomplete:true` means ' +
+      'the latest cold-storage state could not be fully replayed. Then mint a download URL ' +
+      'through the sibling `exports/{opId}/download-url` route; the artifact expires one hour ' +
+      'after upload and counts against the team transfer quota. KV-only classes answer 403 ' +
+      'OF_DO_EXPORT_UNSUPPORTED. Each team may have 2 exports in flight and submit 10 per ' +
+      'minute (429 OF_RATE_LIMITED with Retry-After). Cells that do not report `doExport` ' +
+      'answer 409 before an op is minted. Audited as `durable_object.export`.',
+    body: doExportInput,
+    status: 202,
+    response: cellAsyncOp,
+  },
+  [`POST ${W}/durable-objects/:className/exports/:opId/download-url`]: {
+    summary: 'Mint a signed download URL for a finished Durable Object export',
+    description:
+      'For a DONE export operation of this worker class only, while the artifact is inside its ' +
+      'one-hour TTL and the class still exists. The returned path (a ZIP holding the SQLite ' +
+      'database) is valid until `expiresAt` (epoch seconds, at most one hour and never past ' +
+      'the artifact TTL); its expiring HMAC signature is the whole credential. The handler ' +
+      'reads no request body. Audited as `durable_object.export_download`.',
+    response: z.looseObject({
+      path: z.string(),
+      expiresAt: z.number().int(),
+    }),
   },
   [`POST ${W}/browser-binding`]: {
     summary: 'Attach or remove the singleton Browser binding',

@@ -1078,6 +1078,16 @@
       "grandfathered": true
     },
     {
+      "code": "OF_DO_EXPORT_INVALID_ID",
+      "meaning": "Durable Object id is not a valid id for the class namespace.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_DO_EXPORT_UNSUPPORTED",
+      "meaning": "Durable Object class does not support export (KV-only storage).",
+      "stability": "contract"
+    },
+    {
       "code": "OF_DO_TOMBSTONE_MAX",
       "meaning": "",
       "stability": "undecided",

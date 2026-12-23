@@ -174,6 +174,9 @@ export const OF_CELL_CAPABILITY_KEYS = [
   /** `DO_PRE_DEPLOY_SNAPSHOT_LIST` and `DO_PRE_DEPLOY_RESTORE` cell ops are
    * relayed to the host pre-deploy snapshot endpoints on this cell. */
   'doPreDeployRestore',
+  /** `DO_EXPORT` cell ops rebuild one Durable Object's SQLite database from
+   * cold storage and upload it as a transfer artifact. */
+  'doExport',
 ] as const
 
 /** Body of the non-boolean `standaloneContainersPublicTcp` capability: the

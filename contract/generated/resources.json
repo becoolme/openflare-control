@@ -1226,6 +1226,11 @@
         },
         {
           "repo": "runtime",
+          "id": "runtime.ack.doExport",
+          "source": "contract/definitions/runtime-ack-do-export-capability.v1.json"
+        },
+        {
+          "repo": "runtime",
           "id": "runtime.ack.doPreDeployRestore",
           "source": "contract/definitions/runtime-ack-do-pre-deploy-restore-capability.v1.json"
         },
@@ -4392,6 +4397,16 @@
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/{className}/pre-deploy-snapshots",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
+        },
+        {
+          "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-objects/{className}/exports",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-objects/{className}/exports/{opId}/download-url",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         }
       ],
       "bindings": [
@@ -4536,6 +4551,11 @@
           "repo": "control",
           "id": "worker-admin-typed",
           "source": "contract/definitions/worker-admin-typed.v1.json"
+        },
+        {
+          "repo": "runtime",
+          "id": "runtime.ack.doExport",
+          "source": "contract/definitions/runtime-ack-do-export-capability.v1.json"
         },
         {
           "repo": "runtime",
@@ -4769,7 +4789,15 @@
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_durable_object_classes_migrations_preview.body.transferredClasses[].to.null",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_durable_object_classes_migrations_preview.body.transferredClasses[].to.omit",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_durable_object_classes_migrations_preview.body.transferredClasses[].to.pattern-negative",
-        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_durable_object_classes_migrations_preview.body.transferredClasses[].to.wrong-type"
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_durable_object_classes_migrations_preview.body.transferredClasses[].to.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_durable_objects_className_exports.body.id.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_durable_objects_className_exports.body.id.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_durable_objects_className_exports.body.id.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_durable_objects_className_exports.body.name.below-min-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_durable_objects_className_exports.body.name.min-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_durable_objects_className_exports.body.name.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_durable_objects_className_exports.body.name.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_durable_objects_className_exports.body.name.wrong-type"
       ]
     },
     {

@@ -40,4 +40,16 @@ export const DO_CLASS_WORKER_ENTRIES: readonly StepUpCatalogEntry[] = [
     'List Durable Object pre-deploy snapshots',
     [`POST ${STEP_UP_WORKER_ROUTE}/durable-object-classes/:className/pre-deploy-snapshots`],
   ],
+  [
+    'workers.do.export',
+    'high',
+    'Export a Durable Object',
+    [`POST ${STEP_UP_WORKER_ROUTE}/durable-objects/:className/exports`],
+  ],
+  [
+    'workers.do.export.download',
+    'high',
+    'Download a Durable Object export',
+    [`POST ${STEP_UP_WORKER_ROUTE}/durable-objects/:className/exports/:opId/download-url`],
+  ],
 ]

@@ -165,6 +165,8 @@ export function opScope(input: OpAuthorizationInput): string | null {
       return 'durable-objects:read'
     case 'DO_PRE_DEPLOY_RESTORE':
       return 'durable-objects:write'
+    case 'DO_EXPORT':
+      return 'durable-objects:write'
     case 'K2_OP': {
       // Payload `op` discriminates: listing subscriptions / reading stream
       // config are reads; subscribe/unsubscribe/configure and the lease
@@ -574,6 +576,19 @@ export function staticScopeRequirement(
   ) {
     if (segments[10] === 'pre-deploy-snapshots') return anyOf(['durable-objects:read'])
     if (segments[10] === 'pre-deploy-restore') return anyOf(['durable-objects:write'])
+  }
+  // Durable Object export reads object data out of the platform, so both
+  // submission and download-URL minting need the write scope.
+  if (
+    cellPath &&
+    method === 'POST' &&
+    segments[4] === 'teams' &&
+    segments[6] === 'workers' &&
+    segments[8] === 'durable-objects' &&
+    segments[10] === 'exports' &&
+    (segments.length === 11 || (segments.length === 13 && segments[12] === 'download-url'))
+  ) {
+    return anyOf(['durable-objects:write'])
   }
 
   // Analytics SQL is a read-only operation even though submission is POST.

@@ -1352,6 +1352,33 @@ bad deploy that corrupted data, activate the known-good version when needed and
 separately restore the intended pre-deploy snapshot, using its
 `replacedVersion`/`version` pair and `snapshotAtMs` to choose the boundary.
 
+### Durable Object export
+
+`POST .../workers/{name}/durable-objects/{className}/exports` exports one
+object's SQLite database from cold storage as a ZIP (`of durable-objects
+export`). The body names exactly one object: `{name}` (the `idFromName` input)
+or `{id}` (a 64-hex id that must be valid for the class namespace, otherwise
+`400 OF_DO_EXPORT_INVALID_ID`). The plane derives the storage id itself, so
+raw names are never sent to the cell or stored; the audit event
+`durable_object.export` records the id and whether a name or id was given.
+KV-only classes answer `403 OF_DO_EXPORT_UNSUPPORTED`, and an unknown class
+`404`. Each team may have 2 exports in flight and submit 10 per rolling
+minute; beyond that the plane answers `429 OF_RATE_LIMITED` with
+`Retry-After`.
+
+The operation is asynchronous; poll `GET /api/v1/cells/{cellId}/ops/{opId}`.
+Its DONE result is `{bytes,sha256,incomplete,stop,snapshot:{epoch,seq},
+replayedThroughLsn,artifactRef}`. `incomplete:true` means the latest
+cold-storage state could not be fully replayed and the archive holds the
+newest consistent point. The plane checks the digest and size against the
+uploaded artifact before it accepts the result. Then
+`POST .../exports/{opId}/download-url` mints a signed path, audited as
+`durable_object.export_download`. The artifact counts against the team
+transfer quota and expires one hour after upload; signed URLs never outlive
+it. Both endpoints need the `durable-objects:write` scope, are high step-up
+actions, and fail with `409 OF_CELL_CAPABILITY_MISSING` unless the cell
+reports `doExport`.
+
 ### Vars, secrets, hostnames
 
 | Method         | Path                                 | Purpose                                                                   |

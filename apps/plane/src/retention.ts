@@ -56,6 +56,7 @@ import {
   type BatchedDeleteResult,
 } from './retentionBatch.js'
 import { DO_PRE_DEPLOY_CONFIRMED_RESTORE_SQL } from './doPreDeploy.js'
+import { expireDoExportArtifacts } from './doExport.js'
 
 export {
   DEFAULT_RETENTION_BUDGET_MS,
@@ -815,6 +816,9 @@ async function pruneRetentionPass(
   const browserArtifactsDeleted = browserArtifacts
     ? await pruneBrowserRunArtifacts(pool, browserArtifacts)
     : 0
+  // Expired Durable Object export rows go first so their bytes are
+  // orphans in the same transfer-artifact sweep.
+  if (d1TransferArtifacts) await expireDoExportArtifacts(pool)
   const d1TransferArtifactsDeleted = d1TransferArtifacts
     ? await pruneD1TransferArtifacts(pool, d1TransferArtifacts)
     : 0
