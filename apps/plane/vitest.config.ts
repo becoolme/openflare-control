@@ -1,8 +1,10 @@
 import { defineConfig } from 'vitest/config'
+import { DatabaseSkipSummaryReporter } from './src/testing/databaseSkipReporter.js'
 
 export default defineConfig({
   test: {
     environment: 'node',
+    reporters: ['default', new DatabaseSkipSummaryReporter()],
     // Only the sources. CI builds dist/ (with compiled *.test.js) before this
     // runs, and vitest 4 no longer excludes dist/ by default; collecting both
     // would run every e2e file twice against the same database.
