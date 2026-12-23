@@ -245,7 +245,12 @@ if ((process.env.PLANE_MIGRATE_ON_BOOT ?? '1') !== '0') {
 // the restore. Existing routers refetch once after each plane start.
 await rotateRouteIndexEpoch(pool)
 const signing = resolvePlaneSigningKey()
-const store = createPlaneStore(pool)
+// Bound once the feature resolver exists (below); a capability report that
+// lands before then is picked up by the resolver's initial refresh.
+let onCellCapabilitiesChanged = (): void => {}
+const store = createPlaneStore(pool, {
+  onCellCapabilitiesChanged: () => onCellCapabilitiesChanged(),
+})
 const retention = retentionFromEnv()
 // The admin API can publish arbitrary code to every cell, so its credential
 // must exist and carry real entropy. Cell-channel auth is per-cell
@@ -733,17 +738,33 @@ await featureFlags.refresh()
 // if the deployment environment changes.
 await featureFlags.importEnvironment({ mcpEnabled: process.env.PLANE_MCP_ENABLED !== '0' })
 let refreshingFeatures = false
-const featuresTimer = setInterval(async () => {
-  if (refreshingFeatures) return
+let featureRefreshQueued = false
+// One reload at a time; a request that arrives mid-reload queues exactly one
+// more, because the in-flight read may predate the change that asked for it.
+async function refreshFeatureFlags(): Promise<void> {
+  if (refreshingFeatures) {
+    featureRefreshQueued = true
+    return
+  }
   refreshingFeatures = true
   try {
-    await featureFlags.refresh()
-  } catch {
-    console.error('Failed to refresh feature overrides')
+    do {
+      featureRefreshQueued = false
+      try {
+        await featureFlags.refresh()
+      } catch {
+        console.error('Failed to refresh feature overrides')
+      }
+    } while (featureRefreshQueued)
   } finally {
     refreshingFeatures = false
   }
-}, 5000)
+}
+// Capability-gated features (Apps needs standaloneContainers, Image builds
+// depends on Apps) must follow a cell report immediately, not up to one timer
+// period later.
+onCellCapabilitiesChanged = () => void refreshFeatureFlags()
+const featuresTimer = setInterval(() => void refreshFeatureFlags(), 5000)
 featuresTimer.unref()
 let refreshingSettings = false
 const settingsTimer = setInterval(async () => {

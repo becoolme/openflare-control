@@ -233,7 +233,21 @@ await waitFor(
 )
 console.log(`ok capability: cell ${CELL} reports containers and standaloneContainers`)
 
-const settings = await data('GET', '/api/v1/image-builds/settings')
+// Image builds depend on the capability-gated Apps feature, and the plane
+// resolves features from a cache that follows cell reports; wait for the
+// effective state instead of reading it once.
+let settings = await data('GET', '/api/v1/image-builds/settings')
+if (settings.enabled !== true) {
+  settings = await waitFor(
+    async () => {
+      const next = await data('GET', '/api/v1/image-builds/settings')
+      return next.enabled === true ? next : null
+    },
+    'image builds enabled in this lane',
+    60_000,
+    1000
+  )
+}
 assert.equal(settings.enabled, true, 'image builds must be enabled in this lane')
 assert.ok(settings.maxUploadBytes > 0, 'upload cap reported')
 console.log(`ok settings: image builds enabled, upload cap ${settings.maxUploadBytes} bytes`)
