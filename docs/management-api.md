@@ -1561,9 +1561,28 @@ database; they are not credentials. The `session` field is included in the
 idempotency payload comparison, so reusing an `idempotencyKey` with a different
 session answers `409`.
 
-Current cells do not apply the `session` constraint to these operations yet
-(becoolme/openflare#1288). They ignore the field and execute the statement on the
-writer, so reads stay consistent but the op's `bookmark` is `null`.
+Cells on the pinned runtime (`OPENFLARE_CONTRACT_REV`, which includes
+becoolme/openflare#1290) forward `session` to the writer and report the
+commit bookmark on every `DONE` op. Plane query operations always execute on
+the writer, so a bookmark-pinned plane read returns the committed rows and a
+bookmark at or after the one it was given. Read replicas (`of-sql follower`)
+serve read-only traffic inside the cell and enforce the same contract: a
+replica answers a bookmark it covers, refuses a newer one with `409
+OF_REPLICA_STALE` so the caller falls back to the writer, refuses
+`first-primary` with `409 OF_REPLICA_PRIMARY_REQUIRED`, and rejects forged or
+foreign bookmarks with `409 OF_REPLICA_BOOKMARK_INVALID`. Cells older than
+that runtime ignore `session` and report `bookmark: null`; the reads still
+execute on the writer.
+
+`scripts/e2e-d1-sessions.mjs` proves read-your-writes end to end against a
+replicated test database: it runs the plane, a cell-controller, an `of-sql`
+writer and an `of-sql` follower from the pinned runtime, writes through the
+plane, pins reads to the returned bookmarks on both the plane and the replica,
+holds the replica behind the writer to show it refuses the newer bookmark
+instead of serving stale rows, and checks the replica serves that bookmark
+once it catches up. The `e2e-fullstack` CI job runs it on every pull request;
+see [fullstack-e2e.md](fullstack-e2e.md#d1-sessions-read-your-writes) for the
+local invocation.
 
 ### S3-compatible R2 endpoint
 

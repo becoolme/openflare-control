@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
 import { useId } from 'vue'
 import { containerInstanceLabel, type ContainerInstanceType } from '~/utils/containers'
 import {
@@ -29,6 +30,7 @@ const props = withDefaults(
   { volumeCount: 0, currentInstance: null, teamId: null, showErrors: false }
 )
 const spec = defineModel<ContainerSpecDraft>({ required: true })
+const { t } = useI18n()
 const fieldErrors = computed(() => specFieldErrors(spec.value, props.volumeCount))
 function fieldError(error: string): string {
   return props.showErrors ? error : ''
@@ -97,14 +99,16 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
 <template>
   <div class="csf">
     <section class="card csf-sec">
-      <div class="ch-h"><span class="t">Image</span></div>
+      <div class="ch-h"
+        ><span class="t">{{ t('containerSpec.image') }}</span></div
+      >
       <label class="csf-f"
-        ><span class="csf-l">Image reference</span>
+        ><span class="csf-l">{{ t('containerSpec.imageReference') }}</span>
         <input
           v-model="spec.image"
           class="inp mono"
-          placeholder="ghcr.io/acme/api:1.4 or …@sha256:…"
-          aria-label="Image reference"
+          :placeholder="t('containerSpec.imagePlaceholder')"
+          :aria-label="t('containerSpec.imageReference')"
           spellcheck="false"
           :aria-invalid="!!fieldError(fieldErrors.image)"
           :aria-describedby="fieldError(fieldErrors.image) ? fieldId('image-error') : undefined"
@@ -116,73 +120,77 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
           role="alert"
           >{{ fieldError(fieldErrors.image) }}</span
         >
-        <span class="csf-hint"
-          >Tags are resolved to a digest at deploy time; the digest is what runs.</span
-        >
+        <span class="csf-hint">{{ t('containerSpec.imageHint') }}</span>
       </label>
       <label class="csf-f"
-        ><span class="csf-l">Registry credential <span class="dim">(optional)</span></span>
+        ><span class="csf-l"
+          >{{ t('containerSpec.registryCredential') }}
+          <span class="dim">{{ t('containerSpec.optional') }}</span></span
+        >
         <UiSelect
           v-if="credentials"
           v-model="spec.imageCredentialRef"
-          aria-label="Registry credential"
+          :aria-label="t('containerSpec.registryCredential')"
         >
-          <option value="">None — public image</option>
+          <option value="">{{ t('containerSpec.credentialNone') }}</option>
           <option v-for="c in credentials" :key="c.credentialRef" :value="c.credentialRef">
             {{ c.name }} · {{ c.registry }}/{{ c.repositoryPrefix }}
           </option>
-          <option v-if="unknownRef" :value="unknownRef">{{ unknownRef }} (not found)</option>
+          <option v-if="unknownRef" :value="unknownRef">{{
+            t('containerSpec.credentialNotFound', { ref: unknownRef })
+          }}</option>
         </UiSelect>
         <UiSkeleton v-else-if="credentialsPending" height="32px" />
         <input
           v-else
           v-model="spec.imageCredentialRef"
           class="inp mono"
-          placeholder="credential ref, e.g. rc_…"
-          aria-label="Registry credential"
+          :placeholder="t('containerSpec.credentialPlaceholder')"
+          :aria-label="t('containerSpec.registryCredential')"
         />
         <span class="csf-hint"
-          >Pulls private images. The image must sit under the credential's registry and repository
-          prefix.
-          <NuxtLink class="csf-link" :to="REGISTRY_CREDENTIALS_PAGE"
-            >Manage credentials</NuxtLink
-          ></span
+          >{{ t('containerSpec.credentialHint') }}
+          <NuxtLink class="csf-link" :to="REGISTRY_CREDENTIALS_PAGE">{{
+            t('containerSpec.manageCredentials')
+          }}</NuxtLink></span
         >
       </label>
       <div class="csf-row">
         <label class="csf-f"
-          ><span class="csf-l">Command <span class="dim">(optional)</span></span
+          ><span class="csf-l"
+            >{{ t('containerSpec.command') }}
+            <span class="dim">{{ t('containerSpec.optional') }}</span></span
           ><input
             v-model="spec.command"
             class="inp mono"
-            placeholder="image default"
-            aria-label="Command"
+            :placeholder="t('containerSpec.imageDefault')"
+            :aria-label="t('containerSpec.command')"
         /></label>
         <label class="csf-f"
-          ><span class="csf-l">Args <span class="dim">(optional)</span></span
+          ><span class="csf-l"
+            >{{ t('containerSpec.args') }}
+            <span class="dim">{{ t('containerSpec.optional') }}</span></span
           ><input
             v-model="spec.args"
             class="inp mono"
-            placeholder="image default"
-            aria-label="Args"
+            :placeholder="t('containerSpec.imageDefault')"
+            :aria-label="t('containerSpec.args')"
         /></label>
       </div>
     </section>
 
     <section class="card csf-sec">
       <div class="ch-h"
-        ><span class="t">Ports</span
-        ><span class="muted" style="font-size: 12px"
-          >up to 16 · TCP ports (databases, caches) take no domain and can be exposed publicly from
-          the Overview tab</span
-        ></div
+        ><span class="t">{{ t('containerSpec.ports') }}</span
+        ><span class="muted" style="font-size: 12px">{{ t('containerSpec.portsHint') }}</span></div
       >
       <div v-for="(p, i) in spec.ports" :key="i" class="csf-row csf-port" data-port-row>
         <label class="csf-f"
-          >Name<input
+          >{{ t('containerSpec.portName')
+          }}<input
             v-model="p.name"
             class="inp mono"
-            :aria-label="`Port ${i + 1} name`"
+            :aria-label="t('containerSpec.portNameAria', { n: i + 1 })"
             :aria-invalid="!!fieldError(fieldErrors.portNames[i] ?? '')"
             :aria-describedby="
               fieldError(fieldErrors.portNames[i] ?? '')
@@ -199,11 +207,12 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
           >
         </label>
         <label class="csf-f"
-          >Container port<input
+          >{{ t('containerSpec.containerPort')
+          }}<input
             :value="p.containerPort ?? ''"
             class="inp mono"
             inputmode="numeric"
-            :aria-label="`Port ${i + 1} number`"
+            :aria-label="t('containerSpec.portNumberAria', { n: i + 1 })"
             :aria-invalid="!!fieldError(fieldErrors.portNumbers[i] ?? '')"
             :aria-describedby="
               fieldError(fieldErrors.portNumbers[i] ?? '')
@@ -221,10 +230,10 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
           >
         </label>
         <label class="csf-f" style="max-width: 120px"
-          >Protocol
+          >{{ t('containerSpec.protocol') }}
           <UiSelect
             :model-value="p.protocol ?? 'http'"
-            :aria-label="`Port ${i + 1} protocol`"
+            :aria-label="t('containerSpec.portProtocolAria', { n: i + 1 })"
             @update:model-value="p.protocol = $event as 'http' | 'tcp'"
           >
             <option value="http">http</option>
@@ -237,7 +246,7 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
           type="button"
           :disabled="spec.ports.length <= 1"
           @click="removePort(i)"
-          >Remove</UiButton
+          >{{ t('containerSpec.remove') }}</UiButton
         >
       </div>
       <p v-if="fieldError(fieldErrors.ports)" class="csf-error" role="alert">
@@ -250,14 +259,16 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
           type="button"
           :disabled="spec.ports.length >= 16"
           @click="addPort"
-          ><UiIcon name="plus" :size="12" />Add port</UiButton
+          ><UiIcon name="plus" :size="12" />{{ t('containerSpec.addPort') }}</UiButton
         ></div
       >
     </section>
 
     <section class="card csf-sec">
-      <div class="ch-h"><span class="t">Resources</span></div>
-      <div class="csf-presets" role="radiogroup" aria-label="Instance size">
+      <div class="ch-h"
+        ><span class="t">{{ t('containerSpec.resources') }}</span></div
+      >
+      <div class="csf-presets" role="radiogroup" :aria-label="t('containerSpec.instanceSize')">
         <button
           v-for="p in INSTANCE_PRESETS"
           :key="p.id"
@@ -284,7 +295,7 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
           :class="{ on: spec.instancePreset === 'custom' }"
           @click="spec.instancePreset = 'custom'"
         >
-          <span class="csf-preset-n">Current</span>
+          <span class="csf-preset-n">{{ t('containerSpec.current') }}</span>
           <span class="csf-preset-spec mono"
             ><span
               v-for="part in containerInstanceLabel(currentInstance).split(' · ')"
@@ -294,13 +305,10 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
           >
         </button>
       </div>
-      <p class="csf-hint"
-        >Disk is a quota only where the host filesystem supports it; elsewhere it is not
-        enforced.</p
-      >
+      <p class="csf-hint">{{ t('containerSpec.diskHint') }}</p>
       <div class="csf-row csf-row-top">
         <label class="csf-f"
-          >Replicas
+          >{{ t('containerSpec.replicas') }}
           <input
             v-model.number="spec.replicas"
             class="inp mono"
@@ -308,7 +316,7 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
             min="1"
             max="8"
             :disabled="volumeCount > 0"
-            aria-label="Replicas"
+            :aria-label="t('containerSpec.replicas')"
             :aria-invalid="!!fieldError(fieldErrors.replicas)"
             :aria-describedby="
               fieldError(fieldErrors.replicas) ? fieldId('replicas-error') : undefined
@@ -321,27 +329,27 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
             role="alert"
             >{{ fieldError(fieldErrors.replicas) }}</span
           >
-          <span v-if="volumeCount > 0" class="csf-hint"
-            >Fixed at 1 — a container with volumes runs one replica.</span
-          >
+          <span v-if="volumeCount > 0" class="csf-hint">{{
+            t('containerSpec.replicasFixed')
+          }}</span>
         </label>
         <label class="csf-f"
-          >Restart policy
-          <UiSelect v-model="spec.restartPolicy" aria-label="Restart policy">
-            <option value="always">Always</option>
-            <option value="onFailure">On failure</option>
+          >{{ t('containerSpec.restartPolicy') }}
+          <UiSelect v-model="spec.restartPolicy" :aria-label="t('containerSpec.restartPolicy')">
+            <option value="always">{{ t('containerSpec.restart.always') }}</option>
+            <option value="onFailure">{{ t('containerSpec.restart.onFailure') }}</option>
           </UiSelect>
         </label>
         <label class="csf-f"
-          >Stop timeout (s)
+          >{{ t('containerSpec.stopTimeout') }}
           <input
             :value="spec.stopTimeoutSecs ?? ''"
             class="inp mono"
             type="number"
             min="1"
             max="3600"
-            placeholder="Cell default"
-            aria-label="Stop timeout seconds"
+            :placeholder="t('containerSpec.cellDefault')"
+            :aria-label="t('containerSpec.stopTimeoutAria')"
             :aria-invalid="!!fieldError(fieldErrors.stopTimeout)"
             :aria-describedby="
               fieldError(fieldErrors.stopTimeout) ? fieldId('stop-timeout-error') : undefined
@@ -355,54 +363,55 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
             role="alert"
             >{{ fieldError(fieldErrors.stopTimeout) }}</span
           >
-          <span class="csf-hint"
-            >Grace between the image stop signal and SIGKILL when the container is replaced or
-            removed. Blank uses the cell default; raise it for slow-shutting-down databases.</span
-          >
+          <span class="csf-hint">{{ t('containerSpec.stopTimeoutHint') }}</span>
         </label>
       </div>
       <label class="csf-check">
         <input
           v-model="spec.readonlyRootfs"
           type="checkbox"
-          aria-label="Read-only root filesystem"
+          :aria-label="t('containerSpec.readonlyRootfs')"
         />
         <span class="csf-check-body">
           <span class="csf-check-t"
-            >Read-only root filesystem <UiBadge tone="ok">recommended</UiBadge></span
+            >{{ t('containerSpec.readonlyRootfs') }}
+            <UiBadge tone="ok">{{ t('containerSpec.recommended') }}</UiBadge></span
           >
           <span class="csf-hint"
-            >Writes go to volumes or the <code>/tmp</code> tmpfs. Turn off only for images that must
-            write elsewhere.</span
+            ><I18nText keypath="containerSpec.readonlyHint"
+              ><template #tmp><code>/tmp</code></template></I18nText
+            ></span
           >
         </span>
       </label>
     </section>
 
     <section class="card csf-sec">
-      <div class="ch-h"><span class="t">Health check</span></div>
+      <div class="ch-h"
+        ><span class="t">{{ t('containerSpec.healthCheck') }}</span></div
+      >
       <label class="csf-check">
         <input
           v-model="spec.healthCheck.enabled"
           type="checkbox"
-          aria-label="Enable health check"
+          :aria-label="t('containerSpec.enableHealthCheck')"
         />
-        <span>Probe the container and replace replicas that stay unhealthy</span>
+        <span>{{ t('containerSpec.healthCheckProbe') }}</span>
       </label>
       <template v-if="spec.healthCheck.enabled">
         <div class="csf-row">
           <label class="csf-f"
-            >Kind
-            <UiSelect v-model="spec.healthCheck.kind" aria-label="Health check kind">
+            >{{ t('containerSpec.kind') }}
+            <UiSelect v-model="spec.healthCheck.kind" :aria-label="t('containerSpec.kindAria')">
               <option value="http">HTTP</option>
               <option value="tcp">TCP</option>
             </UiSelect>
           </label>
           <label class="csf-f"
-            >Port
+            >{{ t('containerSpec.port') }}
             <UiSelect
               v-model="spec.healthCheck.portName"
-              aria-label="Health check port"
+              :aria-label="t('containerSpec.portAria')"
               :aria-invalid="!!fieldError(fieldErrors.healthCheckPort)"
               :aria-describedby="
                 fieldError(fieldErrors.healthCheckPort) ? fieldId('health-port-error') : undefined
@@ -419,10 +428,11 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
             >
           </label>
           <label v-if="spec.healthCheck.kind === 'http'" class="csf-f"
-            >Path<input
+            >{{ t('containerSpec.path')
+            }}<input
               v-model="spec.healthCheck.path"
               class="inp mono"
-              aria-label="Health check path"
+              :aria-label="t('containerSpec.pathAria')"
               :aria-invalid="!!fieldError(fieldErrors.healthCheckPath)"
               :aria-describedby="
                 fieldError(fieldErrors.healthCheckPath) ? fieldId('health-path-error') : undefined
@@ -439,12 +449,13 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
         </div>
         <div class="csf-row">
           <label class="csf-f"
-            >Interval (s)<input
+            >{{ t('containerSpec.interval')
+            }}<input
               v-model.number="spec.healthCheck.intervalSecs"
               class="inp mono"
               type="number"
               min="1"
-              aria-label="Health check interval"
+              :aria-label="t('containerSpec.intervalAria')"
               :aria-invalid="!!fieldError(fieldErrors.healthCheckInterval)"
               :aria-describedby="
                 fieldError(fieldErrors.healthCheckInterval)
@@ -461,12 +472,13 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
             ></label
           >
           <label class="csf-f"
-            >Timeout (s)<input
+            >{{ t('containerSpec.timeout')
+            }}<input
               v-model.number="spec.healthCheck.timeoutSecs"
               class="inp mono"
               type="number"
               min="1"
-              aria-label="Health check timeout"
+              :aria-label="t('containerSpec.timeoutAria')"
               :aria-invalid="!!fieldError(fieldErrors.healthCheckTimeout)"
               :aria-describedby="
                 fieldError(fieldErrors.healthCheckTimeout)
@@ -483,12 +495,13 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
             ></label
           >
           <label class="csf-f"
-            >Retries<input
+            >{{ t('containerSpec.retries')
+            }}<input
               v-model.number="spec.healthCheck.retries"
               class="inp mono"
               type="number"
               min="1"
-              aria-label="Health check retries"
+              :aria-label="t('containerSpec.retriesAria')"
               :aria-invalid="!!fieldError(fieldErrors.healthCheckRetries)"
               :aria-describedby="
                 fieldError(fieldErrors.healthCheckRetries)
@@ -505,12 +518,13 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
             ></label
           >
           <label class="csf-f"
-            >Start period (s)<input
+            >{{ t('containerSpec.startPeriod')
+            }}<input
               v-model.number="spec.healthCheck.startPeriodSecs"
               class="inp mono"
               type="number"
               min="0"
-              aria-label="Health check start period"
+              :aria-label="t('containerSpec.startPeriodAria')"
               :aria-invalid="!!fieldError(fieldErrors.healthCheckStartPeriod)"
               :aria-describedby="
                 fieldError(fieldErrors.healthCheckStartPeriod)

@@ -23,19 +23,19 @@ watch([name, activeCell, () => route.query.team], () => void refresh(), { immedi
 const container = computed(() => detail.value?.container ?? null)
 const tabs = computed(() =>
   [
-    { label: 'Overview', name: 'apps-name', path: '' },
+    { label: t('appDetail.tab.overview'), name: 'apps-name', path: '' },
     ...(container.value?.stack?.id
       ? [{ label: t('apps.catalog.stack.servicesTitle'), name: 'apps-name-services', path: '/services' }]
       : []),
-    { label: 'Deployments', name: 'apps-name-deployments', path: '/deployments' },
-    { label: 'Metrics', name: 'apps-name-metrics', path: '/metrics' },
-    { label: 'Logs', name: 'apps-name-logs', path: '/logs' },
-    { label: 'Variables', name: 'apps-name-variables', path: '/variables' },
-    { label: 'Domains', name: 'apps-name-domains', path: '/domains' },
+    { label: t('appDetail.tab.deployments'), name: 'apps-name-deployments', path: '/deployments' },
+    { label: t('nav.Metrics'), name: 'apps-name-metrics', path: '/metrics' },
+    { label: t('nav.Logs'), name: 'apps-name-logs', path: '/logs' },
+    { label: t('appDetail.tab.variables'), name: 'apps-name-variables', path: '/variables' },
+    { label: t('appDetail.tab.domains'), name: 'apps-name-domains', path: '/domains' },
     { label: t('nav.Security'),name:'apps-name-security',path:'/security'},
-    { label: 'Volumes', name: 'apps-name-volumes', path: '/volumes' },
-    { label: 'Migration', name: 'apps-name-migration', path: '/migration' },
-    { label: 'Settings', name: 'apps-name-settings', path: '/settings' },
+    { label: t('appDetail.tab.volumes'), name: 'apps-name-volumes', path: '/volumes' },
+    { label: t('appDetail.tab.migration'), name: 'apps-name-migration', path: '/migration' },
+    { label: t('nav.Settings'), name: 'apps-name-settings', path: '/settings' },
   ].map((tab) => ({ ...tab, to: container.value ? standalonePath(container.value, tab.path) : APPS_PAGE }))
 )
 const host = computed(() => canonicalStandaloneHostname(container.value))
@@ -44,21 +44,21 @@ const { copy } = useCopy()
 
 <template>
   <div class="wrap" style="display: flex; flex-direction: column; gap: 18px">
-    <UiSkeletonPage v-if="(pending || cellResolving) && !detail" label="Loading app…" />
+    <UiSkeletonPage v-if="(pending || cellResolving) && !detail" :label="t('appDetail.loading')" />
     <div v-else-if="unsupported" style="padding: 30px 0">
-      <h1 style="font-size: 20px; margin: 0 0 8px">Apps unavailable</h1>
-      <p class="muted" style="font-size: 13.5px">Cell <span class="mono">{{ activeCell }}</span> does not support apps yet.</p>
-      <NuxtLink class="lnk" :to="APPS_PAGE" style="font-size: 13.5px">← Back to apps</NuxtLink>
+      <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('appDetail.unsupportedTitle') }}</h1>
+      <p class="muted" style="font-size: 13.5px"><I18nText keypath="appDetail.unsupportedBody"><template #cell><span class="mono">{{ activeCell }}</span></template></I18nText></p>
+      <NuxtLink class="lnk" :to="APPS_PAGE" style="font-size: 13.5px">{{ t('appDetail.backToApps') }}</NuxtLink>
     </div>
     <div v-else-if="notFound" style="padding: 30px 0">
-      <h1 style="font-size: 20px; margin: 0 0 8px">App not found</h1>
-      <p class="muted" style="font-size: 13.5px">No app named <span class="mono">{{ name }}</span> exists on cell <span class="mono">{{ activeCell }}</span>. It may have been deleted.</p>
-      <NuxtLink class="lnk" :to="APPS_PAGE" style="font-size: 13.5px">← Back to apps</NuxtLink>
+      <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('appDetail.notFoundTitle') }}</h1>
+      <p class="muted" style="font-size: 13.5px"><I18nText keypath="appDetail.notFoundBody"><template #name><span class="mono">{{ name }}</span></template><template #cell><span class="mono">{{ activeCell }}</span></template></I18nText></p>
+      <NuxtLink class="lnk" :to="APPS_PAGE" style="font-size: 13.5px">{{ t('appDetail.backToApps') }}</NuxtLink>
     </div>
     <div v-else-if="error" role="alert" style="padding: 30px 0; color: var(--err); display: flex; flex-wrap: wrap; gap: 10px; align-items: center">
-      <span>Could not load this app.</span>
+      <span>{{ t('appDetail.loadError') }}</span>
       <span>{{ error }}</span>
-      <UiButton variant="secondary" size="sm" :disabled="pending" @click="refresh()">Retry</UiButton>
+      <UiButton variant="secondary" size="sm" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton>
     </div>
     <template v-else-if="container">
       <div class="wk-head">
@@ -70,12 +70,12 @@ const { copy } = useCopy()
               <UiBadge :tone="containerStatusTone(container.status)" dot>{{ container.status }}</UiBadge>
               <UiBadge tone="neu" :data-source="appSource(container)">{{ appSource(container) }}</UiBadge>
               <UiBadge v-if="container.template" tone="info" data-template>{{ container.template.id }} {{ container.template.major }}</UiBadge>
-              <UiBadge v-if="isInternal(container.hostnames)" tone="neu" data-internal>Internal</UiBadge>
+              <UiBadge v-if="isInternal(container.hostnames)" tone="neu" data-internal>{{ t('apps.internal') }}</UiBadge>
             </div>
             <div style="font-family: 'Geist Mono', monospace; font-size: 12.5px; color: var(--t3); margin-top: 6px; display: flex; gap: 8px; align-items: center; white-space: nowrap; overflow: hidden">
               <template v-if="host">
                 <a :href="`https://${host}`" target="_blank" rel="noopener" style="color: var(--t2); min-width: 0; overflow: hidden; text-overflow: ellipsis" :title="host">{{ host }}</a>
-                <UiIconButton icon="copy" label="Copy URL" @click="copy(`https://${host}`)" />
+                <UiIconButton icon="copy" :label="t('appDetail.copyUrl')" @click="copy(`https://${host}`)" />
                 <span class="dim">·</span>
               </template>
               <span style="overflow: hidden; text-overflow: ellipsis">{{ container.image }}</span>

@@ -1,0 +1,93 @@
+{
+  "schemaVersion": 1,
+  "description": "How an existing install obtains each host path docker-compose.all-in-one.yml needs but never creates itself (bind mounts with create_host_path: false and file-backed secrets) when it upgrades to this release, without operator action. Paths use ${VAR} with compose defaults stripped. scripts/test/upgrade-host-state.test.mjs keeps this file complete and consistent with compose, apps/updater/release-requirements.json, scripts/upgrade/env-sources.json, reconcile and install.sh --doctor. It is deliberately not part of release-requirements.json: older updaters parse that file with exact keys and would reject a release that added one.",
+  "sources": {
+    "required": "Listed in release-requirements.json requiredFiles (the manifest entry is named by \"manifest\"). Only for paths every supported install already has; the updater preflight failure is a last resort, not an upgrade path.",
+    "reconcile": "all-in-one-reconcile.mjs creates it add-only when absent (RECONCILED_HOST_PATHS) and never rewrites an existing one.",
+    "feature": "The path comes from an env key written only while the enabledBy switch is on; otherwise compose falls back to the placeholder shipped in the release checkout, so an install that never enabled the feature needs nothing and enabling it goes through reconfigure."
+  },
+  "paths": {
+    "${OPENFLARE_TRAEFIK_STATIC_CONFIG}": {
+      "type": "file",
+      "source": "required",
+      "manifest": "${OPENFLARE_TRAEFIK_STATIC_CONFIG}",
+      "reason": "Written by every supported install; reconcile re-renders it in place on upgrade."
+    },
+    "${OPENFLARE_TRAEFIK_DYNAMIC_DIR}": {
+      "type": "directory",
+      "source": "required",
+      "manifest": "${OPENFLARE_TRAEFIK_DYNAMIC_DIR}",
+      "reason": "Written by every supported install; reconcile publishes the dynamic routes into it."
+    },
+    "${OPENFLARE_CONFIG_ROOT}/acme-ca": {
+      "type": "directory",
+      "source": "reconcile",
+      "reason": "Traefik mounts it even when no private ACME CA is configured. The installer creates it empty; reconcile creates it for config roots that lack it."
+    },
+    "${OPENFLARE_CONFIG_ROOT}/secrets/database_url": {
+      "type": "file",
+      "source": "required",
+      "manifest": "secrets/database_url",
+      "reason": "Database credential written by every supported install; it cannot be derived without the database password and host."
+    },
+    "${OPENFLARE_CONFIG_ROOT}/secrets/postgres_password": {
+      "type": "file",
+      "source": "reconcile",
+      "reason": "Materialized from the required POSTGRES_PASSWORD when absent; an existing file is never rotated."
+    },
+    "${OPENFLARE_CONFIG_ROOT}/secrets/cloudflare_zone_api_token": {
+      "type": "file",
+      "source": "required",
+      "manifest": "secrets/cloudflare_zone_api_token",
+      "reason": "Operator-supplied Cloudflare credential written by every supported install; reconcile validates it but cannot create it."
+    },
+    "${OPENFLARE_CONFIG_ROOT}/secrets/cloudflare_dns_api_token": {
+      "type": "file",
+      "source": "required",
+      "manifest": "secrets/cloudflare_dns_api_token",
+      "reason": "Operator-supplied Cloudflare credential written by every supported install; reconcile validates it but cannot create it."
+    },
+    "${OPENFLARE_GIT_RUNNER_TOKEN_SOURCE}": {
+      "type": "file",
+      "source": "required",
+      "manifest": "secrets/git_runner_token",
+      "reason": "Git-deploy installs point it at secrets/git_runner_token, which the manifest requires while the gitdeploy profile is active; other installs use the checkout placeholder."
+    },
+    "${OPENFLARE_GITHUB_APP_PRIVATE_KEY_SOURCE}": {
+      "type": "file",
+      "source": "feature",
+      "enabledBy": "OPENFLARE_ENABLE_GIT_DEPLOY",
+      "reason": "Operator-supplied GitHub App key; present only on installs that enabled git deploy."
+    },
+    "${OPENFLARE_GITHUB_WEBHOOK_SECRET_SOURCE}": {
+      "type": "file",
+      "source": "feature",
+      "enabledBy": "OPENFLARE_ENABLE_GIT_DEPLOY",
+      "reason": "Operator-supplied webhook secret; present only on installs that enabled git deploy."
+    },
+    "${OPENFLARE_BUILD_RUNNER_TOKEN_SOURCE}": {
+      "type": "file",
+      "source": "feature",
+      "enabledBy": "OPENFLARE_ENABLE_BUILDS",
+      "reason": "Generated when image builds are enabled, together with the env key that points at it."
+    },
+    "${OPENFLARE_BUILD_REGISTRY_CREDENTIAL_SECRET_SOURCE}": {
+      "type": "file",
+      "source": "feature",
+      "enabledBy": "OPENFLARE_ENABLE_BUILDS",
+      "reason": "Generated when image builds are enabled, together with the env key that points at it."
+    },
+    "${OPENFLARE_BUILD_REGISTRY_TLS_CERT_SOURCE}": {
+      "type": "file",
+      "source": "feature",
+      "enabledBy": "OPENFLARE_ENABLE_BUILDS",
+      "reason": "Written (as a placeholder until the operator supplies TLS) when image builds are enabled, together with the env key that points at it."
+    },
+    "${OPENFLARE_BUILD_REGISTRY_TLS_KEY_SOURCE}": {
+      "type": "file",
+      "source": "feature",
+      "enabledBy": "OPENFLARE_ENABLE_BUILDS",
+      "reason": "Written (as a placeholder until the operator supplies TLS) when image builds are enabled, together with the env key that points at it."
+    }
+  }
+}

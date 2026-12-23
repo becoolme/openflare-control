@@ -13,11 +13,14 @@
  *  - cells without the d1Transfer capability fail closed server-side (409);
  *    the UI surfaces that instead of pretending the feature exists. */
 import { consoleApi, stepUpFetch, waitForOp } from '~/composables/useConsoleApi'
+import I18nText from '~/components/I18nText.vue'
+import { useI18n } from '~/composables/useI18n'
 
 const props = defineProps<{
   cell: string
   db: { database_id: string; team_id: string; cluster_id: string; name: string }
 }>()
+const { t } = useI18n()
 const base = computed(
   () =>
     `/api/v1/cells/${encodeURIComponent(props.cell)}/d1/databases/${encodeURIComponent(props.db.database_id)}`
@@ -36,12 +39,12 @@ const downloadNote = ref('')
 function parseTables(raw: string): string[] | null {
   const tables = raw
     .split(',')
-    .map((t) => t.trim())
+    .map((name) => name.trim())
     .filter(Boolean)
   if (tables.length === 0) return null
-  if (tables.length > 256) throw new Error('at most 256 tables')
-  if (new Set(tables).size !== tables.length) throw new Error('duplicate table names')
-  for (const t of tables) if (t.length > 256) throw new Error('table names must be 1-256 bytes')
+  if (tables.length > 256) throw new Error(t('d1Transfer.tooManyTables'))
+  if (new Set(tables).size !== tables.length) throw new Error(t('d1Transfer.duplicateTables'))
+  for (const name of tables) if (name.length > 256) throw new Error(t('d1Transfer.tableNameLength'))
   return tables
 }
 
@@ -62,7 +65,7 @@ async function runExport() {
     const op = await waitForOp(props.cell, submitted.opId, 5 * 60_000)
     exportPending.value = false
     if (op.status !== 'DONE') {
-      exportError.value = `export ${op.status}${op.error ? `: ${op.error}` : ''}`
+      exportError.value = t('d1Transfer.exportStatus', { status: opStatus(op) })
       return
     }
     const result = op.result as {
@@ -72,7 +75,7 @@ async function runExport() {
       artifactRef?: { opId?: string }
     } | null
     if (!result?.sha256 || !result.bytes || !result.artifactRef?.opId) {
-      exportError.value = 'export finished but the outcome is missing its artifact reference'
+      exportError.value = t('d1Transfer.exportMissingArtifact')
       return
     }
     exportDone.value = {
@@ -102,12 +105,10 @@ async function downloadExport() {
     // The signed URL is served by the plane through the console proxy like
     // every other /api path; the expiring signature is the credential.
     const res = await fetch(minted.path)
-    if (!res.ok) throw new Error(`download failed: HTTP ${res.status}`)
+    if (!res.ok) throw new Error(t('d1Transfer.downloadFailed', { status: res.status }))
     const bytes = new Uint8Array(await res.arrayBuffer())
     if (bytes.byteLength !== exportDone.value.bytes) {
-      throw new Error(
-        'downloaded byte count does not match the export outcome — refusing torn output'
-      )
+      throw new Error(t('d1Transfer.byteCountMismatch'))
     }
     // crypto.subtle exists only in secure contexts; a plain-HTTP self-hosted
     // console cannot run the browser-side digest check. Degrade honestly:
@@ -116,13 +117,10 @@ async function downloadExport() {
     if (crypto.subtle) {
       const digest = await sha256hex(bytes)
       if (digest !== exportDone.value.sha256) {
-        throw new Error(
-          'downloaded bytes do not match the cell-generated digest — refusing torn output'
-        )
+        throw new Error(t('d1Transfer.digestMismatch'))
       }
     } else {
-      downloadNote.value =
-        'browser-side sha256 verification unavailable on plain HTTP — byte count verified, plane attestation trusted'
+      downloadNote.value = t('d1Transfer.noSubtleDownload')
     }
     const blob = new Blob([bytes], { type: 'application/sql' })
     const url = URL.createObjectURL(blob)
@@ -168,11 +166,11 @@ async function runImport() {
   importError.value = ''
   importDone.value = null
   if (importFile.value.size === 0) {
-    importError.value = 'the script is empty'
+    importError.value = t('d1Transfer.scriptEmpty')
     return
   }
   if (importFile.value.size > IMPORT_CAP) {
-    importError.value = 'the script exceeds the 256 MiB transfer cap'
+    importError.value = t('d1Transfer.scriptTooLarge')
     return
   }
   importBusy.value = true
@@ -189,7 +187,9 @@ async function runImport() {
     })
     if (!uploadRes.ok) {
       const text = await uploadRes.text()
-      throw new Error(`asset upload failed: HTTP ${uploadRes.status} ${text.slice(0, 200)}`)
+      throw new Error(
+        t('d1Transfer.assetUploadFailed', { status: uploadRes.status, body: text.slice(0, 200) })
+      )
     }
     const asset = (await uploadRes.json()) as { data: { assetId: string } }
     const submitted = await consoleApi<{ opId: string }>(`${base.value}/import`, {
@@ -200,7 +200,7 @@ async function runImport() {
     const op = await waitForOp(props.cell, submitted.opId, 15 * 60_000)
     importPending.value = false
     if (op.status !== 'DONE') {
-      importError.value = `import ${op.status}${op.error ? `: ${op.error}` : ''} — the database is untouched unless the op reports DONE`
+      importError.value = t('d1Transfer.importStatus', { status: opStatus(op) })
       return
     }
     const result = op.result as { statements?: number; rowsWritten?: number } | null
@@ -260,9 +260,10 @@ const csvMarkerValid = computed(
 )
 const csvBlockedReason = computed(() => {
   if (csvFile.value === null) return ''
-  if (!csvTableValid.value) return 'Enter the target table.'
-  if (!csvMarkerValid.value) return 'Enter a NULL marker of 1–128 characters.'
-  if (csvConfirm.value !== props.db.name) return `Type ${props.db.name} to confirm the import.`
+  if (!csvTableValid.value) return t('d1Transfer.csvNeedTable')
+  if (!csvMarkerValid.value) return t('d1Transfer.csvNeedMarker')
+  if (csvConfirm.value !== props.db.name)
+    return t('d1Transfer.csvNeedConfirm', { name: props.db.name })
   return ''
 })
 
@@ -289,11 +290,11 @@ async function runCsvImport() {
   csvError.value = ''
   csvDone.value = null
   if (csvFile.value.size === 0) {
-    csvError.value = 'the CSV file is empty'
+    csvError.value = t('d1Transfer.csvEmpty')
     return
   }
   if (csvFile.value.size > IMPORT_CAP) {
-    csvError.value = 'the CSV file exceeds the 256 MiB transfer cap'
+    csvError.value = t('d1Transfer.csvTooLarge')
     return
   }
   csvBusy.value = true
@@ -313,7 +314,7 @@ async function runCsvImport() {
       body: bytes,
       credentials: 'same-origin',
     })
-    if (!uploadRes.ok) throw await responseFailure(uploadRes, 'CSV conversion failed')
+    if (!uploadRes.ok) throw await responseFailure(uploadRes, t('d1Transfer.csvConversionFailed'))
     const asset = (await uploadRes.json()) as {
       data: {
         assetId: string
@@ -324,14 +325,10 @@ async function runCsvImport() {
       }
     }
     if (asset.data.inputBytes !== bytes.byteLength) {
-      throw new Error(
-        'CSV conversion input byte count mismatch — the plane observed different bytes than were sent; refusing to execute'
-      )
+      throw new Error(t('d1Transfer.csvByteMismatch'))
     }
     if (localDigest !== null && asset.data.inputSha256 !== localDigest) {
-      throw new Error(
-        'CSV conversion input digest mismatch — the plane observed different bytes than were sent; refusing to execute'
-      )
+      throw new Error(t('d1Transfer.csvDigestMismatch'))
     }
     const submitted = await consoleApi<{ opId: string }>(`${base.value}/import`, {
       method: 'POST',
@@ -341,7 +338,7 @@ async function runCsvImport() {
     const op = await waitForOp(props.cell, submitted.opId, 15 * 60_000)
     csvPending.value = false
     if (op.status !== 'DONE') {
-      csvError.value = `CSV import ${op.status}${op.error ? `: ${op.error}` : ''}. Schema mismatches and constraint violations abort the single transaction; if the op expired or transport failed, verify database state before retrying.`
+      csvError.value = t('d1Transfer.csvImportStatus', { status: opStatus(op) })
       return
     }
     const result = op.result as { statements?: number; rowsWritten?: number } | null
@@ -362,6 +359,10 @@ async function runCsvImport() {
   }
 }
 
+/** Op status plus its error, e.g. `FAILED: no such table`. */
+const opStatus = (op: { status: string; error?: string | null }) =>
+  op.error ? `${op.status}: ${op.error}` : op.status
+
 const fmtBytes = (n: number) => {
   if (n < 1024) return `${n} B`
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KiB`
@@ -372,49 +373,55 @@ const fmtBytes = (n: number) => {
 <template>
   <div class="transfer">
     <section class="card panel">
-      <h3>Export</h3>
-      <p class="hint">
-        Stream a consistent snapshot of the database as a standard SQLite SQL script — writers keep
-        working while the dump is generated. Bytes are verified against the cell-generated sha256
-        before the download is offered.
-      </p>
+      <h3>{{ t('d1Transfer.exportTitle') }}</h3>
+      <p class="hint">{{ t('d1Transfer.exportHint') }}</p>
       <div class="row">
         <label>
-          Mode
+          {{ t('d1Transfer.mode') }}
           <select v-model="exportMode" :disabled="exportBusy">
-            <option value="full">full — schema + data</option>
-            <option value="schema">schema only</option>
-            <option value="data">data only</option>
+            <option value="full">{{ t('d1Transfer.modeFull') }}</option>
+            <option value="schema">{{ t('d1Transfer.modeSchema') }}</option>
+            <option value="data">{{ t('d1Transfer.modeData') }}</option>
           </select>
         </label>
         <label class="grow">
-          Tables (optional, comma-separated — empty exports everything)
+          {{ t('d1Transfer.tablesLabel') }}
           <input
             v-model="exportTables"
             type="text"
-            placeholder="users, orders"
+            :placeholder="t('d1Transfer.tablesPlaceholder')"
             :disabled="exportBusy"
           />
         </label>
         <button class="btn btn-p" :disabled="exportBusy" @click="runExport">
-          {{ exportPending ? 'exporting…' : exportBusy ? 'working…' : 'Run export' }}
+          {{
+            exportPending
+              ? t('d1Transfer.exporting')
+              : exportBusy
+                ? t('d1Transfer.working')
+                : t('d1Transfer.runExport')
+          }}
         </button>
       </div>
       <p v-if="exportPending" class="pending">
-        The export op is still pending — no cell has finished it yet. This page keeps waiting; the
-        op continues even if you leave.
+        {{ t('d1Transfer.exportPending') }}
       </p>
       <div v-if="exportDone" class="done">
         <p>
-          Export finished: {{ fmtBytes(exportDone.bytes) }}, {{ exportDone.tables }} table(s),
-          sha256 <code>{{ exportDone.sha256.slice(0, 16) }}…</code>
+          <I18nText
+            keypath="d1Transfer.exportDone"
+            :params="{ size: fmtBytes(exportDone.bytes), tables: exportDone.tables }"
+            ><template #sha
+              ><code>{{ exportDone.sha256.slice(0, 16) }}…</code></template
+            ></I18nText
+          >
         </p>
         <button
           class="btn btn-p"
           :disabled="downloading"
           :aria-busy="downloading"
           @click="downloadExport"
-          >{{ downloading ? 'Downloading…' : 'Download .sql' }}</button
+          >{{ downloading ? t('d1Transfer.downloading') : t('d1Transfer.downloadSql') }}</button
         >
         <p v-if="downloadNote" class="pending">{{ downloadNote }}</p>
       </div>
@@ -422,43 +429,44 @@ const fmtBytes = (n: number) => {
     </section>
 
     <section class="card panel">
-      <h3>Import CSV</h3>
+      <h3>{{ t('d1Transfer.csvTitle') }}</h3>
       <p class="hint">
-        Import rows into an <strong>existing</strong> table in ONE transaction. The first CSV record
-        must be a header whose names exactly match columns in that table; the table is never created
-        and types are never inferred from the data. Every field is submitted as text — SQLite column
-        affinity then applies its normal INSERT conversion — unless the selected exact NULL marker
-        matches. Schema mismatches and constraint violations fail the op before any row can land.
+        <I18nText keypath="d1Transfer.csvHint"
+          ><template #existing
+            ><strong>{{ t('d1Transfer.csvHintExisting') }}</strong></template
+          ></I18nText
+        >
       </p>
       <div class="row">
         <input
           type="file"
           accept=".csv,text/csv,text/plain"
+          :aria-label="t('d1Transfer.csvFileAria')"
           :disabled="csvBusy"
           @change="pickCsvFile"
         />
         <label>
-          Target table
+          {{ t('d1Transfer.targetTable') }}
           <input
             v-model="csvTable"
             type="text"
             maxlength="256"
-            placeholder="users"
+            :placeholder="t('d1Transfer.targetTablePlaceholder')"
             required
             :disabled="csvBusy"
             :aria-invalid="!csvTableValid"
           />
         </label>
         <label>
-          NULL handling
+          {{ t('d1Transfer.nullHandling') }}
           <select v-model="csvNullMode" :disabled="csvBusy">
-            <option value="none">never — empty fields stay empty text</option>
-            <option value="empty">empty fields become NULL</option>
-            <option value="marker">exact marker becomes NULL</option>
+            <option value="none">{{ t('d1Transfer.nullNone') }}</option>
+            <option value="empty">{{ t('d1Transfer.nullEmpty') }}</option>
+            <option value="marker">{{ t('d1Transfer.nullMarkerOption') }}</option>
           </select>
         </label>
         <label v-if="csvNullMode === 'marker'">
-          NULL marker
+          {{ t('d1Transfer.nullMarker') }}
           <input
             v-model="csvNullMarker"
             type="text"
@@ -470,13 +478,17 @@ const fmtBytes = (n: number) => {
         </label>
       </div>
       <p v-if="csvNullMode !== 'none'" class="hint">
-        NULL recognition is exact-field equality, including when the CSV field was quoted. Without a
-        configured marker every CSV field remains text; CSV itself has no standard NULL literal.
+        {{ t('d1Transfer.nullHint') }}
       </p>
       <div v-if="csvFile" class="row">
         <label class="grow">
-          Type <strong>{{ props.db.name }}</strong> to confirm importing
-          {{ fmtBytes(csvFile.size) }} into <strong>{{ csvTable || '…' }}</strong>
+          <I18nText keypath="d1Transfer.csvConfirm" :params="{ size: fmtBytes(csvFile.size) }"
+            ><template #name
+              ><strong>{{ props.db.name }}</strong></template
+            ><template #table
+              ><strong>{{ csvTable || '…' }}</strong></template
+            ></I18nText
+          >
           <input v-model="csvConfirm" type="text" :disabled="csvBusy" />
         </label>
         <button
@@ -485,62 +497,80 @@ const fmtBytes = (n: number) => {
           :aria-describedby="csvBlockedReason ? 'csv-blocked-reason' : undefined"
           @click="runCsvImport"
         >
-          {{ csvPending ? 'importing…' : csvBusy ? 'converting…' : 'Import CSV' }}
+          {{
+            csvPending
+              ? t('d1Transfer.importing')
+              : csvBusy
+                ? t('d1Transfer.converting')
+                : t('d1Transfer.csvTitle')
+          }}
         </button>
       </div>
       <p v-if="csvFile && csvBlockedReason" id="csv-blocked-reason" class="hint" role="status">
         {{ csvBlockedReason }}
       </p>
       <p v-if="csvPending" class="pending">
-        The CSV import op is still pending — no rows are complete unless the op acks DONE. This page
-        keeps waiting; the op continues even if you leave.
+        {{ t('d1Transfer.csvPending') }}
       </p>
       <div v-if="csvDone" class="done">
         <p>
-          CSV import finished: {{ csvDone.convertedRows }} row(s) converted into
-          {{ csvDone.columns.length }} column(s), {{ csvDone.statements }} statement(s),
-          {{ csvDone.rowsWritten }} row(s) written.
+          {{
+            t('d1Transfer.csvDone', {
+              rows: csvDone.convertedRows,
+              columns: csvDone.columns.length,
+              statements: csvDone.statements,
+              written: csvDone.rowsWritten,
+            })
+          }}
         </p>
         <p v-if="!csvDone.inputDigestVerified" class="pending">
-          Browser-side sha256 verification unavailable on plain HTTP — input byte count verified,
-          plane attestation trusted.
+          {{ t('d1Transfer.noSubtleCsv') }}
         </p>
       </div>
       <p v-if="csvError" class="error">{{ csvError }}</p>
     </section>
 
     <section class="card panel">
-      <h3>Import SQL</h3>
-      <p class="hint">
-        Apply a SQL script in ONE transaction — either every statement lands or the database is
-        untouched. Foreign keys are enforced at commit, so dumps with cyclic references load
-        cleanly. Bounded by the 256 MiB transfer cap.
-      </p>
+      <h3>{{ t('d1Transfer.sqlTitle') }}</h3>
+      <p class="hint">{{ t('d1Transfer.sqlHint') }}</p>
       <div class="row">
         <input
           type="file"
           accept=".sql,text/sql,application/sql,text/plain"
+          :aria-label="t('d1Transfer.sqlFileAria')"
           :disabled="importBusy"
           @change="pickImportFile"
         />
       </div>
       <div v-if="importFile" class="row">
         <label class="grow">
-          Type <strong>{{ props.db.name }}</strong> to confirm importing
-          {{ fmtBytes(importFile.size) }} into this database
+          <I18nText keypath="d1Transfer.sqlConfirm" :params="{ size: fmtBytes(importFile.size) }"
+            ><template #name
+              ><strong>{{ props.db.name }}</strong></template
+            ></I18nText
+          >
           <input v-model="importConfirm" type="text" :disabled="importBusy" />
         </label>
         <button class="btn btn-s danger" :disabled="!importReady" @click="runImport">
-          {{ importPending ? 'importing…' : importBusy ? 'working…' : 'Run import' }}
+          {{
+            importPending
+              ? t('d1Transfer.importing')
+              : importBusy
+                ? t('d1Transfer.working')
+                : t('d1Transfer.runImport')
+          }}
         </button>
       </div>
       <p v-if="importPending" class="pending">
-        The import op is still pending — the database is unchanged unless the op acks DONE. This
-        page keeps waiting; the op continues even if you leave.
+        {{ t('d1Transfer.sqlPending') }}
       </p>
       <p v-if="importDone" class="done">
-        Import finished: {{ importDone.statements }} statement(s),
-        {{ importDone.rowsWritten }} row(s) written.
+        {{
+          t('d1Transfer.sqlDone', {
+            statements: importDone.statements,
+            written: importDone.rowsWritten,
+          })
+        }}
       </p>
       <p v-if="importError" class="error">{{ importError }}</p>
     </section>

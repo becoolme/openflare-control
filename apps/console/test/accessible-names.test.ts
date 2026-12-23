@@ -48,7 +48,7 @@ describe('previously unlabeled controls carry an accessible name', () => {
 
   it('D1 writer database select is labeled', () => {
     const view = read('app/components/D1WriterView.vue')
-    expect(view).toContain('aria-label="D1 database"')
+    expect(view).toContain(`:aria-label="t('d1Writer.databaseAria')"`)
   })
 
   it('D1 create-table fields are labeled per column', () => {

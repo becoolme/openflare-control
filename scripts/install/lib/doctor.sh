@@ -790,6 +790,50 @@ doctor_check_host_resources() {
   done
 }
 
+# --------------------------------------------------------------- host state
+
+# Host paths docker compose needs but never creates (bind mounts with
+# create_host_path: false and file-backed secrets). scripts/upgrade/host-state.json
+# records how an upgraded install gets each one; a missing path here means
+# docker compose up fails for the service that mounts it.
+doctor_check_host_state() {
+  local root=$OPENFLARE_CONFIG_ROOT entry kind source label path missing_reconcile='' missing_required=''
+  local -a entries=(
+    "dir|reconcile|acme-ca|$root/acme-ca"
+    "file|reconcile|secrets/postgres_password|$root/secrets/postgres_password"
+    "file|required|secrets/database_url|$root/secrets/database_url"
+    "file|required|secrets/cloudflare_zone_api_token|$root/secrets/cloudflare_zone_api_token"
+    "file|required|secrets/cloudflare_dns_api_token|$root/secrets/cloudflare_dns_api_token"
+    "file|required|OPENFLARE_TRAEFIK_STATIC_CONFIG|$(doctor_env OPENFLARE_TRAEFIK_STATIC_CONFIG "${OPENFLARE_TRAEFIK_STATIC_CONFIG:-$root/config/traefik.yml}")"
+    "dir|required|OPENFLARE_TRAEFIK_DYNAMIC_DIR|$(doctor_env OPENFLARE_TRAEFIK_DYNAMIC_DIR "${OPENFLARE_TRAEFIK_DYNAMIC_DIR:-$root/config/traefik-dynamic}")"
+  )
+  if [[ ,$(doctor_env COMPOSE_PROFILES), == *,gitdeploy,* ]]; then
+    entries+=("file|required|OPENFLARE_GIT_RUNNER_TOKEN_SOURCE|$(doctor_env OPENFLARE_GIT_RUNNER_TOKEN_SOURCE "$root/secrets/git_runner_token")")
+  fi
+  for entry in "${entries[@]}"; do
+    IFS='|' read -r kind source label path <<<"$entry"
+    if [[ $kind == dir && -d $path && ! -L $path ]] || [[ $kind == file && -f $path ]]; then
+      continue
+    fi
+    if [[ $source == reconcile ]]; then
+      missing_reconcile+="${missing_reconcile:+, }$label"
+    else
+      missing_required+="${missing_required:+, }$label"
+    fi
+  done
+  if [[ -n $missing_required ]]; then
+    doctor_report FAIL host-state "missing host paths docker compose mounts: $missing_required" \
+      'restore them from a backup of the config root, or re-run ofctl install --reconfigure to rewrite them'
+  fi
+  if [[ -n $missing_reconcile ]]; then
+    doctor_report FAIL host-state "missing host paths an upgrade creates: $missing_reconcile" \
+      'the next ofctl upgrade (reconcile) creates them, or re-run ofctl install --reconfigure now'
+  fi
+  if [[ -z $missing_required && -z $missing_reconcile ]]; then
+    doctor_report PASS host-state "${#entries[@]} host paths docker compose mounts are present"
+  fi
+}
+
 # -------------------------------------------------------------------- clock
 
 doctor_check_clock() {
@@ -1494,6 +1538,7 @@ installer_doctor_run() {
     doctor_check_trust_mode
     doctor_check_standalone_public_tcp
     doctor_check_host_resources
+    doctor_check_host_state
     doctor_check_clock
     doctor_check_dns
     doctor_check_tls

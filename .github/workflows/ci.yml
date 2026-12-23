@@ -512,6 +512,7 @@ jobs:
       OF_HOST_BIN: ${{ github.workspace }}/openflare/target/debug/of-host
       CELL_CONTROLLER_BIN: ${{ github.workspace }}/openflare/target/debug/cell-controller
       OF_PROVIDER_BIN: ${{ github.workspace }}/openflare/target/debug/of-provider
+      OF_SQL_BIN: ${{ github.workspace }}/openflare/target/debug/of-sql
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: contract
@@ -532,9 +533,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: openflare
-      - name: Build the cell controller and runtime host
+      - name: Build the cell controller, runtime host and D1 SQL service
         working-directory: openflare
-        run: cargo build --locked -p cell-controller -p of-host -p of-provider --bins
+        run: cargo build --locked -p cell-controller -p of-host -p of-provider -p of-sql --bins
       - name: Fetch the pinned workerd binary
         working-directory: openflare
         run: scripts/fetch-workerd.sh --out .ci/workerd --platform linux-x64
@@ -542,6 +543,8 @@ jobs:
         run: node apps/plane/dist/migrate.js
       - name: Full-stack upload → deploy → invoke → update
         run: node scripts/e2e-fullstack.mjs
+      - name: D1 sessions read-your-writes against a replica
+        run: node scripts/e2e-d1-sessions.mjs
 
   # Full real binding/metric/R2 matrices, all-in-one regression and D1 failover
   # run in release-matrix.yml through the blocking release-security gate.

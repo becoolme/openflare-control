@@ -5,64 +5,16 @@
     "components/AdvisoryNotice.vue": {
       "template": 7
     },
-    "components/AppBuildDetection.vue": {
-      "template": 10
-    },
-    "components/AppGitImport.vue": {
-      "template": 17
-    },
-    "components/AppUploadDropZone.vue": {
-      "template": 8
-    },
-    "components/AppUploadPanel.vue": {
-      "template": 29
-    },
     "components/BrowserRunQuickActions.vue": {
       "template": 1
     },
     "components/CachePurges.vue": {
       "template": 13
     },
-    "components/ComposeImportReview.vue": {
-      "template": 20
-    },
     "components/ConfigPublication.vue": {
       "template": 1
     },
-    "components/ContainerBuildSettings.vue": {
-      "template": 8
-    },
-    "components/ContainerMigration.vue": {
-      "template": 69
-    },
-    "components/ContainerSpecForm.vue": {
-      "template": 41
-    },
     "components/CronTriggers.vue": {
-      "template": 10
-    },
-    "components/D1InsertPanel.vue": {
-      "template": 30
-    },
-    "components/D1Insights.vue": {
-      "template": 24
-    },
-    "components/D1Migrations.vue": {
-      "template": 9
-    },
-    "components/D1Settings.vue": {
-      "template": 28
-    },
-    "components/D1TableExplorer.vue": {
-      "template": 16
-    },
-    "components/D1TimeTravel.vue": {
-      "template": 57
-    },
-    "components/D1Transfer.vue": {
-      "template": 28
-    },
-    "components/D1WriterView.vue": {
       "template": 10
     },
     "components/DoAlarmsView.vue": {
@@ -70,15 +22,6 @@
     },
     "components/DoMigrations.vue": {
       "template": 26
-    },
-    "components/GitConnections.vue": {
-      "template": 24
-    },
-    "components/GitHubAppSettings.vue": {
-      "template": 1
-    },
-    "components/GitStageLogs.vue": {
-      "template": 1
     },
     "components/RuntimeSettings.vue": {
       "template": 2
@@ -140,24 +83,6 @@
     "pages/alerts.vue": {
       "template": 31
     },
-    "pages/apps/[name].vue": {
-      "template": 11
-    },
-    "pages/apps/[name]/deployments.vue": {
-      "template": 27
-    },
-    "pages/apps/[name]/index.vue": {
-      "template": 13
-    },
-    "pages/apps/[name]/metrics.vue": {
-      "template": 2
-    },
-    "pages/apps/[name]/settings.vue": {
-      "template": 23
-    },
-    "pages/apps/registry-credentials.vue": {
-      "template": 22
-    },
     "pages/audit.vue": {
       "template": 3
     },
@@ -168,9 +93,6 @@
       "template": 20
     },
     "pages/cli-auth.vue": {
-      "template": 13
-    },
-    "pages/containers/[...path].vue": {
       "template": 13
     },
     "pages/durable-objects/index.vue": {

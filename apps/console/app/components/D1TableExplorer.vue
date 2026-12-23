@@ -14,6 +14,7 @@ import {
   type D1Row,
 } from '../utils/d1'
 import { insertGuardReason, type D1Column } from '../utils/d1Insert'
+import { useI18n } from '~/composables/useI18n'
 
 const props = defineProps<{
   cell: string
@@ -27,6 +28,7 @@ const props = defineProps<{
   canWrite?: boolean
 }>()
 const emit = defineEmits<{ query: [sql: string]; inspect: [title: string, value: unknown] }>()
+const { t, locale } = useI18n()
 
 const PAGE = 50
 const view = ref<'data' | 'schema' | 'insert'>('data')
@@ -70,10 +72,15 @@ const pages = computed(() =>
 )
 const rangeLabel = computed(() => {
   if (!rows.value) return ''
-  if (rows.value.length === 0) return total.value ? `page ${page.value + 1} is empty` : '0 rows'
+  if (rows.value.length === 0)
+    return total.value ? t('d1Table.pageEmpty', { page: page.value + 1 }) : t('d1Table.zeroRows')
   const from = page.value * PAGE + 1
   const to = page.value * PAGE + rows.value.length
-  return `${from.toLocaleString('en-US')}–${to.toLocaleString('en-US')} of ${total.value === null ? '?' : total.value.toLocaleString('en-US')} rows`
+  return t('d1Table.range', {
+    from: from.toLocaleString(locale.value),
+    to: to.toLocaleString(locale.value),
+    total: total.value === null ? '?' : total.value.toLocaleString(locale.value),
+  })
 })
 const hasNext = computed(() =>
   total.value === null ? (rows.value?.length ?? 0) === PAGE : (page.value + 1) * PAGE < total.value
@@ -111,11 +118,11 @@ async function loadSchema() {
   const seq = ++schemaSeq
   schemaLoading.value = true
   schemaError.value = null
-  const t = quoteIdent(props.table)
+  const ident = quoteIdent(props.table)
   const op = await runD1Query(
     props.cell,
     props.database,
-    `PRAGMA table_info(${t}); PRAGMA index_list(${t}); PRAGMA foreign_key_list(${t}); SELECT type, sql FROM sqlite_master WHERE type IN ('table', 'view') AND name = ${quoteText(props.table)};`
+    `PRAGMA table_info(${ident}); PRAGMA index_list(${ident}); PRAGMA foreign_key_list(${ident}); SELECT type, sql FROM sqlite_master WHERE type IN ('table', 'view') AND name = ${quoteText(props.table)};`
   )
   if (seq !== schemaSeq) return
   schemaLoading.value = false
@@ -134,7 +141,7 @@ async function loadSchema() {
   }
 }
 const indexOrigin = (o: string) =>
-  o === 'pk' ? 'primary key' : o === 'u' ? 'unique constraint' : 'CREATE INDEX'
+  o === 'pk' ? t('d1Table.originPk') : o === 'u' ? t('d1Table.originUnique') : 'CREATE INDEX' // i18n-ignore: SQL statement name
 
 /** Why the Add data tab cannot be used, or null when it can. Schema-derived
  *  reasons (views, virtual tables) appear once the schema has loaded. */
@@ -193,36 +200,44 @@ function showInsertedRows() {
 </script>
 
 <template>
-  <section class="card d1x" :aria-label="`Table ${table}`">
+  <section class="card d1x" :aria-label="t('d1Table.aria', { table })">
     <div class="d1x-h">
       <span class="mono d1x-name">{{ table }}</span>
-      <UiSegmented aria-label="Table view">
-        <UiSegment :pressed="view === 'data'" @click="view = 'data'">Data</UiSegment>
-        <UiSegment :pressed="view === 'schema'" @click="view = 'schema'">Schema</UiSegment>
+      <UiSegmented :aria-label="t('d1Table.viewAria')">
+        <UiSegment :pressed="view === 'data'" @click="view = 'data'">{{
+          t('d1Table.data')
+        }}</UiSegment>
+        <UiSegment :pressed="view === 'schema'" @click="view = 'schema'">{{
+          t('d1Table.schema')
+        }}</UiSegment>
         <UiSegment
           :pressed="view === 'insert'"
           :disabled="Boolean(addGuardReason)"
           :title="addGuardReason ?? undefined"
-          :aria-label="addGuardReason ? `Add data unavailable: ${addGuardReason}` : 'Add data'"
+          :aria-label="
+            addGuardReason
+              ? t('d1Table.addDataUnavailableAria', { reason: addGuardReason })
+              : t('d1Table.addData')
+          "
           @click="view = 'insert'"
-          >Add data</UiSegment
+          >{{ t('d1Table.addData') }}</UiSegment
         >
       </UiSegmented>
       <div style="flex: 1"></div>
-      <UiButton variant="secondary" size="sm" @click="emit('query', pageSql)"
-        >Query in console</UiButton
-      >
+      <UiButton variant="secondary" size="sm" @click="emit('query', pageSql)">{{
+        t('d1Table.queryInConsole')
+      }}</UiButton>
       <UiIconButton
         icon="redo"
         :size="12"
-        label="Reload table"
+        :label="t('d1Table.reload')"
         style="width: 26px; height: 26px"
         @click="reload"
       />
     </div>
 
     <div v-if="addGuardReason" class="d1x-guard">
-      Add data is unavailable: {{ addGuardReason }}
+      {{ t('d1Table.addDataUnavailable', { reason: addGuardReason }) }}
     </div>
 
     <!-- data -->
@@ -231,7 +246,7 @@ function showInsertedRows() {
       <UiSkeletonRows v-else-if="!rows && dataLoading" :rows="4" :cols="3" />
       <template v-else-if="rows">
         <div v-if="rows.length === 0" class="muted d1x-empty">{{
-          total ? 'No rows on this page.' : 'This table has no rows.'
+          total ? t('d1Table.noRowsOnPage') : t('d1Table.noRows')
         }}</div>
         <div v-else class="d1x-scroll">
           <table class="tbl">
@@ -247,9 +262,15 @@ function showInsertedRows() {
                     type="button"
                     class="d1x-cell-btn"
                     :class="{ dim: row[c] === null }"
-                    :aria-label="`Inspect ${c} in row ${page * PAGE + i + 1}`"
-                    title="Inspect full value"
-                    @click="emit('inspect', `${c} — row ${page * PAGE + i + 1}`, row[c])"
+                    :aria-label="t('d1Table.inspectAria', { column: c, row: page * PAGE + i + 1 })"
+                    :title="t('d1Table.inspectTitle')"
+                    @click="
+                      emit(
+                        'inspect',
+                        t('d1Table.inspectHeading', { column: c, row: page * PAGE + i + 1 }),
+                        row[c]
+                      )
+                    "
                     >{{ cellText(row[c]) }}</button
                   >
                 </td>
@@ -260,16 +281,20 @@ function showInsertedRows() {
         <div class="d1x-foot">
           <span class="mono dim">{{ rangeLabel }}</span>
           <div style="flex: 1"></div>
-          <span v-if="pages" class="dim">page {{ page + 1 }} / {{ pages }}</span>
+          <span v-if="pages" class="dim">{{ t('d1Table.pageOf', { page: page + 1, pages }) }}</span>
           <UiButton
             variant="secondary"
             size="sm"
             :disabled="page === 0 || dataLoading"
             @click="go(-1)"
-            >Previous</UiButton
+            >{{ t('d1Table.previous') }}</UiButton
           >
-          <UiButton variant="secondary" size="sm" :disabled="!hasNext || dataLoading" @click="go(1)"
-            >Next</UiButton
+          <UiButton
+            variant="secondary"
+            size="sm"
+            :disabled="!hasNext || dataLoading"
+            @click="go(1)"
+            >{{ t('d1Table.next') }}</UiButton
           >
         </div>
       </template>
@@ -282,19 +307,24 @@ function showInsertedRows() {
       <div v-else class="d1x-schema">
         <div>
           <div class="d1x-sub"
-            >Columns <span class="dim">{{ schema.columns.length }}</span></div
+            >{{ t('d1Table.columns') }} <span class="dim">{{ schema.columns.length }}</span></div
           >
           <table class="tbl">
             <thead
               ><tr
-                ><th>Name</th><th>Type</th><th>Nullable</th><th>Default</th><th>Key</th></tr
+                ><th>{{ t('d1Table.colName') }}</th
+                ><th>{{ t('d1Table.colType') }}</th
+                ><th>{{ t('d1Table.colNullable') }}</th
+                ><th>{{ t('d1Table.colDefault') }}</th
+                ><th>{{ t('d1Table.colKey') }}</th></tr
               ></thead
             >
             <tbody>
               <tr v-for="c in schema.columns" :key="c.cid">
                 <td class="mono sm">{{ c.name }}</td>
                 <td class="mono sm">{{ c.type || '—' }}</td>
-                <td class="sm">{{ c.notnull ? 'NOT NULL' : 'yes' }}</td>
+                <!-- i18n-ignore: SQL constraint keyword -->
+                <td class="sm">{{ c.notnull ? 'NOT NULL' : t('d1Table.yes') }}</td>
                 <td class="mono sm">{{
                   c.dflt_value === null || c.dflt_value === undefined ? '—' : String(c.dflt_value)
                 }}</td>
@@ -311,31 +341,42 @@ function showInsertedRows() {
         </div>
         <div>
           <div class="d1x-sub"
-            >Indexes <span class="dim">{{ schema.indexes.length }}</span></div
+            >{{ t('d1Table.indexes') }} <span class="dim">{{ schema.indexes.length }}</span></div
           >
-          <div v-if="schema.indexes.length === 0" class="muted d1x-empty">No indexes.</div>
+          <div v-if="schema.indexes.length === 0" class="muted d1x-empty">{{
+            t('d1Table.noIndexes')
+          }}</div>
           <table v-else class="tbl">
             <thead
-              ><tr><th>Name</th><th>Unique</th><th>Origin</th><th>Partial</th></tr></thead
+              ><tr
+                ><th>{{ t('d1Table.colName') }}</th
+                ><th>{{ t('d1Table.colUnique') }}</th
+                ><th>{{ t('d1Table.colOrigin') }}</th
+                ><th>{{ t('d1Table.colPartial') }}</th></tr
+              ></thead
             >
             <tbody>
               <tr v-for="ix in schema.indexes" :key="ix.name">
                 <td class="mono sm">{{ ix.name }}</td>
-                <td class="sm">{{ ix.unique ? 'yes' : 'no' }}</td>
+                <td class="sm">{{ ix.unique ? t('d1Table.yes') : t('d1Table.no') }}</td>
                 <td class="sm">{{ indexOrigin(ix.origin) }}</td>
-                <td class="sm">{{ ix.partial ? 'yes' : 'no' }}</td>
+                <td class="sm">{{ ix.partial ? t('d1Table.yes') : t('d1Table.no') }}</td>
               </tr>
             </tbody>
           </table>
         </div>
         <div v-if="schema.foreignKeys.length">
           <div class="d1x-sub"
-            >Foreign keys <span class="dim">{{ schema.foreignKeys.length }}</span></div
+            >{{ t('d1Table.foreignKeys') }}
+            <span class="dim">{{ schema.foreignKeys.length }}</span></div
           >
           <table class="tbl">
             <thead
               ><tr
-                ><th>Column</th><th>References</th><th>On update</th><th>On delete</th></tr
+                ><th>{{ t('d1Table.colColumn') }}</th
+                ><th>{{ t('d1Table.colReferences') }}</th
+                ><th>{{ t('d1Table.colOnUpdate') }}</th
+                ><th>{{ t('d1Table.colOnDelete') }}</th></tr
               ></thead
             >
             <tbody>
@@ -351,7 +392,7 @@ function showInsertedRows() {
           </table>
         </div>
         <div v-if="schema.createSql">
-          <div class="d1x-sub">Definition</div>
+          <div class="d1x-sub">{{ t('d1Table.definition') }}</div>
           <pre class="dlg-pre mono d1x-ddl">{{ schema.createSql }}</pre>
         </div>
       </div>

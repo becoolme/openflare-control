@@ -44,17 +44,17 @@ describe('ux feedback: components', () => {
     expect(s).toContain('resetReview()')
     // An edit made while the review request is in flight must not inherit
     // the revision returned for the previous text.
-    expect(s).toContain('Input changed during review — review it again before deploying.')
+    expect(s).toContain("t('composeImport.inputChanged')")
   })
 
   it('renders a failed migration as an error, not a neutral note', () => {
     const s = src('app/components/D1Migrations.vue')
-    expect(s).toContain("return 'Applied'")
+    expect(s).toContain("t('d1Migrations.statusApplied')")
     expect(s).toContain("op.status === 'FAILED'")
-    expect(s).toContain('still not finished; check the database state before reapplying')
-    expect(s).toContain("note.startsWith('FAILED')")
-    expect(s).toContain('fix the SQL and reapply')
-    expect(s).toContain('migration applied successfully')
+    expect(s).toContain("kind: 'unfinished'")
+    expect(s).toContain("note?.kind === 'failed'")
+    expect(s).toContain('tone="err"')
+    expect(s).toContain('keypath="d1Migrations.lastAppliedOk"')
   })
 
   it('clears every transfer pending flag in finally and disables download while busy', () => {
@@ -63,7 +63,7 @@ describe('ux feedback: components', () => {
       expect(s, flag).toMatch(new RegExp(`finally \\{[^}]*${flag}\\.value = false`))
     expect(s).toContain('const downloading = ref(false)')
     expect(s).toContain(':disabled="downloading"')
-    expect(s).toContain('Downloading…')
+    expect(s).toContain("t('d1Transfer.downloading')")
   })
 
   it('keeps the paste .env dialog open and disables Cancel while saving', () => {
@@ -77,7 +77,7 @@ describe('ux feedback: components', () => {
   it('marks stale stage logs after a silent poll failure', () => {
     const s = src('app/components/GitStageLogs.vue')
     expect(s).toContain('lastPollError')
-    expect(s).toContain('Live refresh failed — showing last known logs')
+    expect(s).toContain("t('gitStageLogs.pollFailed'")
   })
 
   it('reports hidden files excluded from an asset directory', () => {
@@ -126,8 +126,8 @@ describe('ux feedback: components', () => {
   it('shows the generated SQL when clipboard copy fails', () => {
     const s = src('app/components/D1InsertPanel.vue')
     expect(s).toContain('manualSql')
-    expect(s).toContain('select the SQL manually below')
-    expect(s).toContain('Generated SQL — copy it manually')
+    expect(s).toContain("t('d1Insert.copyFailed')")
+    expect(s).toContain("t('d1Insert.manualSqlLabel')")
     expect(s).toContain('readonly')
   })
 
@@ -210,9 +210,9 @@ describe('ux feedback: pages', () => {
   it('blocks app-settings save while the volume count is unknown', () => {
     const s = src('app/pages/apps/[name]/settings.vue')
     expect(s).toContain('volumeCount = ref<number | null>(null)')
-    expect(s).toContain('Volume count not loaded yet')
+    expect(s).toContain("t('appSettings.volumeCountPending')")
     expect(s).toContain('async function loadVolumeCount()')
-    expect(s).toContain('Loading volume count…')
+    expect(s).toContain("t('appSettings.loadingVolumeCount')")
     expect(s).toContain('if (path === apiPath.value) volumeCount.value = count')
     expect(s).toContain(':disabled="action.pending.value || volumeCount === null"')
   })
@@ -256,7 +256,7 @@ describe('ux feedback: pages', () => {
     const s = src('app/pages/apps/registry-credentials.vue')
     expect(s).toContain('teamsError')
     expect(s).toContain('async function loadTeams()')
-    expect(s).toContain('Team list could not be loaded')
+    expect(s).toContain("t('registryCredentials.teamsError'")
   })
 
   it('keeps loaded audit events when an export fails, and disables exports in flight', () => {

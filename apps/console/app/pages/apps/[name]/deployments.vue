@@ -12,6 +12,7 @@ import {
   type StandaloneDeployment,
 } from '~/utils/standaloneContainers'
 import { appBuildEvidence, appFrameworkLabel } from '~/utils/appBuildDetection'
+import { useI18n } from '~/composables/useI18n'
 definePageMeta({
   nav: 'Apps',
   crumbs: (r) => [{ label: 'apps', to: '/apps' }, { label: paramText(r.params.name), dynamic: true, to: `/apps/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'deployments' }],
@@ -21,6 +22,7 @@ const name = computed(() => String((route.params as { name?: string }).name))
 const { detail, apiPath, teamId, refresh } = useStandaloneContainer(name)
 const { activeCell } = useCellSelection()
 const action = useAction()
+const { t, locale } = useI18n()
 
 /* Upload deployments are gated by the plane-wide build flag, not by a per-cell
  * capability: read the limits once so the panel can refuse an oversized pack
@@ -157,7 +159,7 @@ async function rollback() {
           },
         },
       }),
-    { success: `rolling back to ${d.deploymentId.slice(0, 18)}` }
+    { success: t('appDeployments.rollingBackToast', { id: d.deploymentId.slice(0, 18) }) }
   )
   if (done !== undefined) {
     closeRollback()
@@ -182,7 +184,10 @@ async function cancelBuild(d: StandaloneDeployment) {
       consoleApi<CancelResponse>(`${apiPath.value}/deployments/${encodeURIComponent(d.deploymentId)}/cancel`, {
         method: 'POST',
       }),
-    { success: (r) => (r.outcome === 'CANCELED' ? 'Build canceled' : 'Cancellation requested') }
+    {
+      success: (r) =>
+        r.outcome === 'CANCELED' ? t('appDeployments.buildCanceled') : t('appDeployments.cancelRequestedToast'),
+    }
   )
   if (result) {
     cancelOutcomes.value = { ...cancelOutcomes.value, [d.deploymentId]: result.outcome }
@@ -192,8 +197,8 @@ async function cancelBuild(d: StandaloneDeployment) {
 const deploymentLogsPath = (d: StandaloneDeployment) =>
   `${apiPath.value}/deployments/${encodeURIComponent(d.deploymentId)}/logs`
 
-const keyList = (keys: string[] | undefined) => (keys?.length ? keys.join(', ') : 'none')
-const fmt = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString() : '—')
+const keyList = (keys: string[] | undefined) => (keys?.length ? keys.join(', ') : t('appOverview.none'))
+const fmt = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString(locale.value) : '—')
 
 /* Generated builds report the framework, template and evidence the runner
  * detected. The effective Dockerfile is downloaded from the plane, never
@@ -218,7 +223,7 @@ async function downloadDockerfile(d: StandaloneDeployment) {
       `${apiPath.value}/deployments/${encodeURIComponent(d.deploymentId)}/dockerfile`,
       'Dockerfile'
     )
-    toasts.ok(`Downloaded the Dockerfile for ${d.deploymentId}`)
+    toasts.ok(t('appDeployments.dockerfileDownloaded', { id: d.deploymentId }))
   } catch (e) {
     downloadErrors.value = {
       ...downloadErrors.value,
@@ -230,22 +235,28 @@ async function downloadDockerfile(d: StandaloneDeployment) {
 }
 
 const CAUSES: Record<string, string> = {
-  CREATE: 'created',
-  CONTAINER_DEPLOY: 'created',
-  CONFIG: 'config change',
-  UPDATE: 'settings change',
-  DEPLOY: 'deploy',
-  RESTART: 'restart',
-  ROLLBACK: 'rollback',
+  CREATE: 'appDeployments.cause.created',
+  CONTAINER_DEPLOY: 'appDeployments.cause.created',
+  CONFIG: 'appDeployments.cause.config',
+  UPDATE: 'appDeployments.cause.settings',
+  DEPLOY: 'appDeployments.cause.deploy',
+  RESTART: 'appDeployments.cause.restart',
+  ROLLBACK: 'appDeployments.cause.rollback',
 }
-const causeLabel = (d: StandaloneDeployment) => (d.cause ? (CAUSES[d.cause] ?? d.cause.toLowerCase().replace(/_/g, ' ')) : d.status ?? '—')
+const causeLabel = (d: StandaloneDeployment) => {
+  if (!d.cause) return d.status ?? '—'
+  const key = CAUSES[d.cause]
+  return key ? t(key) : d.cause.toLowerCase().replace(/_/g, ' ')
+}
 const tlsAuditLabel = (d: StandaloneDeployment) => {
   const audit = d.tlsAudit
   if (!audit?.status) return ''
   if (audit.status === 'failed') {
-    return audit.hostnames?.some((h) => h.actionRequired) ? 'TLS action required' : 'TLS failed'
+    return audit.hostnames?.some((h) => h.actionRequired)
+      ? t('appDeployments.tlsActionRequired')
+      : t('appDeployments.tlsFailed')
   }
-  return `TLS ${audit.status}`
+  return t('appDeployments.tlsStatus', { status: audit.status })
 }
 const digest = (d: StandaloneDeployment) => {
   const ref = deploymentImage(d)
@@ -341,18 +352,18 @@ onBeforeUnmount(() => {
 <template>
   <section v-if="activeCell && teamId && (canWrite || memberRolePending || memberRoleError)" class="card csf-sec" data-upload-deploy>
     <div class="ch-h">
-      <span class="t">Deploy from an upload</span>
-      <UiBadge v-if="buildsKnown" :tone="buildsEnabled ? 'ok' : 'warn'" dot>{{ buildsEnabled ? 'available' : 'disabled' }}</UiBadge>
+      <span class="t">{{ t('appDeployments.uploadTitle') }}</span>
+      <UiBadge v-if="buildsKnown" :tone="buildsEnabled ? 'ok' : 'warn'" dot>{{ buildsEnabled ? t('appDeployments.available') : t('appDeployments.disabled') }}</UiBadge>
     </div>
     <p v-if="memberRoleError" role="alert" class="csf-hint" data-member-role-error style="color: var(--err)">
-      Could not verify write access for this team: {{ memberRoleError }}
-      <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="memberRolePending" @click="loadMemberRole()">Retry</UiButton>
+      {{ t('appDeployments.memberRoleError', { error: memberRoleError }) }}
+      <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="memberRolePending" @click="loadMemberRole()">{{ t('common.retry') }}</UiButton>
     </p>
-    <p v-else-if="memberRolePending" class="csf-hint" role="status" aria-busy="true" data-member-role-checking>Checking write access…</p>
+    <p v-else-if="memberRolePending" class="csf-hint" role="status" aria-busy="true" data-member-role-checking>{{ t('appDeployments.checkingAccess') }}</p>
     <template v-if="canWrite">
       <div v-if="buildSettingsError" role="alert" data-upload-deploy-error class="csf-hint" style="color: var(--err)">
-        Could not load image build settings: {{ buildSettingsError.message }}
-        <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="buildSettingsPending" @click="refreshBuildSettings()">Retry</UiButton>
+        {{ t('appDeployments.buildSettingsError', { error: buildSettingsError.message }) }}
+        <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="buildSettingsPending" @click="refreshBuildSettings()">{{ t('common.retry') }}</UiButton>
       </div>
       <AppUploadPanel
         v-else-if="buildsEnabled"
@@ -365,31 +376,30 @@ onBeforeUnmount(() => {
         @packed-context-change="uploadPackedContext = $event"
         @deployed="load()"
       />
-      <p v-else-if="!buildsKnown" class="csf-hint" role="status" aria-busy="true" data-upload-deploy-checking>Checking image build availability…</p>
+      <p v-else-if="!buildsKnown" class="csf-hint" role="status" aria-busy="true" data-upload-deploy-checking>{{ t('appDeployments.checkingBuilds') }}</p>
       <UiBanner v-else tone="warn" icon="warn" role="status" data-upload-deploy-disabled>
-        Image builds are disabled on this control plane (<span class="mono">OF_IMAGE_BUILDS_DISABLED</span>),
-        so upload deployments are refused.
+        <I18nText keypath="appDeployments.buildsDisabled"><template #flag><span class="mono">OF_IMAGE_BUILDS_DISABLED</span></template></I18nText>
       </UiBanner>
     </template>
   </section>
   <section class="card" style="padding: 0">
-    <div style="padding: 12px 16px; border-bottom: 1px solid var(--b1)"><span class="sec-t" style="font-size: 14px">Deployments</span><span class="muted" style="font-size: 12px; margin-left: 8px">each spec change creates one; roll back to redeploy an earlier spec</span></div>
-    <p v-if="loadError" role="alert" style="color: var(--err); font-size: 13px; padding: 12px 16px; margin: 0">{{ loadError }} <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="loading" @click="load()">Retry</UiButton></p>
+    <div style="padding: 12px 16px; border-bottom: 1px solid var(--b1)"><span class="sec-t" style="font-size: 14px">{{ t('appDetail.tab.deployments') }}</span><span class="muted" style="font-size: 12px; margin-left: 8px">{{ t('appDeployments.subtitle') }}</span></div>
+    <p v-if="loadError" role="alert" style="color: var(--err); font-size: 13px; padding: 12px 16px; margin: 0">{{ loadError }} <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="loading" @click="load()">{{ t('common.retry') }}</UiButton></p>
     <table class="tbl">
-      <thead><tr><th>Deployment</th><th>Status</th><th>Source</th><th>Cause</th><th>Image</th><th>Created</th><th /></tr></thead>
+      <thead><tr><th>{{ t('appDeployments.deployment') }}</th><th>{{ t('common.status') }}</th><th>{{ t('apps.source') }}</th><th>{{ t('appDeployments.causeHeader') }}</th><th>{{ t('apps.image') }}</th><th>{{ t('common.created') }}</th><th /></tr></thead>
       <tbody>
-        <tr v-if="loading && !deployments.length"><td colspan="7" style="padding: 14px 16px"><UiSkeleton :lines="3" label="Loading deployments…" /></td></tr>
-        <tr v-else-if="!deployments.length && !loadError"><td colspan="7" class="muted" style="padding: 14px 16px">No deployments yet.</td></tr>
+        <tr v-if="loading && !deployments.length"><td colspan="7" style="padding: 14px 16px"><UiSkeleton :lines="3" :label="t('appDeployments.loading')" /></td></tr>
+        <tr v-else-if="!deployments.length && !loadError"><td colspan="7" class="muted" style="padding: 14px 16px">{{ t('appDeployments.empty') }}</td></tr>
         <template v-for="d in deployments" :key="d.deploymentId">
           <tr :data-deployment="d.deploymentId">
             <td class="mono sm">
-              {{ d.deploymentId }} <UiBadge v-if="d.deploymentId === activeId" tone="ok">active</UiBadge>
+              {{ d.deploymentId }} <UiBadge v-if="d.deploymentId === activeId" tone="ok">{{ t('appDeployments.active') }}</UiBadge>
               <UiBadge v-if="d.tlsAudit?.status" :tone="d.tlsAudit.status === 'ok' ? 'ok' : d.tlsAudit.status === 'failed' ? 'err' : 'warn'" style="margin-left: 4px">{{ tlsAuditLabel(d) }}</UiBadge>
               <div v-if="d.tlsAudit?.error" class="muted sm" style="max-width: 420px; overflow-wrap: anywhere">{{ d.tlsAudit.error }}</div>
             </td>
             <td class="sm" data-deployment-status>
               <UiBadge :tone="deploymentTone(deploymentStatus(d))" dot>{{ deploymentStatus(d) }}</UiBadge>
-              <UiBadge v-if="cancelOutcomes[d.deploymentId] === 'CANCEL_REQUESTED' && deploymentStatus(d) === 'BUILDING'" tone="warn" dot style="margin-left: 4px">cancel requested</UiBadge>
+              <UiBadge v-if="cancelOutcomes[d.deploymentId] === 'CANCEL_REQUESTED' && deploymentStatus(d) === 'BUILDING'" tone="warn" dot style="margin-left: 4px">{{ t('appDeployments.cancelRequested') }}</UiBadge>
               <div v-if="d.error" role="alert" data-build-error style="color: var(--err); max-width: 280px; overflow-wrap: anywhere">
                 <strong v-if="d.error.code">{{ d.error.code }}</strong><span v-if="d.error.code && d.error.message">: </span>{{ d.error.message }}
               </div>
@@ -399,7 +409,7 @@ onBeforeUnmount(() => {
                 <div class="mono" style="overflow-wrap: anywhere">{{ d.git.repository }} · {{ d.git.branch }}</div>
                 <div v-if="d.git.commitMessage" data-deployment-commit-message style="max-width: 320px; overflow-wrap: anywhere">{{ d.git.commitMessage }}</div>
                 <div class="mono sm muted">
-                  commit {{ shortSha(d.git.commitSha) }}
+                  {{ t('appDeployments.commit', { sha: shortSha(d.git.commitSha) }) }}
                   <a
                     v-if="commitUrl(d)"
                     data-deployment-commit-link
@@ -407,44 +417,44 @@ onBeforeUnmount(() => {
                     target="_blank"
                     rel="noopener"
                     style="color: inherit; margin-left: 6px"
-                    >View commit</a
+                    >{{ t('appDeployments.viewCommit') }}</a
                   >
                 </div>
-                <div v-if="commitAuthor(d)" data-deployment-commit-author class="sm">by {{ commitAuthor(d) }}</div>
+                <div v-if="commitAuthor(d)" data-deployment-commit-author class="sm">{{ t('appDeployments.by', { name: commitAuthor(d) ?? '' }) }}</div>
               </template>
               <template v-else>
                 {{ sourceLabel(d) }}
-                <div v-if="d.sourceRef" class="mono sm" data-source-ref :title="d.sourceRef" style="overflow-wrap: anywhere">context SHA-256 {{ d.sourceRef }}</div>
-                <div v-if="d.sourceCommit" class="mono sm muted" :title="d.sourceCommit">commit {{ shortSha(d.sourceCommit) }}</div>
+                <div v-if="d.sourceRef" class="mono sm" data-source-ref :title="d.sourceRef" style="overflow-wrap: anywhere">{{ t('appDeployments.contextSha', { sha: d.sourceRef }) }}</div>
+                <div v-if="d.sourceCommit" class="mono sm muted" :title="d.sourceCommit">{{ t('appDeployments.commit', { sha: shortSha(d.sourceCommit) }) }}</div>
               </template>
               <div v-if="d.build" class="sm" data-build-state>
-                build <UiBadge :tone="buildTone(d.build.status)" dot>{{ d.build.status }}</UiBadge>
+                {{ t('appDeployments.build') }} <UiBadge :tone="buildTone(d.build.status)" dot>{{ d.build.status }}</UiBadge>
                 <span v-if="d.build.strategy" class="dim"> · {{ d.build.strategy }}</span>
                 <div class="mono muted sm" :title="d.build.buildId">{{ d.build.buildId }}</div>
               </div>
               <div v-else-if="d.buildId" class="mono muted sm" data-build-state>{{ d.buildId }}</div>
               <div v-if="generatedBuild(d)" class="sm" data-build-detection style="margin-top: 6px">
                 <div style="display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap">
-                  <UiBadge tone="vio" dot>generated</UiBadge>
-                  <span class="mono sm" data-build-template>{{ buildTemplateId(d) ?? 'template pending' }}</span>
+                  <UiBadge tone="vio" dot>{{ t('appDeployments.generated') }}</UiBadge>
+                  <span class="mono sm" data-build-template>{{ buildTemplateId(d) ?? t('appDeployments.templatePending') }}</span>
                   <span class="muted sm" data-build-framework>{{ buildFramework(d) }}</span>
                 </div>
                 <details v-if="buildEvidence(d).length" data-build-evidence style="margin-top: 4px">
-                  <summary class="muted sm">evidence ({{ buildEvidence(d).length }})</summary>
+                  <summary class="muted sm">{{ t('appDeployments.evidence', { count: buildEvidence(d).length }) }}</summary>
                   <ul style="margin: 4px 0 0; padding-left: 18px; max-width: 380px; overflow-wrap: anywhere">
                     <li v-for="item in buildEvidence(d)" :key="item">{{ item }}</li>
                   </ul>
                 </details>
               </div>
             </td>
-            <td class="sm">{{ causeLabel(d) }}<div v-if="d.reason" class="muted sm">{{ d.reason }}</div><div v-if="d.preDeployBackups?.length" class="muted sm" data-pre-deploy :title="d.preDeployBackups.map((b) => `${b.volumeId}: ${b.backupId}`).join('\n')">backed up before deploy: {{ d.preDeployBackups.map((b) => b.status.toLowerCase()).join(', ') }}</div></td>
+            <td class="sm">{{ causeLabel(d) }}<div v-if="d.reason" class="muted sm">{{ d.reason }}</div><div v-if="d.preDeployBackups?.length" class="muted sm" data-pre-deploy :title="d.preDeployBackups.map((b) => `${b.volumeId}: ${b.backupId}`).join('\n')">{{ t('appDeployments.preDeployBackups', { statuses: d.preDeployBackups.map((b) => b.status.toLowerCase()).join(', ') }) }}</div></td>
             <td class="mono sm" style="word-break: break-all" :title="deploymentImage(d) ?? undefined">{{ digest(d).name }}<span v-if="digest(d).sha" class="dim"> @{{ digest(d).sha }}</span></td>
-            <td class="sm">{{ fmt(d.createdAt) }}<div v-if="d.createdBy" class="muted sm">by {{ d.createdBy }}</div></td>
+            <td class="sm">{{ fmt(d.createdAt) }}<div v-if="d.createdBy" class="muted sm">{{ t('appDeployments.by', { name: d.createdBy }) }}</div></td>
             <td style="text-align: right">
               <div style="display: inline-flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end">
-                <UiButton v-if="generatedBuild(d)" variant="secondary" size="sm" :disabled="downloading[d.deploymentId]" @click="downloadDockerfile(d)">{{ downloading[d.deploymentId] ? 'Downloading…' : 'Download Dockerfile' }}</UiButton>
-                <UiButton v-if="cancellable(d)" variant="secondary" size="sm" :disabled="action.pending.value" @click="cancelBuild(d)">Cancel build</UiButton>
-                <UiButton v-if="d.deploymentId !== activeId && deploymentStatus(d) === 'ACTIVE'" variant="secondary" size="sm" @click="openRollback(d)">Roll back</UiButton>
+                <UiButton v-if="generatedBuild(d)" variant="secondary" size="sm" :disabled="downloading[d.deploymentId]" @click="downloadDockerfile(d)">{{ downloading[d.deploymentId] ? t('appDeployments.downloading') : t('appDeployments.downloadDockerfile') }}</UiButton>
+                <UiButton v-if="cancellable(d)" variant="secondary" size="sm" :disabled="action.pending.value" @click="cancelBuild(d)">{{ t('appDeployments.cancelBuild') }}</UiButton>
+                <UiButton v-if="d.deploymentId !== activeId && deploymentStatus(d) === 'ACTIVE'" variant="secondary" size="sm" @click="openRollback(d)">{{ t('appDeployments.rollBack') }}</UiButton>
               </div>
               <div v-if="downloadErrors[d.deploymentId]" role="alert" data-download-error class="sm" style="color: var(--err); max-width: 220px; margin-left: auto; overflow-wrap: anywhere">{{ downloadErrors[d.deploymentId] }}</div>
             </td>
@@ -456,19 +466,19 @@ onBeforeUnmount(() => {
       </tbody>
     </table>
   </section>
-  <UiDialog :open="!!target" label="Roll back" width="420px" :static="action.pending.value" @close="closeRollback">
-    <template #title>Roll back to {{ target?.deploymentId.slice(0, 18) }}?</template>
+  <UiDialog :open="!!target" :label="t('appDeployments.rollBack')" width="420px" :static="action.pending.value" @close="closeRollback">
+    <template #title>{{ t('appDeployments.rollbackTitle', { id: target?.deploymentId.slice(0, 18) ?? '' }) }}</template>
     <div class="dlg-body">
-      <p v-if="rollbackPlanLoading" class="muted" style="font-size: 13px; margin: 0">Checking the frozen deployment…</p>
+      <p v-if="rollbackPlanLoading" class="muted" style="font-size: 13px; margin: 0">{{ t('appDeployments.checkingFrozen') }}</p>
       <p v-else-if="rollbackPlanError" role="alert" style="color: var(--err); font-size: 13px; margin: 0">{{ rollbackPlanError }}</p>
       <template v-else-if="rollbackPlan">
         <p class="muted" style="font-size: 13px; margin: 0">{{ rollbackPlan.explanation }}</p>
         <dl style="font-size: 13px; margin: 0; display: grid; gap: 7px">
-          <div><dt class="muted">Reverted keys</dt><dd class="mono" style="margin: 2px 0 0">{{ keyList(rollbackEnvDiff?.frozenWins) }}</dd></div>
-          <div><dt class="muted">Restored keys</dt><dd class="mono" style="margin: 2px 0 0">{{ keyList(rollbackEnvDiff?.removedSince) }}</dd></div>
-          <div><dt class="muted">Dropped keys</dt><dd class="mono" style="margin: 2px 0 0">{{ keyList(rollbackEnvDiff?.addedSince) }}</dd></div>
+          <div><dt class="muted">{{ t('appDeployments.revertedKeys') }}</dt><dd class="mono" style="margin: 2px 0 0">{{ keyList(rollbackEnvDiff?.frozenWins) }}</dd></div>
+          <div><dt class="muted">{{ t('appDeployments.restoredKeys') }}</dt><dd class="mono" style="margin: 2px 0 0">{{ keyList(rollbackEnvDiff?.removedSince) }}</dd></div>
+          <div><dt class="muted">{{ t('appDeployments.droppedKeys') }}</dt><dd class="mono" style="margin: 2px 0 0">{{ keyList(rollbackEnvDiff?.addedSince) }}</dd></div>
         </dl>
-        <p class="muted" style="font-size: 12px; margin: 0">Only key names are shown. Rolling back restores the frozen values for reverted and restored keys.</p>
+        <p class="muted" style="font-size: 12px; margin: 0">{{ t('appDeployments.keysHint') }}</p>
       </template>
       <div class="dlg-acts">
         <UiButton
@@ -476,10 +486,10 @@ onBeforeUnmount(() => {
           variant="secondary"
           :disabled="rollbackPlanLoading"
           @click="retryRollback"
-          >Retry</UiButton
+          >{{ t('common.retry') }}</UiButton
         >
-        <UiButton variant="secondary" :disabled="action.pending.value" @click="closeRollback">Cancel</UiButton>
-        <UiButton variant="primary" :disabled="action.pending.value || rollbackPlanLoading || !rollbackPlan?.rollbackable" @click="rollback">{{ action.pending.value ? 'Rolling back…' : 'Roll back' }}</UiButton>
+        <UiButton variant="secondary" :disabled="action.pending.value" @click="closeRollback">{{ t('common.cancel') }}</UiButton>
+        <UiButton variant="primary" :disabled="action.pending.value || rollbackPlanLoading || !rollbackPlan?.rollbackable" @click="rollback">{{ action.pending.value ? t('appDeployments.rollingBack') : t('appDeployments.rollBack') }}</UiButton>
       </div>
     </div>
   </UiDialog>

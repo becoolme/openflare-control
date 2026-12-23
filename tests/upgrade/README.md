@@ -44,7 +44,10 @@ newest stable release as the candidate and the two previous stable releases as
 baselines. Besides the direct baseline legs, it runs a long-hop leg from the
 oldest baseline through the intermediate release to the candidate, so upgrade
 state accumulated by a long-lived install is exercised rather than only fresh
-short-hop installs. Intermediate hops replay the updater's durable job engine
+short-hop installs. That leg also passes `--state-diff`: after the upgrade it
+renders a fresh install of the candidate and fails on any env key, config-root
+file, mode, group, rendered config, volume ownership or compose model drift
+outside the database (see `scripts/upgrade/state-diff.mjs`). Intermediate hops replay the updater's durable job engine
 because present-day admission correctly refuses targets that are no longer the
 newest published train. Every successful hop waits for the detached updater
 self-refresh to verify before the next hop starts; the final hop still starts

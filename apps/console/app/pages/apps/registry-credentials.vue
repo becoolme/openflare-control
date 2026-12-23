@@ -96,7 +96,7 @@ function validateCreate(): boolean {
   clearCreateFieldErrors()
   createFormError.value = ''
   if (!/^[a-z0-9][a-z0-9_.-]{0,62}$/.test(form.name))
-    fieldErrors.name = 'Use lowercase letters, digits, . _ -, starting with a letter or digit.'
+    fieldErrors.name = t('registryCredentials.nameInvalid')
   const registry = form.registry.trim().toLowerCase()
   if (
     registry.length > 253 ||
@@ -105,15 +105,15 @@ function validateCreate(): boolean {
     registry.startsWith('.') ||
     registry.startsWith('-')
   )
-    fieldErrors.registry = 'Registry must be a host name, optionally with a port.'
-  if (!form.username.trim()) fieldErrors.username = 'Username is required.'
+    fieldErrors.registry = t('registryCredentials.registryInvalid')
+  if (!form.username.trim()) fieldErrors.username = t('registryCredentials.usernameRequired')
   else if (form.username.length > 256 || hasControlCharacters(form.username))
-    fieldErrors.username = 'Username must be at most 256 characters without control characters.'
-  if (!form.password) fieldErrors.password = 'Password or token is required.'
+    fieldErrors.username = t('registryCredentials.usernameInvalid')
+  if (!form.password) fieldErrors.password = t('registryCredentials.passwordRequired')
   else if (form.password.length > 1024 || hasControlCharacters(form.password))
-    fieldErrors.password = 'Password must be at most 1024 characters without control characters.'
+    fieldErrors.password = t('registryCredentials.passwordInvalid')
   if (!repositoryPrefixRe.test(form.repositoryPrefix.trim()))
-    fieldErrors.repositoryPrefix = 'Use a lowercase repository path ending in /.'
+    fieldErrors.repositoryPrefix = t('registryCredentials.prefixInvalid')
   return Object.values(fieldErrors).every((message) => !message)
 }
 
@@ -150,7 +150,7 @@ async function create() {
           repositoryPrefix: form.repositoryPrefix.trim(),
         },
       }),
-    { success: 'Credential saved' }
+    { success: t('registryCredentials.savedToast') }
   )
   if (done === undefined) {
     await createServerError()
@@ -186,7 +186,7 @@ async function rotate(c: RegistryCredential) {
         method: 'PATCH',
         body: { password: rotatePassword.value },
       }),
-    { success: 'Password rotated — cells pick up the new revision' }
+    { success: t('registryCredentials.rotatedToast') }
   )
   if (done === undefined) {
     if (isFieldValidationStatus(action.errorDetail.value?.status)) {
@@ -217,7 +217,7 @@ async function confirmRemoveCredential() {
       )
       return true
     },
-    { success: 'Credential deleted' }
+    { success: t('registryCredentials.deletedToast') }
   )
   if (done === undefined) return
   removingCredential.value = null
@@ -225,7 +225,7 @@ async function confirmRemoveCredential() {
 }
 
 function usedLabels(c: RegistryCredential): string[] {
-  return (c.usedBy ?? []).map((u) => `${u.kind === 'worker' ? 'worker ' : ''}${u.name}`)
+  return (c.usedBy ?? []).map((u) => u.kind === 'worker' ? t('registryCredentials.usedByWorker', { name: u.name }) : u.name)
 }
 </script>
 
@@ -233,43 +233,42 @@ function usedLabels(c: RegistryCredential): string[] {
   <div class="wrap" style="display: flex; flex-direction: column; gap: 18px; max-width: 1120px">
     <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div>
-        <div class="gl" style="margin-bottom: 6px">Apps</div>
+        <div class="gl" style="margin-bottom: 6px">{{ t('apps.title') }}</div>
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em"
-          >Registry credentials</h1
+          >{{ t('apps.registryCredentials') }}</h1
         >
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
-          Pull private images. A credential only authorizes images under its registry and repository
-          prefix, and only for containers of its own team.
+          {{ t('registryCredentials.subtitle') }}
         </p>
       </div>
       <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
         <span v-if="teamsError" role="alert" style="color: var(--err); font-size: 12.5px"
-          >Team list could not be loaded — it may be incomplete: {{ teamsError }}
-          <UiButton size="sm" type="button" @click="loadTeams">Retry</UiButton></span
+          >{{ t('registryCredentials.teamsError', { error: String(teamsError) }) }}
+          <UiButton size="sm" type="button" @click="loadTeams">{{ t('common.retry') }}</UiButton></span
         >
-        <UiSelect v-model="team" aria-label="Team" style="min-width: 160px">
+        <UiSelect v-model="team" :aria-label="t('common.team')" style="min-width: 160px">
           <option v-if="!teams.length && team" :value="team">{{ team }}</option>
-          <option v-else-if="!teams.length && teamResolving" value="" disabled>Loading…</option>
-          <option v-for="t in teams" :key="t.teamId" :value="t.teamId">{{
-            t.name || t.teamId
+          <option v-else-if="!teams.length && teamResolving" value="" disabled>{{ t('common.loading') }}</option>
+          <option v-for="tm in teams" :key="tm.teamId" :value="tm.teamId">{{
+            tm.name || tm.teamId
           }}</option>
         </UiSelect>
         <UiButton variant="primary" type="button" @click="toggleCreate(!showCreate)"
-          ><UiIcon name="plus" />Add credential</UiButton
+          ><UiIcon name="plus" />{{ t('registryCredentials.add') }}</UiButton
         >
       </div>
     </div>
 
     <form v-if="showCreate" ref="createForm" class="card csf-sec" novalidate @submit.prevent="create">
-      <div class="ch-h"><span class="t">New credential</span></div>
+      <div class="ch-h"><span class="t">{{ t('registryCredentials.newTitle') }}</span></div>
       <div class="csf-row csf-row-top">
         <label class="csf-f"
-          >Name<input
+          >{{ t('common.name') }}<input
             id="registry-credential-name"
             v-model="form.name"
             class="inp mono"
             placeholder="ghcr-acme"
-            aria-label="Credential name"
+            :aria-label="t('registryCredentials.nameAria')"
             spellcheck="false"
             :aria-invalid="fieldErrors.name ? 'true' : undefined"
             :aria-describedby="fieldErrors.name ? 'registry-credential-name-error' : undefined"
@@ -281,16 +280,16 @@ function usedLabels(c: RegistryCredential): string[] {
             role="alert"
             >{{ fieldErrors.name }}</span
           ><span v-else class="csf-hint"
-            >Lowercase letters, digits, <span class="mono">. _ -</span></span
+            ><I18nText keypath="registryCredentials.nameHint"><template #chars><span class="mono">. _ -</span></template></I18nText></span
           ></label
         >
         <label class="csf-f"
-          >Registry<input
+          >{{ t('registryCredentials.registry') }}<input
             id="registry-credential-registry"
             v-model="form.registry"
             class="inp mono"
             placeholder="ghcr.io"
-            aria-label="Registry"
+            :aria-label="t('registryCredentials.registry')"
             spellcheck="false"
             :aria-invalid="fieldErrors.registry ? 'true' : undefined"
             :aria-describedby="fieldErrors.registry ? 'registry-credential-registry-error' : undefined"
@@ -301,15 +300,15 @@ function usedLabels(c: RegistryCredential): string[] {
             class="csf-error"
             role="alert"
             >{{ fieldErrors.registry }}</span
-          ><span v-else class="csf-hint">Host only, no scheme.</span></label
+          ><span v-else class="csf-hint">{{ t('registryCredentials.registryHint') }}</span></label
         >
         <label class="csf-f"
-          >Repository prefix<input
+          >{{ t('registryCredentials.prefix') }}<input
             id="registry-credential-prefix"
             v-model="form.repositoryPrefix"
             class="inp mono"
             placeholder="acme/"
-            aria-label="Repository prefix"
+            :aria-label="t('registryCredentials.prefix')"
             spellcheck="false"
             :aria-invalid="fieldErrors.repositoryPrefix ? 'true' : undefined"
             :aria-describedby="fieldErrors.repositoryPrefix ? 'registry-credential-prefix-error' : undefined"
@@ -321,18 +320,18 @@ function usedLabels(c: RegistryCredential): string[] {
             role="alert"
             >{{ fieldErrors.repositoryPrefix }}</span
           ><span v-else class="csf-hint"
-            >Ends with <span class="mono">/</span>; images must sit under it.</span
+            ><I18nText keypath="registryCredentials.prefixHint"><template #slash><span class="mono">/</span></template></I18nText></span
           ></label
         >
       </div>
       <div class="csf-row csf-row-top">
         <label class="csf-f"
-          >Username<input
+          >{{ t('registryCredentials.username') }}<input
             id="registry-credential-username"
             v-model="form.username"
             class="inp mono"
             autocomplete="off"
-            aria-label="Username"
+            :aria-label="t('registryCredentials.username')"
             :aria-invalid="fieldErrors.username ? 'true' : undefined"
             :aria-describedby="fieldErrors.username ? 'registry-credential-username-error' : undefined"
             @input="fieldErrors.username = ''"
@@ -345,13 +344,13 @@ function usedLabels(c: RegistryCredential): string[] {
           ></label
         >
         <label class="csf-f"
-          >Password or token<input
+          >{{ t('registryCredentials.passwordOrToken') }}<input
             id="registry-credential-password"
             v-model="form.password"
             type="password"
             class="inp mono"
             autocomplete="new-password"
-            aria-label="Password"
+            :aria-label="t('registryCredentials.password')"
             :aria-invalid="fieldErrors.password ? 'true' : undefined"
             :aria-describedby="fieldErrors.password ? 'registry-credential-password-error' : undefined"
             @input="fieldErrors.password = ''"
@@ -362,15 +361,15 @@ function usedLabels(c: RegistryCredential): string[] {
             role="alert"
             >{{ fieldErrors.password }}</span
           ><span v-else class="csf-hint"
-            >Write-only. Rotate it later without touching containers.</span
+            >{{ t('registryCredentials.passwordHint') }}</span
           ></label
         >
       </div>
       <p v-if="createFormError" role="alert" class="csf-error">{{ createFormError }}</p>
       <div style="display: flex; gap: 8px; justify-content: flex-end">
-        <UiButton variant="secondary" type="button" @click="toggleCreate(false)">Cancel</UiButton>
+        <UiButton variant="secondary" type="button" @click="toggleCreate(false)">{{ t('common.cancel') }}</UiButton>
         <UiButton variant="primary" type="submit" :disabled="action.pending.value"
-          >Save credential</UiButton
+          >{{ t('registryCredentials.save') }}</UiButton
         >
       </div>
     </form>
@@ -379,17 +378,17 @@ function usedLabels(c: RegistryCredential): string[] {
       <table class="tbl rc-tbl">
         <thead
           ><tr
-            ><th>Name</th><th>Scope</th><th>Username</th><th>Revision</th><th>Used by</th
+            ><th>{{ t('common.name') }}</th><th>{{ t('registryCredentials.scope') }}</th><th>{{ t('registryCredentials.username') }}</th><th>{{ t('registryCredentials.revision') }}</th><th>{{ t('registryCredentials.usedBy') }}</th
             ><th></th></tr
         ></thead>
         <tbody>
-          <UiSkeletonRows v-if="(pending && !data) || (!team && teamResolving)" :cols="6" label="Loading credentials…" />
+          <UiSkeletonRows v-if="(pending && !data) || (!team && teamResolving)" :cols="6" :label="t('registryCredentials.loading')" />
           <tr v-else-if="error"
-            ><td colspan="6" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">Retry</UiButton></td></tr
+            ><td colspan="6" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton></td></tr
           >
           <tr v-else-if="credentials.length === 0"
             ><td colspan="6" class="muted" style="padding: 18px"
-              >No registry credentials. Public images need none.</td
+              >{{ t('registryCredentials.empty') }}</td
             ></tr
           >
         </tbody>
@@ -413,7 +412,7 @@ function usedLabels(c: RegistryCredential): string[] {
                   ><template v-if="i < usedLabels(c).length - 1">, </template></template
                 ></template
               >
-              <span v-else class="dim">unused</span>
+              <span v-else class="dim">{{ t('registryCredentials.unused') }}</span>
             </td>
             <td class="rc-actions">
               <div class="tbl-acts">
@@ -423,16 +422,16 @@ function usedLabels(c: RegistryCredential): string[] {
                   type="button"
                   :aria-expanded="rotating === c.credentialRef"
                   @click="rotating === c.credentialRef ? (rotating = null) : startRotate(c)"
-                  >Rotate</UiButton
+                  >{{ t('registryCredentials.rotate') }}</UiButton
                 >
                 <UiButton
                   variant="secondary"
                   size="sm"
                   type="button"
                   :disabled="!!c.usedBy?.length || action.pending.value"
-                  :title="c.usedBy?.length ? 'In use by a container' : undefined"
+                  :title="c.usedBy?.length ? t('registryCredentials.inUse') : undefined"
                   @click="remove(c)"
-                  >Delete</UiButton
+                  >{{ t('common.delete') }}</UiButton
                 >
               </div>
             </td>
@@ -441,30 +440,30 @@ function usedLabels(c: RegistryCredential): string[] {
             <td colspan="6">
               <form class="rc-rotate" @submit.prevent="rotate(c)">
                 <span class="muted"
-                  >New password for <b>{{ c.name }}</b></span
+                  ><I18nText keypath="registryCredentials.newPasswordFor"><template #name><b>{{ c.name }}</b></template></I18nText></span
                 >
                 <input
                   id="registry-rotate-password"
                   v-model="rotatePassword"
                   type="password"
                   class="inp mono rc-rotate-inp"
-                  placeholder="new password or token"
+                  :placeholder="t('registryCredentials.newPasswordPlaceholder')"
                   autocomplete="new-password"
-                  aria-label="New password"
+                  :aria-label="t('registryCredentials.newPassword')"
                   :aria-invalid="rotateError ? 'true' : undefined"
                   :aria-describedby="rotateError ? 'registry-rotate-password-error' : undefined"
                   @input="rotateError = ''"
                 />
                 <span v-if="rotateError" id="registry-rotate-password-error" role="alert" class="csf-error">{{ rotateError }}</span>
                 <UiButton variant="secondary" size="sm" type="button" @click="rotating = null"
-                  >Cancel</UiButton
+                  >{{ t('common.cancel') }}</UiButton
                 >
                 <UiButton
                   variant="primary"
                   size="sm"
                   type="submit"
                   :disabled="!rotatePassword || action.pending.value"
-                  >Rotate</UiButton
+                  >{{ t('registryCredentials.rotate') }}</UiButton
                 >
               </form>
             </td>

@@ -28,6 +28,7 @@
     "test:scripts": "pnpm --filter openflare-app-build build && node --test scripts/test/*.test.mjs",
     "test:e2e:kind": "bash scripts/e2e-kind.sh",
     "test:e2e:fullstack": "node scripts/e2e-fullstack.mjs",
+    "test:e2e:d1-sessions": "node scripts/e2e-d1-sessions.mjs",
     "sync:version": "node scripts/sync-version.mjs",
     "check:version": "node scripts/sync-version.mjs --check",
     "sync:openapi": "pnpm --filter openflare-plane run openapi:generate",

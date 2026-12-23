@@ -4,6 +4,7 @@
  *  through the same audited query path as the SQL console; client validation
  *  and SQLite errors stay inline so the entered values survive a failure. */
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { useI18n } from '~/composables/useI18n'
 import { sameVersionValue } from '~/utils/versionDiff'
 import { followD1Op, newD1SubmissionKey, opFailure, runD1Query } from '../utils/d1'
 import type { D1OpResult } from '../utils/d1'
@@ -43,6 +44,7 @@ const props = defineProps<{
   canWrite?: boolean
 }>()
 const emit = defineEmits<{ inserted: [rows: number]; viewRows: [] }>()
+const { t } = useI18n()
 
 const guard = computed(() =>
   insertGuardReason({
@@ -140,13 +142,13 @@ const inputType = (column: D1Column) => (isNumeric(column) ? 'number' : 'text')
 const inputStep = (column: D1Column) => (inputKind(column) === 'integer' ? '1' : 'any')
 const inputPlaceholder = (column: D1Column) => {
   const kind = inputKind(column)
-  if (kind === 'blob') return '0x… hex or base64'
-  if (kind === 'integer') return 'integer'
-  if (kind === 'number') return 'number'
+  if (kind === 'blob') return t('d1Insert.phBlob')
+  if (kind === 'integer') return t('d1Insert.phInteger')
+  if (kind === 'number') return t('d1Insert.phNumber')
   return ''
 }
 const defaultHint = (column: D1Column) => {
-  if (isAutoKey(column)) return 'auto'
+  if (isAutoKey(column)) return t('d1Insert.auto')
   return column.dflt_value === null || column.dflt_value === undefined
     ? ''
     : String(column.dflt_value)
@@ -204,10 +206,10 @@ function validateGrid() {
 type InsertStatements = ReturnType<typeof buildInsertStatements>
 
 function failInsert(op: D1OpResult, committed: number) {
-  formError.value = `${opFailure(op)}${
+  formError.value = `${opFailure(op)} ${
     committed
-      ? ` ${committed} row${committed === 1 ? '' : 's'} were committed before the failure; the remaining rows were not inserted.`
-      : ' No rows were committed.'
+      ? t(committed === 1 ? 'd1Insert.partialOne' : 'd1Insert.partialMany', { count: committed })
+      : t('d1Insert.noneCommitted')
   }`
   if (committed) emit('inserted', committed)
 }
@@ -230,7 +232,7 @@ async function followPendingInsert(gen: number) {
   if (latest.status === 'PENDING') {
     // Follow bound passed with the ack still missing: keep the submitted
     // state (and busy) rather than inviting a duplicate resend.
-    pendingNotice.value = `Submitted — still running (op ${pending.opId}); do not resend.`
+    pendingNotice.value = t('d1Insert.stillRunning', { op: pending.opId })
     return
   }
   const committed = pending.committed
@@ -273,7 +275,7 @@ async function runStatements(
       }
       pendingNotice.value = op.outcomeUnknown
         ? opFailure(op)
-        : `Submitted — still running (op ${op.id}); do not resend. Remaining rows follow when it finishes.`
+        : t('d1Insert.stillRunningRemaining', { op: op.id })
       void followPendingInsert(gen)
       return
     }
@@ -283,9 +285,13 @@ async function runStatements(
       // so pressing Insert again replays instead of duplicating, and say
       // so instead of claiming nothing was committed.
       busy.value = false
-      formError.value = `${opFailure(op)} Submission outcome unknown — press Insert again with the same rows to replay safely${
-        committed ? `; ${committed} row${committed === 1 ? '' : 's'} already committed` : ''
-      }.`
+      formError.value = `${opFailure(op)} ${
+        committed
+          ? t(committed === 1 ? 'd1Insert.unknownOutcomeOne' : 'd1Insert.unknownOutcomeMany', {
+              count: committed,
+            })
+          : t('d1Insert.unknownOutcome')
+      }`
       if (committed) emit('inserted', committed)
       return
     }
@@ -300,7 +306,9 @@ async function runStatements(
   busy.value = false
   insertKeys.value = []
   insertKeyPrints.value = []
-  success.value = `${committed} row${committed === 1 ? '' : 's'} inserted`
+  success.value = t(committed === 1 ? 'd1Insert.insertedOne' : 'd1Insert.insertedMany', {
+    count: committed,
+  })
   emit('inserted', committed)
   single.value = clearInsertValues(single.value)
   grid.value = grid.value.map(clearInsertValues)
@@ -343,7 +351,7 @@ function submitGrid() {
   if (busy.value || !validateGrid()) return
   const rows = activeGridRows()
   if (rows.length === 0) {
-    formError.value = 'Enter at least one non-default row.'
+    formError.value = t('d1Insert.enterRow')
     return
   }
   void insertRows(rows)
@@ -361,13 +369,13 @@ function removeGridRow(index: number) {
 
 /* ---------- copy as SQL ---------- */
 const manualSql = ref('')
-const clipboardError = () => 'copy failed — clipboard unavailable (select the SQL manually below)'
+const clipboardError = () => t('d1Insert.copyFailed')
 async function copySql() {
   formError.value = null
   manualSql.value = ''
   const rows = mode.value === 'single' ? [single.value] : activeGridRows()
   if (rows.length === 0) {
-    formError.value = 'Enter at least one non-default row.'
+    formError.value = t('d1Insert.enterRow')
     return
   }
   const valid = mode.value === 'single' ? validateSingle() : validateGrid()
@@ -375,7 +383,7 @@ async function copySql() {
   const sql = copyRowsAsSql(props.table, props.columns, rows)
   try {
     await navigator.clipboard.writeText(sql)
-    useToasts().ok('SQL copied')
+    useToasts().ok(t('d1Insert.sqlCopied'))
   } catch {
     // Any writeText rejection (denied, unavailable, plain HTTP) is a
     // clipboard failure: show the exact SQL so it can be copied manually.
@@ -401,7 +409,7 @@ function readPaste() {
   if (!pasteText.value.trim()) return
   try {
     const parsed = parsePastedRows(pasteText.value)
-    if (parsed.rows.length === 0) throw new Error('the paste contains a header but no rows')
+    if (parsed.rows.length === 0) throw new Error(t('d1Insert.pasteNoRows'))
     pasteRows.value = fieldsFromPastedRows(props.columns, parsed)
   } catch (e) {
     pasteError.value = e instanceof Error ? e.message : String(e)
@@ -437,35 +445,37 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
   <div v-if="guard" class="d1i-guard" role="note">{{ guard }}</div>
   <div v-else class="d1i">
     <div class="d1i-bar">
-      <UiSegmented aria-label="Insert mode">
-        <UiSegment :pressed="mode === 'single'" :disabled="busy" @click="mode = 'single'"
-          >Single row</UiSegment
-        >
-        <UiSegment :pressed="mode === 'multiple'" :disabled="busy" @click="mode = 'multiple'"
-          >Multiple rows</UiSegment
-        >
+      <UiSegmented :aria-label="t('d1Insert.modeAria')">
+        <UiSegment :pressed="mode === 'single'" :disabled="busy" @click="mode = 'single'">{{
+          t('d1Insert.singleRow')
+        }}</UiSegment>
+        <UiSegment :pressed="mode === 'multiple'" :disabled="busy" @click="mode = 'multiple'">{{
+          t('d1Insert.multipleRows')
+        }}</UiSegment>
       </UiSegmented>
       <div style="flex: 1"></div>
-      <UiButton variant="secondary" size="sm" :disabled="busy" @click="openPaste"
-        >Paste CSV / JSON</UiButton
-      >
-      <UiButton variant="secondary" size="sm" @click="copySql">Copy as SQL</UiButton>
+      <UiButton variant="secondary" size="sm" :disabled="busy" @click="openPaste">{{
+        t('d1Insert.pasteCsvJson')
+      }}</UiButton>
+      <UiButton variant="secondary" size="sm" @click="copySql">{{
+        t('d1Insert.copyAsSql')
+      }}</UiButton>
     </div>
 
     <div v-if="success" class="d1i-ok" role="status">
       {{ success }}
-      <a class="lnk" href="#" @click.prevent="emit('viewRows')">View rows</a>
+      <a class="lnk" href="#" @click.prevent="emit('viewRows')">{{ t('d1Insert.viewRows') }}</a>
     </div>
     <div v-if="pendingNotice" class="muted d1i-note" role="status">{{ pendingNotice }}</div>
     <div v-if="formError" class="d1i-err" role="alert">{{ formError }}</div>
     <label v-if="manualSql" class="control-field"
-      >Generated SQL — copy it manually
+      >{{ t('d1Insert.manualSqlLabel') }}
       <textarea
         :value="manualSql"
         class="inp mono"
         rows="6"
         readonly
-        aria-label="Generated SQL to copy manually"
+        :aria-label="t('d1Insert.manualSqlAria')"
         @focus="($event.target as HTMLTextAreaElement).select()"
       />
     </label>
@@ -473,7 +483,7 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
     <!-- single row -->
     <form v-if="mode === 'single'" class="d1i-form" @submit.prevent="submitSingle">
       <div v-if="columns.length === 0" class="muted d1i-empty">
-        This table reports no insertable columns. Use the SQL console for a manual statement.
+        {{ t('d1Insert.noColumns') }}
       </div>
       <div
         v-for="column in columns"
@@ -484,7 +494,8 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
         <div class="d1i-field-h">
           <label class="mono d1i-label" :for="`d1i-${column.cid}`">{{ column.name }}</label>
           <span class="d1i-chips">
-            <span class="d1i-chip mono">{{ column.type || 'no type' }}</span>
+            <span class="d1i-chip mono">{{ column.type || t('d1Insert.noType') }}</span>
+            <!-- i18n-ignore: SQL constraint keyword -->
             <span v-if="column.notnull" class="d1i-chip">NOT NULL</span>
             <span v-if="column.pk" class="d1i-chip">PK</span>
             <span v-if="hasDefault(column)" class="d1i-chip"
@@ -521,25 +532,33 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
               v-if="inputKind(column) === 'text'"
               icon="chev"
               :size="12"
-              :label="`${column.name} ${expanded[column.name] ? 'collapse' : 'expand'} to textarea`"
+              :label="
+                t(expanded[column.name] ? 'd1Insert.collapseAria' : 'd1Insert.expandAria', {
+                  column: column.name,
+                })
+              "
               class="d1i-expand"
               :disabled="busy"
               @click="toggleExpanded(column)"
             />
           </template>
           <span v-else class="muted d1i-state">{{
-            fieldFor(column.name).mode === 'null' ? 'NULL' : 'default value from schema'
+            fieldFor(column.name).mode === 'null' ? 'NULL' : t('d1Insert.defaultFromSchema')
           }}</span>
-          <div class="d1i-modes" role="group" :aria-label="`${column.name} input state`">
+          <div
+            class="d1i-modes"
+            role="group"
+            :aria-label="t('d1Insert.inputStateAria', { column: column.name })"
+          >
             <button
               type="button"
               class="d1i-mode"
               :class="{ on: fieldFor(column.name).mode === 'value' }"
               :aria-pressed="fieldFor(column.name).mode === 'value'"
-              :aria-label="`${column.name} value`"
+              :aria-label="t('d1Insert.valueAria', { column: column.name })"
               :disabled="busy"
               @click="setMode(fieldFor(column.name), 'value')"
-              >Value</button
+              >{{ t('d1Insert.value') }}</button
             >
             <button
               type="button"
@@ -547,7 +566,7 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
               :class="{ on: fieldFor(column.name).mode === 'null' }"
               :aria-pressed="fieldFor(column.name).mode === 'null'"
               :disabled="busy || !canNull(column)"
-              :title="canNull(column) ? 'Insert NULL' : 'This column is NOT NULL'"
+              :title="canNull(column) ? t('d1Insert.insertNull') : t('d1Insert.columnNotNull')"
               :aria-label="`${column.name} NULL`"
               @click="setMode(fieldFor(column.name), 'null')"
               >NULL</button
@@ -557,10 +576,10 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
               class="d1i-mode"
               :class="{ on: fieldFor(column.name).mode === 'default' }"
               :aria-pressed="fieldFor(column.name).mode === 'default'"
-              :aria-label="`${column.name} default`"
+              :aria-label="t('d1Insert.defaultAria', { column: column.name })"
               :disabled="busy"
               @click="setMode(fieldFor(column.name), 'default')"
-              >Default</button
+              >{{ t('d1Insert.default') }}</button
             >
           </div>
         </div>
@@ -569,13 +588,13 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
         </div>
       </div>
       <div class="d1i-acts">
-        <UiButton variant="primary" size="sm" type="submit" :loading="busy">Insert</UiButton>
-        <UiButton variant="secondary" size="sm" :disabled="busy" @click="submitSingle"
-          >Insert &amp; add another</UiButton
-        >
-        <span class="muted d1i-note"
-          >Values are bound as query parameters; omitted columns use their DEFAULT.</span
-        >
+        <UiButton variant="primary" size="sm" type="submit" :loading="busy">{{
+          t('d1Insert.insert')
+        }}</UiButton>
+        <UiButton variant="secondary" size="sm" :disabled="busy" @click="submitSingle">{{
+          t('d1Insert.insertAddAnother')
+        }}</UiButton>
+        <span class="muted d1i-note">{{ t('d1Insert.singleNote') }}</span>
       </div>
     </form>
 
@@ -588,6 +607,7 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
               <th class="d1i-rownum">#</th>
               <th v-for="column in columns" :key="column.cid" class="mono">
                 {{ column.name }}
+                <!-- i18n-ignore: SQL constraint keyword -->
                 <span v-if="column.notnull" class="d1i-req" title="NOT NULL">*</span>
               </th>
               <th></th>
@@ -601,13 +621,13 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
                   <select
                     v-model="gridField(ri, column.name).mode"
                     class="d1i-gmode"
-                    :aria-label="`row ${ri + 1} ${column.name} state`"
+                    :aria-label="t('d1Insert.gridStateAria', { row: ri + 1, column: column.name })"
                     :disabled="busy"
                     @change="touchGridRow(ri)"
                   >
-                    <option value="value">value</option>
+                    <option value="value">{{ t('d1Insert.modeValue') }}</option>
                     <option value="null" :disabled="!canNull(column)">NULL</option>
-                    <option value="default">default</option>
+                    <option value="default">{{ t('d1Insert.modeDefault') }}</option>
                   </select>
                   <input
                     v-if="gridField(ri, column.name).mode === 'value'"
@@ -617,12 +637,12 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
                     :step="inputStep(column)"
                     :inputmode="isNumeric(column) ? 'numeric' : undefined"
                     :placeholder="inputPlaceholder(column)"
-                    :aria-label="`row ${ri + 1} ${column.name} value`"
+                    :aria-label="t('d1Insert.gridValueAria', { row: ri + 1, column: column.name })"
                     :disabled="busy"
                     @input="touchGridRow(ri)"
                   />
                   <span v-else class="muted d1i-gstate">{{
-                    gridField(ri, column.name).mode === 'null' ? 'NULL' : 'default'
+                    gridField(ri, column.name).mode === 'null' ? 'NULL' : t('d1Insert.modeDefault')
                   }}</span>
                 </div>
                 <div v-if="gridErrors[`${ri}:${column.name}`]" class="d1i-field-err" role="alert">
@@ -633,7 +653,7 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
                 <UiIconButton
                   icon="trash"
                   :size="12"
-                  :label="`Remove row ${ri + 1}`"
+                  :label="t('d1Insert.removeRow', { row: ri + 1 })"
                   :disabled="busy || grid.length <= 1"
                   @click="removeGridRow(ri)"
                 />
@@ -643,42 +663,52 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
         </table>
       </div>
       <div class="d1i-acts">
-        <UiButton variant="secondary" size="sm" :disabled="busy" @click="addGridRow"
-          >Add row</UiButton
-        >
+        <UiButton variant="secondary" size="sm" :disabled="busy" @click="addGridRow">{{
+          t('d1Insert.addRow')
+        }}</UiButton>
         <UiButton
           variant="primary"
           size="sm"
           :loading="busy"
           :disabled="activeCount === 0"
           @click="submitGrid"
-          >Insert {{ activeCount }} row{{ activeCount === 1 ? '' : 's' }}</UiButton
+          >{{
+            t(activeCount === 1 ? 'd1Insert.insertRowsOne' : 'd1Insert.insertRowsMany', {
+              count: activeCount,
+            })
+          }}</UiButton
         >
-        <span class="muted d1i-note"
-          >Each request is atomic; a failure leaves earlier rows committed and says how many.</span
-        >
+        <span class="muted d1i-note">{{ t('d1Insert.multiNote') }}</span>
       </div>
     </div>
 
-    <UiDialog :open="pasteOpen" label="Paste rows" width="640px" @close="pasteOpen = false">
-      <template #title>Paste CSV or JSON</template>
+    <UiDialog
+      :open="pasteOpen"
+      :label="t('d1Insert.pasteRows')"
+      width="640px"
+      @close="pasteOpen = false"
+    >
+      <template #title>{{ t('d1Insert.pasteTitle') }}</template>
       <div class="dlg-body">
         <p class="muted d1i-paste-h">
-          CSV needs a header row. JSON must be an array of objects. Columns map by header or key; a
-          missing key uses the column default.
+          {{ t('d1Insert.pasteHint') }}
         </p>
         <textarea
           v-model="pasteText"
           class="inp mono"
           rows="8"
           spellcheck="false"
-          aria-label="CSV or JSON rows"
+          :aria-label="t('d1Insert.pasteAria')"
           placeholder="name,email&#10;ada,ada@example.com"
         ></textarea>
         <div v-if="pasteError" class="d1i-err" role="alert">{{ pasteError }}</div>
-        <div v-if="pasteRows" class="d1i-preview" aria-label="Paste preview">
+        <div v-if="pasteRows" class="d1i-preview" :aria-label="t('d1Insert.previewAria')">
           <div class="d1i-preview-h">
-            Preview — {{ pasteRows.length }} row{{ pasteRows.length === 1 ? '' : 's' }}
+            {{
+              t(pasteRows.length === 1 ? 'd1Insert.previewOne' : 'd1Insert.previewMany', {
+                count: pasteRows.length,
+              })
+            }}
           </div>
           <div class="d1i-scroll">
             <table class="tbl">
@@ -699,14 +729,18 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
             </table>
           </div>
           <div v-if="pasteRows.length > 5" class="muted d1i-note">
-            Showing the first 5 rows; {{ pasteRows.length - 5 }} more will be added.
+            {{ t('d1Insert.previewMore', { count: pasteRows.length - 5 }) }}
           </div>
         </div>
         <div class="dlg-acts">
-          <UiButton variant="secondary" @click="pasteOpen = false">Cancel</UiButton>
-          <UiButton variant="primary" :disabled="!pasteRows" @click="applyPaste"
-            >Use {{ pasteRows?.length ?? 0 }} row{{ pasteRows?.length === 1 ? '' : 's' }}</UiButton
-          >
+          <UiButton variant="secondary" @click="pasteOpen = false">{{
+            t('d1Insert.cancel')
+          }}</UiButton>
+          <UiButton variant="primary" :disabled="!pasteRows" @click="applyPaste">{{
+            t(pasteRows?.length === 1 ? 'd1Insert.useRowsOne' : 'd1Insert.useRowsMany', {
+              count: pasteRows?.length ?? 0,
+            })
+          }}</UiButton>
         </div>
       </div>
     </UiDialog>

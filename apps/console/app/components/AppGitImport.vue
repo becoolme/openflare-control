@@ -26,6 +26,7 @@ import {
 } from '~/utils/formValidation'
 import { isValidGitRootDirectory } from '~/utils/gitDeploy'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import I18nText from '~/components/I18nText.vue'
 import { useI18n } from '~/composables/useI18n'
 import { sameVersionValue } from '~/utils/versionDiff'
 import {
@@ -162,11 +163,7 @@ const rootDirectory = ref('.')
 const normalizedRoot = computed(() => rootDirectory.value.trim() || '.')
 const rootInvalid = computed(() => !isValidGitRootDirectory(normalizedRoot.value))
 const rootServerError = ref('')
-const rootClientError = computed(() =>
-  rootInvalid.value
-    ? 'Root directory must be a relative POSIX directory without empty, . or .. segments.'
-    : ''
-)
+const rootClientError = computed(() => (rootInvalid.value ? t('appGitImport.rootInvalid') : ''))
 const shownRootError = computed(() => rootClientError.value || rootServerError.value)
 const fieldErrors = reactive({ installation: '', source: '', name: '', port: '' })
 const formEl = ref<HTMLFormElement | null>(null)
@@ -322,17 +319,17 @@ const submitError = ref<string | null>(null)
 
 function validateForm(): boolean {
   fieldErrors.installation = installationId.value ? '' : t('gitSource.accountRequired')
-  fieldErrors.source = selectedSource.value ? '' : 'Choose a repository and branch.'
+  fieldErrors.source = selectedSource.value ? '' : t('appGitImport.sourceRequired')
   const name = appName.value.trim()
   fieldErrors.name = ''
   if (!DNS_LABEL.test(name)) {
-    fieldErrors.name = 'Name must be a lowercase DNS label (a–z, 0–9, "-", at most 63 characters).'
+    fieldErrors.name = t('appGitImport.nameInvalid')
   } else if (isReservedAppName(name)) {
-    fieldErrors.name = `"${name}" is reserved by the console; pick another name.`
+    fieldErrors.name = t('appGitImport.nameReserved', { name })
   }
   fieldErrors.port =
     !Number.isInteger(port.value) || port.value < 1 || port.value > 65535
-      ? 'Container port must be between 1 and 65535.'
+      ? t('appGitImport.portInvalid')
       : ''
   return (
     !fieldErrors.installation &&
@@ -372,9 +369,7 @@ async function submit() {
   const currentPlan = plan.value
   if (!source || (!currentPlan && !detectionClaimRequired.value)) {
     submitError.value =
-      detectionFailure.value?.message ??
-      detectionError.value ??
-      'Build detection is still running; wait for the result before creating the app.'
+      detectionFailure.value?.message ?? detectionError.value ?? t('appGitImport.detectionPending')
     return
   }
 
@@ -453,7 +448,7 @@ async function submit() {
 <template>
   <form ref="formEl" class="agi" data-git-import novalidate @submit.prevent="submit">
     <div class="agi-block">
-      <div class="agi-title">Repository</div>
+      <div class="agi-title">{{ t('appGitImport.repository') }}</div>
       <div class="csf-row csf-row-top agi-install-row">
         <label class="csf-f">
           <span class="csf-l">{{ t('gitSource.account') }}</span>
@@ -547,12 +542,12 @@ async function submit() {
       </p>
 
       <label class="csf-f agi-root">
-        <span class="csf-l">Root directory</span>
+        <span class="csf-l">{{ t('appGitImport.rootDirectory') }}</span>
         <input
           v-model="rootDirectory"
           class="inp mono"
           placeholder="."
-          aria-label="Root directory"
+          :aria-label="t('appGitImport.rootDirectory')"
           spellcheck="false"
           data-git-root
           :aria-invalid="shownRootError ? 'true' : undefined"
@@ -560,8 +555,9 @@ async function submit() {
           @input="rootServerError = ''"
         />
         <span v-if="!shownRootError" class="csf-hint">
-          The app is built from this directory inside the repository; use
-          <span class="mono">.</span> for the repository root.
+          <I18nText keypath="appGitImport.rootHint">
+            <template #dot><span class="mono">.</span></template>
+          </I18nText>
         </span>
       </label>
       <p
@@ -577,9 +573,9 @@ async function submit() {
 
     <div v-if="selectedSource" class="agi-block" data-git-detection-section>
       <div class="agi-title">
-        Build detection
+        {{ t('appGitImport.buildDetection') }}
         <span v-if="reviewCommit" class="muted mono agi-commit" data-git-review-commit>
-          commit {{ reviewCommit.slice(0, 12) }}
+          {{ t('appGitImport.commit', { sha: reviewCommit.slice(0, 12) }) }}
         </span>
       </div>
       <AppBuildDetection
@@ -598,20 +594,16 @@ async function submit() {
           <div>
             <strong>{{
               detectionClaimRequired
-                ? 'Build detection is unavailable before the installation is claimed.'
-                : 'Build detection failed.'
+                ? t('appGitImport.detectionClaimRequired')
+                : t('appGitImport.detectionFailed')
             }}</strong>
             <span data-git-detection-error-message>{{ detectionError }}</span>
           </div>
           <div v-if="detectionClaimRequired" class="agi-detection-error-hint">
-            This installation is not bound to the team yet, so its repository contents cannot be
-            previewed. If no other team has claimed it, creating the app claims the installation and
-            starts the first build at the selected commit; detection runs inside that build. Confirm
-            the container port before continuing.
+            {{ t('appGitImport.claimHint') }}
           </div>
           <div v-else class="agi-detection-error-hint">
-            The app can be created once detection succeeds. Retry, or choose another installation,
-            branch or root directory.
+            {{ t('appGitImport.retryHint') }}
           </div>
           <div>
             <UiButton
@@ -621,7 +613,7 @@ async function submit() {
               data-git-detection-retry
               @click="scheduleDetection"
             >
-              Retry detection
+              {{ t('appGitImport.retryDetection') }}
             </UiButton>
           </div>
         </div>
@@ -629,15 +621,15 @@ async function submit() {
     </div>
 
     <div class="agi-block">
-      <div class="agi-title">App</div>
+      <div class="agi-title">{{ t('appGitImport.app') }}</div>
       <div class="csf-row csf-row-top">
         <label class="csf-f">
-          <span class="csf-l">Name</span>
+          <span class="csf-l">{{ t('common.name') }}</span>
           <input
             v-model="appName"
             class="inp mono"
             placeholder="api"
-            aria-label="GitHub app name"
+            :aria-label="t('appGitImport.nameAria')"
             spellcheck="false"
             data-git-name
             :aria-invalid="fieldErrors.name ? 'true' : undefined"
@@ -647,19 +639,17 @@ async function submit() {
           <span v-if="fieldErrors.name" id="git-import-name-error" class="csf-error" role="alert">{{
             fieldErrors.name
           }}</span>
-          <span v-else class="csf-hint"
-            >Lowercase DNS label; also the app's hostname inside its environment.</span
-          >
+          <span v-else class="csf-hint">{{ t('appGitImport.nameHint') }}</span>
         </label>
         <label class="csf-f agi-port">
-          <span class="csf-l">Container port</span>
+          <span class="csf-l">{{ t('appGitImport.containerPort') }}</span>
           <input
             v-model.number="port"
             class="inp mono"
             type="number"
             min="1"
             max="65535"
-            aria-label="GitHub container port"
+            :aria-label="t('appGitImport.portAria')"
             data-git-port
             :aria-invalid="fieldErrors.port ? 'true' : undefined"
             :aria-describedby="fieldErrors.port ? 'git-import-port-error' : undefined"
@@ -668,24 +658,21 @@ async function submit() {
           <span v-if="fieldErrors.port" id="git-import-port-error" class="csf-error" role="alert">{{
             fieldErrors.port
           }}</span>
-          <span v-else class="csf-hint"
-            >Prefilled from the Dockerfile or framework detection when known.</span
-          >
+          <span v-else class="csf-hint">{{ t('appGitImport.portHint') }}</span>
         </label>
       </div>
       <p class="csf-hint">
-        Creates a project and production environment when needed, exposes the app on its automatic
-        hostname, and deploys the reviewed commit. Build logs open on the deployments page.
+        {{ t('appGitImport.createHint') }}
       </p>
     </div>
 
     <p v-if="submitError" role="alert" class="agi-error" data-git-submit-error>{{ submitError }}</p>
     <div class="agi-actions">
-      <UiButton variant="secondary" type="button" :to="APPS_PAGE" :disabled="submitting"
-        >Cancel</UiButton
-      >
+      <UiButton variant="secondary" type="button" :to="APPS_PAGE" :disabled="submitting">{{
+        t('common.cancel')
+      }}</UiButton>
       <UiButton variant="primary" type="submit" :disabled="submitDisabled" data-git-submit>
-        {{ submitting ? 'Creating…' : 'Create app' }}
+        {{ submitting ? t('common.creating') : t('appGitImport.createApp') }}
       </UiButton>
     </div>
   </form>

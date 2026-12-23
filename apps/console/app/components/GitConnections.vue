@@ -4,7 +4,9 @@ import type {
   GitInstallationStatus,
   GitProviderId,
 } from '~/composables/useConsoleApi'
-import { formatGitTimestamp, type GitConnectionValidationField } from '~/utils/gitDeploy'
+import I18nText from '~/components/I18nText.vue'
+import { useI18n } from '~/composables/useI18n'
+import type { GitConnectionValidationField } from '~/utils/gitDeploy'
 
 const props = defineProps<{
   connections: GitConnectionInfo[]
@@ -57,6 +59,12 @@ function tone(connectionStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' {
 }
 
 const providerLabel = (id: string) => (id === 'gitlab' ? 'GitLab' : 'Gitea')
+
+const { t, locale } = useI18n()
+
+function formatTimestamp(value: string | null | undefined): string {
+  return value ? new Date(value).toLocaleString(locale.value) : '—'
+}
 </script>
 
 <template>
@@ -70,11 +78,11 @@ const providerLabel = (id: string) => (id === 'gitlab' ? 'GitLab' : 'Gitea')
         border-bottom: 1px solid var(--b1);
       "
     >
-      <span class="sec-t" style="font-size: 14px">GitLab/Gitea connections</span>
+      <span class="sec-t" style="font-size: 14px">{{ t('gitConnections.title') }}</span>
       <span class="mono dim" style="font-size: 12px">{{ connections.length }}</span>
       <div style="flex: 1"></div>
       <UiButton variant="primary" size="sm" :disabled="loading || pending" @click="emit('add')">
-        Add connection
+        {{ t('gitConnections.add') }}
       </UiButton>
     </div>
 
@@ -82,18 +90,20 @@ const providerLabel = (id: string) => (id === 'gitlab' ? 'GitLab' : 'Gitea')
     <table v-else class="tbl">
       <thead>
         <tr>
-          <th>Connection</th>
-          <th>Base URL</th>
-          <th>Token user</th>
-          <th>Bindings</th>
-          <th>Status</th>
-          <th>Updated</th>
+          <th>{{ t('gitConnections.connection') }}</th>
+          <th>{{ t('gitConnections.baseUrl') }}</th>
+          <th>{{ t('gitConnections.tokenUser') }}</th>
+          <th>{{ t('gitConnections.bindings') }}</th>
+          <th>{{ t('common.status') }}</th>
+          <th>{{ t('gitConnections.updated') }}</th>
           <th></th>
         </tr>
       </thead>
       <tbody>
         <tr v-if="connections.length === 0">
-          <td colspan="7" class="muted" style="padding: 14px 16px">No self-hosted connections</td>
+          <td colspan="7" class="muted" style="padding: 14px 16px">{{
+            t('gitConnections.empty')
+          }}</td>
         </tr>
         <tr v-for="connection in connections" :key="connection.connectionId">
           <td>
@@ -106,17 +116,19 @@ const providerLabel = (id: string) => (id === 'gitlab' ? 'GitLab' : 'Gitea')
             <div class="mono" style="font-size: 12.5px; word-break: break-all">{{
               connection.baseUrl
             }}</div>
-            <div class="sm mono" style="word-break: break-all"
-              >webhook {{ connection.webhookPath }}</div
-            >
+            <div class="sm mono" style="word-break: break-all">{{
+              t('gitConnections.webhookPath', { path: connection.webhookPath })
+            }}</div>
           </td>
-          <td class="mono">{{ connection.tokenUsername ?? 'provider default' }}</td>
+          <td class="mono">{{
+            connection.tokenUsername ?? t('gitConnections.providerDefault')
+          }}</td>
           <td class="num">{{ connection.bindings ?? '—' }}</td>
           <td
             ><UiBadge :tone="tone(connection.status)" dot>{{ connection.status }}</UiBadge></td
           >
           <td class="num" style="white-space: normal">{{
-            formatGitTimestamp(connection.updatedAt)
+            formatTimestamp(connection.updatedAt)
           }}</td>
           <td>
             <div class="tbl-acts">
@@ -126,7 +138,7 @@ const providerLabel = (id: string) => (id === 'gitlab' ? 'GitLab' : 'Gitea')
                 :disabled="pending"
                 @click="emit('edit', connection)"
               >
-                Edit
+                {{ t('common.edit') }}
               </UiButton>
             </div>
           </td>
@@ -153,16 +165,16 @@ const providerLabel = (id: string) => (id === 'gitlab' ? 'GitLab' : 'Gitea')
     <Teleport to="body">
       <UiDialog
         :open="dialogOpen"
-        :label="editing ? 'Edit connection' : 'Add connection'"
+        :label="editing ? t('gitConnections.edit') : t('gitConnections.add')"
         width="620px"
         :static="pending"
         @close="!pending && emit('cancel')"
       >
-        <div class="dlg-h">{{ editing ? 'Edit connection' : 'Add connection' }}</div>
+        <div class="dlg-h">{{ editing ? t('gitConnections.edit') : t('gitConnections.add') }}</div>
         <form class="dlg-body" @submit.prevent="emit('save')">
           <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
             <label class="control-field">
-              <span class="muted">Provider</span>
+              <span class="muted">{{ t('gitConnections.provider') }}</span>
               <UiSelect
                 v-model="provider"
                 :disabled="editing"
@@ -181,7 +193,7 @@ const providerLabel = (id: string) => (id === 'gitlab' ? 'GitLab' : 'Gitea')
               >
             </label>
             <label class="control-field">
-              <span class="muted">Display name</span>
+              <span class="muted">{{ t('gitConnections.displayName') }}</span>
               <input
                 v-model="displayName"
                 autocomplete="off"
@@ -197,7 +209,7 @@ const providerLabel = (id: string) => (id === 'gitlab' ? 'GitLab' : 'Gitea')
               >
             </label>
             <label class="control-field" style="grid-column: 1 / -1">
-              <span class="muted">Base URL</span>
+              <span class="muted">{{ t('gitConnections.baseUrl') }}</span>
               <input
                 v-model="baseUrl"
                 :disabled="editing"
@@ -217,10 +229,10 @@ const providerLabel = (id: string) => (id === 'gitlab' ? 'GitLab' : 'Gitea')
               >
             </label>
             <label class="control-field">
-              <span class="muted">Token username</span>
+              <span class="muted">{{ t('gitConnections.tokenUsername') }}</span>
               <input
                 v-model="tokenUsername"
-                placeholder="provider default"
+                :placeholder="t('gitConnections.providerDefault')"
                 autocomplete="off"
                 spellcheck="false"
                 class="mono"
@@ -236,7 +248,7 @@ const providerLabel = (id: string) => (id === 'gitlab' ? 'GitLab' : 'Gitea')
               >
             </label>
             <label v-if="editing" class="control-field">
-              <span class="muted">Status</span>
+              <span class="muted">{{ t('common.status') }}</span>
               <UiSelect
                 v-model="status"
                 v-bind="fieldProps('status')"
@@ -256,11 +268,17 @@ const providerLabel = (id: string) => (id === 'gitlab' ? 'GitLab' : 'Gitea')
             </label>
           </div>
           <label class="control-field">
-            <span class="muted">{{ editing ? 'Replace access token' : 'Access token' }}</span>
+            <span class="muted">{{
+              editing ? t('gitConnections.replaceAccessToken') : t('gitConnections.accessToken')
+            }}</span>
             <input
               v-model="accessToken"
               type="password"
-              :placeholder="editing ? 'leave blank to keep the stored token' : 'token'"
+              :placeholder="
+                editing
+                  ? t('gitConnections.keepTokenPlaceholder')
+                  : t('gitConnections.tokenPlaceholder')
+              "
               autocomplete="new-password"
               spellcheck="false"
               class="mono"
@@ -280,11 +298,10 @@ const providerLabel = (id: string) => (id === 'gitlab' ? 'GitLab' : 'Gitea')
             style="display: flex; align-items: center; gap: 8px; font-size: 13px"
           >
             <input v-model="rotateWebhookSecret" type="checkbox" />
-            Rotate the webhook secret and show the new value once
+            {{ t('gitConnections.rotateSecret') }}
           </label>
           <p class="muted" style="font-size: 12.5px; margin: 0">
-            Access tokens are write-only. Webhook secrets are generated by the plane and shown
-            exactly once so they can be copied into the forge.
+            {{ t('gitConnections.secretsHint') }}
           </p>
           <div v-if="formError" role="alert" style="color: var(--err); font-size: 12.5px">
             {{ formError }}
@@ -294,10 +311,10 @@ const providerLabel = (id: string) => (id === 'gitlab' ? 'GitLab' : 'Gitea')
           </div>
           <div class="dlg-acts">
             <UiButton variant="secondary" type="button" :disabled="pending" @click="emit('cancel')">
-              Cancel
+              {{ t('common.cancel') }}
             </UiButton>
             <UiButton variant="primary" type="submit" :disabled="pending">
-              {{ editing ? 'Save' : 'Create' }}
+              {{ editing ? t('common.save') : t('common.create') }}
             </UiButton>
           </div>
         </form>
@@ -305,20 +322,21 @@ const providerLabel = (id: string) => (id === 'gitlab' ? 'GitLab' : 'Gitea')
 
       <UiDialog
         :open="Boolean(webhookSecret)"
-        label="Copy the webhook secret"
+        :label="t('gitConnections.secretTitle')"
         width="520px"
         alert
         static
         @close="emit('dismissSecret')"
       >
-        <div class="dlg-h">Copy the webhook secret</div>
+        <div class="dlg-h">{{ t('gitConnections.secretTitle') }}</div>
         <div class="dlg-body" style="display: flex; flex-direction: column; gap: 12px">
           <p class="muted" style="margin: 0; font-size: 13px">
-            This value is shown exactly once. Save it as the webhook secret
-            <template v-if="webhookSecretPath"
-              >for <span class="mono">{{ webhookSecretPath }}</span></template
-            >
-            in the forge before closing this dialog.
+            <I18nText v-if="webhookSecretPath" keypath="gitConnections.secretBodyWithPath">
+              <template #path
+                ><span class="mono">{{ webhookSecretPath }}</span></template
+              >
+            </I18nText>
+            <template v-else>{{ t('gitConnections.secretBody') }}</template>
           </p>
           <code
             class="mono"
@@ -334,9 +352,9 @@ const providerLabel = (id: string) => (id === 'gitlab' ? 'GitLab' : 'Gitea')
             >{{ webhookSecret }}</code
           >
           <div class="dlg-acts">
-            <UiButton variant="primary" type="button" @click="emit('dismissSecret')"
-              >I saved it</UiButton
-            >
+            <UiButton variant="primary" type="button" @click="emit('dismissSecret')">{{
+              t('gitConnections.savedIt')
+            }}</UiButton>
           </div>
         </div>
       </UiDialog>

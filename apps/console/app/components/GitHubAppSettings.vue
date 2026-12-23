@@ -241,6 +241,7 @@ async function startInstall(app: GitHubAppInfo | null = activeApp()) {
         border-bottom: 1px solid var(--b1);
       "
     >
+      <!-- i18n-ignore: GitHub App is a product name -->
       <span class="sec-t" style="font-size: 14px">GitHub App</span>
       <div style="flex: 1"></div>
       <UiButton variant="secondary" size="sm" :disabled="action.pending.value" @click="openConnect">

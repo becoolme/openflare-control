@@ -56,10 +56,10 @@ test('CLI invocation matches the updater hook contract inside the target checkou
     join(fixture.repo, 'scripts', 'all-in-one-reconcile.mjs')
   )
   mkdirSync(join(fixture.repo, 'scripts', 'lib'), { recursive: true })
-  copyFileSync(
-    join(repoRoot, 'scripts', 'lib', 'all-in-one-reconcile-ingress.mjs'),
-    join(fixture.repo, 'scripts', 'lib', 'all-in-one-reconcile-ingress.mjs')
-  )
+  for (const helper of ['ingress', 'host-state']) {
+    const path = join('scripts', 'lib', `all-in-one-reconcile-${helper}.mjs`)
+    copyFileSync(join(repoRoot, path), join(fixture.repo, path))
+  }
   const bin = join(fixture.dir, 'bin')
   mkdirSync(bin, { recursive: true })
   writeFileSync(

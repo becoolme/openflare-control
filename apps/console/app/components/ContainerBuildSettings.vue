@@ -149,9 +149,7 @@ async function save() {
     const message = messageOf(e)
     if (e instanceof ConsoleApiError && e.status === 412) {
       await load()
-      conflict.value =
-        message +
-        ' The latest build variables have been reloaded — review them before saving again.'
+      conflict.value = `${message} ${t('containerBuildSettings.conflictReloaded')}`
       return
     }
     if (
@@ -175,23 +173,23 @@ function edited() {
 <template>
   <section class="card cbs" data-build-environment>
     <div class="cbs-head">
-      <span class="sec-t">Build variables and secrets</span>
-      <span class="muted" style="font-size: 12px">Used by builds claimed after saving</span>
+      <span class="sec-t">{{ t('containerBuildSettings.title') }}</span>
+      <span class="muted" style="font-size: 12px">{{ t('containerBuildSettings.subtitle') }}</span>
     </div>
     <p class="muted cbs-note">
-      Build variables and secrets for image builds of this app. The plane decrypts them only into
-      the runner claim; the runner supplies them to BuildKit as secret-mounted files, not build
-      arguments. Secret values are write-only: they are never shown again, and leaving a stored
-      secret's value blank keeps it. A public build argument that uses a secret's name is rejected
-      when the build is enqueued (OF_BUILD_ARG_SECRET_COLLISION), not when these entries are saved.
+      {{ t('containerBuildSettings.note', { code: 'OF_BUILD_ARG_SECRET_COLLISION' }) }}
     </p>
     <p v-if="forbidden" class="pnl-note" role="note">
-      You do not have permission to change build variables.
+      {{ t('containerBuildSettings.forbidden') }}
     </p>
     <p v-else-if="effectiveReadonly" class="pnl-note" role="note">
-      Build variables are read-only for your role.
+      {{ t('containerBuildSettings.readonly') }}
     </p>
-    <UiSkeleton v-if="pending && !revision" :lines="3" label="Loading build variables…" />
+    <UiSkeleton
+      v-if="pending && !revision"
+      :lines="3"
+      :label="t('containerBuildSettings.loading')"
+    />
     <form class="cbs-form" @submit.prevent="save">
       <fieldset class="cbs-fields" :disabled="pending || effectiveReadonly || !revision"
         ><GitBuildVariables
@@ -205,14 +203,18 @@ function edited() {
           conflict
         }}</span>
         <span v-else-if="error" role="alert">{{ error }}</span>
-        <span v-else-if="saved" class="pnl-note" role="status">Saved for new builds</span>
+        <span v-else-if="saved" class="pnl-note" role="status">{{
+          t('containerBuildSettings.saved')
+        }}</span>
         <div class="pnl-acts">
-          <UiButton size="sm" :disabled="pending || !path" @click="reload">Reload</UiButton>
+          <UiButton size="sm" :disabled="pending || !path" @click="reload">{{
+            t('runtimeSettings.reload')
+          }}</UiButton>
           <UiButton
             variant="primary"
             type="submit"
             :disabled="pending || effectiveReadonly || !revision"
-            >Save build variables</UiButton
+            >{{ t('containerBuildSettings.save') }}</UiButton
           >
         </div>
       </div>
