@@ -5,6 +5,7 @@ import type { CellReport, CellReportResources } from './cellReport.js'
 import { scopeCellReport, type CellReportDrops } from './cellReportScope.js'
 import { DO_USAGE_FIELDS, ingestCellReportAsync } from './metrics/ingest.js'
 import type { MetricsStore } from './metrics/store.js'
+import { sqlFragment } from './sqlFragment.js'
 
 const fiveMinutes = 300_000
 const hour = 3_600_000
@@ -350,7 +351,7 @@ export async function resourceHistory(
       ? (
           await deps.pool.query(
             `select distinct on (slot) (sampled_ms/$5::bigint)*$5 as slot,sampled_ms,values,partial
-            from (${r2Scans}) s where sampled_ms between $3::bigint and $4::bigint order by slot,sampled_ms desc`,
+            from (${sqlFragment(r2Scans)}) s where sampled_ms between $3::bigint and $4::bigint order by slot,sampled_ms desc`,
             [cell, id, fromMs, untilMs, range.step]
           )
         ).rows

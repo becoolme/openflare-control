@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { PREVIEW_LIVE_SQL } from './gitPreviews.js'
 import { VERSION_PREVIEW_LIVE_SQL } from './versionPreviews.js'
+import { sqlFragment } from './sqlFragment.js'
 
 type Queryable = Pool | PoolClient
 
@@ -159,11 +160,11 @@ async function buildRouteIndexSnapshot(
          left join plane_git_previews pv
            on pv.access_mode='TOKEN'
           and (pv.worker_id=h.worker_id or pv.preview_container_id=h.container_id)
-          and pv.status in ${PREVIEW_LIVE_SQL}
+          and pv.status in ${sqlFragment(PREVIEW_LIVE_SQL)}
          left join plane_version_previews vpv
            on vpv.access_mode='TOKEN'
           and vpv.preview_worker_id=h.worker_id
-          and vpv.status in ${VERSION_PREVIEW_LIVE_SQL}
+          and vpv.status in ${sqlFragment(VERSION_PREVIEW_LIVE_SQL)}
         where (w.id is not null or ct.container_id is not null)
           and h.status='VERIFIED' and h.route_enabled
         order by h.hostname`

@@ -9,6 +9,7 @@
  */
 import type { Pool } from 'pg'
 import { normalizeHostname } from './hostnames.js'
+import { sqlFragment } from './sqlFragment.js'
 
 export const PLANE_HOSTNAME_UNIQUE_INDEX = 'plane_hostnames_hostname_unique'
 
@@ -202,7 +203,7 @@ export async function migrateHostnameUniqueness(pool: Pool): Promise<HostnameMig
       }
     }
     await client.query(
-      `create unique index if not exists ${PLANE_HOSTNAME_UNIQUE_INDEX} on plane_hostnames(hostname)`
+      `create unique index if not exists ${sqlFragment(PLANE_HOSTNAME_UNIQUE_INDEX)} on plane_hostnames(hostname)`
     )
     const after = await inspectHostnameMigration(client)
     await client.query('commit')

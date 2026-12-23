@@ -3,6 +3,7 @@ import { userHandle } from './passkeys.js'
 import { lockSecondFactors, type MfaPrincipalKind } from './store.js'
 import type { SecretsCipher } from '../secretsCipher.js'
 import { secretContexts } from '../secretContexts.js'
+import { sqlFragment } from '../sqlFragment.js'
 
 /**
  * Moving a principal's second factors to a new `(kind, login)` key: a user
@@ -108,7 +109,10 @@ export async function rekeySecondFactors(
     'plane_mfa_challenges',
     'plane_mfa_attempts',
   ])
-    await db.query(`delete from ${table} where principal_kind=$1 and login=$2`, [to.kind, to.login])
+    await db.query(`delete from ${sqlFragment(table)} where principal_kind=$1 and login=$2`, [
+      to.kind,
+      to.login,
+    ])
   // Pin the handle of rows that still derive it before the key moves.
   await db.query(
     `update plane_mfa_passkeys set user_handle=$3

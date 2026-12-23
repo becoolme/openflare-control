@@ -48,7 +48,7 @@ import {
   enqueueAppPreviewBuildCommitStatus,
   enqueueAppPreviewBuildProgressCommitStatus,
 } from './gitCommitStatuses.js'
-
+import { sqlFragment } from './sqlFragment.js'
 export type { ImageBuildMetricsSink } from './metrics/imageBuilds.js'
 
 export const IMAGE_BUILD_PROGRESS_STATUSES = ['PREPARING', 'BUILDING', 'PUSHING'] as const
@@ -1245,7 +1245,7 @@ async function scanImageBuildClaimCandidate(pool: Pool): Promise<ImageBuildClaim
   const selected = await pool.query(
     `select b.build_id, b.deployment_id, b.team_id, b.cell_id, b.container_id,
             b.attempt_count, c.name as container_name
-       ${runnableImageBuildsSql(false)}
+       ${sqlFragment(runnableImageBuildsSql(false))}
       limit 1
       for update of b skip locked`,
     [IMAGE_BUILD_MAX_ATTEMPTS, DEFAULT_BUILD_CONCURRENCY]
@@ -1349,7 +1349,7 @@ export async function claimNextImageBuild(
                 e.project_id as container_project_id,
                 c.build_environment as container_build_environment,
                 u.expires_at as context_expires_at
-           ${runnableImageBuildsSql(true, true)}
+           ${sqlFragment(runnableImageBuildsSql(true, true))}
           limit 1
           for update of b skip locked`,
         [IMAGE_BUILD_MAX_ATTEMPTS, DEFAULT_BUILD_CONCURRENCY, candidate.teamId, candidate.buildId]

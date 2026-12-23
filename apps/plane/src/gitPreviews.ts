@@ -56,6 +56,7 @@ import { lockTeamWorkerQuota, readTeamWorkerQuota } from './teamQuotas.js'
 import { assertSpecCredentialScope } from './admin/registryCredentials.js'
 import { previewTokenSha256, previewWorkerName } from './previewNaming.js'
 import { deleteWorkerRowAndRevokeDeployHooks } from './workerRowDeletion.js'
+import { sqlFragment } from './sqlFragment.js'
 
 export const PREVIEW_LIVE_STATUSES = [
   'AWAITING_APPROVAL',
@@ -189,10 +190,10 @@ async function matchingBindings(
   opts: { enabledOnly: boolean; baseBranch?: string | null }
 ): Promise<SqlRow[]> {
   const result = await client.query(
-    `select b.*, ${PREVIEW_SETTINGS_COLUMNS}
+    `select b.*, ${sqlFragment(PREVIEW_SETTINGS_COLUMNS)}
        from plane_git_repositories b
-       ${opts.enabledOnly ? 'join' : 'left join'} plane_git_preview_settings s
-         on s.binding_id=b.binding_id ${opts.enabledOnly ? 'and s.enabled' : ''}
+       ${sqlFragment(opts.enabledOnly ? 'join' : 'left join')} plane_git_preview_settings s
+         on s.binding_id=b.binding_id ${sqlFragment(opts.enabledOnly ? 'and s.enabled' : '')}
        left join plane_github_installations i on i.installation_id=b.installation_id
        left join plane_git_connections gc on gc.connection_id=b.connection_id
       where b.installation_id is not distinct from $1
@@ -254,7 +255,7 @@ async function latestPreviewRow(
 ): Promise<SqlRow | undefined> {
   const result = await client.query(
     `select * from plane_git_previews
-      where binding_id=$1 and pr_number=$2 ${targetType === 'app' ? "and target_type='app'" : ''}
+      where binding_id=$1 and pr_number=$2 ${sqlFragment(targetType === 'app' ? "and target_type='app'" : '')}
       order by created_at desc, preview_id desc
       limit 1
         for update`,
@@ -288,7 +289,7 @@ export async function upsertPreview(
   const live = (
     await client.query(
       `select * from plane_git_previews
-        where binding_id=$1 and pr_number=$2 and status in ${LIVE_SQL}
+        where binding_id=$1 and pr_number=$2 and status in ${sqlFragment(LIVE_SQL)}
         for update`,
       [bindingId, pr.number]
     )
@@ -532,7 +533,7 @@ async function upsertAppPreview(
     (
       await client.query(
         `select * from plane_git_previews
-          where binding_id=$1 and pr_number=$2 and target_type='app' and status in ${LIVE_SQL}
+          where binding_id=$1 and pr_number=$2 and target_type='app' and status in ${sqlFragment(LIVE_SQL)}
           for update`,
         [bindingId, pr.number]
       )
@@ -708,12 +709,12 @@ async function upsertAppPreview(
       `select coalesce((select previews_max from plane_team_quotas where team_id=$1), $2)::int as max,
               coalesce((select app_previews_max from plane_team_quotas where team_id=$1), $3)::int as app_max,
               ((select count(*) from plane_git_previews
-                 where team_id=$1 and status in ${LIVE_SQL}
-                   and ${RESOURCE_OWNING_SQL})
+                 where team_id=$1 and status in ${sqlFragment(LIVE_SQL)}
+                   and ${sqlFragment(RESOURCE_OWNING_SQL)})
                + (select count(*) from plane_version_previews
                    where team_id=$1 and status in ('ACTIVE','TEARDOWN_PENDING')))::int as used,
               (select count(*) from plane_git_previews
-                where team_id=$1 and status in ${LIVE_SQL}
+                where team_id=$1 and status in ${sqlFragment(LIVE_SQL)}
                   and target_type='app' and preview_container_id is not null)::int as app_used`,
       [text(binding.team_id), DEFAULT_PREVIEWS_MAX, DEFAULT_APP_PREVIEWS_MAX]
     )
@@ -1078,8 +1079,8 @@ async function createPreviewWorker(
     await client.query(
       `select coalesce((select previews_max from plane_team_quotas where team_id=$1), $2)::int as max,
               ((select count(*) from plane_git_previews
-                 where team_id=$1 and status in ${LIVE_SQL}
-                   and ${RESOURCE_OWNING_SQL})
+                 where team_id=$1 and status in ${sqlFragment(LIVE_SQL)}
+                   and ${sqlFragment(RESOURCE_OWNING_SQL)})
                + (select count(*) from plane_version_previews
                    where team_id=$1 and status in ('ACTIVE','TEARDOWN_PENDING')))::int as used`,
       [target.teamId, DEFAULT_PREVIEWS_MAX]
@@ -1199,7 +1200,7 @@ async function closePreviews(
     `update plane_git_previews
         set status='TEARDOWN_PENDING', teardown_status=$3, updated_at=now()
       where binding_id = any($1::text[]) and pr_number=$2
-        and status in ${LIVE_SQL} and status<>'TEARDOWN_PENDING'
+        and status in ${sqlFragment(LIVE_SQL)} and status<>'TEARDOWN_PENDING'
       returning preview_id`,
     [bindingIds, prNumber, reason]
   )
@@ -1624,7 +1625,7 @@ export async function resumeAppPreview(
     `select preview_id, cell_id, team_id, preview_container_id
        from plane_git_previews
       where preview_id=$1 and target_type='app'
-        ${opts.bindingId === undefined ? '' : 'and binding_id=$2'}`,
+        ${sqlFragment(opts.bindingId === undefined ? '' : 'and binding_id=$2')}`,
     opts.bindingId === undefined ? [previewId] : [previewId, opts.bindingId]
   )
   const row = found.rows[0] as SqlRow | undefined
@@ -1898,7 +1899,7 @@ export async function sweepPreviews(
                  where b.binding_id=p.binding_id and b.status='ACTIVE'
               ) then 'ORPHANED'
               else 'DELETED' end
-      where p.status in ${LIVE_SQL} and p.status<>'TEARDOWN_PENDING'
+      where p.status in ${sqlFragment(LIVE_SQL)} and p.status<>'TEARDOWN_PENDING'
         and (p.binding_id is null
              or p.expires_at <= now()
              or (p.target_type='app' and not exists (
@@ -2008,7 +2009,7 @@ export async function previewForWorker(
        from plane_git_previews p
        left join plane_git_preview_settings s on s.binding_id=p.binding_id
       where p.worker_id=$1
-      order by (p.status in ${LIVE_SQL}) desc, p.created_at desc
+      order by (p.status in ${sqlFragment(LIVE_SQL)}) desc, p.created_at desc
       limit 1`,
     [workerId]
   )
@@ -2044,7 +2045,9 @@ export async function approvePreview(
   input: { bindingId: string; previewId: string; headSha: string; actor: string | null }
 ): Promise<PreviewStep> {
   const binding = (
-    await client.query(`${PREVIEW_BINDING_SELECT} where b.binding_id=$1`, [input.bindingId])
+    await client.query(`${sqlFragment(PREVIEW_BINDING_SELECT)} where b.binding_id=$1`, [
+      input.bindingId,
+    ])
   ).rows[0] as SqlRow | undefined
   if (!binding) {
     throw new OfControlError(404, 'Git repository binding not found', 'OF_GIT_BINDING_NOT_FOUND')

@@ -46,6 +46,7 @@ import {
 } from './previewNaming.js'
 import { PREVIEW_TOKEN_PARAM, PREVIEW_LIVE_SQL, DEFAULT_PREVIEWS_MAX } from './gitPreviews.js'
 import { deleteWorkerRowAndRevokeDeployHooks } from './workerRowDeletion.js'
+import { sqlFragment } from './sqlFragment.js'
 
 export const VERSION_PREVIEW_LIVE_STATUSES = ['ACTIVE', 'TEARDOWN_PENDING'] as const
 export const VERSION_PREVIEW_TERMINAL_STATUSES = ['DELETED', 'EXPIRED', 'ORPHANED'] as const
@@ -233,7 +234,7 @@ export async function createVersionPreview(
         await client.query(
           `select * from plane_version_previews
             where base_worker_id=$1 and version_id=$2
-              and status in ${VERSION_PREVIEW_LIVE_SQL}
+              and status in ${sqlFragment(VERSION_PREVIEW_LIVE_SQL)}
             for update`,
           [baseWorkerId, sourceVersionId]
         )
@@ -285,10 +286,10 @@ export async function createVersionPreview(
         await client.query(
           `select coalesce((select previews_max from plane_team_quotas where team_id=$1), $2)::int as max,
                   ((select count(*) from plane_git_previews
-                     where team_id=$1 and status in ${PREVIEW_LIVE_SQL}
-                       and ${RESOURCE_OWNING_SQL})
+                     where team_id=$1 and status in ${sqlFragment(PREVIEW_LIVE_SQL)}
+                       and ${sqlFragment(RESOURCE_OWNING_SQL)})
                    + (select count(*) from plane_version_previews
-                       where team_id=$1 and status in ${VERSION_PREVIEW_LIVE_SQL}))::int as used`,
+                       where team_id=$1 and status in ${sqlFragment(VERSION_PREVIEW_LIVE_SQL)}))::int as used`,
           [input.teamId, DEFAULT_PREVIEWS_MAX]
         )
       ).rows[0] as { max: number; used: number }

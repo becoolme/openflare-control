@@ -119,7 +119,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # Static invariants: authentication middleware placement, scoped token
       # boundaries, bounded ingress/egress, shell-free process execution,
-      # container isolation, SSRF pinning, path confinement, and streaming proxying.
+      # container isolation, SSRF pinning, path confinement, audited SQL composition,
+      # and streaming proxying.
       - run: node scripts/release/security-static-gate.mjs
       # Production dependency audit. Build-only console dependencies are
       # devDependencies, so this lane is scoped to code that can actually ship

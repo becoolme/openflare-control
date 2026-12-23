@@ -44,6 +44,7 @@ import { auditHint, viaMcp } from '../audit.js'
 import { secondFactorMethods, type SecondFactorMethod } from '../mfa/store.js'
 import { type StepUpAction, stepUpAction, stepUpActionOf } from './catalog.js'
 import { effectivePolicy, requiredStepUp, type StepUpPolicy } from './policy.js'
+import { sqlFragment } from '../sqlFragment.js'
 
 type Db = Pool | PoolClient
 
@@ -93,7 +94,7 @@ export class StepUpRequiredError extends OfControlError {
 
 export async function loadStepUpPolicy(db: Db): Promise<StepUpPolicy> {
   const { rows } = await db.query(
-    `select ${STEP_UP_POLICY_COLUMNS} from plane_step_up_policy where id = 1`
+    `select ${sqlFragment(STEP_UP_POLICY_COLUMNS)} from plane_step_up_policy where id = 1`
   )
   return effectivePolicy(rows[0])
 }

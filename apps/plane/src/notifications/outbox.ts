@@ -26,6 +26,7 @@ import {
   type WebhookRequest,
   webhookUrlSecrets,
 } from './webhook.js'
+import { sqlFragment } from '../sqlFragment.js'
 
 /** Runtime configuration shared by the API and the delivery loop. */
 export interface NotificationsConfig {
@@ -162,14 +163,14 @@ export async function sweepNotificationOutbox(db: Queryable): Promise<OutboxSwee
   const expired = await db.query(
     `update plane_notification_deliveries
         set status = 'failed', updated_at = now(),
-            last_error = 'expired: not delivered within ${DELIVERY_DEADLINE_HOURS}h'
+            last_error = 'expired: not delivered within ${sqlFragment(DELIVERY_DEADLINE_HOURS)}h'
                          || coalesce(' (last error: ' || last_error || ')', '')
-      where status = 'pending' and created_at < now() - interval '${DELIVERY_DEADLINE_HOURS} hours'`
+      where status = 'pending' and created_at < now() - interval '${sqlFragment(DELIVERY_DEADLINE_HOURS)} hours'`
   )
   const pruned = await db.query(
     `delete from plane_notification_deliveries
       where status in ('delivered','failed')
-        and updated_at < now() - interval '${DELIVERY_RETENTION_DAYS} days'`
+        and updated_at < now() - interval '${sqlFragment(DELIVERY_RETENTION_DAYS)} days'`
   )
   const count = (result: unknown): number =>
     (result as { rowCount?: number | null } | undefined)?.rowCount ?? 0

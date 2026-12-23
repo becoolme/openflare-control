@@ -112,6 +112,7 @@ import {
 import { sealBuildEnvironment, type BuildVariable } from './gitBuildEnvironment.js'
 import { secretContexts } from './secretContexts.js'
 import type { SecretsCipher } from './secretsCipher.js'
+import { sqlFragment } from './sqlFragment.js'
 
 export {
   appendGitDeploymentEvent,
@@ -501,7 +502,7 @@ async function recordSkippedDeployment(
   const existing = await client.query(
     `select deployment_id
        from plane_git_deployments
-      where target_type=$1 and ${targetIdColumn}=$2 and commit_sha=$3
+      where target_type=$1 and ${sqlFragment(targetIdColumn)}=$2 and commit_sha=$3
       order by created_at asc, deployment_id asc
       limit 1`,
     [targetType, targetId, text(input.commitSha)]
@@ -738,7 +739,7 @@ async function classifyGitPushOrdering(
   const queued = await client.query(
     `select deployment_id, status
        from plane_git_deployments
-      where target_type=$1 and ${targetIdColumn}=$2 and commit_sha=$3 and status='QUEUED'
+      where target_type=$1 and ${sqlFragment(targetIdColumn)}=$2 and commit_sha=$3 and status='QUEUED'
       order by created_at asc limit 1
         for update`,
     [scope.targetType, scope.targetId, commitSha]
@@ -748,7 +749,7 @@ async function classifyGitPushOrdering(
   const exact = await client.query(
     `select deployment_id, status, error_code
        from plane_git_deployments
-      where ${scopeSql} and commit_sha=$5
+      where ${sqlFragment(scopeSql)} and commit_sha=$5
         and before_commit_sha is not distinct from $6
       order by created_at asc, deployment_id asc limit 1`,
     [...scopeParams, commitSha, rawBefore]
@@ -758,7 +759,7 @@ async function classifyGitPushOrdering(
   const commitRow = await client.query(
     `select deployment_id
        from plane_git_deployments
-      where ${scopeSql} and commit_sha=$5
+      where ${sqlFragment(scopeSql)} and commit_sha=$5
       order by created_at asc, deployment_id asc limit 1`,
     [...scopeParams, commitSha]
   )
@@ -767,7 +768,7 @@ async function classifyGitPushOrdering(
   const head = await client.query(
     `select deployment_id, commit_sha
        from plane_git_deployments
-      where ${scopeSql} and not ${GIT_STALE_DEPLOYMENT_SQL}
+      where ${sqlFragment(scopeSql)} and not ${sqlFragment(GIT_STALE_DEPLOYMENT_SQL)}
       order by created_at desc, deployment_id desc limit 1`,
     scopeParams
   )
@@ -776,7 +777,7 @@ async function classifyGitPushOrdering(
 
   const commitAsBefore = await client.query(
     `select 1 from plane_git_deployments
-      where ${scopeSql} and before_commit_sha=$5 limit 1`,
+      where ${sqlFragment(scopeSql)} and before_commit_sha=$5 limit 1`,
     [...scopeParams, commitSha]
   )
 
@@ -784,7 +785,7 @@ async function classifyGitPushOrdering(
   if (before !== null && headCommitSha !== null && before !== headCommitSha) {
     const known = await client.query(
       `select 1 from plane_git_deployments
-        where ${scopeSql} and (commit_sha=$5 or before_commit_sha=$5) limit 1`,
+        where ${sqlFragment(scopeSql)} and (commit_sha=$5 or before_commit_sha=$5) limit 1`,
       [...scopeParams, before]
     )
     beforeIsKnown = known.rows.length > 0
@@ -1199,7 +1200,7 @@ export async function enqueueGitTargetDeployment(
               error_code=coalesce(error_code,'SUPERSEDED'),
               finished_at=coalesce(finished_at,now()),
               updated_at=now()
-        where target_type=$1 and ${targetIdColumn}=$2 and status='QUEUED' and deployment_id<>$3
+        where target_type=$1 and ${sqlFragment(targetIdColumn)}=$2 and status='QUEUED' and deployment_id<>$3
         returning deployment_id`,
     [intent.targetType, intent.targetId, deploymentId]
   )

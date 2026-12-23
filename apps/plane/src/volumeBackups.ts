@@ -16,6 +16,7 @@ import {
 } from './s3Client.js'
 import type { SecretsCipher } from './secretsCipher.js'
 import { secretContexts } from './secretContexts.js'
+import { sqlFragment } from './sqlFragment.js'
 
 /**
  * Container volume backups (volume-backup design §2–§4). The plane owns
@@ -1041,7 +1042,7 @@ async function pruneVictim(
     // until the delete commits (and then sees the tombstone).
     const { rows: eligibilityRows } = await client.query(
       `select p.retention_count as keep_count, p.retention_days as keep_days,
-              (${rankAhead}) + 1 as live_rank,
+              (${sqlFragment(rankAhead)}) + 1 as live_rank,
               (p.retention_days > 0
                and victim.created_at < $3::timestamptz - make_interval(days => p.retention_days)) as age_exceeded,
               exists (

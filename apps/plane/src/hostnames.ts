@@ -12,6 +12,7 @@ import { domainToASCII } from 'node:url'
 import type { PoolClient } from 'pg'
 import { SNAPSHOT_MAX_TTL_MS, OfControlError, type OfStoreHostname } from 'openflare-control'
 import { formatHostnameMigrationIssues, inspectHostnameMigration } from './hostnameMigration.js'
+import { sqlFragment } from './sqlFragment.js'
 
 /** Infrastructure labels reserved by default under the worker base domain. */
 export const DEFAULT_RESERVED_WORKER_LABELS = [
@@ -694,10 +695,10 @@ export async function hostnamePreemptionChallenges(
                      and (h.verification_expires_at is null or h.verification_expires_at > now())
                 ) as competing
          from plane_hostname_challenges
-        where ${input.includeExpired === true ? 'true' : 'expires_at > now()'}
-          and ${ownerColumn} = any($1::text[])
+        where ${sqlFragment(input.includeExpired === true ? 'true' : 'expires_at > now()')}
+          and ${sqlFragment(ownerColumn)} = any($1::text[])
           and ($2::text is null or hostname=$2)
-          and ${otherColumn} is null
+          and ${sqlFragment(otherColumn)} is null
           and not exists (
             select 1 from plane_hostnames h
              where h.hostname=plane_hostname_challenges.hostname

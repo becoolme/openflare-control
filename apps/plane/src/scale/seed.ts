@@ -16,6 +16,7 @@ import { Pool } from 'pg'
 import { applySchema } from '../applySchema.js'
 import { resetScaleFixture, SCALE_PREFIX, seedScaleFixture } from './fixture.js'
 import { resolveScaleProfile } from './profile.js'
+import { sqlFragment } from '../sqlFragment.js'
 
 const url = process.env.DATABASE_URL
 if (!url) {
@@ -32,7 +33,7 @@ try {
     if (!/^[a-z_][a-z0-9_]{0,62}$/.test(schema)) {
       throw new Error('PLANE_SCALE_SCHEMA must be a lowercase SQL identifier')
     }
-    await admin.query(`create schema if not exists ${schema}`)
+    await admin.query(`create schema if not exists ${sqlFragment(schema)}`)
   }
   pool = new Pool({
     connectionString: url,

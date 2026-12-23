@@ -73,6 +73,7 @@ import {
   type DurableObjectClassDeclaration,
 } from './gitDeploymentExtras.js'
 import { type AdminDeps, generatedId, parse, readJson, resourceId } from './context.js'
+import { sqlFragment } from '../sqlFragment.js'
 
 const runnerId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/)
 
@@ -239,7 +240,7 @@ async function resolveNamedOrCreate(
   const scoped = `select ${spec.selectColumns} from ${spec.table} where team_id=$1 and cluster_id=$2`
   const idShaped = RESOURCE_ID_SHAPE.test(value)
   if (idShaped) {
-    const byId = await client.query(`${scoped} and ${spec.idColumn}=$3`, [
+    const byId = await client.query(`${sqlFragment(scoped)} and ${sqlFragment(spec.idColumn)}=$3`, [
       scope.teamId,
       scope.cellId,
       value,
@@ -253,11 +254,10 @@ async function resolveNamedOrCreate(
       }
     }
   }
-  const byName = await client.query(`${scoped} and ${spec.nameColumn}=$3`, [
-    scope.teamId,
-    scope.cellId,
-    value,
-  ])
+  const byName = await client.query(
+    `${sqlFragment(scoped)} and ${sqlFragment(spec.nameColumn)}=$3`,
+    [scope.teamId, scope.cellId, value]
+  )
   const named = byName.rows[0] as Record<string, unknown> | undefined
   if (named) {
     return {
@@ -280,11 +280,10 @@ async function resolveNamedOrCreate(
       : `${scope.cellId}:${scope.teamId}:${spec.seedPrefix}:${value}`
   )
   await spec.insert(id, value)
-  const createdRow = await client.query(`${scoped} and ${spec.nameColumn}=$3`, [
-    scope.teamId,
-    scope.cellId,
-    value,
-  ])
+  const createdRow = await client.query(
+    `${sqlFragment(scoped)} and ${sqlFragment(spec.nameColumn)}=$3`,
+    [scope.teamId, scope.cellId, value]
+  )
   const row = createdRow.rows[0] as Record<string, unknown> | undefined
   if (!row) {
     // The scoped name is unique; a missing row afterwards

@@ -14,6 +14,7 @@
 import type { Pool, PoolClient } from 'pg'
 import { OfControlError } from 'openflare-control'
 import type { DeclaredBlob } from './buildRegistryQuota.js'
+import { sqlFragment } from './sqlFragment.js'
 
 export const DEFAULT_BUILD_CONCURRENCY = 2
 export const DEFAULT_BUILDS_MONTH = 500
@@ -195,19 +196,19 @@ export async function readTeamBuildQuota(
             q.build_concurrency, q.builds_month, q.build_minutes_month,
             (select count(*)::int
                from plane_image_builds b
-              where b.team_id=$1 and b.status in ${NON_TERMINAL}) as active_builds,
+              where b.team_id=$1 and b.status in ${sqlFragment(NON_TERMINAL)}) as active_builds,
             (select count(*)::int
                from plane_image_builds b
-              where b.team_id=$1 and b.status in ${CLAIMED}) as running_builds,
+              where b.team_id=$1 and b.status in ${sqlFragment(CLAIMED)}) as running_builds,
             (select count(*)::int
                from plane_image_builds b
-              where b.team_id=$1 and b.status in ${TERMINAL}
+              where b.team_id=$1 and b.status in ${sqlFragment(TERMINAL)}
                 and b.finished_at >= $2 and b.finished_at < $3) as builds_this_month,
             (select coalesce(sum(greatest(0,
                       ceil(extract(epoch from
                         (b.finished_at - b.claimed_at)) / 60))),0)::bigint
                from plane_image_builds b
-              where b.team_id=$1 and b.status in ${TERMINAL}
+              where b.team_id=$1 and b.status in ${sqlFragment(TERMINAL)}
                 and b.claimed_at is not null
                 and b.finished_at >= $2 and b.finished_at < $3) as minutes_this_month
        from (select $1::text as team_id) t

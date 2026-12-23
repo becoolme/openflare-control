@@ -8,6 +8,7 @@ import {
   requireBearerMasterToken,
   requireMasterToken,
 } from './context.js'
+import { sqlFragment } from '../sqlFragment.js'
 
 /**
  * Audit log read API (docs/security/audit-log.md). Master token only — like
@@ -162,7 +163,7 @@ async function page(
   }
   values.push(limit)
   const { rows } = await deps.pool.query<EventRow>(
-    `select ${COLUMNS} from plane_audit_events where ${sql} order by id desc limit $${values.length}`,
+    `select ${sqlFragment(COLUMNS)} from plane_audit_events where ${sqlFragment(sql)} order by id desc limit $${sqlFragment(values.length)}`,
     values
   )
   return rows

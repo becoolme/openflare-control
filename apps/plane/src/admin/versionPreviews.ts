@@ -25,6 +25,7 @@ import {
   teamId,
   workerName,
 } from './context.js'
+import { sqlFragment } from '../sqlFragment.js'
 
 export const versionPreviewCreateInput = z
   .object({
@@ -184,7 +185,7 @@ export function registerVersionPreviews(app: Hono, deps: AdminDeps): void {
     await deps.pool.query(
       `update plane_version_previews
           set status='TEARDOWN_PENDING', teardown_status='DELETED', updated_at=now()
-        where preview_id=$1 and status in ${VERSION_PREVIEW_LIVE_SQL}
+        where preview_id=$1 and status in ${sqlFragment(VERSION_PREVIEW_LIVE_SQL)}
           and status<>'TEARDOWN_PENDING'`,
       [previewId]
     )

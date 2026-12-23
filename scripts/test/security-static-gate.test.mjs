@@ -5,6 +5,7 @@ import {
   missingRequiredTokens,
   dependencyFloorProblems,
   scanReleaseSecurity,
+  sqlTemplateInterpolationFindings,
   zodMemoryGateProblems,
 } from '../release/security-static-gate.mjs'
 
@@ -30,6 +31,95 @@ test('forbidden-pattern detector catches shell execution and unbounded Hono body
     forbiddenFindings(
       'apps/git-runner/lib/example.mjs',
       'import { execFile } from "node:child_process"\nspawn(cmd, args, { shell: false })'
+    ).length,
+    0
+  )
+})
+
+test('SQL query templates reject bare interpolation and accept the audited fragment boundary', () => {
+  const file = 'apps/plane/src/admin/example.ts'
+  const approvedImport = "import { sqlFragment } from '../sqlFragment.js'\n"
+  assert.equal(
+    sqlTemplateInterpolationFindings(
+      file,
+      'await client.query(`select ${table} where id=$1`, [id])'
+    ).length,
+    1
+  )
+  assert.equal(
+    sqlTemplateInterpolationFindings(
+      file,
+      `${approvedImport}await client.query(\`select \${sqlFragment(table)} where id=$1\`, [id])`
+    ).length,
+    0
+  )
+  assert.equal(
+    sqlTemplateInterpolationFindings(
+      file,
+      'await client.query(`select 1 from plane_examples where id=$1`, [id])'
+    ).length,
+    0
+  )
+  assert.equal(
+    sqlTemplateInterpolationFindings(file, 'await c.req.query(`key${suffix}`)').length,
+    0
+  )
+  assert.equal(
+    sqlTemplateInterpolationFindings(file, 'await database.query(`select ${table}`)').length,
+    1
+  )
+  assert.equal(
+    sqlTemplateInterpolationFindings(
+      file,
+      "import type { sqlFragment } from '../sqlFragment.js'\n" +
+        'await client.query(`select ${sqlFragment(table)}`)'
+    ).length,
+    1
+  )
+  assert.equal(
+    sqlTemplateInterpolationFindings(
+      file,
+      "import { sqlFragment as auditedSql } from '../sqlFragment.js'\n" +
+        'await client.query(`select ${auditedSql(table)}`)'
+    ).length,
+    0
+  )
+})
+
+test('SQL query template gate follows pool receivers, wrappers, and every interpolation', () => {
+  const file = 'apps/plane/src/example.ts'
+  const approvedImport = "import { sqlFragment } from './sqlFragment.js'\n"
+  assert.equal(
+    sqlTemplateInterpolationFindings(
+      file,
+      `${approvedImport}await deps.pool.query(\`select \${sqlFragment(columns)} where kind=\${kind}\`)`
+    ).length,
+    1
+  )
+  assert.equal(
+    sqlTemplateInterpolationFindings(file, 'await pool.query((`select ${columns}`) as string)')
+      .length,
+    1
+  )
+  assert.equal(
+    sqlTemplateInterpolationFindings(file, 'await db.query(tag`select ${columns}`)').length,
+    1
+  )
+  assert.equal(
+    sqlTemplateInterpolationFindings(
+      file,
+      `${approvedImport}await db.query(\`select \${sqlFragment(columns)}\`)`
+    ).length,
+    0
+  )
+  assert.equal(
+    sqlTemplateInterpolationFindings(file, 'await runner.query<Row>(`select ${columns}`)').length,
+    1
+  )
+  assert.equal(
+    sqlTemplateInterpolationFindings(
+      file,
+      `${approvedImport}await lock.query<Row>(\`select \${sqlFragment(columns)}\`)`
     ).length,
     0
   )

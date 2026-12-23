@@ -17,6 +17,7 @@ import type { LogWriteRecord } from '../logstore/types.js'
 import { remapExceptionLogRecords } from '../sourceMapIngest.js'
 
 import type { AppDeps } from '../routes.js'
+import { sqlFragment } from '../sqlFragment.js'
 
 type ErrorResponder = (c: Context, error: unknown) => Response
 type CellAuthenticator = (c: Context, deps: AppDeps) => Promise<string>
@@ -288,7 +289,7 @@ export function registerCellTelemetryRoutes(
             const insert = await client.query(
               `insert into plane_logs
                (cell_id, pod_id, boot_id, worker_id, seq, ts_ms, level, kind, message, outcome, status, code, truncated)
-               values ${values.join(',')}
+               values ${sqlFragment(values.join(','))}
                on conflict (cell_id, worker_id, boot_id, seq) do nothing`,
               params
             )

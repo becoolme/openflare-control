@@ -11,6 +11,7 @@ import type { Pool, PoolClient } from 'pg'
 import { OfControlError } from 'openflare-control'
 import { logPlaneEvent } from '../observability.js'
 import type { TrafficReport, TrafficWindow } from './schema.js'
+import { sqlFragment } from '../sqlFragment.js'
 
 const DAY_MS = 86_400_000
 const MINUTE_MS = 60_000
@@ -82,7 +83,7 @@ async function hostOwnerCells(
   const { rows } = await client.query(
     `select h.hostname, coalesce(w.cluster_id, c.cluster_id) as cluster_id
        from plane_hostnames h
-       ${HOST_OWNER_JOINS}
+       ${sqlFragment(HOST_OWNER_JOINS)}
       where h.hostname = any($1::text[])`,
     [hostnames]
   )
@@ -106,7 +107,7 @@ async function hostSettings(
             h.status, h.id as claim_id,
             greatest(h.claimed_at, coalesce(h.verified_at, h.claimed_at)) as traffic_start
        from plane_hostnames h
-       ${HOST_OWNER_JOINS}
+       ${sqlFragment(HOST_OWNER_JOINS)}
        left join plane_traffic_settings s on s.project_id = e.project_id
       where h.hostname = any($1::text[])`,
     [hostnames]
@@ -151,7 +152,7 @@ async function teamHasHostname(
   const { rowCount } = await client.query(
     `select 1
        from plane_hostnames h
-       ${HOST_OWNER_JOINS}
+       ${sqlFragment(HOST_OWNER_JOINS)}
       where coalesce(w.team_id, c.team_id, h.team_id) = $1 and h.hostname = $2
       limit 1`,
     [teamId, hostname]
@@ -168,7 +169,7 @@ export async function deleteProjectPaths(
   const { rows } = await client.query(
     `select distinct h.hostname as hostname
        from plane_hostnames h
-       ${HOST_OWNER_JOINS}
+       ${sqlFragment(HOST_OWNER_JOINS)}
       where e.project_id = $1`,
     [projectId]
   )
@@ -953,8 +954,8 @@ async function queryMinuteSeries(
     `with totals as (
        select date_bin($4::interval, bucket, timestamptz '1970-01-01 00:00:00+00') as t,
               sum(requests) as requests, sum(bytes_in) as bytes_in,
-              sum(bytes_out) as bytes_out, ${STATUS_SUM},
-              ${METHOD_SUM}, bool_or(approximate) as approximate
+              sum(bytes_out) as bytes_out, ${sqlFragment(STATUS_SUM)},
+              ${sqlFragment(METHOD_SUM)}, bool_or(approximate) as approximate
          from plane_traffic_minute
         where hostname = any($1::text[]) and bucket >= $2 and bucket < $3
         group by 1
@@ -992,8 +993,8 @@ async function queryDaySeries(
     `with minute_totals as (
        select (m.bucket at time zone 'UTC')::date as day,
               sum(m.requests) as requests, sum(m.bytes_in) as bytes_in,
-              sum(m.bytes_out) as bytes_out, ${STATUS_SUM_M},
-              ${METHOD_SUM_M}, bool_or(m.approximate) as approximate
+              sum(m.bytes_out) as bytes_out, ${sqlFragment(STATUS_SUM_M)},
+              ${sqlFragment(METHOD_SUM_M)}, bool_or(m.approximate) as approximate
          from plane_traffic_minute m
         where m.hostname = any($1::text[]) and m.bucket >= $2 and m.bucket < $3
           and not exists (
@@ -1019,13 +1020,13 @@ async function queryDaySeries(
         group by 1
      ), recent as (
        select minute_totals.day, minute_totals.requests, minute_totals.bytes_in,
-              minute_totals.bytes_out, ${STATUS_SELECT}, ${METHOD_SELECT},
+              minute_totals.bytes_out, ${sqlFragment(STATUS_SELECT)}, ${sqlFragment(METHOD_SELECT)},
               coalesce(minute_visitors.visitors, 0) as visitors,
               minute_totals.approximate
          from minute_totals left join minute_visitors using (day)
      ), rolled as (
-       select d.day, d.requests, d.bytes_in, d.bytes_out, ${STATUS_SELECT},
-              ${METHOD_SELECT}, d.visitors, d.approximate
+       select d.day, d.requests, d.bytes_in, d.bytes_out, ${sqlFragment(STATUS_SELECT)},
+              ${sqlFragment(METHOD_SELECT)}, d.visitors, d.approximate
          from plane_traffic_day d
         where d.hostname = any($1::text[])
           and d.day >= ($2::timestamptz at time zone 'UTC')::date
@@ -1033,8 +1034,8 @@ async function queryDaySeries(
           and d.day < (now() at time zone 'UTC')::date
      )
      select day, sum(requests) as requests, sum(bytes_in) as bytes_in,
-            sum(bytes_out) as bytes_out, ${STATUS_CLASSES.map((key) => `sum(status_${key}) as status_${key}`).join(', ')},
-            ${METHODS.map((key) => `sum(method_${key.toLowerCase()}) as method_${key.toLowerCase()}`).join(', ')},
+            sum(bytes_out) as bytes_out, ${sqlFragment(STATUS_CLASSES.map((key) => `sum(status_${key}) as status_${key}`).join(', '))},
+            ${sqlFragment(METHODS.map((key) => `sum(method_${key.toLowerCase()}) as method_${key.toLowerCase()}`).join(', '))},
             sum(visitors) as visitors, bool_or(approximate) as approximate
        from (select * from recent union all select * from rolled) allrows
       group by day

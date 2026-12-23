@@ -28,6 +28,7 @@ import {
 } from '../gitProviders/index.js'
 import { type AdminDeps, parse, readJson, requireMasterToken, rows } from './context.js'
 import { secretContexts } from '../secretContexts.js'
+import { sqlFragment } from '../sqlFragment.js'
 
 type SqlRow = Record<string, unknown>
 
@@ -223,7 +224,7 @@ export function registerGitConnections(app: Hono, deps: AdminDeps): void {
     // read cannot lose a one-time rotated secret after the commit. The binding
     // count rides a subquery instead of a second query for the same reason.
     const result = await deps.pool.query(
-      `update plane_git_connections set ${sets.join(', ')}, updated_at=now()
+      `update plane_git_connections set ${sqlFragment(sets.join(', '))}, updated_at=now()
         where connection_id=$1
         returning connection_id, provider, display_name, base_url, token_username,
                   status, created_at, updated_at,

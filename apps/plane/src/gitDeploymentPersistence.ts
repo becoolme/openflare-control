@@ -16,6 +16,7 @@ import {
   type JsonObject,
   type SqlRow,
 } from './gitDeploymentModel.js'
+import { sqlFragment } from './sqlFragment.js'
 
 export async function inTransaction<T>(
   pool: Pool,
@@ -372,7 +373,7 @@ export async function expireGitDeploymentLeasesWithClient(
        from plane_git_deployments
       where status in ('CLONING','BUILDING','PACKING','UPLOADING','DEPLOYING','VERIFYING')
         and (lease_expires_at is null or lease_expires_at <= now())
-        ${targetFilter}
+        ${sqlFragment(targetFilter)}
       order by coalesce(container_id, worker_id) asc, deployment_id asc
       limit 500`,
     values
@@ -461,7 +462,7 @@ export async function expireGitDeploymentLeasesWithClient(
     const queuedReplacement = await client.query(
       `select deployment_id
          from plane_git_deployments
-        where target_type=$1 and ${targetIdColumn}=$2 and status='QUEUED'
+        where target_type=$1 and ${sqlFragment(targetIdColumn)}=$2 and status='QUEUED'
         order by created_at asc, deployment_id asc
         limit 1`,
       [target.type, target.id]

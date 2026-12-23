@@ -39,6 +39,7 @@ import {
 } from '../cellVolumeRestores.js'
 
 import type { AppDeps } from '../routes.js'
+import { sqlFragment } from '../sqlFragment.js'
 
 type ErrorResponder = (c: Context, error: unknown) => Response
 type CellAuthenticator = (c: Context, deps: AppDeps) => Promise<string>
@@ -375,20 +376,20 @@ export function registerCellOpsReadRoutes(
             and (kind<>'R2_PROXY_DETACH' or created_at<now()-interval '35 seconds')`
       const [firstClaims, rechecksByAge, rechecksBySeq] = await Promise.all([
         deps.pool.query(
-          `select ${candidateColumns} from plane_cell_ops
-            where ${eligible} and delivered_at is null
+          `select ${sqlFragment(candidateColumns)} from plane_cell_ops
+            where ${sqlFragment(eligible)} and delivered_at is null
             order by seq limit $2`,
           [cellId, scanLimit]
         ),
         deps.pool.query(
-          `select ${candidateColumns} from plane_cell_ops
-            where ${eligible} and delivered_at is not null
+          `select ${sqlFragment(candidateColumns)} from plane_cell_ops
+            where ${sqlFragment(eligible)} and delivered_at is not null
             order by last_delivered_at, seq limit $2`,
           [cellId, scanLimit]
         ),
         deps.pool.query(
-          `select ${candidateColumns} from plane_cell_ops
-            where ${eligible} and delivered_at is not null
+          `select ${sqlFragment(candidateColumns)} from plane_cell_ops
+            where ${sqlFragment(eligible)} and delivered_at is not null
             order by seq limit $2`,
           [cellId, scanLimit]
         ),
@@ -457,7 +458,7 @@ export function registerCellOpsReadRoutes(
              left join lateral (
                select p.id
                  from plane_cell_ops p
-                where ${eligible}
+                where ${sqlFragment(eligible)}
                   and coalesce(worker_id, '') = scanned.worker_id
                   and resource_key = scanned.resource_key
                   and seq < scanned.seq

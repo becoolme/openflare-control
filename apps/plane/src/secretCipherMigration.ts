@@ -13,6 +13,7 @@ import {
   type SecretsCipher,
 } from './secretsCipher.js'
 import { secretContexts } from './secretContexts.js'
+import { sqlFragment } from './sqlFragment.js'
 
 const MIGRATION_LOCK = 'openflare-plane-secrets-cipher-v2'
 const MIGRATION_VERSION = 2
@@ -376,12 +377,12 @@ async function migrateTable(
   const selectColumns = [...migration.primaryKey, ...secretColumns].join(',')
   const nonNullPredicate = secretColumns.map((column) => `${column} is not null`).join(' or ')
   await client.query(
-    `declare secret_cipher_migration_cursor no scroll cursor for select ${selectColumns} from ${migration.table} where ${nonNullPredicate}`
+    `declare secret_cipher_migration_cursor no scroll cursor for select ${sqlFragment(selectColumns)} from ${sqlFragment(migration.table)} where ${sqlFragment(nonNullPredicate)}`
   )
   try {
     for (;;) {
       const batch = await client.query(
-        `fetch forward ${BATCH_SIZE} from secret_cipher_migration_cursor`
+        `fetch forward ${sqlFragment(BATCH_SIZE)} from secret_cipher_migration_cursor`
       )
       if (!batch.rows.length) break
       for (const row of batch.rows as Record<string, unknown>[]) {
@@ -427,8 +428,8 @@ async function migrateTable(
           return `${column.column}=$${params.length}`
         })
         const updated = await client.query(
-          `update ${migration.table} set ${assignments.join(',')}
-            where ${[...keyPredicates, ...oldValuePredicates].join(' and ')}`,
+          `update ${sqlFragment(migration.table)} set ${sqlFragment(assignments.join(','))}
+            where ${sqlFragment([...keyPredicates, ...oldValuePredicates].join(' and '))}`,
           params
         )
         if (updated.rowCount !== 1) {
@@ -457,7 +458,7 @@ async function migrateBrowserRunTokens(
   try {
     for (;;) {
       const batch = await client.query(
-        `fetch forward ${BATCH_SIZE} from secret_cipher_migration_cursor`
+        `fetch forward ${sqlFragment(BATCH_SIZE)} from secret_cipher_migration_cursor`
       )
       if (!batch.rows.length) break
       for (const row of batch.rows as { id: string; payload: unknown }[]) {
@@ -524,7 +525,7 @@ export async function migrateSecretsCipherToV2(
     for (const migration of TABLE_MIGRATIONS) {
       await client.query('begin')
       inTransaction = true
-      await client.query(`lock table ${migration.table} in share row exclusive mode`)
+      await client.query(`lock table ${sqlFragment(migration.table)} in share row exclusive mode`)
       const result = await migrateTable(client, cipher, migration)
       resealed += result.resealed
       validated += result.validated
@@ -548,7 +549,9 @@ export async function migrateSecretsCipherToV2(
       ['plane_git_previews', 'plane_git_previews_access_token_sealed_v2'],
       ['plane_version_previews', 'plane_version_previews_access_token_sealed_v2'],
     ] as const) {
-      await client.query(`alter table ${table} validate constraint ${constraint}`)
+      await client.query(
+        `alter table ${sqlFragment(table)} validate constraint ${sqlFragment(constraint)}`
+      )
     }
     await client.query(
       'insert into plane_secret_cipher_migrations(version) values($1) on conflict do nothing',

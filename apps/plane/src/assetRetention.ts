@@ -9,6 +9,7 @@
  * is fail-closed. */
 import type { Pool, PoolClient } from 'pg'
 import type { AssetStore, AssetStoreFile } from './assetStore.js'
+import { sqlFragment } from './sqlFragment.js'
 
 export interface AssetRetentionReport {
   manifestsDeleted: number
@@ -92,7 +93,7 @@ async function manifestIsReferenced(
   digest: string
 ): Promise<boolean> {
   const query = manifestReferenceRows(teamId, digest)
-  const { rowCount } = await client.query(`${query.text} limit 1`, query.values)
+  const { rowCount } = await client.query(`${sqlFragment(query.text)} limit 1`, query.values)
   return (rowCount ?? 0) > 0
 }
 
@@ -170,7 +171,7 @@ async function deleteExpiredRow(
   try {
     await client.query('begin')
     const result = await client.query(
-      `delete from ${table}
+      `delete from ${sqlFragment(table)}
         where team_id=$1 and digest=$2
           and created_at < now() - ($3::int * interval '1 day')
           and (last_referenced_at is null
@@ -242,7 +243,7 @@ export async function pruneOrphanedAssetFiles(
           if (digests.length === 0) continue
           const table = kind === 'manifests' ? 'plane_asset_manifests' : 'plane_asset_objects'
           const { rows } = await client.query(
-            `select digest from ${table} where team_id=$1 and digest = any($2::text[])`,
+            `select digest from ${sqlFragment(table)} where team_id=$1 and digest = any($2::text[])`,
             [teamId, digests]
           )
           for (const row of rows as { digest: string }[]) live.add(`${kind}:${row.digest}`)

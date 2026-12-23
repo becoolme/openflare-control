@@ -35,6 +35,7 @@ import {
 } from './imageBuilds.js'
 import { normalizeRegistryHost, parseImageReference } from './imageResolver.js'
 import { containerLock } from './containerLocks.js'
+import { sqlFragment } from './sqlFragment.js'
 
 /** Successful deployments whose digests image GC keeps per container. */
 export const DEFAULT_BUILD_IMAGE_KEEP = 10
@@ -203,11 +204,10 @@ async function isDigestProtected(
   digest: string,
   keep: number
 ): Promise<boolean> {
-  const { rows } = await db.query(`select ${digestProtectedSql('$1', '$2', '$3')} as protected`, [
-    containerId,
-    digest,
-    keep,
-  ])
+  const { rows } = await db.query(
+    `select ${sqlFragment(digestProtectedSql('$1', '$2', '$3'))} as protected`,
+    [containerId, digest, keep]
+  )
   return rows[0]?.protected === true
 }
 
@@ -258,7 +258,7 @@ export async function pruneBuildImageTags(
         and b.image_ref is not null
         and c.deleted_at is null
         and b.image_ref = $1::text || '/' || b.team_id || '/' || c.name || ':build-' || b.build_id
-        and not ${digestProtectedSql('b.container_id', 'b.digest', '$3')}
+        and not ${sqlFragment(digestProtectedSql('b.container_id', 'b.digest', '$3'))}
         and not exists (
           select 1 from plane_collected_build_image_tags t
            where t.registry = $1::text
@@ -535,7 +535,7 @@ export async function pruneImageBuildRows(
       const victims = await client.query(
         `select b.build_id
            from plane_image_builds b
-          where b.status in (${TERMINAL_BUILD_STATUSES})
+          where b.status in (${sqlFragment(TERMINAL_BUILD_STATUSES)})
             and coalesce(b.finished_at, b.updated_at) < now() - ($1::int * interval '1 day')
             and not exists (
               select 1 from plane_container_deployments d
@@ -556,7 +556,7 @@ export async function pruneImageBuildRows(
         const builds = await client.query(
           `delete from plane_image_builds b
             where b.build_id = any($1::text[])
-              and b.status in (${TERMINAL_BUILD_STATUSES})
+              and b.status in (${sqlFragment(TERMINAL_BUILD_STATUSES)})
               and not exists (
                 select 1 from plane_container_deployments d
                  where d.build_id = b.build_id or d.deployment_id = b.deployment_id
@@ -683,7 +683,7 @@ export async function isBuildImageDigestReferenced(
          select 1 from plane_container_deployments d
           where d.container_id = $1
             and d.deployment_id <> $2
-            and ${DEPLOYMENT_DIGEST_SQL} = $4
+            and ${sqlFragment(DEPLOYMENT_DIGEST_SQL)} = $4
             and regexp_replace(
                   regexp_replace(coalesce(d.spec->>'image', ''), '@sha256:[0-9a-f]{64}$', ''),
                   ':[^:/]+$', ''

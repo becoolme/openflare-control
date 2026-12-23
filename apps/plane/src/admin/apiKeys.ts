@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import { type AdminDeps, parse, readJson, requireMasterToken, rows, type Row } from './context.js'
 import { auditHint } from '../audit.js'
+import { sqlFragment } from '../sqlFragment.js'
 
 declare module 'hono' {
   interface ContextVariableMap {
@@ -945,7 +946,7 @@ export function registerApiKeys(app: Hono, deps: AdminDeps): void {
     if (sets.length > 0) {
       values.push(id)
       await deps.pool.query(
-        `update plane_api_keys set ${sets.join(', ')} where id=$${values.length}`,
+        `update plane_api_keys set ${sqlFragment(sets.join(', '))} where id=$${sqlFragment(values.length)}`,
         values
       )
     }
