@@ -50,6 +50,12 @@ import {
 } from '../../featureFlags.js'
 import { analyticsQuery, analyticsSettingsInput } from '../../traffic/schema.js'
 import { MetricSeries, Op } from '../resourceSchemas.js'
+import { extensionCredentialInput, extensionCredentialResultSchema } from '../../extensions.js'
+import {
+  extensionConfigInput,
+  extensionConfigUpdateResultSchema,
+  extensionListSchema,
+} from 'openflare-control'
 import {
   AcmeImportReport,
   AlertRule,
@@ -238,6 +244,39 @@ export const platformContracts: Record<string, OperationContract> = {
     description:
       'Any authenticated principal may read the effective feature state. Administrator-shaped credentials receive status, unavailable reason, stage, default, override marker and revision; member principals receive only feature ids and whether each feature is on.',
     response: z.union([featureList, featureMemberList]),
+  },
+  'GET /api/v1/system/extensions': {
+    summary: 'List registered extensions (master only)',
+    description:
+      'Installed extension controllers with their manifest, reported health and last heartbeat. A controller with no heartbeat for 90 seconds is reported as `offline`.',
+    response: extensionListSchema,
+  },
+  'DELETE /api/v1/system/extensions/:id': {
+    summary: 'Deregister an extension (master only)',
+    description:
+      'Removes the extension registration and its opaque configuration, and revokes every API key bound to that extension id.',
+    response: deleted,
+  },
+  'POST /api/v1/system/extensions/:id/credentials': {
+    summary: 'Create an extension credential (master only)',
+    description:
+      'Creates a scoped API key bound to one extension id. The plaintext token is returned once and authenticates the extension against `/api/internal/extensions/*` and its allowed management API scopes. Revoking or deregistering the extension invalidates it.',
+    body: extensionCredentialInput,
+    status: 201,
+    response: extensionCredentialResultSchema,
+  },
+  'DELETE /api/v1/system/extensions/:id/credentials/:credentialId': {
+    summary: 'Revoke an extension credential (master only)',
+    description:
+      'Revokes one credential bound to the extension id; the token stops authenticating immediately.',
+    response: deleted,
+  },
+  'PUT /api/v1/system/extensions/:id/config': {
+    summary: 'Set extension configuration (master only)',
+    description:
+      'Stores an opaque JSON object for one registered extension. The plane never interprets or returns it through this surface; only the owning extension can read it through its internal config endpoint.',
+    body: extensionConfigInput,
+    response: extensionConfigUpdateResultSchema,
   },
   'GET /api/v1/system/features/:id/impact': {
     summary: 'Preview the impact of disabling an instance feature (master only)',

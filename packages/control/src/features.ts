@@ -39,6 +39,9 @@ export interface OfFeatureRequirements {
   /** Named provisioning check evaluated by the plane, for example
    *  `imageBuildPipeline`. Missing and false results both mean not installed. */
   readonly provisioned?: string
+  /** Extension id that must be registered and healthy for this feature to run.
+   * Used by features declared in an extension manifest. */
+  readonly extension?: string
 }
 
 export interface OfFeatureBackgroundJob {
@@ -161,6 +164,13 @@ export function validateFeatureDefinitions(definitions: readonly OfFeatureDefini
         definition.requires.provisioned.length === 0)
     ) {
       fail(`feature ${id}: requires.provisioned must be a non-empty string`)
+    }
+    if (
+      definition.requires.extension !== undefined &&
+      (typeof definition.requires.extension !== 'string' ||
+        definition.requires.extension.length === 0)
+    ) {
+      fail(`feature ${id}: requires.extension must be a non-empty string`)
     }
     const capabilities = definition.requires.capabilities
     if (
@@ -687,6 +697,7 @@ export type OfFeatureUnavailableReason =
     }
   | { readonly code: 'dependency_off'; readonly featureIds: readonly string[] }
   | { readonly code: 'capability_unknown'; readonly cells: readonly string[] }
+  | { readonly code: 'extension_missing'; readonly extensionId: string }
 
 export interface OfFeatureState {
   readonly status: 'on' | 'off' | 'unavailable'
@@ -709,6 +720,8 @@ export interface ResolveOfFeaturesInput {
   readonly overrides?: Readonly<Record<string, boolean>>
   /** Named provisioning check results; exactly true means installed. */
   readonly provisioning?: Readonly<Record<string, boolean>>
+  /** Extension id → whether that extension is registered and healthy. */
+  readonly extensions?: Readonly<Record<string, boolean>>
   readonly cells?: readonly OfFeatureCellCapabilityInput[]
 }
 
@@ -802,6 +815,16 @@ export function resolveFeatureStates(
         status: 'unavailable',
         reason: { code: 'dependency_off', featureIds: blockedDependencies },
       })
+    }
+
+    if (definition.requires.extension) {
+      if (ownEntry(input.extensions, definition.requires.extension) !== true) {
+        return finish({
+          ...base,
+          status: 'unavailable',
+          reason: { code: 'extension_missing', extensionId: definition.requires.extension },
+        })
+      }
     }
 
     const provisioningCheck = definition.requires.provisioned

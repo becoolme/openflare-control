@@ -208,6 +208,14 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/v1/system/extensions/{id}"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/system/extensions/{id}/credentials/{credentialId}"
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v1/teams/{teamId}"
     },
     {
@@ -1020,6 +1028,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/system/extensions"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/system/features/{id}/impact"
     },
     {
@@ -1816,6 +1828,10 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/system/extensions/{id}/credentials"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/system/update/channel"
     },
     {
@@ -2037,6 +2053,10 @@
     {
       "method": "PUT",
       "path": "/api/v1/member-api-keys/policy"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/system/extensions/{id}/config"
     },
     {
       "method": "PUT",
@@ -6642,6 +6662,52 @@
       ]
     },
     {
+      "key": "DELETE /api/v1/system/extensions/{id}",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "deleted",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [
+              true
+            ]
+          },
+          "values": [
+            true
+          ]
+        }
+      ]
+    },
+    {
+      "key": "DELETE /api/v1/system/extensions/{id}/credentials/{credentialId}",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "deleted",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [
+              true
+            ]
+          },
+          "values": [
+            true
+          ]
+        }
+      ]
+    },
+    {
       "key": "DELETE /api/v1/teams/{teamId}",
       "typed": true,
       "bodyFields": [],
@@ -7028,7 +7094,8 @@
               "git_runner",
               "system",
               "deploy_hook",
-              "r2_token"
+              "r2_token",
+              "extension"
             ]
           },
           "values": [
@@ -7042,7 +7109,8 @@
             "git_runner",
             "system",
             "deploy_hook",
-            "r2_token"
+            "r2_token",
+            "extension"
           ]
         },
         {
@@ -29494,7 +29562,8 @@
                     "not_installed",
                     "capability_missing",
                     "capability_unknown",
-                    "instance_off"
+                    "instance_off",
+                    "extension_missing"
                   ]
                 },
                 "values": [
@@ -29502,7 +29571,8 @@
                   "not_installed",
                   "capability_missing",
                   "capability_unknown",
-                  "instance_off"
+                  "instance_off",
+                  "extension_missing"
                 ]
               },
               {
@@ -29521,6 +29591,13 @@
               },
               {
                 "path": "features[].reason.check",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "features[].reason.extensionId",
                 "type": "string",
                 "optional": true,
                 "nullable": false,
@@ -33044,6 +33121,173 @@
       ]
     },
     {
+      "key": "GET /api/v1/system/extensions",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "extensions[].displayName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "extensions[].extensionApi",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "extensions[].id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "extensions[].lastSeenAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "extensions[].manifest.features[].description",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 280
+          }
+        },
+        {
+          "path": "extensions[].manifest.features[].displayName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        {
+          "path": "extensions[].manifest.features[].id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          }
+        },
+        {
+          "path": "extensions[].manifest.features[].stage",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": true,
+          "defaultValue": "labs",
+          "constraints": {
+            "values": [
+              "beta",
+              "labs"
+            ]
+          },
+          "values": [
+            "beta",
+            "labs"
+          ]
+        },
+        {
+          "path": "extensions[].manifest.navItems[].label",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 40
+          }
+        },
+        {
+          "path": "extensions[].manifest.navItems[].path",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 200,
+            "stringFormat": "regex",
+            "pattern": "^\\/(?!\\/)"
+          }
+        },
+        {
+          "path": "extensions[].manifest.uiBasePath",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": true,
+          "defaultValue": "/",
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 120,
+            "stringFormat": "regex",
+            "pattern": "^\\/(?!\\/)[A-Za-z0-9._~/-]*$"
+          }
+        },
+        {
+          "path": "extensions[].registeredAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "extensions[].status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "healthy",
+              "degraded",
+              "unhealthy",
+              "offline"
+            ]
+          },
+          "values": [
+            "healthy",
+            "degraded",
+            "unhealthy",
+            "offline"
+          ]
+        },
+        {
+          "path": "extensions[].statusReason",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "extensions[].version",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
       "key": "GET /api/v1/system/features/{id}/impact",
       "typed": true,
       "bodyFields": [],
@@ -33103,7 +33347,8 @@
               "not_installed",
               "capability_missing",
               "capability_unknown",
-              "instance_off"
+              "instance_off",
+              "extension_missing"
             ]
           },
           "values": [
@@ -33111,8 +33356,16 @@
             "not_installed",
             "capability_missing",
             "capability_unknown",
-            "instance_off"
+            "instance_off",
+            "extension_missing"
           ]
+        },
+        {
+          "path": "feature.reason.extensionId",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
         },
         {
           "path": "feature.reason.featureIds[]",
@@ -35086,7 +35339,8 @@
                     "not_installed",
                     "capability_missing",
                     "capability_unknown",
-                    "instance_off"
+                    "instance_off",
+                    "extension_missing"
                   ]
                 },
                 "values": [
@@ -35094,7 +35348,8 @@
                   "not_installed",
                   "capability_missing",
                   "capability_unknown",
-                  "instance_off"
+                  "instance_off",
+                  "extension_missing"
                 ]
               },
               {
@@ -35113,6 +35368,13 @@
               },
               {
                 "path": "features[].reason.check",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "features[].reason.extensionId",
                 "type": "string",
                 "optional": true,
                 "nullable": false,
@@ -35353,7 +35615,8 @@
               "not_installed",
               "capability_missing",
               "capability_unknown",
-              "instance_off"
+              "instance_off",
+              "extension_missing"
             ]
           },
           "values": [
@@ -35361,8 +35624,16 @@
             "not_installed",
             "capability_missing",
             "capability_unknown",
-            "instance_off"
+            "instance_off",
+            "extension_missing"
           ]
+        },
+        {
+          "path": "feature.reason.extensionId",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
         },
         {
           "path": "feature.reason.featureIds[]",
@@ -37981,7 +38252,9 @@
               "system:read",
               "system:write",
               "features:read",
-              "features:write"
+              "features:write",
+              "extensions:read",
+              "extensions:write"
             ]
           },
           "values": [
@@ -38039,7 +38312,9 @@
             "system:read",
             "system:write",
             "features:read",
-            "features:write"
+            "features:write",
+            "extensions:read",
+            "extensions:write"
           ]
         },
         {
@@ -38104,7 +38379,9 @@
               "system:read",
               "system:write",
               "features:read",
-              "features:write"
+              "features:write",
+              "extensions:read",
+              "extensions:write"
             ]
           },
           "values": [
@@ -38162,7 +38439,9 @@
             "system:read",
             "system:write",
             "features:read",
-            "features:write"
+            "features:write",
+            "extensions:read",
+            "extensions:write"
           ]
         }
       ],
@@ -42414,7 +42693,9 @@
               "system:read",
               "system:write",
               "features:read",
-              "features:write"
+              "features:write",
+              "extensions:read",
+              "extensions:write"
             ]
           },
           "values": [
@@ -42472,7 +42753,9 @@
             "system:read",
             "system:write",
             "features:read",
-            "features:write"
+            "features:write",
+            "extensions:read",
+            "extensions:write"
           ]
         }
       ],
@@ -79877,6 +80160,227 @@
       ]
     },
     {
+      "key": "POST /api/v1/system/extensions/{id}/credentials",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "expiresAt",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "datetime",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          }
+        },
+        {
+          "path": "label",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        {
+          "path": "scopes[]",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "*",
+              "workers:read",
+              "workers:write",
+              "kv:read",
+              "kv:write",
+              "d1:read",
+              "d1:write",
+              "r2:read",
+              "r2:write",
+              "queues:read",
+              "queues:write",
+              "k2:read",
+              "k2:write",
+              "hyperdrive:read",
+              "hyperdrive:write",
+              "pg:read",
+              "pg:write",
+              "workflows:read",
+              "workflows:write",
+              "durable-objects:read",
+              "durable-objects:write",
+              "domains:read",
+              "domains:write",
+              "cells:read",
+              "cells:write",
+              "teams:read",
+              "teams:write",
+              "backups:read",
+              "backups:write",
+              "edge:read",
+              "edge:write",
+              "git-deploy:read",
+              "git-deploy:write",
+              "assets:read",
+              "assets:write",
+              "projects:read",
+              "projects:write",
+              "containers:read",
+              "containers:write",
+              "browser-run:read",
+              "browser-run:write",
+              "notifications:read",
+              "notifications:write",
+              "log-exports:read",
+              "log-exports:write",
+              "observability:read",
+              "observability:write",
+              "vectorize:read",
+              "vectorize:write",
+              "flagship:read",
+              "flagship:write",
+              "system:read",
+              "system:write",
+              "features:read",
+              "features:write",
+              "extensions:read",
+              "extensions:write"
+            ]
+          },
+          "values": [
+            "*",
+            "workers:read",
+            "workers:write",
+            "kv:read",
+            "kv:write",
+            "d1:read",
+            "d1:write",
+            "r2:read",
+            "r2:write",
+            "queues:read",
+            "queues:write",
+            "k2:read",
+            "k2:write",
+            "hyperdrive:read",
+            "hyperdrive:write",
+            "pg:read",
+            "pg:write",
+            "workflows:read",
+            "workflows:write",
+            "durable-objects:read",
+            "durable-objects:write",
+            "domains:read",
+            "domains:write",
+            "cells:read",
+            "cells:write",
+            "teams:read",
+            "teams:write",
+            "backups:read",
+            "backups:write",
+            "edge:read",
+            "edge:write",
+            "git-deploy:read",
+            "git-deploy:write",
+            "assets:read",
+            "assets:write",
+            "projects:read",
+            "projects:write",
+            "containers:read",
+            "containers:write",
+            "browser-run:read",
+            "browser-run:write",
+            "notifications:read",
+            "notifications:write",
+            "log-exports:read",
+            "log-exports:write",
+            "observability:read",
+            "observability:write",
+            "vectorize:read",
+            "vectorize:write",
+            "flagship:read",
+            "flagship:write",
+            "system:read",
+            "system:write",
+            "features:read",
+            "features:write",
+            "extensions:read",
+            "extensions:write"
+          ]
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "key.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "key.expiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "key.extensionId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "key.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "key.label",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "key.lastUsedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "key.revokedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "key.scopes[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "key.token",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
       "key": "POST /api/v1/system/update/channel",
       "typed": true,
       "bodyFields": [],
@@ -86004,6 +86508,29 @@
       ]
     },
     {
+      "key": "PUT /api/v1/system/extensions/{id}/config",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "config.*",
+          "type": "unknown",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
       "key": "PUT /api/v1/system/features/{id}",
       "typed": true,
       "bodyFields": [
@@ -86084,7 +86611,8 @@
               "not_installed",
               "capability_missing",
               "capability_unknown",
-              "instance_off"
+              "instance_off",
+              "extension_missing"
             ]
           },
           "values": [
@@ -86092,8 +86620,16 @@
             "not_installed",
             "capability_missing",
             "capability_unknown",
-            "instance_off"
+            "instance_off",
+            "extension_missing"
           ]
+        },
+        {
+          "path": "feature.reason.extensionId",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
         },
         {
           "path": "feature.reason.featureIds[]",
@@ -87022,7 +87558,8 @@
               "not_installed",
               "capability_missing",
               "capability_unknown",
-              "instance_off"
+              "instance_off",
+              "extension_missing"
             ]
           },
           "values": [
@@ -87030,8 +87567,16 @@
             "not_installed",
             "capability_missing",
             "capability_unknown",
-            "instance_off"
+            "instance_off",
+            "extension_missing"
           ]
+        },
+        {
+          "path": "feature.reason.extensionId",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
         },
         {
           "path": "feature.reason.featureIds[]",

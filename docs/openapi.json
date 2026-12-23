@@ -244,7 +244,9 @@
                         "system:read",
                         "system:write",
                         "features:read",
-                        "features:write"
+                        "features:write",
+                        "extensions:read",
+                        "extensions:write"
                       ]
                     }
                   },
@@ -506,7 +508,9 @@
                         "system:read",
                         "system:write",
                         "features:read",
-                        "features:write"
+                        "features:write",
+                        "extensions:read",
+                        "extensions:write"
                       ]
                     }
                   },
@@ -645,7 +649,8 @@
                 "git_runner",
                 "system",
                 "deploy_hook",
-                "r2_token"
+                "r2_token",
+                "extension"
               ]
             }
           },
@@ -48202,7 +48207,8 @@
                                           "not_installed",
                                           "capability_missing",
                                           "capability_unknown",
-                                          "instance_off"
+                                          "instance_off",
+                                          "extension_missing"
                                         ]
                                       },
                                       "featureIds": {
@@ -48212,6 +48218,9 @@
                                         }
                                       },
                                       "check": {
+                                        "type": "string"
+                                      },
+                                      "extensionId": {
                                         "type": "string"
                                       },
                                       "missingKeys": {
@@ -55546,6 +55555,617 @@
         "x-mcp": true
       }
     },
+    "/api/v1/system/extensions": {
+      "get": {
+        "operationId": "get_system_extensions",
+        "summary": "List registered extensions (master only)",
+        "description": "Installed extension controllers with their manifest, reported health and last heartbeat. A controller with no heartbeat for 90 seconds is reported as `offline`.",
+        "tags": [
+          "management"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "extensions": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "displayName": {
+                                "type": "string"
+                              },
+                              "version": {
+                                "type": "string"
+                              },
+                              "extensionApi": {
+                                "type": "string"
+                              },
+                              "manifest": {
+                                "type": "object",
+                                "properties": {
+                                  "features": {
+                                    "default": [],
+                                    "maxItems": 16,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "id": {
+                                          "type": "string",
+                                          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                                        },
+                                        "displayName": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 80
+                                        },
+                                        "description": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 280
+                                        },
+                                        "stage": {
+                                          "default": "labs",
+                                          "type": "string",
+                                          "enum": [
+                                            "beta",
+                                            "labs"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "id",
+                                        "displayName",
+                                        "stage"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  },
+                                  "navItems": {
+                                    "default": [],
+                                    "maxItems": 16,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "label": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 40
+                                        },
+                                        "path": {
+                                          "type": "string",
+                                          "minLength": 1,
+                                          "maxLength": 200,
+                                          "pattern": "^\\/(?!\\/)"
+                                        }
+                                      },
+                                      "required": [
+                                        "label",
+                                        "path"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  },
+                                  "uiBasePath": {
+                                    "default": "/",
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 120,
+                                    "pattern": "^\\/(?!\\/)[A-Za-z0-9._~/-]*$"
+                                  }
+                                },
+                                "required": [
+                                  "features",
+                                  "navItems",
+                                  "uiBasePath"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "healthy",
+                                  "degraded",
+                                  "unhealthy",
+                                  "offline"
+                                ]
+                              },
+                              "statusReason": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "registeredAt": {
+                                "type": "string"
+                              },
+                              "lastSeenAt": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "displayName",
+                              "version",
+                              "extensionApi",
+                              "manifest",
+                              "status",
+                              "statusReason",
+                              "registeredAt",
+                              "lastSeenAt"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "extensions"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        },
+        "x-mcp": false
+      }
+    },
+    "/api/v1/system/extensions/{id}": {
+      "delete": {
+        "operationId": "delete_system_extensions_by_id",
+        "summary": "Deregister an extension (master only)",
+        "description": "Removes the extension registration and its opaque configuration, and revokes every API key bound to that extension id.",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "deleted"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
+    "/api/v1/system/extensions/{id}/config": {
+      "put": {
+        "operationId": "put_system_extensions_by_id_config",
+        "summary": "Set extension configuration (master only)",
+        "description": "Stores an opaque JSON object for one registered extension. The plane never interprets or returns it through this surface; only the owning extension can read it through its internal config endpoint.",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "config": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "config"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "updatedAt": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "updatedAt"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
+    "/api/v1/system/extensions/{id}/credentials": {
+      "post": {
+        "operationId": "post_system_extensions_by_id_credentials",
+        "summary": "Create an extension credential (master only)",
+        "description": "Creates a scoped API key bound to one extension id. The plaintext token is returned once and authenticates the extension against `/api/internal/extensions/*` and its allowed management API scopes. Revoking or deregistering the extension invalidates it.",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "scopes": {
+                    "minItems": 1,
+                    "maxItems": 64,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "*",
+                        "workers:read",
+                        "workers:write",
+                        "kv:read",
+                        "kv:write",
+                        "d1:read",
+                        "d1:write",
+                        "r2:read",
+                        "r2:write",
+                        "queues:read",
+                        "queues:write",
+                        "k2:read",
+                        "k2:write",
+                        "hyperdrive:read",
+                        "hyperdrive:write",
+                        "pg:read",
+                        "pg:write",
+                        "workflows:read",
+                        "workflows:write",
+                        "durable-objects:read",
+                        "durable-objects:write",
+                        "domains:read",
+                        "domains:write",
+                        "cells:read",
+                        "cells:write",
+                        "teams:read",
+                        "teams:write",
+                        "backups:read",
+                        "backups:write",
+                        "edge:read",
+                        "edge:write",
+                        "git-deploy:read",
+                        "git-deploy:write",
+                        "assets:read",
+                        "assets:write",
+                        "projects:read",
+                        "projects:write",
+                        "containers:read",
+                        "containers:write",
+                        "browser-run:read",
+                        "browser-run:write",
+                        "notifications:read",
+                        "notifications:write",
+                        "log-exports:read",
+                        "log-exports:write",
+                        "observability:read",
+                        "observability:write",
+                        "vectorize:read",
+                        "vectorize:write",
+                        "flagship:read",
+                        "flagship:write",
+                        "system:read",
+                        "system:write",
+                        "features:read",
+                        "features:write",
+                        "extensions:read",
+                        "extensions:write"
+                      ]
+                    }
+                  },
+                  "expiresAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                  }
+                },
+                "required": [
+                  "scopes"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "label": {
+                              "type": "string"
+                            },
+                            "scopes": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "extensionId": {
+                              "type": "string"
+                            },
+                            "createdAt": {
+                              "type": "string"
+                            },
+                            "expiresAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "revokedAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "lastUsedAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "token": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "label",
+                            "scopes",
+                            "extensionId",
+                            "createdAt",
+                            "expiresAt",
+                            "revokedAt",
+                            "lastUsedAt",
+                            "token"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "key"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
+    "/api/v1/system/extensions/{id}/credentials/{credentialId}": {
+      "delete": {
+        "operationId": "delete_system_extensions_by_id_credentials_by_credentialId",
+        "summary": "Revoke an extension credential (master only)",
+        "description": "Revokes one credential bound to the extension id; the token stops authenticating immediately.",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "credentialId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "deleted"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
     "/api/v1/system/features/{id}": {
       "put": {
         "operationId": "put_system_features_by_id",
@@ -55627,7 +56247,8 @@
                                     "not_installed",
                                     "capability_missing",
                                     "capability_unknown",
-                                    "instance_off"
+                                    "instance_off",
+                                    "extension_missing"
                                   ]
                                 },
                                 "featureIds": {
@@ -55637,6 +56258,9 @@
                                   }
                                 },
                                 "check": {
+                                  "type": "string"
+                                },
+                                "extensionId": {
                                   "type": "string"
                                 },
                                 "missingKeys": {
@@ -55845,7 +56469,8 @@
                                     "not_installed",
                                     "capability_missing",
                                     "capability_unknown",
-                                    "instance_off"
+                                    "instance_off",
+                                    "extension_missing"
                                   ]
                                 },
                                 "featureIds": {
@@ -55855,6 +56480,9 @@
                                   }
                                 },
                                 "check": {
+                                  "type": "string"
+                                },
+                                "extensionId": {
                                   "type": "string"
                                 },
                                 "missingKeys": {
@@ -58322,7 +58950,8 @@
                                           "not_installed",
                                           "capability_missing",
                                           "capability_unknown",
-                                          "instance_off"
+                                          "instance_off",
+                                          "extension_missing"
                                         ]
                                       },
                                       "featureIds": {
@@ -58332,6 +58961,9 @@
                                         }
                                       },
                                       "check": {
+                                        "type": "string"
+                                      },
+                                      "extensionId": {
                                         "type": "string"
                                       },
                                       "missingKeys": {
@@ -58570,7 +59202,8 @@
                                     "not_installed",
                                     "capability_missing",
                                     "capability_unknown",
-                                    "instance_off"
+                                    "instance_off",
+                                    "extension_missing"
                                   ]
                                 },
                                 "featureIds": {
@@ -58580,6 +59213,9 @@
                                   }
                                 },
                                 "check": {
+                                  "type": "string"
+                                },
+                                "extensionId": {
                                   "type": "string"
                                 },
                                 "missingKeys": {
@@ -58824,7 +59460,8 @@
                                     "not_installed",
                                     "capability_missing",
                                     "capability_unknown",
-                                    "instance_off"
+                                    "instance_off",
+                                    "extension_missing"
                                   ]
                                 },
                                 "featureIds": {
@@ -58834,6 +59471,9 @@
                                   }
                                 },
                                 "check": {
+                                  "type": "string"
+                                },
+                                "extensionId": {
                                   "type": "string"
                                 },
                                 "missingKeys": {

@@ -556,7 +556,7 @@ of `<resource>:read` and `<resource>:write` scopes for `workers`, `kv`, `d1`,
 `r2`, `queues`, `k2`, `hyperdrive`, `pg`, `workflows`, `durable-objects`,
 `domains`, `cells`, `teams`, `backups`, `edge`, `git-deploy`, `assets`, `projects`,
 `containers`, `browser-run`, `notifications`, `log-exports`, `observability`, `vectorize`, `flagship`,
-`features` and `system`, or `*`
+`features`, `extensions` and `system`, or `*`
 for full resource access. The scope each operation needs is published per
 operation in the [OpenAPI document](#openapi-document) as `x-openflare-scope`. Write does not imply read.
 `system` covers plane-wide system administration (`/api/v1/system/settings` and
@@ -569,7 +569,11 @@ operation in the [OpenAPI document](#openapi-document) as `x-openflare-scope`. W
 are installation policy and stay master-only even for `features:write` or `*`.
 `GET /api/v1/teams/{teamId}/features` is the scoped effective-state read and
 also uses `features:read`; its impact preview and override write are team
-governance, not API-key operations. The master-only set and its classification are in
+governance, not API-key operations. `extensions:read`/`extensions:write` scope
+extension-bound credentials and extension-declared feature reads; the
+`/api/v1/system/extensions*` owner routes stay master-only even for a key with
+`*`, and extension controllers use their own `/api/internal/extensions/*`
+surface documented in [extensions.md](extensions.md). The master-only set and its classification are in
 [security/authorization-inventory.md](security/authorization-inventory.md#master-only-classification).
 
 ### Member API keys

@@ -8627,6 +8627,211 @@
     },
     {
       "schemaVersion": 1,
+      "id": "extensions",
+      "version": 1,
+      "owner": "extensions",
+      "operations": [
+        {
+          "id": "extension.list",
+          "method": "GET",
+          "path": "/api/v1/system/extensions",
+          "owner": "extensions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "source": "extensions.ts#registerExtensionAdminRoutes",
+          "input": [],
+          "evidence": [
+            "apps/plane/src/extensionsContract.e2e.test.ts"
+          ],
+          "description": "Master-only list of registered extension controllers with manifest, health status and last heartbeat; stale heartbeats are reported as offline."
+        },
+        {
+          "id": "extension.deregister",
+          "method": "DELETE",
+          "path": "/api/v1/system/extensions/{id}",
+          "owner": "extensions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "source": "extensions.ts#registerExtensionAdminRoutes",
+          "input": [],
+          "evidence": [
+            "apps/plane/src/extensionsContract.e2e.test.ts"
+          ],
+          "description": "Master-only removal of an extension registration and its opaque configuration; every credential bound to the extension id is revoked in the same transaction."
+        },
+        {
+          "id": "extension.credential.create",
+          "method": "POST",
+          "path": "/api/v1/system/extensions/{id}/credentials",
+          "owner": "extensions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "source": "extensions.ts#registerExtensionAdminRoutes",
+          "input": [],
+          "evidence": [
+            "apps/plane/src/extensionsContract.e2e.test.ts"
+          ],
+          "description": "Master-only creation of a scoped API key bound to one extension id; plaintext is returned once."
+        },
+        {
+          "id": "extension.credential.revoke",
+          "method": "DELETE",
+          "path": "/api/v1/system/extensions/{id}/credentials/{credentialId}",
+          "owner": "extensions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "source": "extensions.ts#registerExtensionAdminRoutes",
+          "input": [],
+          "evidence": [
+            "apps/plane/src/extensionsContract.e2e.test.ts"
+          ],
+          "description": "Master-only immediate revocation of one credential bound to the extension id."
+        },
+        {
+          "id": "extension.config.set",
+          "method": "PUT",
+          "path": "/api/v1/system/extensions/{id}/config",
+          "owner": "extensions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "source": "extensions.ts#registerExtensionAdminRoutes",
+          "input": [],
+          "evidence": [
+            "apps/plane/src/extensionsContract.e2e.test.ts"
+          ],
+          "description": "Master-only storage of an opaque JSON configuration object readable only by the owning extension."
+        }
+      ],
+      "inputCoverage": [
+        {
+          "operation": "extension.credential.create",
+          "method": "POST",
+          "path": "/api/v1/system/extensions/{id}/credentials",
+          "owner": "extensions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "io": "body",
+          "fields": [
+            "expiresAt",
+            "label",
+            "scopes[]"
+          ],
+          "evidence": "apps/plane/src/extensionsContract.e2e.test.ts"
+        },
+        {
+          "operation": "extension.config.set",
+          "method": "PUT",
+          "path": "/api/v1/system/extensions/{id}/config",
+          "owner": "extensions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "io": "body",
+          "fields": [
+            "config.*"
+          ],
+          "evidence": "apps/plane/src/extensionsContract.e2e.test.ts"
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "extension.list",
+          "method": "GET",
+          "path": "/api/v1/system/extensions",
+          "owner": "extensions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "fields": [
+            "extensions[].displayName",
+            "extensions[].extensionApi",
+            "extensions[].id",
+            "extensions[].lastSeenAt",
+            "extensions[].manifest.features[].description",
+            "extensions[].manifest.features[].displayName",
+            "extensions[].manifest.features[].id",
+            "extensions[].manifest.features[].stage",
+            "extensions[].manifest.navItems[].label",
+            "extensions[].manifest.navItems[].path",
+            "extensions[].manifest.uiBasePath",
+            "extensions[].registeredAt",
+            "extensions[].status",
+            "extensions[].statusReason",
+            "extensions[].version"
+          ],
+          "evidence": "apps/plane/src/extensionsContract.e2e.test.ts"
+        },
+        {
+          "operation": "extension.deregister",
+          "method": "DELETE",
+          "path": "/api/v1/system/extensions/{id}",
+          "owner": "extensions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "fields": [
+            "deleted"
+          ],
+          "evidence": "apps/plane/src/extensionsContract.e2e.test.ts"
+        },
+        {
+          "operation": "extension.credential.create",
+          "method": "POST",
+          "path": "/api/v1/system/extensions/{id}/credentials",
+          "owner": "extensions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "fields": [
+            "key.createdAt",
+            "key.expiresAt",
+            "key.extensionId",
+            "key.id",
+            "key.label",
+            "key.lastUsedAt",
+            "key.revokedAt",
+            "key.scopes[]",
+            "key.token"
+          ],
+          "evidence": "apps/plane/src/extensionsContract.e2e.test.ts"
+        },
+        {
+          "operation": "extension.credential.revoke",
+          "method": "DELETE",
+          "path": "/api/v1/system/extensions/{id}/credentials/{credentialId}",
+          "owner": "extensions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "fields": [
+            "deleted"
+          ],
+          "evidence": "apps/plane/src/extensionsContract.e2e.test.ts"
+        },
+        {
+          "operation": "extension.config.set",
+          "method": "PUT",
+          "path": "/api/v1/system/extensions/{id}/config",
+          "owner": "extensions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "fields": [
+            "updatedAt"
+          ],
+          "evidence": "apps/plane/src/extensionsContract.e2e.test.ts"
+        }
+      ],
+      "file": "extensions.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "features",
       "version": 1,
       "owner": "features",
@@ -8768,6 +8973,7 @@
             "features[].id",
             "features[].status",
             "features[].reason.code",
+            "features[].reason.extensionId",
             "features[].reason.featureIds[]",
             "features[].reason.check",
             "features[].reason.missingKeys[]",
@@ -8791,6 +8997,7 @@
             "feature.id",
             "feature.status",
             "feature.reason.code",
+            "feature.reason.extensionId",
             "feature.reason.featureIds[]",
             "feature.reason.check",
             "feature.reason.missingKeys[]",
@@ -8826,6 +9033,7 @@
             "feature.id",
             "feature.status",
             "feature.reason.code",
+            "feature.reason.extensionId",
             "feature.reason.featureIds[]",
             "feature.reason.check",
             "feature.reason.missingKeys[]",
@@ -8874,6 +9082,7 @@
             "feature.id",
             "feature.status",
             "feature.reason.code",
+            "feature.reason.extensionId",
             "feature.reason.featureIds[]",
             "feature.reason.check",
             "feature.reason.missingKeys[]",
@@ -8912,6 +9121,7 @@
             "feature.id",
             "feature.status",
             "feature.reason.code",
+            "feature.reason.extensionId",
             "feature.reason.featureIds[]",
             "feature.reason.check",
             "feature.reason.missingKeys[]",
@@ -22100,6 +22310,81 @@
       "description": "Private certificate material consumed by the trusted cell-side tls-materializer. Excluded from the public OpenAPI document because it carries decrypted private keys."
     },
     {
+      "id": "extension.list",
+      "method": "GET",
+      "path": "/api/v1/system/extensions",
+      "owner": "extensions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "source": "extensions.ts#registerExtensionAdminRoutes",
+      "input": [],
+      "evidence": [
+        "apps/plane/src/extensionsContract.e2e.test.ts"
+      ],
+      "description": "Master-only list of registered extension controllers with manifest, health status and last heartbeat; stale heartbeats are reported as offline."
+    },
+    {
+      "id": "extension.deregister",
+      "method": "DELETE",
+      "path": "/api/v1/system/extensions/{id}",
+      "owner": "extensions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "source": "extensions.ts#registerExtensionAdminRoutes",
+      "input": [],
+      "evidence": [
+        "apps/plane/src/extensionsContract.e2e.test.ts"
+      ],
+      "description": "Master-only removal of an extension registration and its opaque configuration; every credential bound to the extension id is revoked in the same transaction."
+    },
+    {
+      "id": "extension.credential.create",
+      "method": "POST",
+      "path": "/api/v1/system/extensions/{id}/credentials",
+      "owner": "extensions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "source": "extensions.ts#registerExtensionAdminRoutes",
+      "input": [],
+      "evidence": [
+        "apps/plane/src/extensionsContract.e2e.test.ts"
+      ],
+      "description": "Master-only creation of a scoped API key bound to one extension id; plaintext is returned once."
+    },
+    {
+      "id": "extension.credential.revoke",
+      "method": "DELETE",
+      "path": "/api/v1/system/extensions/{id}/credentials/{credentialId}",
+      "owner": "extensions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "source": "extensions.ts#registerExtensionAdminRoutes",
+      "input": [],
+      "evidence": [
+        "apps/plane/src/extensionsContract.e2e.test.ts"
+      ],
+      "description": "Master-only immediate revocation of one credential bound to the extension id."
+    },
+    {
+      "id": "extension.config.set",
+      "method": "PUT",
+      "path": "/api/v1/system/extensions/{id}/config",
+      "owner": "extensions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "source": "extensions.ts#registerExtensionAdminRoutes",
+      "input": [],
+      "evidence": [
+        "apps/plane/src/extensionsContract.e2e.test.ts"
+      ],
+      "description": "Master-only storage of an opaque JSON configuration object readable only by the owning extension."
+    },
+    {
       "id": "system.features.get",
       "method": "GET",
       "path": "/api/v1/features",
@@ -23778,6 +24063,18 @@
         "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/build-environment",
         "path": "[].value",
         "reason": "root-array body: the generated base cannot be an array root"
+      },
+      {
+        "surface": "zod-operation-body",
+        "operation": "PUT /api/v1/system/extensions/{id}/config",
+        "path": "config.*",
+        "reason": "record-keyed field requires key-shape fixtures"
+      },
+      {
+        "surface": "zod-operation-body",
+        "operation": "PUT /api/v1/system/extensions/{id}/config",
+        "path": "<root>",
+        "reason": "required complex field prevents generated valid fixture"
       },
       {
         "surface": "zod-operation-body",
@@ -58697,7 +58994,8 @@
             "git_runner",
             "system",
             "deploy_hook",
-            "r2_token"
+            "r2_token",
+            "extension"
           ]
         },
         "values": [
@@ -58711,7 +59009,8 @@
           "git_runner",
           "system",
           "deploy_hook",
-          "r2_token"
+          "r2_token",
+          "extension"
         ]
       },
       "base": {
@@ -58772,7 +59071,8 @@
             "git_runner",
             "system",
             "deploy_hook",
-            "r2_token"
+            "r2_token",
+            "extension"
           ]
         },
         "values": [
@@ -58786,7 +59086,8 @@
           "git_runner",
           "system",
           "deploy_hook",
-          "r2_token"
+          "r2_token",
+          "extension"
         ]
       },
       "base": {
@@ -58844,7 +59145,8 @@
             "git_runner",
             "system",
             "deploy_hook",
-            "r2_token"
+            "r2_token",
+            "extension"
           ]
         },
         "values": [
@@ -58858,7 +59160,8 @@
           "git_runner",
           "system",
           "deploy_hook",
-          "r2_token"
+          "r2_token",
+          "extension"
         ]
       },
       "base": {
@@ -58916,7 +59219,8 @@
             "git_runner",
             "system",
             "deploy_hook",
-            "r2_token"
+            "r2_token",
+            "extension"
           ]
         },
         "values": [
@@ -58930,7 +59234,8 @@
           "git_runner",
           "system",
           "deploy_hook",
-          "r2_token"
+          "r2_token",
+          "extension"
         ]
       },
       "base": {
@@ -109832,7 +110137,9 @@
             "system:read",
             "system:write",
             "features:read",
-            "features:write"
+            "features:write",
+            "extensions:read",
+            "extensions:write"
           ]
         },
         "values": [
@@ -109890,7 +110197,9 @@
           "system:read",
           "system:write",
           "features:read",
-          "features:write"
+          "features:write",
+          "extensions:read",
+          "extensions:write"
         ]
       },
       "base": {
@@ -109989,7 +110298,9 @@
             "system:read",
             "system:write",
             "features:read",
-            "features:write"
+            "features:write",
+            "extensions:read",
+            "extensions:write"
           ]
         },
         "values": [
@@ -110047,7 +110358,9 @@
           "system:read",
           "system:write",
           "features:read",
-          "features:write"
+          "features:write",
+          "extensions:read",
+          "extensions:write"
         ]
       },
       "base": {
@@ -110143,7 +110456,9 @@
             "system:read",
             "system:write",
             "features:read",
-            "features:write"
+            "features:write",
+            "extensions:read",
+            "extensions:write"
           ]
         },
         "values": [
@@ -110201,7 +110516,9 @@
           "system:read",
           "system:write",
           "features:read",
-          "features:write"
+          "features:write",
+          "extensions:read",
+          "extensions:write"
         ]
       },
       "base": {
@@ -110297,7 +110614,9 @@
             "system:read",
             "system:write",
             "features:read",
-            "features:write"
+            "features:write",
+            "extensions:read",
+            "extensions:write"
           ]
         },
         "values": [
@@ -110355,7 +110674,9 @@
           "system:read",
           "system:write",
           "features:read",
-          "features:write"
+          "features:write",
+          "extensions:read",
+          "extensions:write"
         ]
       },
       "base": {
@@ -138738,7 +139059,9 @@
             "system:read",
             "system:write",
             "features:read",
-            "features:write"
+            "features:write",
+            "extensions:read",
+            "extensions:write"
           ]
         },
         "values": [
@@ -138796,7 +139119,9 @@
           "system:read",
           "system:write",
           "features:read",
-          "features:write"
+          "features:write",
+          "extensions:read",
+          "extensions:write"
         ]
       },
       "base": {
@@ -138895,7 +139220,9 @@
             "system:read",
             "system:write",
             "features:read",
-            "features:write"
+            "features:write",
+            "extensions:read",
+            "extensions:write"
           ]
         },
         "values": [
@@ -138953,7 +139280,9 @@
           "system:read",
           "system:write",
           "features:read",
-          "features:write"
+          "features:write",
+          "extensions:read",
+          "extensions:write"
         ]
       },
       "base": {
@@ -139049,7 +139378,9 @@
             "system:read",
             "system:write",
             "features:read",
-            "features:write"
+            "features:write",
+            "extensions:read",
+            "extensions:write"
           ]
         },
         "values": [
@@ -139107,7 +139438,9 @@
           "system:read",
           "system:write",
           "features:read",
-          "features:write"
+          "features:write",
+          "extensions:read",
+          "extensions:write"
         ]
       },
       "base": {
@@ -139203,7 +139536,9 @@
             "system:read",
             "system:write",
             "features:read",
-            "features:write"
+            "features:write",
+            "extensions:read",
+            "extensions:write"
           ]
         },
         "values": [
@@ -139261,7 +139596,9 @@
           "system:read",
           "system:write",
           "features:read",
-          "features:write"
+          "features:write",
+          "extensions:read",
+          "extensions:write"
         ]
       },
       "base": {
@@ -490565,6 +490902,1125 @@
       },
       "base": {
         "token": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_system_extensions_id_credentials.body.expiresAt.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/system/extensions/{id}/credentials",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "datetime",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "scopes": [
+          "*"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_system_extensions_id_credentials.body.expiresAt.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/system/extensions/{id}/credentials",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "datetime",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "scopes": [
+          "*"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_system_extensions_id_credentials.body.expiresAt.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/system/extensions/{id}/credentials",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "datetime",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "scopes": [
+          "*"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_system_extensions_id_credentials.body.expiresAt.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/system/extensions/{id}/credentials",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "datetime",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "scopes": [
+          "*"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/system/extensions/{id}/credentials",
+      "operationPart": "body",
+      "path": "label",
+      "derivedField": {
+        "path": "label",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "scopes": [
+          "*"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/system/extensions/{id}/credentials",
+      "operationPart": "body",
+      "path": "label",
+      "derivedField": {
+        "path": "label",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "scopes": [
+          "*"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/system/extensions/{id}/credentials",
+      "operationPart": "body",
+      "path": "label",
+      "derivedField": {
+        "path": "label",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "scopes": [
+          "*"
+        ]
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/system/extensions/{id}/credentials",
+      "operationPart": "body",
+      "path": "label",
+      "derivedField": {
+        "path": "label",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "scopes": [
+          "*"
+        ]
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/system/extensions/{id}/credentials",
+      "operationPart": "body",
+      "path": "label",
+      "derivedField": {
+        "path": "label",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "scopes": [
+          "*"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/system/extensions/{id}/credentials",
+      "operationPart": "body",
+      "path": "label",
+      "derivedField": {
+        "path": "label",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "scopes": [
+          "*"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/system/extensions/{id}/credentials",
+      "operationPart": "body",
+      "path": "label",
+      "derivedField": {
+        "path": "label",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "scopes": [
+          "*"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_system_extensions_id_credentials.body.scopes[].invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/system/extensions/{id}/credentials",
+      "operationPart": "body",
+      "path": "scopes[]",
+      "derivedField": {
+        "path": "scopes[]",
+        "type": "enum",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "*",
+            "workers:read",
+            "workers:write",
+            "kv:read",
+            "kv:write",
+            "d1:read",
+            "d1:write",
+            "r2:read",
+            "r2:write",
+            "queues:read",
+            "queues:write",
+            "k2:read",
+            "k2:write",
+            "hyperdrive:read",
+            "hyperdrive:write",
+            "pg:read",
+            "pg:write",
+            "workflows:read",
+            "workflows:write",
+            "durable-objects:read",
+            "durable-objects:write",
+            "domains:read",
+            "domains:write",
+            "cells:read",
+            "cells:write",
+            "teams:read",
+            "teams:write",
+            "backups:read",
+            "backups:write",
+            "edge:read",
+            "edge:write",
+            "git-deploy:read",
+            "git-deploy:write",
+            "assets:read",
+            "assets:write",
+            "projects:read",
+            "projects:write",
+            "containers:read",
+            "containers:write",
+            "browser-run:read",
+            "browser-run:write",
+            "notifications:read",
+            "notifications:write",
+            "log-exports:read",
+            "log-exports:write",
+            "observability:read",
+            "observability:write",
+            "vectorize:read",
+            "vectorize:write",
+            "flagship:read",
+            "flagship:write",
+            "system:read",
+            "system:write",
+            "features:read",
+            "features:write",
+            "extensions:read",
+            "extensions:write"
+          ]
+        },
+        "values": [
+          "*",
+          "workers:read",
+          "workers:write",
+          "kv:read",
+          "kv:write",
+          "d1:read",
+          "d1:write",
+          "r2:read",
+          "r2:write",
+          "queues:read",
+          "queues:write",
+          "k2:read",
+          "k2:write",
+          "hyperdrive:read",
+          "hyperdrive:write",
+          "pg:read",
+          "pg:write",
+          "workflows:read",
+          "workflows:write",
+          "durable-objects:read",
+          "durable-objects:write",
+          "domains:read",
+          "domains:write",
+          "cells:read",
+          "cells:write",
+          "teams:read",
+          "teams:write",
+          "backups:read",
+          "backups:write",
+          "edge:read",
+          "edge:write",
+          "git-deploy:read",
+          "git-deploy:write",
+          "assets:read",
+          "assets:write",
+          "projects:read",
+          "projects:write",
+          "containers:read",
+          "containers:write",
+          "browser-run:read",
+          "browser-run:write",
+          "notifications:read",
+          "notifications:write",
+          "log-exports:read",
+          "log-exports:write",
+          "observability:read",
+          "observability:write",
+          "vectorize:read",
+          "vectorize:write",
+          "flagship:read",
+          "flagship:write",
+          "system:read",
+          "system:write",
+          "features:read",
+          "features:write",
+          "extensions:read",
+          "extensions:write"
+        ]
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "scopes": [
+          "*"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_system_extensions_id_credentials.body.scopes[].null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/system/extensions/{id}/credentials",
+      "operationPart": "body",
+      "path": "scopes[]",
+      "derivedField": {
+        "path": "scopes[]",
+        "type": "enum",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "*",
+            "workers:read",
+            "workers:write",
+            "kv:read",
+            "kv:write",
+            "d1:read",
+            "d1:write",
+            "r2:read",
+            "r2:write",
+            "queues:read",
+            "queues:write",
+            "k2:read",
+            "k2:write",
+            "hyperdrive:read",
+            "hyperdrive:write",
+            "pg:read",
+            "pg:write",
+            "workflows:read",
+            "workflows:write",
+            "durable-objects:read",
+            "durable-objects:write",
+            "domains:read",
+            "domains:write",
+            "cells:read",
+            "cells:write",
+            "teams:read",
+            "teams:write",
+            "backups:read",
+            "backups:write",
+            "edge:read",
+            "edge:write",
+            "git-deploy:read",
+            "git-deploy:write",
+            "assets:read",
+            "assets:write",
+            "projects:read",
+            "projects:write",
+            "containers:read",
+            "containers:write",
+            "browser-run:read",
+            "browser-run:write",
+            "notifications:read",
+            "notifications:write",
+            "log-exports:read",
+            "log-exports:write",
+            "observability:read",
+            "observability:write",
+            "vectorize:read",
+            "vectorize:write",
+            "flagship:read",
+            "flagship:write",
+            "system:read",
+            "system:write",
+            "features:read",
+            "features:write",
+            "extensions:read",
+            "extensions:write"
+          ]
+        },
+        "values": [
+          "*",
+          "workers:read",
+          "workers:write",
+          "kv:read",
+          "kv:write",
+          "d1:read",
+          "d1:write",
+          "r2:read",
+          "r2:write",
+          "queues:read",
+          "queues:write",
+          "k2:read",
+          "k2:write",
+          "hyperdrive:read",
+          "hyperdrive:write",
+          "pg:read",
+          "pg:write",
+          "workflows:read",
+          "workflows:write",
+          "durable-objects:read",
+          "durable-objects:write",
+          "domains:read",
+          "domains:write",
+          "cells:read",
+          "cells:write",
+          "teams:read",
+          "teams:write",
+          "backups:read",
+          "backups:write",
+          "edge:read",
+          "edge:write",
+          "git-deploy:read",
+          "git-deploy:write",
+          "assets:read",
+          "assets:write",
+          "projects:read",
+          "projects:write",
+          "containers:read",
+          "containers:write",
+          "browser-run:read",
+          "browser-run:write",
+          "notifications:read",
+          "notifications:write",
+          "log-exports:read",
+          "log-exports:write",
+          "observability:read",
+          "observability:write",
+          "vectorize:read",
+          "vectorize:write",
+          "flagship:read",
+          "flagship:write",
+          "system:read",
+          "system:write",
+          "features:read",
+          "features:write",
+          "extensions:read",
+          "extensions:write"
+        ]
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "scopes": [
+          "*"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_system_extensions_id_credentials.body.scopes[].omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/system/extensions/{id}/credentials",
+      "operationPart": "body",
+      "path": "scopes[]",
+      "derivedField": {
+        "path": "scopes[]",
+        "type": "enum",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "*",
+            "workers:read",
+            "workers:write",
+            "kv:read",
+            "kv:write",
+            "d1:read",
+            "d1:write",
+            "r2:read",
+            "r2:write",
+            "queues:read",
+            "queues:write",
+            "k2:read",
+            "k2:write",
+            "hyperdrive:read",
+            "hyperdrive:write",
+            "pg:read",
+            "pg:write",
+            "workflows:read",
+            "workflows:write",
+            "durable-objects:read",
+            "durable-objects:write",
+            "domains:read",
+            "domains:write",
+            "cells:read",
+            "cells:write",
+            "teams:read",
+            "teams:write",
+            "backups:read",
+            "backups:write",
+            "edge:read",
+            "edge:write",
+            "git-deploy:read",
+            "git-deploy:write",
+            "assets:read",
+            "assets:write",
+            "projects:read",
+            "projects:write",
+            "containers:read",
+            "containers:write",
+            "browser-run:read",
+            "browser-run:write",
+            "notifications:read",
+            "notifications:write",
+            "log-exports:read",
+            "log-exports:write",
+            "observability:read",
+            "observability:write",
+            "vectorize:read",
+            "vectorize:write",
+            "flagship:read",
+            "flagship:write",
+            "system:read",
+            "system:write",
+            "features:read",
+            "features:write",
+            "extensions:read",
+            "extensions:write"
+          ]
+        },
+        "values": [
+          "*",
+          "workers:read",
+          "workers:write",
+          "kv:read",
+          "kv:write",
+          "d1:read",
+          "d1:write",
+          "r2:read",
+          "r2:write",
+          "queues:read",
+          "queues:write",
+          "k2:read",
+          "k2:write",
+          "hyperdrive:read",
+          "hyperdrive:write",
+          "pg:read",
+          "pg:write",
+          "workflows:read",
+          "workflows:write",
+          "durable-objects:read",
+          "durable-objects:write",
+          "domains:read",
+          "domains:write",
+          "cells:read",
+          "cells:write",
+          "teams:read",
+          "teams:write",
+          "backups:read",
+          "backups:write",
+          "edge:read",
+          "edge:write",
+          "git-deploy:read",
+          "git-deploy:write",
+          "assets:read",
+          "assets:write",
+          "projects:read",
+          "projects:write",
+          "containers:read",
+          "containers:write",
+          "browser-run:read",
+          "browser-run:write",
+          "notifications:read",
+          "notifications:write",
+          "log-exports:read",
+          "log-exports:write",
+          "observability:read",
+          "observability:write",
+          "vectorize:read",
+          "vectorize:write",
+          "flagship:read",
+          "flagship:write",
+          "system:read",
+          "system:write",
+          "features:read",
+          "features:write",
+          "extensions:read",
+          "extensions:write"
+        ]
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "scopes": [
+          "*"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_system_extensions_id_credentials.body.scopes[].wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/system/extensions/{id}/credentials",
+      "operationPart": "body",
+      "path": "scopes[]",
+      "derivedField": {
+        "path": "scopes[]",
+        "type": "enum",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "*",
+            "workers:read",
+            "workers:write",
+            "kv:read",
+            "kv:write",
+            "d1:read",
+            "d1:write",
+            "r2:read",
+            "r2:write",
+            "queues:read",
+            "queues:write",
+            "k2:read",
+            "k2:write",
+            "hyperdrive:read",
+            "hyperdrive:write",
+            "pg:read",
+            "pg:write",
+            "workflows:read",
+            "workflows:write",
+            "durable-objects:read",
+            "durable-objects:write",
+            "domains:read",
+            "domains:write",
+            "cells:read",
+            "cells:write",
+            "teams:read",
+            "teams:write",
+            "backups:read",
+            "backups:write",
+            "edge:read",
+            "edge:write",
+            "git-deploy:read",
+            "git-deploy:write",
+            "assets:read",
+            "assets:write",
+            "projects:read",
+            "projects:write",
+            "containers:read",
+            "containers:write",
+            "browser-run:read",
+            "browser-run:write",
+            "notifications:read",
+            "notifications:write",
+            "log-exports:read",
+            "log-exports:write",
+            "observability:read",
+            "observability:write",
+            "vectorize:read",
+            "vectorize:write",
+            "flagship:read",
+            "flagship:write",
+            "system:read",
+            "system:write",
+            "features:read",
+            "features:write",
+            "extensions:read",
+            "extensions:write"
+          ]
+        },
+        "values": [
+          "*",
+          "workers:read",
+          "workers:write",
+          "kv:read",
+          "kv:write",
+          "d1:read",
+          "d1:write",
+          "r2:read",
+          "r2:write",
+          "queues:read",
+          "queues:write",
+          "k2:read",
+          "k2:write",
+          "hyperdrive:read",
+          "hyperdrive:write",
+          "pg:read",
+          "pg:write",
+          "workflows:read",
+          "workflows:write",
+          "durable-objects:read",
+          "durable-objects:write",
+          "domains:read",
+          "domains:write",
+          "cells:read",
+          "cells:write",
+          "teams:read",
+          "teams:write",
+          "backups:read",
+          "backups:write",
+          "edge:read",
+          "edge:write",
+          "git-deploy:read",
+          "git-deploy:write",
+          "assets:read",
+          "assets:write",
+          "projects:read",
+          "projects:write",
+          "containers:read",
+          "containers:write",
+          "browser-run:read",
+          "browser-run:write",
+          "notifications:read",
+          "notifications:write",
+          "log-exports:read",
+          "log-exports:write",
+          "observability:read",
+          "observability:write",
+          "vectorize:read",
+          "vectorize:write",
+          "flagship:read",
+          "flagship:write",
+          "system:read",
+          "system:write",
+          "features:read",
+          "features:write",
+          "extensions:read",
+          "extensions:write"
+        ]
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "scopes": [
+          "*"
+        ]
       },
       "input": {
         "kind": "invalid",

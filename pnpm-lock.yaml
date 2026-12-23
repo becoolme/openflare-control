@@ -227,6 +227,9 @@ importers:
       '@vitest/coverage-v8':
         specifier: ^5.1.2
         version: 5.1.2(vitest@5.1.2)
+      openflare-extension-hello:
+        specifier: workspace:*
+        version: link:../../contrib/extension-hello
       tsx:
         specifier: ^4.23.16
         version: 4.23.16
@@ -242,6 +245,19 @@ importers:
       openflare-advisory-feed:
         specifier: workspace:*
         version: link:../../packages/advisory-feed
+
+  contrib/extension-hello:
+    dependencies:
+      openflare-control:
+        specifier: workspace:*
+        version: link:../../packages/control
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.12
+        version: 26.6.12
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
 
   packages/advisory-feed: {}
 

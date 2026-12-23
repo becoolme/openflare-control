@@ -17,6 +17,7 @@ declare module 'hono' {
       id: string
       scopes: string[]
       label: string
+      extensionId?: string | null
       createdAt: unknown
       expiresAt: unknown
       lastUsedAt: unknown
@@ -73,6 +74,7 @@ export const API_KEY_RESOURCES = [
   'flagship',
   'system',
   'features',
+  'extensions',
 ] as const
 
 export const apiKeyScopeShape = z
@@ -458,6 +460,18 @@ export function staticScopeRequirement(
   ) {
     return none
   }
+  // Extension registry management and credential issuance are master-only.
+  // Extension-bound API keys reach their controller surface through the
+  // internal extension API, never this owner surface.
+  if (
+    segments.length >= 4 &&
+    segments[0] === 'api' &&
+    segments[1] === 'v1' &&
+    segments[2] === 'system' &&
+    segments[3] === 'extensions'
+  ) {
+    return none
+  }
   // Feature writes are installation policy and master-only even when a key
   // carries `features:write` (or `*`); the handler checks the master
   // principal again. The public `GET /api/v1/features` read below is the
@@ -789,12 +803,16 @@ export async function authorizeApiKey(c: Context, deps: AdminDeps, token: string
   const {
     rows: [key],
   } = await deps.pool.query(
-    `select id,label,scopes,created_at,expires_at,last_used_at from plane_api_keys
+    `select id,label,scopes,created_at,expires_at,last_used_at,extension_id from plane_api_keys
       where token_hash=$1 and revoked_at is null and (expires_at is null or expires_at>now())`,
     [tokenHash(token)]
   )
   if (!key) throw new OfControlError(401, 'Invalid management token')
-  c.set('auditActor', { kind: 'api_key', id: String(key.id) })
+  const extensionId = typeof key.extension_id === 'string' ? key.extension_id : null
+  c.set(
+    'auditActor',
+    extensionId ? { kind: 'extension', id: extensionId } : { kind: 'api_key', id: String(key.id) }
+  )
   const scopes = Array.isArray(key.scopes) ? (key.scopes as string[]) : []
   const url = new URL(c.req.url)
   const requirement = await scopeRequirement(c.req.method, url.pathname, routeShape(c), deps)
@@ -826,6 +844,7 @@ export async function authorizeApiKey(c: Context, deps: AdminDeps, token: string
     id: String(key.id),
     scopes,
     label: String(key.label),
+    extensionId,
     createdAt: key.created_at,
     expiresAt: key.expires_at,
     lastUsedAt: key.last_used_at,

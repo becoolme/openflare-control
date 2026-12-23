@@ -1,9 +1,11 @@
 import {
+  EXTENSION_OFFLINE_AFTER_MS,
   OF_FEATURE_DEFINITIONS,
   OfControlError,
   resolveFeatureStates,
   resolveTeamFeatureStates,
   type OfFeatureCellCapabilityInput,
+  type OfFeatureDefinition,
   type OfFeatureState,
   type OfFeatureUnavailableReason,
 } from 'openflare-control'
@@ -11,6 +13,7 @@ import type { Pool, PoolClient } from 'pg'
 import { z } from 'zod'
 import { insertAuditEvent, type AuditActorKind } from './audit.js'
 import { canManageTeamWithRole, lockedActiveTeamRole } from './teamRoles.js'
+import { extensionFeatureSet } from './extensionFeatures.js'
 
 export const FEATURE_OVERRIDE_SCOPE = 'instance'
 export const FEATURE_OVERRIDE_SCOPE_ID = 'instance'
@@ -24,9 +27,11 @@ export const featureUnavailableReason = z.strictObject({
     'capability_missing',
     'capability_unknown',
     'instance_off',
+    'extension_missing',
   ]),
   featureIds: z.array(z.string()).optional(),
   check: z.string().optional(),
+  extensionId: z.string().optional(),
   missingKeys: z.array(z.string()).optional(),
   cells: z.array(z.string()).optional(),
 })
@@ -182,6 +187,8 @@ function unavailableReasonView(
     return { code: reason.code, featureIds: [...reason.featureIds] }
   }
   if (reason.code === 'not_installed') return { code: reason.code, check: reason.check }
+  if (reason.code === 'extension_missing')
+    return { code: reason.code, extensionId: reason.extensionId }
   if (reason.code === 'instance_off') return { code: reason.code }
   if (reason.code === 'capability_missing') {
     return { code: reason.code, missingKeys: [...reason.missingKeys], cells: [...reason.cells] }
@@ -267,13 +274,21 @@ export class FeatureFlags {
    * that write must not overwrite the fresher post-commit cache with rows it
    * read before the commit. */
   private stateGeneration = 0
-  private readonly definitions: typeof OF_FEATURE_DEFINITIONS
+  private readonly coreDefinitions: readonly OfFeatureDefinition[]
+  private extensionDefinitions: readonly OfFeatureDefinition[] = []
+  private extensionAvailability: Readonly<Record<string, boolean>> = {}
 
   constructor(
     private readonly pool: Pool,
     private readonly options: FeatureFlagsOptions = {}
   ) {
-    this.definitions = options.definitions ?? OF_FEATURE_DEFINITIONS
+    this.coreDefinitions = options.definitions ?? OF_FEATURE_DEFINITIONS
+  }
+
+  private allDefinitions(): readonly OfFeatureDefinition[] {
+    return this.extensionDefinitions.length === 0
+      ? this.coreDefinitions
+      : [...this.coreDefinitions, ...this.extensionDefinitions]
   }
 
   private provisioning(): Readonly<Record<string, boolean>> {
@@ -283,19 +298,21 @@ export class FeatureFlags {
 
   private resolve() {
     return resolveFeatureStates({
-      definitions: this.definitions,
+      definitions: this.allDefinitions(),
       overrides: this.overrideValues,
       provisioning: this.provisioning(),
+      extensions: this.extensionAvailability,
       cells: this.cells,
     })
   }
 
   private resolveTeam(teamId: string, teamOverrides?: Readonly<Record<string, boolean>>) {
     return resolveTeamFeatureStates({
-      definitions: this.definitions,
+      definitions: this.allDefinitions(),
       overrides: this.overrideValues,
       teamOverrides: teamOverrides ?? this.teamOverrideValues[teamId] ?? {},
       provisioning: this.provisioning(),
+      extensions: this.extensionAvailability,
       cells: this.cells,
     })
   }
@@ -305,11 +322,17 @@ export class FeatureFlags {
    * resolver. */
   async refresh(): Promise<FeatureList> {
     const generation = this.stateGeneration
-    const [{ rows: overrideRows }, { rows: cells }] = await Promise.all([
+    const [{ rows: overrideRows }, { rows: cells }, { rows: extensionRows }] = await Promise.all([
       this.pool.query(
         'select scope, scope_id, feature_id, enabled, revision from plane_feature_overrides'
       ),
       this.pool.query('select cell_id as id, capabilities from plane_cells'),
+      this.pool.query(
+        `select id, status, manifest,
+                (last_seen_at < now() - make_interval(secs => $1::double precision)) as offline
+           from plane_extensions`,
+        [EXTENSION_OFFLINE_AFTER_MS / 1000]
+      ),
     ])
     const stored = overrideRows as StoredOverrideRow[]
     const instanceRows = stored.filter(
@@ -329,6 +352,26 @@ export class FeatureFlags {
       this.teamRevisionValues = Object.fromEntries(
         Object.entries(teamOverrides).map(([teamId, rows]) => [teamId, revisions(rows)])
       )
+      const projected = extensionFeatureSet(
+        (
+          extensionRows as {
+            id?: unknown
+            status?: unknown
+            manifest?: unknown
+            offline?: unknown
+          }[]
+        )
+          .filter((row) => typeof row.id === 'string')
+          .map((row) => ({
+            id: String(row.id),
+            status: typeof row.status === 'string' ? row.status : 'unhealthy',
+            manifest: row.manifest,
+            offline: row.offline === true,
+          })),
+        new Set(this.coreDefinitions.map((definition) => definition.id))
+      )
+      this.extensionDefinitions = projected.definitions
+      this.extensionAvailability = projected.availability
     }
     const nextCells = (cells as { id?: unknown; capabilities?: unknown }[]).flatMap((row) =>
       typeof row.id === 'string'
@@ -350,7 +393,7 @@ export class FeatureFlags {
   view(): FeatureList {
     const states = this.resolve()
     return {
-      features: this.definitions.map((definition) =>
+      features: this.allDefinitions().map((definition) =>
         featureStatusView(
           definition.id,
           states[definition.id]!,
@@ -376,7 +419,7 @@ export class FeatureFlags {
     const instanceStates = this.resolve()
     const teamStates = this.resolveTeam(teamId)
     return {
-      features: this.definitions
+      features: this.allDefinitions()
         .filter((definition) => (definition.scopes as readonly string[]).includes('team'))
         .map((definition) =>
           teamFeatureStatusView(
@@ -474,7 +517,7 @@ export class FeatureFlags {
               scope: FEATURE_OVERRIDE_SCOPE,
               from: null,
               to: false,
-              stage: this.definitions.find((definition) => definition.id === 'mcp')?.stage,
+              stage: this.allDefinitions().find((definition) => definition.id === 'mcp')?.stage,
             },
           })
         }
@@ -591,7 +634,7 @@ export class FeatureFlags {
    *  or makes that write answer `OF_FEATURE_CONFLICT`. Counts are a point-in-
    *  time operator aid, not a locking guarantee. */
   async impactPreview(featureId: string): Promise<FeatureImpactResult> {
-    const definition = this.definitions.find((entry) => entry.id === featureId)
+    const definition = this.allDefinitions().find((entry) => entry.id === featureId)
     if (!definition) {
       throw new OfControlError(404, `Unknown feature: ${featureId}`, 'OF_NOT_FOUND')
     }
@@ -623,7 +666,7 @@ export class FeatureFlags {
   /** Read-only team disable impact preview. Counts are filtered to the team;
    * the same compare-and-swap revision rule as the instance preview applies. */
   async teamImpactPreview(teamId: string, featureId: string): Promise<TeamFeatureImpactResult> {
-    const definition = this.definitions.find((entry) => entry.id === featureId)
+    const definition = this.allDefinitions().find((entry) => entry.id === featureId)
     if (!definition || !(definition.scopes as readonly string[]).includes('team')) {
       throw new OfControlError(404, `Unknown team feature: ${featureId}`, 'OF_NOT_FOUND')
     }
@@ -660,7 +703,7 @@ export class FeatureFlags {
     audit: FeatureWriteAudit,
     options: { ownerLogin?: string } = {}
   ): Promise<TeamFeatureUpdateResult> {
-    const definition = this.definitions.find((entry) => entry.id === featureId)
+    const definition = this.allDefinitions().find((entry) => entry.id === featureId)
     if (!definition || !(definition.scopes as readonly string[]).includes('team')) {
       throw new OfControlError(404, `Unknown team feature: ${featureId}`, 'OF_NOT_FOUND')
     }
@@ -725,17 +768,19 @@ export class FeatureFlags {
 
       if (input.enabled === true) {
         const candidate = resolveTeamFeatureStates({
-          definitions: this.definitions,
+          definitions: this.allDefinitions(),
           overrides: instanceOverrides,
           teamOverrides: nextOverrides,
           provisioning: this.provisioning(),
+          extensions: this.extensionAvailability,
           cells: this.cells,
         })[featureId]!
         if (candidate.status !== 'on') {
           const instanceState = resolveFeatureStates({
-            definitions: this.definitions,
+            definitions: this.allDefinitions(),
             overrides: instanceOverrides,
             provisioning: this.provisioning(),
+            extensions: this.extensionAvailability,
             cells: this.cells,
           })[featureId]!
           throw featureUnavailable(
@@ -816,16 +861,18 @@ export class FeatureFlags {
       else revisionsForTeam[featureId] = nextRevision
       this.teamRevisionValues = { ...this.teamRevisionValues, [teamId]: revisionsForTeam }
       const state = resolveTeamFeatureStates({
-        definitions: this.definitions,
+        definitions: this.allDefinitions(),
         overrides: instanceOverrides,
         teamOverrides: nextOverrides,
         provisioning: this.provisioning(),
+        extensions: this.extensionAvailability,
         cells: this.cells,
       })[featureId]!
       const instanceState = resolveFeatureStates({
-        definitions: this.definitions,
+        definitions: this.allDefinitions(),
         overrides: instanceOverrides,
         provisioning: this.provisioning(),
+        extensions: this.extensionAvailability,
         cells: this.cells,
       })[featureId]!
       return {
@@ -855,7 +902,7 @@ export class FeatureFlags {
     input: FeatureUpdateInput,
     audit: FeatureWriteAudit
   ): Promise<FeatureUpdateResult> {
-    const definition = this.definitions.find((entry) => entry.id === featureId)
+    const definition = this.allDefinitions().find((entry) => entry.id === featureId)
     if (!definition) {
       throw new OfControlError(404, `Unknown feature: ${featureId}`, 'OF_NOT_FOUND')
     }
@@ -896,9 +943,10 @@ export class FeatureFlags {
 
       if (input.enabled === true) {
         const candidate = resolveFeatureStates({
-          definitions: this.definitions,
+          definitions: this.allDefinitions(),
           overrides: nextOverrides,
           provisioning: this.provisioning(),
+          extensions: this.extensionAvailability,
           cells: this.cells,
         })[featureId]!
         if (candidate.status !== 'on') throw featureUnavailable(featureId, candidate.reason)

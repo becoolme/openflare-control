@@ -261,6 +261,11 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
     reason:
       'installation feature switches can disable MCP itself and change authorization-relevant platform capabilities, so they are not available via MCP',
   },
+  'GET /api/v1/system/extensions': authUnavailable,
+  'DELETE /api/v1/system/extensions/:id': authUnavailable,
+  'POST /api/v1/system/extensions/:id/credentials': authUnavailable,
+  'DELETE /api/v1/system/extensions/:id/credentials/:credentialId': authUnavailable,
+  'PUT /api/v1/system/extensions/:id/config': authzUnavailable,
   'GET /api/v1/backups/settings': reviewedAllowed,
   'PUT /api/v1/backups/settings': reviewedAllowed,
   'GET /api/v1/backups/volumes': reviewedAllowed,

@@ -536,6 +536,43 @@ describe('team feature resolution', () => {
 })
 
 describe('feature definition validation', () => {
+  it('treats an extension-declared feature as unavailable while the extension is missing', () => {
+    const extensionDefinition = definition({
+      id: 'hello-labs',
+      stage: 'labs',
+      default: false,
+      requires: { extension: 'hello' },
+    })
+    const disabled = resolveFeatureStates({
+      definitions: [extensionDefinition],
+      overrides: {},
+    })
+    expect(disabled['hello-labs']).toMatchObject({ status: 'off', default: false })
+
+    const missing = resolveFeatureStates({
+      definitions: [extensionDefinition],
+      overrides: { 'hello-labs': true },
+      extensions: {},
+    })
+    expect(missing['hello-labs']).toMatchObject({
+      status: 'unavailable',
+      reason: { code: 'extension_missing', extensionId: 'hello' },
+    })
+
+    const available = resolveFeatureStates({
+      definitions: [extensionDefinition],
+      overrides: { 'hello-labs': true },
+      extensions: { hello: true },
+    })
+    expect(available['hello-labs']).toMatchObject({ status: 'on', overridden: true })
+  })
+
+  it('rejects malformed extension requirements', () => {
+    expect(() =>
+      validateFeatureDefinitions([definition({ id: 'x', requires: { extension: '' } })])
+    ).toThrow(/requires.extension must be a non-empty string/)
+  })
+
   it('rejects duplicate feature ids', () => {
     expect(() =>
       validateFeatureDefinitions([definition({ id: 'a' }), definition({ id: 'a' })])

@@ -1,0 +1,182 @@
+{
+  "schemaVersion": 1,
+  "id": "extensions",
+  "version": 1,
+  "owner": "extensions",
+  "operations": [
+    {
+      "id": "extension.list",
+      "method": "GET",
+      "path": "/api/v1/system/extensions",
+      "owner": "extensions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "source": "extensions.ts#registerExtensionAdminRoutes",
+      "input": [],
+      "evidence": ["apps/plane/src/extensionsContract.e2e.test.ts"],
+      "description": "Master-only list of registered extension controllers with manifest, health status and last heartbeat; stale heartbeats are reported as offline."
+    },
+    {
+      "id": "extension.deregister",
+      "method": "DELETE",
+      "path": "/api/v1/system/extensions/{id}",
+      "owner": "extensions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "source": "extensions.ts#registerExtensionAdminRoutes",
+      "input": [],
+      "evidence": ["apps/plane/src/extensionsContract.e2e.test.ts"],
+      "description": "Master-only removal of an extension registration and its opaque configuration; every credential bound to the extension id is revoked in the same transaction."
+    },
+    {
+      "id": "extension.credential.create",
+      "method": "POST",
+      "path": "/api/v1/system/extensions/{id}/credentials",
+      "owner": "extensions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "source": "extensions.ts#registerExtensionAdminRoutes",
+      "input": [],
+      "evidence": ["apps/plane/src/extensionsContract.e2e.test.ts"],
+      "description": "Master-only creation of a scoped API key bound to one extension id; plaintext is returned once."
+    },
+    {
+      "id": "extension.credential.revoke",
+      "method": "DELETE",
+      "path": "/api/v1/system/extensions/{id}/credentials/{credentialId}",
+      "owner": "extensions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "source": "extensions.ts#registerExtensionAdminRoutes",
+      "input": [],
+      "evidence": ["apps/plane/src/extensionsContract.e2e.test.ts"],
+      "description": "Master-only immediate revocation of one credential bound to the extension id."
+    },
+    {
+      "id": "extension.config.set",
+      "method": "PUT",
+      "path": "/api/v1/system/extensions/{id}/config",
+      "owner": "extensions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "source": "extensions.ts#registerExtensionAdminRoutes",
+      "input": [],
+      "evidence": ["apps/plane/src/extensionsContract.e2e.test.ts"],
+      "description": "Master-only storage of an opaque JSON configuration object readable only by the owning extension."
+    }
+  ],
+  "inputCoverage": [
+    {
+      "operation": "extension.credential.create",
+      "method": "POST",
+      "path": "/api/v1/system/extensions/{id}/credentials",
+      "owner": "extensions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "io": "body",
+      "fields": ["expiresAt", "label", "scopes[]"],
+      "evidence": "apps/plane/src/extensionsContract.e2e.test.ts"
+    },
+    {
+      "operation": "extension.config.set",
+      "method": "PUT",
+      "path": "/api/v1/system/extensions/{id}/config",
+      "owner": "extensions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "io": "body",
+      "fields": ["config.*"],
+      "evidence": "apps/plane/src/extensionsContract.e2e.test.ts"
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "extension.list",
+      "method": "GET",
+      "path": "/api/v1/system/extensions",
+      "owner": "extensions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "fields": [
+        "extensions[].displayName",
+        "extensions[].extensionApi",
+        "extensions[].id",
+        "extensions[].lastSeenAt",
+        "extensions[].manifest.features[].description",
+        "extensions[].manifest.features[].displayName",
+        "extensions[].manifest.features[].id",
+        "extensions[].manifest.features[].stage",
+        "extensions[].manifest.navItems[].label",
+        "extensions[].manifest.navItems[].path",
+        "extensions[].manifest.uiBasePath",
+        "extensions[].registeredAt",
+        "extensions[].status",
+        "extensions[].statusReason",
+        "extensions[].version"
+      ],
+      "evidence": "apps/plane/src/extensionsContract.e2e.test.ts"
+    },
+    {
+      "operation": "extension.deregister",
+      "method": "DELETE",
+      "path": "/api/v1/system/extensions/{id}",
+      "owner": "extensions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "fields": ["deleted"],
+      "evidence": "apps/plane/src/extensionsContract.e2e.test.ts"
+    },
+    {
+      "operation": "extension.credential.create",
+      "method": "POST",
+      "path": "/api/v1/system/extensions/{id}/credentials",
+      "owner": "extensions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "fields": [
+        "key.createdAt",
+        "key.expiresAt",
+        "key.extensionId",
+        "key.id",
+        "key.label",
+        "key.lastUsedAt",
+        "key.revokedAt",
+        "key.scopes[]",
+        "key.token"
+      ],
+      "evidence": "apps/plane/src/extensionsContract.e2e.test.ts"
+    },
+    {
+      "operation": "extension.credential.revoke",
+      "method": "DELETE",
+      "path": "/api/v1/system/extensions/{id}/credentials/{credentialId}",
+      "owner": "extensions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "fields": ["deleted"],
+      "evidence": "apps/plane/src/extensionsContract.e2e.test.ts"
+    },
+    {
+      "operation": "extension.config.set",
+      "method": "PUT",
+      "path": "/api/v1/system/extensions/{id}/config",
+      "owner": "extensions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "fields": ["updatedAt"],
+      "evidence": "apps/plane/src/extensionsContract.e2e.test.ts"
+    }
+  ]
+}

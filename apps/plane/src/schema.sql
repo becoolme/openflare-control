@@ -3617,7 +3617,7 @@ create table if not exists plane_container_migrations (
   updated_at timestamptz not null default now(),
   terminal_at timestamptz,
   check (source_cell_id <> target_cell_id),
-  check (actor_kind in ('admin','api_key','member_key','mcp','member','worker_token','cell','git_runner','system')),
+  check (actor_kind in ('admin','api_key','member_key','mcp','member','worker_token','cell','git_runner','system','extension')),
   check (
     (state in ('done','rolled-back') and terminal_at is not null)
     or (state not in ('done','rolled-back') and terminal_at is null)
@@ -3813,7 +3813,7 @@ create table if not exists plane_container_migration_events (
   actor_id text not null default '',
   details jsonb not null default '{}'::jsonb check (jsonb_typeof(details) = 'object'),
   created_at timestamptz not null default now(),
-  check (actor_kind in ('admin','api_key','member_key','mcp','member','worker_token','cell','git_runner','system')),
+  check (actor_kind in ('admin','api_key','member_key','mcp','member','worker_token','cell','git_runner','system','extension')),
   check (
     (kind = 'state' and state is not null and step_key is null and attempt is null and status is null)
     or (kind = 'step' and state is null and step_key is not null and attempt is not null and status is not null)
@@ -3962,7 +3962,7 @@ begin
   -- existed gains it on the next boot; the window is startup-only.
   alter table plane_audit_events drop constraint if exists plane_audit_events_actor_kind;
   alter table plane_audit_events add constraint plane_audit_events_actor_kind
-    check (actor_kind in ('admin', 'api_key', 'member_key', 'mcp', 'member', 'worker_token', 'cell', 'git_runner', 'system', 'deploy_hook', 'r2_token'));
+    check (actor_kind in ('admin', 'api_key', 'member_key', 'mcp', 'member', 'worker_token', 'cell', 'git_runner', 'system', 'deploy_hook', 'r2_token', 'extension'));
 end
 $$;
 drop index if exists plane_audit_events_team;
@@ -3980,7 +3980,7 @@ begin
   ) then
     alter table plane_audit_events drop constraint plane_audit_events_actor_kind;
     alter table plane_audit_events add constraint plane_audit_events_actor_kind
-      check (actor_kind in ('admin', 'api_key', 'member_key', 'mcp', 'member', 'worker_token', 'cell', 'git_runner', 'system'));
+      check (actor_kind in ('admin', 'api_key', 'member_key', 'mcp', 'member', 'worker_token', 'cell', 'git_runner', 'system', 'extension'));
   end if;
 end
 $$;
@@ -6391,3 +6391,34 @@ create trigger plane_render_inputs_registry_credentials
 drop trigger if exists plane_render_inputs_cells_delete on plane_cells;
 create trigger plane_render_inputs_cells_delete after delete on plane_cells
   for each row execute function plane_render_inputs_cells_delete_touch();
+
+
+-- Out-of-process extensions (EXTENSION API). The plane never runs extension
+-- code; this table is the registry of installed controllers and their last
+-- reported health. Status becomes `offline` when last_seen_at is older than
+-- 90 seconds; that verdict is derived on read, not written by a sweeper.
+create table if not exists plane_extensions (
+  id text primary key check (id ~ '^[a-z0-9][a-z0-9-]{0,62}$'),
+  display_name text not null,
+  version text not null,
+  extension_api_version text not null,
+  manifest jsonb not null check (jsonb_typeof(manifest) = 'object'),
+  status text not null default 'healthy'
+    check (status in ('healthy','degraded','unhealthy','offline')),
+  status_reason text not null default '',
+  registered_at timestamptz not null default now(),
+  last_seen_at timestamptz not null default now()
+);
+-- Opaque per-extension configuration. The plane stores and authorizes it but
+-- never interprets the keys or values; only the owning extension reads it.
+create table if not exists plane_extension_configs (
+  extension_id text primary key references plane_extensions(id) on delete cascade,
+  config jsonb not null default '{}'::jsonb check (jsonb_typeof(config) = 'object'),
+  updated_at timestamptz not null default now(),
+  updated_by text not null default ''
+);
+-- An extension credential is a scoped API key bound to exactly one extension
+-- id. It uses the same hash-only storage and lifecycle as operator API keys.
+alter table plane_api_keys add column if not exists extension_id text;
+create index if not exists plane_api_keys_extension
+  on plane_api_keys(extension_id) where extension_id is not null;

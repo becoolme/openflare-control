@@ -5089,6 +5089,68 @@
       "parserCases": []
     },
     {
+      "id": "extensions",
+      "owner": "extensions",
+      "api": [
+        {
+          "key": "DELETE /api/v1/system/extensions/{id}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "DELETE /api/v1/system/extensions/{id}/credentials/{credentialId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/system/extensions",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/system/extensions/{id}/credentials",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "PUT /api/v1/system/extensions/{id}/config",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        }
+      ],
+      "bindings": [],
+      "runtime": [],
+      "runtimeSchemas": [],
+      "inventory": [],
+      "conformance": [],
+      "metrics": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "extensions",
+          "source": "contract/definitions/extensions.v1.json"
+        }
+      ],
+      "bindingScenarios": [],
+      "parserCases": [
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.expiresAt.null",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.expiresAt.omit",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.expiresAt.pattern-negative",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.expiresAt.wrong-type",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.above-max-length",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.below-min-length",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.max-length",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.min-length",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.null",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.omit",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.wrong-type",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.scopes[].invalid-choice",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.scopes[].null",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.scopes[].omit",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.scopes[].wrong-type"
+      ]
+    },
+    {
       "id": "features",
       "owner": "features",
       "api": [

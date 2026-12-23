@@ -40,6 +40,7 @@ export const AUDIT_ACTOR_KINDS = [
   'system',
   'deploy_hook',
   'r2_token',
+  'extension',
 ] as const
 export type AuditActorKind = (typeof AUDIT_ACTOR_KINDS)[number]
 export const AUDIT_OUTCOMES = ['success', 'denied', 'failed'] as const
@@ -220,6 +221,7 @@ export function resolveAuditActor(c: Context): AuditActor & { claimed?: boolean 
   const set = c.get('auditActor')
   if (set) return set
   const apiKey = c.get('apiKey')
+  if (apiKey?.extensionId) return { kind: 'extension', id: String(apiKey.extensionId) }
   if (apiKey?.id) return { kind: 'api_key', id: apiKey.id }
   const member = c.get('member') as { login?: string } | undefined
   if (member?.login) return { kind: 'member', id: member.login }
@@ -293,6 +295,10 @@ export async function recordAudit(
 const ACTION_OVERRIDES: Record<string, string> = {
   'POST /api/v1/cells/:cellId/token': 'cell.token.rotate',
   'DELETE /api/v1/api-keys/:id': 'api_key.revoke',
+  'DELETE /api/v1/system/extensions/:id': 'extension.deregister',
+  'POST /api/v1/system/extensions/:id/credentials': 'extension.credential.create',
+  'DELETE /api/v1/system/extensions/:id/credentials/:credentialId': 'extension.credential.revoke',
+  'PUT /api/v1/system/extensions/:id/config': 'extension.config.update',
   'POST /api/v1/cli-auth/requests/:id/approve': 'cli_auth.approve',
   'DELETE /api/v1/members/:login': 'member.revoke',
   'PUT /api/v1/teams/:teamId/members/:login': 'team.member.grant',
@@ -370,6 +376,8 @@ const SKIPPED_MUTATIONS = new Set([
   'POST /api/v1/cli-auth/requests',
   // Issues a WebAuthn challenge; the verification that answers it is audited.
   'POST /api/v1/auth/verify/options',
+  // Extension heartbeat is high-volume liveness plumbing, not a mutation row.
+  'POST /api/internal/extensions/heartbeat',
 ])
 
 /** Reads that are themselves security-relevant. */
@@ -538,9 +546,17 @@ async function failedCredentialActor(
   if (/^ofk_[0-9a-f]{48}$/.test(token)) {
     ;({
       rows: [found],
-    } = await pool.query('select id from plane_api_keys where token_hash=$1', [sha256(token)]))
+    } = await pool.query('select id, extension_id from plane_api_keys where token_hash=$1', [
+      sha256(token),
+    ]))
     if (found)
-      return { actor: { kind: 'api_key', id: String(found.id) }, reason: 'revoked_or_expired' }
+      return {
+        actor:
+          typeof found.extension_id === 'string'
+            ? { kind: 'extension', id: found.extension_id }
+            : { kind: 'api_key', id: String(found.id) },
+        reason: 'revoked_or_expired',
+      }
   } else if (/^ofp_[0-9a-f]{48}$/.test(token)) {
     ;({
       rows: [found],

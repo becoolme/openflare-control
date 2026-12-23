@@ -7,6 +7,8 @@ import { OfControlError, type BundleStore, type OfControlStore } from 'openflare
 import type { Pool } from 'pg'
 import type { SnapshotSigningContext } from 'openflare-control'
 import { createAdminApp } from './admin/index.js'
+import { auditMiddleware } from './audit.js'
+import { registerInternalExtensionRoutes } from './extensions.js'
 import { D1TransferQuota } from './d1TransferArtifacts.js'
 import {
   createRouteIndexCache,
@@ -51,6 +53,7 @@ import { FeatureUnavailableError } from './featureFlags.js'
 import { CellCapabilityMissingError } from './capabilityMissing.js'
 import { FeatureDisabledError, featureMiddleware } from './featureGates.js'
 import { isDatabaseBusyError } from './dbPool.js'
+import { ExtensionApiUnsupportedError } from 'openflare-control'
 
 export interface AppDeps {
   runtimeSettings?: import('./runtimeSettings.js').RuntimeSettings
@@ -252,6 +255,7 @@ export function errorResponse(c: Context, error: unknown, exporter?: ErrorExport
           ...(error instanceof FeatureUnavailableError ? error.responseFields : {}),
           ...(error instanceof CellCapabilityMissingError ? error.responseFields : {}),
           ...(error instanceof FeatureDisabledError ? error.responseFields : {}),
+          ...(error instanceof ExtensionApiUnsupportedError ? error.responseFields : {}),
         },
         errorId: report.errorId,
       },
@@ -347,6 +351,14 @@ export function createApp(deps: AppDeps): Hono {
     await next()
   })
 
+  app.use(
+    '/api/internal/extensions/*',
+    auditMiddleware({ pool: deps.pool, trustProxy: deps.trustProxy })
+  )
+  registerInternalExtensionRoutes(app, {
+    pool: deps.pool,
+    ...(deps.featureFlags ? { featureFlags: deps.featureFlags } : {}),
+  })
   registerInternalBackupRoutes(app, { ...deps, gitRunnerToken, buildRunnerToken })
   registerR2S3(app, sharedDeps)
 
