@@ -11971,8 +11971,8 @@
             },
             {
               "path": "points[].cpuMs",
-              "status": "runtime-gap",
-              "coveredBy": null
+              "status": "covered-observation",
+              "coveredBy": "metrics.worker.cpu-and-cold-starts"
             },
             {
               "path": "points[].subrequests",

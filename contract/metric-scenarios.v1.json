@@ -4220,8 +4220,8 @@
             },
             {
               "path": "points[].cpuMs",
-              "op": "gteOrNull",
-              "value": 0,
+              "op": "someGte",
+              "value": 1,
               "proof": "observation"
             },
             {
@@ -4263,8 +4263,8 @@
         {
           "endpoint": "usageSeries",
           "path": "points[].cpuMs",
-          "op": "gteOrNull",
-          "value": 0,
+          "op": "someGte",
+          "value": 1,
           "proof": "observation"
         },
         {
