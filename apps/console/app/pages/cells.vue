@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { useI18n } from '~/composables/useI18n'
 import { sameVersionValue } from '~/utils/versionDiff'
 definePageMeta({
   nav: 'Cells',
@@ -7,6 +8,7 @@ definePageMeta({
 })
 
 const action = useAction()
+const { t, locale } = useI18n()
 const { refresh: refreshCellSelection } = useCellSelection()
 
 const { data, pending, error, refresh } = useLazyAsyncData('cells', () =>
@@ -15,7 +17,7 @@ const { data, pending, error, refresh } = useLazyAsyncData('cells', () =>
 const cells = computed(() => data.value?.cells ?? [])
 
 const fmtDate = (iso: string | null | undefined) =>
-  iso ? new Date(iso).toLocaleString() : '—'
+  iso ? new Date(iso).toLocaleString(locale.value) : '—'
 
 /* ---------- endpoint editing ---------- */
 const endpointDialog = ref(false)
@@ -99,7 +101,7 @@ async function submitEndpointsInner(cell: CellInfo) {
         consoleApi(`/api/v1/cells/${encodeURIComponent(cell.cellId)}/endpoint`, {
           method: 'DELETE',
         }),
-      { success: `endpoints cleared for ${cell.cellId}` }
+      { success: t('cellsPage.toast.endpointsCleared', { cell: cell.cellId }) }
     )
     if (done !== undefined) {
       confirmClearEndpoints.value = false
@@ -117,7 +119,7 @@ async function submitEndpointsInner(cell: CellInfo) {
         method: 'PUT',
         body: JSON.stringify({ endpoints }),
       }),
-    { success: `endpoints updated for ${cell.cellId}` }
+    { success: t('cellsPage.toast.endpointsUpdated', { cell: cell.cellId }) }
   )
   if (done !== undefined) {
     endpointDialog.value = false
@@ -153,8 +155,8 @@ async function submitToggleDrain() {
     {
       success:
         next === 'DRAINING'
-          ? `${cell.cellId} is draining — new worker placement refused`
-          : `${cell.cellId} is active again`,
+          ? t('cellsPage.toast.draining', { cell: cell.cellId })
+          : t('cellsPage.toast.active', { cell: cell.cellId }),
     }
   )
   if (done !== undefined) {
@@ -168,15 +170,13 @@ async function submitToggleDrain() {
 <template>
   <div class="wrap pg-cells" style="display: flex; flex-direction: column; gap: 20px">
     <div>
-      <div class="gl" style="margin-bottom: 6px">Infrastructure</div>
-      <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">Cells</h1>
+      <div class="gl" style="margin-bottom: 6px">{{ t('cellsPage.eyebrow') }}</div>
+      <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('nav.Cells') }}</h1>
       <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; max-width: 720px">
-        A cell is one server's runtime: workers are placed into a cell at creation and never move
-        (their KV/D1/R2 state is cell-local). The edge router reaches a cell through its registered
-        endpoints — a cell without endpoints keeps its workers but receives no tenant traffic.
-        Provision a new server with <span class="mono" style="color: var(--t2)">scripts/enroll-node.sh</span>
-        on the management node, then <span class="mono" style="color: var(--t2)">scripts/install-node.sh</span>
-        on the node itself.
+        <I18nText keypath="cellsPage.subtitle">
+          <template #enroll><span class="mono" style="color: var(--t2)">scripts/enroll-node.sh</span></template>
+          <template #install><span class="mono" style="color: var(--t2)">scripts/install-node.sh</span></template>
+        </I18nText>
       </p>
     </div>
 
@@ -184,26 +184,26 @@ async function submitToggleDrain() {
       <table class="tbl">
         <thead>
           <tr>
-            <th>Cell</th>
-            <th>Status</th>
-            <th>Edge endpoints</th>
-            <th>Workers</th>
-            <th>Revision</th>
+            <th>{{ t('common.cell') }}</th>
+            <th>{{ t('common.status') }}</th>
+            <th>{{ t('cellsPage.edgeEndpoints') }}</th>
+            <th>{{ t('nav.Workers') }}</th>
+            <th>{{ t('cellsPage.revision') }}</th>
             <th style="text-align: right"></th>
           </tr>
         </thead>
         <tbody>
           <UiSkeletonRows v-if="pending && !data" :cols="6" />
           <tr v-else-if="error">
-            <td colspan="6" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">Retry</UiButton></td>
+            <td colspan="6" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton></td>
           </tr>
           <tr v-else-if="cells.length === 0">
-            <td colspan="6" class="muted" style="padding: 18px">No cells yet.</td>
+            <td colspan="6" class="muted" style="padding: 18px">{{ t('cellsPage.empty') }}</td>
           </tr>
           <tr v-for="cell in cells" v-else :key="cell.cellId">
             <td>
               <div class="nm">{{ cell.cellId }}</div>
-              <div v-if="cell.endpointsUpdatedAt" class="sm">endpoints set {{ fmtDate(cell.endpointsUpdatedAt) }}</div>
+              <div v-if="cell.endpointsUpdatedAt" class="sm">{{ t('cellsPage.endpointsSet', { time: fmtDate(cell.endpointsUpdatedAt) }) }}</div>
             </td>
             <td>
               <span
@@ -212,24 +212,24 @@ async function submitToggleDrain() {
                 style="font-size: 12.5px"
                 :title="
                   cell.status === 'DRAINING'
-                    ? 'New worker placement is refused; existing workers keep publishing'
-                    : 'Accepting new worker placement'
+                    ? t('cellsPage.drainingTitle')
+                    : t('cellsPage.activeTitle')
                 "
-                ><i></i>{{ cell.status === 'DRAINING' ? 'draining' : 'active' }}</span
+                ><i></i>{{ cell.status === 'DRAINING' ? t('cellsPage.status.draining') : t('cellsPage.status.active') }}</span
               >
             </td>
             <td>
               <div v-if="cell.endpoints && cell.endpoints.length > 0" class="mono" style="font-size: 12.5px">
                 <div v-for="ep in cell.endpoints" :key="ep">{{ ep }}</div>
               </div>
-              <span v-else class="muted" style="font-size: 12.5px" title="Not wired into the edge — the router answers 503 for this cell's workers">not registered</span>
+              <span v-else class="muted" style="font-size: 12.5px" :title="t('cellsPage.notRegisteredTitle')">{{ t('cellsPage.notRegistered') }}</span>
             </td>
             <td class="sm">{{ cell.workerCount ?? 0 }}</td>
             <td class="sm mono">{{ cell.revision }}</td>
             <td><div class="tbl-acts">
-              <UiButton variant="secondary" size="sm" @click="openEndpoints(cell)">Endpoints</UiButton>
+              <UiButton variant="secondary" size="sm" @click="openEndpoints(cell)">{{ t('cellsPage.endpoints') }}</UiButton>
               <UiButton variant="secondary" size="sm" @click="askToggleDrain(cell)">{{
-                cell.status === 'DRAINING' ? 'Activate' : 'Drain'
+                cell.status === 'DRAINING' ? t('cellsPage.activate') : t('cellsPage.drain')
               }}</UiButton>
             </div></td>
           </tr>
@@ -239,15 +239,15 @@ async function submitToggleDrain() {
 
     <UiDialog :open="endpointDialog" width="460px" :static="action.pending.value || endpointSubmitting" @close="closeEndpoints">
       <div class="dlg-h">
-            Edge endpoints — {{ endpointCell?.cellId }}
+            {{ t('cellsPage.endpointsTitle', { cell: endpointCell?.cellId ?? '' }) }}
           </div>
           <form class="dlg-body"
             @submit.prevent="submitEndpoints"
           >
             <p class="dlg-hint">
-              One <span class="mono">host:port</span> per line — the addresses the edge router dials
-              for tenant traffic (this node's of-host ingress). Bracketed IPv6 is allowed.
-              Clear all lines to take the cell out of the edge.
+              <I18nText keypath="cellsPage.endpointsHint"
+                ><template #format><span class="mono">host:port</span></template></I18nText
+              >
             </p>
             <textarea
               v-model="endpointText"
@@ -255,34 +255,33 @@ async function submitToggleDrain() {
               placeholder="10.8.0.12:8080"
               autofocus
               class="inp mono"
-              aria-label="Edge endpoints"
+              :aria-label="t('cellsPage.edgeEndpoints')"
               @input="confirmClearEndpoints = false"
             />
             <div
               v-if="confirmClearEndpoints"
               role="alertdialog"
-              aria-label="Confirm clearing endpoints"
+              :aria-label="t('cellsPage.confirmClearAria')"
               style="font-size: 12.5px"
             >
-              Clear all endpoints for {{ endpointCell?.cellId }}? The cell leaves the edge and its
-              workers answer 503 until endpoints are registered again.
+              {{ t('cellsPage.confirmClearBody', { cell: endpointCell?.cellId ?? '' }) }}
               <UiButton
                 variant="secondary"
                 type="button"
                 :disabled="action.pending.value || endpointSubmitting"
                 @click="confirmClearEndpoints = false"
-                >Keep endpoints</UiButton
+                >{{ t('cellsPage.keepEndpoints') }}</UiButton
               >
             </div>
             <p v-if="endpointError" role="alert" style="color: var(--err); font-size: 12.5px; margin: 0">{{ endpointError }}</p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" type="button" :disabled="action.pending.value || endpointSubmitting" @click="closeEndpoints">Cancel</UiButton>
+              <UiButton variant="secondary" type="button" :disabled="action.pending.value || endpointSubmitting" @click="closeEndpoints">{{ t('common.cancel') }}</UiButton>
               <UiButton
                 variant="primary"
                 :style="confirmClearEndpoints ? 'background: var(--err)' : undefined"
                 type="submit"
                 :disabled="action.pending.value || endpointSubmitting"
-                >{{ confirmClearEndpoints ? 'Confirm clear endpoints' : 'Save' }}</UiButton
+                >{{ confirmClearEndpoints ? t('cellsPage.confirmClear') : t('common.save') }}</UiButton
               >
             </div>
           </form>
@@ -290,23 +289,29 @@ async function submitToggleDrain() {
 
     <UiDialog :open="drainDialog" width="420px" alert :static="action.pending.value" @close="closeDrain">
       <div class="dlg-h">
-            {{ drainTarget?.status === 'DRAINING' ? 'Activate' : 'Drain' }} {{ drainTarget?.cellId }}?
+            {{
+              drainTarget?.status === 'DRAINING'
+                ? t('cellsPage.activateTitle', { cell: drainTarget?.cellId ?? '' })
+                : t('cellsPage.drainTitle', { cell: drainTarget?.cellId ?? '' })
+            }}
           </div>
           <div class="dlg-body">
             <p class="muted" style="font-size: 13px; margin: 0">
               <template v-if="drainTarget?.status === 'DRAINING'">
-                The cell accepts new worker placement again.
+                {{ t('cellsPage.activateBody') }}
               </template>
               <template v-else>
-                Draining refuses <em>new</em> worker placement in this cell. Existing workers keep
-                publishing and serving — evacuation is a deliberate operator workflow, because
-                cell-local state (KV/D1/R2/queues) does not move automatically.
+                <I18nText keypath="cellsPage.drainBody"
+                  ><template #new
+                    ><em>{{ t('cellsPage.drainBodyNew') }}</em></template
+                  ></I18nText
+                >
               </template>
             </p>
             <div class="dlg-acts">
-              <UiButton variant="secondary" :disabled="action.pending.value" @click="closeDrain">Cancel</UiButton>
+              <UiButton variant="secondary" :disabled="action.pending.value" @click="closeDrain">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" :disabled="action.pending.value" @click="submitToggleDrain">
-                {{ drainTarget?.status === 'DRAINING' ? 'Activate' : 'Drain' }}
+                {{ drainTarget?.status === 'DRAINING' ? t('cellsPage.activate') : t('cellsPage.drain') }}
               </UiButton>
             </div>
           </div>

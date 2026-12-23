@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import AnalyticsPage from '~/pages/observability/analytics.vue'
 import UiButton from '~/components/ui/Button.vue'
+import I18nText from '~/components/I18nText.vue'
 
 describe('analytics engine page', () => {
   const api = vi.fn()
@@ -77,7 +78,7 @@ describe('analytics engine page', () => {
     vi.unstubAllGlobals()
   })
 
-  const mountPage = () => mount(AnalyticsPage, { global: { components: { UiButton } } })
+  const mountPage = () => mount(AnalyticsPage, { global: { components: { UiButton, I18nText } } })
 
   async function runQuery(page: ReturnType<typeof mountPage>) {
     await page.find('[data-testid="ae-run"]').trigger('click')

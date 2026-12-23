@@ -2,9 +2,6 @@
   "schemaVersion": 1,
   "purpose": "Shrink-only console localization baseline. Counts are per file: template is raw user-visible template copy. Do not add entries or raise counts. When copy is migrated or intentionally exempted with an adjacent i18n-ignore reason, regenerate this file with `node scripts/check-console-i18n.mjs --write`. Files absent here have zero tolerance. Browser-native confirm/alert/prompt calls are forbidden outright and are not baselined.",
   "files": {
-    "components/AdvisoryNotice.vue": {
-      "template": 7
-    },
     "components/BrowserRunQuickActions.vue": {
       "template": 1
     },
@@ -25,9 +22,6 @@
     },
     "components/RuntimeSettings.vue": {
       "template": 2
-    },
-    "components/StandalonePublicAccess.vue": {
-      "template": 33
     },
     "components/WorkerAssetDirectory.vue": {
       "template": 1
@@ -56,50 +50,11 @@
     "components/WorkflowSettings.vue": {
       "template": 13
     },
-    "pages/alerts.vue": {
-      "template": 31
-    },
-    "pages/audit.vue": {
-      "template": 3
-    },
-    "pages/binding-resources.vue": {
-      "template": 6
-    },
-    "pages/cells.vue": {
-      "template": 20
-    },
     "pages/durable-objects/index.vue": {
       "template": 1
     },
     "pages/hyperdrive/[name].vue": {
       "template": 1
-    },
-    "pages/kit/api.vue": {
-      "template": 5
-    },
-    "pages/observability/analytics.vue": {
-      "template": 35
-    },
-    "pages/observability/logs.vue": {
-      "template": 1
-    },
-    "pages/observability/metrics.vue": {
-      "template": 8
-    },
-    "pages/observability/operations.vue": {
-      "template": 1
-    },
-    "pages/projects/[project].vue": {
-      "template": 10
-    },
-    "pages/projects/index.vue": {
-      "template": 7
-    },
-    "pages/r2/index.vue": {
-      "template": 4
-    },
-    "pages/storage.vue": {
-      "template": 7
     },
     "pages/workers/[name]/deployments.vue": {
       "template": 1

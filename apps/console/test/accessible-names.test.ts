@@ -39,8 +39,10 @@ describe('repeated remove and dismiss buttons name their target', () => {
 
   it('AdvisoryNotice names each banner by its advisory title', () => {
     const component = read('app/components/AdvisoryNotice.vue')
-    expect(component).toContain(':aria-label="`Dismiss advisory ${advisory.title}`"')
-    expect(component).toContain('aria-label="Dismiss advisory feed error"')
+    expect(component).toContain(
+      `:aria-label="t('advisory.dismissAria', { title: advisory.title })"`
+    )
+    expect(component).toContain(`:aria-label="t('advisory.dismissFeedError')"`)
   })
 })
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from '~/composables/useI18n'
 import { workerPath } from "~/utils/workerPath"
 /** Real usage metering: per-worker aggregates summed from the cell meter
  *  batches the control plane ingests (plane_meter_batches). Entries are
@@ -8,14 +9,15 @@ definePageMeta({
   nav: 'Metrics',
   crumbs: () => [{ label: 'observability' }, { label: 'metrics' }],
 })
+const { t, locale } = useI18n()
 const { activeCell, resolving: cellResolving } = useCellSelection()
 const { activeTeam } = useTeamSelection()
 const windowMs = ref(86_400_000)
-const windows = [
-  { label: '1 hour', ms: 3_600_000 },
-  { label: '24 hours', ms: 86_400_000 },
-  { label: '7 days', ms: 7 * 86_400_000 },
-]
+const windows = computed(() => [
+  { label: t('usagePage.window.1h'), ms: 3_600_000 },
+  { label: t('usagePage.window.24h'), ms: 86_400_000 },
+  { label: t('usagePage.window.7d'), ms: 7 * 86_400_000 },
+])
 
 interface UsageWorker {
   workerId: string
@@ -68,45 +70,45 @@ function errorRate(w: UsageWorker): string {
 
     <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap">
       <div style="min-width: 280px; flex: 1">
-        <div class="gl" style="margin-bottom: 6px">Metering</div>
-        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">Usage</h1>
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">Cell · {{ activeCell }}</p>
+        <div class="gl" style="margin-bottom: 6px">{{ t('usagePage.eyebrow') }}</div>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('usagePage.title') }}</h1>
+        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">{{ t('usagePage.cell', { cell: activeCell }) }}</p>
       </div>
       <div style="display: flex; gap: 8px; align-items: center; flex: none; white-space: nowrap">
-        <UiSegmented aria-label="Usage period">
+        <UiSegmented :aria-label="t('usagePage.period')">
           <UiSegment v-for="w in windows" :key="w.ms" :pressed="windowMs === w.ms" @click="windowMs = w.ms">{{ w.label }}</UiSegment>
         </UiSegmented>
-        <UiButton variant="secondary" size="sm" @click="refresh()">Refresh</UiButton>
+        <UiButton variant="secondary" size="sm" @click="refresh()">{{ t('common.refresh') }}</UiButton>
       </div>
     </div>
 
     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px">
-      <UiMetricCard label="Requests"><template #value><span v-if="error" class="muted">—</span><UiNum v-else-if="!cellResolving && (data || !pending)" :value="totals.requests" /><UiSkeleton v-else width="72px" height="22px" /></template></UiMetricCard>
-      <UiMetricCard label="Errors" :value-style="totals.errors ? 'color: var(--err)' : ''"><template #value><span v-if="error" class="muted">—</span><UiNum v-else-if="!cellResolving && (data || !pending)" :value="totals.errors" /><UiSkeleton v-else width="72px" height="22px" /></template></UiMetricCard>
-      <UiMetricCard label="Egress"><template #value><span v-if="error" class="muted">—</span><UiNum v-else-if="!cellResolving && (data || !pending)" :value="totals.responseBytes" kind="bytes" /><UiSkeleton v-else width="72px" height="22px" /></template></UiMetricCard>
-      <UiMetricCard label="Cron invocations"><template #value><span v-if="error" class="muted">—</span><UiNum v-else-if="!cellResolving && (data || !pending)" :value="totals.cronInvocations" /><UiSkeleton v-else width="72px" height="22px" /></template></UiMetricCard>
+      <UiMetricCard :label="t('usagePage.requests')"><template #value><span v-if="error" class="muted">—</span><UiNum v-else-if="!cellResolving && (data || !pending)" :value="totals.requests" /><UiSkeleton v-else width="72px" height="22px" /></template></UiMetricCard>
+      <UiMetricCard :label="t('usagePage.errors')" :value-style="totals.errors ? 'color: var(--err)' : ''"><template #value><span v-if="error" class="muted">—</span><UiNum v-else-if="!cellResolving && (data || !pending)" :value="totals.errors" /><UiSkeleton v-else width="72px" height="22px" /></template></UiMetricCard>
+      <UiMetricCard :label="t('usagePage.egress')"><template #value><span v-if="error" class="muted">—</span><UiNum v-else-if="!cellResolving && (data || !pending)" :value="totals.responseBytes" kind="bytes" /><UiSkeleton v-else width="72px" height="22px" /></template></UiMetricCard>
+      <UiMetricCard :label="t('usagePage.cronInvocations')"><template #value><span v-if="error" class="muted">—</span><UiNum v-else-if="!cellResolving && (data || !pending)" :value="totals.cronInvocations" /><UiSkeleton v-else width="72px" height="22px" /></template></UiMetricCard>
     </div>
 
 
     <div class="card">
       <div style="padding: 12px 16px; border-bottom: 1px solid var(--b1); display: flex; align-items: baseline; gap: 10px">
-        <span class="sec-t" style="font-size: 14px">Workers</span>
+        <span class="sec-t" style="font-size: 14px">{{ t('nav.Workers') }}</span>
         <span v-if="data && !error" class="mono dim" style="font-size: 12px">{{ workers.length }}</span>
         <span v-if="data" class="muted" style="font-size: 12px; margin-left: auto">
-          {{ data.batches }} meter batches · {{ data.entries }} entries<span v-if="data.newestWindow"> · latest {{ new Date(data.newestWindow).toLocaleTimeString() }}</span>
+          {{ t('usagePage.batches', { batches: data.batches, entries: data.entries }) }}<span v-if="data.newestWindow"> · {{ t('usagePage.latest', { time: new Date(data.newestWindow).toLocaleTimeString(locale) }) }}</span>
         </span>
       </div>
       <div style="overflow-x: auto"><table class="tbl" style="width: 100%; min-width: 640px">
         <thead>
-          <tr><th style="text-align: left">Worker</th><th style="text-align: right">Requests</th><th style="text-align: right">Errors</th><th style="text-align: right">Error rate</th><th style="text-align: right">Req bytes</th><th style="text-align: right">Resp bytes</th><th style="text-align: right">Cron</th><th style="width: 30%"></th></tr>
+          <tr><th style="text-align: left">{{ t('usagePage.col.worker') }}</th><th style="text-align: right">{{ t('usagePage.requests') }}</th><th style="text-align: right">{{ t('usagePage.errors') }}</th><th style="text-align: right">{{ t('usagePage.col.errorRate') }}</th><th style="text-align: right">{{ t('usagePage.col.reqBytes') }}</th><th style="text-align: right">{{ t('usagePage.col.respBytes') }}</th><th style="text-align: right">{{ t('usagePage.col.cron') }}</th><th style="width: 30%"></th></tr>
         </thead>
         <tbody>
           <UiSkeletonRows v-if="cellResolving || (pending && !data)" :cols="8" :rows="3" />
           <tr v-else-if="error">
-            <td colspan="8" style="padding: 18px 16px; color: var(--err)"><span role="alert">Could not load usage: {{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="refresh()">Retry</UiButton></td>
+            <td colspan="8" style="padding: 18px 16px; color: var(--err)"><span role="alert">{{ t('usagePage.loadFailed', { error: error.message }) }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="refresh()">{{ t('common.retry') }}</UiButton></td>
           </tr>
           <tr v-else-if="!pending && workers.length === 0">
-            <td colspan="8" class="muted" style="padding: 18px 16px">No metered traffic in this window yet. Meter batches arrive from the cell every few seconds once workers serve requests.</td>
+            <td colspan="8" class="muted" style="padding: 18px 16px">{{ t('usagePage.empty') }}</td>
           </tr>
           <tr v-for="w in (error ? [] : workers)" :key="w.workerId">
             <td>

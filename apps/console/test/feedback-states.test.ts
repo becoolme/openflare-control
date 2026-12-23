@@ -30,12 +30,12 @@ import WorkflowDetailPage from '~/pages/workflows/[name].vue'
 import WorkflowsPage from '~/pages/workflows/index.vue'
 import { workerPath } from '~/utils/workerPath'
 import { useI18n } from '~/composables/useI18n'
+import I18nText from '~/components/I18nText.vue'
 import { dirtyGuardActive } from '~/composables/useDirtyGuard'
 import { zhCN } from '~/locales/zh-CN'
 
 enableAutoUnmount(afterEach)
 afterEach(() => useI18n().setLocale('en'))
-
 /* Shared stubs ------------------------------------------------------------ */
 
 const ButtonStub = defineComponent({
@@ -520,7 +520,7 @@ describe('kit api coverage probe error', () => {
 
   it('shows the failure instead of Probing forever, and Retry re-runs', async () => {
     const wrapper = mount(KitApiPage, {
-      global: { stubs: { UiBadge: BadgeStub, UiButton: ButtonStub } },
+      global: { components: { I18nText }, stubs: { UiBadge: BadgeStub, UiButton: ButtonStub } },
     })
     await flushPromises()
     expect(wrapper.text()).toContain('catalog down')
@@ -549,7 +549,7 @@ describe('kit api coverage probe error', () => {
     failInitial = false
     activeCell.value = ''
     const wrapper = mount(KitApiPage, {
-      global: { stubs: { UiBadge: BadgeStub, UiButton: ButtonStub } },
+      global: { components: { I18nText }, stubs: { UiBadge: BadgeStub, UiButton: ButtonStub } },
     })
     await flushPromises()
     expect(wrapper.text()).toContain('Select a cell to probe its API coverage')

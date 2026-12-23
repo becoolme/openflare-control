@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { onBeforeUnmount } from 'vue'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { useI18n } from '~/composables/useI18n'
 
 definePageMeta({
   nav: 'Analytics',
   crumbs: () => [{ label: 'observability' }, { label: 'analytics engine' }],
 })
+const { t } = useI18n()
 const { activeCell } = useCellSelection()
 const { activeTeam } = useTeamSelection()
 const caps = useCellCapabilities()
@@ -178,9 +180,12 @@ async function run() {
         }
         return
       }
-      if (data.op.status === 'FAILED' || data.op.status === 'EXPIRED') throw new Error(data.op.error || `Query ${data.op.status.toLowerCase()}`)
+      if (data.op.status === 'FAILED' || data.op.status === 'EXPIRED') throw new Error(
+          data.op.error ||
+            (data.op.status === 'FAILED' ? t('aePage.queryFailed') : t('aePage.queryExpired'))
+        )
     }
-    if (isCurrent()) throw new Error('Timed out waiting for the analytics query')
+    if (isCurrent()) throw new Error(t('aePage.timedOut'))
   } catch (e) {
     if (isCurrent()) error.value = e instanceof Error ? e.message : String(e)
   } finally {
@@ -191,51 +196,50 @@ async function run() {
 
 <template>
   <div class="wrap" style="display:flex;flex-direction:column;gap:20px">
-    <div><div class="gl" style="margin-bottom:6px">Observability</div><h1 style="margin:0;font-size:26px;font-weight:600;letter-spacing:-0.03em">Analytics Engine</h1><p class="muted" style="margin:6px 0 0;font-size:13.5px">Run SQL against cell-reported Analytics Engine datasets.</p></div>
+    <div><div class="gl" style="margin-bottom:6px">{{ t('nav.group.observability') }}</div><h1 style="margin:0;font-size:26px;font-weight:600;letter-spacing:-0.03em">{{ t('nav.Analytics') }}</h1><p class="muted" style="margin:6px 0 0;font-size:13.5px">{{ t('aePage.subtitle') }}</p></div>
     <section v-if="capabilitiesError" class="card" style="padding:18px" role="alert" data-testid="ae-capabilities-error">
-      <strong>Could not load cell capabilities.</strong>
-      <p class="muted">Analytics Engine availability is unknown: {{ capabilitiesError }} <UiButton size="sm" style="margin-left:10px" :disabled="capabilitiesPending" @click="retryCapabilities">Retry</UiButton></p>
+      <strong>{{ t('aePage.capabilitiesFailed') }}</strong>
+      <p class="muted">{{ t('aePage.availabilityUnknown', { error: String(capabilitiesError) }) }} <UiButton size="sm" style="margin-left:10px" :disabled="capabilitiesPending" @click="retryCapabilities">{{ t('common.retry') }}</UiButton></p>
     </section>
-    <section v-else-if="capabilitiesLoading" class="card" style="padding:18px" data-testid="ae-capabilities-loading"><strong>Checking Analytics Engine availability…</strong><UiSkeleton :lines="2" style="margin-top:12px" /></section>
-    <section v-else-if="!enabled" class="card" style="padding:18px"><strong>Analytics Engine is not enabled on the active cell.</strong><p class="muted">The page requires the cell capability <span class="mono">analyticsEngine=true</span>.</p></section>
+    <section v-else-if="capabilitiesLoading" class="card" style="padding:18px" data-testid="ae-capabilities-loading"><strong>{{ t('aePage.checking') }}</strong><UiSkeleton :lines="2" style="margin-top:12px" /></section>
+    <section v-else-if="!enabled" class="card" style="padding:18px"><strong>{{ t('aePage.notEnabled') }}</strong><p class="muted"><I18nText keypath="aePage.requiresCapability"><template #capability><span class="mono">analyticsEngine=true</span></template></I18nText></p></section>
     <template v-else>
       <section class="card" style="padding:14px;display:flex;flex-direction:column;gap:10px">
-        <label style="display:flex;gap:8px;align-items:center">Dataset <input v-model="dataset" class="mono" list="ae-declared-datasets" style="max-width:260px"></label>
+        <label style="display:flex;gap:8px;align-items:center">{{ t('aePage.dataset') }} <input v-model="dataset" class="mono" list="ae-declared-datasets" style="max-width:260px"></label>
         <datalist id="ae-declared-datasets"><option v-for="d in declared" :key="d.dataset" :value="d.dataset" /></datalist>
         <div v-if="declared.length" data-testid="ae-declared" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12.5px">
-          <span class="muted">Declared by your Workers:</span>
-          <button v-for="d in declared" :key="d.dataset" type="button" class="mono" :aria-pressed="d.dataset === dataset" :title="`Bound by ${d.workers.join(', ')}`" style="padding:2px 8px;border:1px solid var(--b1);border-radius:6px;background:transparent;cursor:pointer" :style="d.dataset === dataset ? 'border-color:var(--t1)' : ''" @click="pickDataset(d.dataset)">{{ d.dataset }}</button>
+          <span class="muted">{{ t('aePage.declaredBy') }}</span>
+          <button v-for="d in declared" :key="d.dataset" type="button" class="mono" :aria-pressed="d.dataset === dataset" :title="t('aePage.boundBy', { workers: d.workers.join(', ') })" style="padding:2px 8px;border:1px solid var(--b1);border-radius:6px;background:transparent;cursor:pointer" :style="d.dataset === dataset ? 'border-color:var(--t1)' : ''" @click="pickDataset(d.dataset)">{{ d.dataset }}</button>
         </div>
-        <div v-if="declaredError && activeTeam" data-testid="ae-declared-error" role="alert" style="color:var(--err);font-size:12.5px">Could not load declared datasets: {{ declaredError.message }}<UiButton size="sm" style="margin-left:10px" :disabled="declaredPending" @click="refreshDeclared()">Retry</UiButton></div>
+        <div v-if="declaredError && activeTeam" data-testid="ae-declared-error" role="alert" style="color:var(--err);font-size:12.5px">{{ t('aePage.declaredFailed', { error: declaredError.message }) }}<UiButton size="sm" style="margin-left:10px" :disabled="declaredPending" @click="refreshDeclared()">{{ t('common.retry') }}</UiButton></div>
         <UiSkeleton v-if="declaredPending && !declared.length && !declaredError" :lines="1" />
-        <div v-if="!declared.length && !declaredPending && !declaredError && activeTeam" data-testid="ae-declared-none" class="muted" style="font-size:12.5px">No Worker in this team binds an Analytics Engine dataset yet. You can still query any dataset name.</div>
-        <textarea v-model="sql" class="mono" rows="8" aria-label="SQL query" style="width:100%;resize:vertical" spellcheck="false" />
-        <div><UiButton data-testid="ae-run" :disabled="running || !activeTeam" @click="run">{{ running ? 'Running…' : 'Run query' }}</UiButton><UiButton v-if="running" variant="secondary" data-testid="ae-cancel" style="margin-left:8px" @click="cancelRun">Cancel query</UiButton><span v-if="!activeTeam" class="muted" style="margin-left:8px;font-size:12px">Select a team first.</span></div>
+        <div v-if="!declared.length && !declaredPending && !declaredError && activeTeam" data-testid="ae-declared-none" class="muted" style="font-size:12.5px">{{ t('aePage.declaredNone') }}</div>
+        <textarea v-model="sql" class="mono" rows="8" :aria-label="t('aePage.sqlQuery')" style="width:100%;resize:vertical" spellcheck="false" />
+        <div><UiButton data-testid="ae-run" :disabled="running || !activeTeam" @click="run">{{ running ? t('aePage.running') : t('aePage.runQuery') }}</UiButton><UiButton v-if="running" variant="secondary" data-testid="ae-cancel" style="margin-left:8px" @click="cancelRun">{{ t('aePage.cancelQuery') }}</UiButton><span v-if="!activeTeam" class="muted" style="margin-left:8px;font-size:12px">{{ t('aePage.selectTeam') }}</span></div>
         <div v-if="error" role="alert" style="color:var(--err)">{{ error }}</div>
       </section>
       <section class="card" style="padding:0;overflow:auto">
-        <div v-if="completed && resultsStale" data-testid="ae-results-stale" role="status" style="padding:10px 18px;border-bottom:1px solid var(--b1);color:var(--warn);font-size:12.5px">The cell, team, dataset or SQL changed after this run; the results below belong to cell <span class="mono">{{ completed.cell }}</span> · team <span class="mono">{{ completed.team }}</span> · dataset <span class="mono">{{ completed.dataset }}</span>, not the current editor.</div>
+        <div v-if="completed && resultsStale" data-testid="ae-results-stale" role="status" style="padding:10px 18px;border-bottom:1px solid var(--b1);color:var(--warn);font-size:12.5px"><I18nText keypath="aePage.stale"><template #cell><span class="mono">{{ completed.cell }}</span></template><template #team><span class="mono">{{ completed.team }}</span></template><template #dataset><span class="mono">{{ completed.dataset }}</span></template></I18nText></div>
         <table v-if="rows.length" class="tbl" style="width:100%">
           <caption data-testid="ae-result-context" style="padding:10px 18px;text-align:left;font-size:12.5px;color:var(--t2)">
-            Results for cell <span class="mono">{{ completed?.cell }}</span> · team <span class="mono">{{ completed?.team }}</span> · dataset <span class="mono">{{ completed?.dataset }}</span> · query
-            <span class="mono" style="white-space:pre-wrap">{{ completed?.sql }}</span>
+            <I18nText keypath="aePage.resultContext"><template #cell><span class="mono">{{ completed?.cell }}</span></template><template #team><span class="mono">{{ completed?.team }}</span></template><template #dataset><span class="mono">{{ completed?.dataset }}</span></template><template #sql><span class="mono" style="white-space:pre-wrap">{{ completed?.sql }}</span></template></I18nText>
           </caption>
           <thead><tr><th v-for="c in columns" :key="c" style="text-align:left">{{ c }}</th></tr></thead><tbody><tr v-for="(row,i) in rows" :key="i"><td v-for="c in columns" :key="c" class="mono">{{ row[c] == null ? 'null' : typeof row[c] === 'object' ? JSON.stringify(row[c]) : String(row[c]) }}</td></tr></tbody></table>
-        <div v-else-if="running" class="muted" style="padding:18px">Waiting for the cell to finish the query…</div>
+        <div v-else-if="running" class="muted" style="padding:18px">{{ t('aePage.waiting') }}</div>
         <div v-else-if="completed?.truncated" data-testid="ae-truncated-empty-result" role="status" style="padding:18px;display:flex;flex-direction:column;gap:6px">
-          <strong>Query completed — result exceeded the cell's size limit.</strong>
-          <span class="muted" style="font-size:13px">The first row exceeds the cell's output byte budget, so it was dropped and no rows are available to display. Dataset <span class="mono">{{ completed.dataset }}</span> on cell <span class="mono">{{ completed.cell }}</span> for team <span class="mono">{{ completed.team }}</span>, query <span class="mono" style="white-space:pre-wrap">{{ completed.sql }}</span>. Select fewer columns or smaller fields and run the query again.</span>
+          <strong>{{ t('aePage.truncatedTitle') }}</strong>
+          <span class="muted" style="font-size:13px"><I18nText keypath="aePage.truncatedBody"><template #dataset><span class="mono">{{ completed.dataset }}</span></template><template #cell><span class="mono">{{ completed.cell }}</span></template><template #team><span class="mono">{{ completed.team }}</span></template><template #sql><span class="mono" style="white-space:pre-wrap">{{ completed.sql }}</span></template></I18nText></span>
         </div>
         <div v-else-if="completed" data-testid="ae-empty-result" style="padding:18px;display:flex;flex-direction:column;gap:6px">
-          <strong>Query completed — 0 rows.</strong>
-          <span class="muted" style="font-size:13px">Dataset <span class="mono">{{ completed.dataset }}</span> on cell <span class="mono">{{ completed.cell }}</span> for team <span class="mono">{{ completed.team }}</span> has no matching data points for <span class="mono" style="white-space:pre-wrap">{{ completed.sql }}</span>. A dataset only holds data after a Worker bound to it calls <span class="mono">writeDataPoint()</span>; the platform does not write logs here.</span>
+          <strong>{{ t('aePage.emptyTitle') }}</strong>
+          <span class="muted" style="font-size:13px"><I18nText keypath="aePage.emptyBody"><template #dataset><span class="mono">{{ completed.dataset }}</span></template><template #cell><span class="mono">{{ completed.cell }}</span></template><template #team><span class="mono">{{ completed.team }}</span></template><template #sql><span class="mono" style="white-space:pre-wrap">{{ completed.sql }}</span></template><template #call><span class="mono">writeDataPoint()</span></template></I18nText></span>
         </div>
-        <div v-else class="muted" style="padding:18px">Run a query to see results.</div>
-        <div v-if="completed?.truncated && rows.length" data-testid="ae-result-truncated" role="status" class="muted" style="padding:8px 18px;font-size:12px">Result truncated by the cell's row/size limit.</div>
+        <div v-else class="muted" style="padding:18px">{{ t('aePage.runToSee') }}</div>
+        <div v-if="completed?.truncated && rows.length" data-testid="ae-result-truncated" role="status" class="muted" style="padding:8px 18px;font-size:12px">{{ t('aePage.resultTruncated') }}</div>
       </section>
       <section class="card" style="padding:14px;display:flex;flex-direction:column;gap:8px">
-        <strong style="font-size:13.5px">Writing data</strong>
-        <p class="muted" style="margin:0;font-size:13px">Datasets are created on first write — there is no built-in dataset. Bind one in a Worker, call <span class="mono">writeDataPoint()</span>, then query it here by the same dataset name.</p>
+        <strong style="font-size:13.5px">{{ t('aePage.writingTitle') }}</strong>
+        <p class="muted" style="margin:0;font-size:13px"><I18nText keypath="aePage.writingBody"><template #call><span class="mono">writeDataPoint()</span></template></I18nText></p>
         <pre class="mono" data-testid="ae-write-example" style="margin:0;font-size:12px;white-space:pre-wrap">{{ writeExample }}</pre>
       </section>
     </template>
