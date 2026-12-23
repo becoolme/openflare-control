@@ -50,6 +50,8 @@ describe('git runner admin fallback deprecation', () => {
     expect(warning).toContain('deprecated ADMIN_FALLBACK')
     expect(warning).toContain('v0.22.0')
     expect(warning).toContain('PLANE_GIT_RUNNER_TOKEN')
+    expect(warning).toContain('GIT_RUNNER_TOKEN on the runner')
+    expect(warning).toContain('same scoped credential')
   })
 
   it('expires this compatibility implementation at the pinned removal release', () => {
@@ -76,17 +78,17 @@ describe('git runner admin fallback deprecation', () => {
       warning: null,
     })
 
-    const fallback = gitRunnerAuthDiagnostics({ adminToken: ADMIN_TOKEN })
-    expect(fallback).toMatchObject({
+    expect(gitRunnerAuthDiagnostics({ adminToken: ADMIN_TOKEN })).toEqual({
       scopedTokenConfigured: false,
       adminFallbackActive: true,
       adminFallbackRemovalVersion: 'v0.22.0',
+      warning: gitRunnerAdminFallbackWarning(),
     })
-    expect(fallback.warning).toBe(gitRunnerAdminFallbackWarning())
 
-    expect(gitRunnerAuthDiagnostics({})).toMatchObject({
+    expect(gitRunnerAuthDiagnostics({})).toEqual({
       scopedTokenConfigured: false,
       adminFallbackActive: false,
+      adminFallbackRemovalVersion: 'v0.22.0',
       warning: null,
     })
   })
@@ -109,28 +111,26 @@ describe('git runner admin fallback deprecation', () => {
   it('exposes the fallback state on the plane health surface', async () => {
     const fallback = await healthApp('').request('/healthz')
     expect(fallback.status).toBe(200)
-    expect(await fallback.json()).toMatchObject({
-      ok: true,
-      diagnostics: {
-        gitRunnerAuth: {
-          scopedTokenConfigured: false,
-          adminFallbackActive: true,
-          adminFallbackRemovalVersion: 'v0.22.0',
-          warning: expect.stringContaining('master admin token'),
-        },
-      },
+    const fallbackBody = await fallback.json()
+    expect(fallbackBody).toMatchObject({ ok: true })
+    expect(fallbackBody.diagnostics.gitRunnerAuth).toEqual({
+      scopedTokenConfigured: false,
+      adminFallbackActive: true,
+      adminFallbackRemovalVersion: 'v0.22.0',
+      warning: expect.stringContaining('master admin token'),
     })
+    expect(JSON.stringify(fallbackBody)).not.toContain(ADMIN_TOKEN)
 
     const scoped = await healthApp(RUNNER_TOKEN).request('/healthz')
     expect(scoped.status).toBe(200)
-    expect(await scoped.json()).toMatchObject({
-      diagnostics: {
-        gitRunnerAuth: {
-          scopedTokenConfigured: true,
-          adminFallbackActive: false,
-          warning: null,
-        },
-      },
+    const scopedBody = await scoped.json()
+    expect(scopedBody.diagnostics.gitRunnerAuth).toEqual({
+      scopedTokenConfigured: true,
+      adminFallbackActive: false,
+      adminFallbackRemovalVersion: 'v0.22.0',
+      warning: null,
     })
+    expect(JSON.stringify(scopedBody)).not.toContain(ADMIN_TOKEN)
+    expect(JSON.stringify(scopedBody)).not.toContain(RUNNER_TOKEN)
   })
 })

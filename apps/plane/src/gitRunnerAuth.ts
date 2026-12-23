@@ -24,7 +24,8 @@ export function gitRunnerAdminFallbackWarning(): string {
   return (
     'PLANE_GIT_RUNNER_TOKEN is not configured; git-runner endpoints accept the master admin token ' +
     `through the deprecated ADMIN_FALLBACK authentication path. ADMIN_FALLBACK is scheduled for removal in ${GIT_RUNNER_ADMIN_FALLBACK_REMOVAL_VERSION}; ` +
-    'configure a distinct scoped git-runner token before upgrading.'
+    'configure PLANE_GIT_RUNNER_TOKEN on the plane and GIT_RUNNER_TOKEN on the runner as the same ' +
+    'scoped credential, distinct from the master admin token, before upgrading.'
   )
 }
 
