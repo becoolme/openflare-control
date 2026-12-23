@@ -1,5 +1,7 @@
 # OpenFlare 契约驱动测试矩阵设计
 
+> 归档说明：作为当前执行参考，本设计提案已由 [contract-test-matrix.md](../contract-test-matrix.md) 取代；保留设计演变历史。
+
 第三批实现与实测结果见 [完整 binding 与统计覆盖](contract-test-matrix-complete.md)。设计范围与执行证据分开记录。
 
 状态：设计提案，2026-12-06（同日按评审意见修订，并按两仓修复历史补充覆盖分析与自动化机制）。适用范围为 openflare 与 openflare-control 对外或跨组件承诺的 binding、字段和 API，包括管理 HTTP 接口、部署配置与 Worker 可调用的方法。

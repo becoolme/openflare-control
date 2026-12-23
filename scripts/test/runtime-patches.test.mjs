@@ -49,8 +49,8 @@ test('runtime patch manifests may only target the pinned contract revision', () 
 test('contract matrix docs do not tell readers to apply runtime patches', () => {
   for (const file of [
     'docs/contract-test-matrix.md',
-    'docs/contract-test-matrix-complete.md',
-    'docs/contract-test-matrix-audit.md',
+    'docs/archive/contract-test-matrix-complete.md',
+    'docs/archive/contract-test-matrix-audit.md',
   ]) {
     const text = readFileSync(join(root, file), 'utf8')
     assert.doesNotMatch(
@@ -69,10 +69,10 @@ test('contract matrix docs do not tell readers to apply runtime patches', () => 
   assert.match(matrix, /Do not apply local Runtime source patches/)
   assert.match(matrix, /Leave OPENFLARE_RUNTIME_PATCH_SHA256 unset/)
 
-  const complete = readFileSync(join(root, 'docs/contract-test-matrix-complete.md'), 'utf8')
+  const complete = readFileSync(join(root, 'docs/archive/contract-test-matrix-complete.md'), 'utf8')
   assert.match(complete, /不要应用任何本地 Runtime 补丁/)
   assert.match(complete, /不要设置 `OPENFLARE_RUNTIME_PATCH_SHA256`/)
 
-  const audit = readFileSync(join(root, 'docs/contract-test-matrix-audit.md'), 'utf8')
+  const audit = readFileSync(join(root, 'docs/archive/contract-test-matrix-audit.md'), 'utf8')
   assert.match(audit, /当前验证必须使用 `OPENFLARE_CONTRACT_REV` 本身/)
 })

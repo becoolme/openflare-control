@@ -19,7 +19,7 @@ apps/plane/src/containerTemplates.generated.ts
 contract/generated/matrix.stable.json
 contract/generated/surface.json
 contract/reports
-docs/contract-test-matrix-design.zh-CN.md
+docs/archive/contract-test-matrix-design.zh-CN.md
 contract/generated/plan.json
 contract/generated/coverage.json
 contract/generated/coverage.md

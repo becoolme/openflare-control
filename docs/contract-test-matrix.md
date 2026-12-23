@@ -2,7 +2,7 @@
 
 统一资源关系与新增遗漏检查见 [统一资源目录](resource-catalog.md)。字段仍由现有 Schema 定义。
 
-第三批新增 10 类 binding 与全部统计字段验证义务，见 [完整实测覆盖](contract-test-matrix-complete.md)。本页保留对应阶段的结果。
+第三批新增 10 类 binding 与全部统计字段的历史验收记录见 [完整实测覆盖](archive/contract-test-matrix-complete.md)；本页是当前执行入口。
 
 This repository contains the control-plane half of the matrix. The runtime half lives in
 the runtime worktree/repository. The two halves are intentionally separate: control-plane
@@ -237,8 +237,8 @@ result.
 The accepted delivery scope is the design's **首批实施及验收**, plus the current
 render-input isolation, PostgreSQL TLS and backup-path fixes. Later B/E–I/K
 mechanisms and migration of all legacy bindings/metrics remain separate work.
-The current evidence and exact uncovered denominators are in
-`docs/contract-test-matrix-audit.md`; earlier trial reports are not cumulative
+The first-batch evidence and exact uncovered denominators are in
+`docs/archive/contract-test-matrix-audit.md`; earlier trial reports are not cumulative
 coverage. A later failed or skipped case supersedes an older pass for the same
 target. Acceptance rejects stale harness hashes and mixed Runtime source patches.
 
@@ -277,8 +277,8 @@ They do not claim to have changed a deployed runtime's metering implementation.
 
 ## Second-batch coverage
 
-See [第二批扩展与实测结果](contract-test-matrix-expanded.md) for the additional binding recipes,
-error/byte metrics, conformance cases, SERVICE props fix, and current coverage denominators.
+See the archived [第二批扩展与实测结果](archive/contract-test-matrix-expanded.md) for the second-batch binding recipes,
+error/byte metrics, conformance cases, SERVICE props fix, and recorded coverage denominators.
 Use `pnpm test:contract-bindings` and `pnpm test:contract-metrics` with an isolated stack.
 The binding suite finishes all business assertions before cleanup; metrics and integrated
 runners clean up their scenario resources. Browser system workers still require project teardown.
