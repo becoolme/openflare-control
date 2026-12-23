@@ -55,6 +55,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'common.edit': '编辑',
   'common.refresh': '刷新',
   'common.retry': '重试',
+  'common.operatorEnableCommand': '在一键安装的主机上启用：',
   'common.details': '详情',
   'common.later': '稍后',
   'common.reload': '重新加载控制台',
