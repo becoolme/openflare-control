@@ -3488,8 +3488,18 @@ export const en = {
   'worker.analytics.noGeoData': 'No geo data yet.',
   'worker.analytics.statusAndMethods': 'Status and methods',
 
-  'worker.bindings.onActiveVersion': '{count} on the active version',
-  'worker.bindings.empty': 'No bindings on the active version.',
+  'worker.versionContext.active': 'Showing active version {version}',
+  'worker.versionContext.savedInactive': 'Showing saved version {version} (not active)',
+  'worker.versionContext.noActive': 'No active version',
+  'worker.versionContext.none': 'No saved version yet',
+  'worker.versionContext.saveOptional':
+    'Saving creates a new version; you choose whether to deploy it',
+  'worker.versionContext.saveAlways': 'Saving creates and deploys a new version',
+
+  'worker.bindings.onShownVersion': '{count} on this version',
+  'worker.bindings.empty': 'No bindings on this version.',
+  'worker.bindings.emptyNoVersion': 'No saved version yet.',
+  'worker.bindings.edit': 'Edit bindings',
   'worker.bindings.lookupsFailed': 'Some binding details could not be loaded.',
   'worker.bindings.sizeLoading': 'loading…',
   'worker.bindings.type': 'Type',
@@ -3512,9 +3522,10 @@ export const en = {
   'worker.cron.scheduleOne': '{count} schedule',
   'worker.cron.scheduleMany': '{count} schedules',
   'worker.cron.viewInLogs': 'View cron events in Logs →',
-  'worker.cron.noActiveVersion': 'No active version — deploy the worker to schedule cron triggers.',
-  'worker.cron.noTriggers':
-    'The active version has no cron triggers. Add one with Deploy → Version settings → Cron triggers.',
+  'worker.cron.noActiveVersion':
+    'No active version — cron triggers run only after a version is deployed.',
+  'worker.cron.noTriggers': 'The active version has no cron triggers.',
+  'worker.cron.edit': 'Edit schedule',
   'worker.cron.schedule': 'Schedule',
   'worker.cron.expression': 'Expression',
   'worker.cron.nextRun': 'Next run (UTC schedule)',

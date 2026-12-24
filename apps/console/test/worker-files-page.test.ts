@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computed, defineComponent, h, onMounted, ref, watch } from 'vue'
 import FilesPage from '~/pages/workers/[name]/files.vue'
+import WorkerVersionContext from '~/components/WorkerVersionContext.vue'
 import { dirtyGuardActive } from '~/composables/useDirtyGuard'
 
 const consoleApi = vi.fn()
@@ -65,7 +66,7 @@ beforeEach(() => {
     hostnames: [],
   }
   consoleApi.mockImplementation(async (path: string) => {
-    if (path.includes('/versions/v-active/source')) {
+    if (path.includes('/versions/') && path.endsWith('/source')) {
       if (failSourceLoads) throw new Error('source unavailable')
       return {
         mainModule: 'main.js',
@@ -230,6 +231,37 @@ describe('worker files page', () => {
     })
     expect(input.modules).toContainEqual({ name: 'data.bin', type: 'data', dataBase64: '/wA=' })
     expect(refresh).toHaveBeenCalled()
+  })
+
+  it('discloses when the Files tab uses an inactive newest version as its base', async () => {
+    const current = detail.value as {
+      worker: Record<string, unknown>
+      versions: Record<string, unknown>[]
+    }
+    detail.value = {
+      ...current,
+      worker: { ...current.worker, activeVersionId: null },
+      versions: [{ versionId: 'v-draft', bundleSha256: 'digest' }],
+    }
+    const wrapper = mount(FilesPage, {
+      global: {
+        components: { WorkerVersionContext },
+        stubs: {
+          UiCodeEditor: CodeEditorStub,
+          UiButton: ButtonStub,
+          UiSkeleton: true,
+          UiSkeletonPage: true,
+        },
+      },
+    })
+    await flushPromises()
+
+    expect(consoleApi).toHaveBeenCalledWith(
+      '/api/v1/cells/local/teams/team-1/workers/nginx-worker/versions/v-draft/source'
+    )
+    const context = wrapper.get('[data-test="worker-version-context"]')
+    expect(context.text()).toContain('Showing saved version v-draft (not active)')
+    expect(context.text()).toContain('Saving creates and deploys a new version')
   })
 
   it('registers unsaved file edits with the shared dirty guard', async () => {

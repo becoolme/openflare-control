@@ -313,6 +313,12 @@ const fmtSize = (f: ModuleFile) => formatBytes(f.byteSize ?? new Blob([f.text]).
   <UiSkeletonPage v-if="pending && !detail"/>
   <div v-else-if="!activeVersion" class="muted" style="padding: 20px 0">{{ t('worker.files.noDeployedVersion') }}</div>
   <div v-else style="display: flex; flex-direction: column; gap: 12px">
+    <WorkerVersionContext
+      :version-id="activeVersion.versionId"
+      :active-version-id="worker?.activeVersionId ?? null"
+      has-saved-version
+      save-effect="always"
+    />
     <div v-if="bundleError" role="alert" style="color: var(--err); font-size: 12.5px">{{ t('worker.filesLoadFailed') }} {{ bundleError }}<UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="bundleLoading" @click="loadBundle(true)">{{ t('common.retry') }}</UiButton></div>
     <div style="display: flex; gap: 12px; min-height: 420px; flex-wrap: wrap">
       <section class="card wf-list">

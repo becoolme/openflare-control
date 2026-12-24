@@ -161,12 +161,13 @@ async function openDeploy(field?: string) {
   initialMainModule.value = null
   deployOpen.value = true
   activate.value = true
-  baseVersion.value = w.activeVersionId
+  const sourceVersionId = w.activeVersionId ?? detail.value?.versions[0]?.versionId ?? null
+  baseVersion.value = sourceVersionId
   loadingSource.value = true
   try {
-    const source = w.activeVersionId
+    const source = sourceVersionId
       ? await consoleApi<Pick<DeploySourceInput, 'modules'> & { mainModule: string; config: Record<string, unknown> }>(
-        `/api/v1/cells/${encodeURIComponent(activeCell.value)}/teams/${encodeURIComponent(w.teamId)}/workers/${encodeURIComponent(w.name)}/versions/${encodeURIComponent(w.activeVersionId)}/source`)
+        `/api/v1/cells/${encodeURIComponent(activeCell.value)}/teams/${encodeURIComponent(w.teamId)}/workers/${encodeURIComponent(w.name)}/versions/${encodeURIComponent(sourceVersionId)}/source`)
       : { config: { compatibilityDate: w.compatibilityDate }, mainModule: 'main.js', modules: [{ name: 'main.js', type: 'esModule' as const, text: DEFAULT_SOURCE }] }
     if (generation !== editorGeneration) return
     currentConfig.value = source.config
@@ -341,6 +342,12 @@ async function submitDelete() {
           <div class="dd-h">{{ t('worker.deployTitle', { name: worker.name }) }}</div>
           <form class="dd-f" @submit.prevent="submitDeploy">
             <div class="dd-body">
+            <WorkerVersionContext
+              :version-id="baseVersion"
+              :active-version-id="worker.activeVersionId"
+              :has-saved-version="(detail?.versions.length ?? 0) > 0"
+              save-effect="optional"
+            />
             <p v-if="pendingTemplate" role="status" class="muted" style="font-size: 12.5px; margin: 0">
               {{ t('worker.templateReplaced', { name: pendingTemplate.name }) }}
             </p>

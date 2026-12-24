@@ -287,7 +287,7 @@ describe('translate and useI18n', () => {
       'settings.scaleDialogHeadingEnable',
       'signIn.passkey.wrongOrigin',
       'worker.analytics.topPaths',
-      'worker.bindings.onActiveVersion',
+      'worker.bindings.onShownVersion',
       'worker.containers.noContainersTitle',
       'worker.cron.run.stillQueued',
       'worker.domains.attached',
