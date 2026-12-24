@@ -12,7 +12,6 @@ export interface NormalizedConsoleError {
 /** Map stable plane error codes to localized, actionable copy. */
 export const CONSOLE_ERROR_CODE_KEYS: Readonly<Record<string, string>> = {
   OF_CONFLICT: 'errorState.conflict',
-  OF_WORKER_VARS_REVISION_CONFLICT: 'errorState.conflict',
   OF_FEATURE_UNAVAILABLE: 'errorState.code.featureUnavailable',
   OF_FEATURE_DISABLED: 'errorState.code.featureDisabled',
   OF_FEATURE_CONFLICT: 'errorState.code.featureConflict',
