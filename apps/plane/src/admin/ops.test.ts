@@ -98,6 +98,24 @@ describe('generic cell-ops attribution', () => {
     expect(insert.values.slice(7)).toEqual([null, 'api_key', 'key-1', 'deploy key'])
   })
 
+  it('does not accept the server-built DO failover fence kind', async () => {
+    const { app, queries } = harness('team-a')
+    const res = await post(app, {
+      kind: 'DO_FAILOVER_FENCE',
+      workerId: 'team-a:hello',
+      payload: {
+        workerId: 'team-a:hello',
+        className: 'Counter',
+        expectEpoch: 1,
+        reservedFor: 'cell-b',
+      },
+    })
+    expect(res.status).toBe(400)
+    expect(
+      queries.some((query) => query.sql.toLowerCase().includes('insert into plane_cell_ops'))
+    ).toBe(false)
+  })
+
   it('rejects an unresolved workerId without minting an op row', async () => {
     const { app, queries } = harness(null)
     const res = await post(app, {

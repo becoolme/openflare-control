@@ -605,6 +605,27 @@ export const D1OperationRecord = named(
   'One D1 operation row, including the session bookmark reported by a DONE EXECUTE.'
 )
 
+export const DoPlacementStore = named(
+  'DoPlacementStore',
+  z.looseObject({
+    fingerprint: z
+      .string()
+      .regex(/^[0-9a-f]{16,64}$/)
+      .describe(
+        'Opaque lowercase-hex fingerprint of the non-secret Durable Object placement-store coordinates (bucket/prefix for object stores); never credential material.'
+      ),
+    snapshotsEnabled: z
+      .boolean()
+      .describe('Whether the cell commits Durable Object snapshots to this store.'),
+    walEnabled: z
+      .boolean()
+      .describe(
+        'Whether the cell continuously replicates Durable Object WAL segments to this store.'
+      ),
+  }),
+  'Durable Object placement-store identity and durability posture reported by a cell. Equal fingerprints mean two cells share the same placement authority.'
+)
+
 export const Cell = named(
   'Cell',
   z.looseObject({
@@ -612,6 +633,7 @@ export const Cell = named(
     clusterId: z.string(),
     revision: z.number(),
     capabilities: z.looseObject({}).nullable(),
+    doPlacementStore: DoPlacementStore.nullable(),
     enrolledAt: z
       .string()
       .optional()

@@ -24,6 +24,7 @@ const read = (path: string) => readFileSync(join(process.cwd(), path), 'utf8')
 // the shrink-only file-size budget are scanned with it.
 const consoleApiSource = [
   read('app/composables/useConsoleApi.ts'),
+  read('app/composables/cellApiTypes.ts'),
   read('app/composables/queueApiTypes.ts'),
   read('app/composables/workflowApiTypes.ts'),
 ].join('\n')
@@ -43,7 +44,7 @@ const mappedConsoleTypes = new Set(
  */
 const consoleOnlyTypes = {
   // Cell capability and page view models assembled by the Console.
-  aggregates: ['CellPublicTcpCapability', 'WorkerDetail', 'ServiceCatalog'],
+  aggregates: ['CellPublicTcpCapability', 'CellDoPlacementStore', 'WorkerDetail', 'ServiceCatalog'],
   // Git-deploy input drafts, status aliases and the Worker deployment job row.
   // Installation and repository-binding records are mapped above;
   // GitDeploymentJobInfo stays console-only because its Console type keeps

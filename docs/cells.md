@@ -67,6 +67,13 @@ Run these steps from a checkout or release bundle of this repository.
    different signals: a cell can be polling while its telemetry path is
    broken.
 
+   When the node uses object-store Durable Object placement, the cell entry
+   also exposes `doPlacementStore`. Its fingerprint identifies the shared
+   placement store without exposing credentials, and its snapshot/WAL flags
+   show which durability mechanisms the cell writes there. Two cells with the
+   same non-null fingerprint share the same placement authority; a `null`
+   value means local placement or no report yet.
+
 If the installer fails before printing its final success message, fix the
 input or network precondition and rerun it. The installer uses write-once
 secret files under the node state root (default `/var/lib/openflare-node`);

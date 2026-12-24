@@ -9960,6 +9960,31 @@
           }
         },
         {
+          "path": "cells[].doPlacementStore.fingerprint",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[0-9a-f]{16,64}$"
+          }
+        },
+        {
+          "path": "cells[].doPlacementStore.snapshotsEnabled",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "cells[].doPlacementStore.walEnabled",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "cells[].endpoints[]",
           "type": "string",
           "optional": false,
@@ -10116,6 +10141,31 @@
             "numberFormat": "safeint",
             "integer": true
           }
+        },
+        {
+          "path": "doPlacementStore.fingerprint",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[0-9a-f]{16,64}$"
+          }
+        },
+        {
+          "path": "doPlacementStore.snapshotsEnabled",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "doPlacementStore.walEnabled",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         },
         {
           "path": "endpoints[]",

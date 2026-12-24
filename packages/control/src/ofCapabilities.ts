@@ -211,6 +211,28 @@ const publicTcpCapabilitySchema = z
  * Lowercase hex, 16–64 chars (a full or truncated sha256); no credentials. */
 const storageDomainCapabilitySchema = z.string().regex(/^[0-9a-f]{16,64}$/)
 
+/** Non-boolean `doPlacementStore` capability: an opaque fingerprint of the
+ * object store a cell uses as its Durable Object placement authority, plus the
+ * durability mechanisms it runs there. The fingerprint is derived from
+ * non-secret store coordinates (bucket/prefix for object stores), never from
+ * credentials. Equal non-null fingerprints mean two cells can fence and take
+ * over each other's placement leases. Absent ⇒ local placement, which no
+ * other cell can take over. Unknown nested fields are stripped for forward
+ * compatibility while the three contract fields stay strictly typed. */
+export interface OfDoPlacementStoreCapability {
+  readonly fingerprint: string
+  readonly snapshotsEnabled: boolean
+  readonly walEnabled: boolean
+}
+
+const doPlacementStoreCapabilitySchema = z
+  .object({
+    fingerprint: z.string().regex(/^[0-9a-f]{16,64}$/),
+    snapshotsEnabled: z.boolean(),
+    walEnabled: z.boolean(),
+  })
+  .strip()
+
 export type OfCellCapabilityKey = (typeof OF_CELL_CAPABILITY_KEYS)[number]
 
 /** `cron` / `assets` predate the optional bits and stay mandatory on the wire. */
@@ -218,6 +240,7 @@ export type OfCellCapabilities = Record<'cron' | 'assets', boolean> &
   Partial<Record<Exclude<OfCellCapabilityKey, 'cron' | 'assets'>, boolean>> & {
     readonly standaloneContainersPublicTcp?: OfPublicTcpCapability
     readonly storageDomain?: string
+    readonly doPlacementStore?: OfDoPlacementStoreCapability
   }
 
 /** The storage-domain fingerprint a cell reports, or null (local storage /
@@ -226,6 +249,17 @@ export function storageDomainOf(raw: unknown): string | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const parsed = storageDomainCapabilitySchema.safeParse(
     (raw as Record<string, unknown>).storageDomain
+  )
+  return parsed.success ? parsed.data : null
+}
+
+/** The Durable Object placement-store descriptor a cell reports, or null
+ * (local placement / malformed). Equal non-null fingerprints identify cells
+ * that share the same placement authority. */
+export function doPlacementStoreOf(raw: unknown): OfDoPlacementStoreCapability | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const parsed = doPlacementStoreCapabilitySchema.safeParse(
+    (raw as Record<string, unknown>).doPlacementStore
   )
   return parsed.success ? parsed.data : null
 }
@@ -255,6 +289,8 @@ export function normalizeOfCellCapabilities(raw: unknown): OfCellCapabilities | 
   if (publicTcp) out.standaloneContainersPublicTcp = publicTcp
   const storageDomain = storageDomainOf(obj)
   if (storageDomain) out.storageDomain = storageDomain
+  const doPlacementStore = doPlacementStoreOf(obj)
+  if (doPlacementStore) out.doPlacementStore = doPlacementStore
   return out as OfCellCapabilities
 }
 
@@ -275,6 +311,7 @@ export const ofCellCapabilitiesSchema = z
   .extend({
     standaloneContainersPublicTcp: publicTcpCapabilitySchema.optional(),
     storageDomain: storageDomainCapabilitySchema.optional(),
+    doPlacementStore: doPlacementStoreCapabilitySchema.optional(),
   })
   .strip()
 

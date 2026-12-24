@@ -11,6 +11,7 @@ import { DEFAULT_ADVISORY_LOCK_TIMEOUT_MS } from '../dbPool.js'
 import { parseWorkerLabels } from '../workerLabels.js'
 import {
   OfControlError,
+  doPlacementStoreOf,
   parseStoredTrafficSplit,
   type BundleStore,
   type SnapshotSigningContext,
@@ -622,6 +623,7 @@ export const mapCell = (r: Row) => ({
   clusterId: s(r.cluster_id),
   revision: n(r.revision),
   capabilities: r.capabilities ?? null,
+  doPlacementStore: doPlacementStoreOf(r.capabilities),
   // Keep sub-second precision: iso() formats dates through String() at
   // whole-second resolution, which cannot order cells that enrolled together.
   enrolledAt: r.created_at instanceof Date ? r.created_at.toISOString() : iso(r.created_at),

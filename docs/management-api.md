@@ -872,6 +872,18 @@ The approval is only as live as the principal that granted it. A code approved t
 
 `GET /api/v1/cells` and `GET /api/v1/cells/{cellId}` include `enrolledAt` (ISO 8601), the time the cell first enrolled. For cells that already existed when the column was introduced, the backfill is approximate: it uses the earliest available evidence (the cell token, the first publication, or upgrade time).
 
+`GET /api/v1/cells` and `GET /api/v1/cells/{cellId}` also expose
+`doPlacementStore`, the Durable Object placement-store descriptor the cell
+last reported in its desired-state ACK capabilities. It is either `null` (the
+cell uses local placement, has not reported it, or reported a malformed value)
+or `{fingerprint, snapshotsEnabled, walEnabled}`. `fingerprint` is opaque
+lowercase hexadecimal derived only from non-secret store coordinates such as
+the bucket and prefix; credentials are never part of it. Equal non-null
+fingerprints mean the cells share the same placement authority, which is the
+admission precondition for cross-cell Durable Object failover.
+`snapshotsEnabled` and `walEnabled` describe the durability mechanisms the
+reporting cell writes to that store.
+
 `GET /api/v1/cells` and `GET /api/v1/cells/{cellId}` include `lastPollAt`, the
 ISO 8601 time of the cell controller's last successful authenticated desired
 state poll (`GET /api/internal/clusters/{cellId}/of/desired`, counting both
