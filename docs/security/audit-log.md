@@ -8,20 +8,20 @@ console (**Audit log** in the side navigation) or through
 
 ## Event shape
 
-| Column          | Meaning                                                                                                                                     |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`            | Monotonic `bigserial`; also the pagination cursor.                                                                                          |
-| `occurred_at`   | Server time the event was written.                                                                                                          |
-| `actor_kind`    | `admin`, `api_key`, `member_key`, `mcp`, `member`, `worker_token`, `cell`, `git_runner` or `system`.                                        |
-| `actor_id`      | Non-secret identity: `master`, an API key id, a member API key id, a member login, a worker-token id, an MCP client id. Empty when unknown. |
-| `team_id`       | Team the action touched, when there is one. Kept after the team is deleted.                                                                 |
-| `action`        | Dotted name, e.g. `worker.deploy`, `api_key.revoke`, `team.member.grant`, `auth.failed`.                                                    |
-| `resource_kind` | What was acted on (`worker`, `worker.secret`, `api_key`, `member`, …).                                                                      |
-| `resource_id`   | The path parameters that name it (`cell/worker/KEY`, a key id, a login), minus the team.                                                    |
-| `outcome`       | `success`, `denied` (403) or `failed` (401, or a 4xx/5xx on a mutation).                                                                    |
-| `request_id`    | The inbound `x-request-id` when well-formed, otherwise a generated one; echoed on every `/api/v1` response.                                 |
-| `source_ip`     | Socket address, or the first `X-Forwarded-For` hop when `PLANE_TRUST_PROXY=1`. For MCP calls, the MCP caller's address.                     |
-| `details`       | Small sanitized JSON: method, route template, status, error code, and handler context such as scopes or labels.                             |
+| Column          | Meaning                                                                                                                                                      |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `id`            | Monotonic `bigserial`; also the pagination cursor.                                                                                                           |
+| `occurred_at`   | Server time the event was written.                                                                                                                           |
+| `actor_kind`    | `admin`, `api_key`, `member_key`, `mcp`, `member`, `worker_token`, `cell`, `git_runner`, `extension` or `system`.                                            |
+| `actor_id`      | Non-secret identity: `master`, an API key id, a member API key id, a member login, a worker-token id, an MCP client id, an extension id. Empty when unknown. |
+| `team_id`       | Team the action touched, when there is one. Kept after the team is deleted.                                                                                  |
+| `action`        | Dotted name, e.g. `worker.deploy`, `api_key.revoke`, `team.member.grant`, `auth.failed`.                                                                     |
+| `resource_kind` | What was acted on (`worker`, `worker.secret`, `api_key`, `member`, …).                                                                                       |
+| `resource_id`   | The path parameters that name it (`cell/worker/KEY`, a key id, a login), minus the team.                                                                     |
+| `outcome`       | `success`, `denied` (403) or `failed` (401, or a 4xx/5xx on a mutation).                                                                                     |
+| `request_id`    | The inbound `x-request-id` when well-formed, otherwise a generated one; echoed on every `/api/v1` response.                                                  |
+| `source_ip`     | Socket address, or the first `X-Forwarded-For` hop when `PLANE_TRUST_PROXY=1`. For MCP calls, the MCP caller's address.                                      |
+| `details`       | Small sanitized JSON: method, route template, status, error code, and handler context such as scopes or labels.                                              |
 
 ## What is recorded
 
@@ -97,6 +97,13 @@ console (**Audit log** in the side navigation) or through
   named by `verifiedWithPasskey` or `passkeyId`. Codes, secrets,
   `otpauth://` URIs, WebAuthn challenges, credential IDs and public keys are
   never recorded.
+- **Extensions**: registration, deregistration and credential lifecycle are
+  `extension.register`, `extension.deregister`, `extension.credential.create`
+  and `extension.credential.revoke`. A request authenticated by an extension
+  credential is attributed as `actor_kind=extension` with the bound extension
+  id, including denied attempts to leave its scopes. Successful heartbeats are
+  high-volume plumbing and are not individually stored; denied or invalid
+  heartbeat attempts remain audited.
 - **Git runner** callbacks `git_deploy.deploy` / `complete` / `fail` as
   `git_runner`. Image-build completion is `container.build.complete` and
   terminal runner-reported failure is `container.build.fail`, both with the
