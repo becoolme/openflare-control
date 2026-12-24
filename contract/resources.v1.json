@@ -409,6 +409,7 @@
       "api": [
         "DELETE /api/v1/system/extensions/{id}",
         "DELETE /api/v1/system/extensions/{id}/credentials/{credentialId}",
+        "GET /api/internal/extensions/features",
         "GET /api/v1/system/extensions",
         "GET /api/v1/system/extensions/{id}/credentials",
         "POST /api/internal/extensions/heartbeat",
@@ -1348,7 +1349,6 @@
       "runtime.ack.doExport": ["cells", "durable-objects"],
       "runtime.ack.mtlsCertificates": ["cells", "mtls-certificates"],
       "runtime.ack.workflowsQueueAdmission": ["cells", "workflows"],
-      "runtime.ack.doPreDeployRestore": ["cells", "durable-objects"],
       "runtime.cellReport.queueMessageRetention": ["cells", "queues"]
     }
   }

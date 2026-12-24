@@ -1430,8 +1430,15 @@ export type Extension = {
   manifest: {
     features: Array<{
       id: string
-      label?: string
-      description?: string
+      stage: 'beta' | 'labs'
+      name: {
+        [key: string]: string
+      }
+      description: {
+        [key: string]: string
+      }
+      navItems: Array<string>
+      consoleRoutes: Array<string>
     }>
     navItems: Array<{
       id: string
