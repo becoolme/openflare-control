@@ -657,6 +657,45 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await page.context().close()
   }, 60_000)
 
+  it('overview: shows and edits Worker labels', async () => {
+    const name = 'label-w'
+    await createWorker(name)
+    const page = await openPage(`/workers/${name}?team=${team}`)
+    const section = page.locator('[data-test="worker-labels"]')
+    await section.getByText('No labels on this Worker yet.').waitFor()
+
+    await section.getByRole('button', { name: 'Edit', exact: true }).click()
+    await section.getByRole('button', { name: 'Add label', exact: true }).click()
+    await section.getByLabel('Label key').fill('env')
+    await section.getByLabel('Label value').fill('prod')
+    const saved = page.waitForResponse(
+      (r) => r.url().includes('/labels') && r.request().method() === 'PATCH',
+      { timeout: 15_000 }
+    )
+    await section.getByRole('button', { name: 'Save', exact: true }).click()
+    expect((await saved).status()).toBe(200)
+    await section.getByText('env=prod', { exact: true }).waitFor()
+    const afterSet = await detail(name)
+    expect(
+      (afterSet.body.data as { worker: { labels: Record<string, string> } }).worker.labels
+    ).toEqual({ env: 'prod' })
+
+    await section.getByRole('button', { name: 'Edit', exact: true }).click()
+    await section.getByRole('button', { name: 'Remove label', exact: true }).click()
+    const removed = page.waitForResponse(
+      (r) => r.url().includes('/labels') && r.request().method() === 'PATCH',
+      { timeout: 15_000 }
+    )
+    await section.getByRole('button', { name: 'Save', exact: true }).click()
+    expect((await removed).status()).toBe(200)
+    await section.getByText('No labels on this Worker yet.').waitFor()
+    const afterRemove = await detail(name)
+    expect(
+      (afterRemove.body.data as { worker: { labels: Record<string, string> } }).worker.labels
+    ).toEqual({})
+    await page.context().close()
+  }, 60_000)
+
   it('overview: cancels a queued GitHub deployment', async () => {
     const name = 'git-w'
     await createWorker(name)
@@ -1311,7 +1350,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
       ],
     })
     const page = await openPage(`/workers/${name}/bindings?team=${team}`)
-    await page.getByText('5 on the active version').waitFor()
+    await page.getByText('5 on this version').waitFor()
     const targets: [string, string, RegExp][] = [
       ['KV', kv.namespace.namespaceId, new RegExp(`/kv/${kv.namespace.namespaceId}$`)],
       ['BUCKET', 'bind-bucket', /\/r2\/bind-bucket\/objects$/],
@@ -1325,7 +1364,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
       await page.waitForURL((u) => dest.test(u.pathname))
       await page.getByRole('main').first().waitFor()
       await page.goBack({ waitUntil: 'domcontentloaded' })
-      await page.getByText('5 on the active version').waitFor()
+      await page.getByText('5 on this version').waitFor()
     }
     await page.context().close()
   }, 90_000)
@@ -1438,7 +1477,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     )
 
     const page = await openPage(`/workers/${name}/bindings?team=${team}`)
-    await page.getByText('6 on the active version').waitFor()
+    await page.getByText('6 on this version').waitFor()
     const row = (binding: string) =>
       page.getByRole('row').filter({ has: page.getByText(binding, { exact: true }) })
     const size = async (binding: string, label: string, title: string) => {

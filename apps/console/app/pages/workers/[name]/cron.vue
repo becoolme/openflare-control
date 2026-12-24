@@ -19,10 +19,15 @@ interface Trigger { scheduleId: string; expression: string }
 interface LastRun { at: number; outcome: string }
 
 const worker = computed(() => detail.value?.worker ?? null)
+const versions = computed(() => detail.value?.versions ?? [])
 const activeVersion = computed(() => {
   const id = worker.value?.activeVersionId
-  return id ? detail.value?.versions.find((v) => v.versionId === id) ?? null : null
+  return id ? versions.value.find((v) => v.versionId === id) ?? null : null
 })
+const editScheduleTo = computed(() => ({
+  path: route.path,
+  query: { ...route.query, configure: 'crons' },
+}))
 const triggers = computed<Trigger[]>(() => {
   const crons = activeVersion.value?.crons
   return Array.isArray(crons) ? (crons as Trigger[]) : []
@@ -217,12 +222,25 @@ async function runAdhoc() {
   <section class="card" style="padding: 0">
     <div class="card-h">
       <span class="sec-t">{{ t('worker.cron.title') }}</span>
-      <span class="mono dim" style="font-size: 12px">{{ plural('worker.cron.schedule', triggers.length) }}</span>
-      <UiButton class="card-h-acts" variant="secondary" size="sm" :to="logsLink()">{{ t('worker.cron.viewInLogs') }}</UiButton>
+      <span v-if="activeVersion" class="mono dim" style="font-size: 12px">{{ plural('worker.cron.schedule', triggers.length) }}</span>
+      <WorkerVersionContext
+        :version-id="activeVersion?.versionId ?? null"
+        :active-version-id="worker?.activeVersionId ?? null"
+        :has-saved-version="versions.length > 0"
+        save-effect="optional"
+      />
+      <div class="card-h-acts">
+        <UiButton variant="secondary" size="sm" :to="editScheduleTo">{{ t('worker.cron.edit') }}</UiButton>
+        <UiButton variant="secondary" size="sm" :to="logsLink()">{{ t('worker.cron.viewInLogs') }}</UiButton>
+      </div>
     </div>
-    <div v-if="!activeVersion" class="muted" style="padding: 16px">{{ t('worker.cron.noActiveVersion') }}</div>
-    <div v-else-if="!triggers.length" class="muted" style="padding: 16px">
-      {{ t('worker.cron.noTriggers') }}
+    <div v-if="!activeVersion" class="muted cron-empty">
+      <span>{{ t('worker.cron.noActiveVersion') }}</span>
+      <UiButton variant="secondary" size="sm" :to="editScheduleTo">{{ t('worker.cron.edit') }}</UiButton>
+    </div>
+    <div v-else-if="!triggers.length" class="muted cron-empty">
+      <span>{{ t('worker.cron.noTriggers') }}</span>
+      <UiButton variant="secondary" size="sm" :to="editScheduleTo">{{ t('worker.cron.edit') }}</UiButton>
     </div>
     <div v-else class="cron-table-wrap">
     <table class="tbl">
@@ -311,6 +329,13 @@ async function runAdhoc() {
 <style scoped>
 /* Wide schedule table scrolls inside its own region on narrow viewports so
    the page never widens and the row actions stay reachable. */
+.cron-empty {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 16px;
+}
 .cron-table-wrap {
   overflow-x: auto;
   max-width: 100%;

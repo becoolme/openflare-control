@@ -1259,6 +1259,10 @@
       "path": "/api/v1/users/{login}"
     },
     {
+      "method": "PATCH",
+      "path": "/api/v1/workers/{workerId}/labels"
+    },
+    {
       "method": "POST",
       "path": "/api/internal/extensions/heartbeat"
     },
@@ -23865,6 +23869,13 @@
           "defaulted": false
         },
         {
+          "path": "worker.labels.*",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "worker.name",
           "type": "string",
           "optional": false,
@@ -29207,6 +29218,20 @@
       "bodyFields": [],
       "queryFields": [
         {
+          "path": "label[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "label[]",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "teamId",
           "type": "string",
           "optional": true,
@@ -29255,6 +29280,13 @@
           "type": "string",
           "optional": false,
           "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "workers[].labels.*",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
           "defaulted": false
         },
         {
@@ -30861,7 +30893,22 @@
       "key": "GET /api/v1/identity/workers",
       "typed": true,
       "bodyFields": [],
-      "queryFields": [],
+      "queryFields": [
+        {
+          "path": "label[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "label[]",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ],
       "responseFields": [
         {
           "path": "teams[].role",
@@ -30879,6 +30926,13 @@
         },
         {
           "path": "workers[].cellId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "workers[].labels.*",
           "type": "string",
           "optional": false,
           "nullable": false,
@@ -32147,6 +32201,17 @@
           }
         },
         {
+          "path": "path",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        {
           "path": "q",
           "type": "string",
           "optional": true,
@@ -32381,6 +32446,17 @@
           }
         },
         {
+          "path": "path",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        {
           "path": "q",
           "type": "string",
           "optional": true,
@@ -32611,6 +32687,17 @@
             "minimumInclusive": true,
             "maximum": 1000,
             "maximumInclusive": true
+          }
+        },
+        {
+          "path": "path",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512
           }
         },
         {
@@ -41205,6 +41292,13 @@
           "defaulted": false
         },
         {
+          "path": "worker.labels.*",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "worker.name",
           "type": "string",
           "optional": false,
@@ -43264,6 +43358,220 @@
             "admin",
             "member"
           ]
+        }
+      ]
+    },
+    {
+      "key": "PATCH /api/v1/workers/{workerId}/labels",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "remove[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "remove[]",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "set.*",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "labels.*",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.activeVersionId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "worker.clusterId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.compatibilityDate",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.deployedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "worker.entrypoint",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.environmentName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "worker.labels.*",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.pendingTemplate.attemptId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.pendingTemplate.deploy.body.attemptId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.pendingTemplate.deploy.method",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [
+              "POST"
+            ]
+          },
+          "values": [
+            "POST"
+          ]
+        },
+        {
+          "path": "worker.pendingTemplate.deploy.path",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.pendingTemplate.name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.projectName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "worker.runtime",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "ACTIVE",
+              "PENDING_TEMPLATE",
+              "SUSPENDED",
+              "DELETED"
+            ]
+          },
+          "values": [
+            "ACTIVE",
+            "PENDING_TEMPLATE",
+            "SUSPENDED",
+            "DELETED"
+          ]
+        },
+        {
+          "path": "worker.statusReason",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "worker.teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.trafficSplit[].percentage",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 100,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "worker.trafficSplit[].versionId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.workerId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -74752,6 +75060,13 @@
           "type": "string",
           "optional": false,
           "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "worker.labels.*",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
           "defaulted": false
         },
         {
