@@ -31,7 +31,7 @@ In non-interactive mode all of these must be supplied. In interactive mode, miss
 
 | Flag | Environment variable | Type | Default | Description |
 | --- | --- | --- | --- | --- |
-| `--release-tag TAG` (alias `--openflare-version`) | `OPENFLARE_VERSION` | string | none | The release to install, `vMAJOR.MINOR.PATCH` with an optional pre-release suffix, at most 128 characters. It must equal the tag the `install.sh` asset was built for. |
+| `--release-tag TAG` (alias `--openflare-version`) | `OPENFLARE_VERSION` | string | none | The stable release to install, `vMAJOR.MINOR.PATCH`, at most 128 characters. Installer assets are published only for stable tags (no pre-release suffix), and the tag must equal the tag the `install.sh` asset was built for. |
 | `--base-domain DOMAIN` | `OPENFLARE_BASE_DOMAIN` | hostname | none | Your base domain, for example `example.com`. Must be a fully qualified, lowercase name (not `localhost`). |
 | `--acme-email EMAIL` | `OPENFLARE_ACME_EMAIL` | email | none | Contact address for certificate registration. The interactive prompt suggests `admin@<base-domain>`. |
 | none | `OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN` | secret | none | Cloudflare token with **Zone Read**. Environment or hidden prompt only. |
@@ -91,7 +91,8 @@ A Compose *profile* is an opt-in group of services: enabling a profile adds its 
 | `--enable-git-deploy` | `OPENFLARE_ENABLE_GIT_DEPLOY=1` | boolean | `0` | Enables the `gitdeploy` profile (GitHub push deploy). The GitHub App inputs below are optional (see that section). |
 | `--disable-git-deploy` | `OPENFLARE_ENABLE_GIT_DEPLOY=0` | boolean | n/a | Turns push deploy off. |
 | `--enable-containers` | `OPENFLARE_ENABLE_CONTAINERS=1` | boolean | `1` on a new install, else stored | Container template support (needs gVisor `runsc`; an installed `runsc` is registered with dockerd automatically). Without gVisor a new install leaves Containers, Standalone containers and image builds off with a warning; the explicit flag fails closed instead. Layers `docker-compose.all-in-one.containers.yml` onto the stack. |
-| `--disable-containers` | `OPENFLARE_ENABLE_CONTAINERS=0` | boolean | n/a | Turns Containers support off. On a new install it also keeps the defaulted Standalone containers and image builds off. |
+| `--disable-containers` | `OPENFLARE_ENABLE_CONTAINERS=0` | boolean | n/a | Turns Containers support off. On a new install it also keeps the defaulted Standalone containers and image builds off. Refuses with `E_CONTAINERS_ROLLBACK_WORKERS` while active worker versions still declare containers. |
+| `--disable-containers-with-active-workers` | `OPENFLARE_ALLOW_DISABLE_CONTAINERS_WITH_ACTIVE_WORKERS=1` | boolean | `0` | Disaster-recovery override for `--disable-containers` / `--reconfigure`: allow disabling Containers even when active worker versions still declare containers (or the plane cannot confirm that none do). Disabling can stop every worker in the affected team, so use it only when you deliberately accept that outage. |
 | `--enable-builds` | `OPENFLARE_ENABLE_BUILDS=1` | boolean | follows Containers on a new install, else stored | Enables the `builds` profile (first-party image-build registry and build-runner) and bootstraps it end to end: generates the build-runner token and registry credential secret, renders the public registry route, and waits for the registry TLS material before finishing. Renders `BUILD_RUNNER_RUNTIME=runsc` for `shared` trust mode or `auto` for `single-owner`. The registry host defaults to `registry.<worker-base-domain>`; pass `--build-registry-host` to choose another. Adds `--allow-suid` to an installed `runsc` runtime registration. |
 | `--disable-builds` | `OPENFLARE_ENABLE_BUILDS=0` | boolean | n/a | Turns image builds off and removes the `builds` profile. |
 | `--enable-standalone-containers` | `OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1` | boolean | follows Containers on a new `single-owner` install, else stored | Long-running Standalone containers with their own domains. Requires `--enable-containers`; layers `docker-compose.all-in-one.standalone-containers.yml`. |
@@ -146,6 +147,7 @@ These are saved to the env file as `GIT_BUILDER_*`, `GIT_RUNNER_VERIFY_PROBE` an
 | `--acme-ca-server-name NAME` | `OPENFLARE_ACME_CA_SERVER_NAME` | string | none | TLS server name to use when contacting the ACME server. |
 | `--import-acme-json PATH` | `OPENFLARE_IMPORT_ACME_JSON` | absolute file path | none | Import certificates from an existing Traefik `acme.json` after a successful install (install stage only). The input file is read-only and never modified. |
 | `--import-acme-json-dry-run` | `OPENFLARE_IMPORT_ACME_JSON_DRY_RUN=1` | boolean | `0` | Report what `--import-acme-json` would import without storing certificates. Requires `--import-acme-json`. |
+| `--no-import-acme-json-dry-run` | `OPENFLARE_IMPORT_ACME_JSON_DRY_RUN=0` | boolean | `0` | Turns off a dry run enabled through `OPENFLARE_IMPORT_ACME_JSON_DRY_RUN=1`. |
 | `--traefik-log-level LEVEL` | `TRAEFIK_LOG_LEVEL` | `DEBUG`, `INFO`, `WARN`, `ERROR` | `WARN` | Traefik log verbosity. |
 | `--reserved-worker-labels LIST` | `PLANE_RESERVED_WORKER_LABELS` | comma-separated labels | `console,api,www,mail,smtp,imap,pop,auth,admin,status,traefik,dashboard,hooks` | One-label names that workers may not claim under the worker base domain. |
 
@@ -172,8 +174,8 @@ See [TLS certificates](/docker/tls-certificates/) for how certificates are issue
 | `--verbose`, `-v` | `OPENFLARE_INSTALLER_VERBOSE` | boolean | `0` | Print extra `debug:` lines. |
 | `--installer-version` | none | flag | n/a | Print the installer's build identifier and exit. |
 | `--help`, `-h` | none | flag | n/a | Print usage and exit. |
-| `--host-change-backup MODE` | none | `stop` or `live` | `stop` | Back up Standalone container volumes before a host-level change (trust-mode/runtime switch): with the app stopped at rest, or live. |
-| `--skip-host-change-backup` | none | flag | n/a | Skip that backup; requires confirmation and is called out in the final summary. |
+| `--host-change-backup MODE` | `OPENFLARE_HOST_CHANGE_BACKUP_MODE` | `stop` or `live` | `stop` | Back up Standalone container volumes before a host-level change (trust-mode/runtime switch): with the app stopped at rest, or live. |
+| `--skip-host-change-backup` | `OPENFLARE_SKIP_HOST_CHANGE_BACKUP=1` | boolean | `0` | Skip that backup; requires confirmation and is called out in the final summary. |
 | `--config FILE` | none | file path | none | Replay non-secret answers from a dotenv-syntax file. Secrets in the file are refused; supply them via environment or prompt. |
 | `--repair-updater` | none | flag | n/a | Repair only the updater container using this installer's embedded release tag, then exit. |
 | `doctor`, `--doctor` | none | subcommand/flag | n/a | Read-only post-install health report (DNS, TLS, edge/cell/plane links, backups, clock, disk, memory, containers); exits 1 on FAIL. Takes `--install-dir`, `--config-root`, `--env-file`. |

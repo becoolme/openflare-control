@@ -33,6 +33,12 @@ begin
   end if;
 end $$;
 
+-- Last successful authenticated desired-state poll by the cell controller,
+-- whether it received the signed envelope (200) or a not-modified response
+-- (304). Null until the first poll. The write is throttled so frequent polls
+-- update the row at most once per short interval.
+alter table plane_cells add column if not exists last_poll_at timestamptz;
+
 -- Edge-registry of where a cell's of-host ingress is reachable
 -- ("host:port" entries, overlay or private-network addresses). The plane
 -- never dials these itself — the sync model is strictly cell-pull — so this

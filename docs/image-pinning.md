@@ -416,7 +416,7 @@ implemented end to end:
      ofctl
    ```
 
-   The documented one-liner `curl -fsSL .../releases/latest/download/install | sh`
+   The documented one-liner `curl -fsSL .../releases/latest/download/install | sudo -E sh`
    is trust-on-first-use for the bootstrap script itself: it executes over
    TLS before the checks above can run, because the verification logic is
    part of the payload being executed, and `latest` moves at publish time.
@@ -432,7 +432,7 @@ implemented end to end:
      --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main \
      --certificate-oidc-issuer https://token.actions.githubusercontent.com \
      install
-   OPENFLARE_VERSION=$tag sh install
+   OPENFLARE_VERSION=$tag sudo -E sh install
    ```
 
    The workflow signs only when dispatched from the default branch after
