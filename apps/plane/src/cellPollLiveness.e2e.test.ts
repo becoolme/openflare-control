@@ -102,14 +102,11 @@ maybe('cell desired poll liveness (real Postgres)', () => {
     expect(row.lastPollAt).not.toBeNull()
     expect(row.lastPollAt!.getTime()).toBeGreaterThanOrEqual(startedAt - 1_000)
     expect(row.lastPollAt!.getTime()).toBeLessThanOrEqual(finishedAt + 1_000)
+    const expected = row.lastPollAt!.toISOString()
 
     const detail = await app.request(`/api/v1/cells/${cell}`, { headers: adminAuth })
     expect(detail.status).toBe(200)
-    const detailBody = (await detail.json()).data
-    const expected = detailBody.lastPollAt
-    expect(typeof expected).toBe('string')
-    expect(new Date(expected).getTime()).toBeGreaterThanOrEqual(startedAt - 1_000)
-    expect(new Date(expected).getTime()).toBeLessThanOrEqual(finishedAt + 1_000)
+    expect((await detail.json()).data.lastPollAt).toBe(expected)
     const list = await app.request('/api/v1/cells', { headers: adminAuth })
     expect(list.status).toBe(200)
     const listed = (await list.json()).data.cells.find(
@@ -175,10 +172,7 @@ maybe('cell desired poll liveness (real Postgres)', () => {
     const cell = `poll-key-${suffix}`
     await provisionCell(cell)
     expect((await poll(cell)).status).toBe(200)
-    const adminDetail = await app.request(`/api/v1/cells/${cell}`, { headers: adminAuth })
-    expect(adminDetail.status).toBe(200)
-    const expected = (await adminDetail.json()).data.lastPollAt
-    expect(typeof expected).toBe('string')
+    const expected = (await cellRow(cell)).lastPollAt!.toISOString()
 
     const created = await app.request('/api/v1/api-keys', {
       method: 'POST',
