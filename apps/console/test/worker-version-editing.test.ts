@@ -1,4 +1,4 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   computed,
@@ -16,6 +16,8 @@ import BindingsPage from '~/pages/workers/[name]/bindings.vue'
 import CronPage from '~/pages/workers/[name]/cron.vue'
 import WorkerDetailPage from '~/pages/workers/[name].vue'
 import { workerPath } from '~/utils/workerPath'
+
+enableAutoUnmount(afterEach)
 
 const UiButtonStub = defineComponent({
   name: 'UiButton',
