@@ -100,6 +100,8 @@ describe('worker cron manual run refresh', () => {
     await flushPromises()
     await buttonWith(wrapper, 'Run now')!.trigger('click')
     await flushPromises()
+    await buttonWith(wrapper, 'Confirm production run')!.trigger('click')
+    await flushPromises()
     expect(wrapper.text()).toContain('cron endpoint down')
     expect(wrapper.findAll('button').some((b) => b.text() === 'Retry')).toBe(false)
     expect(fail).toBe(true)
