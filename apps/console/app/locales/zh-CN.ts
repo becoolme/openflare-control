@@ -2048,7 +2048,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'runtimeSettings.help.smtp.port': 'SMTP 服务器端口。常见值为 25、465 和 587。',
   'runtimeSettings.help.smtp.from': '外发邮件中显示的信封和标头发件人。',
   'runtimeSettings.help.smtp.user': 'SMTP 身份验证用户名。无需身份验证的中继可留空。',
-  'runtimeSettings.help.smtp.pass': 'SMTP 身份验证密码。留空则保留已保存的密码。',
+  'runtimeSettings.help.smtp.pass': 'SMTP 身份验证密码。不需要密码或要保留已保存的密码时留空。',
   'runtimeSettings.help.smtp.secure': '从初始连接开始使用隐式 TLS。',
   'runtimeSettings.help.smtp.requireTls': '关闭隐式 TLS 时，身份验证前要求使用 STARTTLS。',
   'runtimeSettings.help.privacy.clientIpMode':

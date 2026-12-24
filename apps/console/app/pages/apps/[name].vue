@@ -140,7 +140,7 @@ const { copy } = useCopy()
 .app-tab-group {
   display: flex;
   flex-direction: column;
-  min-width: 0;
+  flex: 0 0 auto;
 }
 .app-tab-group + .app-tab-group {
   margin-left: 10px;

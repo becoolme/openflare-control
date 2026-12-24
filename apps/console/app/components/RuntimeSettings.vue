@@ -68,7 +68,9 @@ function fieldHelpKey(field: Field): string {
 }
 function fieldHelp(field: Field): string {
   const key = fieldHelpKey(field)
-  return key ? t(key) : ''
+  if (!key) return ''
+  const message = t(key)
+  return message === key ? '' : message
 }
 function fieldRange(field: Field): string {
   if (field.kind !== 'number' || field.min === undefined || field.max === undefined) return ''

@@ -44,6 +44,7 @@ let buildSettingsError: string | null = null
 // `/apps/new` opens the image form only once a source is chosen.
 let routeQuery: Record<string, string> = {}
 let principalKind: 'admin' | 'member' | null = 'admin'
+let initialActiveTeam: string | null = 'team-1'
 
 const container = {
   name: 'api',
@@ -71,6 +72,7 @@ beforeEach(() => {
   buildSettingsError = null
   routeQuery = { team: 'team-1', source: 'image' }
   principalKind = 'admin'
+  initialActiveTeam = 'team-1'
   for (const [name, value] of Object.entries({
     computed,
     ref,
@@ -95,7 +97,7 @@ beforeEach(() => {
       signOut: vi.fn(),
     }),
     useTeamSelection: () => ({
-      activeTeam: ref('team-1'),
+      activeTeam: ref(initialActiveTeam),
       teams: ref([{ teamId: 'team-1', name: 'Team 1' }]),
       refresh: vi.fn(),
     }),
@@ -419,6 +421,18 @@ describe('new standalone container wizard', () => {
       expect.anything(),
       expect.objectContaining({ method: 'POST' })
     )
+  })
+
+  it('explains why Create app is disabled while no team is selected', async () => {
+    initialActiveTeam = null
+    routeQuery = { source: 'image' }
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+
+    expect(w.get('#app-create-disabled-reason').text()).toContain('Select a cell and team first')
+    const submit = w.findAll('button').find((button) => button.text().includes('Create app'))!
+    expect(submit.attributes('disabled')).toBeDefined()
+    expect(submit.attributes('aria-describedby')).toBe('app-create-disabled-reason')
   })
 
   it('warns when the cell does not support apps', async () => {

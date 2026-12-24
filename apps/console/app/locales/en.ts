@@ -2141,7 +2141,7 @@ export const en = {
   'runtimeSettings.help.smtp.user':
     'SMTP authentication username. Leave blank for unauthenticated relays.',
   'runtimeSettings.help.smtp.pass':
-    'SMTP authentication password. Leave blank to keep the saved password.',
+    'SMTP authentication password. Leave blank when no password is needed or to keep the saved password.',
   'runtimeSettings.help.smtp.secure': 'Use implicit TLS from the initial connection.',
   'runtimeSettings.help.smtp.requireTls':
     'Require STARTTLS before authenticating when implicit TLS is off.',

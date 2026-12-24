@@ -93,3 +93,34 @@ it('separates a trailing unit from the server label and links it to the field he
   )
   wrapper.unmount()
 })
+
+it('omits help for a server field the console does not know yet', async () => {
+  const principal = ref({ kind: 'admin' as const })
+  const api = vi.fn().mockResolvedValue({
+    groups: [
+      {
+        id: 'smtp',
+        title: 'Outgoing mail',
+        revision: 1,
+        fields: [{ key: 'futureField', label: 'Future field', kind: 'text', value: '' }],
+      },
+    ],
+  })
+  for (const [key, value] of Object.entries({
+    ref,
+    watch,
+    computed,
+    useAction,
+    consoleApi: api,
+    useToasts: () => ({ ok: vi.fn(), err: vi.fn() }),
+    useConsoleAuth: () => ({ principal, legacyBasicAuth: ref(false) }),
+  }))
+    vi.stubGlobal(key, value)
+  const wrapper = mount(RuntimeSettings, { global: { stubs: { UiButton: true } } })
+  await flushPromises()
+
+  expect(wrapper.find('.setting-help').exists()).toBe(false)
+  expect(wrapper.text()).not.toContain('runtimeSettings.help.smtp.futureField')
+  expect(wrapper.get('input').attributes('aria-describedby')).toBeUndefined()
+  wrapper.unmount()
+})
