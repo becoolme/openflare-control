@@ -215,7 +215,7 @@ deliberately moving/removing the existing env file before a fresh install.
 
 Operator subcommands are forwarded to ofctl: install, status, doctor, start,
 stop, restart, logs, upgrade, rollback, config, backup, restore,
-repair-updater and uninstall.
+repair-updater, ext and uninstall.
 USAGE
 }
 

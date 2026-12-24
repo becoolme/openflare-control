@@ -54,9 +54,15 @@ export function sealedSecretFormat(stored: string): SealedSecretFormat {
 
 export interface SecretsCipher {
   encrypt(plaintext: string, context: SecretEncryptionContext): string
+  /** Binary form of {@link encrypt}; the stored bytes are the same ASCII
+   * `enc:v2` envelope, suitable for a bytea column. */
+  encryptBytes(plaintext: Uint8Array, context: SecretEncryptionContext): Buffer
   /** Decrypt a current v2 value for exactly its owning table, row and column.
    * Plaintext and v1 values are migration input, not valid stored data. */
   decrypt(stored: string, context: SecretEncryptionContext): string
+  /** Binary form of {@link decrypt} for opaque bytea values. Unlike the
+   * string decoder it never passes the plaintext through UTF-8. */
+  decryptBytes(stored: Uint8Array, context: SecretEncryptionContext): Buffer
   /** Explicit upgrade-only decoder for `enc:v1:` and pre-encryption plaintext.
    * It exists so the boot migration can reseal rows; normal feature code must
    * use `decrypt` and therefore fail closed outside that migration. */
@@ -121,11 +127,34 @@ export function createSecretsCipher(secretsKey: string): SecretsCipher {
     tag: Buffer,
     body: Buffer,
     aad?: Buffer
-  ): string => {
+  ): Buffer => {
     const decipher = createDecipheriv('aes-256-gcm', key, iv)
     if (aad) decipher.setAAD(aad)
     decipher.setAuthTag(tag)
-    return Buffer.concat([decipher.update(body), decipher.final()]).toString('utf8')
+    return Buffer.concat([decipher.update(body), decipher.final()])
+  }
+  const decryptV2 = (stored: string, context: SecretEncryptionContext): Buffer => {
+    const format = sealedSecretFormat(stored)
+    if (format === null) throw new SecretDecryptionError('unsealed secret value')
+    if (format === 'v1')
+      throw new SecretDecryptionError('enc:v1 secret value outside the boot migration')
+    const [iv, tag, body] = parseSecret(stored, V2_PREFIX)
+    try {
+      return decryptParts(v2Key, iv, tag, body, contextAad(context))
+    } catch (error) {
+      if (error instanceof SecretDecryptionError) throw error
+      throw new SecretDecryptionError()
+    }
+  }
+  const encryptV2 = (plaintext: Uint8Array, context: SecretEncryptionContext): Buffer => {
+    const iv = randomBytes(12)
+    const cipher = createCipheriv('aes-256-gcm', v2Key, iv)
+    cipher.setAAD(contextAad(context))
+    const body = Buffer.concat([cipher.update(plaintext), cipher.final()])
+    return Buffer.from(
+      `${V2_PREFIX}${iv.toString('base64')}:${cipher.getAuthTag().toString('base64')}:${body.toString('base64')}`,
+      'utf8'
+    )
   }
   return {
     hmacSha256Hex(domain, message) {
@@ -141,33 +170,25 @@ export function createSecretsCipher(secretsKey: string): SecretsCipher {
       return createHmac('sha256', hk).update(message, 'utf8').digest('hex')
     },
     encrypt(plaintext, context) {
-      const iv = randomBytes(12)
-      const cipher = createCipheriv('aes-256-gcm', v2Key, iv)
-      cipher.setAAD(contextAad(context))
-      const body = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()])
-      return `${V2_PREFIX}${iv.toString('base64')}:${cipher.getAuthTag().toString('base64')}:${body.toString('base64')}`
+      return encryptV2(Buffer.from(plaintext, 'utf8'), context).toString('utf8')
+    },
+    encryptBytes(plaintext, context) {
+      return encryptV2(plaintext, context)
     },
     isEncrypted(stored) {
       return stored.startsWith(V2_PREFIX)
     },
     decrypt(stored, context) {
-      const format = sealedSecretFormat(stored)
-      if (format === null) throw new SecretDecryptionError('unsealed secret value')
-      if (format === 'v1')
-        throw new SecretDecryptionError('enc:v1 secret value outside the boot migration')
-      const [iv, tag, body] = parseSecret(stored, V2_PREFIX)
-      try {
-        return decryptParts(v2Key, iv, tag, body, contextAad(context))
-      } catch (error) {
-        if (error instanceof SecretDecryptionError) throw error
-        throw new SecretDecryptionError()
-      }
+      return decryptV2(stored, context).toString('utf8')
+    },
+    decryptBytes(stored, context) {
+      return decryptV2(Buffer.from(stored).toString('utf8'), context)
     },
     decryptLegacyForMigration(stored) {
       if (!stored.startsWith(V1_PREFIX)) return stored
       const [iv, tag, body] = parseSecret(stored, V1_PREFIX)
       try {
-        return decryptParts(v1Key, iv, tag, body)
+        return decryptParts(v1Key, iv, tag, body).toString('utf8')
       } catch (error) {
         if (error instanceof SecretDecryptionError) throw error
         throw new SecretDecryptionError()

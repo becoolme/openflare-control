@@ -270,7 +270,8 @@ describe('ux feedback: pages', () => {
   it('puts a Retry button next to the apps list error', () => {
     const s = src('app/pages/apps/index.vue')
     expect(s).toContain('{ data, pending, error, refresh }')
-    expect(s).toContain('<UiErrorState :error="error" :retry="refresh" />')
+    expect(s).toContain('state="error"')
+    expect(s).toContain('@retry="refresh()"')
   })
 
   it('surfaces a team-list failure next to the registry team selector', () => {

@@ -160,9 +160,13 @@ console so the new hashes are collected.
 
 Settings → **Users** lists console users and pending invitations. Owners
 and admins create and revoke invitations (optionally with a team grant for a
-member) and issue an
-administrator password-reset link for a user. A new link is shown once, in a
-dialog that keeps it only in the page's memory; it is not listed again.
+member), issue an administrator password-reset link for a user, change a
+user's role, disable or enable an account, edit its email or display name,
+and rename its login. Role changes, disabling, renaming and password-reset
+links confirm first; changing your own role, changing the last enabled
+owner's role, and disabling yourself or the last enabled owner are warned
+about or blocked. A new link is shown once, in a dialog that keeps it only in
+the page's memory; it is not listed again.
 
 The signed-out pages are `/setup` (first-run owner setup), `/forgot-password`,
 `/invite/<token>` and `/reset-password/<token>`. Any single-segment token

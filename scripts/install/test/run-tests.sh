@@ -11718,6 +11718,45 @@ test_ofctl_backup_delegates_to_plane() {
   fi
 }
 
+test_ofctl_ext_config_set_streams_file() {
+  test_begin 'ofctl ext config set streams exact file bytes into the plane container'
+  local root
+  root=$(test_ofctl_fixture_installation ofctl-ext-config)
+  local source="$root/ext-config.bin"
+  # NUL, non-UTF8 and newline bytes must survive exactly: shell variables never
+  # carry the upload body.
+  printf 'a\0b\377c\n' >"$source"
+  local out
+  out=$(
+    ROOT=$root
+    ofctl_begin_mutation() { return 0; }
+    compose_container_for_service() { printf 'ctr-plane'; }
+    installer_controlled_docker() {
+      if [[ $1 == exec && $2 == -i && $3 == ctr-plane && $4 == node && $5 == -e ]]; then
+        printf '%s|%s|%s\n' "$7" "$8" "$9" >"$ROOT/docker-args"
+        cat >"$ROOT/stdin-capture"
+        printf '{"extensionId":"ext-one","key":"cfg","revision":"3","contentType":"application/x-test","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","bytes":"6"}\n'
+        return 0
+      fi
+      return 1
+    }
+    ofctl_cmd_ext config set ext-one cfg --file "$ROOT/ext-config.bin" \
+      --content-type application/x-test --config-root "$ROOT/config" --env-file "$ROOT/config/.env"
+  )
+  assert_eq 'extension config ext-one/cfg stored at revision 3 (6 bytes, sha256 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)' "$out" \
+    'ext config set reports the stored revision and size' || return 1
+  assert_eq 'ext-one|cfg|application/x-test' "$(cat "$root/docker-args")" \
+    'ext config set passes id, key and content type to the plane helper' || return 1
+  cmp -s "$source" "$root/stdin-capture" || {
+    test_fail 'ext config set changed the binary upload bytes'
+    return 1
+  }
+
+  local big="$root/too-large.bin"
+  dd if=/dev/zero of="$big" bs=65537 count=1 >/dev/null 2>&1
+  expect_failure_with '64 KiB' ofctl_cmd_ext config set ext-one cfg --file "$big" || return 1
+}
+
 write_restore_fixture_archive() {
   local dir=$1
   mkdir -p "$dir/payload/state" "$dir/payload/bundles" "$dir/payload/assets"
@@ -12686,6 +12725,7 @@ INSTALLER_TESTS=(
   test_ofctl_json_field_parsing
   test_ofctl_config_get_and_set
   test_ofctl_backup_delegates_to_plane
+  test_ofctl_ext_config_set_streams_file
   test_ofctl_restore_prepare_and_confirm
   test_ofctl_restore_script_trust_boundary
   test_ofctl_purge_guard_and_confirmation

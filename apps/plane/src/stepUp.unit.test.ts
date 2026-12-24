@@ -89,6 +89,8 @@ const RECOMMENDED_GRACE = [
   'containers.secret.delete',
   'secrets_store.secret.set',
   'secrets_store.secret.delete',
+  'extension_config.set',
+  'extension_config.delete',
   'r2.s3_token.create',
   'r2.s3_token.revoke',
   'registry_credentials.create',

@@ -293,10 +293,10 @@ async function submitDelete() {
         <thead><tr><th>{{ t('workflows.table.workflow') }}</th><th>{{ t('workers.table.worker') }}</th><th>{{ t('workflows.table.class') }}</th><th style="text-align: right">{{ t('workflows.instances') }}</th><th style="text-align: right">{{ t('workflows.table.storage') }}</th><th style="text-align: right">{{ t('workflows.ops') }}</th><th style="text-align: right">{{ t('workflows.table.pending') }}</th><th>{{ t('workflows.table.sampled') }}</th><th>{{ t('workflows.table.admission') }}</th><th></th></tr></thead>
         <tbody>
           <UiSkeletonRows v-if="listLoading" :cols="10" :label="t('workflows.loading')" />
-          <tr v-else-if="error"><td colspan="10" style="padding: 12px 14px"><UiErrorState :error="error" :retry="refresh" /></td></tr>
-          <tr v-else-if="workflows.length === 0"><td colspan="10" class="muted" style="padding: 18px">{{ t('workflows.empty') }}</td></tr>
-          <UiNoMatchesRow v-else-if="filtered.length === 0" :colspan="10" @clear="query = ''" />
-          <tr v-for="w in filtered" :key="w.workflowId" @contextmenu="openRowMenu($event, w)">
+          <UiListState v-else-if="error" state="error" :colspan="10" :error="error" @retry="refresh()" />
+          <UiListState v-else-if="workflows.length === 0" state="empty" :colspan="10" :message="t('workflows.empty')" />
+          <UiListState v-else-if="filtered.length === 0" state="nomatch" :colspan="10" @clear="query = ''" />
+          <tr v-for="w in (error ? [] : filtered)" :key="w.workflowId" @contextmenu="openRowMenu($event, w)">
             <td><div class="nm"><NuxtLink :to="`/workflows/${encodeURIComponent(w.name)}?workerId=${encodeURIComponent(w.workerId)}`">{{ w.name }}</NuxtLink></div><div class="sm">{{ w.workflowId }}</div></td>
             <td><span class="wk">{{ w.workerId }}</span></td>
             <td class="num muted">{{ w.className }}</td>

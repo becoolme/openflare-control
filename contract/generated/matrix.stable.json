@@ -715,6 +715,10 @@
     {"adapter":"derivedOperationParser","base":{"purgeVolumes":"1"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"values":["1","true"]},"defaulted":false,"nullable":false,"optional":true,"path":"purgeVolumes","type":"enum","values":["1","true"]},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.DELETE_api_v1_cells_cellId_teams_teamId_containers_name.query.purgeVolumes.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}","operationPart":"query","owner":"derived-zod-surface","path":"purgeVolumes","status":"supported","surface":"zod-operation-query"},
     {"adapter":"derivedOperationParser","base":{"purgeVolumes":"1"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"values":["1","true"]},"defaulted":false,"nullable":false,"optional":true,"path":"purgeVolumes","type":"enum","values":["1","true"]},"expect":{"outcome":"accept","presence":"absent"},"id":"derived.operation.DELETE_api_v1_cells_cellId_teams_teamId_containers_name.query.purgeVolumes.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}","operationPart":"query","owner":"derived-zod-surface","path":"purgeVolumes","status":"supported","surface":"zod-operation-query"},
     {"adapter":"derivedOperationParser","base":{"purgeVolumes":"1"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"values":["1","true"]},"defaulted":false,"nullable":false,"optional":true,"path":"purgeVolumes","type":"enum","values":["1","true"]},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.DELETE_api_v1_cells_cellId_teams_teamId_containers_name.query.purgeVolumes.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}","operationPart":"query","owner":"derived-zod-surface","path":"purgeVolumes","status":"supported","surface":"zod-operation-query"},
+    {"adapter":"derivedOperationParser","base":{"revision":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:custom":true,"pattern":"^(0|[1-9][0-9]{0,9})$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"revision","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.DELETE_api_v1_system_extensions_id_config_key.query.revision.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"DELETE /api/v1/system/extensions/{id}/config/{key}","operationPart":"query","owner":"derived-zod-surface","path":"revision","status":"supported","surface":"zod-operation-query"},
+    {"adapter":"derivedOperationParser","base":{"revision":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:custom":true,"pattern":"^(0|[1-9][0-9]{0,9})$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"revision","type":"string"},"expect":{"outcome":"reject","reason":"required-omitted"},"id":"derived.operation.DELETE_api_v1_system_extensions_id_config_key.query.revision.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"DELETE /api/v1/system/extensions/{id}/config/{key}","operationPart":"query","owner":"derived-zod-surface","path":"revision","status":"supported","surface":"zod-operation-query"},
+    {"adapter":"derivedOperationParser","base":{"revision":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:custom":true,"pattern":"^(0|[1-9][0-9]{0,9})$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"revision","type":"string"},"expect":{"outcome":"reject","reason":"pattern"},"id":"derived.operation.DELETE_api_v1_system_extensions_id_config_key.query.revision.pattern-negative","input":{"expectReject":true,"kind":"invalid","label":"pattern-negative","reason":"pattern","value":"not valid!"},"kind":"derived-parser-input","layer":"structure","operationKey":"DELETE /api/v1/system/extensions/{id}/config/{key}","operationPart":"query","owner":"derived-zod-surface","path":"revision","status":"supported","surface":"zod-operation-query"},
+    {"adapter":"derivedOperationParser","base":{"revision":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:custom":true,"pattern":"^(0|[1-9][0-9]{0,9})$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"revision","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.DELETE_api_v1_system_extensions_id_config_key.query.revision.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"DELETE /api/v1/system/extensions/{id}/config/{key}","operationPart":"query","owner":"derived-zod-surface","path":"revision","status":"supported","surface":"zod-operation-query"},
     {"adapter":"derivedOperationParser","base":{"action":"console.contract_probe","actor":"valid","actorKind":"admin","cursor":"1","format":"csv","limit":1,"outcome":"success","resource":"valid","since":"2025-01-01T00:00:00Z","team":"valid-name","until":"2025-01-01T00:00:00Z"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9_.]{1,120}(\\.\\*)?$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":true,"path":"action","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.GET_api_v1_audit_events.query.action.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/audit-events","operationPart":"query","owner":"derived-zod-surface","path":"action","status":"supported","surface":"zod-operation-query"},
     {"adapter":"derivedOperationParser","base":{"action":"console.contract_probe","actor":"valid","actorKind":"admin","cursor":"1","format":"csv","limit":1,"outcome":"success","resource":"valid","since":"2025-01-01T00:00:00Z","team":"valid-name","until":"2025-01-01T00:00:00Z"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9_.]{1,120}(\\.\\*)?$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":true,"path":"action","type":"string"},"expect":{"outcome":"accept","presence":"absent"},"id":"derived.operation.GET_api_v1_audit_events.query.action.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/audit-events","operationPart":"query","owner":"derived-zod-surface","path":"action","status":"supported","surface":"zod-operation-query"},
     {"adapter":"derivedOperationParser","base":{"action":"console.contract_probe","actor":"valid","actorKind":"admin","cursor":"1","format":"csv","limit":1,"outcome":"success","resource":"valid","since":"2025-01-01T00:00:00Z","team":"valid-name","until":"2025-01-01T00:00:00Z"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9_.]{1,120}(\\.\\*)?$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":true,"path":"action","type":"string"},"expect":{"outcome":"reject","reason":"pattern"},"id":"derived.operation.GET_api_v1_audit_events.query.action.pattern-negative","input":{"expectReject":true,"kind":"invalid","label":"pattern-negative","reason":"pattern","value":"not valid!"},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/audit-events","operationPart":"query","owner":"derived-zod-surface","path":"action","status":"supported","surface":"zod-operation-query"},
@@ -6898,6 +6902,10 @@
     {"adapter":"derivedOperationParser","base":{"enabled":true,"maxExpiryDays":1,"maxKeysPerMember":1},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"integer":true,"maximum":100,"maximumInclusive":true,"minimum":1,"minimumInclusive":true,"numberFormat":"safeint"},"defaulted":false,"nullable":false,"optional":true,"path":"maxKeysPerMember","type":"number"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.PUT_api_v1_member_api_keys_policy.body.maxKeysPerMember.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"PUT /api/v1/member-api-keys/policy","operationPart":"body","owner":"derived-zod-surface","path":"maxKeysPerMember","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"enabled":true,"maxExpiryDays":1,"maxKeysPerMember":1},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"integer":true,"maximum":100,"maximumInclusive":true,"minimum":1,"minimumInclusive":true,"numberFormat":"safeint"},"defaulted":false,"nullable":false,"optional":true,"path":"maxKeysPerMember","type":"number"},"expect":{"outcome":"accept","presence":"absent"},"id":"derived.operation.PUT_api_v1_member_api_keys_policy.body.maxKeysPerMember.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"PUT /api/v1/member-api-keys/policy","operationPart":"body","owner":"derived-zod-surface","path":"maxKeysPerMember","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"enabled":true,"maxExpiryDays":1,"maxKeysPerMember":1},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"integer":true,"maximum":100,"maximumInclusive":true,"minimum":1,"minimumInclusive":true,"numberFormat":"safeint"},"defaulted":false,"nullable":false,"optional":true,"path":"maxKeysPerMember","type":"number"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.PUT_api_v1_member_api_keys_policy.body.maxKeysPerMember.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":"1"},"kind":"derived-parser-input","layer":"structure","operationKey":"PUT /api/v1/member-api-keys/policy","operationPart":"body","owner":"derived-zod-surface","path":"maxKeysPerMember","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"revision":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:custom":true,"pattern":"^(0|[1-9][0-9]{0,9})$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"revision","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.PUT_api_v1_system_extensions_id_config_key.query.revision.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"PUT /api/v1/system/extensions/{id}/config/{key}","operationPart":"query","owner":"derived-zod-surface","path":"revision","status":"supported","surface":"zod-operation-query"},
+    {"adapter":"derivedOperationParser","base":{"revision":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:custom":true,"pattern":"^(0|[1-9][0-9]{0,9})$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"revision","type":"string"},"expect":{"outcome":"reject","reason":"required-omitted"},"id":"derived.operation.PUT_api_v1_system_extensions_id_config_key.query.revision.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"PUT /api/v1/system/extensions/{id}/config/{key}","operationPart":"query","owner":"derived-zod-surface","path":"revision","status":"supported","surface":"zod-operation-query"},
+    {"adapter":"derivedOperationParser","base":{"revision":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:custom":true,"pattern":"^(0|[1-9][0-9]{0,9})$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"revision","type":"string"},"expect":{"outcome":"reject","reason":"pattern"},"id":"derived.operation.PUT_api_v1_system_extensions_id_config_key.query.revision.pattern-negative","input":{"expectReject":true,"kind":"invalid","label":"pattern-negative","reason":"pattern","value":"not valid!"},"kind":"derived-parser-input","layer":"structure","operationKey":"PUT /api/v1/system/extensions/{id}/config/{key}","operationPart":"query","owner":"derived-zod-surface","path":"revision","status":"supported","surface":"zod-operation-query"},
+    {"adapter":"derivedOperationParser","base":{"revision":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:custom":true,"pattern":"^(0|[1-9][0-9]{0,9})$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"revision","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.PUT_api_v1_system_extensions_id_config_key.query.revision.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"PUT /api/v1/system/extensions/{id}/config/{key}","operationPart":"query","owner":"derived-zod-surface","path":"revision","status":"supported","surface":"zod-operation-query"},
     {"adapter":"derivedOperationParser","base":{"enabled":true,"revision":0},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":true,"optional":false,"path":"enabled","type":"boolean"},"expect":{"outcome":"accept","presence":"keep-null"},"id":"derived.operation.PUT_api_v1_system_features_id.body.enabled.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"PUT /api/v1/system/features/{id}","operationPart":"body","owner":"derived-zod-surface","path":"enabled","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"enabled":true,"revision":0},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":true,"optional":false,"path":"enabled","type":"boolean"},"expect":{"outcome":"reject","reason":"required-omitted"},"id":"derived.operation.PUT_api_v1_system_features_id.body.enabled.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"PUT /api/v1/system/features/{id}","operationPart":"body","owner":"derived-zod-surface","path":"enabled","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"enabled":true,"revision":0},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":true,"optional":false,"path":"enabled","type":"boolean"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.PUT_api_v1_system_features_id.body.enabled.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"PUT /api/v1/system/features/{id}","operationPart":"body","owner":"derived-zod-surface","path":"enabled","status":"supported","surface":"zod-operation-body"},
@@ -15804,6 +15812,174 @@
               "save": "batch"
             }
           ]
+        }
+      ],
+      "schemaVersion": 1,
+      "version": 1
+    },
+    {
+      "file": "extension-configs.v1.json",
+      "id": "extension-configs",
+      "inputCoverage": [
+        {
+          "basis": {
+            "kind": "reviewed-product-contract"
+          },
+          "evidence": "apps/plane/src/extensionConfigs.e2e.test.ts proves create-only revision zero, stale-write conflict, successful compare-and-swap replacement and the exact 64 KiB boundary through real HTTP against Postgres.",
+          "fields": [
+            "revision"
+          ],
+          "io": "query",
+          "method": "PUT",
+          "operation": "extension-configs.value.put",
+          "owner": "extension-configs",
+          "path": "/api/v1/system/extensions/{id}/config/{key}"
+        },
+        {
+          "basis": {
+            "kind": "reviewed-product-contract"
+          },
+          "evidence": "apps/plane/src/extensionConfigs.e2e.test.ts proves a stale delete is refused with 409 and the matching revision deletes the row through real HTTP against Postgres.",
+          "fields": [
+            "revision"
+          ],
+          "io": "query",
+          "method": "DELETE",
+          "operation": "extension-configs.value.delete",
+          "owner": "extension-configs",
+          "path": "/api/v1/system/extensions/{id}/config/{key}"
+        },
+        {
+          "basis": {
+            "kind": "reviewed-product-contract"
+          },
+          "evidence": "apps/plane/src/extensionConfigs.e2e.test.ts proves a credential naming another extension in extensionId is refused with 403 and the owning credential reads its own values.",
+          "fields": [
+            "extensionId"
+          ],
+          "io": "query",
+          "method": "GET",
+          "operation": "extension-configs.internal.get",
+          "owner": "extension-configs",
+          "path": "/api/internal/extensions/config"
+        }
+      ],
+      "operations": [
+        {
+          "basis": {
+            "kind": "reviewed-product-contract"
+          },
+          "description": "Owner/admin metadata read for one opaque extension configuration value. The product API deliberately never returns the value bytes.",
+          "evidence": [
+            "apps/plane/src/extensionConfigs.e2e.test.ts"
+          ],
+          "id": "extension-configs.metadata.get",
+          "input": [],
+          "method": "GET",
+          "owner": "extension-configs",
+          "path": "/api/v1/system/extensions/{id}/config/{key}",
+          "source": "admin/extensionConfigs.ts#registerExtensionConfigs"
+        },
+        {
+          "basis": {
+            "kind": "reviewed-product-contract"
+          },
+          "description": "Owner/admin replacement of at most 64 KiB of opaque bytes. The raw request body is the exact value, its Content-Type is metadata, and revision zero means create-only.",
+          "evidence": [
+            "apps/plane/src/extensionConfigs.e2e.test.ts"
+          ],
+          "id": "extension-configs.value.put",
+          "input": [],
+          "method": "PUT",
+          "owner": "extension-configs",
+          "path": "/api/v1/system/extensions/{id}/config/{key}",
+          "source": "admin/extensionConfigs.ts#registerExtensionConfigs"
+        },
+        {
+          "basis": {
+            "kind": "reviewed-product-contract"
+          },
+          "description": "Owner/admin compare-and-swap deletion of one opaque extension configuration value.",
+          "evidence": [
+            "apps/plane/src/extensionConfigs.e2e.test.ts"
+          ],
+          "id": "extension-configs.value.delete",
+          "input": [],
+          "method": "DELETE",
+          "owner": "extension-configs",
+          "path": "/api/v1/system/extensions/{id}/config/{key}",
+          "source": "admin/extensionConfigs.ts#registerExtensionConfigs"
+        },
+        {
+          "basis": {
+            "kind": "reviewed-product-contract"
+          },
+          "description": "Extension credential-scoped read of that extension's configuration values. The extension id comes from the bound credential; an optional extensionId query must name the same extension, and values are returned base64-encoded with their metadata.",
+          "evidence": [
+            "apps/plane/src/extensionConfigs.e2e.test.ts"
+          ],
+          "id": "extension-configs.internal.get",
+          "input": [],
+          "method": "GET",
+          "owner": "extension-configs",
+          "path": "/api/internal/extensions/config",
+          "source": "internal/extensionConfigRoutes.ts#registerInternalExtensionConfigRoutes"
+        }
+      ],
+      "owner": "extension-configs",
+      "responseCoverage": [
+        {
+          "basis": {
+            "kind": "reviewed-product-contract"
+          },
+          "evidence": "apps/plane/src/extensionConfigs.e2e.test.ts reads back every metadata field through the real route and asserts that neither plaintext nor a value field appears in the product API response.",
+          "fields": [
+            "config.contentType",
+            "config.extensionId",
+            "config.key",
+            "config.revision",
+            "config.sizeBytes",
+            "config.sha256",
+            "config.updatedAt",
+            "config.updatedBy"
+          ],
+          "method": "GET",
+          "operation": "extension-configs.metadata.get",
+          "owner": "extension-configs",
+          "path": "/api/v1/system/extensions/{id}/config/{key}"
+        },
+        {
+          "basis": {
+            "kind": "reviewed-product-contract"
+          },
+          "evidence": "apps/plane/src/extensionConfigs.e2e.test.ts writes binary bytes through the real route, reads back every metadata field and verifies the sealed database bytes decrypt exactly to the uploaded value only on the owning extension's internal channel.",
+          "fields": [
+            "config.contentType",
+            "config.extensionId",
+            "config.key",
+            "config.revision",
+            "config.sizeBytes",
+            "config.sha256",
+            "config.updatedAt",
+            "config.updatedBy"
+          ],
+          "method": "PUT",
+          "operation": "extension-configs.value.put",
+          "owner": "extension-configs",
+          "path": "/api/v1/system/extensions/{id}/config/{key}"
+        },
+        {
+          "basis": {
+            "kind": "reviewed-product-contract"
+          },
+          "evidence": "apps/plane/src/extensionConfigs.e2e.test.ts asserts the deleted response and verifies that subsequent metadata and owning-extension reads no longer contain the key.",
+          "fields": [
+            "deleted"
+          ],
+          "method": "DELETE",
+          "operation": "extension-configs.value.delete",
+          "owner": "extension-configs",
+          "path": "/api/v1/system/extensions/{id}/config/{key}"
         }
       ],
       "schemaVersion": 1,
@@ -30396,6 +30572,66 @@
       "owner": "domains-tls",
       "path": "/api/v1/cells/{cellId}/certificates",
       "source": "admin/certificates.ts#registerCertificates"
+    },
+    {
+      "basis": {
+        "kind": "reviewed-product-contract"
+      },
+      "description": "Owner/admin metadata read for one opaque extension configuration value. The product API deliberately never returns the value bytes.",
+      "evidence": [
+        "apps/plane/src/extensionConfigs.e2e.test.ts"
+      ],
+      "id": "extension-configs.metadata.get",
+      "input": [],
+      "method": "GET",
+      "owner": "extension-configs",
+      "path": "/api/v1/system/extensions/{id}/config/{key}",
+      "source": "admin/extensionConfigs.ts#registerExtensionConfigs"
+    },
+    {
+      "basis": {
+        "kind": "reviewed-product-contract"
+      },
+      "description": "Owner/admin replacement of at most 64 KiB of opaque bytes. The raw request body is the exact value, its Content-Type is metadata, and revision zero means create-only.",
+      "evidence": [
+        "apps/plane/src/extensionConfigs.e2e.test.ts"
+      ],
+      "id": "extension-configs.value.put",
+      "input": [],
+      "method": "PUT",
+      "owner": "extension-configs",
+      "path": "/api/v1/system/extensions/{id}/config/{key}",
+      "source": "admin/extensionConfigs.ts#registerExtensionConfigs"
+    },
+    {
+      "basis": {
+        "kind": "reviewed-product-contract"
+      },
+      "description": "Owner/admin compare-and-swap deletion of one opaque extension configuration value.",
+      "evidence": [
+        "apps/plane/src/extensionConfigs.e2e.test.ts"
+      ],
+      "id": "extension-configs.value.delete",
+      "input": [],
+      "method": "DELETE",
+      "owner": "extension-configs",
+      "path": "/api/v1/system/extensions/{id}/config/{key}",
+      "source": "admin/extensionConfigs.ts#registerExtensionConfigs"
+    },
+    {
+      "basis": {
+        "kind": "reviewed-product-contract"
+      },
+      "description": "Extension credential-scoped read of that extension's configuration values. The extension id comes from the bound credential; an optional extensionId query must name the same extension, and values are returned base64-encoded with their metadata.",
+      "evidence": [
+        "apps/plane/src/extensionConfigs.e2e.test.ts"
+      ],
+      "id": "extension-configs.internal.get",
+      "input": [],
+      "method": "GET",
+      "owner": "extension-configs",
+      "path": "/api/internal/extensions/config",
+      "source": "internal/extensionConfigRoutes.ts#registerInternalExtensionConfigRoutes"
     },
     {
       "basis": {

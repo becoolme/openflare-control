@@ -41,6 +41,7 @@ import {
 import { alertRuleInput, alertRulePatch } from '../../metrics/userRules.js'
 import { settingsInput, settingsResponse } from '../../runtimeSettings.js'
 import { watchQuery } from '../../admin/watch.js'
+import { extensionConfigMutationQuery, extensionConfigView } from '../../admin/extensionConfigs.js'
 import { workerLabelFilterQuery } from '../../workerLabels.js'
 import {
   featureImpactResult,
@@ -302,6 +303,30 @@ export const platformContracts: Record<string, OperationContract> = {
     summary: 'Update a system settings group (admin only)',
     body: settingsInput,
     response: settingsResponse,
+  },
+  'GET /api/v1/system/extensions/:id/config/:key': {
+    summary: 'Read extension configuration metadata (owner/admin only)',
+    description:
+      'Returns only ownership metadata for one opaque extension configuration value. The value itself is never exposed by this product API.',
+    response: extensionConfigView,
+  },
+  'PUT /api/v1/system/extensions/:id/config/:key': {
+    summary: 'Write an opaque extension configuration value (owner/admin only)',
+    description:
+      'Stores at most 64 KiB of opaque bytes, encrypted at rest. The request body is the exact value; its Content-Type is stored as metadata. `revision=0` creates only, and a nonzero revision must match the current row. A stale revision answers 409 `OF_EXTENSION_CONFIG_CONFLICT`.',
+    query: extensionConfigMutationQuery,
+    rawBody: {
+      contentType: 'application/octet-stream',
+      description: 'Exact opaque configuration bytes, at most 64 KiB.',
+    },
+    response: extensionConfigView,
+  },
+  'DELETE /api/v1/system/extensions/:id/config/:key': {
+    summary: 'Delete an extension configuration value (owner/admin only)',
+    description:
+      'Deletes one value when `revision` matches the current row. A stale revision answers 409 `OF_EXTENSION_CONFIG_CONFLICT`.',
+    query: extensionConfigMutationQuery,
+    response: deleted,
   },
   'GET /api/v1/features': {
     summary: 'Resolve installation feature state',

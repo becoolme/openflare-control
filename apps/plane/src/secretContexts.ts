@@ -81,6 +81,8 @@ export const secretContexts = {
     context('plane_github_apps', key({ app_id: appId }), 'client_secret_enc'),
   runtimeSettingsPayload: (name: string) =>
     context('plane_runtime_settings', key({ name }), 'payload'),
+  extensionConfigValue: (extensionId: string, configKey: string) =>
+    context('plane_extension_configs', key({ extension_id: extensionId, key: configKey }), 'value'),
   postgresTlsCaPrivateKey: (id: string) =>
     context('plane_postgres_tls_ca', key({ id }), 'private_key'),
   oauthAuthorizationCodePrincipalCredential: (codeHash: string) =>
