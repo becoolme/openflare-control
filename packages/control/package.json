@@ -1,0 +1,51 @@
+{
+  "name": "openflare-control",
+  "version": "0.19.5",
+  "description": "Portable cell control plane for the OF Workers runtime: wire contract, ports, desired-state construction and signing",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./features": {
+      "types": "./dist/features.d.ts",
+      "default": "./dist/features.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "prepare": "pnpm run build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
+  },
+  "dependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^6.0.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@vitest/coverage-v8": "^5.1.2",
+    "fast-check": "^4.11.0",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/becoolme/openflare-control.git",
+    "directory": "packages/control"
+  },
+  "bugs": {
+    "url": "https://github.com/becoolme/openflare-control/issues"
+  },
+  "homepage": "https://github.com/becoolme/openflare-control#readme"
+}

@@ -1,0 +1,295 @@
+{
+  "schemaVersion": 1,
+  "id": "features",
+  "version": 1,
+  "owner": "features",
+  "operations": [
+    {
+      "id": "system.features.get",
+      "method": "GET",
+      "path": "/api/v1/features",
+      "owner": "features",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "source": "admin/features.ts#registerFeatures",
+      "input": [],
+      "evidence": ["apps/plane/src/featureFlags.e2e.test.ts"],
+      "description": "Resolved installation feature state. Administrators receive status, unavailable reason, stage, default, override marker and revision; member principals receive only the feature id and whether it is on."
+    },
+    {
+      "id": "system.features.impact",
+      "method": "GET",
+      "path": "/api/v1/system/features/{id}/impact",
+      "owner": "features",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "source": "admin/features.ts#registerFeatures",
+      "input": [],
+      "evidence": ["apps/plane/src/featureFlags.e2e.test.ts"],
+      "description": "Read-only preview of the impact of disabling one instance feature. The answer carries the freshly resolved feature, including the revision a compare-and-swap disable must send, and point-in-time counts of resources that keep running."
+    },
+    {
+      "id": "system.features.update",
+      "method": "PUT",
+      "path": "/api/v1/system/features/{id}",
+      "owner": "features",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "source": "admin/features.ts#registerFeatures",
+      "input": [],
+      "evidence": ["apps/plane/src/featureFlags.e2e.test.ts"],
+      "description": "Compare-and-swap one instance feature override. `enabled: null` clears the override; enabling evaluates registry dependencies, provisioning and capabilities and disabling returns an impact summary."
+    },
+    {
+      "id": "team.features.get",
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/features",
+      "owner": "features",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "source": "admin/features.ts#registerFeatures",
+      "input": [],
+      "evidence": ["apps/plane/src/featureFlags.e2e.test.ts"],
+      "description": "Resolved team feature state. Team owners and administrator-shaped callers receive status, instance ceiling, override marker and compare-and-swap revision; other team members receive only the effective feature id and on bit."
+    },
+    {
+      "id": "team.features.impact",
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/features/{id}/impact",
+      "owner": "features",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "source": "admin/features.ts#registerFeatures",
+      "input": [],
+      "evidence": ["apps/plane/src/featureFlags.e2e.test.ts"],
+      "description": "Read-only preview of disabling one team-scoped feature. Counts are limited to the team and the answer carries the fresh compare-and-swap revision."
+    },
+    {
+      "id": "team.features.update",
+      "method": "PUT",
+      "path": "/api/v1/teams/{teamId}/features/{id}",
+      "owner": "features",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "source": "admin/features.ts#registerFeatures",
+      "input": [],
+      "evidence": ["apps/plane/src/featureFlags.e2e.test.ts"],
+      "description": "Compare-and-swap one team feature override inside the instance ceiling. `enabled: null` clears the override; enabling evaluates the instance ceiling and disabling returns an impact summary."
+    }
+  ],
+  "inputCoverage": [
+    {
+      "operation": "system.features.update",
+      "method": "PUT",
+      "path": "/api/v1/system/features/{id}",
+      "owner": "features",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "io": "body",
+      "fields": ["enabled", "revision"],
+      "evidence": "apps/plane/src/featureFlags.e2e.test.ts"
+    },
+    {
+      "operation": "team.features.update",
+      "method": "PUT",
+      "path": "/api/v1/teams/{teamId}/features/{id}",
+      "owner": "features",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "io": "body",
+      "fields": ["enabled", "revision"],
+      "evidence": "apps/plane/src/featureFlags.e2e.test.ts"
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "system.features.get",
+      "method": "GET",
+      "path": "/api/v1/features",
+      "owner": "features",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "fields": [
+        "<root>",
+        "features[].id",
+        "features[].status",
+        "features[].reason.code",
+        "features[].reason.featureIds[]",
+        "features[].reason.check",
+        "features[].reason.missingKeys[]",
+        "features[].reason.cells[]",
+        "features[].overridden",
+        "features[].default",
+        "features[].stage",
+        "features[].revision"
+      ],
+      "evidence": "apps/plane/src/featureFlags.e2e.test.ts"
+    },
+    {
+      "operation": "system.features.impact",
+      "method": "GET",
+      "path": "/api/v1/system/features/{id}/impact",
+      "owner": "features",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "fields": [
+        "feature.id",
+        "feature.status",
+        "feature.reason.code",
+        "feature.reason.featureIds[]",
+        "feature.reason.check",
+        "feature.reason.missingKeys[]",
+        "feature.reason.cells[]",
+        "feature.overridden",
+        "feature.default",
+        "feature.stage",
+        "feature.revision",
+        "impact.message",
+        "impact.counts.existingApps",
+        "impact.counts.activeBuilds",
+        "impact.counts.activeBindings",
+        "impact.counts.livePreviews",
+        "impact.counts.registeredClients",
+        "impact.counts.existingQueues",
+        "impact.counts.existingHyperdrives",
+        "impact.counts.existingWorkflows",
+        "impact.counts.existingDurableObjectClasses",
+        "impact.counts.publicR2Buckets",
+        "impact.counts.existingD1Databases"
+      ],
+      "evidence": "apps/plane/src/featureFlags.e2e.test.ts"
+    },
+    {
+      "operation": "system.features.update",
+      "method": "PUT",
+      "path": "/api/v1/system/features/{id}",
+      "owner": "features",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "fields": [
+        "feature.id",
+        "feature.status",
+        "feature.reason.code",
+        "feature.reason.featureIds[]",
+        "feature.reason.check",
+        "feature.reason.missingKeys[]",
+        "feature.reason.cells[]",
+        "feature.overridden",
+        "feature.default",
+        "feature.stage",
+        "feature.revision",
+        "impact.message",
+        "impact.counts.existingApps",
+        "impact.counts.activeBuilds",
+        "impact.counts.activeBindings",
+        "impact.counts.livePreviews",
+        "impact.counts.registeredClients",
+        "impact.counts.existingQueues",
+        "impact.counts.existingHyperdrives",
+        "impact.counts.existingWorkflows",
+        "impact.counts.existingDurableObjectClasses",
+        "impact.counts.publicR2Buckets",
+        "impact.counts.existingD1Databases"
+      ],
+      "evidence": "apps/plane/src/featureFlags.e2e.test.ts"
+    },
+    {
+      "operation": "team.features.get",
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/features",
+      "owner": "features",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "fields": ["<root>"],
+      "evidence": "apps/plane/src/featureFlags.e2e.test.ts"
+    },
+    {
+      "operation": "team.features.impact",
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/features/{id}/impact",
+      "owner": "features",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "fields": [
+        "feature.id",
+        "feature.status",
+        "feature.reason.code",
+        "feature.reason.featureIds[]",
+        "feature.reason.check",
+        "feature.reason.missingKeys[]",
+        "feature.reason.cells[]",
+        "feature.overridden",
+        "feature.default",
+        "feature.stage",
+        "feature.revision",
+        "feature.instance.status",
+        "feature.instance.overridden",
+        "feature.instance.revision",
+        "impact.message",
+        "impact.counts.existingApps",
+        "impact.counts.activeBuilds",
+        "impact.counts.activeBindings",
+        "impact.counts.livePreviews",
+        "impact.counts.registeredClients",
+        "impact.counts.existingQueues",
+        "impact.counts.existingHyperdrives",
+        "impact.counts.existingWorkflows",
+        "impact.counts.existingDurableObjectClasses",
+        "impact.counts.publicR2Buckets",
+        "impact.counts.existingD1Databases"
+      ],
+      "evidence": "apps/plane/src/featureFlags.e2e.test.ts"
+    },
+    {
+      "operation": "team.features.update",
+      "method": "PUT",
+      "path": "/api/v1/teams/{teamId}/features/{id}",
+      "owner": "features",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "fields": [
+        "feature.id",
+        "feature.status",
+        "feature.reason.code",
+        "feature.reason.featureIds[]",
+        "feature.reason.check",
+        "feature.reason.missingKeys[]",
+        "feature.reason.cells[]",
+        "feature.overridden",
+        "feature.default",
+        "feature.stage",
+        "feature.revision",
+        "feature.instance.status",
+        "feature.instance.overridden",
+        "feature.instance.revision",
+        "impact.message",
+        "impact.counts.existingApps",
+        "impact.counts.activeBuilds",
+        "impact.counts.activeBindings",
+        "impact.counts.livePreviews",
+        "impact.counts.registeredClients",
+        "impact.counts.existingQueues",
+        "impact.counts.existingHyperdrives",
+        "impact.counts.existingWorkflows",
+        "impact.counts.existingDurableObjectClasses",
+        "impact.counts.publicR2Buckets",
+        "impact.counts.existingD1Databases"
+      ],
+      "evidence": "apps/plane/src/featureFlags.e2e.test.ts"
+    }
+  ]
+}

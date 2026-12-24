@@ -1,0 +1,520 @@
+{
+  "schemaVersion": 1,
+  "description": "How an existing install obtains each env key the installer writes when it upgrades to this release, without operator action. scripts/test/upgrade-env-sources.test.mjs keeps this file complete and consistent with the installer, compose and apps/updater/release-requirements.json.",
+  "sources": {
+    "required": "Listed in release-requirements.json requiredEnv (key or alias) and not generated. Only for values every supported install already has, or that guard existing data; the preflight failure is a last resort, not an upgrade path.",
+    "generated": "Listed in release-requirements.json generatedSecrets; the updater creates it when absent. It may also be required after generation so an explicit empty assignment fails loudly.",
+    "derived": "all-in-one-reconcile.mjs computes and records it when absent.",
+    "default": "Absent is correct for an existing install: every consumer falls back to the value a fresh install would get. Compose must not require it (no :? and no bare ${KEY}).",
+    "feature": "Written only while the enabledBy switch is on; an install that never enabled the feature does not need it, and enabling it goes through reconfigure.",
+    "installer": "Installer or ofctl bookkeeping. Compose must not interpolate it and reconcile must not read it."
+  },
+  "keys": {
+    "BUILD_REGISTRY_TEAM_STORAGE_QUOTA_BYTES": {
+      "source": "default",
+      "reason": "Compose falls back to the same value a fresh install writes."
+    },
+    "BUILD_RUNNER_RUNTIME": {
+      "source": "feature",
+      "reason": "Written only when image builds are enabled; enabling them on an existing install goes through reconfigure, which writes it.",
+      "enabledBy": "OPENFLARE_ENABLE_BUILDS"
+    },
+    "CF_DNS_API_TOKEN_FILE": {
+      "source": "installer",
+      "reason": "Container-side path set literally in compose; the env entry is installer bookkeeping."
+    },
+    "CF_ZONE_API_TOKEN_FILE": {
+      "source": "installer",
+      "reason": "Container-side path set literally in compose; the env entry is installer bookkeeping."
+    },
+    "COMPOSE_PROFILES": {
+      "source": "required",
+      "reason": "Deployment identity written by every supported install; the manifest preflight is the safety net."
+    },
+    "CONSOLE_AUTH_PASSWORD": {
+      "source": "generated",
+      "reason": "Installer-created service credential with no stored state keyed by it; existing assignments are preserved and the updater generates the credential only when an older install lacks it."
+    },
+    "CONSOLE_HOST": {
+      "source": "required",
+      "reason": "Legacy alias of a required manifest key; either name satisfies the upgrade preflight."
+    },
+    "CONSOLE_PUBLIC_ORIGIN": {
+      "source": "default",
+      "reason": "Compose derives it from OPENFLARE_CONSOLE_HOST when absent; the installer writes it only as an explicit override."
+    },
+    "GITHUB_APP_PRIVATE_KEY_FILE": {
+      "source": "feature",
+      "reason": "Written only when git deploy is enabled; enabling it on an existing install goes through reconfigure, which writes it.",
+      "enabledBy": "OPENFLARE_ENABLE_GIT_DEPLOY"
+    },
+    "GITHUB_WEBHOOK_SECRET_FILE": {
+      "source": "feature",
+      "reason": "Written only when git deploy is enabled; enabling it on an existing install goes through reconfigure, which writes it.",
+      "enabledBy": "OPENFLARE_ENABLE_GIT_DEPLOY"
+    },
+    "GIT_BUILDER_CPUS": {
+      "source": "required",
+      "reason": "Written by every git-deploy install; required only while the gitdeploy profile is active."
+    },
+    "GIT_BUILDER_EGRESS": {
+      "source": "required",
+      "reason": "Written by every git-deploy install; required only while the gitdeploy profile is active."
+    },
+    "GIT_BUILDER_MEMORY": {
+      "source": "required",
+      "reason": "Written by every git-deploy install; required only while the gitdeploy profile is active."
+    },
+    "GIT_BUILDER_PIDS_LIMIT": {
+      "source": "required",
+      "reason": "Written by every git-deploy install; required only while the gitdeploy profile is active."
+    },
+    "GIT_BUILDER_TIMEOUT_MS": {
+      "source": "required",
+      "reason": "Written by every git-deploy install; required only while the gitdeploy profile is active."
+    },
+    "GIT_RUNNER_COMMIT_STATUS": {
+      "source": "feature",
+      "reason": "Written only when git deploy is enabled; enabling it on an existing install goes through reconfigure, which writes it.",
+      "enabledBy": "OPENFLARE_ENABLE_GIT_DEPLOY"
+    },
+    "GIT_RUNNER_DENY_CIDRS": {
+      "source": "feature",
+      "reason": "Written only when git deploy is enabled; enabling it on an existing install goes through reconfigure, which writes it.",
+      "enabledBy": "OPENFLARE_ENABLE_GIT_DEPLOY"
+    },
+    "GIT_RUNNER_DNS_SERVERS": {
+      "source": "feature",
+      "reason": "Written only when git deploy is enabled; enabling it on an existing install goes through reconfigure, which writes it.",
+      "enabledBy": "OPENFLARE_ENABLE_GIT_DEPLOY"
+    },
+    "GIT_RUNNER_ID": {
+      "source": "feature",
+      "reason": "Written only when git deploy is enabled; enabling it on an existing install goes through reconfigure, which writes it.",
+      "enabledBy": "OPENFLARE_ENABLE_GIT_DEPLOY"
+    },
+    "GIT_RUNNER_NETWORK_IMAGE": {
+      "source": "feature",
+      "reason": "Written only when git deploy is enabled; enabling it on an existing install goes through reconfigure, which writes it.",
+      "enabledBy": "OPENFLARE_ENABLE_GIT_DEPLOY"
+    },
+    "GIT_RUNNER_TOKEN_FILE": {
+      "source": "required",
+      "reason": "Written by every git-deploy install; required only while the gitdeploy profile is active."
+    },
+    "GIT_RUNNER_VERIFY_PROBE": {
+      "source": "required",
+      "reason": "Written by every git-deploy install; required only while the gitdeploy profile is active."
+    },
+    "GIT_RUNNER_WORKSPACE_ROOT": {
+      "source": "feature",
+      "reason": "Written only when git deploy is enabled; enabling it on an existing install goes through reconfigure, which writes it.",
+      "enabledBy": "OPENFLARE_ENABLE_GIT_DEPLOY"
+    },
+    "OF_CACHE_PURGE_TOKEN": {
+      "source": "generated",
+      "reason": "Installer-created service credential with no stored state keyed by it; existing assignments are preserved and the updater generates the credential only when an older install lacks it."
+    },
+    "OF_CONTAINER_ALLOW_RUNC_DEV": {
+      "source": "feature",
+      "reason": "Written only when containers are enabled; enabling them on an existing install goes through reconfigure, which writes it.",
+      "enabledBy": "OPENFLARE_ENABLE_CONTAINERS"
+    },
+    "OF_CONTAINER_INTERCEPTOR_IMAGE": {
+      "source": "feature",
+      "reason": "Written only when containers are enabled; enabling them on an existing install goes through reconfigure, which writes it.",
+      "enabledBy": "OPENFLARE_ENABLE_CONTAINERS"
+    },
+    "OF_CONTAINER_RUNTIME": {
+      "source": "feature",
+      "reason": "Written only when containers are enabled; enabling them on an existing install goes through reconfigure, which writes it.",
+      "enabledBy": "OPENFLARE_ENABLE_CONTAINERS"
+    },
+    "OF_DOCKER_SOCKET_GID": {
+      "source": "derived",
+      "reason": "Reconcile detects the gid of the mounted Docker socket and records it when the env file lacks it."
+    },
+    "OF_PORT": {
+      "source": "default",
+      "reason": "Compose falls back to the same value a fresh install writes."
+    },
+    "OF_R2_ACCESS_KEY": {
+      "source": "generated",
+      "reason": "Installer-created service credential with no stored state keyed by it; existing assignments are preserved and the updater generates the credential only when an older install lacks it."
+    },
+    "OF_R2_BINDING_ACCESS_KEY": {
+      "source": "generated",
+      "reason": "Installer-created object-store binding credential. silo-init creates the MinIO binding user idempotently from the env values on every boot, so a value generated when an older install lacks the key converges without touching stored objects; existing assignments are never rotated."
+    },
+    "OF_R2_BINDING_SECRET_KEY": {
+      "source": "generated",
+      "reason": "Installer-created object-store binding credential. silo-init creates the MinIO binding user idempotently from the env values on every boot, so a value generated when an older install lacks the key converges without touching stored objects; existing assignments are never rotated."
+    },
+    "OF_R2_SECRET_KEY": {
+      "source": "generated",
+      "reason": "Installer-created service credential with no stored state keyed by it; existing assignments are preserved and the updater generates the credential only when an older install lacks it."
+    },
+    "OF_STANDALONE_ENFORCE_DISK_QUOTA": {
+      "source": "feature",
+      "reason": "Written only when standalone containers are enabled; enabling them on an existing install goes through reconfigure, which writes it.",
+      "enabledBy": "OPENFLARE_ENABLE_STANDALONE_CONTAINERS"
+    },
+    "OF_STANDALONE_PUBLIC_TCP_ADDRESS": {
+      "source": "feature",
+      "reason": "Written only when standalone containers are enabled; enabling them on an existing install goes through reconfigure, which writes it.",
+      "enabledBy": "OPENFLARE_ENABLE_STANDALONE_CONTAINERS"
+    },
+    "OF_STANDALONE_PUBLIC_TCP_PORTS": {
+      "source": "feature",
+      "reason": "Written only when standalone containers are enabled; enabling them on an existing install goes through reconfigure, which writes it.",
+      "enabledBy": "OPENFLARE_ENABLE_STANDALONE_CONTAINERS"
+    },
+    "OF_STANDALONE_RUNTIME": {
+      "source": "feature",
+      "reason": "Written only when standalone containers are enabled; enabling them on an existing install goes through reconfigure, which writes it.",
+      "enabledBy": "OPENFLARE_ENABLE_STANDALONE_CONTAINERS"
+    },
+    "OF_STANDALONE_RUNTIME_FALLBACK": {
+      "source": "feature",
+      "reason": "Written only when standalone containers are enabled; enabling them on an existing install goes through reconfigure, which writes it.",
+      "enabledBy": "OPENFLARE_ENABLE_STANDALONE_CONTAINERS"
+    },
+    "OF_TLS_BIND": {
+      "source": "default",
+      "reason": "Compose falls back to the same value a fresh install writes."
+    },
+    "OF_TLS_EMAIL": {
+      "source": "required",
+      "reason": "Legacy alias of a required manifest key; either name satisfies the upgrade preflight."
+    },
+    "OF_TRAFFIC_ANALYTICS_TOKEN": {
+      "source": "generated",
+      "reason": "Service-to-service credential with no stored state behind it; the updater generates it when an older install lacks it."
+    },
+    "OPENFLARE_ACME_CA_CERTIFICATES": {
+      "source": "default",
+      "reason": "Optional private ACME CA material; absent means the public CA, the fresh-install default."
+    },
+    "OPENFLARE_ACME_CA_SERVER": {
+      "source": "required",
+      "reason": "Deployment identity written by every supported install; the manifest preflight is the safety net."
+    },
+    "OPENFLARE_ACME_CA_SERVER_NAME": {
+      "source": "default",
+      "reason": "Optional private ACME CA material; absent means the public CA, the fresh-install default."
+    },
+    "OPENFLARE_ACME_EMAIL": {
+      "source": "required",
+      "reason": "Deployment identity written by every supported install; the manifest preflight is the safety net."
+    },
+    "OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS": {
+      "source": "default",
+      "reason": "Release-verification override; absent means the built-in trust root and signature enforcement."
+    },
+    "OPENFLARE_API_HOST": {
+      "source": "default",
+      "reason": "Optional host; absent means the route is not published, the same as a fresh install that did not set it."
+    },
+    "OPENFLARE_BACKUP_AGE_RECIPIENTS": {
+      "source": "default",
+      "reason": "Backup encryption policy; absent equals the fresh-install default (no recipients, plaintext refused), so backups behave the same as on a new install until the operator configures recipients."
+    },
+    "OPENFLARE_BACKUP_ALLOW_PLAINTEXT": {
+      "source": "default",
+      "reason": "Backup encryption policy; absent equals the fresh-install default (no recipients, plaintext refused), so backups behave the same as on a new install until the operator configures recipients."
+    },
+    "OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS": {
+      "source": "default",
+      "reason": "Compose falls back to the same value a fresh install writes."
+    },
+    "OPENFLARE_BACKUP_JOB_TIMEOUT_MS": {
+      "source": "default",
+      "reason": "Compose falls back to the same value a fresh install writes."
+    },
+    "OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS": {
+      "source": "default",
+      "reason": "Compose falls back to the same value a fresh install writes."
+    },
+    "OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS": {
+      "source": "default",
+      "reason": "Compose falls back to the same value a fresh install writes."
+    },
+    "OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS": {
+      "source": "default",
+      "reason": "Compose falls back to the same value a fresh install writes."
+    },
+    "OPENFLARE_BASE_DOMAIN": {
+      "source": "required",
+      "reason": "Deployment identity written by every supported install; the manifest preflight is the safety net."
+    },
+    "OPENFLARE_BUILD_REGISTRY_CREDENTIAL_SECRET_SOURCE": {
+      "source": "feature",
+      "reason": "Written only when image builds are enabled; enabling them on an existing install goes through reconfigure, which writes it.",
+      "enabledBy": "OPENFLARE_ENABLE_BUILDS"
+    },
+    "OPENFLARE_BUILD_REGISTRY_TLS_CERT_SOURCE": {
+      "source": "feature",
+      "reason": "Written only when image builds are enabled; enabling them on an existing install goes through reconfigure, which writes it.",
+      "enabledBy": "OPENFLARE_ENABLE_BUILDS"
+    },
+    "OPENFLARE_BUILD_REGISTRY_TLS_KEY_SOURCE": {
+      "source": "feature",
+      "reason": "Written only when image builds are enabled; enabling them on an existing install goes through reconfigure, which writes it.",
+      "enabledBy": "OPENFLARE_ENABLE_BUILDS"
+    },
+    "OPENFLARE_BUILD_RUNNER_TOKEN_SOURCE": {
+      "source": "feature",
+      "reason": "Written only when image builds are enabled; enabling them on an existing install goes through reconfigure, which writes it.",
+      "enabledBy": "OPENFLARE_ENABLE_BUILDS"
+    },
+    "OPENFLARE_CLOUDFLARE_EDGE_MODE": {
+      "source": "required",
+      "reason": "Deployment identity written by every supported install; the manifest preflight is the safety net."
+    },
+    "OPENFLARE_CONFIG_ROOT": {
+      "source": "required",
+      "reason": "Deployment identity written by every supported install; the manifest preflight is the safety net."
+    },
+    "OPENFLARE_CONSOLE_HOST": {
+      "source": "required",
+      "reason": "Deployment identity written by every supported install; the manifest preflight is the safety net."
+    },
+    "OPENFLARE_COSIGN_BIN": {
+      "source": "default",
+      "reason": "Release-verification override; absent means the built-in trust root and signature enforcement."
+    },
+    "OPENFLARE_COSIGN_SHA256": {
+      "source": "default",
+      "reason": "Release-verification override; absent means the built-in trust root and signature enforcement."
+    },
+    "OPENFLARE_COSIGN_URL": {
+      "source": "default",
+      "reason": "Release-verification override; absent means the built-in trust root and signature enforcement."
+    },
+    "OPENFLARE_CREATE_DNS_RECORDS": {
+      "source": "installer",
+      "reason": "Installer and ofctl bookkeeping, re-derived on every install or reconfigure; no runtime service reads it."
+    },
+    "OPENFLARE_ENABLE_BUILDS": {
+      "source": "default",
+      "reason": "Feature switch; absent means off, which is the fresh-install default for an install that never opted in."
+    },
+    "OPENFLARE_ENABLE_CONTAINERS": {
+      "source": "default",
+      "reason": "Feature switch; absent means off, which is the fresh-install default for an install that never opted in."
+    },
+    "OPENFLARE_ENABLE_GIT_DEPLOY": {
+      "source": "default",
+      "reason": "Feature switch; absent means off, which is the fresh-install default for an install that never opted in."
+    },
+    "OPENFLARE_ENABLE_STANDALONE_CONTAINERS": {
+      "source": "default",
+      "reason": "Feature switch; absent means off, which is the fresh-install default for an install that never opted in."
+    },
+    "OPENFLARE_ENABLE_UPDATER": {
+      "source": "default",
+      "reason": "Feature switch; absent means off, which is the fresh-install default for an install that never opted in."
+    },
+    "OPENFLARE_ENV_FILE": {
+      "source": "required",
+      "reason": "Deployment identity written by every supported install; the manifest preflight is the safety net."
+    },
+    "OPENFLARE_GITHUB_APP_ID": {
+      "source": "feature",
+      "reason": "Written only when git deploy is enabled; enabling it on an existing install goes through reconfigure, which writes it.",
+      "enabledBy": "OPENFLARE_ENABLE_GIT_DEPLOY"
+    },
+    "OPENFLARE_GITHUB_APP_PRIVATE_KEY_SOURCE": {
+      "source": "feature",
+      "reason": "Written only when git deploy is enabled; enabling it on an existing install goes through reconfigure, which writes it.",
+      "enabledBy": "OPENFLARE_ENABLE_GIT_DEPLOY"
+    },
+    "OPENFLARE_GITHUB_WEBHOOK_HOST": {
+      "source": "required",
+      "reason": "Written by every git-deploy install; required only while the gitdeploy profile is active."
+    },
+    "OPENFLARE_GITHUB_WEBHOOK_SECRET_SOURCE": {
+      "source": "feature",
+      "reason": "Written only when git deploy is enabled; enabling it on an existing install goes through reconfigure, which writes it.",
+      "enabledBy": "OPENFLARE_ENABLE_GIT_DEPLOY"
+    },
+    "OPENFLARE_GIT_BUILDER_CPUS": {
+      "source": "installer",
+      "reason": "Installer input name that is translated into the GIT_BUILDER_* / GIT_RUNNER_* runtime key."
+    },
+    "OPENFLARE_GIT_BUILDER_EGRESS": {
+      "source": "installer",
+      "reason": "Installer input name that is translated into the GIT_BUILDER_* / GIT_RUNNER_* runtime key."
+    },
+    "OPENFLARE_GIT_BUILDER_MEMORY": {
+      "source": "installer",
+      "reason": "Installer input name that is translated into the GIT_BUILDER_* / GIT_RUNNER_* runtime key."
+    },
+    "OPENFLARE_GIT_BUILDER_PIDS_LIMIT": {
+      "source": "installer",
+      "reason": "Installer input name that is translated into the GIT_BUILDER_* / GIT_RUNNER_* runtime key."
+    },
+    "OPENFLARE_GIT_BUILDER_TIMEOUT_MS": {
+      "source": "installer",
+      "reason": "Installer input name that is translated into the GIT_BUILDER_* / GIT_RUNNER_* runtime key."
+    },
+    "OPENFLARE_GIT_RUNNER_TOKEN_SOURCE": {
+      "source": "required",
+      "reason": "Written by every git-deploy install; required only while the gitdeploy profile is active."
+    },
+    "OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE": {
+      "source": "required",
+      "reason": "Written by every git-deploy install; required only while the gitdeploy profile is active."
+    },
+    "OPENFLARE_GIT_VERIFY_PROBE": {
+      "source": "installer",
+      "reason": "Installer input name that is translated into the GIT_BUILDER_* / GIT_RUNNER_* runtime key."
+    },
+    "OPENFLARE_IMAGE_TAG": {
+      "source": "required",
+      "reason": "Deployment identity written by every supported install; the manifest preflight is the safety net."
+    },
+    "OPENFLARE_INSTALL_DIR": {
+      "source": "default",
+      "reason": "Compose falls back to the same value a fresh install writes."
+    },
+    "OPENFLARE_OFCTL_PATH": {
+      "source": "installer",
+      "reason": "Installer and ofctl bookkeeping, re-derived on every install or reconfigure; no runtime service reads it."
+    },
+    "OPENFLARE_PUBLIC_IPV4": {
+      "source": "installer",
+      "reason": "Installer and ofctl bookkeeping, re-derived on every install or reconfigure; no runtime service reads it."
+    },
+    "OPENFLARE_REGISTRY": {
+      "source": "default",
+      "reason": "Compose falls back to the same value a fresh install writes."
+    },
+    "OPENFLARE_SCALE_TO_ZERO": {
+      "source": "default",
+      "reason": "Compose falls back to the same value a fresh install writes."
+    },
+    "OPENFLARE_SCALE_TO_ZERO_IDLE_MS": {
+      "source": "default",
+      "reason": "Compose falls back to the same value a fresh install writes."
+    },
+    "OPENFLARE_SIGSTORE_TRUSTED_ROOT": {
+      "source": "default",
+      "reason": "Release-verification override; absent means the built-in trust root and signature enforcement."
+    },
+    "OPENFLARE_TRAEFIK_DYNAMIC_DIR": {
+      "source": "required",
+      "reason": "Deployment identity written by every supported install; the manifest preflight is the safety net."
+    },
+    "OPENFLARE_TRAEFIK_STATIC_CONFIG": {
+      "source": "required",
+      "reason": "Deployment identity written by every supported install; the manifest preflight is the safety net."
+    },
+    "OPENFLARE_TRAEFIK_TRUSTED_IPS": {
+      "source": "required",
+      "reason": "Deployment identity written by every supported install; the manifest preflight is the safety net."
+    },
+    "OPENFLARE_TRUST_MODE": {
+      "source": "default",
+      "reason": "Compose falls back to the same value a fresh install writes."
+    },
+    "OPENFLARE_UPDATER_TOKEN": {
+      "source": "generated",
+      "reason": "Installer-created service credential with no stored state keyed by it; existing assignments are preserved and the updater generates the credential only when an older install lacks it."
+    },
+    "OPENFLARE_UPDATER_URL": {
+      "source": "default",
+      "reason": "Compose falls back to the same value a fresh install writes."
+    },
+    "OPENFLARE_UPDATE_CHANNEL": {
+      "source": "installer",
+      "reason": "Installer and ofctl bookkeeping, re-derived on every install or reconfigure; no runtime service reads it."
+    },
+    "OPENFLARE_VERSION": {
+      "source": "installer",
+      "reason": "Installer and ofctl bookkeeping, re-derived on every install or reconfigure; no runtime service reads it."
+    },
+    "OPENFLARE_WORKER_BASE_DOMAIN": {
+      "source": "required",
+      "reason": "Deployment identity written by every supported install; the manifest preflight is the safety net."
+    },
+    "PLANE_ADMIN_TOKEN": {
+      "source": "generated",
+      "reason": "Installer-created service credential with no stored state keyed by it; existing assignments are preserved and the updater generates the credential only when an older install lacks it."
+    },
+    "PLANE_API_HOST": {
+      "source": "default",
+      "reason": "Optional host; absent means the route is not published, the same as a fresh install that did not set it."
+    },
+    "PLANE_BACKUP_TOKEN": {
+      "source": "generated",
+      "reason": "Service-to-service credential with no stored state behind it; the updater generates it when an older install lacks it."
+    },
+    "PLANE_BUILD_REGISTRY_CREDENTIAL_SECRET_FILE": {
+      "source": "feature",
+      "reason": "Written only when image builds are enabled; enabling them on an existing install goes through reconfigure, which writes it.",
+      "enabledBy": "OPENFLARE_ENABLE_BUILDS"
+    },
+    "PLANE_BUILD_REGISTRY_HOST": {
+      "source": "feature",
+      "reason": "Written only when image builds are enabled; enabling them on an existing install goes through reconfigure, which writes it.",
+      "enabledBy": "OPENFLARE_ENABLE_BUILDS"
+    },
+    "PLANE_BUILD_REGISTRY_HOSTNAME": {
+      "source": "feature",
+      "reason": "Written only when image builds are enabled; enabling them on an existing install goes through reconfigure, which writes it.",
+      "enabledBy": "OPENFLARE_ENABLE_BUILDS"
+    },
+    "PLANE_BUILD_RUNNER_TOKEN_FILE": {
+      "source": "feature",
+      "reason": "Written only when image builds are enabled; enabling them on an existing install goes through reconfigure, which writes it.",
+      "enabledBy": "OPENFLARE_ENABLE_BUILDS"
+    },
+    "PLANE_GITHUB_WEBHOOK_URL": {
+      "source": "feature",
+      "reason": "Written only when git deploy is enabled; enabling it on an existing install goes through reconfigure, which writes it.",
+      "enabledBy": "OPENFLARE_ENABLE_GIT_DEPLOY"
+    },
+    "PLANE_GIT_RUNNER_TOKEN_FILE": {
+      "source": "required",
+      "reason": "Written by every git-deploy install; required only while the gitdeploy profile is active."
+    },
+    "PLANE_IMAGE_BUILDS": {
+      "source": "feature",
+      "reason": "Written only when image builds are enabled; enabling them on an existing install goes through reconfigure, which writes it.",
+      "enabledBy": "OPENFLARE_ENABLE_BUILDS"
+    },
+    "PLANE_RESERVED_WORKER_LABELS": {
+      "source": "required",
+      "reason": "Deployment identity written by every supported install; the manifest preflight is the safety net."
+    },
+    "PLANE_SECRETS_KEY": {
+      "source": "required",
+      "reason": "Protects existing data or sessions (database, cache, stored secrets, signed tokens, object storage); regenerating it would break the install, so a missing value must stop the upgrade."
+    },
+    "PLANE_SIGNING_SECRET": {
+      "source": "required",
+      "reason": "Protects existing data or sessions (database, cache, stored secrets, signed tokens, object storage); regenerating it would break the install, so a missing value must stop the upgrade."
+    },
+    "POSTGRES_PASSWORD": {
+      "source": "required",
+      "reason": "Protects existing data or sessions (database, cache, stored secrets, signed tokens, object storage); regenerating it would break the install, so a missing value must stop the upgrade."
+    },
+    "REDIS_PASSWORD": {
+      "source": "generated",
+      "reason": "Installer-created service credential with no stored state keyed by it; existing assignments are preserved and the updater generates the credential only when an older install lacks it."
+    },
+    "TRAEFIK_LOG_LEVEL": {
+      "source": "required",
+      "reason": "Deployment identity written by every supported install; the manifest preflight is the safety net."
+    },
+    "WORKERS_DNS_PORT": {
+      "source": "default",
+      "reason": "Compose falls back to the same value a fresh install writes."
+    },
+    "WORKERS_DOMAIN": {
+      "source": "required",
+      "reason": "Legacy alias of a required manifest key; either name satisfies the upgrade preflight."
+    }
+  }
+}

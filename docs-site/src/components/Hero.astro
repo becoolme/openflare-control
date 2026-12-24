@@ -1,0 +1,233 @@
+---
+/**
+ * Splash-page hero. Renders the same frontmatter fields as Starlight's
+ * built-in Hero (title, tagline, actions) and adds a decorative brand mark.
+ */
+import { LinkButton } from '@astrojs/starlight/components';
+// Same id Starlight uses for the page title (skip link + TOC "Overview").
+const PAGE_TITLE_ID = '_top';
+
+const { data } = Astro.locals.starlightRoute.entry;
+const { title = data.title, tagline, actions = [] } = data.hero || {};
+---
+
+<div class="of-hero">
+	<div class="of-hero-grid" aria-hidden="true"></div>
+	<div class="of-hero-copy">
+		<h1 id={PAGE_TITLE_ID} data-page-title set:html={title} />
+		{tagline && <p class="of-hero-tagline" set:html={tagline} />}
+		{
+			actions.length > 0 && (
+				<div class="of-hero-actions">
+					{actions.map(
+						({ attrs: { class: className, ...attrs } = {}, icon, link: href, text, variant }) => (
+							<LinkButton
+								{href}
+								{variant}
+								icon={icon?.name}
+								class:list={[className]}
+								{...attrs}
+							>
+								{text}
+								{icon?.html && <Fragment set:html={icon.html} />}
+							</LinkButton>
+						)
+					)}
+				</div>
+			)
+		}
+	</div>
+	<div class="of-hero-art" aria-hidden="true">
+		<div class="of-orbit of-orbit-3"></div>
+		<div class="of-orbit of-orbit-2"></div>
+		<div class="of-orbit of-orbit-1"></div>
+		<svg class="of-mark" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+			<defs>
+				<linearGradient id="of-flame" x1="0" y1="0" x2="0" y2="1">
+					<stop offset="0" stop-color="#ff9a5c"></stop>
+					<stop offset="1" stop-color="#f6501e"></stop>
+				</linearGradient>
+			</defs>
+			<path
+				class="of-mark-ring"
+				d="M44.62 17.98A22 22 0 1 1 19.38 17.98"
+				fill="none"
+				stroke-width="6"
+				stroke-linecap="round"></path>
+			<path
+				d="M34 4C35.5 15 43 22 43 36A11 11 0 0 1 21 36C21 27.5 25.5 22 28 16C29 20.5 30.6 22.6 32 23.6C32.4 17 33 10.5 34 4Z"
+				fill="url(#of-flame)"></path>
+		</svg>
+	</div>
+</div>
+
+<style>
+	.of-hero {
+		position: relative;
+		display: grid;
+		grid-template-columns: 100%;
+		align-items: center;
+		gap: 2.5rem;
+		padding-block: 2rem 3rem;
+	}
+
+	.of-hero-grid {
+		position: absolute;
+		inset: -4rem -50vw 0;
+		z-index: -1;
+		background-image:
+			linear-gradient(var(--of-grid-line) 1px, transparent 1px),
+			linear-gradient(90deg, var(--of-grid-line) 1px, transparent 1px);
+		background-size: 48px 48px;
+		background-position: center top;
+		-webkit-mask-image: radial-gradient(ellipse 60% 70% at 50% 30%, #000 30%, transparent 75%);
+		mask-image: radial-gradient(ellipse 60% 70% at 50% 30%, #000 30%, transparent 75%);
+		pointer-events: none;
+	}
+
+	.of-hero-copy {
+		display: flex;
+		flex-direction: column;
+		gap: 1.25rem;
+		align-items: center;
+		text-align: center;
+	}
+
+	h1 {
+		margin: 0;
+		max-width: 16ch;
+		font-size: clamp(2.5rem, 1.6rem + 3.6vw, 4.25rem);
+		font-weight: 750;
+		line-height: 1.02;
+		letter-spacing: -0.045em;
+		color: var(--sl-color-white);
+		text-wrap: balance;
+	}
+
+	.of-hero-tagline {
+		margin: 0;
+		max-width: 40rem;
+		font-size: clamp(1.0625rem, 0.95rem + 0.5vw, 1.25rem);
+		line-height: 1.6;
+		color: var(--sl-color-gray-2);
+		text-wrap: pretty;
+	}
+
+	.of-hero-actions {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 0.75rem;
+		margin-top: 0.75rem;
+	}
+
+	.of-hero-actions :global(.sl-link-button) {
+		padding: 0.8rem 1.35rem;
+		font-size: 1rem;
+		line-height: 1.1;
+	}
+
+	/* Decorative mark */
+	.of-hero-art {
+		position: relative;
+		display: grid;
+		place-items: center;
+		width: min(52vw, 12rem);
+		aspect-ratio: 1;
+		margin-inline: auto;
+		order: -1;
+	}
+
+	.of-hero-art::before {
+		content: '';
+		position: absolute;
+		inset: 15%;
+		border-radius: 50%;
+		background: radial-gradient(circle, hsla(17, 100%, 58%, 0.38), transparent 68%);
+		filter: blur(18px);
+	}
+
+	.of-orbit {
+		position: absolute;
+		border-radius: 50%;
+		border: 1px solid var(--of-border);
+	}
+
+	.of-orbit-1 {
+		inset: 18%;
+		background: radial-gradient(circle at 50% 35%, var(--of-surface-raised), var(--sl-color-black) 75%);
+		border-color: var(--of-border-strong);
+		box-shadow:
+			0 1px 0 hsla(0, 0%, 100%, 0.06) inset,
+			0 30px 60px -30px hsla(15, 100%, 45%, 0.55);
+	}
+
+	.of-orbit-2 {
+		inset: 6%;
+		border-style: dashed;
+		opacity: 0.8;
+		animation: of-spin 60s linear infinite;
+	}
+
+	.of-orbit-3 {
+		inset: -6%;
+		opacity: 0.5;
+	}
+
+	.of-orbit-2::after {
+		content: '';
+		position: absolute;
+		top: 50%;
+		right: -4px;
+		width: 7px;
+		height: 7px;
+		border-radius: 50%;
+		background: var(--sl-color-accent);
+		box-shadow: 0 0 12px 2px hsla(17, 100%, 60%, 0.7);
+	}
+
+	.of-mark {
+		position: relative;
+		width: 34%;
+		height: auto;
+		filter: drop-shadow(0 6px 18px hsla(15, 100%, 50%, 0.35));
+	}
+
+	.of-mark-ring {
+		stroke: var(--sl-color-white);
+	}
+
+	@keyframes of-spin {
+		to {
+			transform: rotate(360deg);
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.of-orbit-2 {
+			animation: none;
+		}
+	}
+
+	@media (min-width: 50rem) {
+		.of-hero {
+			grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+			gap: 3rem;
+			padding-block: clamp(3.5rem, 2rem + 6vmin, 6.5rem) clamp(3rem, 2rem + 4vmin, 5rem);
+		}
+
+		.of-hero-copy {
+			align-items: flex-start;
+			text-align: start;
+		}
+
+		.of-hero-actions {
+			justify-content: flex-start;
+		}
+
+		.of-hero-art {
+			order: 0;
+			width: min(100%, 22rem);
+		}
+	}
+</style>

@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "id": "regression-anchors",
+  "description": "First-batch historical defect anchors. detectedBy names current executable matrix cases; status=gap means the current matrix honestly does not yet prove that anchor and the gap is release-relevant evidence, not a pass.",
+  "anchors": [
+    {
+      "commit": "f3640222",
+      "title": "bound admin inputs that reached SQL/memory unvalidated",
+      "category": "management-input-domain",
+      "status": "detected",
+      "detectedBy": [
+        "derived.operation.POST_api_v1_cells_cellId_queues_queueId_messages.body.expiresAt.above-max"
+      ],
+      "evidence": "historical op expiry maximum is removed; the production opExpiresAt schema accepts 1e15 and its regression assertion fails",
+      "sensitivityCaseId": "schema.opExpiresAt.maximum",
+      "patch": "contract/regressions/f3640222-expiry-bound.patch",
+      "sensitivityReport": "contract/reports/history-extra.json"
+    },
+    {
+      "commit": "0b5532eb",
+      "title": "cap outboundConnections at workerd's 1000 hard max",
+      "category": "external-authority-domain",
+      "status": "detected",
+      "detectedBy": [],
+      "evidence": "raising the hard maximum back to 1024 is detected by the quota boundary regression",
+      "sensitivityCaseId": "snapshot-protocol.validate_table_driven.quota-conns-high",
+      "patch": "openflare:contract/regressions/0b5532eb-outbound-cap.patch",
+      "sensitivityReport": "openflare:contract/reports/0b5532eb-mutation-control.json"
+    },
+    {
+      "commit": "b2d6f146",
+      "title": "accept newer runtime capability bits in ACKs",
+      "category": "cross-repo-wire-protocol",
+      "status": "detected",
+      "detectedBy": [],
+      "evidence": "historical capability omission is replanted; the real ACK schema rejects the approved analyticsEngine bit and its compatibility assertion fails",
+      "sensitivityCaseId": "wire.ack.analyticsEngine",
+      "patch": "contract/regressions/b2d6f146-capability.patch",
+      "sensitivityReport": "contract/reports/history-extra.json"
+    },
+    {
+      "commit": "e596992a",
+      "title": "scope vars by tenant like secrets",
+      "category": "tenant-isolation",
+      "status": "detected",
+      "detectedBy": [],
+      "evidence": "flattening tenant-scoped variable resolution is detected by the dual-tenant render regression",
+      "sensitivityCaseId": "vrt-config.render.vars_are_tenant_scoped_cross_tenant_lookup_fails",
+      "patch": "openflare:contract/regressions/e596992a-vars-scope.patch",
+      "sensitivityReport": "openflare:contract/reports/e596992a-mutation-control.json"
+    },
+    {
+      "commit": "e734ccbe",
+      "title": "project standalone hyperdrive and ratelimit bindings",
+      "category": "dropped-binding-projection",
+      "status": "detected",
+      "detectedBy": [],
+      "evidence": "the standalone packer drops Hyperdrive bindings; the real pack/regression test fails at its hyperdrive binding assertion",
+      "sensitivityCaseId": "vrt-local.local_ops.pack_wrangler_hyperdrive_and_ratelimits_into_bindings",
+      "patch": "openflare:contract/regressions/e734ccbe-hyperdrive-projection.patch",
+      "sensitivityReport": "contract/reports/history-extra.json"
+    }
+  ]
+}
