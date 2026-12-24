@@ -8,7 +8,8 @@
  * Allowed on purpose: the k3s default pod/service CIDRs (10.42.0.0/16,
  * 10.43.0.0/16) and the `of-*` namespace names the manifests ship with.
  */
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { join, relative, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -27,7 +28,6 @@ const BINARY_EXTENSIONS = new Set([
   '.zip',
   '.gz',
   '.wasm',
-  '.snap',
 ])
 
 /** @type {Array<[RegExp, string]>} */
@@ -68,21 +68,40 @@ function collectFiles(root, dir, files) {
   }
 }
 
+function listPublicFiles(root) {
+  if (existsSync(join(root, '.git'))) {
+    const output = execFileSync(
+      'git',
+      ['ls-files', '-z', '--cached', '--others', '--exclude-standard'],
+      { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }
+    )
+    return output
+      .split('\0')
+      .filter((relativePath) => relativePath !== '')
+      .map((relativePath) => ({ path: join(root, relativePath), relative: relativePath }))
+      .filter((file) => existsSync(file.path) && statSync(file.path).isFile())
+  }
+  const files = []
+  collectFiles(root, root, files)
+  return files
+}
+
 /**
  * Scan a repository tree for forbidden public content.
  * @param {string} root
  */
 export function scanRepository(root) {
-  const files = []
-  collectFiles(root, root, files)
+  const files = listPublicFiles(root)
 
   const problems = []
+  let scannedFiles = 0
   let deployFiles = 0
   for (const file of files) {
     // The ignore rule itself names the removed internal directory.
     if (file.relative === '.gitignore') continue
     const extension = /\.[^./]+$/.exec(file.relative)?.[0].toLowerCase() ?? ''
     if (BINARY_EXTENSIONS.has(extension)) continue
+    scannedFiles += 1
     if (file.relative.startsWith('deploy/')) deployFiles += 1
 
     const text = readFileSync(file.path, 'utf8')
@@ -100,7 +119,7 @@ export function scanRepository(root) {
       if (match) problems.push(`${file.relative}: ${what} (${match[0]})`)
     }
   }
-  return { files: files.length, deployFiles, problems }
+  return { files: scannedFiles, deployFiles, problems }
 }
 
 export function formatScanResult(result) {

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -6,11 +7,16 @@ import { parse } from 'yaml'
 
 const root = join(import.meta.dirname, '..', '..')
 const read = (relative) => readFileSync(join(root, relative), 'utf8')
+const git = (args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' })
 const internalAgentDir = ['super', 'powers'].join('')
 
 test('internal agent working files are removed and ignored', () => {
-  assert.equal(existsSync(join(root, 'docs', internalAgentDir)), false)
+  assert.equal(git(['ls-files', '--', `docs/${internalAgentDir}`]).trim(), '')
   assert.match(read('.gitignore'), new RegExp(`docs/${internalAgentDir}/`))
+  assert.equal(
+    git(['check-ignore', '--no-index', `docs/${internalAgentDir}/plan.md`]).trim(),
+    `docs/${internalAgentDir}/plan.md`
+  )
 })
 
 test('packages and workspace manifests declare and ship the MIT license', () => {

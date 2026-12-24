@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -88,6 +89,21 @@ test('sanitized guard still rejects private deploy details outside deploy', () =
       const result = scanRepository(root)
       assert.equal(result.problems.length, 1)
       assert.match(result.problems[0], /^deploy\/k8s\/leak\.yaml: private 10\/8 host address/)
+    }
+  )
+})
+
+test('sanitized guard skips git-ignored local working files', () => {
+  withFixture(
+    {
+      '.gitignore': `docs/${internalAgentDir}/\n`,
+      [`docs/${internalAgentDir}/plan.md`]: `local notes for ${internalHost}\n`,
+      'docs/public.md': 'Public documentation.\n',
+    },
+    (root) => {
+      execFileSync('git', ['init', '-q'], { cwd: root })
+      const result = scanRepository(root)
+      assert.deepEqual(result.problems, [])
     }
   )
 })

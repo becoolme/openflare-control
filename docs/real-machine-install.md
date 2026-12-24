@@ -1,7 +1,7 @@
 # Real-machine installer verification
 
 The installer's strongest checks only run on a real host. This workflow turns
-the previous manual process into a repeatable, manually triggered
+the previous manual verification process into a repeatable, manually triggered
 GitHub Actions run:
 
 `.github/workflows/real-install.yml`
