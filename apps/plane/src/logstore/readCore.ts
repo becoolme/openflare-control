@@ -348,6 +348,7 @@ function compileFilters(q: LogQueryInput): { sql: string; params: SqlValue[] } {
   }
   if (q.outcome) add('outcome = ?', [q.outcome])
   if (q.q) add('instr(lower(message), lower(?)) > 0', [q.q])
+  if (q.path) add("instr(lower(coalesce(url, '')), lower(?)) > 0", [q.path])
   if (q.trigger) add('"trigger" = ?', [q.trigger])
   if (q.version) add('script_version = ?', [q.version])
   if (q.country) add('country = ?', [q.country])

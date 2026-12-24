@@ -417,6 +417,8 @@ export type Cell = {
   capabilities: Record<string, unknown> | null
   enrolledAt?: string
   lastPollAt: string | null
+  health: 'healthy' | 'stale' | 'silent'
+  lastHeartbeatAt: string | null
   status?: 'ACTIVE' | 'DRAINING'
   endpoints?: Array<string> | null
   endpointsUpdatedAt?: string | null
@@ -2427,6 +2429,9 @@ export type Worker = {
   compatibilityDate: string
   statusReason: string | null
   deployedAt: string | null
+  labels: {
+    [key: string]: string
+  }
   pendingTemplate?: WorkerPendingTemplate
 }
 

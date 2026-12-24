@@ -5,7 +5,7 @@ import { DEFAULT_METRIC_RANGE, metricWindow, type MetricRange } from '~/utils/me
 
 definePageMeta({
   nav: 'Hosts',
-  crumbs: () => [{ label: 'hosts' }],
+  crumbs: () => [{ label: 'host metrics' }],
 })
 
 const { t } = useI18n()
@@ -79,6 +79,7 @@ const percent = (v: number) => `${(v * 100).toFixed(1)}%`
       <div>
         <div class="gl" style="margin-bottom: 6px">{{ t('hosts.eyebrow') }}</div>
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('hosts.title') }}</h1>
+        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">{{ t('hosts.description') }}</p>
       </div>
       <div class="pnl-acts">
         <UiSelect v-model="nodeChoice" :aria-label="t('hosts.node')" :disabled="!nodes.length">

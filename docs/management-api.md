@@ -858,10 +858,10 @@ The approval is only as live as the principal that granted it. A code approved t
 
 | Method | Path                                   | Purpose                                                                                               |
 | ------ | -------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| GET    | `/api/v1/cells`                        | list cells + revision, capabilities, counts, last poll time                                           |
+| GET    | `/api/v1/cells`                        | list cells + revision, capabilities, counts, poll/report liveness                                     |
 | POST   | `/api/v1/cells`                        | `{cellId}` create (idempotent)                                                                        |
 | POST   | `/api/v1/cells/{cellId}/token`         | issue/rotate the cell pull token (master token only); plaintext returned once                         |
-| GET    | `/api/v1/cells/{cellId}`               | cell state, counts, latest poll time, latest publication                                              |
+| GET    | `/api/v1/cells/{cellId}`               | cell state, counts, poll/report liveness, latest publication                                          |
 | PUT    | `/api/v1/cells/{cellId}/endpoint`      | `{endpoints: ["host:port", ...]}` edge-registry write (1-8 validated entries, bracketed IPv6 allowed) |
 | DELETE | `/api/v1/cells/{cellId}/endpoint`      | remove the cell from the edge registry                                                                |
 | PUT    | `/api/v1/cells/{cellId}/status`        | `{status: "ACTIVE" \| "DRAINING"}` — DRAINING refuses new worker placement (409 `OF_CELL_DRAINING`)   |
@@ -875,7 +875,21 @@ ISO 8601 time of the cell controller's last successful authenticated desired
 state poll (`GET /api/internal/clusters/{cellId}/of/desired`, counting both
 `200` and `304` responses), or `null` before the first poll. Polls update the
 stored timestamp at most once every 5 seconds, so the value can lag the latest
-poll by up to that interval. API keys with `cells:read` can read the field.
+poll by up to that interval.
+
+They also include telemetry liveness: `lastHeartbeatAt` is the sample time of
+the newest periodic cell report ingested into plane metrics (`null` before the
+first report), and `health` is `healthy`, `stale` or `silent`. The observed
+reporting period is the newest report's own window, then the spacing of the
+newest two pre-upgrade reports, then a 60-second fallback when neither has
+been recorded yet. `healthy` means the newest report is within that period,
+`stale` means the next report is overdue, and `silent` means the configured
+`cellSilentPeriods` missed-report threshold used by the `cell_silent` alert has
+been exceeded. A registered cell that has never reported is `silent` in this
+API even though the alert rule only starts evaluating silence after a first
+report. API keys with `cells:read` can read these fields. The operator
+enrollment, verification, draining and removal workflow is in
+[Cell operations](cells.md).
 
 ### Edge routing (multi-server)
 
@@ -928,19 +942,26 @@ request previews per team (default 10).
 ### Workers and versions
 
 Workers are addressed by `(teamId, name)`; the stored id is `teamId:name`.
+Workers may carry up to 32 plane-only `labels` (`key=value` strings) that are
+returned by detail and list reads and never sent to cells. Update them with
+`PATCH /api/v1/workers/{workerId}/labels` (`{set?,remove?}`); keys are
+Kubernetes-style with an optional `prefix/`, values are at most 63 characters,
+and the `openflare.app/` prefix is reserved for the system. Lists accept
+repeatable `label=key=value` filters combined with AND.
 
-| Method | Path                                               | Purpose                                                                           |
-| ------ | -------------------------------------------------- | --------------------------------------------------------------------------------- |
-| GET    | `/api/v1/cells/{cell}/workers?teamId=`             | list workers                                                                      |
-| POST   | `/api/v1/cells/{cell}/workers`                     | `{teamId,name,entrypoint?,compatibilityDate?}`                                    |
-| GET    | `/api/v1/cells/{cell}/teams/{team}/workers/{name}` | worker + versions + vars + secret keys + hostnames                                |
-| GET    | `.../workers/{name}/durable-objects`               | active version's exported classes + `DO` bindings                                 |
-| PATCH  | `.../workers/{name}`                               | `{entrypoint?,compatibilityDate?,status?}`                                        |
-| DELETE | `/api/v1/cells/{cell}/teams/{team}/workers/{name}` | delete worker (cascades versions/vars/secrets/hostnames; purges logs and metrics) |
-| GET    | `.../versions`                                     | version history                                                                   |
-| POST   | `.../versions`                                     | create a version (see below)                                                      |
-| POST   | `.../versions/{versionId}/activate`                | activate (rollback = activate an older version)                                   |
-| POST   | `.../workers/{name}/deploy`                        | create version + optional activate/publish in one call                            |
+| Method | Path                                               | Purpose                                                                                          |
+| ------ | -------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| GET    | `/api/v1/cells/{cell}/workers?teamId=`             | list workers                                                                                     |
+| POST   | `/api/v1/cells/{cell}/workers`                     | `{teamId,name,entrypoint?,compatibilityDate?}`                                                   |
+| GET    | `/api/v1/cells/{cell}/teams/{team}/workers/{name}` | worker + versions + vars + secret keys + hostnames                                               |
+| GET    | `.../workers/{name}/durable-objects`               | active version's exported classes + `DO` bindings                                                |
+| PATCH  | `.../workers/{name}`                               | `{entrypoint?,compatibilityDate?,status?}`                                                       |
+| PATCH  | `/api/v1/workers/{workerId}/labels`                | `{set?,remove?}` operator labels (`workerId` is `team:name`; audited as `worker.labels.updated`) |
+| DELETE | `/api/v1/cells/{cell}/teams/{team}/workers/{name}` | delete worker (cascades versions/vars/secrets/hostnames; purges logs and metrics)                |
+| GET    | `.../versions`                                     | version history                                                                                  |
+| POST   | `.../versions`                                     | create a version (see below)                                                                     |
+| POST   | `.../versions/{versionId}/activate`                | activate (rollback = activate an older version)                                                  |
+| POST   | `.../workers/{name}/deploy`                        | create version + optional activate/publish in one call                                           |
 
 Version rows expose two immutable identifiers: `versionId` is the user-visible
 identifier normally generated as `v-<hex>`, while `rowId` is the UUID row

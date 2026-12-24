@@ -107,10 +107,11 @@ describe('LogStore', () => {
         ],
       })
       expect(page.logs).toHaveLength(1)
+      const byPath = (path: string) => f.store.query({ teamIds: ['team-a'], path, limit: 10 }).logs
+      expect(byPath('/PATH').map((log) => log.seq)).toEqual([1])
+      expect(byPath('/missing')).toEqual([])
       const row = page.logs[0]!
-      expect(row.clientIp).toBe('203.0.113.99')
-      expect(row.country).toBe('DE')
-      expect(row.asn).toBe(64500)
+      expect(row).toMatchObject({ clientIp: '203.0.113.99', country: 'DE', asn: 64500 })
       expect(row.invocationId).toBe('inv-1')
       expect(row.fields?.cacheStatus).toBe('HIT')
     } finally {

@@ -16,6 +16,8 @@ export const en = {
   'cf.prompt': 'Connect Cloudflare to add DNS records automatically',
   'cf.audit': 'Audit log',
   'cf.confirm': 'Confirm disconnect',
+  'cf.disconnectWarning':
+    'Disconnect {name}? Automatic Cloudflare DNS record creation stops for this team: new hostnames and domains need manual DNS records, and R2 public domains will not be configured automatically. Existing DNS records in Cloudflare are kept.',
   'cf.disconnect': 'Disconnect',
   'cf.name': 'Token name',
   'cf.add': 'Connect',
@@ -228,6 +230,10 @@ export const en = {
   'common.created': 'Created',
   'common.message': 'Message',
   'common.level': 'Level',
+  'common.logLevel.debug': 'debug',
+  'common.logLevel.info': 'info',
+  'common.logLevel.warn': 'warn',
+  'common.logLevel.error': 'error',
   'common.time': 'Time',
   'common.kind': 'Kind',
   'common.outcome': 'Outcome',
@@ -257,7 +263,7 @@ export const en = {
   'nav.group.storage': 'Storage & Databases',
   'nav.group.observability': 'Observability',
   'nav.Logs': 'Logs',
-  'nav.Operations': 'Operations',
+  'nav.Operations': 'Resource operations',
   'nav.Tail': 'Live tail',
   'nav.Analytics': 'Analytics Engine',
   'nav.Projects': 'Projects',
@@ -272,13 +278,13 @@ export const en = {
   'nav.DurableObjects': 'Durable Objects',
   'nav.Hyperdrive': 'Hyperdrive',
   'nav.Resources': 'Binding resources',
-  'nav.Metrics': 'Metrics',
+  'nav.Metrics': 'Usage & metering',
   'nav.Notifications': 'Notifications',
   'nav.Alerts': 'Alerts',
   'nav.Settings': 'Settings',
   'nav.Users': 'Users',
   'nav.Cells': 'Cells',
-  'nav.Hosts': 'Hosts',
+  'nav.Hosts': 'Host metrics',
   'nav.Backups': 'Backups',
   'edge.templates': 'Templates',
   'edge.pathWarning':
@@ -352,7 +358,7 @@ export const en = {
   'edge.contains': 'Contains',
   'edge.missing': 'Unknown or missing',
   'edge.every': 'All requests',
-  'edge.rate': 'Requests per IP per node',
+  'edge.rate': 'Requests per IP per cell',
   'edge.period': 'Window (s)',
   'edge.burst': 'Burst',
   'edge.action': 'Action',
@@ -399,6 +405,9 @@ export const en = {
   'crumbs.durableObjects': 'durable objects',
   'crumbs.files': 'files',
   'crumbs.hosts': 'hosts',
+  'crumbs.hostMetrics': 'host metrics',
+  'crumbs.resourceOperations': 'resource operations',
+  'crumbs.usage': 'usage',
   'crumbs.hyperdrive': 'hyperdrive',
   'crumbs.kit': 'kit',
   'crumbs.kv': 'kv',
@@ -456,7 +465,7 @@ export const en = {
   'signIn.console': 'Console',
   'signIn.title': 'Sign in',
   'signIn.twoFactor': 'Two-factor authentication',
-  'signIn.login': 'Login',
+  'signIn.login': 'Login name',
   'signIn.password': 'Password',
   'signIn.authCode': 'Authentication code',
   'signIn.recoveryCode': 'Recovery code',
@@ -492,7 +501,7 @@ export const en = {
     'The console is unreachable. Check your connection and try again.',
   'signIn.passkey.unavailable': 'Passkeys are not configured on this control plane.',
   'signIn.passkey.setup':
-    "Passkeys are off because the control plane does not know the console's address. If everyone opens the console at the address below, add this line to the server's .env file and recreate the plane container.",
+    "Passkeys are off because the control plane does not know the console's address. If everyone opens the console at the address below, add this line to the host's .env file and recreate the plane container.",
   'signIn.passkey.insecure':
     'Passkeys need a secure page. Open the console over https://, or on localhost for development.',
   'signIn.passkey.unsupported': 'This browser does not support passkeys.',
@@ -575,7 +584,7 @@ export const en = {
   'invite.accepting': 'Accepting…',
   'invite.doneJoined': 'The invitation is accepted.',
   'invite.doneSignIn': 'Your account is ready. Sign in with your new login and password.',
-  'invite.open': 'Open the workspace',
+  'invite.open': 'Open your workers',
   'forgot.title': 'Reset your password',
   'forgot.hint':
     'Enter the email of your account. If it has one, we send it a link to choose a new password.',
@@ -600,7 +609,7 @@ export const en = {
   'users.roles.member': 'Member',
   'users.status.active': 'Active',
   'users.status.disabled': 'Disabled',
-  'users.table.login': 'Login',
+  'users.table.login': 'Login name',
   'users.table.displayName': 'Display name',
   'users.table.email': 'Email',
   'users.table.role': 'Role',
@@ -732,6 +741,15 @@ export const en = {
   'workers.resumeTemplate': 'Resume template',
   'workers.entrypoint': 'entrypoint {entrypoint}',
   'workers.pageSummary': '{count} {noun} · page {page} of {pages} · sorted by {sort}',
+  'workerLabels.title': 'Labels',
+  'workerLabels.saved': 'Labels saved',
+  'workerLabels.empty': 'No labels on this Worker yet.',
+  'workerLabels.key': 'Label key',
+  'workerLabels.keyPlaceholder': 'app.example.com/tier',
+  'workerLabels.value': 'Label value',
+  'workerLabels.valuePlaceholder': 'critical',
+  'workerLabels.removeRow': 'Remove label',
+  'workerLabels.add': 'Add label',
   'workers.worker': 'worker',
   'workers.workers': 'workers',
   'workers.templateTitle': 'Start from a template',
@@ -1277,7 +1295,7 @@ export const en = {
   'settings.edgeProxiedHint':
     "Worker hostnames resolve to Cloudflare and traffic is proxied through its network — DDoS protection and edge caching apply. Custom hostnames only work when the customer's domain is itself on Cloudflare with the proxy enabled.",
   'settings.edgeDnsOnlyHint':
-    "Worker hostnames resolve directly to this server's public IP — the address is visible to anyone. Custom hostnames work universally: TLS is terminated here for any domain pointed at the edge.",
+    "Worker hostnames resolve directly to this host's public IP — the address is visible to anyone. Custom hostnames work universally: TLS is terminated here for any domain pointed at the edge.",
   'settings.edgeUnknownHint':
     'The edge mode could not be determined from the deployment environment.',
   'settings.edgeSwitchingTo': 'switching to {target} · step {step}',
@@ -1291,12 +1309,12 @@ export const en = {
   'settings.edgeProxiedAfter':
     'After the switch, worker hostnames are proxied through Cloudflare. Custom hostnames keep working only for customer domains that are themselves on Cloudflare with the proxy enabled — anything else fails its TLS handshake at the Cloudflare edge.',
   'settings.edgeDnsOnlyAfter':
-    "After the switch, worker hostnames resolve directly to this server's public IP address. Universal custom hostnames work, but traffic no longer passes through Cloudflare's protection.",
+    "After the switch, worker hostnames resolve directly to this host's public IP address. Universal custom hostnames work, but traffic no longer passes through Cloudflare's protection.",
   'settings.edgePreflightBefore':
     "Required preflight: the zone's SSL/TLS encryption mode at Cloudflare must be",
   'settings.edgePreflightOr': 'or',
   'settings.edgePreflightAfter':
-    "On Flexible, Cloudflare connects to this server over plain HTTP and the edge's HTTPS redirect loops forever — all hostnames break. Check SSL/TLS → Overview in the Cloudflare dashboard before confirming.",
+    "On Flexible, Cloudflare connects to this host over plain HTTP and the edge's HTTPS redirect loops forever — all hostnames break. Check SSL/TLS → Overview in the Cloudflare dashboard before confirming.",
   'settings.switchEdgeMode': 'Switch edge mode',
   'settings.idleMinutes': 'idle {minutes}m',
   'settings.scaleEnabledHint':
@@ -1472,7 +1490,7 @@ export const en = {
   'd1db.addColumn': 'Add column',
   'd1.title': 'D1 SQL databases',
   'd1.subtitle':
-    'SQLite databases bound with [[d1_databases]]. Each database lives on one node; migrations run from migrations/.',
+    'SQLite databases bound with [[d1_databases]]. Each database lives on one cell; migrations run from migrations/.',
   'd1.create': 'Create database',
   'd1.metric.databases': 'Databases',
   'd1.metric.storage': 'Storage',
@@ -1494,7 +1512,7 @@ export const en = {
   'd1.table.size': 'Size',
   'd1.table.tables': 'Tables',
   'd1.table.migrations': 'Migrations',
-  'd1.table.node': 'Node',
+  'd1.table.node': 'Cell',
   'd1.table.queries': 'Queries (24h)',
   'd1.loading': 'Loading databases…',
   'd1.empty': 'No D1 databases.',
@@ -2496,7 +2514,7 @@ export const en = {
   'gitPreviews.showClosed': 'Show closed and expired previews',
   'gitPreviews.listCount': '{shown} shown · {fetched} fetched',
   'gitPreviews.listTruncated':
-    'the {limit}-preview server limit is reached, so older previews may be missing',
+    'the {limit}-preview limit is reached, so older previews may be missing',
   'gitPreviews.pullRequest': 'Pull request',
   'gitPreviews.preview': 'Preview',
   'gitPreviews.expires': 'Expires',
@@ -3161,7 +3179,7 @@ export const en = {
   'workerApiTokens.expired': 'Expired',
   'workerApiTokens.loading': 'Loading API tokens…',
   'workerApiTokens.empty': 'No API tokens yet.',
-  'workspace.eyebrow': 'Member workspace',
+  'workspace.eyebrow': 'Member access',
   'workspace.subtitle':
     'Workers your membership grants access to, with recent activity and team usage.',
   'workspace.workerSelect': 'Worker',
@@ -3292,6 +3310,8 @@ export const en = {
   'ops.keyTarget': 'Key / target',
   'ops.submittedBy': 'Submitted by',
   'ops.error': 'Error',
+  'ops.errorExpand': 'Show full error',
+  'ops.errorCollapse': 'Hide full error',
   'ops.unknownTeam': 'unknown team',
   'ops.loading': 'Loading operations…',
   'ops.empty': 'No management operations match these filters.',
@@ -3327,6 +3347,10 @@ export const en = {
   'logsExplorer.appsAria': 'Apps',
   'logsExplorer.level': 'Level',
   'logsExplorer.allLevels': 'All levels',
+  'logsExplorer.path': 'Path',
+  'logsExplorer.pathPlaceholder': 'Path, e.g. /api/items',
+  'logsExplorer.advanced': 'Advanced',
+  'logsExplorer.wherePlaceholder': 'where: fields.cacheStatus = HIT',
   'logsExplorer.statusPlaceholder': 'Status or 5xx',
   'logsExplorer.trigger': 'Trigger',
   'logsExplorer.country': 'Country',
@@ -3420,9 +3444,10 @@ export const en = {
   'logsExplorer.maskKind.email': 'email',
   'logsExplorer.maskKind.phone': 'phone',
 
-  'hosts.eyebrow': 'Platform · Hosts',
-  'hosts.title': 'Hosts',
-  'hosts.node': 'Node',
+  'hosts.eyebrow': 'Platform · Host metrics',
+  'hosts.title': 'Host metrics',
+  'hosts.description': 'CPU, memory and disk usage over time for each cell and the plane host.',
+  'hosts.node': 'Host',
   'hosts.loading': 'Loading host metrics…',
   'hosts.refreshFailed':
     'Could not refresh host metrics — showing last known data. Check the cell or plane is reachable, then retry.',
@@ -3672,8 +3697,18 @@ export const en = {
   'worker.analytics.noGeoData': 'No geo data yet.',
   'worker.analytics.statusAndMethods': 'Status and methods',
 
-  'worker.bindings.onActiveVersion': '{count} on the active version',
-  'worker.bindings.empty': 'No bindings on the active version.',
+  'worker.versionContext.active': 'Showing active version {version}',
+  'worker.versionContext.savedInactive': 'Showing saved version {version} (not active)',
+  'worker.versionContext.noActive': 'No active version',
+  'worker.versionContext.none': 'No saved version yet',
+  'worker.versionContext.saveOptional':
+    'Saving creates a new version; you choose whether to deploy it',
+  'worker.versionContext.saveAlways': 'Saving creates and deploys a new version',
+
+  'worker.bindings.onShownVersion': '{count} on this version',
+  'worker.bindings.empty': 'No bindings on this version.',
+  'worker.bindings.emptyNoVersion': 'No saved version yet.',
+  'worker.bindings.edit': 'Edit bindings',
   'worker.bindings.lookupsFailed': 'Some binding details could not be loaded.',
   'worker.bindings.sizeLoading': 'loading…',
   'worker.bindings.type': 'Type',
@@ -3696,9 +3731,10 @@ export const en = {
   'worker.cron.scheduleOne': '{count} schedule',
   'worker.cron.scheduleMany': '{count} schedules',
   'worker.cron.viewInLogs': 'View cron events in Logs →',
-  'worker.cron.noActiveVersion': 'No active version — deploy the worker to schedule cron triggers.',
-  'worker.cron.noTriggers':
-    'The active version has no cron triggers. Add one with Deploy → Version settings → Cron triggers.',
+  'worker.cron.noActiveVersion':
+    'No active version — cron triggers run only after a version is deployed.',
+  'worker.cron.noTriggers': 'The active version has no cron triggers.',
+  'worker.cron.edit': 'Edit schedule',
   'worker.cron.schedule': 'Schedule',
   'worker.cron.expression': 'Expression',
   'worker.cron.nextRun': 'Next run (UTC schedule)',
@@ -4568,7 +4604,7 @@ export const en = {
   'notifications.hint.telegram':
     'Bot API sendMessage URL: bot<token> from @BotFather, chat_id as a query parameter (get it from @userinfobot or the getUpdates API).',
   'notifications.hint.ntfy':
-    'Topic URL on ntfy.sh or a self-hosted server. The topic name is the secret; protected topics can carry ?auth=<base64> (see docs).',
+    'Topic URL on ntfy.sh or a self-hosted ntfy instance. The topic name is the secret; protected topics can carry ?auth=<base64> (see docs).',
   'notifications.hint.pushover':
     'Pushover messages endpoint with your application token and user/group key as query parameters.',
   'notifications.hint.lark':
@@ -4577,7 +4613,7 @@ export const en = {
     'Mattermost incoming webhook URL (Integrations → Incoming Webhooks).',
   'audit.title': 'Audit log',
   'audit.subtitle':
-    'Who did what, when and from where: every management change, denied request and credential failure, newest first. Events are append-only and never contain secret values. Exports include every event that matches the current filters.',
+    'Who did what, when and from where: every management change, denied request and credential failure, newest first. Events are append-only and never contain secret values. Exports include every event that matches the current filters. For KV, R2, D1 and queue operations submitted to cells, use Resource operations.',
   'audit.exportCsv': 'Export CSV',
   'audit.exportJson': 'Export JSON',
   'backups.infrastructure': 'Infrastructure',
@@ -4984,6 +5020,7 @@ export const en = {
   'configPublication.unpublished': 'Saved · unpublished',
   'configPublication.revision': 'Revision {revision} · {state}',
   'configPublication.checking': 'Checking publication…',
+  'configPublication.checkAgain': 'Check again',
   'configPublication.status.pending': 'pending',
   'configPublication.status.partial': 'partially applied',
   'configPublication.status.applied': 'applied',
@@ -5201,9 +5238,9 @@ export const en = {
   'workflowSettings.loadWorkersFailed':
     'Could not load workers — use Retry to load the list again. {message}',
   'workflowSettings.conflictGone':
-    '{message} That workflow no longer exists on the server. Your edits are kept here — close this dialog and create the workflow again if you still need it.',
+    '{message} That workflow no longer exists on the control plane. Your edits are kept here — close this dialog and create the workflow again if you still need it.',
   'workflowSettings.conflictNotFound':
-    '{message} The matching workflow could not be found on the server. Your edits are kept here — saving again retries loading it.',
+    '{message} The matching workflow could not be found on the control plane. Your edits are kept here — saving again retries loading it.',
   'workflowSettings.conflictExists':
     '{message} A workflow with this name already exists for this worker. Its latest version has been loaded and your edits were kept — review them, then save again to update that workflow with your edits.',
   'workflowSettings.conflictReloaded':
@@ -5371,7 +5408,7 @@ export const en = {
     'The next backups will not upload to this destination, and its stored secret key cannot be read back to re-add it. This cannot be undone.',
   'backups.removing': 'Removing…',
 
-  'tail.subtitle': 'Server-filtered stream, limited to 200 records per second.',
+  'tail.subtitle': 'Control-plane-filtered stream, limited to 200 records per second.',
   'tail.reconnect': 'Reconnect',
   'tail.pauseDisplay': 'Pause display',
   'tail.resumeDisplay': 'Resume display',
@@ -5390,9 +5427,9 @@ export const en = {
   'tail.stoppedReconnect': 'Live tail stopped. Select Reconnect to start a new stream.',
   'tail.emptyStopped': 'Live tail is stopped. Select Reconnect to start a new stream.',
   'tail.emptyRetrying': 'Connection interrupted; waiting for the browser to reconnect…',
-  'tail.recordsDropped': '{count} records dropped by the server rate limiter',
-  'tail.recordsSkippedOne': '{count} record skipped while paused',
-  'tail.recordsSkippedMany': '{count} records skipped while paused',
+  'tail.recordsDropped': '{count} records dropped by the control-plane rate limiter',
+  'tail.recordsBufferedOne': '{count} new record buffered — select Resume display to show it',
+  'tail.recordsBufferedMany': '{count} new records buffered — select Resume display to show them',
   'tail.connectionInterrupted': 'Connection interrupted; the browser will retry automatically.',
   'tail.waiting': 'Waiting for matching log records…',
 
@@ -6083,7 +6120,7 @@ export const en = {
   'alerts.disableAria': 'Disable {name}',
   'alerts.deleteAria': 'Delete {name}',
   'obsPages.operationsSubtitle':
-    'Audit management operations against KV, R2, D1 and queues across cells.',
+    'Management operations submitted to cells (KV, R2, D1, queues): kind, status, latency and error. For who changed control-plane settings or credentials, use Audit log instead.',
   'obsPages.logsSubtitle': 'Search worker events and invocation records across cells.',
   'storageHub.desc.namespaces': 'namespaces',
   'storageHub.desc.databases': 'databases',
@@ -6215,8 +6252,10 @@ export const en = {
   'usagePage.window.1h': '1 hour',
   'usagePage.window.24h': '24 hours',
   'usagePage.window.7d': '7 days',
-  'usagePage.eyebrow': 'Metering',
-  'usagePage.title': 'Usage',
+  'usagePage.eyebrow': 'Observability',
+  'usagePage.title': 'Usage & metering',
+  'usagePage.description':
+    'Metered requests, errors, egress and cron runs per worker for the selected window, plus monthly team quotas.',
   'usagePage.cell': 'Cell · {cell}',
   'usagePage.period': 'Usage period',
   'usagePage.requests': 'Requests',
@@ -6239,7 +6278,9 @@ export const en = {
   'cellsPage.toast.active': '{cell} is active again',
   'cellsPage.eyebrow': 'Infrastructure',
   'cellsPage.subtitle':
-    "A cell is one server's runtime: workers are placed into a cell at creation and never move (their KV/D1/R2 state is cell-local). The edge router reaches a cell through its registered endpoints — a cell without endpoints keeps its workers but receives no tenant traffic. Provision a new server with {enroll} on the management node, then {install} on the node itself.",
+    "A cell is one host's runtime. The edge router reaches it through registered endpoints — without endpoints its workers stay placed but receive no tenant traffic. Follow the guides for {add} and {remove}.",
+  'cellsPage.addGuide': 'adding a cell',
+  'cellsPage.removeGuide': 'removing a cell',
   'cellsPage.edgeEndpoints': 'Edge endpoints',
   'cellsPage.revision': 'Revision',
   'cellsPage.empty': 'No cells yet.',
@@ -6248,6 +6289,22 @@ export const en = {
   'cellsPage.activeTitle': 'Accepting new worker placement',
   'cellsPage.status.draining': 'draining',
   'cellsPage.status.active': 'active',
+  'cellsPage.status.unknown': 'unknown',
+  'cellsPage.unknownStatusTitle': 'This plane did not report the cell lifecycle state',
+  'cellsPage.health': 'Health',
+  'cellsPage.health.healthy': 'healthy',
+  'cellsPage.health.stale': 'stale',
+  'cellsPage.health.silent': 'silent',
+  'cellsPage.health.unknown': 'unknown',
+  'cellsPage.healthTitle.healthy':
+    'The newest cell report is within the expected reporting interval',
+  'cellsPage.healthTitle.stale':
+    'The next cell report is overdue, but the silence alert threshold has not been exceeded',
+  'cellsPage.healthTitle.silent':
+    'The configured silence threshold has been exceeded without a cell report, or the cell has never reported',
+  'cellsPage.healthTitle.unknown': 'This plane version does not report cell health',
+  'cellsPage.lastHeartbeat': 'last report {time}',
+  'cellsPage.lastHeartbeatNever': 'never',
   'cellsPage.notRegisteredTitle':
     "Not wired into the edge — the router answers 503 for this cell's workers",
   'cellsPage.notRegistered': 'not registered',
@@ -6256,7 +6313,11 @@ export const en = {
   'cellsPage.drain': 'Drain',
   'cellsPage.endpointsTitle': 'Edge endpoints — {cell}',
   'cellsPage.endpointsHint':
-    "One {format} per line — the addresses the edge router dials for tenant traffic (this node's of-host ingress). Bracketed IPv6 is allowed. Clear all lines to take the cell out of the edge.",
+    "One {format} per line — the addresses the edge router dials for tenant traffic (the cell's of-host ingress). Bracketed IPv6 is allowed. Clear all lines to take the cell out of the edge.",
+  'cellsPage.endpointsTooMany': 'Use at most 8 endpoints; {count} are entered.',
+  'cellsPage.endpointsDuplicate': 'Line {line} duplicates an earlier endpoint.',
+  'cellsPage.endpointsInvalidLine':
+    'Line {line} is not a valid endpoint. Use host:port or [IPv6]:port.',
   'cellsPage.confirmClearAria': 'Confirm clearing endpoints',
   'cellsPage.confirmClearBody':
     'Clear all endpoints for {cell}? The cell leaves the edge and its workers answer 503 until endpoints are registered again.',
@@ -6298,7 +6359,7 @@ export const en = {
   'bindingResources.conflict.saveRefreshed':
     'The latest version has been loaded and the value you typed was kept — review it, then save again to apply it on top of the latest version.',
   'bindingResources.conflict.saveGone':
-    'The secret no longer exists on the server. The value you typed was kept — saving again will create it.',
+    'The secret no longer exists on the control plane. The value you typed was kept — saving again will create it.',
   'bindingResources.conflict.saveFailed':
     'The latest version could not be loaded. Saving again retries loading it; or cancel and reopen to start over.',
   'bindingResources.deleted': 'Deleted',

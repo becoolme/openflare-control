@@ -8,7 +8,7 @@ import { workerPath } from "~/utils/workerPath"
  *  double counting; a worker with no traffic simply does not appear. */
 definePageMeta({
   nav: 'Metrics',
-  crumbs: () => [{ label: 'observability' }, { label: 'metrics' }],
+  crumbs: () => [{ label: 'observability' }, { label: 'usage' }],
 })
 const { t } = useI18n()
 const { activeCell, resolving: cellResolving } = useCellSelection()
@@ -74,6 +74,7 @@ function errorRate(w: UsageWorker): string {
         <div class="gl" style="margin-bottom: 6px">{{ t('usagePage.eyebrow') }}</div>
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('usagePage.title') }}</h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">{{ t('usagePage.cell', { cell: activeCell }) }}</p>
+        <p class="muted" style="margin: 4px 0 0; font-size: 12.5px">{{ t('usagePage.description') }}</p>
       </div>
       <div style="display: flex; gap: 8px; align-items: center; flex: none; white-space: nowrap">
         <UiSegmented :aria-label="t('usagePage.period')">
