@@ -65,6 +65,9 @@ export interface AppDeps {
   advisoryLockTimeoutMs?: number
   /** Per-bucket SQLite metrics (cell reports, host and container samples). */
   metrics: MetricsStore
+  /** Mutable built-in alert thresholds; the cell API reads the shared
+      missed-report count so its health state agrees with `cell_silent`. */
+  alertConfig?: Pick<import('./metrics/alerts.js').AlertConfig, 'cellSilentPeriods'>
   /** Plane-local observability log store. Undefined only in legacy tests. */
   logstore?: LogStore
   /** In-process live-log fanout fed by successful ingest. */

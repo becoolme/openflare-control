@@ -858,10 +858,10 @@ The approval is only as live as the principal that granted it. A code approved t
 
 | Method | Path                                   | Purpose                                                                                               |
 | ------ | -------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| GET    | `/api/v1/cells`                        | list cells + revision, capabilities, counts, last poll time                                           |
+| GET    | `/api/v1/cells`                        | list cells + revision, capabilities, counts, poll/report liveness                                     |
 | POST   | `/api/v1/cells`                        | `{cellId}` create (idempotent)                                                                        |
 | POST   | `/api/v1/cells/{cellId}/token`         | issue/rotate the cell pull token (master token only); plaintext returned once                         |
-| GET    | `/api/v1/cells/{cellId}`               | cell state, counts, latest poll time, latest publication                                              |
+| GET    | `/api/v1/cells/{cellId}`               | cell state, counts, poll/report liveness, latest publication                                          |
 | PUT    | `/api/v1/cells/{cellId}/endpoint`      | `{endpoints: ["host:port", ...]}` edge-registry write (1-8 validated entries, bracketed IPv6 allowed) |
 | DELETE | `/api/v1/cells/{cellId}/endpoint`      | remove the cell from the edge registry                                                                |
 | PUT    | `/api/v1/cells/{cellId}/status`        | `{status: "ACTIVE" \| "DRAINING"}` — DRAINING refuses new worker placement (409 `OF_CELL_DRAINING`)   |
@@ -875,7 +875,21 @@ ISO 8601 time of the cell controller's last successful authenticated desired
 state poll (`GET /api/internal/clusters/{cellId}/of/desired`, counting both
 `200` and `304` responses), or `null` before the first poll. Polls update the
 stored timestamp at most once every 5 seconds, so the value can lag the latest
-poll by up to that interval. API keys with `cells:read` can read the field.
+poll by up to that interval.
+
+They also include telemetry liveness: `lastHeartbeatAt` is the sample time of
+the newest periodic cell report ingested into plane metrics (`null` before the
+first report), and `health` is `healthy`, `stale` or `silent`. The observed
+reporting period is the newest report's own window, then the spacing of the
+newest two pre-upgrade reports, then a 60-second fallback when neither has
+been recorded yet. `healthy` means the newest report is within that period,
+`stale` means the next report is overdue, and `silent` means the configured
+`cellSilentPeriods` missed-report threshold used by the `cell_silent` alert has
+been exceeded. A registered cell that has never reported is `silent` in this
+API even though the alert rule only starts evaluating silence after a first
+report. API keys with `cells:read` can read these fields. The operator
+enrollment, verification, draining and removal workflow is in
+[Cell operations](cells.md).
 
 ### Edge routing (multi-server)
 

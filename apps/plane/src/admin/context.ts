@@ -28,6 +28,9 @@ export interface AdminDeps {
   advisoryLockTimeoutMs?: number
   store: OfControlStore
   metrics: import('../metrics/store.js').MetricsStore
+  /** Mutable built-in alert thresholds; cell health uses the same
+      missed-report count as the `cell_silent` alert. */
+  alertConfig?: Pick<import('../metrics/alerts.js').AlertConfig, 'cellSilentPeriods'>
   /** Plane-local observability log store. */
   logstore?: import('../logstore/index.js').LogStore
   /** In-process live-log fanout fed by successful ingest. */

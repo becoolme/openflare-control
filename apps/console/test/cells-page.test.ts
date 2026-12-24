@@ -1,12 +1,9 @@
-import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { computed, onMounted, reactive, ref, watch, type Ref } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import CellsPage from '~/pages/cells.vue'
-import { parseCellEndpoint, validateCellEndpointEntries } from '~/utils/cellEndpoints'
 import UiButton from '~/components/ui/Button.vue'
 import { useAction } from '~/composables/useAction'
-
-enableAutoUnmount(afterEach)
 
 const api = vi.fn()
 const toastOk = vi.fn()
@@ -27,11 +24,16 @@ const cell = () => ({
   workerCount: 2,
 })
 
-async function openEndpointDialog() {
+async function mountCells() {
   const wrapper = mount(CellsPage, {
     global: { components: { UiButton }, stubs: { teleport: true } },
   })
   await flushPromises()
+  return wrapper
+}
+
+async function openEndpointDialog() {
+  const wrapper = await mountCells()
   await wrapper
     .findAll('button')
     .find((button) => button.text() === 'Endpoints')!
@@ -77,6 +79,69 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals())
 
+describe('cells health and lifecycle display', () => {
+  it('uses a warning tone for draining and shows report health with the last report time', async () => {
+    cellsData.value = {
+      cells: [
+        {
+          ...cell(),
+          status: 'DRAINING',
+          health: 'healthy',
+          lastHeartbeatAt: '2026-12-01T00:00:00Z',
+        },
+      ],
+    }
+    const wrapper = await mountCells()
+
+    const badges = wrapper.findAll('tbody .st')
+    expect(badges[0]!.text()).toContain('draining')
+    expect(badges[0]!.classes()).toContain('warn')
+    expect(badges[0]!.classes()).not.toContain('err')
+    expect(badges[1]!.text()).toContain('healthy')
+    expect(badges[1]!.classes()).toContain('ok')
+    expect(wrapper.text()).toContain('last report')
+  })
+
+  it('uses warning and error tones for stale and silent report health', async () => {
+    cellsData.value = {
+      cells: [
+        {
+          ...cell(),
+          cellId: 'stale-cell',
+          health: 'stale',
+          lastHeartbeatAt: '2026-12-01T00:00:00Z',
+        },
+        { ...cell(), cellId: 'silent-cell', health: 'silent', lastHeartbeatAt: null },
+      ],
+    }
+    const wrapper = await mountCells()
+
+    const rows = wrapper.findAll('tbody tr')
+    const staleBadge = rows[0]!.findAll('.st')[1]!
+    const silentBadge = rows[1]!.findAll('.st')[1]!
+    expect(staleBadge.text()).toContain('stale')
+    expect(staleBadge.classes()).toContain('warn')
+    expect(silentBadge.text()).toContain('silent')
+    expect(silentBadge.classes()).toContain('err')
+    expect(rows[1]!.text()).toContain('never')
+  })
+
+  it('does not fall back to active or healthy when an older plane omits state', async () => {
+    const missingState = cell() as Record<string, unknown>
+    delete missingState.status
+    cellsData.value = { cells: [missingState] }
+    const wrapper = await mountCells()
+
+    const badges = wrapper.findAll('tbody .st')
+    expect(badges[0]!.text()).toContain('unknown')
+    expect(badges[0]!.classes()).toContain('neu')
+    expect(badges[1]!.text()).toContain('unknown')
+    expect(badges[1]!.classes()).toContain('neu')
+    expect(wrapper.text()).not.toContain('active')
+    expect(wrapper.text()).not.toContain('healthy')
+  })
+})
+
 describe('cells endpoint clearing', () => {
   it('aborts instead of arming the second confirmation when the freshness refresh fails', async () => {
     refreshCells.mockImplementation(async () => {
@@ -107,63 +172,31 @@ describe('cells endpoint clearing', () => {
     await submitEndpoints(wrapper)
     expect(api).toHaveBeenCalledWith('/api/v1/cells/cell-1/endpoint', { method: 'DELETE' })
   })
-})
 
-describe('cell endpoint validation', () => {
-  it('matches the plane grammar and canonicalizes valid endpoints', () => {
-    expect(parseCellEndpoint('[FE80::1]:8080')).toEqual({ host: 'fe80::1', port: 8080 })
-    expect(validateCellEndpointEntries(['Edge-Host.example.com.:443', '[FD00::1]:8080'])).toEqual({
-      endpoints: ['edge-host.example.com:443', '[fd00::1]:8080'],
-      error: null,
-    })
-    for (const endpoint of ['010.0.0.1:8080', '[12345::]:80', 'https://10.0.0.1:8080']) {
-      expect(validateCellEndpointEntries([endpoint]).error).toEqual({ kind: 'invalid', line: 1 })
-    }
-  })
-
-  it('shows the format error beside the textarea on blur and blocks the submit', async () => {
-    const wrapper = mount(CellsPage, {
-      global: { components: { UiButton }, stubs: { teleport: true } },
-    })
-    await flushPromises()
+  it('rejects an invalid endpoint locally before any API request', async () => {
+    const wrapper = await mountCells()
     await wrapper
       .findAll('button')
       .find((button) => button.text() === 'Endpoints')!
       .trigger('click')
     await flushPromises()
     const textarea = wrapper.get('textarea')
-    await textarea.setValue('https://10.0.0.1:8080')
-    expect(wrapper.find('#cell-endpoints-error').exists()).toBe(false)
-
-    await textarea.trigger('blur')
-    expect(wrapper.get('#cell-endpoints-error').text()).toContain('Line 1 must be host:port')
-    expect(wrapper.get('textarea').attributes('aria-invalid')).toBe('true')
-    expect(wrapper.get('textarea').attributes('aria-describedby')).toContain('cell-endpoints-error')
+    await textarea.setValue('not-an-endpoint')
 
     await submitEndpoints(wrapper)
     expect(api).not.toHaveBeenCalled()
-    await textarea.setValue('10.0.0.8:8080\n10.0.0.8:8080')
-    expect(wrapper.get('#cell-endpoints-error').text()).toContain('duplicates another endpoint')
-    await submitEndpoints(wrapper)
-    expect(api).not.toHaveBeenCalled()
-  })
+    expect(wrapper.text()).toContain('Line 1 is not a valid endpoint')
+    const invalidTextarea = wrapper.get('textarea')
+    expect(invalidTextarea.attributes('aria-invalid')).toBe('true')
+    expect(invalidTextarea.attributes('aria-describedby')).toBe('cell-endpoints-error')
 
-  it('canonicalizes valid endpoints before sending them', async () => {
     api.mockResolvedValue({})
-    const wrapper = mount(CellsPage, {
-      global: { components: { UiButton }, stubs: { teleport: true } },
-    })
-    await flushPromises()
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Endpoints')!
-      .trigger('click')
-    await flushPromises()
-    await wrapper.get('textarea').setValue('Edge-Host.example.com.:443')
+    await wrapper.get('textarea').setValue('10.0.0.9:8080')
+    expect(wrapper.text()).not.toContain('Line 1 is not a valid endpoint')
     await submitEndpoints(wrapper)
     expect(api).toHaveBeenCalledWith('/api/v1/cells/cell-1/endpoint', {
       method: 'PUT',
-      body: JSON.stringify({ endpoints: ['edge-host.example.com:443'] }),
+      body: JSON.stringify({ endpoints: ['10.0.0.9:8080'] }),
     })
   })
 })

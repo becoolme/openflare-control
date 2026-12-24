@@ -1,3 +1,4 @@
+import { formatDate } from './format'
 import type {
   GitConnectionCreateInput,
   GitConnectionPatchInput,
@@ -458,7 +459,7 @@ export function gitDeploymentTone(
 }
 
 export function formatGitTimestamp(value: string | null | undefined): string {
-  return value ? new Date(value).toLocaleString() : '—'
+  return value ? formatDate(value) : '—'
 }
 
 export function gitDeploymentError(job: GitDeploymentJobInfo): string | null {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import { ConsoleApiError } from '../../composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
 import { splitContainerImage } from '~/utils/containers'
@@ -22,7 +23,7 @@ definePageMeta({
   crumbs: () => [{ label: 'apps' }],
 })
 
-const { t } = useI18n()
+const { t, plural } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const { activeCell, resolving: cellResolving } = useCellSelection()
@@ -98,7 +99,7 @@ const sourceLabel = (source: AppSource) => (source === 'image' ? t('apps.image')
 function updatedLabel(iso: string | null | undefined): string {
   if (!iso) return '—'
   const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString()
+  return Number.isNaN(d.getTime()) ? '—' : formatDate(d)
 }
 const splitImage = splitContainerImage
 </script>
@@ -358,9 +359,7 @@ const splitImage = splitContainerImage
           class="muted"
         >
           {{
-            t(filtered.length === 1 ? 'apps.footerCountOne' : 'apps.footerCountMany', {
-              count: filtered.length,
-            })
+            plural('apps.footerCount', filtered.length)
           }}
         </div>
       </section>

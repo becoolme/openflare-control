@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate, formatTime } from '~/utils/format'
 import { nextTick } from 'vue'
 import type { OfFeatureId } from 'openflare-control/features'
 import type { GitSource, GitInstallationInfo, GitBuildVariable } from '~/composables/useConsoleApi'
@@ -14,7 +15,7 @@ definePageMeta({
   crumbs: () => [{ label: 'workers' }],
 })
 
-const { t } = useI18n()
+const { t, plural } = useI18n()
 const overlays = useOverlays(['create', 'createTeam', 'confirmDelete'] as const)
 const { activeCell, cells, pending: cellsPending, resolving: cellResolving } = useCellSelection()
 const {
@@ -78,7 +79,7 @@ const errorRate = computed(() => {
   const r = metrics.value?.requests ?? 0
   return r === 0 ? null : ((metrics.value?.errors ?? 0) / r) * 100
 })
-const fmtDeployed = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString() : t('workers.neverDeployed'))
+const fmtDeployed = (iso: string | null | undefined) => (iso ? formatDate(iso) : t('workers.neverDeployed'))
 const workerMetrics = computed<Record<string, WorkerMetricsInfo>>(() =>
   Object.fromEntries((metrics.value?.workers ?? []).map((w) => [w.workerId, w]))
 )
@@ -98,7 +99,7 @@ const metricsUnavailable = computed(() => Boolean(metricsError.value))
 const metricsFreshness = computed(() => {
   const m = metrics.value
   if (!m?.sampledAt) return null
-  const time = new Date(m.sampledAt).toLocaleTimeString()
+  const time = formatTime(m.sampledAt)
   return m.sampleIntervalMs
     ? t('workers.foot.asOfEvery', { time, interval: formatSampleInterval(m.sampleIntervalMs) })
     : t('workers.foot.asOf', { time })
@@ -638,7 +639,7 @@ onMounted(() => {
     <div style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px">
       <UiMetricCard :label="t('workers.metric.workers')"><template #value><UiSkeleton v-if="listLoading" width="40px" height="22px" /><template v-else>{{ workers.length }}</template></template><UiMetricFoot>{{ activeCell || t('common.noCellSelected') }} · {{ activeTeam || t('common.noTeam') }}</UiMetricFoot></UiMetricCard>
       <UiMetricCard :label="t('workers.metric.requests')" :hint="t('workers.hint.24h')"><template #value><UiSkeleton v-if="metricsLoading" width="56px" height="22px" /><template v-else-if="metricsUnavailable">—</template><UiNum v-else :value="metrics?.requests" /></template><UiMetricFoot>{{ metricsLoading ? t('common.loading') : metricsUnavailable ? t('common.metricsUnavailable') : metrics ? metricsFreshness ? `${t('workers.foot.source', { source: metrics.source })} · ${metricsFreshness}` : t('workers.foot.source', { source: metrics.source }) : t('common.metricsUnavailable') }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard :label="t('workers.metric.errorRate')" :hint="t('workers.hint.24h')"><template #value><UiSkeleton v-if="metricsLoading" width="56px" height="22px" /><template v-else>{{ metricsUnavailable || errorRate === null ? '—' : errorRate.toFixed(2) + '%' }}</template></template><UiMetricFoot>{{ metricsLoading ? t('common.loading') : metricsUnavailable ? t('common.metricsUnavailable') : t('workers.foot.errors', { count: formatCount(metrics?.errors) }) }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('workers.metric.errorRate')" :hint="t('workers.hint.24h')"><template #value><UiSkeleton v-if="metricsLoading" width="56px" height="22px" /><template v-else>{{ metricsUnavailable || errorRate === null ? '—' : errorRate.toFixed(2) + '%' }}</template></template><UiMetricFoot>{{ metricsLoading ? t('common.loading') : metricsUnavailable ? t('common.metricsUnavailable') : plural('workers.foot.errors', metrics?.errors ?? 0, { count: formatCount(metrics?.errors) }) }}</UiMetricFoot></UiMetricCard>
       <UiMetricCard :label="t('workers.metric.latency')" :hint="t('workers.hint.24h')"><template #value><UiSkeleton v-if="metricsLoading" width="56px" height="22px" /><template v-else-if="metricsUnavailable">—</template><template v-else><UiNum :value="metrics?.latency.p50" kind="duration" /> / <UiNum :value="metrics?.latency.p99" kind="duration" /></template></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : metricsFreshness ? `${t('workers.foot.wallTime')} · ${metricsFreshness}` : t('workers.foot.wallTime') }}</UiMetricFoot></UiMetricCard>
       <UiMetricCard :label="t('workers.metric.cpu')" :hint="t('workers.hint.24h')"><template #value><UiSkeleton v-if="metricsLoading" width="56px" height="22px" /><template v-else-if="metricsUnavailable">—</template><UiNum v-else :value="metrics?.cpuMs" kind="duration" /></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : metricsFreshness ? `${t('workers.foot.teamCpu')} · ${metricsFreshness}` : t('workers.foot.teamCpu') }}</UiMetricFoot></UiMetricCard>
     </div>
@@ -679,7 +680,7 @@ onMounted(() => {
               <template v-else-if="workers.length === 0">
                 {{ t('workers.emptyCell', { cell: activeCell || t('common.noCellSelected'), team: activeTeam || t('common.noTeam') }) }}
                 <span v-if="otherCellsWorkerCount > 0" data-test="other-cells-hint">
-                  {{ t(otherCellsWorkerCount === 1 ? 'workers.emptyCellOtherOne' : 'workers.emptyCellOtherMany', { count: otherCellsWorkerCount }) }}
+                  {{ plural('workers.emptyCellOther', otherCellsWorkerCount) }}
                 </span>
               </template>
               <template v-else>{{ t('workers.emptyFilter') }}</template>
@@ -704,7 +705,7 @@ onMounted(() => {
         </tbody>
       </table>
       <div style="display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-top: 1px solid var(--b1); font-size: 12.5px" class="muted">
-        <span v-if="!listLoading">{{ t('workers.pageSummary', { count: filtered.length, noun: filtered.length === 1 ? t('workers.worker') : t('workers.workers'), page: page + 1, pages: pageCount, sort: sortLabels[sortKey].toLowerCase() }) }}</span>
+        <span v-if="!listLoading">{{ t('workers.pageSummary', { count: filtered.length, noun: plural({ one: 'workers.worker', other: 'workers.workers' }, filtered.length), page: page + 1, pages: pageCount, sort: sortLabels[sortKey].toLowerCase() }) }}</span>
         <div style="display: flex; gap: 6px">
           <UiButton variant="secondary" size="sm" :disabled="page === 0" :style="page === 0 ? 'opacity:.5' : ''" @click="page--">{{ t('common.previous') }}</UiButton>
           <UiButton variant="secondary" size="sm" :disabled="page + 1 >= pageCount" :style="page + 1 >= pageCount ? 'opacity:.5' : ''" @click="page++">{{ t('common.next') }}</UiButton>
@@ -784,7 +785,7 @@ onMounted(() => {
             <p v-if="!activeTeam" class="dlg-hint" role="alert">{{ t('workers.teamRequired') }}</p>
             <p v-else-if="createTemplate === 'git' && !gitSource" class="dlg-hint" role="status">{{ t('workers.selectRepository') }}</p>
             <p v-else-if="createTemplate !== 'git'" class="dlg-hint">{{ t('workers.createHint', { team: activeTeam, cell: activeCell }) }}</p>
-            <p v-if="activeCellDraining" style="color: var(--err); font-size: 12.5px; margin: 0">{{ t('workers.draining', { cell: activeCell ?? '' }) }}</p>
+            <p v-if="activeCellDraining" style="color: var(--warn); font-size: 12.5px; margin: 0">{{ t('workers.draining', { cell: activeCell ?? '' }) }}</p>
             <UiErrorInline v-if="createError && !createServerNameError" :error="createError" />
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" :disabled="action.pending.value" @click="closeCreateDialog">{{ t('common.cancel') }}</UiButton>

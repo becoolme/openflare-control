@@ -1,16 +1,19 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { useI18n } from '~/composables/useI18n'
 import { sameVersionValue } from '~/utils/versionDiff'
-import { focusControlById } from '~/utils/formValidation'
-import { validateCellEndpointEntries } from '~/utils/cellEndpoints'
+import {
+  validateCellEndpointLines,
+  type CellEndpointValidationError,
+} from '~/utils/cellEndpoints'
 definePageMeta({
   nav: 'Cells',
   crumbs: () => [{ label: 'cells' }],
 })
 
 const action = useAction()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const { refresh: refreshCellSelection } = useCellSelection()
 
 const { data, pending, error, refresh } = useLazyAsyncData('cells', () =>
@@ -19,7 +22,46 @@ const { data, pending, error, refresh } = useLazyAsyncData('cells', () =>
 const cells = computed(() => data.value?.cells ?? [])
 
 const fmtDate = (iso: string | null | undefined) =>
-  iso ? new Date(iso).toLocaleString(locale.value) : '—'
+  iso ? formatDate(iso) : '—'
+
+const addCellDocsUrl =
+  'https://github.com/becoolme/openflare-control/blob/main/docs/cells.md#add-a-cell'
+const removeCellDocsUrl =
+  'https://github.com/becoolme/openflare-control/blob/main/docs/cells.md#remove-a-cell'
+
+function lifecycleTone(cell: CellInfo) {
+  if (cell.status === 'DRAINING') return 'warn'
+  if (cell.status === 'ACTIVE') return 'ok'
+  return 'neu'
+}
+function lifecycleLabel(cell: CellInfo) {
+  if (cell.status === 'DRAINING') return t('cellsPage.status.draining')
+  if (cell.status === 'ACTIVE') return t('cellsPage.status.active')
+  return t('cellsPage.status.unknown')
+}
+function lifecycleTitle(cell: CellInfo) {
+  if (cell.status === 'DRAINING') return t('cellsPage.drainingTitle')
+  if (cell.status === 'ACTIVE') return t('cellsPage.activeTitle')
+  return t('cellsPage.unknownStatusTitle')
+}
+function healthTone(cell: CellInfo) {
+  if (cell.health === 'healthy') return 'ok'
+  if (cell.health === 'stale') return 'warn'
+  if (cell.health === 'silent') return 'err'
+  return 'neu'
+}
+function healthLabel(cell: CellInfo) {
+  return cell.health ? t(`cellsPage.health.${cell.health}`) : t('cellsPage.health.unknown')
+}
+function healthTitle(cell: CellInfo) {
+  return cell.health
+    ? t(`cellsPage.healthTitle.${cell.health}`)
+    : t('cellsPage.healthTitle.unknown')
+}
+function heartbeatText(cell: CellInfo) {
+  if (cell.lastHeartbeatAt === null) return t('cellsPage.lastHeartbeatNever')
+  return fmtDate(cell.lastHeartbeatAt)
+}
 
 /* ---------- endpoint editing ---------- */
 const endpointDialog = ref(false)
@@ -27,30 +69,19 @@ const endpointCell = ref<CellInfo | null>(null)
 const endpointText = ref('')
 const endpointBaseline = ref<string[]>([])
 const endpointError = ref<string | null>(null)
-const endpointTouched = ref(false)
-const endpointSubmitAttempted = ref(false)
+const endpointValidationError = ref<string | null>(null)
 function endpointLines(text: string) {
   return text
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => line.length > 0)
 }
-const endpointValidation = computed(() => validateCellEndpointEntries(endpointLines(endpointText.value)))
-const endpointClientError = computed(() => {
-  const error = endpointValidation.value.error
-  if (!error) return ''
-  if (error.kind === 'count') return t('cellsPage.endpointsValidation.count')
-  if (error.kind === 'duplicate')
-    return t('cellsPage.endpointsValidation.duplicate', { line: error.line })
-  return t('cellsPage.endpointsValidation.invalid', { line: error.line })
-})
-const visibleEndpointClientError = computed(() =>
-  endpointTouched.value || endpointSubmitAttempted.value ? endpointClientError.value : ''
-)
-const endpointInputInvalid = computed(() => Boolean(visibleEndpointClientError.value))
-const endpointInputDescribedBy = computed(() =>
-  visibleEndpointClientError.value ? 'cell-endpoints-hint cell-endpoints-error' : 'cell-endpoints-hint'
-)
+
+function endpointValidationMessage(error: CellEndpointValidationError) {
+  if (error.kind === 'tooMany') return t('cellsPage.endpointsTooMany', { count: error.count })
+  if (error.kind === 'duplicate') return t('cellsPage.endpointsDuplicate', { line: error.line })
+  return t('cellsPage.endpointsInvalidLine', { line: error.line })
+}
 const endpointDirty = computed(
   () => endpointDialog.value && !sameVersionValue(endpointLines(endpointText.value), endpointBaseline.value)
 )
@@ -60,6 +91,10 @@ const confirmClearEndpoints = ref(false)
 /* Covers the whole submit, including the freshness refresh before a clear:
  * action.pending only turns true once the PUT/DELETE itself starts. */
 const endpointSubmitting = ref(false)
+function onEndpointInput() {
+  confirmClearEndpoints.value = false
+  endpointValidationError.value = null
+}
 function closeEndpoints() {
   if (action.pending.value || endpointSubmitting.value) return
   endpointDialog.value = false
@@ -70,8 +105,7 @@ function openEndpoints(cell: CellInfo) {
   endpointText.value = (cell.endpoints ?? []).join('\n')
   endpointBaseline.value = [...(cell.endpoints ?? [])]
   endpointError.value = null
-  endpointTouched.value = false
-  endpointSubmitAttempted.value = false
+  endpointValidationError.value = null
   confirmClearEndpoints.value = false
   endpointDialog.value = true
 }
@@ -88,12 +122,12 @@ async function submitEndpoints() {
 }
 async function submitEndpointsInner(cell: CellInfo) {
   endpointError.value = null
-  endpointSubmitAttempted.value = true
-  if (endpointValidation.value.error) {
-    void focusControlById('cell-endpoints-input')
+  const endpoints = endpointLines(endpointText.value)
+  const validation = validateCellEndpointLines(endpointText.value.split('\n'))
+  if (validation) {
+    endpointValidationError.value = endpointValidationMessage(validation)
     return
   }
-  const endpoints = endpointValidation.value.endpoints
   if (endpoints.length === 0) {
     // Clearing a cell that had endpoints unwires it from the edge, so it
     // needs an explicit second confirmation before the DELETE goes out.
@@ -198,8 +232,8 @@ async function submitToggleDrain() {
       <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('nav.Cells') }}</h1>
       <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; max-width: 720px">
         <I18nText keypath="cellsPage.subtitle">
-          <template #enroll><span class="mono" style="color: var(--t2)">scripts/enroll-node.sh</span></template>
-          <template #install><span class="mono" style="color: var(--t2)">scripts/install-node.sh</span></template>
+          <template #add><a :href="addCellDocsUrl" target="_blank" rel="noopener">{{ t('cellsPage.addGuide') }}</a></template>
+          <template #remove><a :href="removeCellDocsUrl" target="_blank" rel="noopener">{{ t('cellsPage.removeGuide') }}</a></template>
         </I18nText>
       </p>
     </div>
@@ -210,6 +244,7 @@ async function submitToggleDrain() {
           <tr>
             <th>{{ t('common.cell') }}</th>
             <th>{{ t('common.status') }}</th>
+            <th>{{ t('cellsPage.health') }}</th>
             <th>{{ t('cellsPage.edgeEndpoints') }}</th>
             <th>{{ t('nav.Workers') }}</th>
             <th>{{ t('cellsPage.revision') }}</th>
@@ -217,12 +252,12 @@ async function submitToggleDrain() {
           </tr>
         </thead>
         <tbody>
-          <UiSkeletonRows v-if="pending && !data" :cols="6" />
+          <UiSkeletonRows v-if="pending && !data" :cols="7" />
           <tr v-else-if="error">
-            <td colspan="6" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton></td>
+            <td colspan="7" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton></td>
           </tr>
           <tr v-else-if="cells.length === 0">
-            <td colspan="6" class="muted" style="padding: 18px">{{ t('cellsPage.empty') }}</td>
+            <td colspan="7" class="muted" style="padding: 18px">{{ t('cellsPage.empty') }}</td>
           </tr>
           <tr v-for="cell in cells" v-else :key="cell.cellId">
             <td>
@@ -232,15 +267,23 @@ async function submitToggleDrain() {
             <td>
               <span
                 class="st"
-                :class="cell.status === 'DRAINING' ? 'err' : 'ok'"
+                :class="lifecycleTone(cell)"
                 style="font-size: 12.5px"
-                :title="
-                  cell.status === 'DRAINING'
-                    ? t('cellsPage.drainingTitle')
-                    : t('cellsPage.activeTitle')
-                "
-                ><i></i>{{ cell.status === 'DRAINING' ? t('cellsPage.status.draining') : t('cellsPage.status.active') }}</span
+                :title="lifecycleTitle(cell)"
+                ><i></i>{{ lifecycleLabel(cell) }}</span
               >
+            </td>
+            <td>
+              <div>
+                <span
+                  class="st"
+                  :class="healthTone(cell)"
+                  style="font-size: 12.5px"
+                  :title="healthTitle(cell)"
+                  ><i></i>{{ healthLabel(cell) }}</span
+                >
+              </div>
+              <div class="sm">{{ t('cellsPage.lastHeartbeat', { time: heartbeatText(cell) }) }}</div>
             </td>
             <td>
               <div v-if="cell.endpoints && cell.endpoints.length > 0" class="mono" style="font-size: 12.5px">
@@ -268,32 +311,22 @@ async function submitToggleDrain() {
           <form class="dlg-body"
             @submit.prevent="submitEndpoints"
           >
-            <p id="cell-endpoints-hint" class="dlg-hint">
+            <p class="dlg-hint">
               <I18nText keypath="cellsPage.endpointsHint"
                 ><template #format><span class="mono">host:port</span></template></I18nText
               >
             </p>
             <textarea
-              id="cell-endpoints-input"
               v-model="endpointText"
               rows="4"
               placeholder="10.8.0.12:8080"
               autofocus
               class="inp mono"
               :aria-label="t('cellsPage.edgeEndpoints')"
-              :aria-invalid="endpointInputInvalid"
-              :aria-describedby="endpointInputDescribedBy"
-              @input="confirmClearEndpoints = false"
-              @blur="endpointTouched = true"
+              :aria-invalid="endpointValidationError !== null"
+              :aria-describedby="endpointValidationError !== null ? 'cell-endpoints-error' : undefined"
+              @input="onEndpointInput"
             />
-            <p
-              v-if="visibleEndpointClientError"
-              id="cell-endpoints-error"
-              role="alert"
-              style="color: var(--err); font-size: 12.5px; margin: 0"
-            >
-              {{ visibleEndpointClientError }}
-            </p>
             <div
               v-if="confirmClearEndpoints"
               role="alertdialog"
@@ -309,7 +342,14 @@ async function submitToggleDrain() {
                 >{{ t('cellsPage.keepEndpoints') }}</UiButton
               >
             </div>
-            <p v-if="endpointError" role="alert" style="color: var(--err); font-size: 12.5px; margin: 0">{{ endpointError }}</p>
+            <p
+              v-if="endpointValidationError || endpointError"
+              id="cell-endpoints-error"
+              role="alert"
+              style="color: var(--err); font-size: 12.5px; margin: 0"
+            >
+              {{ endpointValidationError ?? endpointError }}
+            </p>
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" :disabled="action.pending.value || endpointSubmitting" @click="closeEndpoints">{{ t('common.cancel') }}</UiButton>
               <UiButton

@@ -9928,6 +9928,32 @@
           "defaulted": false
         },
         {
+          "path": "cells[].health",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "healthy",
+              "stale",
+              "silent"
+            ]
+          },
+          "values": [
+            "healthy",
+            "stale",
+            "silent"
+          ]
+        },
+        {
+          "path": "cells[].lastHeartbeatAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "cells[].lastPollAt",
           "type": "string",
           "optional": false,
@@ -10057,6 +10083,32 @@
           "type": "string",
           "optional": true,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "health",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "healthy",
+              "stale",
+              "silent"
+            ]
+          },
+          "values": [
+            "healthy",
+            "stale",
+            "silent"
+          ]
+        },
+        {
+          "path": "lastHeartbeatAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
           "defaulted": false
         },
         {
