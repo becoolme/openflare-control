@@ -649,7 +649,10 @@ describe('new app from the application catalog', () => {
     await flushPromises()
     expect(w.find('[data-app-catalog]').exists()).toBe(true)
     expect(w.findAll('[data-catalog-template]')).toHaveLength(2)
-    expect(w.get('[data-catalog-template="acme-stack"]').text()).toContain('Platform gap')
+    expect(w.get('[data-catalog-template="acme-stack"]').text()).toContain(
+      'Not available on this platform'
+    )
+    expect(w.get('[data-catalog-template="acme-stack"]').text()).not.toContain('Platform gap')
 
     await w.get('[data-catalog-template="acme-stack"]').trigger('click')
     await flushPromises()
