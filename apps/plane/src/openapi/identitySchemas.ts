@@ -162,3 +162,23 @@ export const StepUpPolicy = named(
     'whose modes match exactly, otherwise `custom`. `requireEnrollmentMin` is the lowest ' +
     '`requireEnrollment` this installation accepts: `admin` once first-run setup has completed.'
 )
+
+export const Identity = named(
+  'Identity',
+  z.looseObject({
+    login: z.string(),
+    authType: z.enum(['master', 'member', 'api-key', 'member-key', 'extension']),
+    extension: z.looseObject({ id: z.string() }).optional(),
+    key: z
+      .looseObject({
+        id: z.string(),
+        label: z.string(),
+        scopes: z.array(z.string()),
+        createdAt: timestamp,
+        expiresAt: timestamp,
+        lastUsedAt: timestamp,
+      })
+      .optional(),
+  }),
+  'The authenticated principal. `key` is present only for API-key callers; `extension` names the extension a bound credential belongs to.'
+)
