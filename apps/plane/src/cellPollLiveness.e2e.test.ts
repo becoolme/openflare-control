@@ -14,6 +14,7 @@ import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
+import type { Point } from './metrics/types.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -32,6 +33,8 @@ class NoBundles implements BundleStore {
 maybe('cell desired poll liveness (real Postgres)', () => {
   let pool: Pool
   let app: ReturnType<typeof createApp>
+  const metricsStore = testMetricsStore()
+  const alertConfig = { cellSilentPeriods: 3 }
   const created: string[] = []
   const suffix = randomUUID().slice(0, 8)
   const adminAuth = { authorization: `Bearer ${ADMIN}`, 'content-type': 'application/json' }
@@ -54,6 +57,24 @@ maybe('cell desired poll liveness (real Postgres)', () => {
     return app.request(`/api/internal/clusters/${cellId}/of/desired`, { headers })
   }
 
+  function writeReportSample(cellId: string, latestAgoMs: number, windowMs = 30_000): number {
+    const latest = Date.now() - latestAgoMs
+    const points: Point[] = [
+      { metric: 'launches_ready', kind: 'counter', labels: { cell: cellId }, ts: latest, value: 0 },
+    ]
+    if (windowMs > 0) {
+      points.push({
+        metric: 'report_window_ms',
+        kind: 'gauge',
+        labels: { cell: cellId },
+        ts: latest,
+        value: windowMs,
+      })
+    }
+    metricsStore.write('cell', points)
+    return latest
+  }
+
   async function cellRow(cellId: string): Promise<{ lastPollAt: Date | null; xmin: string }> {
     const { rows } = await pool.query(
       'select last_poll_at, xmin::text as xmin from plane_cells where cell_id=$1',
@@ -66,7 +87,8 @@ maybe('cell desired poll liveness (real Postgres)', () => {
     pool = new Pool({ connectionString: url })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
     app = createApp({
-      metrics: testMetricsStore(),
+      metrics: metricsStore,
+      alertConfig,
       store: createPlaneStore(pool),
       pool,
       bundleStore: new NoBundles(),
@@ -114,6 +136,48 @@ maybe('cell desired poll liveness (real Postgres)', () => {
       (entry: { cellId: string }) => entry.cellId === cell
     )
     expect(listed.lastPollAt).toBe(expected)
+  })
+
+  it('returns report heartbeat and health from list and detail', async () => {
+    const healthy = `report-healthy-${suffix}`
+    const stale = `report-stale-${suffix}`
+    const silent = `report-silent-${suffix}`
+    const never = `report-never-${suffix}`
+    for (const cell of [healthy, stale, silent, never]) await provisionCell(cell)
+    const healthyTs = writeReportSample(healthy, 0)
+    const staleTs = writeReportSample(stale, 45_000)
+    const silentTs = writeReportSample(silent, 95_000)
+
+    const expected = new Map([
+      [healthy, { health: 'healthy', lastHeartbeatAt: new Date(healthyTs).toISOString() }],
+      [stale, { health: 'stale', lastHeartbeatAt: new Date(staleTs).toISOString() }],
+      [silent, { health: 'silent', lastHeartbeatAt: new Date(silentTs).toISOString() }],
+      [never, { health: 'silent', lastHeartbeatAt: null }],
+    ])
+    const list = await app.request('/api/v1/cells', { headers: adminAuth })
+    expect(list.status).toBe(200)
+    const rows = (await list.json()).data.cells
+    for (const [cell, want] of expected) {
+      const listed = rows.find((row: { cellId: string }) => row.cellId === cell)
+      expect(listed).toMatchObject(want)
+      const detail = await app.request(`/api/v1/cells/${cell}`, { headers: adminAuth })
+      expect(detail.status).toBe(200)
+      expect((await detail.json()).data).toMatchObject(want)
+    }
+  })
+
+  it('uses the mutable missed-report threshold shared with the alert rule', async () => {
+    const cell = `report-custom-threshold-${suffix}`
+    await provisionCell(cell)
+    writeReportSample(cell, 45_000)
+    alertConfig.cellSilentPeriods = 1
+    try {
+      const detail = await app.request(`/api/v1/cells/${cell}`, { headers: adminAuth })
+      expect(detail.status).toBe(200)
+      expect((await detail.json()).data.health).toBe('silent')
+    } finally {
+      alertConfig.cellSilentPeriods = 3
+    }
   })
 
   it('records a 304 not-modified poll', async () => {

@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto'
 import type { Pool } from 'pg'
 import { sanitizeJsonForPg, stripNul } from 'openflare-control'
+import { DEFAULT_CELL_SILENT_PERIODS, observedCellReportPeriodMs } from './cellLiveness.js'
 import type { MetricsStore } from './store.js'
 import type { Series } from './types.js'
 
@@ -60,7 +61,6 @@ const MIN = 60_000
 const MAX_FOR_MS = 24 * 60 * MIN
 /** Raw reads come back in one-minute slots. */
 const SLOT_MS = MIN
-const DEFAULT_REPORT_PERIOD_MS = MIN
 /** Resolved alerts stay listed (`state=all`) this long, then are deleted. */
 export const RESOLVED_RETENTION_MS = 30 * 24 * 60 * MIN
 
@@ -69,7 +69,7 @@ export const DEFAULT_ALERT_CONFIG: AlertConfig = {
   diskForMs: 10 * MIN,
   memRatio: 0.1,
   memForMs: 10 * MIN,
-  cellSilentPeriods: 3,
+  cellSilentPeriods: DEFAULT_CELL_SILENT_PERIODS,
   containerMemRatio: 0.95,
   containerMemForMs: 5 * MIN,
 }
@@ -340,21 +340,7 @@ async function cellRule(
   for (const cell of await cells()) {
     const latest = store.latestTs('cell', { cell })
     if (latest === null) continue // registered, never reported: nothing to be silent about
-    const recent = store
-      .query('cell', {
-        metric: 'launches_ready',
-        match: { cell },
-        from: latest - 60 * MIN,
-        to: latest + 1,
-        agg: 'last',
-      })
-      .flatMap((s) => s.points.flatMap((p) => (p.v === null ? [] : [p.lastTs ?? p.t])))
-      .sort((a, b) => a - b)
-    const [prev, last] = recent.slice(-2)
-    const period =
-      prev !== undefined && last !== undefined && last > prev
-        ? last - prev
-        : DEFAULT_REPORT_PERIOD_MS
+    const period = observedCellReportPeriodMs(store, cell, latest)
     const silentMs = now - latest
     out.push({
       rule: 'cell_silent',

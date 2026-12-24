@@ -812,10 +812,24 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
   it('error toast stays until Dismiss is clicked', async () => {
     const page = await openPage('/cells')
     try {
+      // The dialog validates endpoints before sending them, so make the plane
+      // reject a well-formed save to exercise the error toast.
+      await page.route('**/api/v1/cells/*/endpoint', (route) =>
+        route.request().method() === 'PUT'
+          ? route.fulfill({
+              status: 400,
+              contentType: 'application/json',
+              body: JSON.stringify({
+                success: false,
+                error: { message: 'Invalid endpoints: rejected by test' },
+              }),
+            })
+          : route.continue()
+      )
       const row = page.getByRole('row').filter({ hasText: cellA })
       await row.getByRole('button', { name: 'Endpoints' }).click()
       const dlg = page.getByRole('dialog')
-      await dlg.locator('textarea').fill('http://not a host/')
+      await dlg.locator('textarea').fill('10.20.30.40:8080')
       await dlg.getByRole('button', { name: 'Save' }).click()
       const toast = page.locator('.toasts [role="status"]').filter({ hasText: /Invalid endpoints/ })
       await toast.waitFor()

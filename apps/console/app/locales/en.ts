@@ -6202,7 +6202,9 @@ export const en = {
   'cellsPage.toast.active': '{cell} is active again',
   'cellsPage.eyebrow': 'Infrastructure',
   'cellsPage.subtitle':
-    "A cell is one server's runtime: workers are placed into a cell at creation and never move (their KV/D1/R2 state is cell-local). The edge router reaches a cell through its registered endpoints — a cell without endpoints keeps its workers but receives no tenant traffic. Provision a new server with {enroll} on the management node, then {install} on the node itself.",
+    "A cell is one server's runtime. The edge router reaches it through registered endpoints — without endpoints its workers stay placed but receive no tenant traffic. Follow the guides for {add} and {remove}.",
+  'cellsPage.addGuide': 'adding a cell',
+  'cellsPage.removeGuide': 'removing a cell',
   'cellsPage.edgeEndpoints': 'Edge endpoints',
   'cellsPage.revision': 'Revision',
   'cellsPage.empty': 'No cells yet.',
@@ -6211,6 +6213,22 @@ export const en = {
   'cellsPage.activeTitle': 'Accepting new worker placement',
   'cellsPage.status.draining': 'draining',
   'cellsPage.status.active': 'active',
+  'cellsPage.status.unknown': 'unknown',
+  'cellsPage.unknownStatusTitle': 'This plane did not report the cell lifecycle state',
+  'cellsPage.health': 'Health',
+  'cellsPage.health.healthy': 'healthy',
+  'cellsPage.health.stale': 'stale',
+  'cellsPage.health.silent': 'silent',
+  'cellsPage.health.unknown': 'unknown',
+  'cellsPage.healthTitle.healthy':
+    'The newest cell report is within the expected reporting interval',
+  'cellsPage.healthTitle.stale':
+    'The next cell report is overdue, but the silence alert threshold has not been exceeded',
+  'cellsPage.healthTitle.silent':
+    'The configured silence threshold has been exceeded without a cell report, or the cell has never reported',
+  'cellsPage.healthTitle.unknown': 'This plane version does not report cell health',
+  'cellsPage.lastHeartbeat': 'last report {time}',
+  'cellsPage.lastHeartbeatNever': 'never',
   'cellsPage.notRegisteredTitle':
     "Not wired into the edge — the router answers 503 for this cell's workers",
   'cellsPage.notRegistered': 'not registered',
@@ -6219,7 +6237,11 @@ export const en = {
   'cellsPage.drain': 'Drain',
   'cellsPage.endpointsTitle': 'Edge endpoints — {cell}',
   'cellsPage.endpointsHint':
-    "One {format} per line — the addresses the edge router dials for tenant traffic (this node's of-host ingress). Bracketed IPv6 is allowed. Clear all lines to take the cell out of the edge.",
+    "One {format} per line — the addresses the edge router dials for tenant traffic (the cell's of-host ingress). Bracketed IPv6 is allowed. Clear all lines to take the cell out of the edge.",
+  'cellsPage.endpointsTooMany': 'Use at most 8 endpoints; {count} are entered.',
+  'cellsPage.endpointsDuplicate': 'Line {line} duplicates an earlier endpoint.',
+  'cellsPage.endpointsInvalidLine':
+    'Line {line} is not a valid endpoint. Use host:port or [IPv6]:port.',
   'cellsPage.confirmClearAria': 'Confirm clearing endpoints',
   'cellsPage.confirmClearBody':
     'Clear all endpoints for {cell}? The cell leaves the edge and its workers answer 503 until endpoints are registered again.',
