@@ -386,10 +386,9 @@ async function copySql() {
   if (!valid) return
   const sql = copyRowsAsSql(props.table, props.columns, rows, t)
   if (await copy(sql, { success: t('d1Insert.sqlCopied') })) return
-  // Any writeText rejection (denied, unavailable, plain HTTP) is a clipboard
-  // failure: show the exact SQL so it can be copied manually.
+  // Any writeText rejection (denied, unavailable, plain HTTP) is toasted by
+  // useCopy; show the exact SQL so it can still be copied manually.
   manualSql.value = sql
-  formError.value = t('common.copyFailed')
 }
 
 /* ---------- paste CSV / JSON ---------- */

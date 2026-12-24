@@ -135,10 +135,11 @@ describe('ux feedback: components', () => {
   it('shows the generated SQL when clipboard copy fails', () => {
     const s = src('app/components/D1InsertPanel.vue')
     expect(s).toContain('manualSql')
-    expect(s).toContain("t('common.copyFailed')")
+    expect(s).toContain("import { useCopy } from '~/composables/useCopy'")
     expect(s).toContain("t('d1Insert.manualSqlLabel')")
     expect(s).toContain('readonly')
     expect(s).toContain("await copy(sql, { success: t('d1Insert.sqlCopied') })")
+    expect(s).not.toContain('navigator.clipboard')
   })
 
   it('reports clipboard failure on alarm copy buttons through useCopy', () => {
