@@ -114,6 +114,7 @@ so a typo never disappears silently.
 | `features[].consoleRoutes` | Console route templates, all under `/ext/<extensionId>/`. Defaults to `[]`.                                                                         |
 | `navItems`                 | Up to 100 of `{ id, label (1–80), path, icon? }`. `path` is an absolute URL path without empty or `..` segments. Defaults to `[]`.                  |
 | `ui.basePath`              | Optional absolute URL path under which the extension serves its UI.                                                                                 |
+| `ui.baseUrl`               | Optional internal URL the console proxies `/ext/<extensionId>/*` to. See [Console pages](#console-pages).                                           |
 
 The plane also rejects (`400 OF_EXTENSION_MANIFEST_INVALID`) an extension id,
 feature name or nav item id that collides with a core feature id, and duplicate
@@ -121,9 +122,9 @@ feature or nav item ids within one manifest. A feature and a nav item may share
 an id. The register body is limited to 256 KiB.
 
 The plane validates and stores `navItems`, `consoleRoutes` and `ui.basePath`
-and returns them with the feature registry. The console does not render
-extension pages in this release, so an extension serves its UI from its own
-HTTP server, as the reference extension does.
+and returns them with the feature registry. An extension that also declares
+`ui.baseUrl` gets its pages served inside the console; see
+[Console pages](#console-pages).
 
 ## Authentication
 
@@ -276,6 +277,163 @@ relist and resume from there.
 Extension credentials do not appear in `/api/v1/api-keys`; the credentials
 route above is their only inventory.
 
+## Console pages
+
+An extension can contribute pages to the console. It declares an internal
+`ui.baseUrl`; the console server then serves `/ext/<extensionId>/*` for a
+signed-in user by proxying the request to that URL, and lists the
+extension's `navItems` in an **Extensions** group of the side navigation.
+The browser only ever talks to the console origin.
+
+```json
+"ui": { "basePath": "/ext/hello", "baseUrl": "http://hello.internal:8080/ext/hello/" }
+```
+
+### `ui.baseUrl`
+
+- `http` or `https`, without credentials, query or fragment. The plane stores
+  it with a trailing `/`; `/ext/<id>/<rest>` is forwarded to
+  `<baseUrl><rest>` with the original query string.
+- The host must be a loopback or private-network address, or a DNS name.
+  Public IP literals and cloud metadata hosts are rejected at registration
+  with `400 OF_EXTENSION_MANIFEST_INVALID`.
+- The console resolves a DNS name on every request and refuses to connect
+  unless every answer is loopback or private (RFC 1918, unique-local IPv6);
+  link-local and metadata addresses are always refused. The connection is
+  pinned to the address it vetted, so a DNS answer cannot change between the
+  check and the connection.
+- The base URL is internal routing. Only the owner inventory
+  (`GET /api/v1/system/extensions`) returns it. Register and heartbeat
+  responses, member sessions and every API key, including the extension's own
+  credential, see the manifest without it.
+
+### Gating
+
+Console pages are owned by the core `extensions` feature, on by default.
+
+- While `extensions` is off, the side navigation shows no extension entries
+  and `/ext/*` page loads redirect to the standard `/feature-off` page.
+- A route listed in an extension feature's `consoleRoutes` is also gated by
+  that feature: while it is off, page loads redirect to `/feature-off`, and
+  the nav items the feature owns are hidden.
+- An offline extension (no heartbeat for 90 seconds) is not listed, and its
+  pages answer `503 OF_EXTENSION_UNAVAILABLE`. A deregistered extension, or one
+  without `ui.baseUrl`, answers `404 OF_EXTENSION_NOT_FOUND`.
+- Non-page requests (scripts calling `fetch`) receive these as JSON errors
+  instead of redirects.
+
+The member-readable nav endpoint `GET /api/v1/extensions/nav` returns
+`{ extensions: [{ id, displayName, navItems }] }` with the gating above
+already applied. It never includes the base URL.
+
+### The identity header
+
+Every proxied request carries `X-OpenFlare-Identity`, a JWT the plane signs
+for that request only. The console asks the plane for it with the user's
+session, so the plane applies the same session checks as the rest of the
+console (expired or revoked sessions, a pending second factor and required
+enrollment are all refused before anything is proxied).
+
+| Claim               | Value                                                                  |
+| ------------------- | ---------------------------------------------------------------------- |
+| header `alg`, `kid` | `EdDSA` and the plane signing key id.                                  |
+| `iss`               | `openflare-plane`.                                                     |
+| `aud`               | The extension id. A token for one extension is useless to another.     |
+| `iat`, `nbf`, `exp` | Issue time; `exp` is 60 seconds later.                                 |
+| `sub`, `user_id`    | The signed-in login (`admin` for the installation owner).              |
+| `platform_role`     | `owner`, `admin` or `member`.                                          |
+| `team_roles`        | Map of team id to `viewer`, `deployer` or `owner`; `{}` for the owner. |
+| `jti`, `request_id` | A per-request id, also useful to correlate logs.                       |
+
+The public keys are published, unauthenticated, at
+`GET /api/internal/extension-identity/keys` (cacheable for 5 minutes):
+
+```json
+{
+  "keys": [
+    {
+      "keyId": "…",
+      "alg": "EdDSA",
+      "kty": "OKP",
+      "crv": "Ed25519",
+      "use": "sig",
+      "x": "<raw public key, base64url>",
+      "publicKey": "<SPKI, base64>"
+    }
+  ]
+}
+```
+
+An extension must verify the header on every request:
+
+1. Split the token, check `alg` is `EdDSA`, and find the key whose `keyId`
+   equals `kid`. If none matches, fetch the key document again once (the
+   plane key may have rotated), then reject.
+2. Verify the Ed25519 signature over `<header>.<payload>`.
+3. Check `iss` is `openflare-plane`, `aud` is its own id, and `nbf`/`exp`
+   against the current time (allow a few seconds of skew).
+4. Check the claim shapes before trusting them.
+
+Reject anything else with `401`. The reference extension implements this in
+[`contrib/extension-hello/src/identity.ts`](https://github.com/becoolme/openflare-control/tree/main/contrib/extension-hello/src/identity.ts)
+without dependencies. Never accept the identity from a query parameter or a
+cookie, and do not keep your own session: the header is authoritative for
+each request.
+
+### What the console strips and pins
+
+Requests to the extension:
+
+- `Cookie`, `Authorization`, every inbound `X-OpenFlare-*` header (a forged
+  identity included), `Forwarded`, `X-Forwarded-*`, `X-Real-IP` and hop-by-hop
+  headers are removed. `Host` is the base URL's host.
+- Mutations (`POST`, `PUT`, `PATCH`, `DELETE`) require the console's
+  `X-OpenFlare-Console-Request: 1` header, the same CSRF proof the console API
+  uses; without it the console answers `403 CSRF_REQUIRED`.
+- Paths with dot segments, backslashes, control characters or encoded
+  separators (`%2f`, `%5c`, `%2e%2e`) are refused with
+  `400 OF_EXTENSION_PATH_INVALID`, so a request cannot leave the base URL.
+- A base URL host that resolves outside the internal network answers
+  `403 OF_EXTENSION_TARGET_BLOCKED`; an unreachable one answers
+  `502 OF_EXTENSION_UNAVAILABLE`.
+- The upstream must answer within 30 seconds, or the console returns `502`.
+- The console's legacy Basic-auth mode does not proxy extension pages
+  (`403 OF_EXTENSION_UNAVAILABLE`).
+
+Responses from the extension:
+
+- `Set-Cookie` and `Clear-Site-Data` are dropped, as are CORS headers and any
+  `X-OpenFlare-*` header.
+- A redirect under the base URL is rewritten to the matching `/ext/<id>/`
+  path. A redirect to the base URL's origin outside its path loses its
+  `Location`, so internal paths never reach the browser. A redirect to
+  another origin is passed through as the extension's own navigation; the
+  console never follows it.
+- The upstream `Content-Security-Policy` and framing headers are replaced by:
+
+  ```text
+  default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline';
+  img-src 'self' data: blob:; font-src 'self'; connect-src 'self';
+  media-src 'self' blob:; manifest-src 'self'; object-src 'none';
+  base-uri 'none'; form-action 'self'; frame-ancestors 'none';
+  frame-src 'none'; worker-src 'none'
+  ```
+
+  plus `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: same-origin`, and same-origin
+  `Cross-Origin-Opener-Policy` and `Cross-Origin-Resource-Policy`. Serve
+  scripts and styles as files from your own prefix; inline scripts and
+  third-party origins do not load.
+
+### Trust model
+
+Extension pages run on the console origin. The CSP keeps third-party script
+out, but the extension's own script runs with the signed-in user's console
+session: it can call `/api/v1` and set the console request header like the
+console itself. Registering a `ui.baseUrl` therefore means trusting that
+extension's code with what the signed-in user can do. Only the owner can mint
+the credential that registers it, and deregistering removes the pages at once.
+
 ## Errors
 
 | Status | Code                              | When                                                           |
@@ -290,6 +448,7 @@ route above is their only inventory.
 | 409    | `OF_EXTENSION_API_UNSUPPORTED`    | `extensionApi` outside the supported range (see below).        |
 | 503    | `OF_EXTENSION_CONFIG_UNAVAILABLE` | A stored value cannot be decrypted.                            |
 | 503    | `OF_FEATURES_UNAVAILABLE`         | The plane runs without a feature registry.                     |
+| 503    | `OF_EXTENSION_UNAVAILABLE`        | Console pages of an offline extension (see Console pages).     |
 
 Errors without a code carry the generic code `REQUEST_REJECTED`.
 

@@ -1451,6 +1451,7 @@ export type Extension = {
     }>
     ui?: {
       basePath: string
+      baseUrl?: string
     }
   }
   status: 'healthy' | 'degraded' | 'unhealthy' | 'offline'
@@ -1469,6 +1470,17 @@ export type ExtensionCredential = {
   revoked: boolean
   revokedAt: string | null
   lastUsedAt: string | null
+}
+
+export type ExtensionNav = {
+  id: string
+  displayName: string
+  navItems: Array<{
+    id: string
+    label: string
+    path: string
+    icon?: string
+  }>
 }
 
 export type GitCommitStatus = {

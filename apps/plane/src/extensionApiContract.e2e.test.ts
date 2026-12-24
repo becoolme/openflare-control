@@ -3,7 +3,8 @@
  *
  * Runs the reference extension in `contrib/extension-hello` against a real
  * plane over HTTP and Postgres, through every endpoint an extension uses:
- * register, heartbeat, features, config and the event watch. Every v1
+ * register, heartbeat, features, config, the event watch and the console
+ * identity a UI-serving extension verifies. Every v1
  * response field, the error codes and the hello manifest are pinned, so a
  * change that breaks an `extensionApi: 1` client fails here. Owner-side validation details live in
  * extensions.e2e.test.ts and extensionConfigs.e2e.test.ts; this file covers
@@ -32,10 +33,12 @@ import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
 import { appendPlaneEvent } from './planeEvents.js'
+import { signExtensionIdentity } from './extensionIdentity.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
 const ADMIN = 'extension-contract-admin-token-0123456789'
+const SIGNING = resolvePlaneSigningKey('extension-contract-signing-secret-0001')
 
 /** The hello module's surface this suite drives. It is loaded from source
  * at run time (outside this package's rootDir); the extension's own
@@ -72,14 +75,24 @@ interface HelloModule {
   HELLO_EXTENSION_ID: string
   HELLO_FEATURE: string
   HELLO_GREETING_KEY: string
-  helloManifest(id?: string): OfExtensionManifestV1
-  helloRegistration(options?: { id?: string }): OfExtensionRegisterV1Request
+  IDENTITY_HEADER: string
+  helloManifest(id?: string, options?: { uiBaseUrl?: string }): OfExtensionManifestV1
+  helloRegistration(options?: { id?: string; uiBaseUrl?: string }): OfExtensionRegisterV1Request
   createHelloExtension(options: {
     planeUrl: string
     token: string
     id?: string
     extensionApi?: number
+    uiBaseUrl?: string
+    fetch?: typeof fetch
   }): HelloClient
+  createIdentityVerifier(options: {
+    planeUrl: string
+    audience: string
+    fetch?: typeof fetch
+    now?: () => number
+    minRefreshIntervalMs?: number
+  }): { verify(token: string | null | undefined): Promise<{ userId: string }> }
   HelloApiError: new (...args: never[]) => HelloApiErrorShape
 }
 
@@ -181,7 +194,7 @@ maybe('extension API v1 contract (contrib/extension-hello)', () => {
       store: createPlaneStore(pool),
       pool,
       adminToken: ADMIN,
-      signing: resolvePlaneSigningKey('extension-contract-signing-secret-0001'),
+      signing: SIGNING,
       secrets: createSecretsCipher('extension-contract-secrets-key-000001'),
       bundleStore: new NoBundles(),
     })
@@ -396,6 +409,110 @@ maybe('extension API v1 contract (contrib/extension-hello)', () => {
 
     const offline = await client.heartbeat('offline', 'shutting down')
     expect(offline.extension).toMatchObject({ status: 'offline', statusReason: 'shutting down' })
+  })
+
+  it('registers a console UI and verifies the plane-signed identity on its pages', async () => {
+    const id = 'hello-ui'
+    const uiBaseUrl = 'http://127.0.0.1:9/ext/hello-ui'
+    const token = await mintCredential(id, ['workers:read'])
+    const client = hello.createHelloExtension({ planeUrl, token, id, uiBaseUrl })
+    const registered = await client.register()
+    // ui.baseUrl is internal routing: the extension's own reads never echo it,
+    // the owner inventory shows the normalized value.
+    expect(registered.extension.manifest.ui).toEqual({ basePath: `/ext/${id}` })
+    expect((await client.heartbeat('healthy')).extension.manifest.ui).toEqual({
+      basePath: `/ext/${id}`,
+    })
+    const listed = await owner('GET', '/api/v1/system/extensions')
+    expect(
+      listed.body.data.extensions.find((entry: { id: string }) => entry.id === id).manifest.ui
+    ).toEqual({ basePath: `/ext/${id}`, baseUrl: `${uiBaseUrl}/` })
+
+    const keys = await fetch(`${planeUrl}/api/internal/extension-identity/keys`)
+    expect(keys.status).toBe(200)
+
+    const now = Date.now()
+    const claims = {
+      userId: 'contract-user',
+      platformRole: 'member' as const,
+      teamRoles: { contract: 'viewer' as const },
+      requestId: '0123456789abcdef01234567',
+    }
+    const page = (identity?: string) =>
+      client.handleHttp(
+        new Request(`http://extension.local/ext/${id}/`, {
+          headers: identity === undefined ? {} : { [hello.IDENTITY_HEADER]: identity },
+        })
+      )
+    const accepted = await page(signExtensionIdentity(SIGNING, id, claims, now))
+    expect(accepted.status).toBe(200)
+    expect(await accepted.text()).toContain('Signed in as <strong>contract-user</strong> (member)')
+
+    const me = await client.handleHttp(
+      new Request(`http://extension.local/ext/${id}/api/me`, {
+        headers: { [hello.IDENTITY_HEADER]: signExtensionIdentity(SIGNING, id, claims, now) },
+      })
+    )
+    expect(await me.json()).toMatchObject({
+      user: { userId: 'contract-user', platformRole: 'member', teamRoles: { contract: 'viewer' } },
+    })
+
+    const other = resolvePlaneSigningKey('extension-contract-other-signing-key-01')
+    for (const [label, identity] of [
+      ['missing', undefined],
+      ['expired', signExtensionIdentity(SIGNING, id, claims, now - 120_000)],
+      ['wrong audience', signExtensionIdentity(SIGNING, 'hello', claims, now)],
+      ['foreign key', signExtensionIdentity(other, id, claims, now)],
+      ['garbage', 'not.a.token'],
+    ] as const) {
+      const rejected = await page(identity)
+      expect(rejected.status, label).toBe(401)
+      expect(((await rejected.json()) as { error: string }).error, label).toBe('identity_invalid')
+    }
+  })
+
+  it('refreshes the identity keys once when the signing key is unknown', async () => {
+    let keyFetches = 0
+    let currentSigning = SIGNING
+    const rotated = resolvePlaneSigningKey('extension-contract-rotated-signing-01')
+    // A stand-in key document so the test can rotate keys mid-run.
+    const fakeFetch: typeof fetch = async () => {
+      keyFetches++
+      return Response.json({
+        data: {
+          keys: [
+            { keyId: currentSigning.keyId, alg: 'EdDSA', publicKey: currentSigning.publicKey },
+          ],
+        },
+      })
+    }
+    let clock = Date.now()
+    const verifier = hello.createIdentityVerifier({
+      planeUrl,
+      audience: 'hello',
+      fetch: fakeFetch,
+      now: () => clock,
+      minRefreshIntervalMs: 10_000,
+    })
+    const claims = {
+      userId: 'rotating-user',
+      platformRole: 'admin' as const,
+      teamRoles: {},
+      requestId: 'abcdefabcdefabcdefabcdef',
+    }
+    await verifier.verify(signExtensionIdentity(SIGNING, 'hello', claims, clock))
+    expect(keyFetches).toBe(1)
+    currentSigning = rotated
+    // Inside the refresh interval the unknown key is refused without a fetch.
+    await expect(
+      verifier.verify(signExtensionIdentity(rotated, 'hello', claims, clock))
+    ).rejects.toThrow(/signature/)
+    expect(keyFetches).toBe(1)
+    clock += 11_000
+    expect(
+      (await verifier.verify(signExtensionIdentity(rotated, 'hello', claims, clock))).userId
+    ).toBe('rotating-user')
+    expect(keyFetches).toBe(2)
   })
 
   it('refuses an extensionApi major outside the supported range with the range', async () => {

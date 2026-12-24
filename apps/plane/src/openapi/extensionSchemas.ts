@@ -19,6 +19,23 @@ export const Extension = named(
     '`status` becomes `offline` in reads when no heartbeat arrived for 90 seconds.'
 )
 
+export const ExtensionNav = named(
+  'ExtensionNav',
+  z.strictObject({
+    id: z.string(),
+    displayName: z.string(),
+    navItems: z.array(
+      z.strictObject({
+        id: z.string(),
+        label: z.string(),
+        path: z.string(),
+        icon: z.string().optional(),
+      })
+    ),
+  }),
+  'Console navigation entries of one online extension with a console UI. Internal routing facts such as `ui.baseUrl` are never included.'
+)
+
 export const ExtensionCredential = named(
   'ExtensionCredential',
   z.looseObject({

@@ -65,6 +65,17 @@ export const ofExtensionConsoleRouteSchema = z
     message: 'path must not contain empty or parent-directory segments',
   })
 
+/** Internal origin (plus optional path prefix) the console proxies
+ * `/ext/<extensionId>/*` to. The shape check here is shared; the plane also
+ * rejects credentials, public IP literals and metadata hosts, and the console
+ * re-checks every DNS answer at connect time. The plane never returns this
+ * value to the extension's own credential or to members. */
+export const ofExtensionUiBaseUrlSchema = z
+  .string()
+  .min(1)
+  .max(2048)
+  .regex(/^https?:\/\/[^\s?#]+$/, 'baseUrl must be an http(s) URL without query or fragment')
+
 export const ofLocaleTagSchema = z
   .string()
   .regex(/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/, 'locale must be a language tag')
@@ -112,6 +123,7 @@ export const ofExtensionManifestInput = z
     ui: z
       .object({
         basePath: ofExtensionPathSchema,
+        baseUrl: ofExtensionUiBaseUrlSchema.optional(),
       })
       .strict()
       .optional(),

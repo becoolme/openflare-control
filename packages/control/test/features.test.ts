@@ -49,6 +49,7 @@ describe('feature registry', () => {
       'browserRun',
       'analytics',
       'mcp',
+      'extensions',
       'queues',
       'hyperdrive',
       'workflows',
@@ -60,10 +61,10 @@ describe('feature registry', () => {
       expect(feature.stage).toBe('stable')
       expect(feature.default).toBe(true)
     }
-    for (const feature of OF_FEATURE_DEFINITIONS.slice(0, 8)) {
+    for (const feature of OF_FEATURE_DEFINITIONS.slice(0, 9)) {
       expect(feature.scopes).toEqual(['instance'])
     }
-    for (const feature of OF_FEATURE_DEFINITIONS.slice(8)) {
+    for (const feature of OF_FEATURE_DEFINITIONS.slice(9)) {
       expect(feature.scopes).toEqual(['instance', 'team'])
     }
     expect(OF_FEATURE_DEFINITIONS.find((feature) => feature.id === 'mcp')?.owns.mcpTools).toEqual([

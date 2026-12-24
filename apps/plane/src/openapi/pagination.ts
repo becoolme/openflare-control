@@ -224,6 +224,7 @@ add(COMPLETE, [
   '/api/v1/cells/:cellId/teams/:teamId/app-catalog',
   '/api/v1/cells/:cellId/teams/:teamId/container-templates',
   '/api/v1/features',
+  '/api/v1/extensions/nav',
   '/api/v1/teams/:teamId/features',
   '/api/v1/cells/:cellId/teams/:teamId/containers',
   '/api/v1/cells/:cellId/teams/:teamId/containers/:name/deploy-hooks',

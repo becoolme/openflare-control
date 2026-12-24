@@ -63,6 +63,7 @@ import {
   BackupSettings,
   Extension,
   ExtensionCredential,
+  ExtensionNav,
   ListedCertificate,
   LogExport,
   MtlsCertificate,
@@ -114,6 +115,12 @@ export const platformContracts: Record<string, OperationContract> = {
       hasMore: z.boolean(),
       nextCursor: z.string().nullable(),
     }),
+  },
+  'GET /api/v1/extensions/nav': {
+    summary: 'List extension console navigation',
+    description:
+      'Any signed-in console principal may read the navigation entries of extensions that serve console pages under `/ext/<extensionId>/`. Offline extensions, extensions without a console UI and entries whose owning or route-gating feature is not on are omitted. The list is complete (at most 200 extensions) and never includes the internal UI base URL. Owned by the `extensions` feature: 404 `OF_FEATURE_DISABLED` while it is off.',
+    response: z.strictObject({ extensions: z.array(ExtensionNav) }),
   },
   'DELETE /api/v1/system/extensions/:id': {
     summary: 'Deregister an extension',
