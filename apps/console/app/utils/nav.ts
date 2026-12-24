@@ -159,7 +159,7 @@ export const NAV_FOOTER: readonly NavItem[] = [
 
 export type SettingsTab = 'account' | 'team' | 'platform' | 'integrations'
 
-function firstQueryValue(value: unknown): string | null {
+export function firstQueryValue(value: unknown): string | null {
   if (typeof value === 'string') return value
   if (Array.isArray(value) && typeof value[0] === 'string') return value[0]
   return null
@@ -187,6 +187,17 @@ export function settingsTabFromLocation(query: Record<string, unknown>, hash: st
   if (hash === '#github' || hash === '#git-connections') return 'integrations'
   if (hash === '#security') return 'account'
   return 'account'
+}
+
+export function isAccountSettingsLocation(pathname: string, search: string, hash: string): boolean {
+  if (pathname !== '/settings' && pathname !== '/settings/') return false
+  const params = new URLSearchParams(search)
+  const query: Record<string, unknown> = {}
+  for (const key of new Set(params.keys())) {
+    const values = params.getAll(key)
+    query[key] = values.length > 1 ? values : values[0]
+  }
+  return settingsTabFromLocation(query, hash) === 'account'
 }
 
 export function settingsNavKey(tab: SettingsTab): NavKey {

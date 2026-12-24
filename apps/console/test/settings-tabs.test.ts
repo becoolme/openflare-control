@@ -99,6 +99,12 @@ describe('settings sections', () => {
     page = mountPage()
     await flushPromises()
     expect(page.find('[data-settings-section="integrations"]').exists()).toBe(true)
+    page.unmount()
+
+    route.query = { githubApp: ['created', 'ignored'] }
+    page = mountPage()
+    await flushPromises()
+    expect(page.find('[data-settings-section="integrations"]').exists()).toBe(true)
   })
 
   it('keeps an explicit tab ahead of a legacy fragment and ignores unknown values', async () => {

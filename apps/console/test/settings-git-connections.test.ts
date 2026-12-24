@@ -176,6 +176,16 @@ describe('settings git connection management', () => {
     expect(router.replace).toHaveBeenCalledWith({ query: { tab: 'integrations' } })
   })
 
+  it('consumes a repeated GitHub callback marker through its first value', async () => {
+    route.query = { githubApp: ['created', 'ignored'], state: 'kept', tab: null }
+    mountPage()
+    await flushPromises()
+
+    expect(router.replace).toHaveBeenCalledWith({
+      query: { state: 'kept', tab: 'integrations' },
+    })
+  })
+
   it('creates a connection with a plane-generated webhook secret', async () => {
     mocks.createGitConnection.mockResolvedValue({ connection, webhookSecret: 'created-secret' })
     const page = mountPage()

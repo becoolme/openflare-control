@@ -19,6 +19,7 @@ import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { sameVersionValue } from '~/utils/versionDiff'
 import type { ActionErrorInfo } from '~/composables/useAction'
 import { focusControlById, isFieldValidationStatus, serverErrorField } from '~/utils/formValidation'
+import { firstQueryValue } from '~/utils/nav'
 import {
   type GitConnectionDraft,
   type GitInstallationDraft,
@@ -469,8 +470,8 @@ onMounted(() => {
   void refreshGitHubApps()
   void refreshGitInstallations()
   void refreshGitConnections()
-  const appMarker = route.query.githubApp
-  if (typeof appMarker !== 'string') return
+  const appMarker = firstQueryValue(route.query.githubApp)
+  if (appMarker === null) return
   if (appMarker === 'created') toasts.ok(t('settings.githubAppCreated'))
   else if (appMarker === 'installed') toasts.ok(t('settings.githubAppInstalled'))
   else if (appMarker === 'requested') toasts.ok(t('settings.githubAppRequested'))
@@ -479,7 +480,7 @@ onMounted(() => {
   delete query.githubApp
   // The callback lands on plain /settings; keep the integrations tab selected
   // after consuming the one-time marker so the page does not fall back to Account.
-  if (query.tab === undefined) query.tab = 'integrations'
+  query.tab = 'integrations'
   void router.replace({ query })
   if (appMarker === 'installed') void refreshGitInstallations()
 })

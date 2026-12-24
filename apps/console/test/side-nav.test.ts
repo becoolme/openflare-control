@@ -57,6 +57,14 @@ describe('ShellSideNav', () => {
     )
   })
 
+  it('names the edge policy entry Edge rules while keeping its route', () => {
+    const nav = mountNav()
+    const edge = nav.get('[data-k="EdgeRules"]')
+    expect(edge.text()).toBe('Edge rules')
+    expect(edge.attributes('href')).toBe('/security')
+    expect(nav.find('nav.side > a[data-k="Security"]').exists()).toBe(false)
+  })
+
   it('opens the Settings pages in a popover from the Settings row', async () => {
     const nav = mountNav('Audit')
     expect(nav.find('.nv-pop').exists()).toBe(false)
