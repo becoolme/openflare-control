@@ -43,21 +43,24 @@ const extensionFeatureDeclaration = z.strictObject({
   stage: z.enum(['beta', 'labs']).default('labs'),
 })
 
+const relativeAbsolutePath = (max: number) =>
+  z
+    .string()
+    .min(1)
+    .max(max)
+    .regex(/^\/(?!\/)[A-Za-z0-9._~/-]*$/, 'must be an absolute path without a host')
+    .refine(
+      (value) => !value.split('/').some((segment) => segment === '.' || segment === '..'),
+      'must not contain relative path segments'
+    )
+
 const extensionNavItem = z.strictObject({
   label: z.string().min(1).max(40),
   /** Path below the console's extension slot, for example `/ext/hello`. */
-  path: z
-    .string()
-    .min(1)
-    .max(200)
-    .regex(/^\/(?!\/)/),
+  path: relativeAbsolutePath(200),
 })
 
-const extensionUiBasePath = z
-  .string()
-  .min(1)
-  .max(120)
-  .regex(/^\/(?!\/)[A-Za-z0-9._~/-]*$/, 'must be a relative absolute path')
+const extensionUiBasePath = relativeAbsolutePath(120)
 
 /** Strict v1 manifest. Unknown keys are rejected so a typo never silently
  * disappears; new fields require a manifest version change. */

@@ -266,10 +266,11 @@ export function registerExtensionAdminRoutes(app: Hono, deps: AdminDeps): void {
     const id = randomBytes(8).toString('hex')
     const token = `ofk_${randomBytes(24).toString('hex')}`
     const label = body.label ?? `${extensionId} extension credential`
+    const session = c.get('consoleSession')
     await deps.pool.query(
       `insert into plane_api_keys
-         (id, label, token_hash, scopes, expires_at, extension_id)
-       values ($1,$2,$3,$4,$5,$6)`,
+         (id, label, token_hash, scopes, expires_at, extension_id, created_by)
+       values ($1,$2,$3,$4,$5,$6,$7)`,
       [
         id,
         label,
@@ -277,6 +278,7 @@ export function registerExtensionAdminRoutes(app: Hono, deps: AdminDeps): void {
         JSON.stringify(body.scopes),
         body.expiresAt ?? null,
         extensionId,
+        session?.kind === 'admin' ? session.login : null,
       ]
     )
     const [row] = await rows(deps, 'select * from plane_api_keys where id=$1', [id])

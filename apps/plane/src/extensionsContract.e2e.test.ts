@@ -10,7 +10,6 @@ import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { Pool } from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { createHelloExtension, HELLO_EXTENSION_ID } from 'openflare-extension-hello'
 import { createApp } from './routes.js'
 import { createPlaneStore } from './store.js'
 import { FeatureFlags } from './featureFlags.js'
@@ -21,6 +20,37 @@ const databaseUrl = process.env.DATABASE_URL
 const maybe = databaseUrl ? describe : describe.skip
 const ADMIN = 'extension-contract-admin-token-0123456789'
 const SECRETS_KEY = 'extension-contract-secrets-key-000000001'
+
+interface HelloExtension {
+  register(): Promise<{ extension: { id: string; status: string } }>
+  heartbeat(
+    status?: 'healthy' | 'degraded' | 'unhealthy',
+    statusReason?: string
+  ): Promise<{ extension: { status: string; statusReason: string | null } }>
+  readConfig(): Promise<Record<string, unknown>>
+  watch(
+    cursor?: string,
+    limit?: number
+  ): Promise<{ events: Array<Record<string, unknown>>; cursor: string }>
+  handleHttp(request: Request): Promise<Response>
+}
+
+interface HelloExtensionModule {
+  HELLO_EXTENSION_ID: string
+  createHelloExtension(options: {
+    planeUrl: string
+    token: string
+    fetch?: typeof fetch
+  }): HelloExtension
+}
+
+// The reference extension is built by its own workspace package. Import the
+// built entry directly so every plane test exercises the same artifact an
+// extension author publishes, without making apps/plane depend on the example.
+const exampleEntry = new URL('../../../contrib/extension-hello/dist/index.js', import.meta.url).href
+const helloModule = (await import(/* @vite-ignore */ exampleEntry)) as HelloExtensionModule
+const HELLO_EXTENSION_ID = helloModule.HELLO_EXTENSION_ID
+const createHelloExtension = helloModule.createHelloExtension
 
 type Headers = Record<string, string>
 const adminHeaders: Headers = {
@@ -93,6 +123,7 @@ maybe('extension API contract', () => {
     try {
       parsed = text ? JSON.parse(text) : null
     } catch {
+      // ignore: non-JSON responses are returned with a null body by this helper
       parsed = null
     }
     return { status: res.status, body: parsed }

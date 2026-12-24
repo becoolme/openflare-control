@@ -58,6 +58,10 @@ describe('extension API v1 contract', () => {
       }).success
     ).toBe(false)
     expect(extensionManifestV1.safeParse({ uiBasePath: '//evil' }).success).toBe(false)
+    expect(extensionManifestV1.safeParse({ uiBasePath: '/../evil' }).success).toBe(false)
+    expect(
+      extensionManifestV1.safeParse({ navItems: [{ label: 'x', path: '/ext/../api' }] }).success
+    ).toBe(false)
   })
 
   it('validates register and heartbeat bodies strictly', () => {
