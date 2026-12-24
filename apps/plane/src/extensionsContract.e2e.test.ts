@@ -436,6 +436,13 @@ maybe('extension API contract', () => {
     expect(ownRead.status).toBe(200)
     expect(ownRead.body.data.config).toEqual({})
 
+    // The watch query rejects an out-of-range cursor, an empty/oversized limit
+    // and unknown query parameters instead of failing in Postgres.
+    for (const query of ['cursor=9999999999999999999', 'limit=0', 'limit=101', 'unknown=1']) {
+      const badQuery = await call('GET', `/api/internal/extensions/events?${query}`, other.headers)
+      expect(badQuery.status, query).toBe(400)
+    }
+
     // Credential revocation through the owner endpoint invalidates the token.
     const revoke = await call(
       'DELETE',

@@ -132,11 +132,11 @@ function registrationResult(row: ExtensionRow) {
   })
 }
 
-function extensionFeatureConflict(
+function assertExtensionFeatureConflictFree(
   manifest: ExtensionManifestV1,
   extensionId: string,
   otherManifests: readonly { id: string; manifest: unknown }[]
-): string | undefined {
+): void {
   const ownedByOthers = new Map<string, string>()
   for (const other of otherManifests) {
     if (other.id === extensionId) continue
@@ -162,7 +162,6 @@ function extensionFeatureConflict(
       )
     }
   }
-  return undefined
 }
 
 function hasScope(scopes: readonly string[], scope: string): boolean {
@@ -338,37 +337,52 @@ export function registerExtensionAdminRoutes(app: Hono, deps: AdminDeps): void {
     master(c, 'Changing extension configuration requires the master admin token')
     const extensionId = parse(extensionIdSchema, c.req.param('id'))
     const body = parse(extensionConfigInput, await readJson(c, 256 * 1024))
-    const [exists] = await rows(deps, 'select id from plane_extensions where id=$1', [extensionId])
-    if (!exists) throw new OfControlError(404, 'Extension not found', 'OF_EXTENSION_NOT_FOUND')
     const actor = resolveAuditActor(c)
-    const [saved] = await rows(
-      deps,
-      `insert into plane_extension_configs (extension_id, config, updated_at, updated_by)
-       values ($1, $2::jsonb, now(), $3)
-       on conflict (extension_id) do update
-         set config=excluded.config, updated_at=now(), updated_by=excluded.updated_by
-       returning updated_at`,
-      [extensionId, JSON.stringify(body.config), `${actor.kind}:${actor.id}`]
-    )
-    auditHint(c, {
-      action: 'extension.config.update',
-      resourceKind: 'extension',
-      resourceId: extensionId,
-      // Configuration is opaque and may contain sensitive values; only key
-      // names are recorded in the audit trail.
-      details: { keys: Object.keys(body.config).sort() },
-    })
-    return c.json({
-      data: extensionConfigUpdateResultSchema.parse({ updatedAt: iso(saved!.updated_at) }),
-    })
+    const client = await deps.pool.connect()
+    let inTransaction = false
+    try {
+      await client.query('begin')
+      inTransaction = true
+      // Lock the registration row so a concurrent deregister cannot delete
+      // the extension between the existence check and the upsert.
+      const [exists] = await rows(client, 'select id from plane_extensions where id=$1 for share', [
+        extensionId,
+      ])
+      if (!exists) throw new OfControlError(404, 'Extension not found', 'OF_EXTENSION_NOT_FOUND')
+      const [saved] = await rows(
+        client,
+        `insert into plane_extension_configs (extension_id, config, updated_at, updated_by)
+         values ($1, $2::jsonb, now(), $3)
+         on conflict (extension_id) do update
+           set config=excluded.config, updated_at=now(), updated_by=excluded.updated_by
+         returning updated_at`,
+        [extensionId, JSON.stringify(body.config), `${actor.kind}:${actor.id}`]
+      )
+      await client.query('commit')
+      inTransaction = false
+      auditHint(c, {
+        action: 'extension.config.update',
+        resourceKind: 'extension',
+        resourceId: extensionId,
+        // Configuration is opaque and may contain sensitive values; only key
+        // names are recorded in the audit trail.
+        details: { keys: Object.keys(body.config).sort() },
+      })
+      return c.json({
+        data: extensionConfigUpdateResultSchema.parse({ updatedAt: iso(saved!.updated_at) }),
+      })
+    } catch (error) {
+      if (inTransaction) await client.query('rollback').catch(() => {})
+      throw error
+    } finally {
+      client.release()
+    }
   })
 }
 
 export interface InternalExtensionDeps {
   pool: AdminDeps['pool']
   featureFlags?: FeatureFlags
-  /** Test-only clock for deterministic heartbeat age checks. */
-  now?: () => Date
 }
 
 /** Extension-facing internal API under `/api/internal/extensions`. */
@@ -418,41 +432,65 @@ export function registerInternalExtensionRoutes(app: Hono, deps: InternalExtensi
       throw new ExtensionApiUnsupportedError(body.extensionApi)
     }
     const manifest = parse(extensionManifestV1, body.manifest)
-    const existing = await rows(deps, 'select id, manifest from plane_extensions where id<>$1', [
-      body.id,
-    ])
-    extensionFeatureConflict(manifest, body.id, existing as { id: string; manifest: unknown }[])
-    const [row] = await rows(
-      deps,
-      `insert into plane_extensions
-         (id, display_name, version, extension_api_version, manifest, status, status_reason,
-          registered_at, last_seen_at)
-       values ($1,$2,$3,$4,$5::jsonb,'healthy','',now(),now())
-       on conflict (id) do update
-         set display_name=excluded.display_name,
-             version=excluded.version,
-             extension_api_version=excluded.extension_api_version,
-             manifest=excluded.manifest,
-             status='healthy',
-             status_reason='',
-             last_seen_at=now()
-       returning *, false as offline`,
-      [body.id, body.displayName, body.version, body.extensionApi, JSON.stringify(manifest)]
-    )
-    await recordAudit(
-      c,
-      {
-        action: 'extension.register',
-        resourceKind: 'extension',
-        resourceId: body.id,
-        details: {
-          version: body.version,
-          extensionApi: body.extensionApi,
-          features: manifest.features.map((feature) => feature.id),
+    const client = await deps.pool.connect()
+    let inTransaction = false
+    let row: Row
+    try {
+      await client.query('begin')
+      inTransaction = true
+      // Serialize manifest feature-id ownership checks with concurrent
+      // registrations so two extensions cannot claim the same feature id.
+      await client.query("select pg_advisory_xact_lock(hashtext('plane-extensions-register'))")
+      const existing = await rows(
+        client,
+        'select id, manifest from plane_extensions where id<>$1',
+        [body.id]
+      )
+      assertExtensionFeatureConflictFree(
+        manifest,
+        body.id,
+        existing as { id: string; manifest: unknown }[]
+      )
+      const [inserted] = await rows(
+        client,
+        `insert into plane_extensions
+           (id, display_name, version, extension_api_version, manifest, status, status_reason,
+            registered_at, last_seen_at)
+         values ($1,$2,$3,$4,$5::jsonb,'healthy','',now(),now())
+         on conflict (id) do update
+           set display_name=excluded.display_name,
+               version=excluded.version,
+               extension_api_version=excluded.extension_api_version,
+               manifest=excluded.manifest,
+               status='healthy',
+               status_reason='',
+               last_seen_at=now()
+         returning *, false as offline`,
+        [body.id, body.displayName, body.version, body.extensionApi, JSON.stringify(manifest)]
+      )
+      row = inserted!
+      await recordAudit(
+        c,
+        {
+          action: 'extension.register',
+          resourceKind: 'extension',
+          resourceId: body.id,
+          details: {
+            version: body.version,
+            extensionApi: body.extensionApi,
+            features: manifest.features.map((feature) => feature.id),
+          },
         },
-      },
-      deps.pool
-    )
+        client
+      )
+      await client.query('commit')
+      inTransaction = false
+    } catch (error) {
+      if (inTransaction) await client.query('rollback').catch(() => {})
+      throw error
+    } finally {
+      client.release()
+    }
     await refreshFeatures(deps)
     return c.json({ data: registrationResult(row as ExtensionRow) })
   })
@@ -508,6 +546,9 @@ export function registerInternalExtensionRoutes(app: Hono, deps: InternalExtensi
     requireExtensionScope(c, 'extensions:read')
     const query = parse(extensionEventsQuery, c.req.query())
     const cursor = query.cursor ?? '0'
+    if (BigInt(cursor) > 9223372036854775807n) {
+      throw new OfControlError(400, 'cursor is out of range')
+    }
     const limit = query.limit === undefined ? 50 : Number(query.limit)
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
       throw new OfControlError(400, 'limit must be between 1 and 100')
