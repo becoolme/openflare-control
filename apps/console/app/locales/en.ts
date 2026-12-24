@@ -6207,7 +6207,7 @@ export const en = {
   'cellsPage.healthTitle.stale':
     'The next cell report is overdue, but the silence alert threshold has not been exceeded',
   'cellsPage.healthTitle.silent':
-    'No cell report has arrived for at least the configured silence threshold, or the cell has never reported',
+    'The configured silence threshold has been exceeded without a cell report, or the cell has never reported',
   'cellsPage.healthTitle.unknown': 'This plane version does not report cell health',
   'cellsPage.lastHeartbeat': 'last report {time}',
   'cellsPage.lastHeartbeatNever': 'never',

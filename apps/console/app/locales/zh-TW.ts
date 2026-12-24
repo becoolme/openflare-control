@@ -5879,7 +5879,7 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'cellsPage.health.unknown': '未知',
   'cellsPage.healthTitle.healthy': '最新的單元報告仍在預期回報間隔內',
   'cellsPage.healthTitle.stale': '下一份單元報告已逾期，但尚未超過靜默警示閾值',
-  'cellsPage.healthTitle.silent': '已達到設定的靜默閾值仍未收到單元報告，或此單元從未回報',
+  'cellsPage.healthTitle.silent': '已超過設定的靜默閾值仍未收到單元報告，或此單元從未回報',
   'cellsPage.healthTitle.unknown': '目前控制面版本不會回報單元健康狀態',
   'cellsPage.lastHeartbeat': '最近報告 {time}',
   'cellsPage.lastHeartbeatNever': '從未',

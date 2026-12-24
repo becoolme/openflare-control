@@ -5896,7 +5896,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'cellsPage.health.unknown': '未知',
   'cellsPage.healthTitle.healthy': '最新的单元报告仍在预期上报间隔内',
   'cellsPage.healthTitle.stale': '下一份单元报告已逾期，但尚未超过静默告警阈值',
-  'cellsPage.healthTitle.silent': '已达到配置的静默阈值仍未收到单元报告，或该单元从未上报',
+  'cellsPage.healthTitle.silent': '已超过配置的静默阈值仍未收到单元报告，或该单元从未上报',
   'cellsPage.healthTitle.unknown': '当前控制面版本不会报告单元健康状态',
   'cellsPage.lastHeartbeat': '最近报告 {time}',
   'cellsPage.lastHeartbeatNever': '从未',
