@@ -211,6 +211,7 @@ describe('users administration page', () => {
     failInvites = false
     failTeams = false
     useConsoleAuth().principal.value = null
+    useConsoleAuth().legacyBasicAuth.value = false
     installApi()
   })
 
@@ -365,6 +366,16 @@ describe('users administration page', () => {
     expect(
       lastOwnerWrapper.get('[data-test="confirm-status"]').attributes('disabled')
     ).toBeDefined()
+
+    useConsoleAuth().legacyBasicAuth.value = true
+    currentUsers = [
+      { ...owner, login: 'admin', email: 'admin@example.com', displayName: 'Admin' },
+      { ...user, login: 'owner2', role: 'owner' },
+    ]
+    const legacyWrapper = await mountPage()
+    await chooseUserAction(legacyWrapper, 'admin', 'Disable account')
+    expect(legacyWrapper.text()).toContain('You cannot disable your own account')
+    expect(legacyWrapper.get('[data-test="confirm-status"]').attributes('disabled')).toBeDefined()
   })
 
   it('edits email and display name, validating email and clearing blank fields', async () => {

@@ -55,7 +55,10 @@ type ShownLink = {
 
 const { t } = useI18n()
 const { copy } = useCopy()
-const { principal, refresh: refreshAuth } = useConsoleAuth()
+const { principal, legacyBasicAuth, refresh: refreshAuth } = useConsoleAuth()
+const operatorLogin = computed(() =>
+  principal.value?.login ?? (legacyBasicAuth.value ? 'admin' : null)
+)
 
 const loading = ref(true)
 const users = ref<ConsoleUser[]>([])
@@ -252,7 +255,7 @@ function pickRowAction(key: string) {
 const roleTarget = ref<ConsoleUser | null>(null)
 const roleValue = ref<ConsoleUserRole>('member')
 const roleSelf = computed(() =>
-  Boolean(roleTarget.value && isSelfUser(roleTarget.value, principal.value?.login))
+  Boolean(roleTarget.value && isSelfUser(roleTarget.value, operatorLogin.value))
 )
 const roleLastOwner = computed(() =>
   Boolean(roleTarget.value && isLastEnabledOwner(roleTarget.value, users.value))
@@ -304,7 +307,7 @@ async function submitRole() {
 const statusTarget = ref<ConsoleUser | null>(null)
 const statusDisabling = computed(() => Boolean(statusTarget.value && !statusTarget.value.disabled))
 const statusSelf = computed(() =>
-  Boolean(statusTarget.value && isSelfUser(statusTarget.value, principal.value?.login))
+  Boolean(statusTarget.value && isSelfUser(statusTarget.value, operatorLogin.value))
 )
 const statusLastOwner = computed(() =>
   Boolean(
@@ -463,7 +466,7 @@ async function submitRename() {
   const target = renameTarget.value
   if (!target || renameBlocked.value || renameSaveDisabled.value) return
   const login = renameInput.value.trim()
-  const wasSelf = isSelfUser(target, principal.value?.login)
+  const wasSelf = isSelfUser(target, operatorLogin.value)
   const result = await renameAction.run(
     () =>
       consoleApi<{ user: ConsoleUser; sessionsRevoked?: number; sessionContinues?: boolean }>(
