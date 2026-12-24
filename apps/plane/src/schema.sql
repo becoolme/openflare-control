@@ -92,6 +92,10 @@ create table if not exists plane_installation (
   id text primary key check (id ~ '^inst_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'),
   created_at timestamptz not null default now()
 );
+-- The constant-expression unique index enforces the singleton without a
+-- discriminator column in the wire-visible table shape.
+create unique index if not exists plane_installation_singleton
+  on plane_installation ((true));
 -- The advisory lock serializes concurrent first boots: a bare
 -- `where not exists` insert can produce two different ids when two plane
 -- instances race against a fresh database (the generated ids never conflict,
@@ -278,21 +282,6 @@ create table if not exists plane_members (
   credential_hash text unique not null,
   revoked_at timestamptz
 );
-
--- Stable installation identity. Exactly one row exists: the first schema
--- apply mints a random UUID with the inst_ prefix, backup restore carries the
--- row forward, and later applies leave it untouched. The constant-expression
--- unique index enforces the singleton without adding a discriminator column
--- to the wire-visible table shape.
-create table if not exists plane_installation (
-  id text primary key,
-  created_at timestamptz not null default now()
-);
-create unique index if not exists plane_installation_singleton
-  on plane_installation ((true));
-insert into plane_installation (id)
-  select 'inst_' || gen_random_uuid()::text
-   where not exists (select 1 from plane_installation);
 
 -- Console users (multi-user sign-in). Every human who signs in to the
 -- console has a row. `platform_role` decides the principal kind: owner and
