@@ -5150,6 +5150,11 @@
           "typed": true
         },
         {
+          "key": "GET /api/v1/system/extensions/{id}/credentials",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "POST /api/internal/extensions/heartbeat",
           "schema": null,
           "typed": false

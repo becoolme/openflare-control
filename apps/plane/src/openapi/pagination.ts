@@ -375,6 +375,12 @@ capped(
   ['/api/v1/backups/volumes/:volumeId/restores']
 )
 capped(
+  200,
+  'truncated',
+  'Newest-first extension credential inventory, revoked rows included, returns at most 200 rows; `truncated` is true when older credentials exist.',
+  ['/api/v1/system/extensions/:id/credentials']
+)
+capped(
   2000,
   'truncated',
   'Volume list and orphan-archive list are each capped at 2000 rows; `truncated` is true when either cap hid rows.',

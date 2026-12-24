@@ -267,6 +267,7 @@ export const FEATURE_CORE_API_ROUTES = [
   'PUT /api/v1/system/features/:id',
   'GET /api/v1/system/extensions',
   'DELETE /api/v1/system/extensions/:id',
+  'GET /api/v1/system/extensions/:id/credentials',
   'POST /api/v1/system/extensions/:id/credentials',
   'DELETE /api/v1/system/extensions/:id/credentials/:credentialId',
   'GET /api/v1/system/settings',

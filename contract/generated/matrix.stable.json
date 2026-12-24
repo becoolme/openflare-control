@@ -15903,6 +15903,21 @@
           "basis": {
             "kind": "status-quo"
           },
+          "description": "Master-principal inventory of the credentials bound to one extension id, newest first and revoked rows included, capped at 200 rows with a truncation flag. Returns metadata only, never the plaintext token or its hash; an id that never registered still lists its credentials.",
+          "evidence": [
+            "apps/plane/src/extensions.e2e.test.ts"
+          ],
+          "id": "extensions.credentials.list",
+          "input": [],
+          "method": "GET",
+          "owner": "extensions",
+          "path": "/api/v1/system/extensions/{id}/credentials",
+          "source": "admin/extensions.ts#registerExtensions"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
           "description": "Master-principal revocation of one extension credential.",
           "evidence": [
             "apps/plane/src/extensions.e2e.test.ts"
@@ -15918,7 +15933,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "description": "Master-principal extension deregistration. Deletes the registry row and revokes all credentials bound to that extension.",
+          "description": "Master-principal extension deregistration. Deletes the registry row when one exists and always revokes every live credential bound to that extension id, including credentials minted before any registration; answers 404 only when there was neither a registration nor a live credential.",
           "evidence": [
             "apps/plane/src/extensions.e2e.test.ts"
           ],
@@ -16032,12 +16047,35 @@
             "credential.id",
             "credential.label",
             "credential.lastUsedAt",
+            "credential.revoked",
             "credential.revokedAt",
             "credential.scopes[]",
             "credential.token"
           ],
           "method": "POST",
           "operation": "extensions.credentials.create",
+          "owner": "extensions",
+          "path": "/api/v1/system/extensions/{id}/credentials"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The typed OpenAPI contract in apps/plane/src/openapi/contracts/platform.ts uses the ExtensionCredential schema and matches mapCredential in apps/plane/src/admin/extensions.ts; apps/plane/src/extensions.e2e.test.ts asserts the exact key set, revoked state, lastUsedAt after use, the absence of token material and refusal for non-master callers.",
+          "fields": [
+            "credentials[].createdAt",
+            "credentials[].expiresAt",
+            "credentials[].extensionId",
+            "credentials[].id",
+            "credentials[].label",
+            "credentials[].lastUsedAt",
+            "credentials[].revoked",
+            "credentials[].revokedAt",
+            "credentials[].scopes[]",
+            "truncated"
+          ],
+          "method": "GET",
+          "operation": "extensions.credentials.list",
           "owner": "extensions",
           "path": "/api/v1/system/extensions/{id}/credentials"
         },
@@ -16058,7 +16096,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "The deregister handler and OpenAPI contract return the acknowledgement and count of credentials revoked in the same transaction; apps/plane/src/extensions.e2e.test.ts verifies subsequent credential authentication fails.",
+          "evidence": "The deregister handler and OpenAPI contract return whether a registration was removed and the count of credentials revoked in the same transaction; apps/plane/src/extensions.e2e.test.ts verifies subsequent credential authentication fails, including for an id that never registered.",
           "fields": [
             "credentialsRevoked",
             "deregistered"
@@ -30007,6 +30045,21 @@
       "basis": {
         "kind": "status-quo"
       },
+      "description": "Master-principal inventory of the credentials bound to one extension id, newest first and revoked rows included, capped at 200 rows with a truncation flag. Returns metadata only, never the plaintext token or its hash; an id that never registered still lists its credentials.",
+      "evidence": [
+        "apps/plane/src/extensions.e2e.test.ts"
+      ],
+      "id": "extensions.credentials.list",
+      "input": [],
+      "method": "GET",
+      "owner": "extensions",
+      "path": "/api/v1/system/extensions/{id}/credentials",
+      "source": "admin/extensions.ts#registerExtensions"
+    },
+    {
+      "basis": {
+        "kind": "status-quo"
+      },
       "description": "Master-principal revocation of one extension credential.",
       "evidence": [
         "apps/plane/src/extensions.e2e.test.ts"
@@ -30022,7 +30075,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "description": "Master-principal extension deregistration. Deletes the registry row and revokes all credentials bound to that extension.",
+      "description": "Master-principal extension deregistration. Deletes the registry row when one exists and always revokes every live credential bound to that extension id, including credentials minted before any registration; answers 404 only when there was neither a registration nor a live credential.",
       "evidence": [
         "apps/plane/src/extensions.e2e.test.ts"
       ],

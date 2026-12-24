@@ -192,6 +192,10 @@ const mapExtension = (row: Record<string, unknown>) => ({
   lastSeenAt: row.last_seen_at,
 })
 
+/** Revoked credentials are kept for audit, so one extension's history grows;
+ * the inventory read is capped and signals truncation. */
+export const EXTENSION_CREDENTIAL_LIST_CAP = 200
+
 const extensionLockKey = (extensionId: string) => `plane-extension:${extensionId}`
 
 const mapCredential = (row: Record<string, unknown>, token?: string) => ({
@@ -201,6 +205,7 @@ const mapCredential = (row: Record<string, unknown>, token?: string) => ({
   scopes: row.scopes,
   createdAt: row.created_at,
   expiresAt: row.expires_at,
+  revoked: row.revoked_at != null,
   revokedAt: row.revoked_at,
   lastUsedAt: row.last_used_at,
   ...(token ? { token } : {}),
@@ -382,6 +387,29 @@ export function registerExtensions(app: Hono, deps: AdminDeps): void {
     })
   })
 
+  // Extension credentials are excluded from `/api/v1/api-keys`, so this is
+  // their only inventory. Metadata only: the token hash never leaves the
+  // database. An id that never registered still lists its credentials,
+  // because credentials are provisioned before the first registration.
+  app.get('/api/v1/system/extensions/:id/credentials', async (c) => {
+    const extensionId = parse(extensionIdSchema, c.req.param('id'))
+    const list = await rows(
+      deps,
+      `select id,extension_id,label,scopes,created_at,expires_at,revoked_at,last_used_at
+         from plane_api_keys
+        where extension_id=$1
+        order by created_at desc, id desc
+        limit $2`,
+      [extensionId, EXTENSION_CREDENTIAL_LIST_CAP + 1]
+    )
+    return c.json({
+      data: {
+        credentials: list.slice(0, EXTENSION_CREDENTIAL_LIST_CAP).map((row) => mapCredential(row)),
+        truncated: list.length > EXTENSION_CREDENTIAL_LIST_CAP,
+      },
+    })
+  })
+
   app.post('/api/v1/system/extensions/:id/credentials', async (c) => {
     const extensionId = parse(extensionIdSchema, c.req.param('id'))
     const body = parse(createApiKeyInput, await readJson(c))
@@ -452,41 +480,44 @@ export function registerExtensions(app: Hono, deps: AdminDeps): void {
 
   app.delete('/api/v1/system/extensions/:id', async (c) => {
     const extensionId = parse(extensionIdSchema, c.req.param('id'))
-    const credentialsRevoked = await withAdvisoryLocks(
-      deps,
-      [extensionLockKey(extensionId)],
-      async (db) => {
-        await db.query('begin')
-        try {
-          const deleted = await db.query('delete from plane_extensions where id=$1 returning id', [
-            extensionId,
-          ])
-          if ((deleted.rowCount ?? 0) === 0) {
-            throw new OfControlError(404, 'Extension not found', 'OF_EXTENSION_NOT_FOUND')
-          }
-          const revoked = await db.query(
-            'update plane_api_keys set revoked_at=now() where extension_id=$1 and revoked_at is null',
-            [extensionId]
-          )
-          const count = revoked.rowCount ?? 0
-          await recordAudit(
-            c,
-            {
-              action: 'extension.deregister',
-              resourceKind: 'extension',
-              resourceId: extensionId,
-              details: { credentialsRevoked: count },
-            },
-            db
-          )
-          await db.query('commit')
-          return count
-        } catch (error) {
-          await db.query('rollback').catch(() => {})
-          throw error
+    // Credentials are minted before the first registration, so an id with no
+    // registry row may still own live credentials. Revoke them regardless of
+    // whether a row existed: answering 404 first would leave a leaked
+    // pre-registration credential valid with its full scopes.
+    const outcome = await withAdvisoryLocks(deps, [extensionLockKey(extensionId)], async (db) => {
+      await db.query('begin')
+      try {
+        const deleted = await db.query('delete from plane_extensions where id=$1 returning id', [
+          extensionId,
+        ])
+        const revoked = await db.query(
+          'update plane_api_keys set revoked_at=now() where extension_id=$1 and revoked_at is null',
+          [extensionId]
+        )
+        const deregistered = (deleted.rowCount ?? 0) > 0
+        const credentialsRevoked = revoked.rowCount ?? 0
+        if (!deregistered && credentialsRevoked === 0) {
+          throw new OfControlError(404, 'Extension not found', 'OF_EXTENSION_NOT_FOUND')
         }
+        await recordAudit(
+          c,
+          {
+            action: 'extension.deregister',
+            resourceKind: 'extension',
+            resourceId: extensionId,
+            // `credentialsRevoked` would be redacted as a credential-named
+            // key; a `...Count` name keeps the number in the audit row.
+            details: { registered: deregistered, revokedCredentialCount: credentialsRevoked },
+          },
+          db
+        )
+        await db.query('commit')
+        return { deregistered, credentialsRevoked }
+      } catch (error) {
+        await db.query('rollback').catch(() => {})
+        throw error
       }
-    )
-    return c.json({ data: { deregistered: true, credentialsRevoked } })
+    })
+    return c.json({ data: outcome })
   })
 }
