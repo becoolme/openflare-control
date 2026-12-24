@@ -77,7 +77,7 @@ describe('app detail tab groups', () => {
       'Volumes',
       'Settings',
     ])
-    expect(groups[3]!.findAll('a').map((link) => link.text())).toEqual(['Metrics', 'Logs'])
+    expect(groups[3]!.findAll('a').map((link) => link.text())).toEqual(['Usage & metering', 'Logs'])
     expect(groups[1]!.get('a.on').attributes('aria-current')).toBe('page')
   })
 })
