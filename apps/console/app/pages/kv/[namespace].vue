@@ -676,11 +676,11 @@ function toggleOps(event: Event) {
   if (opsOpen.value) void loadOps()
 }
 
-/* dialogs bound to the previous namespace/cell must not act on the new one */
+/* dialogs bound to the previous namespace/cell must not act on the new one;
+ * the viewer's ?key= watcher below also closes its dialog and query. */
 watch([activeCell, nsId], () => {
   recentOps.value = []
   if (opsOpen.value) void loadOps()
-  closeViewer()
   editorOpen.value = false
   bulkMode.value = null
   confirmBulkDelete.value = false
