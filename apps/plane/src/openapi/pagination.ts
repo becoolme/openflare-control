@@ -275,7 +275,6 @@ add(COMPLETE_SNAPSHOT, [
 add(CURSOR, [
   '/api/v1/audit-events',
   '/api/v1/backups/volumes/:volumeId/history',
-  '/api/v1/system/extensions',
   '/api/v1/cells/:cellId/hostnames/external',
   '/api/v1/cells/:cellId/logs',
   '/api/v1/cells/:cellId/publications',
@@ -286,6 +285,7 @@ add(CURSOR, [
   '/api/v1/observability/invocations',
   '/api/v1/observability/logs',
   '/api/v1/observability/operations',
+  '/api/v1/system/extensions',
 ])
 
 // ------------------------------------------------------------------ page
