@@ -347,6 +347,24 @@ maybe('extension configuration e2e', () => {
     }
   })
 
+  it('refuses scoped API keys on the owner/admin configuration routes', async () => {
+    const created = await response('POST', '/api/v1/api-keys', {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ label: 'star operator key', scopes: ['*'] }),
+    })
+    expect(created.status).toBe(201)
+    const keyAuth = { authorization: `Bearer ${created.body.data.key.token as string}` }
+    for (const [method, path] of [
+      ['GET', `/api/v1/system/extensions/${EXT_A}/config/endpoint`],
+      ['PUT', `/api/v1/system/extensions/${EXT_A}/config/endpoint?revision=1`],
+      ['DELETE', `/api/v1/system/extensions/${EXT_A}/config/endpoint?revision=1`],
+    ] as const) {
+      const res = await app.request(path, { method, headers: keyAuth })
+      expect(res.status, `${method} ${path}`).toBe(403)
+      await res.body?.cancel()
+    }
+  })
+
   it('rejects management credentials without an extension binding on the internal channel', async () => {
     const created = await response('POST', '/api/v1/api-keys', {
       headers: { 'content-type': 'application/json' },
