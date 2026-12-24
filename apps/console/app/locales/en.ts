@@ -959,7 +959,6 @@ export const en = {
   'worker.noActiveVersion': 'no active version',
   'worker.visit': 'Visit',
   'worker.deploy': 'Deploy',
-  'worker.more': 'More',
   'worker.delete': 'Delete worker',
   'worker.deleted': 'worker {name} deleted',
   'worker.pendingTemplate':
@@ -974,8 +973,10 @@ export const en = {
   'worker.templateReplaced':
     'The {name} template was never deployed. This is starter code, not the template; deploying it replaces the template.',
   'worker.jsonCandidate': 'This cell supports saving JSON variables as a candidate only.',
-  'worker.activateOnSave': 'Activate on save',
   'worker.saveVersion': 'Save version',
+  'worker.saveAndDeploy': 'Save and deploy',
+  'worker.deployHint':
+    'Save version keeps the current active version live. Save and deploy makes this version active; production traffic switches once the cell applies the publication.',
   'worker.saving': 'Saving…',
   'worker.sourceEmpty': 'Source is empty.',
   'worker.versionSaved': 'Version saved',
@@ -1023,6 +1024,23 @@ export const en = {
   'deployments.active': 'ACTIVE',
   'deployments.inactive': 'inactive',
   'deployments.activate': 'Activate',
+  'deployments.rollbackAction': 'Roll back to this version',
+  'deployments.rollbackTitle': 'Roll back to version {version}?',
+  'deployments.rollbackBody':
+    'Rolling back replaces currently-serving version {current} with version {version}. Production traffic switches once the cell applies the publication.',
+  'deployments.rollback': 'Roll back',
+  'deployments.rollingBack': 'Rolling back…',
+  'deployments.rolledBack': '{name} rolled back to {version}',
+  'deployments.rollbackPending':
+    'Rollback of {name} to {version} was published; the cell has not confirmed it yet',
+  'deployments.pubLive': 'Live on all cells',
+  'deployments.pubRollingOut': 'Rolling out…',
+  'deployments.pubApplying': 'Applying…',
+  'deployments.pubPartial': 'Rolling out — failures reported',
+  'deployments.pubRejected': 'Rollout rejected',
+  'deployments.pubSuperseded': 'Superseded',
+  'deployments.pubExpired': 'Expired',
+  'deployments.pubUnknown': 'Unknown status',
   'deployments.preview': 'Preview',
   'deployments.review': 'Review',
   'deployments.compare': 'Compare',
@@ -3661,6 +3679,13 @@ export const en = {
   'worker.files.deploying': 'Deploying…',
   'worker.files.converging': 'Converging…',
   'worker.files.saveDeploy': 'Save & deploy',
+  'worker.files.reviewTitle': 'Review changes before deploying',
+  'worker.files.reviewIntro': 'These edits will be saved as a new version of {name}.',
+  'worker.files.reviewDeployHint':
+    'Save and deploy makes the new version active; production traffic switches once the cell applies the publication.',
+  'worker.files.saveVersionOnly': 'Save version only',
+  'worker.files.diffAria': 'Changes to {name}',
+  'worker.files.versionSavedOnly': 'Version saved without deploying',
   'worker.files.noDeployedVersion': 'No deployed version yet.',
   'worker.files.generatedTitle': '{name} · generated from the active version',
   'worker.files.generatedNote':

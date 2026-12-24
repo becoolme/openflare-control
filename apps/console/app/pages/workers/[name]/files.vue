@@ -4,6 +4,7 @@ import { paramText } from '~/utils/routeParam'
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import type { DeploySourceInput } from '~/composables/useConsoleApi'
+import WorkerSourceDiff, { type SourceDiffFile } from '~/components/WorkerSourceDiff.vue'
 import {
   EFFECTIVE_WORKER_CONFIG_FILE,
   effectiveWorkerConfigText,
@@ -152,14 +153,10 @@ const originals = ref(new Map<string, string>())
 function originalText(n: string): string {
   return originals.value.get(n) ?? ''
 }
-watch(
-  moduleFiles,
-  (fs) => {
-    originals.value.clear()
-    for (const f of fs) originals.value.set(f.name, f.text)
-  },
-  { immediate: true }
-)
+function rememberSaved() {
+  originals.value = new Map(moduleFiles.value.map((f) => [f.name, f.text]))
+}
+watch(moduleFiles, rememberSaved, { immediate: true })
 function applyDraft() {
   const f = selected.value
   if (!f || f.readOnly) return
@@ -239,9 +236,27 @@ async function awaitConvergence(revision: number, timeoutMs: number): Promise<bo
   return false
 }
 
-async function save() {
+const reviewOpen = ref(false)
+const pendingChanges = computed<SourceDiffFile[]>(() =>
+  moduleFiles.value
+    .filter((f) => !f.readOnly && f.text !== originalText(f.name))
+    .map((f) => ({ name: f.name, before: originalText(f.name), after: f.text }))
+)
+function openReview() {
+  if (action.pending.value || deployPhase.value === 'deploying' || deployPhase.value === 'converging')
+    return
   saveError.value = null
-  deployPhase.value = 'deploying'
+  applyDraft()
+  if (!anyDirty.value) return
+  reviewOpen.value = true
+}
+function closeReview() {
+  if (action.pending.value) return
+  reviewOpen.value = false
+}
+
+async function save(deploy: boolean) {
+  saveError.value = null
   applyDraft()
   const w = worker.value
   if (!w) return
@@ -262,30 +277,40 @@ async function save() {
     })
   } catch (error) {
     saveError.value = error instanceof Error ? error.message : t('worker.files.cannotReconstruct')
-    deployPhase.value = 'idle'
+    if (deploy) deployPhase.value = 'idle'
     return
   }
+  if (deploy) deployPhase.value = 'deploying'
   const done = await action.run(
     () =>
       apiDeploySource(activeCell.value, w.teamId, w.name, {
         baseVersionId,
         modules,
+        activate: deploy,
+        publish: deploy,
       }),
     { silent: true }
   )
   if (done === undefined) {
     if (filesDisposed) return
     saveError.value = action.error.value
-    deployPhase.value = 'idle'
+    if (deploy) deployPhase.value = 'idle'
     return
   }
   // The plane accepted exactly these module bytes. Mark them clean at once;
   // the later detail refresh only confirms normalization/convergence and may
   // lag behind the successful write.
-  for (const f of moduleFiles.value) originals.value.set(f.name, f.text)
+  rememberSaved()
   loadedVersionId.value = null
+  reviewOpen.value = false
   await refresh()
   if (filesDisposed) return
+  if (!deploy) {
+    deployPhase.value = 'idle'
+    deployRevision.value = null
+    useToasts().ok(t('worker.files.versionSavedOnly'))
+    return
+  }
   const rev = (done as { revision?: number | null }).revision ?? null
   deployRevision.value = rev
   if (rev === null) {
@@ -353,7 +378,7 @@ const fmtSize = (f: ModuleFile) => formatBytes(f.byteSize ?? new Blob([f.text]).
               size="sm"
               data-test="save-deploy"
               :disabled="action.pending.value || deployPhase === 'converging' || (!dirty && !anyDirty)"
-              @click="save"
+              @click="openReview"
             >{{ saveButtonLabel }}</UiButton>
           </span>
         </div>
@@ -367,6 +392,45 @@ const fmtSize = (f: ModuleFile) => formatBytes(f.byteSize ?? new Blob([f.text]).
         <div v-if="saveError" style="color: var(--err); font-size: 12.5px; padding: 8px 12px; border-top: 1px solid var(--b1)">{{ saveError }}</div>
       </section>
     </div>
+    <UiDialog
+      :open="reviewOpen"
+      :title="t('worker.files.reviewTitle')"
+      width="min(760px, 100%)"
+      :static="action.pending.value"
+      @close="closeReview"
+    >
+      <div class="dlg-body">
+        <p class="muted" style="font-size: 13px; margin: 0">
+          {{ t('worker.files.reviewIntro', { name: worker?.name ?? '' }) }}
+        </p>
+        <WorkerSourceDiff :changes="pendingChanges" />
+        <p class="dlg-hint">{{ t('worker.files.reviewDeployHint') }}</p>
+        <p v-if="saveError" role="alert" style="color: var(--err); font-size: 12.5px; margin: 0">
+          {{ saveError }}
+        </p>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" :disabled="action.pending.value" @click="closeReview">{{
+            t('common.cancel')
+          }}</UiButton>
+          <UiButton
+            variant="secondary"
+            data-save-version
+            :disabled="action.pending.value"
+            @click="save(false)"
+            >{{
+              action.pending.value ? t('worker.saving') : t('worker.files.saveVersionOnly')
+            }}</UiButton
+          >
+          <UiButton
+            variant="primary"
+            data-save-deploy
+            :disabled="action.pending.value"
+            @click="save(true)"
+            >{{ action.pending.value ? t('worker.saving') : t('worker.files.saveDeploy') }}</UiButton
+          >
+        </div>
+      </div>
+    </UiDialog>
   </div>
 </template>
 
