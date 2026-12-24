@@ -867,6 +867,12 @@
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
     },
     {
+      "file": "apps/plane/src/watch.e2e.test.ts",
+      "owner": "events",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database to exercise plane event writes, trigger-emitted cell operation events, retention floor/cursor expiry and team-scoped visibility; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
       "file": "apps/plane/src/workflowAdmission.e2e.test.ts",
       "owner": "workflows",
       "environment": "scratch-postgres",

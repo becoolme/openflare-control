@@ -20882,6 +20882,70 @@
     },
     {
       "schemaVersion": 1,
+      "id": "watch-events",
+      "version": 1,
+      "owner": "events",
+      "operations": [
+        {
+          "id": "events.watch",
+          "method": "GET",
+          "path": "/api/v1/watch",
+          "source": "admin/watch.ts#registerWatch",
+          "input": [],
+          "owner": "events",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/watch.e2e.test.ts"
+          ],
+          "description": "Cursor-based long-poll watch over the append-only plane event log. Returns events after `since` readable by the principal plus the next cursor, and 410 OF_WATCH_CURSOR_EXPIRED with the current head cursor when the cursor predates retention. Team-scoped principals read only their own team's events."
+        }
+      ],
+      "inputCoverage": [
+        {
+          "operation": "events.watch",
+          "method": "GET",
+          "path": "/api/v1/watch",
+          "io": "query",
+          "fields": [
+            "kinds",
+            "since",
+            "wait"
+          ],
+          "owner": "events",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production query validation in apps/plane/src/admin/watch.ts; apps/plane/src/planeEvents.test.ts covers kinds/wait parsing and the OpenAPI query schema, and apps/plane/src/watch.e2e.test.ts exercises since/wait/kinds against Postgres."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "events.watch",
+          "method": "GET",
+          "path": "/api/v1/watch",
+          "fields": [
+            "cursor",
+            "events[].createdAt",
+            "events[].kind",
+            "events[].payload",
+            "events[].resourceId",
+            "events[].resourceKind",
+            "events[].seq",
+            "events[].teamId"
+          ],
+          "owner": "events",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production response mapping in apps/plane/src/planeEvents.ts; apps/plane/src/watch.e2e.test.ts asserts the real wire shape through the management API."
+        }
+      ],
+      "file": "watch-events.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "worker-admin-typed",
       "version": 1,
       "owner": "workers",
@@ -23875,6 +23939,21 @@
         "apps/plane/src/volumeBackups.test.ts"
       ],
       "description": "Protect or unprotect a successful container volume backup. Protected backups survive retention pruning; both directions are audited."
+    },
+    {
+      "id": "events.watch",
+      "method": "GET",
+      "path": "/api/v1/watch",
+      "source": "admin/watch.ts#registerWatch",
+      "input": [],
+      "owner": "events",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/watch.e2e.test.ts"
+      ],
+      "description": "Cursor-based long-poll watch over the append-only plane event log. Returns events after `since` readable by the principal plus the next cursor, and 410 OF_WATCH_CURSOR_EXPIRED with the current head cursor when the cursor predates retention. Team-scoped principals read only their own team's events."
     }
   ],
   "pairwise": [
@@ -110377,6 +110456,635 @@
       "status": "supported"
     },
     {
+      "id": "derived.operation.GET_api_v1_watch.query.kinds.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/watch",
+      "operationPart": "query",
+      "path": "kinds",
+      "derivedField": {
+        "path": "kinds",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "kinds": "valid",
+        "since": "0",
+        "wait": "0"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_watch.query.kinds.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/watch",
+      "operationPart": "query",
+      "path": "kinds",
+      "derivedField": {
+        "path": "kinds",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "kinds": "valid",
+        "since": "0",
+        "wait": "0"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_watch.query.kinds.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/watch",
+      "operationPart": "query",
+      "path": "kinds",
+      "derivedField": {
+        "path": "kinds",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "kinds": "valid",
+        "since": "0",
+        "wait": "0"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_watch.query.kinds.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/watch",
+      "operationPart": "query",
+      "path": "kinds",
+      "derivedField": {
+        "path": "kinds",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "kinds": "valid",
+        "since": "0",
+        "wait": "0"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_watch.query.kinds.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/watch",
+      "operationPart": "query",
+      "path": "kinds",
+      "derivedField": {
+        "path": "kinds",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "kinds": "valid",
+        "since": "0",
+        "wait": "0"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_watch.query.kinds.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/watch",
+      "operationPart": "query",
+      "path": "kinds",
+      "derivedField": {
+        "path": "kinds",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "kinds": "valid",
+        "since": "0",
+        "wait": "0"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_watch.query.kinds.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/watch",
+      "operationPart": "query",
+      "path": "kinds",
+      "derivedField": {
+        "path": "kinds",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "kinds": "valid",
+        "since": "0",
+        "wait": "0"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_watch.query.since.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/watch",
+      "operationPart": "query",
+      "path": "since",
+      "derivedField": {
+        "path": "since",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^(0|[1-9][0-9]{0,15})$",
+          "check:custom": true
+        }
+      },
+      "base": {
+        "kinds": "valid",
+        "since": "0",
+        "wait": "0"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_watch.query.since.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/watch",
+      "operationPart": "query",
+      "path": "since",
+      "derivedField": {
+        "path": "since",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^(0|[1-9][0-9]{0,15})$",
+          "check:custom": true
+        }
+      },
+      "base": {
+        "kinds": "valid",
+        "since": "0",
+        "wait": "0"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_watch.query.since.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/watch",
+      "operationPart": "query",
+      "path": "since",
+      "derivedField": {
+        "path": "since",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^(0|[1-9][0-9]{0,15})$",
+          "check:custom": true
+        }
+      },
+      "base": {
+        "kinds": "valid",
+        "since": "0",
+        "wait": "0"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_watch.query.since.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/watch",
+      "operationPart": "query",
+      "path": "since",
+      "derivedField": {
+        "path": "since",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^(0|[1-9][0-9]{0,15})$",
+          "check:custom": true
+        }
+      },
+      "base": {
+        "kinds": "valid",
+        "since": "0",
+        "wait": "0"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_watch.query.wait.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/watch",
+      "operationPart": "query",
+      "path": "wait",
+      "derivedField": {
+        "path": "wait",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^(0|[1-9][0-9]{0,2})(\\.[0-9]{1,3})?$"
+        }
+      },
+      "base": {
+        "kinds": "valid",
+        "since": "0",
+        "wait": "0"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_watch.query.wait.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/watch",
+      "operationPart": "query",
+      "path": "wait",
+      "derivedField": {
+        "path": "wait",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^(0|[1-9][0-9]{0,2})(\\.[0-9]{1,3})?$"
+        }
+      },
+      "base": {
+        "kinds": "valid",
+        "since": "0",
+        "wait": "0"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_watch.query.wait.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/watch",
+      "operationPart": "query",
+      "path": "wait",
+      "derivedField": {
+        "path": "wait",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^(0|[1-9][0-9]{0,2})(\\.[0-9]{1,3})?$"
+        }
+      },
+      "base": {
+        "kinds": "valid",
+        "since": "0",
+        "wait": "0"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_watch.query.wait.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/watch",
+      "operationPart": "query",
+      "path": "wait",
+      "derivedField": {
+        "path": "wait",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^(0|[1-9][0-9]{0,2})(\\.[0-9]{1,3})?$"
+        }
+      },
+      "base": {
+        "kinds": "valid",
+        "since": "0",
+        "wait": "0"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
       "id": "derived.operation.PATCH_api_v1_api_keys_id.body.expiresAt.null",
       "kind": "derived-parser-input",
       "layer": "structure",
@@ -110928,7 +111636,9 @@
             "system:read",
             "system:write",
             "features:read",
-            "features:write"
+            "features:write",
+            "events:read",
+            "events:write"
           ]
         },
         "values": [
@@ -110986,7 +111696,9 @@
           "system:read",
           "system:write",
           "features:read",
-          "features:write"
+          "features:write",
+          "events:read",
+          "events:write"
         ]
       },
       "base": {
@@ -111085,7 +111797,9 @@
             "system:read",
             "system:write",
             "features:read",
-            "features:write"
+            "features:write",
+            "events:read",
+            "events:write"
           ]
         },
         "values": [
@@ -111143,7 +111857,9 @@
           "system:read",
           "system:write",
           "features:read",
-          "features:write"
+          "features:write",
+          "events:read",
+          "events:write"
         ]
       },
       "base": {
@@ -111239,7 +111955,9 @@
             "system:read",
             "system:write",
             "features:read",
-            "features:write"
+            "features:write",
+            "events:read",
+            "events:write"
           ]
         },
         "values": [
@@ -111297,7 +112015,9 @@
           "system:read",
           "system:write",
           "features:read",
-          "features:write"
+          "features:write",
+          "events:read",
+          "events:write"
         ]
       },
       "base": {
@@ -111393,7 +112113,9 @@
             "system:read",
             "system:write",
             "features:read",
-            "features:write"
+            "features:write",
+            "events:read",
+            "events:write"
           ]
         },
         "values": [
@@ -111451,7 +112173,9 @@
           "system:read",
           "system:write",
           "features:read",
-          "features:write"
+          "features:write",
+          "events:read",
+          "events:write"
         ]
       },
       "base": {
@@ -139834,7 +140558,9 @@
             "system:read",
             "system:write",
             "features:read",
-            "features:write"
+            "features:write",
+            "events:read",
+            "events:write"
           ]
         },
         "values": [
@@ -139892,7 +140618,9 @@
           "system:read",
           "system:write",
           "features:read",
-          "features:write"
+          "features:write",
+          "events:read",
+          "events:write"
         ]
       },
       "base": {
@@ -139991,7 +140719,9 @@
             "system:read",
             "system:write",
             "features:read",
-            "features:write"
+            "features:write",
+            "events:read",
+            "events:write"
           ]
         },
         "values": [
@@ -140049,7 +140779,9 @@
           "system:read",
           "system:write",
           "features:read",
-          "features:write"
+          "features:write",
+          "events:read",
+          "events:write"
         ]
       },
       "base": {
@@ -140145,7 +140877,9 @@
             "system:read",
             "system:write",
             "features:read",
-            "features:write"
+            "features:write",
+            "events:read",
+            "events:write"
           ]
         },
         "values": [
@@ -140203,7 +140937,9 @@
           "system:read",
           "system:write",
           "features:read",
-          "features:write"
+          "features:write",
+          "events:read",
+          "events:write"
         ]
       },
       "base": {
@@ -140299,7 +141035,9 @@
             "system:read",
             "system:write",
             "features:read",
-            "features:write"
+            "features:write",
+            "events:read",
+            "events:write"
           ]
         },
         "values": [
@@ -140357,7 +141095,9 @@
           "system:read",
           "system:write",
           "features:read",
-          "features:write"
+          "features:write",
+          "events:read",
+          "events:write"
         ]
       },
       "base": {
@@ -142331,7 +143071,8 @@
             "notifications:write",
             "log-exports:read",
             "log-exports:write",
-            "observability:read"
+            "observability:read",
+            "events:read"
           ]
         },
         "values": [
@@ -142348,7 +143089,8 @@
           "notifications:write",
           "log-exports:read",
           "log-exports:write",
-          "observability:read"
+          "observability:read",
+          "events:read"
         ]
       },
       "base": {
@@ -142410,7 +143152,8 @@
             "notifications:write",
             "log-exports:read",
             "log-exports:write",
-            "observability:read"
+            "observability:read",
+            "events:read"
           ]
         },
         "values": [
@@ -142427,7 +143170,8 @@
           "notifications:write",
           "log-exports:read",
           "log-exports:write",
-          "observability:read"
+          "observability:read",
+          "events:read"
         ]
       },
       "base": {
@@ -142486,7 +143230,8 @@
             "notifications:write",
             "log-exports:read",
             "log-exports:write",
-            "observability:read"
+            "observability:read",
+            "events:read"
           ]
         },
         "values": [
@@ -142503,7 +143248,8 @@
           "notifications:write",
           "log-exports:read",
           "log-exports:write",
-          "observability:read"
+          "observability:read",
+          "events:read"
         ]
       },
       "base": {
@@ -142562,7 +143308,8 @@
             "notifications:write",
             "log-exports:read",
             "log-exports:write",
-            "observability:read"
+            "observability:read",
+            "events:read"
           ]
         },
         "values": [
@@ -142579,7 +143326,8 @@
           "notifications:write",
           "log-exports:read",
           "log-exports:write",
-          "observability:read"
+          "observability:read",
+          "events:read"
         ]
       },
       "base": {

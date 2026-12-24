@@ -244,7 +244,9 @@
                         "system:read",
                         "system:write",
                         "features:read",
-                        "features:write"
+                        "features:write",
+                        "events:read",
+                        "events:write"
                       ]
                     }
                   },
@@ -506,7 +508,9 @@
                         "system:read",
                         "system:write",
                         "features:read",
-                        "features:write"
+                        "features:write",
+                        "events:read",
+                        "events:write"
                       ]
                     }
                   },
@@ -1059,7 +1063,8 @@
                         "notifications:write",
                         "log-exports:read",
                         "log-exports:write",
-                        "observability:read"
+                        "observability:read",
+                        "events:read"
                       ]
                     }
                   },
@@ -55798,7 +55803,9 @@
                         "system:read",
                         "system:write",
                         "features:read",
-                        "features:write"
+                        "features:write",
+                        "events:read",
+                        "events:write"
                       ]
                     }
                   },
@@ -64874,6 +64881,139 @@
         "x-openflare-master-only": true,
         "x-openflare-typed": true,
         "x-mcp": false
+      }
+    },
+    "/api/v1/watch": {
+      "get": {
+        "operationId": "get_watch",
+        "summary": "Long-poll plane events",
+        "description": "Returns events with `seq` greater than `since` readable by the principal, plus the next cursor. `wait` long-polls up to 30 seconds. Team-scoped principals only read events owned by one of their teams; an expired cursor answers 410 `OF_WATCH_CURSOR_EXPIRED` with `error.cursor` and `error.headCursor` set to the current head cursor. Retained events cover the last 24 hours or the newest 1,000,000 rows, whichever is smaller.",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "kinds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,15})$"
+            }
+          },
+          {
+            "name": "wait",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,2})(\\.[0-9]{1,3})?$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "events": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "seq": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "kind": {
+                                "type": "string"
+                              },
+                              "resourceKind": {
+                                "type": "string"
+                              },
+                              "resourceId": {
+                                "type": "string"
+                              },
+                              "teamId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "payload": {},
+                              "createdAt": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "seq",
+                              "kind",
+                              "resourceKind",
+                              "resourceId",
+                              "teamId",
+                              "payload",
+                              "createdAt"
+                            ]
+                          }
+                        },
+                        "cursor": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "events",
+                        "cursor"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "events:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "events:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "cursor"
+        }
       }
     },
     "/api/v1/worker-compatibility": {

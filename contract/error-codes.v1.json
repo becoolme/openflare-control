@@ -3154,6 +3154,11 @@
       "grandfathered": true
     },
     {
+      "code": "OF_WATCH_CURSOR_EXPIRED",
+      "meaning": "The watch cursor is older than the retained event range; relist and resume from the head cursor returned in the error.",
+      "stability": "contract"
+    },
+    {
       "code": "OF_WEBHOOK_RATE_LIMITED",
       "meaning": "",
       "stability": "undecided",

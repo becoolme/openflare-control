@@ -6442,3 +6442,119 @@ create trigger plane_render_inputs_registry_credentials
 drop trigger if exists plane_render_inputs_cells_delete on plane_cells;
 create trigger plane_render_inputs_cells_delete after delete on plane_cells
   for each row execute function plane_render_inputs_cells_delete_touch();
+
+-- Cursor-based watch log (GET /api/v1/watch). Append-only: mutations are
+-- refused by the guard trigger below; only the retention sweep deletes rows,
+-- setting `openflare.events_prune` locally for its transaction. Rows are
+-- written in the same transaction as the state change they describe, never
+-- through an out-of-band queue. `team_id` is null for cell/platform-wide
+-- events; team-scoped principals only read rows whose team_id matches one of
+-- their grants.
+create table if not exists plane_events (
+  seq bigserial primary key,
+  kind text not null,
+  resource_kind text not null,
+  resource_id text not null,
+  team_id text,
+  payload jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+create index if not exists plane_events_created_at on plane_events (created_at);
+create index if not exists plane_events_kind_seq on plane_events (kind, seq);
+create index if not exists plane_events_team_seq on plane_events (team_id, seq)
+  where team_id is not null;
+
+-- Lowest seq still reachable by watch. The retention sweep advances it in
+-- the same transaction that deletes rows, so no rolled-back event insert can
+-- move the boundary and make a live cursor look expired.
+create table if not exists plane_event_retention (
+  id boolean primary key default true check (id),
+  floor_seq bigint not null default 1 check (floor_seq >= 1),
+  updated_at timestamptz not null default now()
+);
+insert into plane_event_retention (id) values (true) on conflict (id) do nothing;
+
+create or replace function plane_events_guard() returns trigger
+language plpgsql as $$
+begin
+  if tg_op = 'DELETE' and coalesce(current_setting('openflare.events_prune', true), '') = 'on' then
+    return old;
+  end if;
+  raise exception 'plane_events is append-only' using errcode = '42501';
+end
+$$;
+drop trigger if exists plane_events_immutable on plane_events;
+create trigger plane_events_immutable before update or delete on plane_events
+  for each row execute function plane_events_guard();
+
+-- Cell operations arrive from many resource endpoints but all share these
+-- two tables. A trigger records creation and status transitions inside the
+-- writer's own transaction, including ACKs, sweeps and cutover expiries, so
+-- no endpoint can forget the event and no extra application round trip is
+-- required. Payloads deliberately exclude op payloads/results because those
+-- can carry secrets or SQL text.
+create or replace function plane_cell_ops_event() returns trigger
+language plpgsql as $$
+declare
+  event_team text;
+begin
+  if tg_op = 'INSERT' or old.status is distinct from new.status then
+    event_team := coalesce(
+      new.team_id,
+      (select team_id from plane_workers where id = new.worker_id)
+    );
+    insert into plane_events (kind, resource_kind, resource_id, team_id, payload)
+    values (
+      'cell_op.state_changed',
+      'cell_op',
+      new.id,
+      event_team,
+      jsonb_build_object(
+        'channel', 'cell',
+        'cellId', new.cell_id,
+        'opId', new.id,
+        'kind', new.kind,
+        'status', new.status,
+        'previousStatus', case when tg_op = 'UPDATE' then old.status else null end
+      )
+    );
+  end if;
+  return new;
+end
+$$;
+drop trigger if exists plane_cell_ops_event on plane_cell_ops;
+create trigger plane_cell_ops_event after insert or update on plane_cell_ops
+  for each row execute function plane_cell_ops_event();
+
+create or replace function plane_d1_ops_event() returns trigger
+language plpgsql as $$
+declare
+  event_team text;
+begin
+  if tg_op = 'INSERT' or old.status is distinct from new.status then
+    event_team := coalesce(
+      new.team_id,
+      (select team_id from plane_d1_databases where database_id = new.database_id)
+    );
+    insert into plane_events (kind, resource_kind, resource_id, team_id, payload)
+    values (
+      'd1_op.state_changed',
+      'd1_op',
+      new.id,
+      event_team,
+      jsonb_build_object(
+        'channel', 'd1',
+        'cellId', new.cell_id,
+        'opId', new.id,
+        'kind', new.kind,
+        'status', new.status,
+        'previousStatus', case when tg_op = 'UPDATE' then old.status else null end
+      )
+    );
+  end if;
+  return new;
+end
+$$;
+drop trigger if exists plane_d1_ops_event on plane_d1_ops;
+create trigger plane_d1_ops_event after insert or update on plane_d1_ops
+  for each row execute function plane_d1_ops_event();

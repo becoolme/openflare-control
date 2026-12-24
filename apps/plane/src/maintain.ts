@@ -68,6 +68,7 @@ try {
       `expiredD1=${report.expiredD1OpsDeleted} expiredCell=${report.expiredCellOpsDeleted} ` +
       `browserRunTokens=${report.browserRunTokensScrubbed} ` +
       `publications=${report.publicationsDeleted} audit=${report.auditEventsDeleted}` +
+      ` events=${report.eventsDeleted}` +
       ` versions=${report.versionsDeleted} bundles=${report.bundleObjectsDeleted}` +
       ` gitDeployments=${report.gitDeploymentsDeleted}` +
       ` gitWebhooks=${report.gitWebhookDeliveriesDeleted}` +
