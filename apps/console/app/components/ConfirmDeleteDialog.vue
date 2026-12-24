@@ -4,6 +4,7 @@
  *  activates. The plane remains the enforcement point; this dialog makes the
  *  operator stop and understand the same outcome everywhere. */
 import { computed, ref, watch } from 'vue'
+import I18nText from '~/components/I18nText.vue'
 import UiButton from '~/components/ui/Button.vue'
 import UiDialog from '~/components/ui/Dialog.vue'
 import { useI18n } from '~/composables/useI18n'
@@ -152,14 +153,22 @@ function submit() {
       </section>
 
       <label v-if="requireName" class="confirm-delete-type">
-        <span>{{ t('confirmDelete.typeToConfirm', { name }) }}</span>
+        <span
+          ><I18nText keypath="common.typeToConfirm"
+            ><template #name
+              ><span class="mono">{{ name }}</span></template
+            ></I18nText
+          ></span
+        >
         <input
           v-model="typed"
           class="inp mono"
           autocomplete="off"
           spellcheck="false"
           autofocus
-          :aria-label="inputAriaLabel ?? t('confirmDelete.inputAria', { name })"
+          data-confirm-name
+          :disabled="pending || confirmDisabled"
+          :aria-label="inputAriaLabel ?? t('common.confirmNameAria', { name })"
         />
       </label>
       <p v-if="error && errorCurrent" class="confirm-delete-error" role="alert">{{ error }}</p>

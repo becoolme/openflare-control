@@ -118,8 +118,6 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'common.checking': '检查中…',
   'common.saving': '保存中…',
   'common.deleting': '删除中…',
-  'confirmDelete.typeToConfirm': '输入 {name} 以确认。',
-  'confirmDelete.inputAria': '确认 {name}',
   'confirmDelete.references': '引用',
   'confirmDelete.checkingReferences': '正在检查引用…',
   'confirmDelete.noReferences': '未发现引用。',

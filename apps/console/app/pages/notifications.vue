@@ -512,8 +512,7 @@ async function copySecret(secret: string) {
             >{{ t('common.cancel') }}</UiButton
           >
           <UiButton
-            variant="primary"
-            style="background: var(--err)"
+            variant="danger"
             :disabled="channelConfirmPending"
             @click="confirmChannelAction"
             >{{ channelConfirmCopy.confirm }}</UiButton

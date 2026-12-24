@@ -2566,8 +2566,7 @@ async function focusFirstInvalid() {
             t('common.cancel')
           }}</UiButton>
           <UiButton
-            variant="primary"
-            style="background: var(--err)"
+            variant="danger"
             @click="answerDiscardUpload(true)"
             >{{ t('apps.discardUploadAction') }}</UiButton
           >

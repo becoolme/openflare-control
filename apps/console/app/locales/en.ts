@@ -124,8 +124,6 @@ export const en = {
   'common.checking': 'Checking…',
   'common.saving': 'Saving…',
   'common.deleting': 'Deleting…',
-  'confirmDelete.typeToConfirm': 'Type {name} to confirm.',
-  'confirmDelete.inputAria': 'Confirm {name}',
   'confirmDelete.references': 'References',
   'confirmDelete.checkingReferences': 'Checking references…',
   'confirmDelete.noReferences': 'No references found.',

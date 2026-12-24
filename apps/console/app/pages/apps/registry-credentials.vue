@@ -501,8 +501,7 @@ function usedLabels(c: RegistryCredential): string[] {
             >{{ t('common.cancel') }}</UiButton
           >
           <UiButton
-            variant="primary"
-            style="background: var(--err)"
+            variant="danger"
             :disabled="action.pending.value"
             @click="confirmRemoveCredential"
             >{{

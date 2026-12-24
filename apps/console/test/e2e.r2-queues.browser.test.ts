@@ -465,7 +465,6 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
 
   it('/r2 Delete (cell default bucket) and Detach (remote-backed bucket)', async () => {
     const page = await openPage('/r2')
-    // Delete
     await rowMenu(page, pubName, 'Delete')
     const confirm = page.getByRole('alertdialog', { name: `Delete ${pubName}?` })
     await confirm.getByLabel(`Confirm ${pubName}`).fill(pubName)
@@ -479,9 +478,10 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     // Detach: the remote-backed bucket asks the cell to verify no unfinished
     // uploads before retiring the row.
     await rowMenu(page, remoteName, 'Detach')
-    await expect.poll(() => confirm.textContent()).toContain(`Detach ${remoteName}?`)
-    await expect.poll(() => confirm.textContent()).toContain('keep the remote objects')
-    await confirm.getByRole('button', { name: 'Detach', exact: true }).click()
+    const detach = page.getByRole('alertdialog', { name: `Detach ${remoteName}?` })
+    await expect.poll(() => detach.textContent()).toContain('keep the remote objects')
+    await detach.getByLabel(`Confirm ${remoteName}`).fill(remoteName)
+    await detach.getByRole('button', { name: 'Detach', exact: true }).click()
     await expect.poll(() => toast(page, 'Detach requested').isVisible(), T).toBe(true)
     const row = page.locator('tbody tr', { hasText: remoteName })
     await expect.poll(() => row.textContent()).toContain('· detaching')

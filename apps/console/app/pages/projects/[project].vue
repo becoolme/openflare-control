@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ConfirmDeleteDialog from '~/components/ConfirmDeleteDialog.vue'
 import { useI18n } from '~/composables/useI18n'
 import { focusControlById, isFieldValidationStatus } from '~/utils/formValidation'
 import { paramText } from '~/utils/routeParam'
@@ -528,18 +529,18 @@ async function submitDeleteEnv() {
       </form>
     </UiDialog>
 
-    <TypeToConfirmDialog
+    <ConfirmDeleteDialog
       :open="deleteProjectOpen"
       :title="t('projects.deleteTitle', { name: projectName })"
       :name="projectName"
+      :body="t('projects.deleteBody')"
       :confirm-label="t('projects.deleteProject')"
       :pending="deleteAction.pending.value"
       :error="deleteAction.error.value"
-      :disabled="deleteProjectBlocked"
+      :confirm-disabled="deleteProjectBlocked"
       @close="closeDeleteProject"
       @confirm="submitDeleteProject"
     >
-      <p class="muted" style="font-size: 13px; margin: 0">{{ t('projects.deleteBody') }}</p>
       <div data-project-linked-resources>
         <UiSkeleton v-if="linkedResourcesPending" :lines="2" :label="t('projects.linkedLoading')" />
         <p
@@ -593,22 +594,20 @@ async function submitDeleteEnv() {
           </template>
         </template>
       </div>
-    </TypeToConfirmDialog>
+    </ConfirmDeleteDialog>
 
-    <TypeToConfirmDialog
+    <ConfirmDeleteDialog
       :open="deleteEnvOpen"
       :title="t('projects.deleteEnvTitle', { name: deleteEnvName })"
       :name="deleteEnvName"
+      :body="t('projects.deleteEnvBody')"
       :confirm-label="t('projects.deleteEnv')"
       :pending="deleteEnvAction.pending.value"
       :error="deleteEnvAction.error.value"
-      :disabled="deleteEnvBlocked"
+      :confirm-disabled="deleteEnvBlocked"
       @close="closeDeleteEnv"
       @confirm="submitDeleteEnv"
     >
-      <p class="muted" style="font-size: 13px; margin: 0">
-        {{ t('projects.deleteEnvBody') }}
-      </p>
       <p class="pnl-note" style="margin: 0">{{ t('projects.deleteEnvWorkersNote') }}</p>
       <UiSkeleton v-if="graphPending" :lines="2" :label="t('projects.linkedLoading')" />
       <p
@@ -650,6 +649,6 @@ async function submitDeleteEnv() {
           </div>
         </template>
       </template>
-    </TypeToConfirmDialog>
+    </ConfirmDeleteDialog>
   </div>
 </template>

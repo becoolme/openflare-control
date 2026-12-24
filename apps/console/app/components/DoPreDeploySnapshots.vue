@@ -584,9 +584,8 @@ const displayVersion = (value: string) => value || '—'
             >{{ t('doPreDeploy.retryEstimate') }}</UiButton
           >
           <UiButton
-            variant="primary"
+            variant="danger"
             type="submit"
-            style="background: var(--err)"
             :disabled="!confirmArmed"
             :loading="confirmLoading"
             data-test="do-pre-deploy-confirm-submit"

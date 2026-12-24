@@ -797,7 +797,7 @@ watch(
             ><UiIcon name="redo" :size="13" />{{ refreshing ? t('queueDetail.refreshing') : t('common.refresh') }}</UiButton
           >
           <UiButton variant="primary" @click="showSend = true">{{ t('queueDetail.sendMessage') }}</UiButton>
-          <UiButton variant="secondary" style="color: var(--err)" @click="openDelete"
+          <UiButton variant="danger" @click="openDelete"
             ><UiIcon name="trash" :size="13" />{{ t('queueDetail.deleteQueue') }}</UiButton
           >
         </div>

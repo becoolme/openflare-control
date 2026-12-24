@@ -1,7 +1,6 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { computed, defineComponent, h, onMounted, reactive, ref, watch } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import TypeToConfirmDialog from '~/components/TypeToConfirmDialog.vue'
 import UiBadge from '~/components/ui/Badge.vue'
 import UiButton from '~/components/ui/Button.vue'
 import UiIcon from '~/components/ui/Icon.vue'
@@ -122,7 +121,6 @@ const stubs = {
   UiIcon,
   UiSegment,
   UiSegmented,
-  TypeToConfirmDialog,
   NuxtLink: defineComponent({
     props: { to: { type: [String, Object], required: true } },
     setup:
@@ -174,35 +172,6 @@ async function mountProject(
   await flushPromises()
   return wrapper
 }
-
-describe('TypeToConfirmDialog', () => {
-  it('requires the exact name, resets on reopen and emits confirm', async () => {
-    const wrapper = mount(TypeToConfirmDialog, {
-      props: {
-        open: true,
-        title: 'Delete shop?',
-        name: 'shop',
-        confirmLabel: 'Delete',
-      },
-      global: {
-        components: { TypeToConfirmDialog, UiButton },
-        stubs: { teleport: true },
-      },
-    })
-    const confirm = () => button(wrapper, 'Delete')
-    expect(confirm().attributes('disabled')).toBeDefined()
-    const input = wrapper.get('[data-confirm-name]')
-    await input.setValue('sho')
-    expect(confirm().attributes('disabled')).toBeDefined()
-    await input.setValue('shop')
-    expect(confirm().attributes('disabled')).toBeUndefined()
-    await wrapper.get('form').trigger('submit')
-    expect(wrapper.emitted('confirm')).toHaveLength(1)
-    await wrapper.setProps({ open: false })
-    await wrapper.setProps({ open: true })
-    expect((wrapper.get('[data-confirm-name]').element as HTMLInputElement).value).toBe('')
-  })
-})
 
 describe('project page management', () => {
   it('renames a project and navigates to the new project URL', async () => {

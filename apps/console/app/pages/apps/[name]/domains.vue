@@ -356,8 +356,7 @@ async function remove() {
             t('common.cancel')
           }}</UiButton>
           <UiButton
-            variant="primary"
-            style="background: var(--err)"
+            variant="danger"
             :disabled="action.pending.value"
             @click="remove"
             >{{ t('worker.hostnames.remove') }}</UiButton

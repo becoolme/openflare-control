@@ -676,8 +676,7 @@ const restSnippet = `# OpenFlare control-plane binding record
             >{{ t('common.cancel') }}</UiButton
           >
           <UiButton
-            variant="primary"
-            style="background: var(--err)"
+            variant="danger"
             :disabled="action.pending.value"
             @click="removeBinding(removeTarget!)"
             >{{

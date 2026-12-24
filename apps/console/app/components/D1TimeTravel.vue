@@ -741,9 +741,8 @@ async function submitRestore() {
             t('d1TimeTravel.cancel')
           }}</UiButton>
           <UiButton
-            variant="primary"
+            variant="danger"
             type="submit"
-            style="background: var(--err)"
             :disabled="confirmName !== db.name || restoring"
             data-test="tt-confirm-submit"
             >{{

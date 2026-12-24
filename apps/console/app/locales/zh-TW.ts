@@ -118,8 +118,6 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'common.checking': '檢查中…',
   'common.saving': '儲存中…',
   'common.deleting': '刪除中…',
-  'confirmDelete.typeToConfirm': '輸入 {name} 以確認。',
-  'confirmDelete.inputAria': '確認 {name}',
   'confirmDelete.references': '參照',
   'confirmDelete.checkingReferences': '正在檢查參照…',
   'confirmDelete.noReferences': '未發現參照。',

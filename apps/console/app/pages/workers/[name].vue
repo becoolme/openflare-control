@@ -281,7 +281,7 @@ async function submitDelete() {
       <div style="display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; flex: none">
         <UiButton variant="secondary" :disabled="!primaryHostname" :style="!primaryHostname ? 'opacity:.5' : ''" @click="visit"><UiIcon name="ext" :size="13" />{{ t('worker.visit') }}</UiButton>
         <UiButton variant="primary" @click="openDeploy()"><UiIcon name="upload" :size="13" />{{ t('worker.deploy') }}</UiButton>
-        <UiButton variant="secondary" style="color: var(--err)" @click="confirmDelete = true"><UiIcon name="trash" :size="13" />{{ t('worker.delete') }}</UiButton>
+        <UiButton variant="danger" @click="confirmDelete = true"><UiIcon name="trash" :size="13" />{{ t('worker.delete') }}</UiButton>
       </div>
     </div>
     <div v-if="pendingTemplate" class="card" role="status" style="padding: 12px 14px; display: flex; align-items: center; gap: 12px; justify-content: space-between">

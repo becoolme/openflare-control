@@ -318,8 +318,7 @@ async function copyToken() {
         <div class="dlg-acts">
           <UiButton variant="secondary" :disabled="action.pending.value" @click="closeRevoke">{{ t('common.cancel') }}</UiButton>
           <UiButton
-            variant="primary"
-            style="background: var(--err)"
+            variant="danger"
             :disabled="action.pending.value"
             @click="revokeKey(revokeTarget!)"
             >{{ action.pending.value ? t('adminApiKeys.revoking') : t('adminApiKeys.revokeKey') }}</UiButton
