@@ -2,6 +2,7 @@
 import { paramText } from '~/utils/routeParam'
 import { useVisiblePolling } from '~/composables/useVisiblePolling'
 import { publicationFailure } from '~/utils/versionDiff'
+import { versionActorLabel, versionNameLabel } from '~/utils/versionLabel'
 import { useI18n } from '~/composables/useI18n'
 /** Real deployments: every row is a version on the plane; Activate moves
  *  the worker's active version pointer and republishes. */
@@ -88,6 +89,8 @@ async function confirmActivate() {
 }
 const fmtTime = (iso: string | null | undefined) =>
   iso ? new Date(iso).toLocaleString(locale.value) : '—'
+const versionName = (v: VersionInfo) => versionNameLabel(v, t, locale.value)
+const actorName = (id: string) => versionActorLabel(id, t).name
 
 /* Gradual deployments: the persisted weighted set (null = the worker serves
  * one version at 100%). Members all carry isActive on the row; the weights
@@ -434,9 +437,9 @@ useVisiblePolling(
         <UiSkeletonRows v-if="pending && !detail" :cols="6" />
         <tr v-else-if="versions.length === 0"><td colspan="6" class="muted" style="padding: 16px">{{ t('deployments.empty') }}</td></tr>
         <tr v-for="v in versions" :key="v.versionId">
-          <td><div class="nm mono">{{ v.versionId }}</div><div v-if="v.changeNote" class="sm">{{ v.changeNote }}</div></td>
+          <td><div class="nm">{{ versionName(v) || '—' }}</div><div class="sm" style="display: inline-flex; align-items: center; gap: 4px"><span class="mono">{{ v.versionId }}</span><UiCopyButton :text="v.versionId" :label="t('deployments.copyVersionId')" /></div></td>
           <td class="mono sm">{{ (v.bundleSha256 ?? '').slice(0, 16) || '—' }}…</td>
-          <td class="sm">{{ fmtTime(v.createdAt) }}<div v-if="v.createdById" class="muted">{{ v.createdById }}</div></td>
+          <td class="sm">{{ fmtTime(v.createdAt) }}<template v-if="v.createdById"><div v-if="actorName(v.createdById) !== v.createdById" class="muted">{{ actorName(v.createdById) }}</div><div class="sm" style="display: inline-flex; align-items: center; gap: 4px"><span class="mono">{{ v.createdById }}</span><UiCopyButton :text="v.createdById" :label="t('deployments.copyCreatorId')" /></div></template></td>
           <td>
             <UiBadge v-if="v.isActive === true" tone="ok" dot>{{ t('deployments.active') }}</UiBadge>
             <span v-if="splitWeight.has(v.versionId)" class="mono sm"> {{ splitWeight.get(v.versionId) }}%</span>

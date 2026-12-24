@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { statusLabel } from '~/utils/statusLabel'
 /** Notification channels: signed webhooks, Slack, Discord, Gotify, Telegram, ntfy,
  *  Pushover, Lark, Mattermost and email, per team or
  *  installation-wide. Events fan out through the plane's outbox with retries;
@@ -447,7 +448,7 @@ async function copySecret(secret: string) {
             <tr>
               <td>
                 <div class="nm" style="font-weight: 500">{{ channel.name }}</div>
-                <div class="sm mono">{{ channel.kind }}{{ channel.enabled ? '' : t('notifications.disabledSuffix') }}</div>
+                <div class="sm">{{ statusLabel('notificationKind', channel.kind).label }}{{ channel.enabled ? '' : t('notifications.disabledSuffix') }}</div>
               </td>
               <td class="sm mono" style="max-width: 260px; word-break: break-all">
                 {{ channel.kind === 'email' ? (channel.recipients ?? []).join(', ') : channel.url }}
@@ -455,7 +456,9 @@ async function copySecret(secret: string) {
               <td class="sm mono" style="max-width: 260px">{{ channel.events.join(' ') || '—' }}</td>
               <td class="sm">
                 <template v-if="channel.lastDelivery">
-                  <span :style="{ color: channel.lastDelivery.status === 'failed' ? 'var(--err)' : undefined }">{{ channel.lastDelivery.status }}</span>
+                  <UiBadge :tone="statusLabel('notificationDelivery', channel.lastDelivery.status).tone" dot>{{
+                    statusLabel('notificationDelivery', channel.lastDelivery.status).label
+                  }}</UiBadge>
                   · {{ fmtDate(channel.lastDelivery.at) }}
                   <div v-if="channel.lastDelivery.error" class="muted" style="font-size: 12px">{{ channel.lastDelivery.error }}</div>
                 </template>
@@ -479,7 +482,11 @@ async function copySecret(secret: string) {
                     <tr v-if="deliveries.length === 0"><td colspan="5" class="muted">{{ t('notifications.noDeliveries') }}</td></tr>
                     <tr v-for="d in deliveries" :key="d.id">
                       <td class="sm mono">{{ d.eventType }}</td>
-                      <td class="sm">{{ d.status }}</td>
+                      <td class="sm">
+                        <UiBadge :tone="statusLabel('notificationDelivery', d.status).tone" dot>{{
+                          statusLabel('notificationDelivery', d.status).label
+                        }}</UiBadge>
+                      </td>
                       <td class="sm">{{ d.attempts }} / {{ d.maxAttempts }}</td>
                       <td class="sm">{{ d.lastError ?? (d.lastStatusCode ? `HTTP ${d.lastStatusCode}` : '—') }}</td>
                       <td class="sm">{{ fmtDate(d.createdAt) }}</td>

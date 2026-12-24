@@ -2,6 +2,8 @@
 import { workerPath } from '~/utils/workerPath'
 import { declaredContainerClasses } from '~/utils/containers'
 import { sameVersionValue } from '~/utils/versionDiff'
+import { statusLabel } from '~/utils/statusLabel'
+import { versionNameLabel } from '~/utils/versionLabel'
 import { useI18n } from '~/composables/useI18n'
 import { confirmDirtyDiscard, useDirtyGuard } from '~/composables/useDirtyGuard'
 import { apiDeployTemplate, type DeploySourceInput } from '~/composables/useConsoleApi'
@@ -12,7 +14,7 @@ import { apiDeployTemplate, type DeploySourceInput } from '~/composables/useCons
  * Visit, copy URL, delete.
  */
 const route = useRoute()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 definePageMeta({ key: (route) => JSON.stringify([(route.params as { name?: string }).name, route.query.team]) })
 const router = useRouter()
 const name = computed(() => String((route.params as { name?: string }).name))
@@ -54,9 +56,12 @@ const worker = computed(() => detail.value?.worker ?? null)
 const primaryHostname = computed(
   () => canonicalHostname(detail.value?.hostnames ?? [])?.hostname ?? null
 )
-const statusTone = computed(() => {
-  const s = worker.value?.status ?? ''
-  return s === 'ACTIVE' ? 'ok' : s === 'FAILED' ? 'err' : 'neu'
+const statusInfo = computed(() => statusLabel('worker', worker.value?.status))
+const activeVersionLabel = computed(() => {
+  const id = worker.value?.activeVersionId
+  if (!id) return ''
+  const version = detail.value?.versions.find((item) => item.versionId === id)
+  return version ? versionNameLabel(version, t, locale.value) : ''
 })
 
 const { copy } = useCopy()
@@ -287,8 +292,8 @@ async function submitDelete() {
         <div style="min-width: 0">
           <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px">
             <h1 style="margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -0.03em; min-width: 0; overflow-wrap: anywhere">{{ worker.name }}</h1>
-            <UiBadge :tone="statusTone" dot>{{ worker.status }}</UiBadge>
-            <span class="kind mono" style="font-size: 12px">{{ worker.workerId }}</span>
+            <UiBadge :tone="statusInfo.tone" dot>{{ statusInfo.label }}</UiBadge>
+            <span class="kind" style="display: inline-flex; align-items: center; gap: 4px; font-size: 12px"><span class="mono">{{ worker.workerId }}</span><UiCopyButton :text="worker.workerId" :label="t('workers.copyWorkerId')" /></span>
           </div>
           <div style="font-family: 'Geist Mono', monospace; font-size: 12.5px; color: var(--t3); margin-top: 6px; display: flex; gap: 8px; align-items: center; white-space: nowrap; overflow: hidden">
             <template v-if="primaryHostname">
@@ -296,7 +301,16 @@ async function submitDelete() {
               <UiIconButton icon="copy" :label="t('workers.copyUrl')" @click="copyUrl" />
             </template>
             <span v-else class="dim">{{ t('worker.noIngress') }}</span>
-            <span class="dim">·</span>{{ worker.activeVersionId ?? t('worker.noActiveVersion') }}
+            <span class="dim">·</span>
+            <template v-if="worker.activeVersionId">
+              <span v-if="activeVersionLabel">{{ activeVersionLabel }}</span>
+              <span class="mono" style="font-size: 11.5px">{{ worker.activeVersionId }}</span>
+              <UiCopyButton
+                :text="worker.activeVersionId"
+                :label="t('workers.copyVersionId')"
+              />
+            </template>
+            <span v-else>{{ t('worker.noActiveVersion') }}</span>
           </div>
         </div>
       </div>

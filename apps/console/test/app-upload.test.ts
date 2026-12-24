@@ -306,7 +306,7 @@ describe('app upload panel', () => {
     })
 
     const result = w.get('[data-upload-result]')
-    expect(result.get('[data-upload-status]').text()).toBe('BUILDING')
+    expect(result.get('[data-upload-status]').text()).toBe('Building')
     expect(result.text()).toContain('dep_1')
     const logs = result.get('details')
     expect(logs.text()).toContain('Stage logs')
@@ -323,7 +323,7 @@ describe('app upload panel', () => {
     expect(w.text()).toContain('built ok')
 
     await vi.advanceTimersByTimeAsync(2500)
-    expect(w.get('[data-upload-status]').text()).toBe('ACTIVE')
+    expect(w.get('[data-upload-status]').text()).toBe('Active')
     w.unmount()
   })
 
@@ -671,7 +671,7 @@ describe('app upload panel', () => {
         dockerfile: 'Dockerfile',
       },
     })
-    expect(w.get('[data-upload-status]').text()).toBe('BUILDING')
+    expect(w.get('[data-upload-status]').text()).toBe('Building')
     expect(w.emitted('deployed')).toEqual([['dep_2']])
     w.unmount()
   })
@@ -724,7 +724,7 @@ describe('app upload panel', () => {
     await flushPromises()
     await w.get('[data-upload-submit]').trigger('click')
     await flushPromises()
-    expect(w.get('[data-upload-status]').text()).toBe('BUILDING')
+    expect(w.get('[data-upload-status]').text()).toBe('Building')
     expect(w.find('[data-upload-poll-error]').exists()).toBe(false)
 
     await vi.advanceTimersByTimeAsync(2500)
@@ -733,7 +733,7 @@ describe('app upload panel', () => {
     const warning = w.get('[data-upload-poll-error]')
     expect(warning.text()).toContain('Could not refresh the build status')
     expect(warning.text()).toContain('deployments endpoint down')
-    expect(w.get('[data-upload-status]').text()).toBe('BUILDING')
+    expect(w.get('[data-upload-status]').text()).toBe('Building')
     expect(w.text()).toContain('This status may be out of date.')
 
     // Automatic polling has stopped: no silent background retries.
@@ -745,7 +745,7 @@ describe('app upload panel', () => {
     await w.get('[data-upload-refresh-status]').trigger('click')
     await flushPromises()
     expect(deploymentReads()).toBe(2)
-    expect(w.get('[data-upload-status]').text()).toBe('ACTIVE')
+    expect(w.get('[data-upload-status]').text()).toBe('Active')
     expect(w.find('[data-upload-poll-error]').exists()).toBe(false)
     w.unmount()
   })

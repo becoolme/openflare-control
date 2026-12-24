@@ -6,6 +6,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { crumbDisplayLabel, type Crumb } from '../../utils/nav'
 import { consoleRouteFeatureIds, ownedConsoleFeatures } from '~/utils/features'
+import { statusLabel } from '~/utils/statusLabel'
 import LanguageSwitcher from './LanguageSwitcher.vue'
 import ShellLogo from './Logo.vue'
 import ThemeToggle from './ThemeToggle.vue'
@@ -155,6 +156,18 @@ const paletteDialog = ref<HTMLElement | null>(null)
 const searchButton = ref<HTMLElement | null>(null)
 const paletteActive = ref(0)
 const paletteWorkers = ref<{ name: string; teamId: string }[]>([])
+function teamName(teamId: string) {
+  return teams.value.find((team) => team.teamId === teamId)?.name ?? teamId
+}
+function teamOptionLabel(team: { teamId: string; name?: string | null }) {
+  const name = team.name?.trim()
+  if (!name) return team.teamId
+  return name === team.teamId ? name : `${name} · ${team.teamId}`
+}
+function cellOptionLabel(cell: { cellId: string; status?: string | null }) {
+  const status = cell.status ? statusLabel('cell', cell.status).label : ''
+  return status ? `${status} · ${cell.cellId}` : cell.cellId
+}
 // Cell the cached workers belong to. Results are only offered while this
 // still matches the active cell, so a previous cell's workers can never be
 // shown (or navigated to) after a switch while the next fetch is in flight.
@@ -273,7 +286,7 @@ const paletteItems = computed(() => {
       : []
   const workerEntries = cellWorkers.map((w) => ({
     kind: t('topbar.kind.worker'),
-    label: `${w.teamId} / ${w.name}`,
+    label: `${teamName(w.teamId)} / ${w.name}`,
     to: workerPath(w),
   }))
   const all = [...PAGES.value, ...workerEntries]
@@ -407,7 +420,7 @@ function onPaletteKeydown(event: KeyboardEvent) {
         }}</option>
         <option v-else-if="teams.length === 0" :value="null">{{ t('common.noTeam') }}</option>
         <option v-for="t in teams" :key="t.teamId" :value="t.teamId">{{
-          t.name ?? t.teamId
+          teamOptionLabel(t)
         }}</option>
       </UiSelect>
       <template v-if="teamsError">
@@ -446,7 +459,7 @@ function onPaletteKeydown(event: KeyboardEvent) {
         }}</option>
         <option v-else-if="cells.length === 0" :value="null">{{ t('common.noCell') }}</option>
         <option v-for="cell in cells" :key="cell.cellId" :value="cell.cellId">
-          {{ cell.cellId }}
+          {{ cellOptionLabel(cell) }}
         </option>
       </UiSelect>
       <template v-if="cellsError">

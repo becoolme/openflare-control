@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
+import { statusLabel } from '~/utils/statusLabel'
 
 interface OperationRow {
   id: string
@@ -210,8 +211,9 @@ const latency = (ms: number | null) => {
   if (ms < 1000) return `${ms} ms`
   return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`
 }
-const statusTone = (status: OperationRow['status']) =>
-  status === 'DONE' ? 'ok' : status === 'PENDING' ? 'warn' : 'err'
+const statusTone = (status: OperationRow['status']) => statusLabel('operation', status).tone
+const statusText = (status: OperationRow['status']) => statusLabel('operation', status).label
+const kindText = (kind: string) => statusLabel('operationKind', kind).label
 const submitterText = (row: OperationRow) => {
   const submitter = row.submitter
   if (!submitter.kind) return t('ops.unknown')
@@ -283,14 +285,16 @@ const resourceText = (row: OperationRow) =>
       </UiSelect>
       <UiSelect v-model="form.kind" :aria-label="t('ops.operationKind')">
         <option value="">{{ t('ops.allKinds') }}</option>
-        <option v-for="kind in kinds" :key="kind" :value="kind">{{ kind }}</option>
+        <option v-for="kind in kinds" :key="kind" :value="kind">{{ kindText(kind) }}</option>
       </UiSelect>
       <UiSelect v-model="form.status" :aria-label="t('ops.operationStatus')">
         <option value="">{{ t('ops.allStatuses') }}</option>
-        <option value="PENDING">{{ t('ops.status.pending') }}</option>
-        <option value="DONE">{{ t('ops.status.done') }}</option>
-        <option value="FAILED">{{ t('ops.status.failed') }}</option>
-        <option value="EXPIRED">{{ t('ops.status.expired') }}</option>
+        <option
+          v-for="status in ['PENDING', 'DONE', 'FAILED', 'EXPIRED']"
+          :key="status"
+          :value="status"
+          >{{ statusText(status) }}</option
+        >
       </UiSelect>
       <input
         v-model="form.apiKey"
@@ -401,9 +405,11 @@ const resourceText = (row: OperationRow) =>
                   {{ row.teamId || t('ops.unknownTeam') }} · {{ row.cellId }}
                 </div>
               </td>
-              <td class="mono" style="font-size: 12px">{{ row.kind }}</td>
+              <td class="sm">{{ kindText(row.kind) }}</td>
               <td
-                ><UiBadge :tone="statusTone(row.status)">{{ row.status }}</UiBadge></td
+                ><UiBadge :tone="statusTone(row.status)" dot>{{
+                  statusText(row.status)
+                }}</UiBadge></td
               >
               <td class="mono">{{ latency(row.latencyMs) }}</td>
               <td

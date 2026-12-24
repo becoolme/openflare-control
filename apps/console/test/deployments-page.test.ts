@@ -149,6 +149,34 @@ describe('worker deployments publications', () => {
     expect(wrapper.text()).not.toContain('LIVE')
   })
 
+  it('shows version and creator names before their copyable IDs', async () => {
+    detail.value = {
+      ...workerDetail,
+      worker: { ...workerDetail.worker, activeVersionId: 'version-2' },
+      versions: [
+        {
+          versionId: 'version-2',
+          status: 'ACTIVE',
+          isActive: true,
+          createdAt: '2026-01-02T12:00:00.000Z',
+          changeNote: 'Smoke test',
+          createdById: 'member:alice',
+        },
+      ],
+    }
+    const wrapper = mountPage()
+    await flush()
+    const row = wrapper.get('tbody tr')
+    const text = row.text()
+    expect(text).toContain('Smoke test')
+    expect(text).toContain('alice')
+    expect(text).toContain('member:alice')
+    expect(text).toContain('version-2')
+    expect(text.indexOf('alice')).toBeLessThan(text.indexOf('member:alice'))
+    expect(text.indexOf('Smoke test')).toBeLessThan(text.indexOf('version-2'))
+    expect(row.find('[data-stub="UiCopyButton"]').exists()).toBe(true)
+  })
+
   it('surfaces publication fetch failure instead of silently rendering an empty list', async () => {
     consoleApiMock.mockImplementation((path: string) => {
       if (path.includes('/publications')) return Promise.reject(new Error('plane unavailable'))
@@ -366,7 +394,9 @@ describe('worker deployments publications', () => {
     expect(dialog.attributes('aria-label')).toBeUndefined()
     expect(labelledby).toBeTruthy()
     expect(dialog.get(`[id="${labelledby}"]`).text()).toBe('Compare versions')
-    expect(dialog.text()).toContain('bundleSha256')
+    expect(dialog.text()).not.toContain('bundleSha256')
+    expect(dialog.text()).toContain('Bundle digest')
+    expect(dialog.find('[data-field-key="bundleSha256"]').exists()).toBe(true)
     expect(dialog.text()).toContain('Activate this version')
   })
   it('shows the active split with per-version weights', async () => {

@@ -19,6 +19,9 @@ const { data, pending, error, refresh } = useLazyAsyncData(
   { watch: [activeTeam] }
 )
 const projects = computed(() => data.value?.projects ?? [])
+const teamLabel = computed(
+  () => teams?.value?.find((team) => team.teamId === activeTeam.value)?.name ?? activeTeam.value
+)
 const projectPath = (p: ProjectInfo) => `/projects/${encodeURIComponent(p.name)}?team=${encodeURIComponent(p.teamId ?? activeTeam.value)}`
 
 const createOpen = ref(false)
@@ -53,7 +56,7 @@ async function submitCreate() {
   <div class="wrap" style="display: flex; flex-direction: column; gap: 18px">
     <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div>
-        <div class="gl" style="margin-bottom: 6px">{{ t('projects.teamEyebrow', { team: activeTeam || '—' }) }}</div>
+        <div class="gl" style="margin-bottom: 6px">{{ t('projects.teamEyebrow', { team: activeTeam ? teamLabel : '—' }) }}</div>
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('nav.Projects') }}</h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">{{ t('projects.subtitle') }}</p>
       </div>

@@ -420,7 +420,7 @@ describe('apps list source column', () => {
     expect(source.attributes('data-source')).toBe('git')
     expect(source.text()).toContain('acme/api')
     expect(source.text()).toContain('main')
-    expect(source.text()).toContain('ACTIVE')
+    expect(source.text()).toContain('Active')
     expect(source.get('a').attributes('data-to')).toBe(
       JSON.stringify(`/apps/api/settings?team=${TEAM}`)
     )

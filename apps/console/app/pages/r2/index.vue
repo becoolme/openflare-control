@@ -4,6 +4,7 @@ import { useVisiblePolling } from '~/composables/useVisiblePolling'
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { sameVersionValue } from '~/utils/versionDiff'
+import { statusLabel } from '~/utils/statusLabel'
 import { useResourceListFilter } from '~/composables/useResourceListFilter'
 
 definePageMeta({
@@ -321,7 +322,7 @@ function syncPublicAccess(updated: R2BucketInfo) {
           <UiNoMatchesRow v-else-if="filtered.length === 0" :colspan="4" @clear="query = ''" />
           <UiLinkRow v-for="b in filtered" :key="b.bucket_name" :to="`/r2/${encodeURIComponent(b.bucket_name)}/objects`" @contextmenu="openRowMenu($event, b)">
             <td><div class="nm"><NuxtLink :to="`/r2/${encodeURIComponent(b.bucket_name)}/objects`">{{ b.bucket_name }}</NuxtLink></div><div class="sm">{{ b.bucket_id }}</div><div v-if="b.shared_storage === false" class="sm">{{ t('r2.legacy') }}</div></td>
-            <td><span>{{ b.backend ? BACKEND_NAMES[b.backend.type === 's3' ? 's3' : 'cloudflare-r2'] : t('r2.cellDefault') }}</span><div v-if="b.backend" class="sm" :title="b.checked_at ? new Date(b.checked_at).toLocaleString(locale) : undefined">{{ b.backend.bucket }}/{{ b.backend.prefix }} · {{ b.backend_state }}<span v-if="b.last_probe && b.last_probe!=='connected'"> · {{ b.last_probe }}</span></div></td>
+            <td><span>{{ b.backend ? BACKEND_NAMES[b.backend.type === 's3' ? 's3' : 'cloudflare-r2'] : t('r2.cellDefault') }}</span><div v-if="b.backend" class="sm" :title="b.checked_at ? new Date(b.checked_at).toLocaleString(locale) : undefined">{{ b.backend.bucket }}/{{ b.backend.prefix }} · {{ statusLabel('r2Backend', b.backend_state).label }}<span v-if="b.last_probe && b.last_probe !== 'connected'"> · {{ statusLabel('r2Probe', b.last_probe).label }}</span></div></td>
             <td><span class="wk">{{ b.team_id }}</span></td>
             <td style="text-align: right"><UiIconButton icon="more" :size="15" :label="t('common.moreActionsFor', { name: b.bucket_name })" @click.stop="openRowMenu($event, b)" /></td>
           </UiLinkRow>

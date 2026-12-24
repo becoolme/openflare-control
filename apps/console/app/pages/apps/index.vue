@@ -5,9 +5,9 @@ import { splitContainerImage } from '~/utils/containers'
 import { REGISTRY_CREDENTIALS_PAGE } from '~/utils/registryCredentials'
 import { appSource, type AppSource } from '~/utils/appGitSource'
 import { groupApps } from '~/utils/appStacks'
+import { statusLabel } from '~/utils/statusLabel'
 import {
   NEW_APP_PAGE,
-  containerStatusTone,
   isInternal,
   isStandaloneRow,
   normalizeStandaloneRow,
@@ -90,7 +90,7 @@ function toggleStack(key: string) {
 }
 
 const running = computed(
-  () => apps.value.filter((c) => containerStatusTone(c.status) === 'ok').length
+  () => apps.value.filter((c) => statusLabel('app', c.status).tone === 'ok').length
 )
 const withDomains = computed(() => apps.value.filter((c) => !isInternal(c.hostnames)).length)
 
@@ -275,8 +275,8 @@ const splitImage = splitContainerImage
                     <span class="sm">{{
                       t('apps.catalog.stack.badge', { count: group.members.length })
                     }}</span>
-                    <UiBadge v-if="group.status" :tone="containerStatusTone(group.status)" dot>{{
-                      group.status
+                    <UiBadge v-if="group.status" :tone="statusLabel('app', group.status).tone" dot>{{
+                      statusLabel('app', group.status).label
                     }}</UiBadge>
                   </button>
                 </td>
@@ -308,10 +308,10 @@ const splitImage = splitContainerImage
                       >{{ c.git.repository }} · {{ c.git.branch }}</NuxtLink
                     >
                     <UiBadge
-                      :tone="c.git.status === 'ACTIVE' ? 'ok' : 'neu'"
+                      :tone="statusLabel('app', c.git.status).tone"
                       dot
                       style="margin-top: 3px"
-                      >{{ c.git.status }}</UiBadge
+                      >{{ statusLabel('app', c.git.status).label }}</UiBadge
                     >
                   </template>
                   <UiBadge v-else tone="neu">{{ sourceLabel(appSource(c)) }}</UiBadge>
@@ -328,7 +328,9 @@ const splitImage = splitContainerImage
                   <span v-else class="dim">—</span>
                 </td>
                 <td
-                  ><UiBadge :tone="containerStatusTone(c.status)" dot>{{ c.status }}</UiBadge></td
+                  ><UiBadge :tone="statusLabel('app', c.status).tone" dot>{{
+                    statusLabel('app', c.status).label
+                  }}</UiBadge></td
                 >
                 <td>
                   <UiBadge v-if="isInternal(c.hostnames)" tone="neu">{{

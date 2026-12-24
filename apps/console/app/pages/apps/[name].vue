@@ -3,10 +3,10 @@ import { appSource } from '~/utils/appGitSource'
 import {
   APPS_PAGE,
   canonicalStandaloneHostname,
-  containerStatusTone,
   isInternal,
   standalonePath,
 } from '~/utils/standaloneContainers'
+import { statusLabel } from '~/utils/statusLabel'
 /**
  * App (standalone container) detail shell: header (identity, status, public URL or
  * Internal) + tabs. Tabs share state through useStandaloneContainer.
@@ -67,7 +67,9 @@ const { copy } = useCopy()
           <div style="min-width: 0">
             <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
               <h1 style="margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -0.03em">{{ container.name }}</h1>
-              <UiBadge :tone="containerStatusTone(container.status)" dot>{{ container.status }}</UiBadge>
+              <UiBadge :tone="statusLabel('app', container.status).tone" dot>{{
+                statusLabel('app', container.status).label
+              }}</UiBadge>
               <UiBadge tone="neu" :data-source="appSource(container)">{{ appSource(container) }}</UiBadge>
               <UiBadge v-if="container.template" tone="info" data-template>{{ container.template.id }} {{ container.template.major }}</UiBadge>
               <UiBadge v-if="isInternal(container.hostnames)" tone="neu" data-internal>{{ t('apps.internal') }}</UiBadge>

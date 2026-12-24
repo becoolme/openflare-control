@@ -12,6 +12,7 @@ import GitStageLogs from '~/components/GitStageLogs.vue'
 import AppUploadDropZone from '~/components/AppUploadDropZone.vue'
 import AppBuildDetection from '~/components/AppBuildDetection.vue'
 import { uploadAppBuildContext } from '~/composables/useAppUpload'
+import { statusLabel } from '~/utils/statusLabel'
 import {
   planPackedBuildContext,
   type AppBuildDetectionPreview,
@@ -771,12 +772,8 @@ const secretLabel = computed(
     <section v-if="result" class="aup-result" data-upload-result>
       <div class="aup-result-head">
         <span style="font-weight: 600">{{ result.name }}</span>
-        <UiBadge
-          :tone="result.status === 'ACTIVE' ? 'ok' : result.status === 'FAILED' ? 'err' : 'info'"
-          dot
-          data-upload-status
-        >
-          {{ result.status }}
+        <UiBadge :tone="statusLabel('app', result.status).tone" dot data-upload-status>
+          {{ statusLabel('app', result.status).label }}
         </UiBadge>
         <UiButton variant="secondary" size="sm" :to="result.link" data-upload-open>
           {{ mode === 'create' ? t('appUpload.openApp') : t('appUpload.viewDeployments') }}

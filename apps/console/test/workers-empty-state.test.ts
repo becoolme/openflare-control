@@ -62,7 +62,7 @@ beforeEach(() => {
     useCellSelection: () => ({ activeCell, cells, pending: ref(false) }),
     useTeamSelection: () => ({
       activeTeam,
-      teams: ref([{ teamId: 'team-1', name: 'Team' }]),
+      teams: ref([{ teamId: 'team-1', name: 'Shop' }]),
       pending: ref(false),
       error: ref(null),
       loaded: ref(true),
@@ -119,7 +119,7 @@ async function mountWorkersPage() {
 describe('workers empty state across cells', () => {
   it('mentions work on other cells when the active cell is empty', async () => {
     const wrapper = await mountWorkersPage()
-    expect(wrapper.text()).toContain('Team team-1 has no workers on cell-1 — create one above.')
+    expect(wrapper.text()).toContain('Team Shop has no workers on cell-1 — create one above.')
     expect(wrapper.get('[data-test="other-cells-hint"]').text()).toBe('14 workers on other cells.')
   })
 
@@ -132,14 +132,14 @@ describe('workers empty state across cells', () => {
   it('keeps the plain empty state when no other cell has workers', async () => {
     cells.value = [cell('cell-1', 0), cell('local', 0)]
     const wrapper = await mountWorkersPage()
-    expect(wrapper.text()).toContain('Team team-1 has no workers on cell-1 — create one above.')
+    expect(wrapper.text()).toContain('Team Shop has no workers on cell-1 — create one above.')
     expect(wrapper.find('[data-test="other-cells-hint"]').exists()).toBe(false)
   })
 
   it('does not claim other cells have work before any cell is selected', async () => {
     activeCell.value = ''
     const wrapper = await mountWorkersPage()
-    expect(wrapper.text()).toContain('Team team-1 has no workers on no cell selected')
+    expect(wrapper.text()).toContain('Team Shop has no workers on no cell selected')
     expect(wrapper.find('[data-test="other-cells-hint"]').exists()).toBe(false)
   })
 

@@ -3,6 +3,7 @@ import { paramText } from '~/utils/routeParam'
 import { workerContainersPath } from '~/utils/containers'
 import { bindingSizeLabel, bindingSizeTitle, type BindingSizeInfo } from '~/utils/bindingSize'
 import { useI18n } from '~/composables/useI18n'
+import { statusLabel } from '~/utils/statusLabel'
 
 /** Bindings tab: the active version's resource bindings, linked to each
  * resource's detail page where one exists. */
@@ -144,9 +145,12 @@ function resourceLabel(b: BindingInfo): string {
   return b.resourceId
 }
 const permissions = (b: BindingInfo) =>
-  [b.permissionRead !== false ? 'r' : null, b.permissionWrite !== false ? 'w' : null]
-    .filter(Boolean)
-    .join('')
+  statusLabel(
+    'permission',
+    [b.permissionRead !== false ? 'r' : null, b.permissionWrite !== false ? 'w' : null]
+      .filter(Boolean)
+      .join('') || 'none'
+  )
 </script>
 
 <template>
@@ -174,7 +178,7 @@ const permissions = (b: BindingInfo) =>
               <span v-else-if="sizesError" class="muted" style="font-size: 12.5px" :title="sizesError.message">{{ t('common.unavailable') }}</span>
               <span v-else class="muted" style="font-size: 12.5px">—</span>
             </td>
-            <td><span class="muted mono" style="font-size: 12px">{{ permissions(b) }}</span></td>
+            <td><UiBadge :tone="permissions(b).tone">{{ permissions(b).label }}</UiBadge></td>
           </tr>
         </tbody>
       </table>

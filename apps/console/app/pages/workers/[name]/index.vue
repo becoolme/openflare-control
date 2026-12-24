@@ -4,6 +4,7 @@ import { isRoutedHostname } from '~/utils/hostnames'
 import { workerPath } from "~/utils/workerPath"
 import { projectConsolePath } from '~/utils/projectConsolePath'
 import { useI18n } from '~/composables/useI18n'
+import { versionNameLabel } from '~/utils/versionLabel'
 /** Real overview: live worker facts (versions, bindings, vars, hostnames)
  *  plus the worker's slice of the cell metrics. No demo charts — where a
  *  series backend does not exist yet, the console says so instead of
@@ -13,7 +14,7 @@ definePageMeta({
   crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: paramText(r.params.name), dynamic: true }],
 })
 const route = useRoute()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const name = computed(() => String((route.params as { name?: string }).name))
 const { detail, pending, refresh } = useWorkerDetail(name)
 const { activeCell } = useCellSelection()
@@ -21,6 +22,16 @@ const { copy } = useCopy()
 onMounted(() => void refresh())
 
 const worker = computed(() => detail.value?.worker ?? null)
+const activeVersionLabel = computed(() => {
+  const id = worker.value?.activeVersionId
+  if (!id) return t('overview.noneActive')
+  const version = detail.value?.versions.find((item) => item.versionId === id)
+  return version
+    ? t('overview.active', {
+        version: versionNameLabel({ ...version, isActive: false }, t, locale.value),
+      })
+    : t('overview.active', { version: id })
+})
 const git = useWorkerGitDeploy(worker)
 const gitUnavailable = computed(
   () =>
@@ -85,7 +96,7 @@ const errRate = computed(() => {
       <UiMetricCard :label="t('overview.requests')" :hint="t('workers.hint.24h')"><template #value><UiSkeleton v-if="metricsLoading" width="56px" height="22px" /><template v-else-if="metricsUnavailable">—</template><UiNum v-else :value="workerMetrics?.requests ?? 0" /></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : metricsLoading ? t('common.loading') : metricsFreshness ? `${t('overview.thisWorker')} · ${metricsFreshness}` : t('overview.thisWorker') }}</UiMetricFoot></UiMetricCard>
       <UiMetricCard :label="t('overview.errors')" :hint="t('workers.hint.24h')"><template #value><UiSkeleton v-if="metricsLoading" width="56px" height="22px" /><template v-else-if="metricsUnavailable">—</template><UiNum v-else :value="workerMetrics?.errors ?? 0" /></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : metricsLoading ? t('common.loading') : errRate ?? t('overview.noTraffic') }}</UiMetricFoot></UiMetricCard>
       <UiMetricCard :label="t('overview.latency')" :hint="t('workers.hint.24h')"><template #value><UiSkeleton v-if="metricsLoading" width="56px" height="22px" /><template v-else-if="metricsUnavailable">—</template><template v-else><UiNum :value="workerMetrics?.latency.p50" kind="duration" /> / <UiNum :value="workerMetrics?.latency.p99" kind="duration" /></template></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : metricsLoading ? t('common.loading') : metricsFreshness ? `${t('workers.foot.wallTime')} · ${metricsFreshness}` : t('workers.foot.wallTime') }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard :label="t('overview.versions')"><template #value>{{ detail?.versions.length ?? 0 }}</template><UiMetricFoot>{{ worker.activeVersionId ? t('overview.active', { version: worker.activeVersionId.slice(0, 24) }) : t('overview.noneActive') }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('overview.versions')"><template #value>{{ detail?.versions.length ?? 0 }}</template><UiMetricFoot>{{ activeVersionLabel }}</UiMetricFoot></UiMetricCard>
     </div>
 
     <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px">

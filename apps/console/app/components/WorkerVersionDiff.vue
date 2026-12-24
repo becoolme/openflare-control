@@ -2,6 +2,7 @@
 import type { VersionInfo } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
 import { diffVersions } from '~/utils/versionDiff'
+import { versionOptionLabel } from '~/utils/versionLabel'
 /** Human-readable diff of two worker versions. Rendered inside the
  *  deployments page's Compare dialog; `from`/`to` seed the selectors. */
 const props = defineProps<{ versions: VersionInfo[]; from?: string | null; to?: string | null }>()
@@ -17,8 +18,9 @@ watch(
   },
   { immediate: true }
 )
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const rows = computed(() => diffVersions(props.versions, from.value, to.value, t))
+const optionLabel = (version: VersionInfo) => versionOptionLabel(version, t, locale.value)
 </script>
 <template>
   <div class="version-diff">
@@ -26,13 +28,17 @@ const rows = computed(() => diffVersions(props.versions, from.value, to.value, t
       <label class="control-field"
         >{{ t('workerVersionDiff.from') }}
         <UiSelect v-model="from"
-          ><option v-for="v in versions" :key="v.versionId">{{ v.versionId }}</option></UiSelect
+          ><option v-for="v in versions" :key="v.versionId" :value="v.versionId">{{
+            optionLabel(v)
+          }}</option></UiSelect
         ></label
       >
       <label class="control-field"
         >{{ t('workerVersionDiff.to') }}
         <UiSelect v-model="to"
-          ><option v-for="v in versions" :key="v.versionId">{{ v.versionId }}</option></UiSelect
+          ><option v-for="v in versions" :key="v.versionId" :value="v.versionId">{{
+            optionLabel(v)
+          }}</option></UiSelect
         ></label
       >
     </div>
@@ -47,8 +53,7 @@ const rows = computed(() => diffVersions(props.versions, from.value, to.value, t
         >
         <tbody
           ><tr v-for="row in rows" :key="row.key"
-            ><th scope="row"
-              >{{ row.label }}<div class="mono vd-key">{{ row.key }}</div></th
+            ><th scope="row" :data-field-key="row.key">{{ row.label }}</th
             ><td class="sm">{{ row.summary }}</td></tr
           ></tbody
         >
@@ -78,11 +83,6 @@ const rows = computed(() => diffVersions(props.versions, from.value, to.value, t
 }
 .vd-scroll {
   overflow-x: auto;
-}
-.vd-key {
-  margin-top: 2px;
-  font-size: 11px;
-  color: var(--t3);
 }
 .vd-raw {
   margin-top: 4px;

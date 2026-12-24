@@ -341,14 +341,14 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     const row = page.locator('tbody tr', { hasText: remoteName })
     await expect
       .poll(() => row.textContent(), { timeout: 15_000 })
-      .toMatch(/Cloudflare R2.*upstream-bucket\/e2e\/ · ready/)
+      .toMatch(/Cloudflare R2.*upstream-bucket\/e2e\/ · Ready/)
     await page.context().close()
   }, 90_000)
 
   it('/r2 row menu: Test connection (probe) and Rotate credentials', async () => {
     const page = await openPage('/r2')
     const row = page.locator('tbody tr', { hasText: remoteName })
-    await expect.poll(() => row.textContent()).toContain('· ready')
+    await expect.poll(() => row.textContent()).toContain('· Ready')
 
     // Probe: the cell now fails → row reports the failed probe honestly
     probeReply = () => ({ status: 'FAILED', error: 'remote unreachable' })
@@ -362,7 +362,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
       .poll(async () => (await bucketRow(remoteName))?.last_probe, { timeout: 15_000 })
       .toBe('failed')
     await page.reload({ waitUntil: 'domcontentloaded' })
-    await expect.poll(() => row.textContent()).toContain('· ready · failed')
+    await expect.poll(() => row.textContent()).toContain('· Ready · Failed')
 
     // Rotate credentials: test-and-rotate probe with write test, then swap
     probeReply = () => ({
