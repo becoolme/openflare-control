@@ -1,3 +1,5 @@
+import { createApiKeyInput } from '../../admin/apiKeys.js'
+import { extensionListQuery } from '../../admin/extensions.js'
 import {
   backupDestinationInput,
   backupDestinationPatchInput,
@@ -57,6 +59,8 @@ import {
   BackupableVolume,
   BackupDestination,
   BackupSettings,
+  Extension,
+  ExtensionCredential,
   ListedCertificate,
   LogExport,
   MtlsCertificate,
@@ -96,6 +100,50 @@ export const platformContracts: Record<string, OperationContract> = {
       ),
       cursor: z.number().int(),
     }),
+  },
+  // ---------------------------------------------------------- extensions
+  'GET /api/v1/system/extensions': {
+    summary: 'List registered extensions',
+    description:
+      'Master-only inventory of out-of-process plane extensions. `status` is the latest reported state, derived to `offline` when no heartbeat arrived for 90 seconds. Results are cursor-paginated by extension id.',
+    query: extensionListQuery,
+    response: z.looseObject({
+      extensions: z.array(Extension),
+      hasMore: z.boolean(),
+      nextCursor: z.string().nullable(),
+    }),
+  },
+  'DELETE /api/v1/system/extensions/:id': {
+    summary: 'Deregister an extension',
+    description:
+      'Master-only. Removes the registration and revokes every credential bound to the extension in one transaction. Credentials can exist before the first registration, so they are revoked even when no registration exists; `deregistered` is then `false`. Answers 404 `OF_EXTENSION_NOT_FOUND` only when there was neither a registration nor a live credential.',
+    response: z.looseObject({
+      deregistered: z.boolean(),
+      credentialsRevoked: z.number().int(),
+    }),
+  },
+  'GET /api/v1/system/extensions/:id/credentials': {
+    summary: 'List extension credentials',
+    description:
+      'Master-only inventory of the credentials bound to the path extension, newest first, including revoked ones. Returns metadata only; plaintext tokens and token hashes are never returned. An extension id that has not registered yet still lists its credentials. At most 200 rows; `truncated` is true when older credentials exist.',
+    response: z.looseObject({
+      credentials: z.array(ExtensionCredential),
+      truncated: z.boolean(),
+    }),
+  },
+  'POST /api/v1/system/extensions/:id/credentials': {
+    summary: 'Create an extension credential',
+    description:
+      'Master-only. Creates a scoped `ofk_` API key bound to the path extension. The plaintext token is returned once, by this call only.',
+    body: createApiKeyInput,
+    status: 201,
+    response: z.looseObject({
+      credential: ExtensionCredential.extend({ token: z.string() }),
+    }),
+  },
+  'DELETE /api/v1/system/extensions/:id/credentials/:credentialId': {
+    summary: 'Revoke an extension credential',
+    response: z.looseObject({ revoked: z.literal(true) }),
   },
   // ------------------------------------------------------- observability
   'GET /api/v1/observability/logs': {
@@ -876,6 +924,16 @@ export const platformContracts: Record<string, OperationContract> = {
     },
   },
   // --------------------------------------------------------- system reads
+  'GET /api/v1/system/installation': {
+    summary: 'Read the stable installation identity',
+    description:
+      'Owner or admin only (403 `OF_INSTALLATION_ADMIN_ONLY`). The installation id is minted once by the schema migration, survives backup restore, and never changes afterwards. `version` is the running plane release, or null in source-tree development.',
+    response: z.looseObject({
+      id: z.string(),
+      createdAt: timestamp,
+      version: z.string().nullable(),
+    }),
+  },
   'GET /api/v1/system/advisories': {
     summary: 'Read operator advisories for the installed revision',
     description:

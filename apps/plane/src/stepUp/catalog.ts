@@ -29,6 +29,7 @@ import {
   type StepUpRisk,
 } from './catalogCommon.js'
 import { DO_CLASS_DESTRUCTIVE_ENTRIES, DO_CLASS_WORKER_ENTRIES } from './catalogDurableObjects.js'
+import { EXTENSION_INSTALLATION_ENTRIES } from './catalogExtensions.js'
 
 export { STEP_UP_RISKS } from './catalogCommon.js'
 export type { StepUpRisk } from './catalogCommon.js'
@@ -189,6 +190,7 @@ export const STEP_UP_SENSITIVE_READS: readonly string[] = [
   'GET /api/v1/cells/:cellId/certificates',
   'GET /api/v1/cells/:cellId/render-inputs',
   'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/exec/:execId',
+  'GET /api/v1/system/installation',
 ]
 
 const RECOMMENDED_CATEGORIES: ReadonlySet<StepUpCategory> = new Set([
@@ -649,6 +651,7 @@ const ENTRIES: Record<StepUpCategory, readonly StepUpCatalogEntry[]> = {
       'Change an installation feature',
       ['PUT /api/v1/system/features/:id'],
     ],
+    ...EXTENSION_INSTALLATION_ENTRIES,
     ['backups.restore', 'critical', 'Restore a backup', []],
     ['backups.delete', 'high', 'Delete a backup', ['DELETE /api/v1/backups/:id']],
     [
@@ -726,6 +729,12 @@ const ENTRIES: Record<StepUpCategory, readonly StepUpCatalogEntry[]> = {
       [`GET ${CELL}/render-inputs`],
     ],
     [
+      'installation.identity.read',
+      'medium',
+      'Read the stable installation identity',
+      ['GET /api/v1/system/installation'],
+    ],
+    [
       'backups.download',
       'critical',
       'Export or download a backup',
@@ -798,6 +807,7 @@ const ENTRIES: Record<StepUpCategory, readonly StepUpCatalogEntry[]> = {
   workers: [
     ['workers.create', 'low', 'Create a worker', [`POST ${CELL}/workers`]],
     ['workers.update', 'medium', 'Change worker settings', [`PATCH ${WORKER}`]],
+    ['workers.move', 'high', 'Move a worker to another cell', [`POST ${WORKER}/move`]],
     ['workers.deploy', 'medium', 'Deploy a worker', [`POST ${WORKER}/deploy`]],
     [
       'workers.deploy_hook',

@@ -10,6 +10,7 @@ definePageMeta({
 const { t } = useI18n()
 const { activeCell, resolving: cellResolving } = useCellSelection()
 const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
+const teamName = (id: string) => teams.value.find((team) => team.teamId === id)?.name || id
 const action = useAction()
 onMounted(() => {
   if (teams.value.length === 0) void refreshTeams()
@@ -298,12 +299,12 @@ async function submitDelete() {
         <thead
           ><tr
             ><th>{{ t('d1.table.database') }}</th
-            ><th>{{ t('d1.table.boundBy') }}</th
+            ><th>{{ t('d1.table.team') }}</th
             ><th style="text-align: right">{{ t('d1.table.size') }}</th
             ><th style="text-align: right">{{ t('d1.table.tables') }}</th
             ><th>{{ t('d1.table.migrations') }}</th
             ><th>{{ t('d1.table.node') }}</th
-            ><th>{{ t('d1.table.rows') }}</th
+            ><th>{{ t('d1.table.queries') }}</th
             ><th></th></tr
         ></thead>
         <tbody>
@@ -317,7 +318,7 @@ async function submitDelete() {
           <UiNoMatchesRow v-else-if="filtered.length === 0" :colspan="8" @clear="query = ''" />
           <UiLinkRow v-for="db in filtered" :key="db.database_id" :to="`/d1/${encodeURIComponent(db.name)}?id=${encodeURIComponent(db.database_id)}`" @contextmenu="openRowMenu($event, db)">
             <td><div class="nm"><NuxtLink :to="`/d1/${encodeURIComponent(db.name)}?id=${encodeURIComponent(db.database_id)}`">{{ db.name }}</NuxtLink></div><div class="sm">{{ db.database_id }}</div></td>
-            <td><span class="wk">{{ db.team_id }}</span></td>
+            <td><span class="wk">{{ teamName(db.team_id) }}</span></td>
             <td class="num dim" style="text-align: right"><UiSkeleton v-if="statsLoading && !statsFor(db.database_id)" width="48px" height="14px" /><template v-else-if="statsFailed(db.database_id)">{{ t('common.unavailable') }}</template><UiNum v-else :value="statsFor(db.database_id)?.sizeBytes" kind="bytes" /></td>
             <td class="num dim" style="text-align: right"><UiSkeleton v-if="statsLoading && !statsFor(db.database_id)" width="24px" height="14px" /><template v-else>{{ statsFailed(db.database_id) ? t('common.unavailable') : (statsFor(db.database_id)?.tableCount ?? '—') }}</template></td>
             <td>

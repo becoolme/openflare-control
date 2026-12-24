@@ -7,6 +7,7 @@ import { OfControlError, type BundleStore, type OfControlStore } from 'openflare
 import type { Pool } from 'pg'
 import type { SnapshotSigningContext } from 'openflare-control'
 import { createAdminApp } from './admin/index.js'
+import { ExtensionApiUnsupportedError } from './admin/extensions.js'
 import { D1TransferQuota } from './d1TransferArtifacts.js'
 import {
   createRouteIndexCache,
@@ -52,6 +53,7 @@ import { CellCapabilityMissingError } from './capabilityMissing.js'
 import { FeatureDisabledError, featureMiddleware } from './featureGates.js'
 import { isDatabaseBusyError } from './dbPool.js'
 import { WatchCursorExpiredError } from './admin/watch.js'
+import { WorkerMoveBlockedError } from './workerMoves.js'
 
 export interface AppDeps {
   runtimeSettings?: import('./runtimeSettings.js').RuntimeSettings
@@ -207,6 +209,8 @@ export interface AppDeps {
   browserRunDnsLookup?: import('./outboundUrl.js').OutboundDnsLookup
   /** Signed release-advisory feed; undefined leaves the route with a neutral 503. */
   advisories?: import('./advisories.js').AdvisoryService
+  /** Running plane release reported by the installation identity endpoint. */
+  installationVersion?: string | null
   /** Honor X-Forwarded-For for audit source addresses. */
   trustProxy?: boolean
   /** Tag → digest resolution for standalone container images. Defaults to
@@ -253,7 +257,9 @@ export function errorResponse(c: Context, error: unknown, exporter?: ErrorExport
           ...(error instanceof FeatureUnavailableError ? error.responseFields : {}),
           ...(error instanceof CellCapabilityMissingError ? error.responseFields : {}),
           ...(error instanceof FeatureDisabledError ? error.responseFields : {}),
+          ...(error instanceof ExtensionApiUnsupportedError ? error.responseFields : {}),
           ...(error instanceof WatchCursorExpiredError ? error.responseFields : {}),
+          ...(error instanceof WorkerMoveBlockedError ? error.responseFields : {}),
         },
         errorId: report.errorId,
       },
