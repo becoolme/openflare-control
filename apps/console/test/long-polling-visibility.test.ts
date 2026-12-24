@@ -2,7 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { computed, defineComponent, h, onMounted, ref, watch } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import AdvisoryNotice from '~/components/AdvisoryNotice.vue'
-import { useUpdatePolling } from '~/composables/useUpdateAvailable'
+import { useUpdateAvailable, useUpdatePolling } from '~/composables/useUpdateAvailable'
 
 const updateApi = vi.hoisted(() => ({
   status: vi.fn(),
@@ -156,6 +156,89 @@ describe('long-interval polling visibility', () => {
     await flushPromises()
     expect(updateApi.status).not.toHaveBeenCalled()
     expect(updateApi.check).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('reports repeated background check failures and clears them after success', async () => {
+    const shared = new Map<string, unknown>()
+    vi.stubGlobal('useState', <T>(key: string, init: () => T) => {
+      if (!shared.has(key)) shared.set(key, ref(init()))
+      return shared.get(key) as ReturnType<typeof ref<T>>
+    })
+    updateApi.status.mockResolvedValue({ support: { supported: true } })
+    updateApi.check.mockRejectedValue(
+      Object.assign(new Error('registry down'), { code: 'REGISTRY_UNAVAILABLE' })
+    )
+    const Harness = defineComponent({
+      setup() {
+        useUpdatePolling()
+        return () => h('div')
+      },
+    })
+    const wrapper = mount(Harness)
+    await flushPromises()
+    const state = useUpdateAvailable()
+    expect(state.failureKind.value).toBe('registry')
+    expect(state.failureCount.value).toBe(1)
+    expect(state.lastCheckFailed.value).toBe(false)
+
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    await flushPromises()
+    expect(state.failureCount.value).toBe(2)
+    expect(state.lastCheckFailed.value).toBe(true)
+    expect(state.failureKind.value).toBe('registry')
+
+    updateApi.check.mockResolvedValue({ updateAvailable: true, latestVersion: '1.2.3' })
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    await flushPromises()
+    expect(state.failureCount.value).toBe(0)
+    expect(state.lastCheckFailed.value).toBe(false)
+    expect(state.failureKind.value).toBeNull()
+    expect(state.latest.value).toBe('1.2.3')
+    wrapper.unmount()
+  })
+
+  it('marks a failed status request as an updater failure', async () => {
+    const shared = new Map<string, unknown>()
+    vi.stubGlobal('useState', <T>(key: string, init: () => T) => {
+      if (!shared.has(key)) shared.set(key, ref(init()))
+      return shared.get(key) as ReturnType<typeof ref<T>>
+    })
+    updateApi.status.mockRejectedValue(
+      Object.assign(new Error('updater unreachable'), { code: 'UPDATER_UNAVAILABLE' })
+    )
+    const Harness = defineComponent({
+      setup() {
+        useUpdatePolling()
+        return () => h('div')
+      },
+    })
+    const wrapper = mount(Harness)
+    await flushPromises()
+    const state = useUpdateAvailable()
+    expect(state.failureKind.value).toBe('updater')
+    expect(state.failureCount.value).toBe(1)
+    wrapper.unmount()
+  })
+
+  it('marks an unclassified status failure as unknown, not as the updater', async () => {
+    const shared = new Map<string, unknown>()
+    vi.stubGlobal('useState', <T>(key: string, init: () => T) => {
+      if (!shared.has(key)) shared.set(key, ref(init()))
+      return shared.get(key) as ReturnType<typeof ref<T>>
+    })
+    updateApi.status.mockRejectedValue(new Error('connection refused'))
+    const Harness = defineComponent({
+      setup() {
+        useUpdatePolling()
+        return () => h('div')
+      },
+    })
+    const wrapper = mount(Harness)
+    await flushPromises()
+    const state = useUpdateAvailable()
+    expect(state.failureKind.value).toBe('unknown')
+    expect(state.failureCount.value).toBe(1)
     wrapper.unmount()
   })
 })
