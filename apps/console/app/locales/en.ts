@@ -2141,7 +2141,7 @@ export const en = {
   'runtimeSettings.help.smtp.user':
     'SMTP authentication username. Leave blank for unauthenticated relays.',
   'runtimeSettings.help.smtp.pass':
-    'SMTP authentication password. Leave the saved value blank to keep it.',
+    'SMTP authentication password. Leave blank to keep the saved password.',
   'runtimeSettings.help.smtp.secure': 'Use implicit TLS from the initial connection.',
   'runtimeSettings.help.smtp.requireTls':
     'Require STARTTLS before authenticating when implicit TLS is off.',
@@ -4759,6 +4759,7 @@ export const en = {
   'appsNew.volumeReadOnlyAria': 'Volume {index} read-only',
   'appsNew.addVolume': 'Add volume',
   'appsNew.selectCellTeamFirst': 'Select a cell and team first, then create the app.',
+  'appsNew.resolvingCellTeam': 'Checking the selected cell and team…',
   'appsNew.createApp': 'Create app',
   'appsNew.requestFailed': 'request failed',
   'appsNew.chooseTemplate': 'Choose a template.',

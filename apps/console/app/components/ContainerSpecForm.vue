@@ -4,6 +4,7 @@ import { reactive, useId } from 'vue'
 import { containerInstanceLabel, type ContainerInstanceType } from '~/utils/containers'
 import { INSTANCE_PRESETS, type ContainerSpecDraft } from '~/utils/standaloneContainers'
 import { specFieldErrors } from '~/utils/containerSpecFieldErrors'
+import { validationRowKey } from '~/utils/validationRowKey'
 import {
   REGISTRY_CREDENTIALS_PAGE,
   registryCredentialsPath,
@@ -197,20 +198,24 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
             v-model="p.name"
             class="inp mono"
             :aria-label="t('containerSpec.portNameAria', { n: i + 1 })"
-            :data-validate="`port-${i}-name`"
-            :aria-invalid="!!fieldError(fieldErrors.portNames[i] ?? '', `port-${i}-name`)"
+            :data-validate="`port-${validationRowKey(p)}-name`"
+            :aria-invalid="
+              !!fieldError(fieldErrors.portNames[i] ?? '', `port-${validationRowKey(p)}-name`)
+            "
             :aria-describedby="
-              fieldError(fieldErrors.portNames[i] ?? '', `port-${i}-name`)
-                ? fieldId(`port-${i}-name-error`)
+              fieldError(fieldErrors.portNames[i] ?? '', `port-${validationRowKey(p)}-name`)
+                ? fieldId(`port-${validationRowKey(p)}-name-error`)
                 : undefined
             "
           />
           <span
-            v-if="fieldError(fieldErrors.portNames[i] ?? '', `port-${i}-name`)"
-            :id="fieldId(`port-${i}-name-error`)"
+            v-if="fieldError(fieldErrors.portNames[i] ?? '', `port-${validationRowKey(p)}-name`)"
+            :id="fieldId(`port-${validationRowKey(p)}-name-error`)"
             class="csf-error"
             role="alert"
-            >{{ fieldError(fieldErrors.portNames[i] ?? '', `port-${i}-name`) }}</span
+            >{{
+              fieldError(fieldErrors.portNames[i] ?? '', `port-${validationRowKey(p)}-name`)
+            }}</span
           >
         </label>
         <label class="csf-f"
@@ -220,21 +225,27 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
             class="inp mono"
             inputmode="numeric"
             :aria-label="t('containerSpec.portNumberAria', { n: i + 1 })"
-            :data-validate="`port-${i}-number`"
-            :aria-invalid="!!fieldError(fieldErrors.portNumbers[i] ?? '', `port-${i}-number`)"
+            :data-validate="`port-${validationRowKey(p)}-number`"
+            :aria-invalid="
+              !!fieldError(fieldErrors.portNumbers[i] ?? '', `port-${validationRowKey(p)}-number`)
+            "
             :aria-describedby="
-              fieldError(fieldErrors.portNumbers[i] ?? '', `port-${i}-number`)
-                ? fieldId(`port-${i}-number-error`)
+              fieldError(fieldErrors.portNumbers[i] ?? '', `port-${validationRowKey(p)}-number`)
+                ? fieldId(`port-${validationRowKey(p)}-number-error`)
                 : undefined
             "
             @input="setPort(i, ($event.target as HTMLInputElement).value)"
           />
           <span
-            v-if="fieldError(fieldErrors.portNumbers[i] ?? '', `port-${i}-number`)"
-            :id="fieldId(`port-${i}-number-error`)"
+            v-if="
+              fieldError(fieldErrors.portNumbers[i] ?? '', `port-${validationRowKey(p)}-number`)
+            "
+            :id="fieldId(`port-${validationRowKey(p)}-number-error`)"
             class="csf-error"
             role="alert"
-            >{{ fieldError(fieldErrors.portNumbers[i] ?? '', `port-${i}-number`) }}</span
+            >{{
+              fieldError(fieldErrors.portNumbers[i] ?? '', `port-${validationRowKey(p)}-number`)
+            }}</span
           >
         </label>
         <label class="csf-f" style="max-width: 120px"

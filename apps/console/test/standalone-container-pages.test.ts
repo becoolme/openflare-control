@@ -247,6 +247,8 @@ describe('new app source chooser', () => {
     expect(w.get('[data-upload-cli-fallback] [data-upload-command]').text()).toBe(
       'of apps deploy --cell cell-1 --team team-1 .'
     )
+    await w.get('[data-upload-copy-cli]').trigger('click')
+    expect(copy).toHaveBeenCalledWith('of apps deploy --cell cell-1 --team team-1 .')
   })
 
   it('shows the disabled build state when the plane has image builds off', async () => {

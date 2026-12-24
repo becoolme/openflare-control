@@ -49,6 +49,7 @@ import I18nText from '~/components/I18nText.vue'
 import { useI18n } from '~/composables/useI18n'
 
 const { t, locale } = useI18n()
+const { copy } = useCopy()
 
 function oversizeMessage(bytes: number, maxBytes: number): string {
   return buildContextOversizeMessage(bytes, maxBytes, cliCommand.value, t)
@@ -568,6 +569,15 @@ const secretLabel = computed(
           ><span class="mono" data-upload-command>{{ cliCommand }}</span></template
         >
       </I18nText>
+      <UiButton
+        variant="secondary"
+        size="sm"
+        type="button"
+        style="margin-left: 8px"
+        data-upload-copy-cli
+        @click="copy(cliCommand)"
+        >{{ t('common.copy') }}</UiButton
+      >
     </p>
 
     <p v-if="packing" class="muted" data-upload-packing style="font-size: 13px; margin: 0">

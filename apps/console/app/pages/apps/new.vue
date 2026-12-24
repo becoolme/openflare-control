@@ -4,6 +4,7 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { sameVersionValue } from '~/utils/versionDiff'
+import { validationRowKey } from '~/utils/validationRowKey'
 import { isMissingCellCapability } from '~/composables/useStandaloneContainer'
 import { retryKeepingFocus } from '~/utils/retryFocus'
 import type { BuildContextFileInput, DataTransferItemLike } from '~/utils/buildContext'
@@ -2305,18 +2306,18 @@ async function focusFirstInvalid() {
                   class="inp mono"
                   placeholder="api.example.com"
                   :aria-label="tr('appsNew.domainAria', { index: i + 1 })"
-                  :data-validate="`custom-domain-${i}`"
-                  :aria-invalid="!!shown(customDomainError(i), `custom-domain-${i}`)"
+                  :data-validate="`custom-domain-${validationRowKey(d)}`"
+                  :aria-invalid="!!shown(customDomainError(i), `custom-domain-${validationRowKey(d)}`)"
                   :aria-describedby="
-                    shown(customDomainError(i), `custom-domain-${i}`) ? `custom-domain-${i}-error` : undefined
+                    shown(customDomainError(i), `custom-domain-${validationRowKey(d)}`) ? `custom-domain-${validationRowKey(d)}-error` : undefined
                   "
                 />
                 <span
-                  v-if="shown(customDomainError(i), `custom-domain-${i}`)"
-                  :id="`custom-domain-${i}-error`"
+                  v-if="shown(customDomainError(i), `custom-domain-${validationRowKey(d)}`)"
+                  :id="`custom-domain-${validationRowKey(d)}-error`"
                   class="csf-error"
                   role="alert"
-                  >{{ shown(customDomainError(i), `custom-domain-${i}`) }}</span
+                  >{{ shown(customDomainError(i), `custom-domain-${validationRowKey(d)}`) }}</span
                 >
               </label>
               <label class="csf-f"
@@ -2324,10 +2325,10 @@ async function focusFirstInvalid() {
                 <UiSelect
                   v-model="d.portName"
                   :aria-label="tr('appsNew.domainPortAria', { index: i + 1 })"
-                  :data-validate="`custom-domain-${i}-port`"
-                  :aria-invalid="!!shown(customDomainPortError(i), `custom-domain-${i}-port`)"
+                  :data-validate="`custom-domain-${validationRowKey(d)}-port`"
+                  :aria-invalid="!!shown(customDomainPortError(i), `custom-domain-${validationRowKey(d)}-port`)"
                   :aria-describedby="
-                    shown(customDomainPortError(i), `custom-domain-${i}-port`) ? `custom-domain-${i}-port-error` : undefined
+                    shown(customDomainPortError(i), `custom-domain-${validationRowKey(d)}-port`) ? `custom-domain-${validationRowKey(d)}-port-error` : undefined
                   "
                 >
                   <option v-for="p in draft.ports" :key="p.name" :value="p.name">{{
@@ -2335,11 +2336,11 @@ async function focusFirstInvalid() {
                   }}</option>
                 </UiSelect>
                 <span
-                  v-if="shown(customDomainPortError(i), `custom-domain-${i}-port`)"
-                  :id="`custom-domain-${i}-port-error`"
+                  v-if="shown(customDomainPortError(i), `custom-domain-${validationRowKey(d)}-port`)"
+                  :id="`custom-domain-${validationRowKey(d)}-port-error`"
                   class="csf-error"
                   role="alert"
-                  >{{ shown(customDomainPortError(i), `custom-domain-${i}-port`) }}</span
+                  >{{ shown(customDomainPortError(i), `custom-domain-${validationRowKey(d)}-port`) }}</span
                 >
               </label>
               <UiButton
@@ -2380,16 +2381,16 @@ async function focusFirstInvalid() {
                 class="inp mono"
                 placeholder="KEY"
                 :aria-label="envNameAria(e.secret, i + 1)"
-                :data-validate="`env-${i}-name`"
-                :aria-invalid="!!shown(envNameError(i), `env-${i}-name`)"
-                :aria-describedby="shown(envNameError(i), `env-${i}-name`) ? `env-${i}-name-error` : undefined"
+                :data-validate="`env-${validationRowKey(e)}-name`"
+                :aria-invalid="!!shown(envNameError(i), `env-${validationRowKey(e)}-name`)"
+                :aria-describedby="shown(envNameError(i), `env-${validationRowKey(e)}-name`) ? `env-${validationRowKey(e)}-name-error` : undefined"
               />
               <span
-                v-if="shown(envNameError(i), `env-${i}-name`)"
-                :id="`env-${i}-name-error`"
+                v-if="shown(envNameError(i), `env-${validationRowKey(e)}-name`)"
+                :id="`env-${validationRowKey(e)}-name-error`"
                 class="csf-error"
                 role="alert"
-                >{{ shown(envNameError(i), `env-${i}-name`) }}</span
+                >{{ shown(envNameError(i), `env-${validationRowKey(e)}-name`) }}</span
               >
             </label>
             <label class="csf-f"
@@ -2400,16 +2401,16 @@ async function focusFirstInvalid() {
                 :type="e.secret ? 'password' : 'text'"
                 autocomplete="off"
                 :aria-label="envValueAria(e.secret, i + 1)"
-                :data-validate="`env-${i}-value`"
-                :aria-invalid="!!shown(envValueError(i), `env-${i}-value`)"
-                :aria-describedby="shown(envValueError(i), `env-${i}-value`) ? `env-${i}-value-error` : undefined"
+                :data-validate="`env-${validationRowKey(e)}-value`"
+                :aria-invalid="!!shown(envValueError(i), `env-${validationRowKey(e)}-value`)"
+                :aria-describedby="shown(envValueError(i), `env-${validationRowKey(e)}-value`) ? `env-${validationRowKey(e)}-value-error` : undefined"
               />
               <span
-                v-if="shown(envValueError(i), `env-${i}-value`)"
-                :id="`env-${i}-value-error`"
+                v-if="shown(envValueError(i), `env-${validationRowKey(e)}-value`)"
+                :id="`env-${validationRowKey(e)}-value-error`"
                 class="csf-error"
                 role="alert"
-                >{{ shown(envValueError(i), `env-${i}-value`) }}</span
+                >{{ shown(envValueError(i), `env-${validationRowKey(e)}-value`) }}</span
               >
             </label>
             <label v-if="e.secret" class="csf-check" style="padding-bottom: 8px"
@@ -2450,16 +2451,16 @@ async function focusFirstInvalid() {
                 v-model="v.name"
                 class="inp mono"
                 :aria-label="tr('appsNew.volumeNameAria', { index: i + 1 })"
-                :data-validate="`volume-${i}-name`"
-                :aria-invalid="!!shown(volumeNameError(i), `volume-${i}-name`)"
-                :aria-describedby="shown(volumeNameError(i), `volume-${i}-name`) ? `volume-${i}-name-error` : undefined"
+                :data-validate="`volume-${validationRowKey(v)}-name`"
+                :aria-invalid="!!shown(volumeNameError(i), `volume-${validationRowKey(v)}-name`)"
+                :aria-describedby="shown(volumeNameError(i), `volume-${validationRowKey(v)}-name`) ? `volume-${validationRowKey(v)}-name-error` : undefined"
               />
               <span
-                v-if="shown(volumeNameError(i), `volume-${i}-name`)"
-                :id="`volume-${i}-name-error`"
+                v-if="shown(volumeNameError(i), `volume-${validationRowKey(v)}-name`)"
+                :id="`volume-${validationRowKey(v)}-name-error`"
                 class="csf-error"
                 role="alert"
-                >{{ shown(volumeNameError(i), `volume-${i}-name`) }}</span
+                >{{ shown(volumeNameError(i), `volume-${validationRowKey(v)}-name`) }}</span
               >
             </label>
             <label class="csf-f"
@@ -2468,18 +2469,18 @@ async function focusFirstInvalid() {
                 v-model="v.mountPath"
                 class="inp mono"
                 :aria-label="tr('appsNew.volumeMountPathAria', { index: i + 1 })"
-                :data-validate="`volume-${i}-mount`"
-                :aria-invalid="!!shown(volumeMountError(i), `volume-${i}-mount`)"
+                :data-validate="`volume-${validationRowKey(v)}-mount`"
+                :aria-invalid="!!shown(volumeMountError(i), `volume-${validationRowKey(v)}-mount`)"
                 :aria-describedby="
-                  shown(volumeMountError(i), `volume-${i}-mount`) ? `volume-${i}-mount-error` : undefined
+                  shown(volumeMountError(i), `volume-${validationRowKey(v)}-mount`) ? `volume-${validationRowKey(v)}-mount-error` : undefined
                 "
               />
               <span
-                v-if="shown(volumeMountError(i), `volume-${i}-mount`)"
-                :id="`volume-${i}-mount-error`"
+                v-if="shown(volumeMountError(i), `volume-${validationRowKey(v)}-mount`)"
+                :id="`volume-${validationRowKey(v)}-mount-error`"
                 class="csf-error"
                 role="alert"
-                >{{ shown(volumeMountError(i), `volume-${i}-mount`) }}</span
+                >{{ shown(volumeMountError(i), `volume-${validationRowKey(v)}-mount`) }}</span
               >
             </label>
             <label class="csf-f" style="max-width: 110px"
@@ -2490,16 +2491,16 @@ async function focusFirstInvalid() {
                 type="number"
                 min="1"
                 :aria-label="tr('appsNew.volumeSizeIndexAria', { index: i + 1 })"
-                :data-validate="`volume-${i}-size`"
-                :aria-invalid="!!shown(volumeSizeError(i), `volume-${i}-size`)"
-                :aria-describedby="shown(volumeSizeError(i), `volume-${i}-size`) ? `volume-${i}-size-error` : undefined"
+                :data-validate="`volume-${validationRowKey(v)}-size`"
+                :aria-invalid="!!shown(volumeSizeError(i), `volume-${validationRowKey(v)}-size`)"
+                :aria-describedby="shown(volumeSizeError(i), `volume-${validationRowKey(v)}-size`) ? `volume-${validationRowKey(v)}-size-error` : undefined"
               />
               <span
-                v-if="shown(volumeSizeError(i), `volume-${i}-size`)"
-                :id="`volume-${i}-size-error`"
+                v-if="shown(volumeSizeError(i), `volume-${validationRowKey(v)}-size`)"
+                :id="`volume-${validationRowKey(v)}-size-error`"
                 class="csf-error"
                 role="alert"
-                >{{ shown(volumeSizeError(i), `volume-${i}-size`) }}</span
+                >{{ shown(volumeSizeError(i), `volume-${validationRowKey(v)}-size`) }}</span
               >
             </label>
             <label class="csf-check" style="padding-bottom: 8px"
@@ -2534,7 +2535,7 @@ async function focusFirstInvalid() {
       }}</p>
       <div style="display: flex; gap: 8px; justify-content: flex-end; align-items: center">
         <span v-if="!activeCell || !team" id="app-create-disabled-reason" class="muted" role="status">{{
-          tr('appsNew.selectCellTeamFirst')
+          scopeResolving ? tr('appsNew.resolvingCellTeam') : tr('appsNew.selectCellTeamFirst')
         }}</span>
         <UiButton
           variant="secondary"

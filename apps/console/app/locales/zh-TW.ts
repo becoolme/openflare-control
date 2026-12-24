@@ -2048,7 +2048,7 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'runtimeSettings.help.smtp.port': 'SMTP 伺服器連接埠。常見值為 25、465 和 587。',
   'runtimeSettings.help.smtp.from': '外寄郵件中顯示的信封和標頭寄件者。',
   'runtimeSettings.help.smtp.user': 'SMTP 驗證使用者名稱。不需驗證的中繼可留空。',
-  'runtimeSettings.help.smtp.pass': 'SMTP 驗證密碼。已儲存的值留空則會保留。',
+  'runtimeSettings.help.smtp.pass': 'SMTP 驗證密碼。留空則保留已儲存的密碼。',
   'runtimeSettings.help.smtp.secure': '從初始連線開始使用隱含 TLS。',
   'runtimeSettings.help.smtp.requireTls': '關閉隱含 TLS 時，驗證前要求使用 STARTTLS。',
   'runtimeSettings.help.privacy.clientIpMode':
@@ -4513,6 +4513,7 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'appsNew.volumeReadOnlyAria': '磁碟區 {index} 只讀',
   'appsNew.addVolume': '新增磁碟區',
   'appsNew.selectCellTeamFirst': '請先選擇單元和團隊，然後建立應用程式。',
+  'appsNew.resolvingCellTeam': '正在檢查所選單元與團隊…',
   'appsNew.createApp': '建立應用程式',
   'appsNew.requestFailed': '請求失敗',
   'appsNew.chooseTemplate': '請選擇模板。',
