@@ -7,7 +7,7 @@ definePageMeta({
   nav: 'D1',
   crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'd1' }],
 })
-const { t } = useI18n()
+const { t, plural } = useI18n()
 const { activeCell, resolving: cellResolving } = useCellSelection()
 const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
 const teamName = (id: string) => teams.value.find((team) => team.teamId === id)?.name || id
@@ -255,7 +255,7 @@ async function submitDelete() {
     <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
       <UiMetricCard :label="t('d1.metric.databases')"><template #value><UiSkeleton v-if="listLoading" width="40px" height="22px" /><template v-else>{{ databases.length }}</template></template><UiMetricFoot>{{ activeCell || t('common.noCellSelected') }}</UiMetricFoot></UiMetricCard>
       <UiMetricCard :label="t('d1.metric.storage')"><template #value><UiSkeleton v-if="totalsLoading" width="56px" height="22px" /><UiNum v-else :value="totalBytes" kind="bytes" /></template><UiMetricFoot>{{ statsLoading ? t('common.loading') : statsPartial ? partialStatsFoot : t('d1.foot.dataPlane') }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard :label="t('d1.metric.tables')"><template #value><UiSkeleton v-if="totalsLoading" width="56px" height="22px" /><UiNum v-else :value="totalTables" /></template><UiMetricFoot>{{ statsLoading ? t('common.loading') : statsPartial ? partialStatsFoot : t('d1.foot.pending', { count: pendingMigrations ?? 0, noun: pendingMigrations === 1 ? t('d1.pendingMigration') : t('d1.pendingMigrations') }) }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('d1.metric.tables')"><template #value><UiSkeleton v-if="totalsLoading" width="56px" height="22px" /><UiNum v-else :value="totalTables" /></template><UiMetricFoot>{{ statsLoading ? t('common.loading') : statsPartial ? partialStatsFoot : t('d1.foot.pending', { count: pendingMigrations ?? 0, noun: plural({ one: 'd1.pendingMigration', other: 'd1.pendingMigrations' }, pendingMigrations ?? 0) }) }}</UiMetricFoot></UiMetricCard>
       <UiMetricCard :label="t('d1.metric.migrations')"><template #value><UiSkeleton v-if="totalsLoading" width="56px" height="22px" /><UiNum v-else :value="pendingMigrations" /></template><UiMetricFoot>{{ statsLoading ? t('common.loading') : statsPartial ? partialStatsFoot : t('d1.foot.pendingOps') }}</UiMetricFoot></UiMetricCard>
     </div>
 
@@ -334,10 +334,10 @@ async function submitDelete() {
         </tbody>
       </table>
       <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border-top: 1px solid var(--b1); font-size: 12.5px" class="muted">
-        <span v-if="!listLoading">{{ t(filtered.length === 1 ? 'd1.footerCountOne' : 'd1.footerCountMany', { count: filtered.length }) }}</span>
+        <span v-if="!listLoading">{{ plural('d1.footerCount', filtered.length) }}</span>
         <span v-if="statsTruncated">{{ t('d1.statsTruncated', { count: STATS_LIMIT }) }}</span>
         <span v-if="failedStatsCount" role="alert" style="color: var(--err)" data-d1-stats-error>
-          {{ t(failedStatsCount === 1 ? 'd1.statsExcludedOne' : 'd1.statsExcludedMany', { count: failedStatsCount }) }}<UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="statsLoading" @click="retryKeepingFocus('data-d1-stats-error', loadStats)">{{ t('common.retry') }}</UiButton>
+          {{ plural('d1.statsExcluded', failedStatsCount) }}<UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="statsLoading" @click="retryKeepingFocus('data-d1-stats-error', loadStats)">{{ t('common.retry') }}</UiButton>
         </span>
       </div>
     </section>

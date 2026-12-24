@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatTime } from '~/utils/format'
 import { useI18n } from '~/composables/useI18n'
 import { workerPath } from "~/utils/workerPath"
 /** Real usage metering: per-worker aggregates summed from the cell meter
@@ -9,7 +10,7 @@ definePageMeta({
   nav: 'Metrics',
   crumbs: () => [{ label: 'observability' }, { label: 'usage' }],
 })
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const { activeCell, resolving: cellResolving } = useCellSelection()
 const { activeTeam } = useTeamSelection()
 const windowMs = ref(86_400_000)
@@ -96,7 +97,7 @@ function errorRate(w: UsageWorker): string {
         <span class="sec-t" style="font-size: 14px">{{ t('nav.Workers') }}</span>
         <span v-if="data && !error" class="mono dim" style="font-size: 12px">{{ workers.length }}</span>
         <span v-if="data" class="muted" style="font-size: 12px; margin-left: auto">
-          {{ t('usagePage.batches', { batches: data.batches, entries: data.entries }) }}<span v-if="data.newestWindow"> · {{ t('usagePage.latest', { time: new Date(data.newestWindow).toLocaleTimeString(locale) }) }}</span>
+          {{ t('usagePage.batches', { batches: data.batches, entries: data.entries }) }}<span v-if="data.newestWindow"> · {{ t('usagePage.latest', { time: formatTime(data.newestWindow) }) }}</span>
         </span>
       </div>
       <div style="overflow-x: auto"><table class="tbl" style="width: 100%; min-width: 640px">

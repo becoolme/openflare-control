@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import { useI18n } from '~/composables/useI18n'
 
 interface OperationRow {
@@ -17,7 +18,7 @@ interface OperationRow {
   target: Record<string, unknown> | null
 }
 
-const { t } = useI18n()
+const { t, plural } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const { activeTeam } = useTeamSelection()
@@ -207,7 +208,7 @@ onBeforeUnmount(() => {
   if (timer) clearInterval(timer)
 })
 
-const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : '—')
+const fmt = (iso: string | null) => (iso ? formatDate(iso) : '—')
 const latency = (ms: number | null) => {
   if (ms == null) return '—'
   if (ms < 1000) return `${ms} ms`
@@ -242,17 +243,17 @@ const targetText = (row: OperationRow) => {
       : t('ops.target.keysTruncated', { keys: keys.slice(0, 3).join(', '), remaining: total - 3 })
   }
   if (typeof target.messageCount === 'number')
-    return t(target.messageCount === 1 ? 'ops.target.messageOne' : 'ops.target.messages', {
-      count: target.messageCount,
-    })
+    return plural(
+      { one: 'ops.target.messageOne', other: 'ops.target.messages' },
+      target.messageCount
+    )
   if (typeof target.migrationCount === 'number')
-    return t(target.migrationCount === 1 ? 'ops.target.migrationOne' : 'ops.target.migrations', {
-      count: target.migrationCount,
-    })
+    return plural(
+      { one: 'ops.target.migrationOne', other: 'ops.target.migrations' },
+      target.migrationCount
+    )
   if (typeof target.tableCount === 'number')
-    return t(target.tableCount === 1 ? 'ops.target.tableOne' : 'ops.target.tables', {
-      count: target.tableCount,
-    })
+    return plural({ one: 'ops.target.tableOne', other: 'ops.target.tables' }, target.tableCount)
   return '—'
 }
 const resourceText = (row: OperationRow) =>

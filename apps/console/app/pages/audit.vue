@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import {
   AUDIT_OUTCOMES,
   auditActorLabel,
@@ -16,7 +17,7 @@ definePageMeta({
   crumbs: () => [{ label: 'audit log' }],
 })
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 
 const PAGE_SIZE = 100
 
@@ -88,7 +89,7 @@ async function exportAudit(format: 'csv' | 'json') {
   }
 }
 
-const fmtTime = (value: string) => new Date(value).toLocaleString(locale.value)
+const fmtTime = (value: string) => formatDate(value)
 const toggle = (id: string) => (expanded.value = expanded.value === id ? null : id)
 
 onMounted(() => load())

@@ -15,6 +15,7 @@ import {
 } from '../utils/d1'
 import { insertGuardReason, type D1Column } from '../utils/d1Insert'
 import { useI18n } from '~/composables/useI18n'
+import { formatNumber } from '~/utils/format'
 
 const props = defineProps<{
   cell: string
@@ -28,7 +29,7 @@ const props = defineProps<{
   canWrite?: boolean
 }>()
 const emit = defineEmits<{ query: [sql: string]; inspect: [title: string, value: unknown] }>()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 
 const PAGE = 50
 const view = ref<'data' | 'schema' | 'insert'>('data')
@@ -77,9 +78,9 @@ const rangeLabel = computed(() => {
   const from = page.value * PAGE + 1
   const to = page.value * PAGE + rows.value.length
   return t('d1Table.range', {
-    from: from.toLocaleString(locale.value),
-    to: to.toLocaleString(locale.value),
-    total: total.value === null ? '?' : total.value.toLocaleString(locale.value),
+    from: formatNumber(from),
+    to: formatNumber(to),
+    total: total.value === null ? '?' : formatNumber(total.value),
   })
 })
 const hasNext = computed(() =>

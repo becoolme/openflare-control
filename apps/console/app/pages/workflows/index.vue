@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatTime } from '~/utils/format'
 import type { ServiceCatalog } from '../../composables/useConsoleApi'
 import type { WorkflowStatsInfo } from '../../composables/workflowApiTypes'
 import { useI18n } from '~/composables/useI18n'
@@ -6,7 +7,7 @@ definePageMeta({
   nav: 'Workflows',
   crumbs: () => [{ label: 'workers', to: '/workers' }, { label: 'workflows' }],
 })
-const { t } = useI18n()
+const { t, plural } = useI18n()
 const { activeCell, resolving: cellResolving } = useCellSelection()
 const { data, pending, error, refresh } = useLazyAsyncData(
   () => `workflows:${activeCell.value}`,
@@ -303,17 +304,17 @@ async function submitDelete() {
             <td class="num dim" style="text-align: right"><template v-if="statsState(w) === 'failed'">{{ t('common.unavailable') }}</template><template v-else-if="statsState(w) === 'unloaded'">{{ t('workflows.statsNotLoaded') }}</template><UiSkeleton v-else-if="statsState(w) === 'pending' && statsLoading" width="48px" /><UiNum v-else :value="statsById[w.workflowId]?.storageBytes" kind="bytes" /></td>
             <td class="num dim" style="text-align: right"><UiSkeleton v-if="statsState(w) === 'pending' && statsLoading" width="48px" height="14px" /><template v-else>{{ statsState(w) === 'failed' ? t('common.unavailable') : statsState(w) === 'unloaded' ? t('workflows.statsNotLoaded') : (statsById[w.workflowId]?.ops ?? '—') }}</template></td>
             <td class="num dim" style="text-align: right"><UiSkeleton v-if="statsState(w) === 'pending' && statsLoading" width="48px" height="14px" /><template v-else>{{ statsState(w) === 'failed' ? t('common.unavailable') : statsState(w) === 'unloaded' ? t('workflows.statsNotLoaded') : (statsById[w.workflowId]?.pendingOps ?? '—') }}</template></td>
-            <td class="num muted"><UiSkeleton v-if="statsState(w) === 'pending' && statsLoading" width="48px" height="14px" /><template v-else>{{ statsState(w) === 'failed' ? t('common.unavailable') : statsState(w) === 'unloaded' ? t('workflows.statsNotLoaded') : (statsById[w.workflowId]?.sampledAt ? new Date(statsById[w.workflowId]!.sampledAt!).toLocaleTimeString() : t('workflows.waiting')) }}</template></td>
+            <td class="num muted"><UiSkeleton v-if="statsState(w) === 'pending' && statsLoading" width="48px" height="14px" /><template v-else>{{ statsState(w) === 'failed' ? t('common.unavailable') : statsState(w) === 'unloaded' ? t('workflows.statsNotLoaded') : (statsById[w.workflowId]?.sampledAt ? formatTime(statsById[w.workflowId]!.sampledAt!) : t('workflows.waiting')) }}</template></td>
             <td class="sm"><span class="mono">{{ w.admissionMode ?? 'reject' }}</span><div v-if="w.queueDepthLimit != null" class="sm muted">{{ t('workflows.table.queueDepth', { depth: w.queueDepthLimit }) }}</div></td>
             <td style="text-align: right"><UiIconButton icon="more" :size="15" :label="t('common.moreActionsFor', { name: w.name })" @click.stop="openRowMenu($event, w)" /></td>
           </tr>
         </tbody>
       </table>
       <div style="display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-top: 1px solid var(--b1); font-size: 12.5px" class="muted">
-        <span v-if="!listLoading">{{ t(filtered.length === 1 ? 'workflows.countOne' : 'workflows.countMany', { count: filtered.length }) }}</span>
+        <span v-if="!listLoading">{{ plural('workflows.count', filtered.length) }}</span>
         <span v-if="statsUnloadedCount || failedCount" style="display: inline-flex; align-items: center; gap: 12px">
-          <span v-if="statsUnloadedCount">{{ t('workflows.statsCoverage', { covered: statsCoveredCount, total: workflows.length }) }}<UiButton variant="secondary" size="sm" style="margin-left: 10px" :loading="statsLoading" @click="loadNextStatsBatch()">{{ t(Math.min(STATS_BATCH_SIZE, statsUnloadedCount) === 1 ? 'workflows.loadStatsOne' : 'workflows.loadStatsMany', { count: Math.min(STATS_BATCH_SIZE, statsUnloadedCount) }) }}</UiButton></span>
-          <span v-if="failedCount" role="alert" style="color: var(--err)">{{ t(failedCount === 1 ? 'workflows.statsExcludedOne' : 'workflows.statsExcludedMany', { count: failedCount }) }}<UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="statsLoading" @click="loadStats()">{{ t('common.retry') }}</UiButton></span>
+          <span v-if="statsUnloadedCount">{{ t('workflows.statsCoverage', { covered: statsCoveredCount, total: workflows.length }) }}<UiButton variant="secondary" size="sm" style="margin-left: 10px" :loading="statsLoading" @click="loadNextStatsBatch()">{{ plural('workflows.loadStats', Math.min(STATS_BATCH_SIZE, statsUnloadedCount)) }}</UiButton></span>
+          <span v-if="failedCount" role="alert" style="color: var(--err)">{{ plural('workflows.statsExcluded', failedCount) }}<UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="statsLoading" @click="loadStats()">{{ t('common.retry') }}</UiButton></span>
         </span>
       </div>
     </section>

@@ -2,7 +2,7 @@
 import { paramText } from '~/utils/routeParam'
 import type { ContainerMetricsInfo, MetricSeries } from '../../../composables/useConsoleApi'
 import { DEFAULT_METRIC_RANGE, metricWindow, type MetricRange } from '~/utils/metricRanges'
-import { formatBytes } from '~/utils/format'
+import { formatBytes, formatNumber } from '~/utils/format'
 import { useI18n } from '~/composables/useI18n'
 
 definePageMeta({
@@ -15,7 +15,7 @@ definePageMeta({
 })
 
 const route = useRoute()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const { activeCell } = useCellSelection()
 const name = computed(() => String((route.params as { name?: string }).name))
 // Resolved from the container itself, falling back to `?team=`.
@@ -80,7 +80,7 @@ const blockIo = computed(() => [
 ])
 const cores = (v: number) =>
   t('appMetrics.cores', {
-    value: v.toLocaleString(locale.value, { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+    value: formatNumber(v, { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
   })
 const perInterval = (v: number) => t('appMetrics.perInterval', { value: formatBytes(v) })
 </script>
