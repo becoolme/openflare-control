@@ -16,7 +16,7 @@ export const METRIC_RANGES: readonly MetricRange[] = [
 
 export const DEFAULT_METRIC_RANGE: MetricRange['key'] = '24h'
 
-/** Compact range label in the active console locale (`24h`, `24小时`). */
+/** Compact range label in the active console locale (`24h` in English, the localized hour unit in zh-CN). */
 export function metricRangeLabel(key: MetricRange['key']): string {
   return key === '1h'
     ? formatUnit(1, 'hour', { unitDisplay: 'narrow' })

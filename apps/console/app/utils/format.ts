@@ -104,7 +104,7 @@ export function localTimeZoneName(): string {
   )
 }
 
-/** Locale-aware value with an Intl unit, for example a narrow `24h`/`24小时`. */
+/** Locale-aware value with an Intl unit, for example a narrow `24h` in English or the localized hour unit in zh-CN. */
 export function formatUnit(
   value: NumericInput,
   unit: Intl.NumberFormatOptions['unit'],
@@ -180,7 +180,7 @@ export function durationParts(ms: NumericInput): { value: string; unit: Duration
 
 /** English keeps the console's established compact symbols (`ms`/`s`/`min`/
  *  `h`/`d`); every other locale gets the proper narrow unit from `Intl`,
- *  which renders e.g. `23.2分钟` for zh-CN. */
+ *  which renders e.g. 23.2 with the localized minute unit for zh-CN. */
 function localizedDuration(
   value: number,
   unit: DurationUnit,
@@ -201,7 +201,7 @@ export function formatSampleInterval(ms: number): string {
 }
 
 /** Milliseconds scaled to ms / s / min / h / d: `1389730` → `23.2 min` in
- *  English, `23.2分钟` in zh-CN. */
+ *  English, 23.2 with the localized minute unit in zh-CN. */
 export function formatDuration(ms: NumericInput): string {
   const parts = durationPartsRaw(ms)
   if (!parts) return DASH

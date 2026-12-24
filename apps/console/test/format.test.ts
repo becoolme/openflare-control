@@ -176,8 +176,8 @@ describe('active-locale formatting', () => {
           maximumSignificantDigits: 3,
         }).format(12_345)
       )
-      // Duration units localize: minutes are 分钟, not min.
-      expect(formatDuration(1_389_730)).toContain('分钟')
+      // Duration units localize: minutes use the Chinese unit (\u5206\u949f), not min.
+      expect(formatDuration(1_389_730)).toContain('\u5206\u949f')
       expect(formatDuration(1_389_730)).not.toContain('min')
       expect(formatBytes(2048)).toContain('KiB')
     } finally {
