@@ -345,6 +345,7 @@ const splitImage = splitContainerImage
               v-if="!pending && !error && apps.length > 0 && filtered.length === 0"
               state="nomatch"
               :colspan="6"
+              :message="t('apps.noMatches')"
               @clear="query = ''"
             />
           </tbody>

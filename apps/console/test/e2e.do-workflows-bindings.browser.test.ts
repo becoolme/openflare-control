@@ -256,8 +256,10 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     await expect.poll(() => rows.first().textContent(), T).toContain('Cart')
     expect(await rows.count()).toBe(1)
     await filter.fill('no-such-class')
-    await expect.poll(() => rows.count(), T).toBe(0)
-    await filter.fill('')
+    await expect.poll(() => rows.count(), T).toBe(1)
+    expect(await rows.first().textContent()).toContain('No matches.')
+    await page.locator('tbody').getByRole('button', { name: 'Clear filters' }).click()
+    await expect.poll(() => filter.inputValue(), T).toBe('')
     await expect.poll(() => rows.count(), T).toBe(2)
 
     await rows.filter({ hasText: 'Cart' }).getByRole('link', { name: 'Cart' }).click()

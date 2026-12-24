@@ -76,9 +76,8 @@ async function loadResources(product: Product): Promise<Resource[] | null> {
   }
 }
 function useProductList(product: Product) {
-  const key = computed(() => `${product}:${activeCell.value}:${activeTeam.value}`)
   const { data, pending, error, refresh } = useLazyAsyncData(
-    key,
+    () => `${product}:${activeCell.value}:${activeTeam.value}`,
     () => loadResources(product),
     { watch: [activeCell, activeTeam] }
   )
