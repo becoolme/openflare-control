@@ -68,12 +68,12 @@ maybe('stable installation identity', () => {
       adminToken: TOKEN,
       secrets: createSecretsCipher('installation-identity-secrets-key-01'),
     })
-  })
+  }, 60_000)
 
   afterAll(async () => {
     await pool.query('drop schema if exists ' + schema + ' cascade').catch(() => {})
     await pool.end()
-  })
+  }, 60_000)
 
   it('is initialized once, survives concurrent boots and is immutable in the database', async () => {
     await Promise.all([applySchema(pool), applySchema(pool), applySchema(pool)])
@@ -109,6 +109,34 @@ maybe('stable installation identity', () => {
       code: '42501',
     })
   })
+
+  it('mints a different id for an independently bootstrapped installation', async () => {
+    const otherSchema = `installation_identity_other_${Date.now().toString(36)}_${randomBytes(4).toString('hex')}`
+    const otherPool = new Pool({
+      connectionString: url,
+      options: '-c search_path=' + otherSchema + ',public',
+    })
+    try {
+      await otherPool.query('create schema ' + otherSchema)
+      await applySchema(otherPool)
+      const [ours] = (
+        await pool.query(
+          'select installation_id::text as installation_id from plane_installation_identity'
+        )
+      ).rows
+      const [theirs] = (
+        await otherPool.query(
+          'select installation_id::text as installation_id from plane_installation_identity'
+        )
+      ).rows
+      expect(ours?.installation_id).toMatch(UUID)
+      expect(theirs?.installation_id).toMatch(UUID)
+      expect(theirs?.installation_id).not.toBe(ours?.installation_id)
+    } finally {
+      await otherPool.query('drop schema if exists ' + otherSchema + ' cascade').catch(() => {})
+      await otherPool.end()
+    }
+  }, 60_000)
 
   it('is exposed as a read-only singleton with the same id on repeated reads', async () => {
     expect((await api('/api/v1/system/installation', {})).status).toBe(401)
