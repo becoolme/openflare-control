@@ -11,7 +11,7 @@ import {
   watchEffect,
 } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import SettingsPage from '~/pages/settings.vue'
+import SettingsIntegrations from '~/components/SettingsIntegrations.vue'
 import GitConnections from '~/components/GitConnections.vue'
 import GitInstallations from '~/components/GitInstallations.vue'
 import { useAction } from '~/composables/useAction'
@@ -64,6 +64,9 @@ vi.mock('~/composables/useConsoleApi', () => ({
   apiSwitchUpdateChannel: mocks.switchChannel,
 }))
 
+const route = reactive({ query: {} as Record<string, unknown> })
+const router = { replace: vi.fn() }
+
 const connection: GitConnectionInfo = {
   connectionId: 'gc0123456789abcdef01234567',
   provider: 'gitlab',
@@ -113,7 +116,7 @@ function status() {
 }
 
 function mountPage(attach = false) {
-  return mount(defineComponent({ setup: () => () => h(SettingsPage) }), {
+  return mount(defineComponent({ setup: () => () => h(SettingsIntegrations) }), {
     ...(attach ? { attachTo: document.body } : {}),
     global: {
       components: {
@@ -131,6 +134,8 @@ function mountPage(attach = false) {
 }
 
 beforeEach(() => {
+  route.query = {}
+  router.replace.mockReset()
   for (const fn of Object.values(mocks)) if (vi.isMockFunction(fn)) fn.mockReset()
   mocks.gitConnections.mockResolvedValue({ connections: [connection] })
   mocks.gitConnection.mockResolvedValue({ connection })
@@ -152,8 +157,8 @@ beforeEach(() => {
     useToasts: () => ({ ok: vi.fn(), err: vi.fn() }),
     useState: <T>(_key: string, init: () => T) => ref(init()),
     useAction,
-    useRoute: () => ({ query: {} }),
-    useRouter: () => ({ replace: vi.fn() }),
+    useRoute: () => route,
+    useRouter: () => router,
     useUpdateAvailable: () => ({ latest: ref<string | null>(null) }),
     useConsoleAuth: () => ({
       updaterConfigured: ref<boolean | null>(true),
@@ -180,6 +185,24 @@ async function openEdit(page: ReturnType<typeof mountPage>) {
 }
 
 describe('settings git connection management', () => {
+  it('keeps the integrations section selected after consuming a GitHub callback marker', async () => {
+    route.query = { githubApp: 'created' }
+    mountPage()
+    await flushPromises()
+
+    expect(router.replace).toHaveBeenCalledWith({ query: { tab: 'integrations' } })
+  })
+
+  it('consumes a repeated GitHub callback marker through its first value', async () => {
+    route.query = { githubApp: ['created', 'ignored'], state: 'kept', tab: null }
+    mountPage()
+    await flushPromises()
+
+    expect(router.replace).toHaveBeenCalledWith({
+      query: { state: 'kept', tab: 'integrations' },
+    })
+  })
+
   it('creates a connection with a plane-generated webhook secret', async () => {
     mocks.createGitConnection.mockResolvedValue({ connection, webhookSecret: 'created-secret' })
     const page = mountPage()

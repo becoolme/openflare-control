@@ -190,10 +190,26 @@ describe('consoleApi step-up interceptor', () => {
     await expect(consoleApi('/api/v1/cells')).rejects.toMatchObject({
       code: 'OF_ENROLLMENT_REQUIRED',
     })
-    expect(assign).toHaveBeenCalledWith('/settings#security')
+    expect(assign).toHaveBeenCalledWith('/settings?tab=account#security')
+
     vi.stubGlobal('location', { pathname: '/settings', search: '', hash: '', assign })
     await expect(consoleApi('/api/v1/cells')).rejects.toMatchObject({ status: 403 })
     expect(assign).toHaveBeenCalledTimes(1)
+
+    // Another settings tab no longer contains the enrollment form, so the
+    // redirect must still fire there even though the path is already /settings.
+    vi.stubGlobal('location', { pathname: '/settings', search: '?tab=platform', hash: '', assign })
+    await expect(consoleApi('/api/v1/cells')).rejects.toMatchObject({ status: 403 })
+    expect(assign).toHaveBeenCalledTimes(2)
+    expect(assign).toHaveBeenLastCalledWith('/settings?tab=account#security')
+
+    vi.stubGlobal('location', { pathname: '/settings', search: '?tab=account', hash: '', assign })
+    await expect(consoleApi('/api/v1/cells')).rejects.toMatchObject({ status: 403 })
+    expect(assign).toHaveBeenCalledTimes(2)
+
+    vi.stubGlobal('location', { pathname: '/settings', search: '', hash: '#security', assign })
+    await expect(consoleApi('/api/v1/cells')).rejects.toMatchObject({ status: 403 })
+    expect(assign).toHaveBeenCalledTimes(2)
   })
 })
 

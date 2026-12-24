@@ -1,7 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, resolveComponent, watch } from 'vue'
 import { useI18n } from '~/composables/useI18n'
-import { NAV_FOOTER, NAV_GROUPS, NAV_SETTINGS, type NavItem, type NavKey } from '../../utils/nav'
+import {
+  NAV_FOOTER,
+  NAV_GROUPS,
+  NAV_SETTINGS,
+  NAV_SETTINGS_SECTIONS,
+  type NavItem,
+  type NavKey,
+} from '../../utils/nav'
 import type { NavIconKey } from '../../utils/localIcons'
 import UiNavIcon from '../ui/NavIcon.vue'
 
@@ -48,17 +55,19 @@ const groups = computed(() => {
 })
 const footer = NAV_FOOTER.filter((item) => item.key !== 'Settings')
 const settingsItem = NAV_FOOTER.find((item) => item.key === 'Settings')!
-const adminSettings = computed(() =>
-  auth.legacyBasicAuth.value || auth.principal.value?.kind === 'admin' ? NAV_SETTINGS : []
-)
+const isAdmin = computed(() => auth.legacyBasicAuth.value || auth.principal.value?.kind === 'admin')
+const adminSettings = computed(() => (isAdmin.value ? NAV_SETTINGS : []))
 // Settings and its admin pages share one footer row; the pages open in a
 // popover above it so they stay visible at the bottom of the sidebar.
 const settingsPages = computed<readonly NavItem[]>(() => [
-  { ...settingsItem, label: 'General' },
+  ...NAV_SETTINGS_SECTIONS,
   ...adminSettings.value,
 ])
 const inSettings = computed(
-  () => props.active === 'Settings' || NAV_SETTINGS.some((item) => item.key === props.active)
+  () =>
+    props.active === 'Settings' ||
+    NAV_SETTINGS_SECTIONS.some((item) => item.key === props.active) ||
+    NAV_SETTINGS.some((item) => item.key === props.active)
 )
 const menuOpen = ref(false)
 const wrap = ref<HTMLElement | null>(null)
@@ -139,11 +148,11 @@ useUpdatePolling()
           role="menuitem"
           :class="{ hl: item.key === active }"
           :aria-current="item.key === active ? 'page' : undefined"
-          :data-k="item.key === 'Settings' ? 'General' : item.key"
+          :data-k="item.key"
           @click="closeMenu()"
-          ><span>{{ item.key === 'Settings' ? t('nav.general') : label(item) }}</span
+          ><span>{{ label(item) }}</span
           ><span
-            v-if="item.key === 'Settings' && updateLatest"
+            v-if="item.key === 'SettingsPlatform' && updateLatest"
             class="upd-dot"
             role="img"
             :aria-label="t('nav.updateAvailable', { version: updateLatest })"

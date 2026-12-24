@@ -994,16 +994,22 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     await dot.waitFor()
     expect(await dot.getAttribute('aria-label')).toBe('Update available: v1.1.0')
     expect(await page.locator('nav.side button[data-k="Settings"] .upd-dot').count()).toBe(1)
-    // the dot sits on the Settings nav row and on the General entry inside
-    // its popover, which leads to the page
+    // the dot sits on the Settings nav row and on the Platform entry inside
+    // its popover, which leads to the owning settings tab
     await page.locator('nav.side button[data-k="Settings"]').click()
-    const general = page.locator('nav.side .nv-pop a[data-k="General"]')
-    expect(await general.locator('.upd-dot').count()).toBe(1)
-    expect(await general.locator('.upd-dot').getAttribute('aria-label')).toBe(
+    const platform = page.locator('nav.side .nv-pop a[data-k="SettingsPlatform"]')
+    expect(await platform.locator('.upd-dot').count()).toBe(1)
+    expect(await platform.locator('.upd-dot').getAttribute('aria-label')).toBe(
       'Update available: v1.1.0'
     )
-    await general.click()
-    await expect.poll(() => new URL(page.url()).pathname).toBe('/settings')
+    await platform.click()
+    await expect
+      .poll(() => {
+        const url = new URL(page.url())
+        return url.pathname + url.search
+      })
+      .toBe('/settings?tab=platform')
+    await page.locator('[data-platform-update]').waitFor()
     await page.context().close()
   }, 30_000)
 
@@ -1017,7 +1023,7 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
       }
     })()
     try {
-      const page = await openPage('/settings')
+      const page = await openPage('/settings?tab=platform')
       // the page checks silently on entry when the updater supports it
       await expect.poll(() => updater.state.checks).toBeGreaterThanOrEqual(1)
       const metric = (label: string) => page.locator('.card', { hasText: label }).first()
@@ -1160,7 +1166,7 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
 
   // ---------------------------------------------------------------- edge mode
   it('settings: switch edge mode with confirm gate, job polling and mode flip', async () => {
-    const page = await openPage('/settings')
+    const page = await openPage('/settings?tab=platform')
     const edge = page.locator('section', { hasText: 'Cloudflare edge proxy' })
 
     // current mode renders with its badge and wildcard domain
@@ -1228,9 +1234,8 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
 
   // ---------------------------------------------------------------- team members
   it('team members: create, done, row select, change role, rotate, remove, revoke', async () => {
-    const page = await openPage('/settings')
+    const page = await openPage('/settings?tab=team')
     const card = page.locator('details.members')
-    await card.locator('summary', { hasText: 'Team members' }).click()
     const teamSelect = card.getByLabel('Membership team')
     await expect.poll(() => teamSelect.inputValue()).toBe(team)
     const login = `alice${suffix}`

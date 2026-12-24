@@ -11,7 +11,7 @@ import {
   watchEffect,
 } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import SettingsPage from '~/pages/settings.vue'
+import SettingsPlatform from '~/components/SettingsPlatform.vue'
 import { useAction } from '~/composables/useAction'
 
 const mocks = vi.hoisted(() => ({
@@ -79,7 +79,7 @@ function statusWithSwitches() {
 const ButtonStub = { template: '<button v-bind="$attrs"><slot /></button>' }
 
 function mountPage() {
-  return mount(defineComponent({ setup: () => () => h(SettingsPage) }), {
+  return mount(defineComponent({ setup: () => () => h(SettingsPlatform) }), {
     global: {
       components: {
         UiButton: ButtonStub,
