@@ -102,6 +102,30 @@ describe('cells health and lifecycle display', () => {
     expect(wrapper.text()).toContain('last report')
   })
 
+  it('uses warning and error tones for stale and silent report health', async () => {
+    cellsData.value = {
+      cells: [
+        {
+          ...cell(),
+          cellId: 'stale-cell',
+          health: 'stale',
+          lastHeartbeatAt: '2026-12-01T00:00:00Z',
+        },
+        { ...cell(), cellId: 'silent-cell', health: 'silent', lastHeartbeatAt: null },
+      ],
+    }
+    const wrapper = await mountCells()
+
+    const rows = wrapper.findAll('tbody tr')
+    const staleBadge = rows[0]!.findAll('.st')[1]!
+    const silentBadge = rows[1]!.findAll('.st')[1]!
+    expect(staleBadge.text()).toContain('stale')
+    expect(staleBadge.classes()).toContain('warn')
+    expect(silentBadge.text()).toContain('silent')
+    expect(silentBadge.classes()).toContain('err')
+    expect(rows[1]!.text()).toContain('never')
+  })
+
   it('does not fall back to active or healthy when an older plane omits state', async () => {
     const missingState = cell() as Record<string, unknown>
     delete missingState.status
