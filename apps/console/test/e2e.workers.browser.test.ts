@@ -1303,7 +1303,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
       ],
     })
     const page = await openPage(`/workers/${name}/bindings?team=${team}`)
-    await page.getByText('5 on the active version').waitFor()
+    await page.getByText('5 on this version').waitFor()
     const targets: [string, string, RegExp][] = [
       ['KV', kv.namespace.namespaceId, new RegExp(`/kv/${kv.namespace.namespaceId}$`)],
       ['BUCKET', 'bind-bucket', /\/r2\/bind-bucket\/objects$/],
@@ -1317,7 +1317,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
       await page.waitForURL((u) => dest.test(u.pathname))
       await page.getByRole('main').first().waitFor()
       await page.goBack({ waitUntil: 'domcontentloaded' })
-      await page.getByText('5 on the active version').waitFor()
+      await page.getByText('5 on this version').waitFor()
     }
     await page.context().close()
   }, 90_000)
@@ -1430,7 +1430,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     )
 
     const page = await openPage(`/workers/${name}/bindings?team=${team}`)
-    await page.getByText('6 on the active version').waitFor()
+    await page.getByText('6 on this version').waitFor()
     const row = (binding: string) =>
       page.getByRole('row').filter({ has: page.getByText(binding, { exact: true }) })
     const size = async (binding: string, label: string, title: string) => {
