@@ -1444,6 +1444,7 @@ describe('container volumes page', () => {
     expect(rows[0]!.get('[data-backup-last]').text()).toContain('done')
     expect(rows[1]!.get('[data-backup-policy]').text()).toBe('—')
     expect(rows[1]!.get('[data-backup-last]').text()).toBe('never')
+    expect(w.text()).toContain('read-only; volumes are declared when creating the app')
     expect(w.get('[data-backups-link]').attributes('href')).toBe('/backups?tab=apps')
   })
 })

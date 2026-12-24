@@ -846,3 +846,70 @@ describe('new app upload card', () => {
     expect(w.find('[data-upload-page]').exists()).toBe(false)
   })
 })
+
+describe('new app validation timing', () => {
+  it('keeps the name error hidden while editing and shows it next to the field on blur', async () => {
+    routeQuery = { team: 'team-1', source: 'image' }
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+    await w
+      .findAll('button')
+      .find((button) => button.text() === 'Custom image')!
+      .trigger('click')
+    await flushPromises()
+
+    const input = w.get('[data-validate="custom-name"]')
+    await input.setValue('Bad_Name')
+    expect(w.find('#app-custom-name-error').exists()).toBe(false)
+
+    await input.trigger('focusout')
+    await flushPromises()
+    expect(w.get('#app-custom-name-error').text()).toContain('lowercase DNS label')
+    expect(w.get('[data-validate="custom-name"]').attributes('aria-invalid')).toBe('true')
+    expect(w.get('[data-validate="custom-name"]').attributes('aria-describedby')).toBe(
+      'app-custom-name-error'
+    )
+
+    await w.get('[data-validate="custom-name"]').setValue('good-name')
+    expect(w.find('#app-custom-name-error').exists()).toBe(false)
+
+    const image = w.get('[data-validate="image"]')
+    await image.setValue('bad image')
+    expect(w.text()).not.toContain('Image reference cannot contain spaces.')
+    await image.trigger('focusout')
+    await flushPromises()
+    expect(w.text()).toContain('Image reference cannot contain spaces.')
+    expect(w.get('[data-validate="image"]').attributes('aria-invalid')).toBe('true')
+  })
+
+  it('keeps blur validation attached to a repeatable row when an earlier row is removed', async () => {
+    routeQuery = { team: 'team-1', source: 'image' }
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+    await w
+      .findAll('button')
+      .find((button) => button.text() === 'Custom image')!
+      .trigger('click')
+    await flushPromises()
+    const addVariable = () =>
+      w.findAll('button').find((button) => button.text().includes('Add variable'))!
+    await addVariable().trigger('click')
+    await addVariable().trigger('click')
+    await flushPromises()
+
+    let rows = w.findAll('[data-env-row]')
+    expect(rows).toHaveLength(2)
+    const secondName = rows[1]!.findAll('input')[0]!
+    await secondName.setValue('bad-key')
+    await secondName.trigger('focusout')
+    await flushPromises()
+    expect(rows[1]!.text()).toContain('Use a letter or underscore first')
+
+    await rows[0]!.find('button').trigger('click')
+    await flushPromises()
+    rows = w.findAll('[data-env-row]')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.text()).toContain('Use a letter or underscore first')
+    expect(rows[0]!.findAll('input')[0]!.attributes('aria-invalid')).toBe('true')
+  })
+})

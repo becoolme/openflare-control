@@ -376,9 +376,12 @@ watch(templates, (list) => {
 const workerNameRe = WORKER_NAME_RE
 const createError = ref<unknown>(null)
 const createSubmitted = ref(false)
+const createNameTouched = ref(false)
 const createServerNameError = ref('')
 const createNameError = computed(() =>
-  createSubmitted.value && !workerNameRe.test(createName.value.trim()) ? t('workers.invalidName') : ''
+  (createSubmitted.value || createNameTouched.value) && !workerNameRe.test(createName.value.trim())
+    ? t('workers.invalidName')
+    : ''
 )
 const gitInstallations = ref<GitInstallationInfo[]>([])
 const installId = ref('')
@@ -428,6 +431,7 @@ function openCreate(templateKey?: string) {
   createTemplateBaseline.value = createTemplate.value
   createError.value = null
   createSubmitted.value = false
+  createNameTouched.value = false
   createServerNameError.value = ''
   overlays.toggle('create')
 }
@@ -757,6 +761,7 @@ onMounted(() => {
                     : 'worker-create-name-hint'
                 "
                 @input="createServerNameError = ''"
+                @blur="createNameTouched = createName.trim() !== ''"
               />
               <span id="worker-create-name-hint" class="dlg-hint" style="display: block; margin-top: 4px">{{ t('workers.nameHint') }}</span>
               <span
@@ -788,6 +793,7 @@ onMounted(() => {
               <GitBuildVariables v-model="gitBuildEnvironment" />
             </template>
             <p v-if="!activeTeam" class="dlg-hint" role="alert">{{ t('workers.teamRequired') }}</p>
+            <p v-else-if="createTemplate === 'git' && !gitSource" class="dlg-hint" role="status">{{ t('workers.selectRepository') }}</p>
             <p v-else-if="createTemplate !== 'git'" class="dlg-hint">{{ t('workers.createHint', { team: activeTeamName, cell: activeCell }) }}</p>
             <p v-if="activeCellDraining" style="color: var(--warn); font-size: 12.5px; margin: 0">{{ t('workers.draining', { cell: activeCell ?? '' }) }}</p>
             <UiErrorInline v-if="createError && !createServerNameError" :error="createError" />

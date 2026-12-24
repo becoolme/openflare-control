@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
-import { useId } from 'vue'
+import { reactive, useId } from 'vue'
 import { containerInstanceLabel, type ContainerInstanceType } from '~/utils/containers'
 import { INSTANCE_PRESETS, type ContainerSpecDraft } from '~/utils/standaloneContainers'
 import { specFieldErrors } from '~/utils/containerSpecFieldErrors'
@@ -30,8 +30,14 @@ const props = withDefaults(
 const spec = defineModel<ContainerSpecDraft>({ required: true })
 const { t } = useI18n()
 const fieldErrors = computed(() => specFieldErrors(spec.value, props.volumeCount, t))
-function fieldError(error: string): string {
-  return props.showErrors ? error : ''
+const validationTouched = reactive<Record<string, boolean>>({})
+function fieldError(error: string, validationKey: string): string {
+  return props.showErrors || validationTouched[validationKey] ? error : ''
+}
+function markValidationTouched(event: FocusEvent) {
+  const control = event.target instanceof HTMLElement ? event.target : null
+  const validationKey = control?.dataset.validate
+  if (validationKey) validationTouched[validationKey] = true
 }
 const uid = useId()
 const rowKey = createRowKeyer()
@@ -96,7 +102,7 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
 </script>
 
 <template>
-  <div class="csf">
+  <div class="csf" @focusout="markValidationTouched">
     <section class="card csf-sec">
       <div class="ch-h"
         ><span class="t">{{ t('containerSpec.image') }}</span></div
@@ -109,15 +115,18 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
           :placeholder="t('containerSpec.imagePlaceholder')"
           :aria-label="t('containerSpec.imageReference')"
           spellcheck="false"
-          :aria-invalid="!!fieldError(fieldErrors.image)"
-          :aria-describedby="fieldError(fieldErrors.image) ? fieldId('image-error') : undefined"
+          data-validate="image"
+          :aria-invalid="!!fieldError(fieldErrors.image, 'image')"
+          :aria-describedby="
+            fieldError(fieldErrors.image, 'image') ? fieldId('image-error') : undefined
+          "
         />
         <span
-          v-if="fieldError(fieldErrors.image)"
+          v-if="fieldError(fieldErrors.image, 'image')"
           :id="fieldId('image-error')"
           class="csf-error"
           role="alert"
-          >{{ fieldError(fieldErrors.image) }}</span
+          >{{ fieldError(fieldErrors.image, 'image') }}</span
         >
         <span class="csf-hint">{{ t('containerSpec.imageHint') }}</span>
       </label>
@@ -190,19 +199,20 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
             v-model="p.name"
             class="inp mono"
             :aria-label="t('containerSpec.portNameAria', { n: i + 1 })"
-            :aria-invalid="!!fieldError(fieldErrors.portNames[i] ?? '')"
+            :data-validate="`port-${rowKey(p)}-name`"
+            :aria-invalid="!!fieldError(fieldErrors.portNames[i] ?? '', `port-${rowKey(p)}-name`)"
             :aria-describedby="
-              fieldError(fieldErrors.portNames[i] ?? '')
-                ? fieldId(`port-${i}-name-error`)
+              fieldError(fieldErrors.portNames[i] ?? '', `port-${rowKey(p)}-name`)
+                ? fieldId(`port-${rowKey(p)}-name-error`)
                 : undefined
             "
           />
           <span
-            v-if="fieldError(fieldErrors.portNames[i] ?? '')"
-            :id="fieldId(`port-${i}-name-error`)"
+            v-if="fieldError(fieldErrors.portNames[i] ?? '', `port-${rowKey(p)}-name`)"
+            :id="fieldId(`port-${rowKey(p)}-name-error`)"
             class="csf-error"
             role="alert"
-            >{{ fieldError(fieldErrors.portNames[i] ?? '') }}</span
+            >{{ fieldError(fieldErrors.portNames[i] ?? '', `port-${rowKey(p)}-name`) }}</span
           >
         </label>
         <label class="csf-f"
@@ -212,20 +222,23 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
             class="inp mono"
             inputmode="numeric"
             :aria-label="t('containerSpec.portNumberAria', { n: i + 1 })"
-            :aria-invalid="!!fieldError(fieldErrors.portNumbers[i] ?? '')"
+            :data-validate="`port-${rowKey(p)}-number`"
+            :aria-invalid="
+              !!fieldError(fieldErrors.portNumbers[i] ?? '', `port-${rowKey(p)}-number`)
+            "
             :aria-describedby="
-              fieldError(fieldErrors.portNumbers[i] ?? '')
-                ? fieldId(`port-${i}-number-error`)
+              fieldError(fieldErrors.portNumbers[i] ?? '', `port-${rowKey(p)}-number`)
+                ? fieldId(`port-${rowKey(p)}-number-error`)
                 : undefined
             "
             @input="setPort(i, ($event.target as HTMLInputElement).value)"
           />
           <span
-            v-if="fieldError(fieldErrors.portNumbers[i] ?? '')"
-            :id="fieldId(`port-${i}-number-error`)"
+            v-if="fieldError(fieldErrors.portNumbers[i] ?? '', `port-${rowKey(p)}-number`)"
+            :id="fieldId(`port-${rowKey(p)}-number-error`)"
             class="csf-error"
             role="alert"
-            >{{ fieldError(fieldErrors.portNumbers[i] ?? '') }}</span
+            >{{ fieldError(fieldErrors.portNumbers[i] ?? '', `port-${rowKey(p)}-number`) }}</span
           >
         </label>
         <label class="csf-f" style="max-width: 120px"
@@ -248,8 +261,8 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
           >{{ t('containerSpec.remove') }}</UiButton
         >
       </div>
-      <p v-if="fieldError(fieldErrors.ports)" class="csf-error" role="alert">
-        {{ fieldError(fieldErrors.ports) }}
+      <p v-if="fieldError(fieldErrors.ports, 'ports')" class="csf-error" role="alert">
+        {{ fieldError(fieldErrors.ports, 'ports') }}
       </p>
       <div
         ><UiButton
@@ -316,17 +329,18 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
             max="8"
             :disabled="volumeCount > 0"
             :aria-label="t('containerSpec.replicas')"
-            :aria-invalid="!!fieldError(fieldErrors.replicas)"
+            data-validate="replicas"
+            :aria-invalid="!!fieldError(fieldErrors.replicas, 'replicas')"
             :aria-describedby="
-              fieldError(fieldErrors.replicas) ? fieldId('replicas-error') : undefined
+              fieldError(fieldErrors.replicas, 'replicas') ? fieldId('replicas-error') : undefined
             "
           />
           <span
-            v-if="fieldError(fieldErrors.replicas)"
+            v-if="fieldError(fieldErrors.replicas, 'replicas')"
             :id="fieldId('replicas-error')"
             class="csf-error"
             role="alert"
-            >{{ fieldError(fieldErrors.replicas) }}</span
+            >{{ fieldError(fieldErrors.replicas, 'replicas') }}</span
           >
           <span v-if="volumeCount > 0" class="csf-hint">{{
             t('containerSpec.replicasFixed')
@@ -349,18 +363,21 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
             max="3600"
             :placeholder="t('containerSpec.cellDefault')"
             :aria-label="t('containerSpec.stopTimeoutAria')"
-            :aria-invalid="!!fieldError(fieldErrors.stopTimeout)"
+            data-validate="stop-timeout"
+            :aria-invalid="!!fieldError(fieldErrors.stopTimeout, 'stop-timeout')"
             :aria-describedby="
-              fieldError(fieldErrors.stopTimeout) ? fieldId('stop-timeout-error') : undefined
+              fieldError(fieldErrors.stopTimeout, 'stop-timeout')
+                ? fieldId('stop-timeout-error')
+                : undefined
             "
             @input="setStopTimeout(($event.target as HTMLInputElement).value)"
           />
           <span
-            v-if="fieldError(fieldErrors.stopTimeout)"
+            v-if="fieldError(fieldErrors.stopTimeout, 'stop-timeout')"
             :id="fieldId('stop-timeout-error')"
             class="csf-error"
             role="alert"
-            >{{ fieldError(fieldErrors.stopTimeout) }}</span
+            >{{ fieldError(fieldErrors.stopTimeout, 'stop-timeout') }}</span
           >
           <span class="csf-hint">{{ t('containerSpec.stopTimeoutHint') }}</span>
         </label>
@@ -411,19 +428,22 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
             <UiSelect
               v-model="spec.healthCheck.portName"
               :aria-label="t('containerSpec.portAria')"
-              :aria-invalid="!!fieldError(fieldErrors.healthCheckPort)"
+              data-validate="health-port"
+              :aria-invalid="!!fieldError(fieldErrors.healthCheckPort, 'health-port')"
               :aria-describedby="
-                fieldError(fieldErrors.healthCheckPort) ? fieldId('health-port-error') : undefined
+                fieldError(fieldErrors.healthCheckPort, 'health-port')
+                  ? fieldId('health-port-error')
+                  : undefined
               "
             >
               <option v-for="n in portNames" :key="n" :value="n">{{ n }}</option>
             </UiSelect>
             <span
-              v-if="fieldError(fieldErrors.healthCheckPort)"
+              v-if="fieldError(fieldErrors.healthCheckPort, 'health-port')"
               :id="fieldId('health-port-error')"
               class="csf-error"
               role="alert"
-              >{{ fieldError(fieldErrors.healthCheckPort) }}</span
+              >{{ fieldError(fieldErrors.healthCheckPort, 'health-port') }}</span
             >
           </label>
           <label v-if="spec.healthCheck.kind === 'http'" class="csf-f"
@@ -432,17 +452,20 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
               v-model="spec.healthCheck.path"
               class="inp mono"
               :aria-label="t('containerSpec.pathAria')"
-              :aria-invalid="!!fieldError(fieldErrors.healthCheckPath)"
+              data-validate="health-path"
+              :aria-invalid="!!fieldError(fieldErrors.healthCheckPath, 'health-path')"
               :aria-describedby="
-                fieldError(fieldErrors.healthCheckPath) ? fieldId('health-path-error') : undefined
+                fieldError(fieldErrors.healthCheckPath, 'health-path')
+                  ? fieldId('health-path-error')
+                  : undefined
               "
             />
             <span
-              v-if="fieldError(fieldErrors.healthCheckPath)"
+              v-if="fieldError(fieldErrors.healthCheckPath, 'health-path')"
               :id="fieldId('health-path-error')"
               class="csf-error"
               role="alert"
-              >{{ fieldError(fieldErrors.healthCheckPath) }}</span
+              >{{ fieldError(fieldErrors.healthCheckPath, 'health-path') }}</span
             ></label
           >
         </div>
@@ -455,19 +478,20 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
               type="number"
               min="1"
               :aria-label="t('containerSpec.intervalAria')"
-              :aria-invalid="!!fieldError(fieldErrors.healthCheckInterval)"
+              data-validate="health-interval"
+              :aria-invalid="!!fieldError(fieldErrors.healthCheckInterval, 'health-interval')"
               :aria-describedby="
-                fieldError(fieldErrors.healthCheckInterval)
+                fieldError(fieldErrors.healthCheckInterval, 'health-interval')
                   ? fieldId('health-interval-error')
                   : undefined
               "
             />
             <span
-              v-if="fieldError(fieldErrors.healthCheckInterval)"
+              v-if="fieldError(fieldErrors.healthCheckInterval, 'health-interval')"
               :id="fieldId('health-interval-error')"
               class="csf-error"
               role="alert"
-              >{{ fieldError(fieldErrors.healthCheckInterval) }}</span
+              >{{ fieldError(fieldErrors.healthCheckInterval, 'health-interval') }}</span
             ></label
           >
           <label class="csf-f"
@@ -478,19 +502,20 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
               type="number"
               min="1"
               :aria-label="t('containerSpec.timeoutAria')"
-              :aria-invalid="!!fieldError(fieldErrors.healthCheckTimeout)"
+              data-validate="health-timeout"
+              :aria-invalid="!!fieldError(fieldErrors.healthCheckTimeout, 'health-timeout')"
               :aria-describedby="
-                fieldError(fieldErrors.healthCheckTimeout)
+                fieldError(fieldErrors.healthCheckTimeout, 'health-timeout')
                   ? fieldId('health-timeout-error')
                   : undefined
               "
             />
             <span
-              v-if="fieldError(fieldErrors.healthCheckTimeout)"
+              v-if="fieldError(fieldErrors.healthCheckTimeout, 'health-timeout')"
               :id="fieldId('health-timeout-error')"
               class="csf-error"
               role="alert"
-              >{{ fieldError(fieldErrors.healthCheckTimeout) }}</span
+              >{{ fieldError(fieldErrors.healthCheckTimeout, 'health-timeout') }}</span
             ></label
           >
           <label class="csf-f"
@@ -501,19 +526,20 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
               type="number"
               min="1"
               :aria-label="t('containerSpec.retriesAria')"
-              :aria-invalid="!!fieldError(fieldErrors.healthCheckRetries)"
+              data-validate="health-retries"
+              :aria-invalid="!!fieldError(fieldErrors.healthCheckRetries, 'health-retries')"
               :aria-describedby="
-                fieldError(fieldErrors.healthCheckRetries)
+                fieldError(fieldErrors.healthCheckRetries, 'health-retries')
                   ? fieldId('health-retries-error')
                   : undefined
               "
             />
             <span
-              v-if="fieldError(fieldErrors.healthCheckRetries)"
+              v-if="fieldError(fieldErrors.healthCheckRetries, 'health-retries')"
               :id="fieldId('health-retries-error')"
               class="csf-error"
               role="alert"
-              >{{ fieldError(fieldErrors.healthCheckRetries) }}</span
+              >{{ fieldError(fieldErrors.healthCheckRetries, 'health-retries') }}</span
             ></label
           >
           <label class="csf-f"
@@ -524,19 +550,20 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
               type="number"
               min="0"
               :aria-label="t('containerSpec.startPeriodAria')"
-              :aria-invalid="!!fieldError(fieldErrors.healthCheckStartPeriod)"
+              data-validate="health-start"
+              :aria-invalid="!!fieldError(fieldErrors.healthCheckStartPeriod, 'health-start')"
               :aria-describedby="
-                fieldError(fieldErrors.healthCheckStartPeriod)
+                fieldError(fieldErrors.healthCheckStartPeriod, 'health-start')
                   ? fieldId('health-start-error')
                   : undefined
               "
             />
             <span
-              v-if="fieldError(fieldErrors.healthCheckStartPeriod)"
+              v-if="fieldError(fieldErrors.healthCheckStartPeriod, 'health-start')"
               :id="fieldId('health-start-error')"
               class="csf-error"
               role="alert"
-              >{{ fieldError(fieldErrors.healthCheckStartPeriod) }}</span
+              >{{ fieldError(fieldErrors.healthCheckStartPeriod, 'health-start') }}</span
             ></label
           >
         </div>

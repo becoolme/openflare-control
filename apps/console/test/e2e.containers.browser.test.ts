@@ -492,14 +492,13 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
       'github'
     )
     await expect.poll(() => chooser.locator('[data-source="compose"]').count(), T).toBe(1)
-    // The upload card carries a browser drop zone and the CLI command; it is
-    // not a source link, so the source count above stays at three.
+    // The upload card carries a browser drop zone; it is not a source link,
+    // so the source count above stays at three. The CLI fallback lives inside
+    // the upload flow rather than crowding the first-level chooser.
     const upload = chooser.locator('[data-upload-card]')
     await expect.poll(() => upload.count(), T).toBe(1)
     await expect.poll(() => upload.getAttribute('data-builds'), T).toBe('enabled')
-    await expect
-      .poll(() => upload.locator('[data-upload-command]').innerText(), T)
-      .toBe(`of apps deploy --cell ${cellId} --team ${team} .`)
+    await expect.poll(() => upload.locator('[data-upload-command]').count(), T).toBe(0)
     await chooser.locator('[data-source="image"]').click()
     await page.waitForURL((u) => u.searchParams.get('source') === 'image', T)
     // The form opens on the template catalog; a custom image is one click away.

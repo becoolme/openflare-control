@@ -353,8 +353,8 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await page.getByRole('button', { name: 'Create worker', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: 'Create worker' })
     await dialog.getByLabel('Source', { exact: true }).selectOption('git')
-    const alert = dialog.getByRole('alert')
-    await alert.filter({ hasText: 'installations exploded' }).waitFor()
+    const alert = dialog.getByRole('alert').filter({ hasText: 'installations exploded' })
+    await alert.waitFor()
     expect(await dialog.getByRole('button', { name: 'Create and queue build' }).isDisabled()).toBe(
       true
     )

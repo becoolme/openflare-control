@@ -21,23 +21,50 @@ const { activeCell, resolving: cellResolving } = useCellSelection()
 watch([name, activeCell, () => route.query.team], () => void refresh(), { immediate: true })
 
 const container = computed(() => detail.value?.container ?? null)
-const tabs = computed(() =>
-  [
-    { label: t('appDetail.tab.overview'), name: 'apps-name', path: '' },
-    ...(container.value?.stack?.id
-      ? [{ label: t('apps.catalog.stack.servicesTitle'), name: 'apps-name-services', path: '/services' }]
-      : []),
-    { label: t('appDetail.tab.deployments'), name: 'apps-name-deployments', path: '/deployments' },
-    { label: t('nav.Metrics'), name: 'apps-name-metrics', path: '/metrics' },
-    { label: t('nav.Logs'), name: 'apps-name-logs', path: '/logs' },
-    { label: t('appDetail.tab.variables'), name: 'apps-name-variables', path: '/variables' },
-    { label: t('appDetail.tab.domains'), name: 'apps-name-domains', path: '/domains' },
-    { label: t('nav.Security'),name:'apps-name-security',path:'/security'},
-    { label: t('appDetail.tab.volumes'), name: 'apps-name-volumes', path: '/volumes' },
-    { label: t('appDetail.tab.migration'), name: 'apps-name-migration', path: '/migration' },
-    { label: t('nav.Settings'), name: 'apps-name-settings', path: '/settings' },
-  ].map((tab) => ({ ...tab, to: container.value ? standalonePath(container.value, tab.path) : APPS_PAGE }))
-)
+const tabGroups = computed(() => {
+  const groups = [
+    {
+      label: t('appDetail.group.overview'),
+      tabs: [
+        { label: t('appDetail.tab.overview'), name: 'apps-name', path: '' },
+        ...(container.value?.stack?.id
+          ? [{ label: t('apps.catalog.stack.servicesTitle'), name: 'apps-name-services', path: '/services' }]
+          : []),
+      ],
+    },
+    {
+      label: t('appDetail.group.deploy'),
+      tabs: [
+        { label: t('appDetail.tab.deployments'), name: 'apps-name-deployments', path: '/deployments' },
+        { label: t('appDetail.tab.migration'), name: 'apps-name-migration', path: '/migration' },
+      ],
+    },
+    {
+      label: t('appDetail.group.configure'),
+      tabs: [
+        { label: t('appDetail.tab.variables'), name: 'apps-name-variables', path: '/variables' },
+        { label: t('appDetail.tab.domains'), name: 'apps-name-domains', path: '/domains' },
+        { label: t('nav.Security'), name: 'apps-name-security', path: '/security' },
+        { label: t('appDetail.tab.volumes'), name: 'apps-name-volumes', path: '/volumes' },
+        { label: t('nav.Settings'), name: 'apps-name-settings', path: '/settings' },
+      ],
+    },
+    {
+      label: t('appDetail.group.observe'),
+      tabs: [
+        { label: t('nav.Metrics'), name: 'apps-name-metrics', path: '/metrics' },
+        { label: t('nav.Logs'), name: 'apps-name-logs', path: '/logs' },
+      ],
+    },
+  ]
+  return groups.map((group) => ({
+    ...group,
+    tabs: group.tabs.map((tab) => ({
+      ...tab,
+      to: container.value ? standalonePath(container.value, tab.path) : APPS_PAGE,
+    })),
+  }))
+})
 const host = computed(() => canonicalStandaloneHostname(container.value))
 const { copy } = useCopy()
 </script>
@@ -83,9 +110,60 @@ const { copy } = useCopy()
             </div>
           </div>
         </div>
-        <UiTabs><UiTab v-for="tab in tabs" :key="tab.label" :to="tab.to" :active="tab.name === route.name" :aria-current="tab.name === route.name ? 'page' : undefined">{{ tab.label }}</UiTab></UiTabs>
+        <UiTabs>
+          <div
+            v-for="group in tabGroups"
+            :key="group.label"
+            class="app-tab-group"
+            role="group"
+            :aria-label="group.label"
+          >
+            <span class="app-tab-group-label" aria-hidden="true">{{ group.label }}</span>
+            <div class="app-tab-group-tabs">
+              <UiTab
+                v-for="tab in group.tabs"
+                :key="tab.label"
+                :to="tab.to"
+                :active="tab.name === route.name"
+                :aria-current="tab.name === route.name ? 'page' : undefined"
+                >{{ tab.label }}</UiTab
+              >
+            </div>
+          </div>
+        </UiTabs>
       </div>
       <NuxtPage :key="`${activeCell}:${container.containerId}`" />
     </template>
   </div>
 </template>
+
+<style scoped>
+.app-tab-group {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+}
+.app-tab-group + .app-tab-group {
+  margin-left: 10px;
+  padding-left: 10px;
+  border-left: 1px solid var(--b1);
+}
+.app-tab-group-label {
+  padding: 3px 12px 0;
+  color: var(--t3);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.app-tab-group-tabs {
+  display: flex;
+}
+.app-tab-group-tabs :deep(a),
+.app-tab-group-tabs :deep(span) {
+  padding-top: 6px;
+  padding-bottom: 7px;
+}
+</style>
