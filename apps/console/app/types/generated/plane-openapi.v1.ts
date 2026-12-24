@@ -415,6 +415,7 @@ export type Cell = {
   clusterId: string
   revision: number
   capabilities: Record<string, unknown> | null
+  enrolledAt?: string
   lastPollAt: string | null
   status?: 'ACTIVE' | 'DRAINING'
   endpoints?: Array<string> | null

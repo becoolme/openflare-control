@@ -199,7 +199,7 @@ async function testDraft() {
     if (generation === testGeneration) testing.value = false
   }
 }
-const createError = ref<string | null>(null)
+const createError = ref<unknown>(null)
 async function submitCreate() {
   createError.value = null
   const name = createName.value.trim()
@@ -217,7 +217,7 @@ async function submitCreate() {
     createOpen.value = false
 
     await refresh()
-  } else createError.value = action.error.value ?? t('r2.createFailed')
+  } else createError.value = action.errorDetail?.value ?? action.error.value ?? t('r2.createFailed')
 }
 
 const rowMenu = reactive<{ open: boolean; x: number; y: number; item: R2BucketInfo | null }>({
@@ -316,7 +316,7 @@ function syncPublicAccess(updated: R2BucketInfo) {
         <thead><tr><th>{{ t('r2.table.bucket') }}</th><th>{{ t('r2.table.backend') }}</th><th>{{ t('common.team') }}</th><th></th></tr></thead>
         <tbody>
           <UiSkeletonRows v-if="cellResolving || (pending && !data)" :cols="4" />
-          <tr v-else-if="error"><td colspan="4" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton></td></tr>
+          <tr v-else-if="error"><td colspan="4" style="padding: 12px 14px"><UiErrorState :error="error" :retry="refresh" /></td></tr>
           <tr v-else-if="items.length === 0"><td colspan="4" class="muted" style="padding: 18px">{{ t('r2.empty') }}</td></tr>
           <UiNoMatchesRow v-else-if="filtered.length === 0" :colspan="4" @clear="query = ''" />
           <UiLinkRow v-for="b in filtered" :key="b.bucket_name" :to="`/r2/${encodeURIComponent(b.bucket_name)}/objects`" @contextmenu="openRowMenu($event, b)">
@@ -353,7 +353,7 @@ function syncPublicAccess(updated: R2BucketInfo) {
               </div>
               <output v-if="probeMessage" role="status" class="probe-out">{{ probeMessage }}</output>
             </template>
-            <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
+            <UiErrorInline v-if="createError" :error="createError" />
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" :disabled="action.pending.value || testing" @click="closeCreate">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value || testing">{{ t('common.create') }}</UiButton>
@@ -376,7 +376,7 @@ function syncPublicAccess(updated: R2BucketInfo) {
             <label>{{ t('r2.accessKeyId') }} <input v-model="remote.accessKeyId" class="inp mono" required autocomplete="off"></label>
             <label>{{ t('r2.secretAccessKey') }} <input v-model="remote.secretAccessKey" class="inp" required type="password" autocomplete="new-password"></label>
             <p class="dlg-hint">{{ t('r2.rotateHint') }}</p>
-            <p v-if="action.error.value" style="color: var(--err); font-size: 12.5px">{{ action.error.value }}</p>
+            <UiErrorInline v-if="action.error.value" :error="action.errorDetail?.value ?? action.error.value" />
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" :disabled="action.pending.value" @click="closeRotate">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ t('r2.testAndRotate') }}</UiButton>

@@ -75,10 +75,10 @@ const { data: detail, pending, error, refresh } = useLazyAsyncData(
     :active-cell="activeCell"
     :databases="databases?.databases"
     :databases-pending="databasesPending"
-    :databases-error="databasesError ? String(databasesError) : null"
+    :databases-error="databasesError"
     :detail="detail ?? null"
     :pending="pending"
-    :error="error ? String(error) : null"
+    :error="error"
     @refresh="refresh()"
     @refresh-databases="refreshDatabases()"
   />
