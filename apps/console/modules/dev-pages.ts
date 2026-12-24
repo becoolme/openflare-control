@@ -1,10 +1,15 @@
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { NuxtModule, NuxtPage } from 'nuxt/schema'
 
-const DEVELOPMENT_PAGE_PATHS = new Set(['/kit/api'])
+const DEVELOPMENT_PAGE_FILES = new Set([
+  resolve(dirname(fileURLToPath(import.meta.url)), '../app/pages/kit/api.vue'),
+])
 
 function removeDevelopmentPages(pages: NuxtPage[]) {
   for (let index = pages.length - 1; index >= 0; index--) {
-    if (DEVELOPMENT_PAGE_PATHS.has(pages[index]!.path)) pages.splice(index, 1)
+    const file = pages[index]!.file
+    if (file && DEVELOPMENT_PAGE_FILES.has(file)) pages.splice(index, 1)
   }
 }
 
