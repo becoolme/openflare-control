@@ -84,9 +84,15 @@ const updateState = {
   latest: ref<string | null>(null),
   failureKind: ref<'updater' | 'registry' | null>(null),
   failureCount: ref(0),
-  lastCheckFailed: computed(() => false),
-  noteSuccess: vi.fn(),
-  noteFailure: vi.fn(),
+  lastCheckFailed: computed(() => updateState.failureCount.value >= 2),
+  noteSuccess: vi.fn(() => {
+    updateState.failureCount.value = 0
+    updateState.failureKind.value = null
+  }),
+  noteFailure: vi.fn((kind: 'updater' | 'registry') => {
+    updateState.failureCount.value += 1
+    updateState.failureKind.value = kind
+  }),
 }
 
 const ButtonStub = { template: '<button v-bind="$attrs"><slot /></button>' }
@@ -278,6 +284,16 @@ describe('platform update UX', () => {
 
     expect(updateState.noteFailure).toHaveBeenCalledTimes(2)
     expect(page.get('[data-platform-update]').text()).toContain('last check failed')
+
+    mocks.check.mockResolvedValue({})
+    await page.get('[data-check-updates]').trigger('click')
+    await flushPromises()
+
+    expect(updateState.noteSuccess).toHaveBeenCalled()
+    expect(page.find('[data-update-check-failed]').exists()).toBe(false)
+    const cardText = page.get('[data-platform-update]').text()
+    expect(cardText).not.toContain('last check failed')
+    expect(cardText).toContain('up to date')
   })
 
   it('names an unreachable updater service instead of blaming the registry', async () => {

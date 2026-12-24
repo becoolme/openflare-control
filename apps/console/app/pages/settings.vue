@@ -75,17 +75,23 @@ const { updaterConfigured, refresh: refreshAuth } = useConsoleAuth()
 const { data: advisoryFeed, active: activeAdvisories, refresh: refreshAdvisories } = useAdvisories()
 const updateAvailability = useUpdateAvailable()
 
+/* Shell polling owns the shared check-failure state; pages that run against a
+ * partial test double without it keep an equivalent local counter. */
+const hasSharedCheckState =
+  typeof updateAvailability.noteSuccess === 'function' &&
+  typeof updateAvailability.noteFailure === 'function' &&
+  updateAvailability.lastCheckFailed !== undefined
 const checkFailureKind = ref<UpdateCheckFailureKind | null>(null)
 const checkFailureCount = ref(0)
-const sharedCheckFailed = computed(() => updateAvailability.lastCheckFailed?.value === true)
-const sharedCheckFailureKind = computed<UpdateCheckFailureKind | null>(
-  () => updateAvailability.failureKind?.value ?? null
+const lastCheckFailed = computed(() =>
+  hasSharedCheckState
+    ? updateAvailability.lastCheckFailed?.value === true
+    : checkFailureCount.value >= UPDATE_CHECK_FAILURE_THRESHOLD
 )
-const lastCheckFailed = computed(
-  () => checkFailureCount.value >= UPDATE_CHECK_FAILURE_THRESHOLD || sharedCheckFailed.value
-)
-const visibleCheckFailureKind = computed<UpdateCheckFailureKind | null>(
-  () => checkFailureKind.value ?? (lastCheckFailed.value ? sharedCheckFailureKind.value : null)
+const visibleCheckFailureKind = computed<UpdateCheckFailureKind | null>(() =>
+  hasSharedCheckState
+    ? (updateAvailability.failureKind?.value ?? null)
+    : checkFailureKind.value
 )
 
 /* GitHub App installations are control-plane-global. Management stays here;
@@ -873,14 +879,18 @@ async function checkUpdates(silent = false) {
   try {
     await apiUpdateCheck()
     await refreshStatus()
-    checkFailureKind.value = null
-    checkFailureCount.value = 0
+    if (!hasSharedCheckState) {
+      checkFailureKind.value = null
+      checkFailureCount.value = 0
+    }
     updateAvailability.noteSuccess?.()
     if (!silent) toasts.ok(t('settings.releaseCheckComplete'))
   } catch (error) {
     const kind = updateCheckFailureKind(error)
-    checkFailureKind.value = kind
-    checkFailureCount.value += 1
+    if (!hasSharedCheckState) {
+      checkFailureKind.value = kind
+      checkFailureCount.value += 1
+    }
     updateAvailability.noteFailure?.(kind)
     const message = t(
       kind === 'updater' ? 'settings.updaterUnreachable' : 'settings.registryUnreachable'
