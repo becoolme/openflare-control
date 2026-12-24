@@ -512,9 +512,9 @@ export function staticScopeRequirement(
     return anyOf(['observability:read'])
   }
 
-  // Plane-wide system administration: runtime settings inherit the `system`
-  // resource through pathScope; the on-demand retention prune and the
-  // public node-enrollment verification key are explicit system mappings.
+  // Plane-wide system administration: runtime settings and installation identity
+  // inherit the `system` resource through pathScope; the on-demand retention
+  // prune and public node-enrollment verification key are explicit mappings.
   if (
     segments.length === 4 &&
     segments[0] === 'api' &&

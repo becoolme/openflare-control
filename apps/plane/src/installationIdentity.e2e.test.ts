@@ -91,6 +91,9 @@ maybe('stable installation identity', () => {
     expect(second.rows).toHaveLength(1)
     expect(second.rows[0]?.installation_id).toBe(before)
     expect(second.rows[0]?.created_at).toEqual(first.rows[0]?.created_at)
+    await expect(
+      pool.query('insert into plane_installation_identity (id) values (2)')
+    ).rejects.toMatchObject({ code: '23514' })
 
     await expect(
       pool.query(
@@ -108,6 +111,8 @@ maybe('stable installation identity', () => {
   })
 
   it('is exposed as a read-only singleton with the same id on repeated reads', async () => {
+    expect((await api('/api/v1/system/installation', {})).status).toBe(401)
+
     const one = await api('/api/v1/system/installation')
     expect(one.status, JSON.stringify(one.body)).toBe(200)
     expect(one.body.data.installationId).toMatch(UUID)
@@ -118,9 +123,10 @@ maybe('stable installation identity', () => {
     expect(two.body.data).toEqual(one.body.data)
 
     const stored = await pool.query(
-      'select installation_id::text as installation_id from plane_installation_identity where id=1'
+      'select installation_id::text as installation_id, created_at from plane_installation_identity where id=1'
     )
     expect(one.body.data.installationId).toBe(stored.rows[0]?.installation_id)
+    expect(one.body.data.createdAt).toBe((stored.rows[0]?.created_at as Date).toISOString())
   })
 
   it('admits operator keys with system:read but not write-only or unrelated keys', async () => {
