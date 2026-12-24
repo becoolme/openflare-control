@@ -33,7 +33,7 @@ definePageMeta({
   nav: 'D1',
   crumbs: (r) => [{ label: 'storage', to: '/storage' }, { label: 'd1', to: '/d1' }, { label: paramText(r.params.db), dynamic: true }],
 })
-const { t } = useI18n()
+const { t, plural } = useI18n()
 const route = useRoute()
 const dbName = computed(() => String((route.params as { db?: string }).db))
 const { activeCell, resolving: cellResolving } = useCellSelection()
@@ -780,7 +780,7 @@ watch(activeCell, () => {
                 read: formatCount(stats.queries24h.rowsRead),
                 written: formatCount(stats.queries24h.rowsWritten),
               }) }}<template v-if="errorTotal(stats.queries24h)">
-                · <span style="color: var(--err)">{{ t('d1db.errorsCount', { count: formatCount(errorTotal(stats.queries24h)) }) }}</span></template>
+                · <span style="color: var(--err)">{{ plural('d1db.errorsCount', errorTotal(stats.queries24h), { count: formatCount(errorTotal(stats.queries24h)) }) }}</span></template>
             </template>
             <template v-else>{{ statsReportFoot }}</template>
           </UiMetricFoot>
@@ -883,14 +883,14 @@ watch(activeCell, () => {
       <div v-for="(s, si) in statements ?? []" :key="si" class="d1-stmt" :aria-label="t('d1db.statementResult', { number: si + 1 })">
         <div class="d1-stmt-h">
           <span v-if="statements!.length > 1" class="sec-t" style="font-size: 12.5px">{{ t('d1db.statementNumber', { number: si + 1 }) }}</span>
-          <span class="mono dim">{{ statementSummary(s, t) }}</span>
+          <span class="mono dim">{{ statementSummary(s) }}</span>
           <div style="flex: 1"></div>
           <template v-if="s.rows.length">
             <UiButton variant="secondary" size="sm" @click="exportResult(s, si, 'csv')">{{ t('d1db.exportCsv') }}</UiButton>
             <UiButton variant="secondary" size="sm" @click="exportResult(s, si, 'json')">{{ t('d1db.exportJson') }}</UiButton>
           </template>
         </div>
-        <div v-if="s.rows.length > MAX_ROWS" class="d1-trunc">{{ t('d1db.showingRows', { shown: MAX_ROWS, total: s.rows.length.toLocaleString('en-US') }) }}</div>
+        <div v-if="s.rows.length > MAX_ROWS" class="d1-trunc">{{ t('d1db.showingRows', { shown: MAX_ROWS, total: formatNumber(s.rows.length) }) }}</div>
         <div v-if="s.rows.length > 0" style="overflow-x: auto">
           <table class="tbl">
             <thead><tr><th v-for="c in s.cols" :key="c" class="mono">{{ c }}</th></tr></thead>

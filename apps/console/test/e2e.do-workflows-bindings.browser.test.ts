@@ -270,7 +270,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     const page = await openPage(`/durable-objects/Cart?workerId=${encodeURIComponent(shopId)}`)
     await expect.poll(() => page.locator('h1').textContent(), T).toBe('Cart')
     const main = page.locator('.pg-durable-objects')
-    await expect.poll(() => main.textContent(), T).toMatch(/1 worker\(s\) · 0 binding\(s\)/)
+    await expect.poll(() => main.textContent(), T).toMatch(/1 worker · 0 bindings/)
     const card = (label: string) =>
       main
         .locator('div')
@@ -290,9 +290,9 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     seedResourceSample(cellId, 'do', `${shopId}/Cart`, ms, { instances: 2, storageBytes: 6144 })
     await history.getByRole('button', { name: 'Refresh' }).click()
     // Storage is the default DO metric; Instances is one switch away
-    await expect.poll(() => history.textContent(), T).toMatch(/6\.0 KiB\s*Last sample · [^·]* UTC/)
+    await expect.poll(() => history.textContent(), T).toMatch(/6\.0 KiB\s*Last sample · \d/)
     await history.getByRole('combobox', { name: 'History metric' }).selectOption('instances')
-    await expect.poll(() => history.textContent(), T).toMatch(/\b2\s*Last sample · [^·]* UTC/)
+    await expect.poll(() => history.textContent(), T).toMatch(/\b2\s*Last sample · \d/)
 
     // Worker settings link
     await main.getByRole('link', { name: 'Worker settings' }).click()
@@ -1060,7 +1060,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     // d1
     let page = await openPage(`/d1/${d1Name}?tab=metrics`)
     let history = page.getByRole('region', { name: 'Resource history' })
-    await expect.poll(() => history.textContent(), T).toMatch(/12\.0 KiB\s*Last sample · [^·]* UTC/)
+    await expect.poll(() => history.textContent(), T).toMatch(/12\.0 KiB\s*Last sample · \d/)
     const metric = history.getByRole('combobox', { name: 'History metric' })
     expect(await metric.locator('option').allTextContents()).toEqual([
       'Size',
@@ -1070,7 +1070,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
       'Page size',
     ])
     await metric.selectOption('tableCount')
-    await expect.poll(() => history.textContent(), T).toMatch(/\b3\s*Last sample · [^·]* UTC/)
+    await expect.poll(() => history.textContent(), T).toMatch(/\b3\s*Last sample · \d/)
     // a newer sample in the same bucket replaces the older one; Refresh shows it
     seedResourceSample(cellId, 'd1', db!.database_id, ms + 1000, {
       sizeBytes: 16384,
@@ -1080,7 +1080,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
       pageSize: 4096,
     })
     await history.getByRole('button', { name: 'Refresh' }).click()
-    await expect.poll(() => history.textContent(), T).toMatch(/\b4\s*Last sample · [^·]* UTC/)
+    await expect.poll(() => history.textContent(), T).toMatch(/\b4\s*Last sample · \d/)
     await history.getByRole('combobox', { name: 'History period' }).selectOption('1h')
     // 24h = hourly rows; 1h = 5-minute rows
     await expect.poll(() => history.locator('tbody tr').count(), T).toBeLessThan(14)
@@ -1090,9 +1090,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     // workflow (partial sample is labelled)
     page = await openPage(`/workflows/order-flow?workerId=${encodeURIComponent(shopId)}`)
     history = page.getByRole('region', { name: 'Resource history' })
-    await expect
-      .poll(() => history.textContent(), T)
-      .toMatch(/\b5 · partial\s*Last sample · [^·]* UTC/)
+    await expect.poll(() => history.textContent(), T).toMatch(/\b5 · partial\s*Last sample · \d/)
     await history.getByRole('combobox', { name: 'History metric' }).selectOption('storageBytes')
     await expect.poll(() => history.textContent(), T).toMatch(/8\.8 KiB · partial/)
     await page.context().close()
@@ -1107,7 +1105,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     await expect.poll(() => stats.textContent(), T).toMatch(/7 objects\s*·\s*2\.0 KiB/)
     const scan = await cell.waitFor((op) => op.kind === 'R2_STATS')
     expect(scan.payload).toMatchObject({ tenantId: team })
-    await expect.poll(() => history.textContent(), T).toMatch(/\b7\s*Last sample · [^·]* UTC/)
+    await expect.poll(() => history.textContent(), T).toMatch(/\b7\s*Last sample · \d/)
     await history.getByRole('combobox', { name: 'History metric' }).selectOption('sizeBytes')
     await expect.poll(() => history.textContent(), T).toMatch(/2\.0 KiB\s*Last sample/)
     await history.getByRole('button', { name: 'Refresh' }).click()

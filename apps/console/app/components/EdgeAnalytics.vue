@@ -11,6 +11,7 @@ export type AnalyticsRow = {
 }
 </script>
 <script setup lang="ts">
+import { formatDate, formatNumber } from '~/utils/format'
 import { useI18n } from '~/composables/useI18n'
 const { t } = useI18n()
 const tr = (key: string) => t('edge.' + key)
@@ -29,7 +30,7 @@ const timeline = computed(() => {
   return Array.from({ length: props.hours }, (_, i) => {
     const time = end - (props.hours - i - 1) * step
     const row = points.get(time)
-    const label = new Date(time).toLocaleString() + ' · ' + tr('hits') + ' ' + (row?.hits ?? 0)
+    const label = formatDate(time) + ' · ' + tr('hits') + ' ' + (row?.hits ?? 0)
     return { time, row, label }
   })
 })
@@ -51,7 +52,7 @@ function display(r: AnalyticsRow) {
     <div class="totals">
       <div v-for="metric in metrics" :key="metric"
         ><span><i :class="metric" />{{ tr(metric) }}</span
-        ><strong>{{ hourly.reduce((n, r) => n + r[metric], 0).toLocaleString() }}</strong></div
+        ><strong>{{ formatNumber(hourly.reduce((n, r) => n + r[metric], 0)) }}</strong></div
       >
     </div>
     <section
@@ -69,7 +70,7 @@ function display(r: AnalyticsRow) {
       </div>
       <div class="ends muted"
         ><span v-for="point in timeline.slice(0, 1).concat(timeline.slice(-1))" :key="point.time">{{
-          new Date(point.time).toLocaleString(undefined, {
+          formatDate(point.time, {
             month: 'short',
             day: 'numeric',
             hour: 'numeric',
@@ -81,7 +82,7 @@ function display(r: AnalyticsRow) {
       <section v-for="group in groups" :key="group.kind">
         <strong>{{ tr('top' + group.kind) }}</strong>
         <div v-for="row in group.items" :key="row.key" class="ranking">
-          <span>{{ display(row) }}</span><b>{{ row.hits.toLocaleString() }}</b>
+          <span>{{ display(row) }}</span><b>{{ formatNumber(row.hits) }}</b>
           <i :style="{ width: (100 * row.hits) / (group.items[0]?.hits || 1) + '%' }" />
         </div>
       </section>

@@ -1201,16 +1201,20 @@ The console Settings page labels each stage with its real service impact
 instead of hiding behind a single progress bar.
 
 If any post-checkout stage fails, the updater attempts **one automatic
-rollback**: it checks out the previous release tag, re-pins
-`OPENFLARE_IMAGE_TAG`, and reconciles back to the previous (still local,
-immutable) images. Rollback is symmetric because the git checkout restore
-covers compose file, config templates and image pin together. Two honest
-caveats:
+rollback**: it first compares the plane schema between the two releases and
+refuses — without changing the deployment further and pointing at the
+pre-upgrade backup — when the schema changed or cannot be compared; otherwise
+it checks out the previous release tag, re-pins `OPENFLARE_IMAGE_TAG`, and
+reconciles back to the previous (still local, immutable) images. Rollback is
+symmetric because the git checkout restore covers compose file, config
+templates and image pin together. Two honest caveats:
 
 - rollback of the plane relies on the project's additive-only schema
-  convention (old binary tolerates a newer, strictly additive schema). A
-  release that breaks this convention must say so in its release notes and
-  disable in-panel upgrades to it.
+  convention (old binary tolerates a newer, strictly additive schema).
+  Automatic rollback refuses when `apps/plane/src/schema.sql` differs between
+  the releases or when the comparison cannot be made, matching the
+  operator-triggered path; a release that breaks the convention must still
+  say so in its release notes and disable in-panel upgrades to it.
 - if the rollback itself fails, the job says so explicitly and the Postgres
   backup in the `updater-state` volume is the recovery point. A backup is a
   data recovery tool, not an availability mechanism: the correct posture is

@@ -27,7 +27,7 @@ interface StepUpVerified {
 }
 
 const { current, waiting, confirm: confirmStepUp, cancel } = useStepUp()
-const { t } = useI18n()
+const { t, plural } = useI18n()
 const method = ref<SecondFactorMethod>('totp')
 const code = ref('')
 const busy = ref(false)
@@ -158,9 +158,7 @@ function dismiss() {
         >{{ error }}</p
       >
       <p v-if="waiting" class="dlg-hint" style="margin: 0">{{
-        t(waiting === 1 ? 'stepUpDialog.waiting.one' : 'stepUpDialog.waiting.other', {
-          count: waiting,
-        })
+        plural('stepUpDialog.waiting', waiting)
       }}</p>
       <div class="dlg-acts">
         <UiButton

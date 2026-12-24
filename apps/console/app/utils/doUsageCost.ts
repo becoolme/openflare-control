@@ -1,3 +1,5 @@
+import { formatNumber } from './format'
+
 export const CLOUDFLARE_DO_COST = {
   memoryGb: 0.125,
   websocketMessagesPerRequest: 20,
@@ -90,10 +92,10 @@ export function calculateDoUsageCost(input: DoUsageCostInput): DoUsageCost {
 }
 
 export function formatUsd(value: number): string {
-  return new Intl.NumberFormat('en-US', {
+  return formatNumber(value, {
     style: 'currency',
     currency: 'USD',
     minimumFractionDigits: 2,
     maximumFractionDigits: Math.abs(value) < 1 ? 4 : 2,
-  }).format(value)
+  })
 }

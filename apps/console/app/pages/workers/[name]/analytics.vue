@@ -3,7 +3,12 @@
  * page reads the plane's rolled-up view for the worker's routed hostnames. */
 import { paramText } from '~/utils/routeParam'
 import type { TrafficAnalytics } from '~/types/generated/plane-openapi.v1'
-import { DEFAULT_METRIC_RANGE, METRIC_RANGES, type MetricRange } from '~/utils/metricRanges'
+import {
+  DEFAULT_METRIC_RANGE,
+  METRIC_RANGES,
+  metricRangeLabel,
+  type MetricRange,
+} from '~/utils/metricRanges'
 import { formatBytes, formatCount, exactBytes, exactCount } from '~/utils/format'
 import { useI18n } from '~/composables/useI18n'
 
@@ -115,7 +120,7 @@ const errorRequests = computed(() => data.value?.totals.requestsByStatus['5xx'] 
 /** A reload is running while the previous selection's data stays on screen. */
 const updating = computed(() => pending.value && !!data.value)
 const rangeLabel = computed(
-  () => METRIC_RANGES.find((r) => r.key === loadedRange.value)?.label ?? loadedRange.value
+  () => (loadedRange.value ? metricRangeLabel(loadedRange.value) : '')
 )
 </script>
 
@@ -126,7 +131,7 @@ const rangeLabel = computed(
         <option v-for="host in hostnames" :key="host" :value="host">{{ host }}</option>
       </UiSelect>
       <UiSelect v-model="range" :disabled="pending" :aria-label="t('worker.analytics.rangeAria')">
-        <option v-for="r in METRIC_RANGES" :key="r.key" :value="r.key">{{ r.label }}</option>
+        <option v-for="r in METRIC_RANGES" :key="r.key" :value="r.key">{{ metricRangeLabel(r.key) }}</option>
       </UiSelect>
     </div>
 

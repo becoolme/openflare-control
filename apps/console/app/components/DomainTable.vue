@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 /**
  * Shared hostname/domain table for Workers and standalone apps. The page or
  * wrapper owns fetching, validation and mutations; this component renders the
@@ -372,7 +373,7 @@ const hasUnlistedDefault = computed(
                   }}<template v-if="row.verificationExpiresAt">
                     {{
                       t('appDomains.validUntil', {
-                        date: new Date(row.verificationExpiresAt).toLocaleString(),
+                        date: formatDate(row.verificationExpiresAt),
                       })
                     }}</template
                   >
@@ -475,7 +476,7 @@ const hasUnlistedDefault = computed(
                         >{{ t('worker.hostnames.provesOwnership') }}
                         <template v-if="row.verificationExpiresAt">{{
                           t('worker.hostnames.validUntil', {
-                            date: new Date(row.verificationExpiresAt).toLocaleString(),
+                            date: formatDate(row.verificationExpiresAt),
                           })
                         }}</template></td
                       >

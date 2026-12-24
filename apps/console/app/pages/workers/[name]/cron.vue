@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick } from 'vue'
+import { formatDate } from '~/utils/format'
 import { paramText } from '~/utils/routeParam'
 import { useI18n } from '~/composables/useI18n'
 /** Cron triggers of the active version. Run history lives in Logs (kind=cron);
@@ -9,7 +10,7 @@ definePageMeta({
   nav: 'Workers',
   crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: paramText(r.params.name), dynamic: true, to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'cron' }],
 })
-const { t } = useI18n()
+const { t, plural } = useI18n()
 const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))
 const { detail, refresh } = useWorkerDetail(name)
@@ -99,7 +100,7 @@ watch(triggers, (list) => void loadNext(list), { immediate: true })
 watch(() => [worker.value?.workerId, activeCell.value], () => void loadLast(), { immediate: true })
 onMounted(() => void refresh())
 
-const fmt = (v: string | number | null | undefined) => (v ? new Date(v).toLocaleString() : '—')
+const fmt = (v: string | number | null | undefined) => (v ? formatDate(v) : '—')
 
 /* ------------------------------------------------------------------ */
 /* Run now — manual trigger (test-scheduled).                          */
@@ -295,7 +296,7 @@ async function confirmScheduleRun(trigger: Trigger) {
   <section class="card" style="padding: 0">
     <div class="card-h">
       <span class="sec-t">{{ t('worker.cron.title') }}</span>
-      <span class="mono dim" style="font-size: 12px">{{ t(triggers.length === 1 ? 'worker.cron.scheduleOne' : 'worker.cron.scheduleMany', { count: triggers.length }) }}</span>
+      <span class="mono dim" style="font-size: 12px">{{ plural('worker.cron.schedule', triggers.length) }}</span>
       <UiButton class="card-h-acts" variant="secondary" size="sm" :to="logsLink()">{{ t('worker.cron.viewInLogs') }}</UiButton>
     </div>
     <div v-if="!activeVersion" class="muted" style="padding: 16px">{{ t('worker.cron.noActiveVersion') }}</div>
