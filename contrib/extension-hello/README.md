@@ -21,7 +21,11 @@ What it does:
   `greeting` key, any text);
 - long-polls the plane event watch with a cursor;
 - serves one HTML page at its `manifest.ui.basePath`, `/ext/hello`, plus
-  `/healthz`.
+  `/healthz`;
+- optionally registers that page as a console page (`ui.baseUrl`) and then
+  verifies the plane-signed `X-OpenFlare-Identity` header on every request,
+  showing the signed-in user. It also serves `/ext/hello/api/me` (the verified
+  identity as JSON) and `POST /ext/hello/api/echo` for console pages.
 
 ## Run it
 
@@ -57,11 +61,12 @@ PLANE_URL=http://127.0.0.1:8787 EXTENSION_TOKEN=ofk_... \
   pnpm --filter openflare-extension-hello start
 ```
 
-| Variable          | Default                 | Purpose                                 |
-| ----------------- | ----------------------- | --------------------------------------- |
-| `PLANE_URL`       | `http://127.0.0.1:8787` | Plane base URL                          |
-| `EXTENSION_TOKEN` | required                | `ofk_` credential bound to id `hello`   |
-| `EXTENSION_PORT`  | `8080`                  | Port of the extension's own HTTP server |
+| Variable                | Default                 | Purpose                                                                      |
+| ----------------------- | ----------------------- | ---------------------------------------------------------------------------- |
+| `PLANE_URL`             | `http://127.0.0.1:8787` | Plane base URL                                                               |
+| `EXTENSION_TOKEN`       | required                | `ofk_` credential bound to id `hello`                                        |
+| `EXTENSION_PORT`        | `8080`                  | Port of the extension's own HTTP server                                      |
+| `EXTENSION_UI_BASE_URL` | unset                   | Internal URL the console proxies `/ext/hello/*` to; enables the console page |
 
 The new `ext.hello.greeting` feature starts off. Enable it from the console's
 feature settings or with the management API (`revision` is the feature's
@@ -79,9 +84,24 @@ refresh.
 
 ## The UI page
 
-The console does not render extension pages in this release. The page is
-served by the extension's own HTTP server under the path it declares as
-`manifest.ui.basePath`; open it on the extension's port.
+Without `EXTENSION_UI_BASE_URL` the page is a public status page served by the
+extension's own HTTP server under `manifest.ui.basePath`; open it on the
+extension's port.
+
+With `EXTENSION_UI_BASE_URL` set to an address the console server can reach on
+the internal network (for example
+`http://extension-hello:8080/ext/hello/`), the extension registers it as
+`ui.baseUrl`. The console then lists **Hello** under **Extensions** in its side
+navigation and serves `/ext/hello/` itself, proxying each request here with a
+fresh `X-OpenFlare-Identity` header. The extension verifies that header
+against the plane's public keys (`src/identity.ts`, no dependencies): the
+signature, issuer, audience `hello`, expiry and claim shapes. It refetches the
+key document once when it sees an unknown key id. Requests without a valid
+identity get `401`, so in this mode the page is only reachable through the
+console.
+
+The `ext.hello.greeting` feature gates the console route `/ext/hello/` and the
+nav entry: while it is off, the console redirects to its feature-disabled page.
 
 ## Reference
 
