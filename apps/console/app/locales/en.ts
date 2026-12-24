@@ -500,17 +500,15 @@ export const en = {
   'signIn.error.consoleUnreachable':
     'The console is unreachable. Check your connection and try again.',
   'signIn.passkey.unavailable': 'Passkeys are not configured on this control plane.',
-  'signIn.passkey.setup':
-    "Passkeys are off because the control plane does not know the console's address. If everyone opens the console at the address below, add this line to the host's .env file and recreate the plane container.",
+  'signIn.passkey.setup': 'Passkeys are not enabled on this installation. Ask your administrator.',
   'signIn.passkey.insecure':
     'Passkeys need a secure page. Open the console over https://, or on localhost for development.',
   'signIn.passkey.unsupported': 'This browser does not support passkeys.',
-  'signIn.passkey.wrongOrigin':
-    'Passkeys work on {origin} (CONSOLE_PUBLIC_ORIGIN). Open the console there to use them.',
+  'signIn.passkey.wrongOrigin': 'Passkeys work on {origin}. Open the console there to use them.',
   'signIn.passkey.errorDismissed': 'The passkey prompt was dismissed or timed out.',
   'signIn.passkey.errorAlreadyHeld': 'This authenticator already holds a passkey for this account.',
   'signIn.passkey.errorSecurity':
-    'The browser refused this site for passkeys. Check CONSOLE_PUBLIC_ORIGIN matches the address in the address bar.',
+    'The browser refused this site for passkeys. Open the console at the address configured for passkeys.',
   'signIn.passkey.errorCancelled': 'The passkey prompt was cancelled.',
   'signIn.passkey.errorFailed': 'The passkey prompt failed.',
   'signIn.passkey.errorStart': 'Could not start the passkey check.',
@@ -813,7 +811,7 @@ export const en = {
   'workers.workers': 'workers',
   'workers.templateTitle': 'Start from a template',
   'workers.templateSubtitle': 'creates a real, deployed worker',
-  'workers.templateUnavailable': 'Cell {cell} lacks {missing}',
+  'workers.templateUnavailable': 'Not available on this cell. Ask your administrator.',
   'workers.template.hello.title': 'Hello World',
   'workers.template.hello.blurb': 'fetch handler · plain text',
   'workers.template.json.title': 'JSON API',
@@ -3461,7 +3459,7 @@ export const en = {
   'logsExplorer.privacyHint':
     'URL query values are redacted and request headers are limited to a fixed allowlist before storage. Request bodies are only stored when the worker enables masked capture; sensitive values are replaced with [REDACTED] before storage.',
   'logsExplorer.ipHint':
-    'IP and country require [ingress.clientIp] in the cell configuration; values may be privacy-truncated by the plane.',
+    'IP and country are available only when this installation enables client IP capture.',
   'logsExplorer.meta.ip': 'IP {value}',
   'logsExplorer.meta.country': 'country {value}',
   'logsExplorer.meta.asn': 'ASN {value}',
@@ -3489,9 +3487,6 @@ export const en = {
   'hosts.loadFailed':
     'Could not load host metrics. Check the cell or plane is reachable, then retry.',
   'hosts.lastKnown': 'Showing last known data.',
-  'hosts.emptyBefore':
-    'No host samples yet. Cells report host metrics every minute; the plane host only when',
-  'hosts.emptyAfter': '.',
   'hosts.memory': 'Memory',
   'hosts.disk': 'disk',
   'hosts.diskPerMount': 'Disk (per mount)',
@@ -3669,16 +3664,9 @@ export const en = {
   'audit.requestEvent': 'request {request} · event {id}',
   'apps.compute': 'Compute',
   'apps.title': 'Apps',
-  'apps.subtitleBefore':
-    'Apps run as long-lived services with their own domains, variables and volumes. Containers a worker declares with',
-  'apps.subtitleAfter': "are on that worker's Containers tab.",
   'apps.registryCredentials': 'Registry credentials',
   'apps.newApp': 'New app',
-  'apps.unavailableTitle': 'Apps are not available on this cell',
-  'apps.unavailableBefore': 'Cell',
-  'apps.unavailableMiddle': 'does not run standalone apps.',
-  'apps.unavailableAfter': 'can still declare containers with',
-  'apps.unavailableEnd': '.',
+  'apps.unavailableTitle': 'Apps are not enabled on this cell',
   'apps.workersLink': 'Workers',
   'apps.unsupportedTitle': 'This control plane does not list apps yet',
   'apps.unsupportedBody': 'Apps will appear here once the plane is updated.',
@@ -3753,9 +3741,6 @@ export const en = {
 
   'worker.containers.loading': 'Loading containers…',
   'worker.containers.notEnabledTitle': 'Containers are not enabled on this cell',
-  'worker.containers.notEnabledBefore': 'Cell',
-  'worker.containers.notEnabledAfter':
-    'does not report the containers capability, so container classes declared by this worker do not run here.',
   'worker.containers.noContainersTitle': 'No containers declared',
   'worker.containers.noContainersBefore':
     'The active version of this worker declares no container classes. Add a',
@@ -4242,8 +4227,7 @@ export const en = {
   'appDeployments.checkingAccess': 'Checking write access…',
   'appDeployments.buildSettingsError': 'Could not load image build settings: {error}',
   'appDeployments.checkingBuilds': 'Checking image build availability…',
-  'appDeployments.buildsDisabled':
-    'Image builds are disabled on this control plane ({flag}), so upload deployments are refused.',
+  'appDeployments.buildsDisabled': 'Image builds are not enabled on this installation.',
   'appDeployments.subtitle': 'each spec change creates one; roll back to redeploy an earlier spec',
   'appDeployments.deployment': 'Deployment',
   'appDeployments.causeHeader': 'Cause',
@@ -4764,17 +4748,12 @@ export const en = {
   'appsNew.selectCellTeamCompose': 'Select a cell and team before reviewing a compose file.',
   'appsNew.buildAvailabilityLoadFailed': 'Image build availability could not be loaded: {error}',
   'appsNew.checkingBuildAvailability': 'Checking image build availability…',
-  'appsNew.buildsDisabled': 'Image builds are disabled on this control plane ({flag}).',
-  'appsNew.uploadBuildsDisabled':
-    'Image builds are disabled on this control plane ({flag}). Use {command} once an operator enables builds.',
-  'appsNew.githubBuildsDisabled': 'GitHub imports are refused until an operator enables builds.',
-  'appsNew.operatorEnableBuilds': 'Operator command:',
-  'appsNew.buildsDocsLink': 'Image build setup docs',
+  'appsNew.buildsDisabled': 'Image builds are not enabled on this installation.',
+  'appsNew.uploadBuildsDisabled': 'Image builds are not enabled on this installation.',
+  'appsNew.githubBuildsDisabled': 'GitHub imports are unavailable until image builds are enabled.',
   'appsNew.uploadDropHint':
     'Drop a project folder, a {zip} or a {tarGz}: the console packs the build context, uploads it with progress and shows the build logs. Larger projects can use the CLI command below.',
   'appsNew.uploadsClosedUntilKnown': 'Uploads stay closed until availability is known.',
-  'appsNew.uploadDisabledCommandReference':
-    'The command is shown for reference but will be refused until an operator enables builds.',
   'appsNew.uploadRunsAgainst': 'Runs against cell {cell} and team {team}.',
   'appsNew.openUploadPanel': 'Open the upload panel',
   'appsNew.createdHeading': '{name} created',
@@ -5116,8 +5095,7 @@ export const en = {
   'workerObservability.captureLabel': 'Record masked request bodies in logs',
   'workerObservability.captureNote':
     'Off by default. When on, a masked copy of POST/PUT/PATCH/DELETE bodies (JSON, form and text, up to the size bound below) is stored on the invocation record with sensitive values replaced by {redacted}.',
-  'workerObservability.instanceOff':
-    'Request body capture is turned off for this instance by the operator ({setting}), so it cannot be enabled here.',
+  'workerObservability.instanceOff': 'Request body capture is turned off for this instance.',
   'workerObservability.confirmAria': 'Confirm request body capture',
   'workerObservability.confirmBody':
     'Enable request body capture for this worker? Masked request bodies will be stored in the logs for {retention}. Sensitive values are replaced with {redacted} before storage, but the rest of each body is stored as it was sent.',
@@ -6239,8 +6217,8 @@ export const en = {
   'aePage.capabilitiesFailed': 'Could not load cell capabilities.',
   'aePage.availabilityUnknown': 'Analytics Engine availability is unknown: {error}',
   'aePage.checking': 'Checking Analytics Engine availability…',
-  'aePage.notEnabled': 'Analytics Engine is not enabled on the active cell.',
-  'aePage.requiresCapability': 'The page requires the cell capability {capability}.',
+  'aePage.notEnabled': 'Analytics Engine is not enabled.',
+  'aePage.requiresCapability': 'The active cell must report the {capability} capability.',
   'aePage.dataset': 'Dataset',
   'aePage.declaredBy': 'Declared by your Workers:',
   'aePage.boundBy': 'Bound by {workers}',
@@ -6424,7 +6402,7 @@ export const en = {
   'publicTcp.title': 'Public TCP access',
   'publicTcp.subtitle': "off by default · plain TCP on the cell's IP, no TLS termination",
   'publicTcp.notOffered':
-    'This cell does not offer public TCP. On the host, run {command} and reload this page.',
+    'Public TCP access is not enabled on this installation. Ask your administrator.',
   'publicTcp.copyUrl': 'Copy URL',
   'publicTcp.openToInternet': 'open to internet',
   'publicTcp.makeInternal': 'Make internal',
@@ -7035,6 +7013,30 @@ export const en = {
   'workers.copyVersionId': 'Copy version ID',
   'deployments.copyVersionId': 'Copy version ID',
   'deployments.copyCreatorId': 'Copy creator ID',
+  'operatorSetup.notEnabled':
+    'This feature is not enabled on this installation. Ask your administrator.',
+  'operatorSetup.docsLink': 'Setup guide',
+  'operatorSetup.details': 'Operator details',
+  'operatorSetup.imageBuildsFlag':
+    'OF_IMAGE_BUILDS_DISABLED is set in the plane environment and disables image builds on every cell.',
+  'hosts.empty': 'No host samples yet.',
+  'hosts.emptyAdmin':
+    'Cells report host metrics every minute. Add {setting} to the plane environment to include the plane host.',
+  'logsExplorer.ipHintAdmin':
+    'The cell configuration needs an [ingress.clientIp] section; values may be privacy-truncated by the plane.',
+  'apps.subtitle': 'Apps run as long-lived services with their own domains, variables and volumes.',
+  'apps.unavailableAdmin': 'Cell {cell} does not report the standaloneContainers capability.',
+  'publicTcp.notOfferedAdmin': 'On the host, run {command} and reload this page.',
+  'worker.containers.notEnabledAdmin':
+    'Cell {cell} does not report the containers capability, so container classes declared by this worker do not run here.',
+  'workerObservability.instanceOffAdmin':
+    'The plane environment sets {setting}; remove it or set it to allow to let Workers opt in.',
+  'signIn.passkey.setupAdmin': 'Plane environment variable:',
+  'gitInstallations.preferAppHint':
+    'Prefer the GitHub App flow above: it creates or connects the App and stores its credentials for you. Add a manual installation only when you manage its credentials yourself.',
+  'gitInstallations.secretRefHint':
+    'A secret reference names a server-side file (file:/path) or an environment-sourced file (env-file:NAME) that holds the credential; never paste the secret itself.',
+  'workers.templateUnavailableAdmin': 'Cell {cell} lacks {missing}.',
 } as const
 
 export type ConsoleMessages = typeof en

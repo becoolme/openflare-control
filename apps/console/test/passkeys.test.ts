@@ -51,7 +51,7 @@ describe('passkeySupport', () => {
     )
   })
 
-  it('points at CONSOLE_PUBLIC_ORIGIN when the console is opened elsewhere', () => {
+  it('names the configured origin when the console is opened elsewhere', () => {
     const result = passkeySupport(configured, { ...secure, origin: 'https://10.0.0.5' })
     expect(result).toEqual({
       ok: false,
@@ -59,7 +59,7 @@ describe('passkeySupport', () => {
       origin: 'https://console.example.com',
     })
     expect(passkeySupportText(result, (key, params) => translate('en', key, params))).toBe(
-      'Passkeys work on https://console.example.com (CONSOLE_PUBLIC_ORIGIN). Open the console there to use them.'
+      'Passkeys work on https://console.example.com. Open the console there to use them.'
     )
   })
 
@@ -143,8 +143,10 @@ describe('passkeyErrorMessage', () => {
     expect(passkeyErrorMessage(named('InvalidStateError'))).toContain('already holds')
   })
 
-  it('points a security error at CONSOLE_PUBLIC_ORIGIN', () => {
-    expect(passkeyErrorMessage(named('SecurityError'))).toContain('CONSOLE_PUBLIC_ORIGIN')
+  it('points a security error at the configured passkey address without naming server settings', () => {
+    const message = passkeyErrorMessage(named('SecurityError'))
+    expect(message).toContain('address configured for passkeys')
+    expect(message).not.toContain('CONSOLE_PUBLIC_ORIGIN')
   })
 
   it('keeps any other message', () => {

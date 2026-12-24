@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import OperatorSetup from '~/components/OperatorSetup.vue'
 /** Worker `[observability]` settings editor: log collection gates, head
  * sampling, and the opt-in masked request body capture toggle. Enabling
  * body capture requires an explicit confirmation because masked bodies are
  * stored in the logs for the instance retention period. */
 import { useI18n } from '~/composables/useI18n'
+import { OPERATOR_DOCS } from '~/utils/operatorDocs'
 const props = defineProps<{ configured?: Record<string, unknown> | null }>()
 const emit = defineEmits<{ change: [Record<string, unknown>]; validity: [boolean] }>()
 const { t, plural } = useI18n()
@@ -162,9 +164,20 @@ function cancelEnable() {
       <p class="muted obs-note">
         {{ t('workerObservability.captureNote', { redacted: '[REDACTED]' }) }}
       </p>
-      <p v-if="captureDisabledByInstance" class="obs-instance-off" role="note">
-        {{ t('workerObservability.instanceOff', { setting: 'PLANE_LOGS_REQUEST_BODY=off' }) }}
-      </p>
+      <div v-if="captureDisabledByInstance" class="obs-instance-off" role="note">
+        <OperatorSetup
+          :docs="OPERATOR_DOCS.requestBodyCapture"
+          message-key="workerObservability.instanceOff"
+        >
+          <p class="muted" style="margin: 0; font-size: 12px">
+            {{
+              t('workerObservability.instanceOffAdmin', {
+                setting: 'PLANE_LOGS_REQUEST_BODY=off',
+              })
+            }}
+          </p>
+        </OperatorSetup>
+      </div>
       <div
         v-if="pendingEnable"
         class="obs-confirm"

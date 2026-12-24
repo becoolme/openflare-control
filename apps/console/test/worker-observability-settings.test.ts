@@ -12,7 +12,12 @@ vi.stubGlobal('onMounted', onMounted)
 vi.stubGlobal('onBeforeUnmount', onBeforeUnmount)
 
 const api = vi.fn()
+const principal = ref<{ kind: 'admin' | 'member'; login: string } | null>(null)
 vi.stubGlobal('consoleApi', api)
+vi.stubGlobal('useConsoleAuth', () => ({
+  principal,
+  legacyBasicAuth: ref(false),
+}))
 
 async function flush() {
   for (let index = 0; index < 12; index++) await Promise.resolve()
@@ -27,6 +32,7 @@ const stubs = {
 describe('worker observability settings', () => {
   beforeEach(() => {
     api.mockReset()
+    principal.value = null
   })
 
   it('requires confirmation naming the retention period before enabling body capture', async () => {
@@ -106,6 +112,22 @@ describe('worker observability settings', () => {
 
     const toggle = wrapper.find<HTMLInputElement>('input[aria-label="Request body capture"]')
     expect((toggle.element as HTMLInputElement).disabled).toBe(true)
-    expect(wrapper.text()).toContain('PLANE_LOGS_REQUEST_BODY=off')
+    expect(wrapper.text()).toContain('Request body capture is turned off for this instance.')
+    expect(wrapper.text()).not.toContain('PLANE_LOGS_REQUEST_BODY=off')
+    expect(wrapper.get('[data-operator-docs-link]').attributes('href')).toBe(
+      'https://docs.openflare.app/guides/console-setup/#request-body-capture'
+    )
+  })
+
+  it('lets an administrator expand the instance setting when capture is off', async () => {
+    principal.value = { kind: 'admin', login: 'admin' }
+    api.mockResolvedValue({ requestBody: 'off', logRetentionDays: 7 })
+    const wrapper = mount(WorkerObservabilitySettings, {
+      props: { configured: null },
+      global: { components: stubs },
+    })
+    await flush()
+    const details = wrapper.get('[data-operator-admin-details]')
+    expect(details.text()).toContain('PLANE_LOGS_REQUEST_BODY=off')
   })
 })

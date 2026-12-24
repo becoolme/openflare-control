@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import OperatorSetup from '~/components/OperatorSetup.vue'
 import { onBeforeUnmount } from 'vue'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { useI18n } from '~/composables/useI18n'
+import { OPERATOR_DOCS } from '~/utils/operatorDocs'
 
 definePageMeta({
   nav: 'Analytics',
@@ -202,7 +204,12 @@ async function run() {
       <p class="muted">{{ t('aePage.availabilityUnknown', { error: String(capabilitiesError) }) }} <UiButton size="sm" style="margin-left:10px" :disabled="capabilitiesPending" @click="retryCapabilities">{{ t('common.retry') }}</UiButton></p>
     </section>
     <section v-else-if="capabilitiesLoading" class="card" style="padding:18px" data-testid="ae-capabilities-loading"><strong>{{ t('aePage.checking') }}</strong><UiSkeleton :lines="2" style="margin-top:12px" /></section>
-    <section v-else-if="!enabled" class="card" style="padding:18px"><strong>{{ t('aePage.notEnabled') }}</strong><p class="muted"><I18nText keypath="aePage.requiresCapability"><template #capability><span class="mono">analyticsEngine=true</span></template></I18nText></p></section>
+    <section v-else-if="!enabled" class="card" style="padding:18px;display:flex;flex-direction:column;gap:8px" data-ae-not-enabled>
+      <strong>{{ t('aePage.notEnabled') }}</strong>
+      <OperatorSetup :docs="OPERATOR_DOCS.analyticsEngine">
+        <p class="muted" style="margin:0"><I18nText keypath="aePage.requiresCapability"><template #capability><span class="mono">analyticsEngine=true</span></template></I18nText></p>
+      </OperatorSetup>
+    </section>
     <template v-else>
       <section class="card" style="padding:14px;display:flex;flex-direction:column;gap:10px">
         <label style="display:flex;gap:8px;align-items:center">{{ t('aePage.dataset') }} <input v-model="dataset" class="mono" list="ae-declared-datasets" style="max-width:260px"></label>

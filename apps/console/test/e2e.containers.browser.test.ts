@@ -891,7 +891,9 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     // than sampling a still-loading state
     await expect
       .poll(
-        async () => (await cron.isDisabled()) && (await cron.innerText()).includes('lacks cron'),
+        async () =>
+          (await cron.isDisabled()) &&
+          (await cron.innerText()).includes('Not available on this cell'),
         T
       )
       .toBe(true)

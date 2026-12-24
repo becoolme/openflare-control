@@ -459,17 +459,15 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'signIn.error.expired': '登入已過期，請重新登入。',
   'signIn.error.consoleUnreachable': '無法連線控制台，請檢查網路連線後重試。',
   'signIn.passkey.unavailable': '此控制平面尚未設定通行密鑰。',
-  'signIn.passkey.setup':
-    '通行密鑰未啟用，因為控制平面不知道控制台的存取位址。如果大家都透過下面的位址開啟控制台，請將這一行加入主機的 .env 檔案，然後重新建立控制平面容器。',
+  'signIn.passkey.setup': '此安裝未啟用通行密鑰。請聯絡管理員。',
   'signIn.passkey.insecure':
     '通行密鑰需要安全頁面。請透過 https:// 開啟控制台，或在開發環境使用 localhost。',
   'signIn.passkey.unsupported': '此瀏覽器不支援通行密鑰。',
-  'signIn.passkey.wrongOrigin':
-    '通行密鑰只能在 {origin}（CONSOLE_PUBLIC_ORIGIN）上使用。請在該地址開啟控制台。',
+  'signIn.passkey.wrongOrigin': '通行密鑰只能在 {origin} 上使用。請在該地址開啟控制台。',
   'signIn.passkey.errorDismissed': '通行密鑰提示已被關閉或超時。',
   'signIn.passkey.errorAlreadyHeld': '此身分驗證器已為該帳戶儲存了通行密鑰。',
   'signIn.passkey.errorSecurity':
-    '瀏覽器拒絕了對通行密鑰的網站存取。請確認 CONSOLE_PUBLIC_ORIGIN 與位址列中的地址一致。',
+    '瀏覽器拒絕了對通行密鑰的網站存取。請在與通行密鑰設定一致的地址開啟控制台。',
   'signIn.passkey.errorCancelled': '通行密鑰提示已取消。',
   'signIn.passkey.errorFailed': '通行密鑰提示失敗。',
   'signIn.passkey.errorStart': '無法開始通行密鑰驗證。',
@@ -757,7 +755,7 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'workers.workers': 'Worker',
   'workers.templateTitle': '從模板開始',
   'workers.templateSubtitle': '建立並部署一個真實 Worker',
-  'workers.templateUnavailable': '單元 {cell} 缺少 {missing}',
+  'workers.templateUnavailable': '此單元上無法使用。請聯絡管理員。',
   'workers.template.hello.title': 'Hello World',
   'workers.template.hello.blurb': 'fetch 處理器 · 純文字',
   'workers.template.json.title': 'JSON API',
@@ -3299,8 +3297,7 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'logsExplorer.requestBody.notCaptured': '請求本文未擷取。',
   'logsExplorer.privacyHint':
     'URL 查詢值會被遮蔽，請求頭在儲存前僅限固定允許清單。只有 Worker 啟用遮蔽擷取時才會儲存請求本文；敏感值在儲存前會替換為 [REDACTED]。',
-  'logsExplorer.ipHint':
-    'IP 和國家/地區需要在單元設定中啟用 [ingress.clientIp]；值可能會因隱私保護而被平台截斷。',
+  'logsExplorer.ipHint': '僅當此安裝啟用用戶端 IP 擷取時才顯示 IP 和國家/地區。',
   'logsExplorer.meta.ip': 'IP {value}',
   'logsExplorer.meta.country': '國家/地區 {value}',
   'logsExplorer.meta.asn': 'ASN {value}',
@@ -3327,8 +3324,6 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
     '無法重新整理主機指標 — 顯示的是最後已知資料。請檢查單元或控制平面是否可達，然後重試。',
   'hosts.loadFailed': '無法載入主機指標。請檢查單元或控制平面是否可達，然後重試。',
   'hosts.lastKnown': '正在顯示最後已知資料。',
-  'hosts.emptyBefore': '還沒有主機樣本。單元每分鐘報告主機指標；控制平面主機只有在',
-  'hosts.emptyAfter': ' 時才會報告。',
   'hosts.memory': '記憶體',
   'hosts.disk': '磁碟',
   'hosts.diskPerMount': '磁碟（按掛載點）',
@@ -3500,15 +3495,9 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'audit.requestEvent': '請求 {request} · 事件 {id}',
   'apps.compute': '計算',
   'apps.title': '應用程式',
-  'apps.subtitleBefore': '應用程式作為長生命週期服務執行，具有自己的域、變數和磁碟區。Worker 使用',
-  'apps.subtitleAfter': '宣告的容器位於該 Worker 的「容器」分頁。',
   'apps.registryCredentials': '登錄檔憑證',
   'apps.newApp': '新增應用程式',
-  'apps.unavailableTitle': '應用程式在此單元上不可用',
-  'apps.unavailableBefore': '單元',
-  'apps.unavailableMiddle': '不執行獨立應用程式。',
-  'apps.unavailableAfter': '仍可使用',
-  'apps.unavailableEnd': ' 宣告容器。',
+  'apps.unavailableTitle': '此單元未啟用應用程式',
   'apps.workersLink': 'Worker',
   'apps.unsupportedTitle': '此控制平面尚不能列出應用程式',
   'apps.unsupportedBody': '控制平面更新後，應用程式會顯示在這裡。',
@@ -3580,8 +3569,6 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
 
   'worker.containers.loading': '正在載入容器…',
   'worker.containers.notEnabledTitle': '此單元未啟用容器',
-  'worker.containers.notEnabledBefore': '單元',
-  'worker.containers.notEnabledAfter': '未報告容器能力，因此此 Worker 宣告的容器類不會在此執行。',
   'worker.containers.noContainersTitle': '未宣告容器',
   'worker.containers.noContainersBefore':
     '此 Worker 的活躍版本未宣告容器類。請在其 wrangler 設定中新增',
@@ -4042,7 +4029,7 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'appDeployments.checkingAccess': '正在檢查寫入權限…',
   'appDeployments.buildSettingsError': '無法載入映像檔建置設定：{error}',
   'appDeployments.checkingBuilds': '正在檢查映像檔建置是否可用…',
-  'appDeployments.buildsDisabled': '此控制平面已停用映像檔建置（{flag}），因此上傳部署會被拒絕。',
+  'appDeployments.buildsDisabled': '此安裝未啟用映像建置。',
   'appDeployments.subtitle': '每次規格變更都會建立一個部署；復原可重新部署先前的規格',
   'appDeployments.deployment': '部署',
   'appDeployments.causeHeader': '原因',
@@ -4506,16 +4493,12 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'appsNew.selectCellTeamCompose': '檢查 Compose 檔案前，請選擇單元和團隊。',
   'appsNew.buildAvailabilityLoadFailed': '無法載入映像檔建置可用性：{error}',
   'appsNew.checkingBuildAvailability': '正在檢查映像檔建置可用性…',
-  'appsNew.buildsDisabled': '此控制平面已停用映像檔建置（{flag}）。',
-  'appsNew.uploadBuildsDisabled':
-    '此控制平面已停用映像檔建置（{flag}）。維運啟用建置後，請使用 {command}。',
-  'appsNew.githubBuildsDisabled': '維運啟用建置前，GitHub 匯入會被拒絕。',
-  'appsNew.operatorEnableBuilds': '維運命令：',
-  'appsNew.buildsDocsLink': '映像檔建置設定文件',
+  'appsNew.buildsDisabled': '此安裝未啟用映像建置。',
+  'appsNew.uploadBuildsDisabled': '此安裝未啟用映像建置。',
+  'appsNew.githubBuildsDisabled': '啟用映像建置之前無法從 GitHub 匯入。',
   'appsNew.uploadDropHint':
     '拖入專案資料夾、{zip} 或 {tarGz}：控制台會打包建置上下文，顯示上傳進度並展示建置日誌。較大的專案可使用下方的 CLI 命令。',
   'appsNew.uploadsClosedUntilKnown': '確認建置可用性前，上傳保持關閉。',
-  'appsNew.uploadDisabledCommandReference': '該命令僅供參考；維運啟用建置前會被拒絕。',
   'appsNew.uploadRunsAgainst': '將在單元 {cell} 和團隊 {team} 上執行。',
   'appsNew.openUploadPanel': '開啟上傳面板',
   'appsNew.createdHeading': '{name} 已建立',
@@ -4838,8 +4821,7 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'workerObservability.captureLabel': '在日誌中記錄遮罩後的請求內文',
   'workerObservability.captureNote':
     '預設關閉。開啟後，POST/PUT/PATCH/DELETE 請求內文（JSON、表單與文字，不超過下方的大小上限）的遮罩副本會儲存在呼叫記錄中，敏感值會替換為 {redacted}。',
-  'workerObservability.instanceOff':
-    '維運人員已為此執行個體關閉請求內文擷取（{setting}），因此無法在此啟用。',
+  'workerObservability.instanceOff': '此執行個體已關閉請求內文擷取。',
   'workerObservability.confirmAria': '確認請求內文擷取',
   'workerObservability.confirmBody':
     '要為此 Worker 啟用請求內文擷取嗎？遮罩後的請求內文將在日誌中保存 {retention}。敏感值會在儲存前替換為 {redacted}，但內文的其餘部分會依原樣儲存。',
@@ -5912,8 +5894,8 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'aePage.capabilitiesFailed': '無法載入單元功能資訊。',
   'aePage.availabilityUnknown': 'Analytics Engine 的可用性不明：{error}',
   'aePage.checking': '正在檢查 Analytics Engine 是否可用…',
-  'aePage.notEnabled': '目前單元未啟用 Analytics Engine。',
-  'aePage.requiresCapability': '此頁面需要單元功能 {capability}。',
+  'aePage.notEnabled': 'Analytics Engine 未啟用。',
+  'aePage.requiresCapability': '使用中的單元必須回報 {capability} 能力。',
   'aePage.dataset': '資料集',
   'aePage.declaredBy': '由你的 Worker 宣告：',
   'aePage.boundBy': '繫結者：{workers}',
@@ -6089,7 +6071,7 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
     '如需經過驗證的公開 TLS，請將 CA 憑證儲存為執行 {psql} 之目錄中的 {file}，或將 {sslrootcert} 指向其路徑。',
   'publicTcp.title': '公開 TCP 存取',
   'publicTcp.subtitle': '預設關閉 · 在單元 IP 上提供純 TCP，不終止 TLS',
-  'publicTcp.notOffered': '此單元不提供公開 TCP。請在主機上執行 {command}，然後重新載入此頁面。',
+  'publicTcp.notOffered': '此安裝未啟用公開 TCP 存取。請聯絡管理員。',
   'publicTcp.copyUrl': '複製 URL',
   'publicTcp.openToInternet': '對網際網路開放',
   'publicTcp.makeInternal': '改為內部',
@@ -6705,4 +6687,27 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'workers.copyVersionId': '複製版本 ID',
   'deployments.copyVersionId': '複製版本 ID',
   'deployments.copyCreatorId': '複製建立者 ID',
+  'operatorSetup.notEnabled': '此安裝未啟用此功能。請聯絡管理員。',
+  'operatorSetup.docsLink': '設定指南',
+  'operatorSetup.details': '維運詳情',
+  'operatorSetup.imageBuildsFlag':
+    '控制平面環境中設定了 OF_IMAGE_BUILDS_DISABLED，已停用所有單元上的映像建置。',
+  'hosts.empty': '還沒有主機樣本。',
+  'hosts.emptyAdmin':
+    '單元每分鐘回報主機指標。在 控制平面環境中設定 {setting} 即可包含 控制平面主機本身。',
+  'logsExplorer.ipHintAdmin':
+    '單元設定需要 [ingress.clientIp] 區段；值可能會被平台因隱私保護而截斷。',
+  'apps.subtitle': '應用程式作為長生命週期服務執行，擁有自己的網域、變數和磁碟區。',
+  'apps.unavailableAdmin': '單元 {cell} 未回報 standaloneContainers 能力。',
+  'publicTcp.notOfferedAdmin': '請在主機上執行 {command}，然後重新載入此頁面。',
+  'worker.containers.notEnabledAdmin':
+    '單元 {cell} 未回報容器能力，因此此 Worker 宣告的容器類別不會在此執行。',
+  'workerObservability.instanceOffAdmin':
+    '控制平面環境中設定了 {setting}；將其移除或設為 allow 後 Worker 才能啟用。',
+  'signIn.passkey.setupAdmin': '控制平面環境變數：',
+  'gitInstallations.preferAppHint':
+    '優先使用上方的 GitHub App 流程：它會建立或連線 App 並為你儲存憑證。僅在你自己管理憑證時才新增手動安裝。',
+  'gitInstallations.secretRefHint':
+    '機密參照指向主機上儲存憑證的檔案（file:/path）或由環境變數指定的檔案（env-file:NAME）；切勿直接貼上機密本身。',
+  'workers.templateUnavailableAdmin': '單元 {cell} 缺少 {missing}。',
 }

@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { formatDate } from '~/utils/format'
+import OperatorSetup from '~/components/OperatorSetup.vue'
 import { useI18n } from '~/composables/useI18n'
 import { useCopy } from '~/composables/useCopy'
 import { logVolumeInterval, type LogVolumeWindow } from '~/utils/logVolume'
+import { OPERATOR_DOCS } from '~/utils/operatorDocs'
 import LogVolumeChart from './LogVolumeChart.vue'
 
 interface LogRow {
@@ -1103,7 +1105,16 @@ const timelineMetaOf = (row: LogRow) => {
             t('logsExplorer.noStructuredFields')
           }}</span>
         </div>
-        <p class="muted" style="font-size: 12px; margin-top: 14px">{{ hint }}</p>
+        <OperatorSetup
+          class="logs-ip-setup"
+          style="font-size: 12px; margin-top: 14px"
+          :docs="OPERATOR_DOCS.clientIp"
+          message-key="logsExplorer.ipHint"
+        >
+          <p class="muted" style="font-size: 12px; margin: 0">
+            {{ t('logsExplorer.ipHintAdmin') }}
+          </p>
+        </OperatorSetup>
       </aside>
     </div>
 

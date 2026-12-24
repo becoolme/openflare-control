@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { formatDate } from '~/utils/format'
+import OperatorSetup from '~/components/OperatorSetup.vue'
 import { paramText } from '~/utils/routeParam'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import GitStageLogs from '~/components/GitStageLogs.vue'
@@ -13,6 +14,7 @@ import {
   type StandaloneDeployment,
 } from '~/utils/standaloneContainers'
 import { appBuildEvidence, appFrameworkLabel } from '~/utils/appBuildDetection'
+import { OPERATOR_DOCS } from '~/utils/operatorDocs'
 import { useI18n } from '~/composables/useI18n'
 import { statusLabel } from '~/utils/statusLabel'
 definePageMeta({
@@ -368,7 +370,15 @@ onBeforeUnmount(() => {
       />
       <p v-else-if="!buildsKnown" class="csf-hint" role="status" aria-busy="true" data-upload-deploy-checking>{{ t('appDeployments.checkingBuilds') }}</p>
       <UiBanner v-else tone="warn" icon="warn" role="status" data-upload-deploy-disabled>
-        <I18nText keypath="appDeployments.buildsDisabled"><template #flag><span class="mono">OF_IMAGE_BUILDS_DISABLED</span></template></I18nText>
+        <OperatorSetup :docs="OPERATOR_DOCS.imageBuilds">
+          <p class="muted" style="margin: 0; font-size: 12.5px">
+            {{ t('operatorSetup.imageBuildsFlag') }}
+          </p>
+          <p class="muted" style="margin: 4px 0 0; font-size: 12.5px">
+            {{ t('common.operatorEnableCommand') }}
+            <span class="mono">install.sh --reconfigure --enable-builds</span>
+          </p>
+        </OperatorSetup>
       </UiBanner>
     </template>
   </section>

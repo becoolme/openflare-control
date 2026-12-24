@@ -1281,3 +1281,39 @@ describe('observability logs structured filters', () => {
     expect(source).toMatch(/\.logs-advanced \{\s*grid-column: 1 \/ -1;/)
   })
 })
+
+describe('observability logs client IP hint', () => {
+  beforeEach(() => {
+    route.query = { view: 'events' }
+    activeTeam.value = 'team-1'
+    api.mockReset()
+    api.mockImplementation((path: string) => {
+      if (path.includes('/logs/stats')) return Promise.resolve({ buckets: [] })
+      if (path.includes('/fields')) return Promise.resolve({ fields: [] })
+      return Promise.resolve({ logs: [], cursor: null })
+    })
+  })
+
+  it('keeps the cell configuration syntax out of the member tip and behind admin details', async () => {
+    const member = mountExplorer()
+    await flush()
+    const tip = member.get('[data-operator-setup]')
+    expect(tip.text()).toContain(
+      'IP and country are available only when this installation enables client IP capture.'
+    )
+    expect(tip.get('[data-operator-docs-link]').attributes('href')).toBe(
+      'https://docs.openflare.app/guides/console-setup/#logs-client-ip'
+    )
+    expect(tip.text()).not.toContain('[ingress.clientIp]')
+    expect(tip.find('[data-operator-admin-details]').exists()).toBe(false)
+    member.unmount()
+
+    vi.stubGlobal('useConsoleAuth', () => ({
+      principal: ref({ kind: 'admin', login: 'admin' }),
+      legacyBasicAuth: ref(false),
+    }))
+    const admin = mountExplorer()
+    await flush()
+    expect(admin.get('[data-operator-admin-details]').text()).toContain('[ingress.clientIp]')
+  })
+})
