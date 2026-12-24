@@ -335,8 +335,13 @@ maybe('extensions e2e', () => {
 
   it('paginates the extension inventory by id cursor', async () => {
     const suffix = randomBytes(4).toString('hex')
-    const firstId = `ext-page-${suffix}-a`
-    const secondId = `ext-page-${suffix}-b`
+    // The zz- prefix sorts after the ext-… ids every other test in the
+    // shared database uses, so the keyset assertions below do not depend on
+    // which extensions other tests left registered. `zz-page-<suffix>-` is a
+    // strict prefix of both ids and therefore a cursor positioned
+    // immediately in front of firstId without existing itself.
+    const firstId = `zz-page-${suffix}-a`
+    const secondId = `zz-page-${suffix}-b`
     for (const extensionId of [firstId, secondId]) {
       const credential = await createCredential(extensionId, ['workers:read'])
       expect(
@@ -351,11 +356,15 @@ maybe('extensions e2e', () => {
       ).toBe(200)
     }
 
-    const first = await call('GET', '/api/v1/system/extensions?limit=1')
+    const first = await call(
+      'GET',
+      `/api/v1/system/extensions?limit=1&cursor=${encodeURIComponent(`zz-page-${suffix}-`)}`
+    )
     expect(first.status).toBe(200)
     expect(first.body.data.extensions).toHaveLength(1)
+    expect(first.body.data.extensions[0].id).toBe(firstId)
     expect(first.body.data.hasMore).toBe(true)
-    expect(first.body.data.nextCursor).toBe(first.body.data.extensions[0].id)
+    expect(first.body.data.nextCursor).toBe(firstId)
 
     const second = await call(
       'GET',
