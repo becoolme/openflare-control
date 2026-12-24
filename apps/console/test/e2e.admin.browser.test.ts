@@ -122,6 +122,7 @@ function startFakeUpdater() {
           incompleteVersion: null,
           checkedAt: state.checkedAt,
           support: { supported: true, reason: null },
+          edgeUpstreamHoldMs: 60000,
           edgeMode: { mode: state.edgeMode, baseDomain: 'edge.example.com', available: true },
           updateChannel: {
             channel: state.channel,
@@ -980,13 +981,19 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     // the shell polls the updater on mount: registry says v1.1.0 while the
     // deployment runs v1.0.0, so the Settings nav item carries the hint dot
     const page = await openPage('/workers')
-    const dot = page.locator('.upd-dot')
+    const dot = page.locator('nav.side button[data-k="Settings"] .upd-dot')
     await dot.waitFor()
     expect(await dot.getAttribute('aria-label')).toBe('Update available: v1.1.0')
     expect(await page.locator('nav.side button[data-k="Settings"] .upd-dot').count()).toBe(1)
-    // the dot sits on the Settings nav row, whose popover leads to the page
+    // the dot sits on the Settings nav row and on the General entry inside
+    // its popover, which leads to the page
     await page.locator('nav.side button[data-k="Settings"]').click()
-    await page.locator('nav.side .nv-pop a[data-k="General"]').click()
+    const general = page.locator('nav.side .nv-pop a[data-k="General"]')
+    expect(await general.locator('.upd-dot').count()).toBe(1)
+    expect(await general.locator('.upd-dot').getAttribute('aria-label')).toBe(
+      'Update available: v1.1.0'
+    )
+    await general.click()
     await expect.poll(() => new URL(page.url()).pathname).toBe('/settings')
     await page.context().close()
   }, 30_000)
@@ -1086,7 +1093,7 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
       // ---- job polling: running(runtime) with tenant-impact badge, then succeeded
       const jobCard = page.locator('.update-job')
       await expect.poll(() => jobCard.textContent(), { timeout: 15_000 }).toContain(jobId)
-      await expect.poll(() => jobCard.textContent(), { timeout: 10_000 }).toContain('RUNNING')
+      await expect.poll(() => jobCard.textContent(), { timeout: 10_000 }).toContain('Running')
       await jobCard.locator('.job-spin').first().waitFor({ state: 'visible', timeout: 10_000 })
       if (process.env.PU_SHOT)
         await page
@@ -1094,8 +1101,8 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
           .screenshot({ path: `${process.env.PU_SHOT}-running.png` })
       await expect
         .poll(() => jobCard.textContent(), { timeout: 15_000 })
-        .toMatch(/SUCCEEDED|tenant traffic interruption window/)
-      await expect.poll(() => jobCard.textContent(), { timeout: 15_000 }).toContain('SUCCEEDED')
+        .toMatch(/Succeeded|tenant traffic interruption window/)
+      await expect.poll(() => jobCard.textContent(), { timeout: 15_000 }).toContain('Succeeded')
       expect(await jobCard.locator('.job-spin').count()).toBe(0)
       expect(updater.state.job!.polls).toBeGreaterThanOrEqual(5)
       expect(await jobCard.textContent()).toContain('Upgraded to v1.1.0')
@@ -1177,9 +1184,9 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     await expect
       .poll(() => edge.textContent(), { timeout: 15_000 })
       .toContain('switching to dns-only')
-    await expect.poll(() => edge.textContent(), { timeout: 10_000 }).toContain('RUNNING')
+    await expect.poll(() => edge.textContent(), { timeout: 10_000 }).toContain('Running')
     await edge.locator('.job-spin').first().waitFor({ state: 'visible', timeout: 10_000 })
-    await expect.poll(() => edge.textContent(), { timeout: 15_000 }).toContain('SUCCEEDED')
+    await expect.poll(() => edge.textContent(), { timeout: 15_000 }).toContain('Succeeded')
     expect(await edge.locator('.job-spin').count()).toBe(0)
     expect(await edge.textContent()).toContain('edge mode is now dns-only')
     // the completion toast names the edge switch — a platform-upgrade toast

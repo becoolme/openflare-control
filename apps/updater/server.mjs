@@ -22,7 +22,7 @@ import { releaseNotesForUpdate } from './lib/releaseNotes.mjs'
 import { evaluateSelfRefresh } from './lib/selfRefresh.mjs'
 import { compareReleaseVersions, isVersionInChannel, versionTrack } from './lib/semver.mjs'
 import { normalizeUpdateChannel, updateChannelFromEnvText } from './lib/updateChannel.mjs'
-import { upsertEnvValue, writeEnvAtomic } from './lib/envFile.mjs'
+import { readEnvValue, upsertEnvValue, writeEnvAtomic } from './lib/envFile.mjs'
 import { createLastCheckWriter, readLastCheckFile } from './lib/lastCheck.mjs'
 import { performRollback, performUpdate } from './lib/update.mjs'
 import {
@@ -238,6 +238,29 @@ async function edgeModePayload() {
   }
 }
 
+const DEFAULT_EDGE_UPSTREAM_HOLD_MS = 60_000
+const MAX_EDGE_UPSTREAM_HOLD_MS = 300_000
+
+/** Report the configured request-hold window so the console can state the
+ *  tenant-traffic impact before a platform update starts. The compose default
+ *  applies when the env file does not set the key; invalid values fall back to
+ *  that default because the cell-router would reject them on start. */
+async function edgeUpstreamHoldMsPayload() {
+  try {
+    const envText = await readFile(envFile, 'utf8')
+    const raw = readEnvValue(envText, 'OPENFLARE_EDGE_UPSTREAM_HOLD_MS')
+    if (raw === null) return DEFAULT_EDGE_UPSTREAM_HOLD_MS
+    const trimmed = raw.trim()
+    if (!/^[0-9]+$/.test(trimmed)) return DEFAULT_EDGE_UPSTREAM_HOLD_MS
+    const value = Number(trimmed)
+    if (!Number.isSafeInteger(value) || value < 0 || value > MAX_EDGE_UPSTREAM_HOLD_MS)
+      return DEFAULT_EDGE_UPSTREAM_HOLD_MS
+    return value
+  } catch {
+    return DEFAULT_EDGE_UPSTREAM_HOLD_MS
+  }
+}
+
 async function scaleZeroPayload() {
   try {
     const envText = await readFile(envFile, 'utf8')
@@ -292,6 +315,7 @@ async function statusPayload() {
   return {
     enabled: true,
     mode: 'git-checkout-compose',
+    edgeUpstreamHoldMs: await edgeUpstreamHoldMsPayload(),
     edgeMode: await edgeModePayload(),
     advisoryFeed: {
       status: advisoryState.status,
