@@ -579,6 +579,21 @@
       "grandfathered": true
     },
     {
+      "code": "OF_CELL_UPGRADE_IN_PROGRESS",
+      "meaning": "The cell already has a pending NODE_UPGRADE operation; only one node upgrade may run on a cell at a time.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_CELL_UPGRADE_PLANE_VERSION_MISMATCH",
+      "meaning": "The requested node upgrade version is not the release version the plane itself runs; the plane only orchestrates nodes onto its own train.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_CELL_VERSION_SKEW",
+      "meaning": "The target cell is outside the allowed release-train version window: its reported trainVersion is ahead of the plane or more than one minor release behind it, so new placements are refused.",
+      "stability": "contract"
+    },
+    {
       "code": "OF_CLI_AUTH_EXPIRED",
       "meaning": "CLI login request or code has expired.",
       "stability": "contract"

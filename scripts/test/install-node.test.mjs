@@ -334,3 +334,11 @@ test('both node scripts are bash-clean', () => {
     assert.equal(result.status, 0, `${s}: ${result.stderr}`)
   }
 })
+
+test('--with-updater opts into the update profile and persists it', () => {
+  assert.match(script, /--with-updater\) WITH_UPDATER=1/)
+  assert.match(script, /persist_env COMPOSE_PROFILES update/)
+  assert.match(script, /COMPOSE_PROFILE_ARGS=\(--profile update\)/)
+  assert.match(script, /updater-state/)
+  assert.match(script, /docker compose "\$\{COMPOSE_PROFILE_ARGS\[@\]\}"/)
+})

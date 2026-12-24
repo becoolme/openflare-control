@@ -158,6 +158,13 @@ export const OF_PENDING_RUNTIME_CAPABILITIES: readonly OfPendingRuntimeCapabilit
     name: 'containerStopTimeout',
     issue: 'becoolme/openflare#583',
   },
+  {
+    // The opt-in node updater container reports this bit along with
+    // trainVersion once its runtime-facing integration lands; the plane
+    // already refuses NODE_UPGRADE ops unless the cell reports it.
+    name: 'nodeUpdater',
+    issue: 'becoolme/openflare#2420',
+  },
 ]
 
 /**

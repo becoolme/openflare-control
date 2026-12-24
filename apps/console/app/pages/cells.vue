@@ -1,7 +1,25 @@
 <script setup lang="ts">
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { useI18n } from '~/composables/useI18n'
+import type { CellInfo } from '~/composables/useConsoleApi'
 import { sameVersionValue } from '~/utils/versionDiff'
+type NodeCellInfo = CellInfo & {
+  trainVersion?: string | null
+  placementGate?: { allowed: boolean; reason: string | null }
+  placementBlockedReason?: string | null
+  upgradeTargetVersion?: string | null
+  canUpgrade?: boolean
+  lastUpgrade?: {
+    id: string
+    status: string
+    result: unknown
+    error: string | null
+    version: string | null
+    createdAt?: string | null
+    finishedAt?: string | null
+  } | null
+}
+
 definePageMeta({
   nav: 'Cells',
   crumbs: () => [{ label: 'cells' }],
@@ -12,7 +30,7 @@ const { t, locale } = useI18n()
 const { refresh: refreshCellSelection } = useCellSelection()
 
 const { data, pending, error, refresh } = useLazyAsyncData('cells', () =>
-  consoleApi<{ cells: CellInfo[] }>('/api/v1/cells')
+  consoleApi<{ cells: NodeCellInfo[] }>('/api/v1/cells')
 )
 const cells = computed(() => data.value?.cells ?? [])
 
@@ -165,6 +183,51 @@ async function submitToggleDrain() {
     await refreshCellSelection()
   }
 }
+
+/* ---------- node upgrade ---------- */
+const upgradeTarget = ref<NodeCellInfo | null>(null)
+const upgradeDialog = ref(false)
+
+function upgradePending(cell: NodeCellInfo) {
+  return cell.lastUpgrade?.status === 'PENDING'
+}
+function showUpgradeAction(cell: NodeCellInfo) {
+  return cell.canUpgrade === true && Boolean(cell.upgradeTargetVersion) && cell.trainVersion !== cell.upgradeTargetVersion
+}
+function lastUpgradeSummary(cell: NodeCellInfo) {
+  const last = cell.lastUpgrade
+  if (!last) return null
+  const version = last.version || '—'
+  const status = String(last.status).toLowerCase()
+  if (last.status === 'FAILED' && last.error) {
+    return t('cellsPage.lastUpgradeFailed', { version, status, error: last.error })
+  }
+  return t('cellsPage.lastUpgradeResult', { version, status })
+}
+function askUpgrade(cell: NodeCellInfo) {
+  upgradeTarget.value = cell
+  upgradeDialog.value = true
+}
+function closeUpgrade() {
+  if (!action.pending.value) upgradeDialog.value = false
+}
+async function submitUpgrade() {
+  const cell = upgradeTarget.value
+  const version = cell?.upgradeTargetVersion
+  if (!cell || !version) return
+  const done = await action.run(
+    () =>
+      consoleApi(`/api/v1/cells/${encodeURIComponent(cell.cellId)}/upgrade`, {
+        method: 'POST',
+        body: JSON.stringify({ version }),
+      }),
+    { success: t('cellsPage.toast.upgradeStarted', { cell: cell.cellId, version }) }
+  )
+  if (done !== undefined) {
+    upgradeDialog.value = false
+    await refresh()
+  }
+}
 </script>
 
 <template>
@@ -186,19 +249,21 @@ async function submitToggleDrain() {
           <tr>
             <th>{{ t('common.cell') }}</th>
             <th>{{ t('common.status') }}</th>
+            <th>{{ t('cellsPage.version') }}</th>
             <th>{{ t('cellsPage.edgeEndpoints') }}</th>
             <th>{{ t('nav.Workers') }}</th>
             <th>{{ t('cellsPage.revision') }}</th>
+            <th>{{ t('cellsPage.lastUpgrade') }}</th>
             <th style="text-align: right"></th>
           </tr>
         </thead>
         <tbody>
-          <UiSkeletonRows v-if="pending && !data" :cols="6" />
+          <UiSkeletonRows v-if="pending && !data" :cols="8" />
           <tr v-else-if="error">
-            <td colspan="6" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton></td>
+            <td colspan="8" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton></td>
           </tr>
           <tr v-else-if="cells.length === 0">
-            <td colspan="6" class="muted" style="padding: 18px">{{ t('cellsPage.empty') }}</td>
+            <td colspan="8" class="muted" style="padding: 18px">{{ t('cellsPage.empty') }}</td>
           </tr>
           <tr v-for="cell in cells" v-else :key="cell.cellId">
             <td>
@@ -219,6 +284,16 @@ async function submitToggleDrain() {
               >
             </td>
             <td>
+              <div class="mono" style="font-size: 12.5px">{{ cell.trainVersion || t('cellsPage.versionUnknown') }}</div>
+              <div
+                v-if="cell.placementBlockedReason || cell.placementGate?.allowed === false"
+                class="sm"
+                role="status"
+                style="color: var(--err); max-width: 260px"
+                >{{ cell.placementBlockedReason || cell.placementGate?.reason }}</div
+              >
+            </td>
+            <td>
               <div v-if="cell.endpoints && cell.endpoints.length > 0" class="mono" style="font-size: 12.5px">
                 <div v-for="ep in cell.endpoints" :key="ep">{{ ep }}</div>
               </div>
@@ -226,7 +301,19 @@ async function submitToggleDrain() {
             </td>
             <td class="sm">{{ cell.workerCount ?? 0 }}</td>
             <td class="sm mono">{{ cell.revision }}</td>
+            <td class="sm">
+              <span v-if="lastUpgradeSummary(cell)">{{ lastUpgradeSummary(cell) }}</span>
+              <span v-else class="muted">{{ t('cellsPage.noUpgradeYet') }}</span>
+            </td>
             <td><div class="tbl-acts">
+              <UiButton
+                v-if="showUpgradeAction(cell)"
+                variant="primary"
+                size="sm"
+                :disabled="upgradePending(cell) || action.pending.value"
+                @click="askUpgrade(cell)"
+                >{{ t('cellsPage.upgradeTo', { version: cell.upgradeTargetVersion }) }}</UiButton
+              >
               <UiButton variant="secondary" size="sm" @click="openEndpoints(cell)">{{ t('cellsPage.endpoints') }}</UiButton>
               <UiButton variant="secondary" size="sm" @click="askToggleDrain(cell)">{{
                 cell.status === 'DRAINING' ? t('cellsPage.activate') : t('cellsPage.drain')
@@ -315,6 +402,23 @@ async function submitToggleDrain() {
               </UiButton>
             </div>
           </div>
+    </UiDialog>
+
+    <UiDialog :open="upgradeDialog" width="420px" alert :static="action.pending.value" @close="closeUpgrade">
+      <div class="dlg-h">
+        {{ t('cellsPage.upgradeTitle', { cell: upgradeTarget?.cellId ?? '' }) }}
+      </div>
+      <div class="dlg-body">
+        <p class="muted" style="font-size: 13px; margin: 0">
+          {{ t('cellsPage.upgradeBody', { from: upgradeTarget?.trainVersion || t('cellsPage.versionUnknown'), to: upgradeTarget?.upgradeTargetVersion ?? '' }) }}
+        </p>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" :disabled="action.pending.value" @click="closeUpgrade">{{ t('common.cancel') }}</UiButton>
+          <UiButton variant="primary" :disabled="action.pending.value" @click="submitUpgrade">
+            {{ t('cellsPage.upgradeTo', { version: upgradeTarget?.upgradeTargetVersion ?? '' }) }}
+          </UiButton>
+        </div>
+      </div>
     </UiDialog>
   </div>
 </template>

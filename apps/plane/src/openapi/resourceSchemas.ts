@@ -623,6 +623,26 @@ export const Cell = named(
     d1Ops: z.number().int().optional(),
     cellOps: z.number().int().optional(),
     latestRevision: z.number().nullable().optional(),
+    trainVersion: z.string().nullable().optional(),
+    placementGate: z
+      .looseObject({ allowed: z.boolean(), reason: z.string().nullable() })
+      .optional(),
+    placementBlockedReason: z.string().nullable().optional(),
+    upgradeTargetVersion: z.string().nullable().optional(),
+    canUpgrade: z.boolean().optional(),
+    lastUpgrade: z
+      .looseObject({
+        id: z.string(),
+        seq: z.number().int(),
+        status: z.string(),
+        result: z.unknown(),
+        error: z.string().nullable(),
+        version: z.string().nullable(),
+        createdAt: z.string().nullable().optional(),
+        finishedAt: z.string().nullable().optional(),
+      })
+      .nullable()
+      .optional(),
   }),
   'A cell (edge node cluster) with its publication revision and optional fleet counts.'
 )

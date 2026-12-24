@@ -177,6 +177,9 @@ export const OF_CELL_CAPABILITY_KEYS = [
   /** `DO_EXPORT` cell ops rebuild one Durable Object's SQLite database from
    * cold storage and upload it as a transfer artifact. */
   'doExport',
+  /** The node runs the opt-in updater container and accepts `NODE_UPGRADE`
+   * cell ops. Absent ⇒ the plane refuses to enqueue a node upgrade. */
+  'nodeUpdater',
 ] as const
 
 /** Body of the non-boolean `standaloneContainersPublicTcp` capability: the
@@ -206,10 +209,24 @@ const publicTcpCapabilitySchema = z
 
 export type OfCellCapabilityKey = (typeof OF_CELL_CAPABILITY_KEYS)[number]
 
+/** Release-tag vocabulary shared with the updater: stable `vMAJOR.MINOR.PATCH`
+ * plus opt-in `-rc.N` release candidates. */
+export const OF_CELL_TRAIN_VERSION_PATTERN =
+  /^v(0|[1-9]\d{0,9})\.(0|[1-9]\d{0,9})\.(0|[1-9]\d{0,9})(?:-rc\.(0|[1-9]\d{0,9}))?$/
+
+export function isOfCellTrainVersion(value: unknown): value is string {
+  return (
+    typeof value === 'string' && value.length <= 64 && OF_CELL_TRAIN_VERSION_PATTERN.test(value)
+  )
+}
+
 /** `cron` / `assets` predate the optional bits and stay mandatory on the wire. */
 export type OfCellCapabilities = Record<'cron' | 'assets', boolean> &
   Partial<Record<Exclude<OfCellCapabilityKey, 'cron' | 'assets'>, boolean>> & {
     readonly standaloneContainersPublicTcp?: OfPublicTcpCapability
+    /** Release train the cell node runs, as reported by the node updater or
+     * the cell's ACK. Used for skew visibility and placement gating. */
+    readonly trainVersion?: string
   }
 
 /** The public TCP pool a cell reports, or null (unsupported / malformed). */
@@ -235,6 +252,7 @@ export function normalizeOfCellCapabilities(raw: unknown): OfCellCapabilities | 
   for (const key of OF_CELL_CAPABILITY_KEYS) out[key] = obj[key] === true
   const publicTcp = publicTcpCapabilityOf(obj)
   if (publicTcp) out.standaloneContainersPublicTcp = publicTcp
+  if (isOfCellTrainVersion(obj.trainVersion)) out.trainVersion = obj.trainVersion
   return out as OfCellCapabilities
 }
 
@@ -252,7 +270,10 @@ export const ofCellCapabilitiesSchema = z
     ) as Record<'cron' | 'assets', z.ZodBoolean> &
       Record<Exclude<OfCellCapabilityKey, 'cron' | 'assets'>, z.ZodOptional<z.ZodBoolean>>
   )
-  .extend({ standaloneContainersPublicTcp: publicTcpCapabilitySchema.optional() })
+  .extend({
+    standaloneContainersPublicTcp: publicTcpCapabilitySchema.optional(),
+    trainVersion: z.string().regex(OF_CELL_TRAIN_VERSION_PATTERN).optional(),
+  })
   .strip()
 
 export interface OfCapabilityNeeds {

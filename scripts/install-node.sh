@@ -17,7 +17,8 @@
 #   sudo ./scripts/install-node.sh \
 #     --plane-url https://api.example.com \
 #     --trusted-cidr 203.0.113.10/32 \
-#     --bind 10.8.0.12        # optional; see below
+#     --bind 10.8.0.12 \       # optional; see below
+#     --with-updater           # opt-in node updater (update profile)
 #
 # --trusted-cidr is the management node's egress address as this node will
 # see it (public IP for NATed docker egress, or the tunnel/LAN address for
@@ -51,6 +52,7 @@ CF_CIDRS=''
 OF_BIND=''
 ALLOW_WILDCARD_BIND=0
 OF_PORT='8080'
+WITH_UPDATER=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -63,6 +65,7 @@ while [ $# -gt 0 ]; do
     --bind) OF_BIND="${2:-}"; shift 2 ;;
     --allow-wildcard-bind) ALLOW_WILDCARD_BIND=1; shift ;;
     --port) OF_PORT="${2:-}"; shift 2 ;;
+    --with-updater) WITH_UPDATER=1; shift ;;
     -h|--help)
       sed -n '2,36p' "$0"; exit 0 ;;
     *) die "unknown argument: $1" ;;
@@ -230,8 +233,8 @@ info "preparing ${CONFIG_ROOT}"
 mkdir -p "${CONFIG_ROOT}"/{run,config,data,cc-data,sql-data,kv-data,r2-data}
 mkdir -p "${CONFIG_ROOT}/run/secrets" "${CONFIG_ROOT}/run/pod-delivery" \
   "${CONFIG_ROOT}/run/render-inputs" "${CONFIG_ROOT}/run/listeners" \
-  "${CONFIG_ROOT}/vectorize-data/store"
-chmod 700 "${CONFIG_ROOT}/vectorize-data/store"
+  "${CONFIG_ROOT}/vectorize-data/store" "${CONFIG_ROOT}/updater-state"
+chmod 700 "${CONFIG_ROOT}/vectorize-data/store" "${CONFIG_ROOT}/updater-state"
 # Same 0700 shared run dirs as the all-in-one init-cell: cell-controller
 # refuses to start on a [[pods]].dir that is not 0700 (pod-delivery), and the
 # other two carry tenant render inputs and listener state.
@@ -281,6 +284,14 @@ persist_env() { # key value — write once; later operator edits win
 persist_env OPENFLARE_NODE_ROOT "$CONFIG_ROOT"
 persist_env OF_BIND "$OF_BIND"
 persist_env OF_PORT "$OF_PORT"
+if [ "$WITH_UPDATER" = 1 ]; then
+  persist_env COMPOSE_PROFILES update
+fi
+
+COMPOSE_PROFILE_ARGS=()
+if [ "$WITH_UPDATER" = 1 ] || grep -qE '^COMPOSE_PROFILES=([^#]*[ ,])?update([ ,]|$)' "$ENV_FILE"; then
+  COMPOSE_PROFILE_ARGS=(--profile update)
+fi
 
 command -v openssl >/dev/null || die 'openssl is required for secret generation'
 REDIS_PASSWORD="$(env_or_generate REDIS_PASSWORD)"
@@ -338,10 +349,10 @@ cp "$NODE_COMPOSE" "${CONFIG_ROOT}/docker-compose.yml"
 chown -R 10001:10001 "${CONFIG_ROOT}/run" "${CONFIG_ROOT}/data" "${CONFIG_ROOT}/cc-data" "${CONFIG_ROOT}/sql-data" "${CONFIG_ROOT}/vectorize-data" 2>/dev/null || true
 
 info 'starting the cell stack'
-docker compose --project-directory "$CONFIG_ROOT" --env-file "$ENV_FILE" \
+docker compose "${COMPOSE_PROFILE_ARGS[@]}" --project-directory "$CONFIG_ROOT" --env-file "$ENV_FILE" \
   -f "${CONFIG_ROOT}/docker-compose.yml" pull --quiet
 OF_BIND="$OF_BIND" OF_PORT="$OF_PORT" \
-  docker compose --project-directory "$CONFIG_ROOT" --env-file "$ENV_FILE" \
+  docker compose "${COMPOSE_PROFILE_ARGS[@]}" --project-directory "$CONFIG_ROOT" --env-file "$ENV_FILE" \
   -f "${CONFIG_ROOT}/docker-compose.yml" up -d
 
 # ---------- verification ----------

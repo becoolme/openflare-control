@@ -7,6 +7,7 @@ import {
   OF_MAX_SUBREQUESTS,
   OF_MAX_OUTBOUND_CONNECTIONS,
   type OfCellCapabilities,
+  type OfCellCapabilityKey,
   type OfQuotasRecord,
 } from 'openflare-control'
 
@@ -38,7 +39,7 @@ export function describeLimits(quotas: OfQuotasRecord | null, caps: OfCellCapabi
           : value === 0
             ? 'no_budget'
             : 'override'
-    const required: (keyof OfCellCapabilities)[] = []
+    const required: OfCellCapabilityKey[] = []
     if (source === 'override') required.push('quotas')
     if (key === 'outboundConnections' && value !== null && value !== defaultValue)
       required.push('quotasOutboundConnections')

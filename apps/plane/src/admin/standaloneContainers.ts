@@ -205,6 +205,7 @@ import {
   sameEnvDiff,
   type ContainerRollbackEnvDiff,
 } from '../containerRollbackPlanner.js'
+import { assertCellVersionAllowsPlacement } from '../cellVersionGate.js'
 import { collectedBuildImageRef, isBuildImageCollected } from '../imageBuildGc.js'
 import {
   currentEnvSnapshot,
@@ -2947,6 +2948,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     } = {}
   ) {
     const template = opts.template ?? null
+    await assertCellVersionAllowsPlacement(deps.pool, cell)
     const image = await resolveImage(team, body.image, body.imageCredentialRef)
     const spec = specFromCreate(body, image)
     const secrets = body.secrets ?? []

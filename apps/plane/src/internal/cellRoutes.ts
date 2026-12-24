@@ -26,6 +26,7 @@ import {
   registerCellOpsReadRoutes,
 } from './cellOpsRoutes.js'
 import { registerCellTelemetryRoutes } from './cellTelemetryRoutes.js'
+import { registerNodeUpdaterRoutes } from './nodeUpdaterRoutes.js'
 import { isD1SessionToken } from '../d1Session.js'
 
 import type { AppDeps } from '../routes.js'
@@ -828,4 +829,6 @@ export function registerInternalCellRoutes(
   registerCellOpsAckRoutes(app, deps, auth, respondError)
 
   registerCellTelemetryRoutes(app, deps, auth, respondError)
+
+  registerNodeUpdaterRoutes(app, deps, auth, respondError)
 }

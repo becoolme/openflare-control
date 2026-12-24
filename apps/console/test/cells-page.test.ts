@@ -105,3 +105,51 @@ describe('cells endpoint clearing', () => {
     expect(api).toHaveBeenCalledWith('/api/v1/cells/cell-1/endpoint', { method: 'DELETE' })
   })
 })
+
+describe('cells node upgrade', () => {
+  it('shows train version, skew reason, last result and queues an upgrade to the plane version', async () => {
+    cellsData.value = {
+      cells: [
+        {
+          ...cell(),
+          trainVersion: 'v2.1.0',
+          upgradeTargetVersion: 'v2.2.0',
+          canUpgrade: true,
+          placementGate: { allowed: false, reason: 'cell is too far behind the plane' },
+          placementBlockedReason: 'cell is too far behind the plane',
+          lastUpgrade: {
+            id: 'op-1',
+            status: 'FAILED',
+            result: { step: 'recreate', rolledBack: true },
+            error: 'recreate: of-host crashed',
+            version: 'v2.2.0',
+          },
+        },
+      ],
+    }
+    api.mockResolvedValue({ data: { opId: 'op-2' } })
+    const wrapper = mount(CellsPage, {
+      global: { components: { UiButton }, stubs: { teleport: true } },
+    })
+    await flushPromises()
+    const text = wrapper.text()
+    expect(text).toContain('v2.1.0')
+    expect(text).toContain('cell is too far behind the plane')
+    expect(text).toContain('v2.2.0 failed: recreate: of-host crashed')
+
+    const upgradeButtons = () =>
+      wrapper.findAll('button').filter((button) => button.text() === 'Upgrade to v2.2.0')
+    expect(upgradeButtons().length).toBe(1)
+    await upgradeButtons()[0]!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Upgrade node cell-1?')
+    await upgradeButtons().at(-1)!.trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith('/api/v1/cells/cell-1/upgrade', {
+      method: 'POST',
+      body: JSON.stringify({ version: 'v2.2.0' }),
+    })
+    expect(refreshCells).toHaveBeenCalled()
+    expect(toastOk).toHaveBeenCalled()
+  })
+})

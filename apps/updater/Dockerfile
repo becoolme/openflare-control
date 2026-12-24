@@ -68,6 +68,7 @@ COPY packages/advisory-feed/index.mjs ./node_modules/openflare-advisory-feed/ind
 COPY packages/advisory-feed/index.d.ts ./node_modules/openflare-advisory-feed/index.d.ts
 COPY apps/updater/package.json ./package.json
 COPY apps/updater/server.mjs ./server.mjs
+COPY apps/updater/node-updater.mjs ./node-updater.mjs
 COPY apps/updater/lib ./lib
 # The updater-only repair path runs this normalizer in a short-lived root
 # container before recreating the updater on an installation that predates

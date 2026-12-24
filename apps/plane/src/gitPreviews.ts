@@ -46,6 +46,7 @@ import {
 import type { GitProviderId, GitWebhookEvent } from './gitProviders/types.js'
 import { claimHostname, validateManagedHostname } from './hostnames.js'
 import { mutateCellAndPublish } from './publish.js'
+import { evaluateCellVersionGate } from './cellVersionGate.js'
 import { purgeWorkerMetrics } from './metrics/purge.js'
 import { purgeQueuedWorkerLogs } from './logstore/purge.js'
 import type { LogStore } from './logstore/store.js'
@@ -876,6 +877,12 @@ async function createAppPreviewResources(
     return blocked('Cell is draining; new preview placement is refused')
   }
   const capabilities = (base.capabilities ?? {}) as Record<string, unknown>
+  const versionGate = evaluateCellVersionGate(
+    base.capabilities as import('openflare-control').OfCellCapabilities | null
+  )
+  if (!versionGate.allowed) {
+    return blocked(versionGate.reason ?? 'Cell is outside the version-skew window')
+  }
   if (capabilities.standaloneContainers !== true) {
     return blocked('Cell lacks capability: standaloneContainers')
   }
@@ -1111,7 +1118,8 @@ async function createPreviewWorker(
 
   const base = (
     await client.query(
-      `select w.entrypoint, w.compatibility_date, w.cluster_id, c.status as cell_status
+      `select w.entrypoint, w.compatibility_date, w.cluster_id, c.status as cell_status,
+              c.capabilities
          from plane_workers w left join plane_cells c on c.cell_id=w.cluster_id
         where w.id=$1`,
       [text(binding.worker_id)]
@@ -1120,6 +1128,15 @@ async function createPreviewWorker(
   if (!base) return { status: 'BLOCKED', reason: 'Production Worker not found' }
   if (text(base.cell_status) === 'DRAINING') {
     return { status: 'BLOCKED', reason: 'Cell is draining; new preview placement is refused' }
+  }
+  const versionGate = evaluateCellVersionGate(
+    base.capabilities as import('openflare-control').OfCellCapabilities | null
+  )
+  if (!versionGate.allowed) {
+    return {
+      status: 'BLOCKED',
+      reason: versionGate.reason ?? 'Cell is outside the version-skew window',
+    }
   }
 
   let managed: { hostname: string }

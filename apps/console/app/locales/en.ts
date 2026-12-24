@@ -6031,6 +6031,17 @@ export const en = {
   'cellsPage.activeTitle': 'Accepting new worker placement',
   'cellsPage.status.draining': 'draining',
   'cellsPage.status.active': 'active',
+  'cellsPage.version': 'Version',
+  'cellsPage.versionUnknown': 'unknown',
+  'cellsPage.lastUpgrade': 'Last upgrade',
+  'cellsPage.noUpgradeYet': 'No upgrade yet',
+  'cellsPage.upgradeTo': 'Upgrade to {version}',
+  'cellsPage.upgradeTitle': 'Upgrade node {cell}?',
+  'cellsPage.upgradeBody':
+    'The node ({from}) will be upgraded to {to} by its updater container, then rolled back automatically if any step fails.',
+  'cellsPage.toast.upgradeStarted': 'node upgrade to {version} queued for {cell}',
+  'cellsPage.lastUpgradeResult': '{version} {status}',
+  'cellsPage.lastUpgradeFailed': '{version} {status}: {error}',
   'cellsPage.notRegisteredTitle':
     "Not wired into the edge — the router answers 503 for this cell's workers",
   'cellsPage.notRegistered': 'not registered',

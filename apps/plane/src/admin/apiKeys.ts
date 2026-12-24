@@ -186,6 +186,9 @@ export function opScope(input: OpAuthorizationInput): string | null {
     }
     case 'BROWSER_RUN':
       return 'browser-run:write'
+    // Node release-train upgrades are operator cell lifecycle mutations.
+    case 'NODE_UPGRADE':
+      return 'cells:write'
     // D1 bulk transfer rides the generic cell-ops channel. IMPORT obviously
     // rewrites the database; EXPORT reads every row in it, and the channel
     // cannot prove a narrower need before execution — the same reasoning

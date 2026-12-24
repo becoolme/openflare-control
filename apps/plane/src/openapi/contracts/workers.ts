@@ -1,5 +1,10 @@
 import { assetDigest, assetManifestDocument } from '../../admin/assets.js'
-import { cellEndpointsInput, cellStatusInput, createCellInput } from '../../admin/cells.js'
+import {
+  cellEndpointsInput,
+  cellStatusInput,
+  cellUpgradeInput,
+  createCellInput,
+} from '../../admin/cells.js'
 import { cloudflareDnsStatus } from '../../admin/cloudflareDns.js'
 import {
   addHostnameInput,
@@ -564,6 +569,20 @@ export const workersContracts: Record<string, OperationContract> = {
     response: z.looseObject({
       cellId: z.string(),
       status: z.enum(['ACTIVE', 'DRAINING']),
+    }),
+  },
+  'POST /api/v1/cells/:cellId/upgrade': {
+    summary: 'Upgrade a remote node to the plane release version',
+    description:
+      'Needs `cells:write` and is audited. Refused unless the plane already runs `version`, the cell reports the `nodeUpdater` capability, and no other node upgrade is pending on that cell. Enqueues a `NODE_UPGRADE` cell op and returns its id; progress is read through the normal cell op endpoints.',
+    body: cellUpgradeInput,
+    status: 202,
+    response: z.looseObject({
+      id: z.string(),
+      opId: z.string(),
+      seq: z.number().int(),
+      channel: z.literal('cell'),
+      statusUrl: z.string(),
     }),
   },
   'POST /api/v1/cells/:cellId/publish': {
