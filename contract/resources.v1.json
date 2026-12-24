@@ -409,6 +409,7 @@
       "api": [
         "DELETE /api/v1/system/extensions/{id}",
         "DELETE /api/v1/system/extensions/{id}/credentials/{credentialId}",
+        "GET /api/internal/extensions/features",
         "GET /api/v1/system/extensions",
         "GET /api/v1/system/extensions/{id}/credentials",
         "POST /api/internal/extensions/heartbeat",
@@ -538,6 +539,7 @@
       "id": "installation",
       "owner": "installation",
       "api": [
+        "GET /api/v1/system/installation",
         "POST /api/v1/system/update/channel",
         "POST /api/v1/system/update/edge-mode",
         "POST /api/v1/system/update/scale-zero",
@@ -1216,6 +1218,7 @@
       "management-reads-vectorize": ["vectorize"],
       "management-reads-workers": ["workers"],
       "management-reads-workflows": ["workflows"],
+      "installation": ["installation"],
       "binding-examples": ["vectorize", "service-bindings", "teams"],
       "d1-insights-typed": ["d1"],
       "d1-query-idempotency": ["d1"],
@@ -1346,7 +1349,6 @@
       "runtime.ack.doExport": ["cells", "durable-objects"],
       "runtime.ack.mtlsCertificates": ["cells", "mtls-certificates"],
       "runtime.ack.workflowsQueueAdmission": ["cells", "workflows"],
-      "runtime.ack.doPreDeployRestore": ["cells", "durable-objects"],
       "runtime.cellReport.queueMessageRetention": ["cells", "queues"]
     }
   }

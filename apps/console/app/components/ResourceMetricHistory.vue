@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { useId } from 'vue'
 import { useI18n } from '~/composables/useI18n'
-import { formatBytes, formatCount, formatDuration } from '~/utils/format'
+import {
+  formatBytes,
+  formatCount,
+  formatDate,
+  formatDuration,
+  localTimeZoneName,
+} from '~/utils/format'
 
 const metrics = {
   d1: ['sizeBytes', 'tableCount', 'indexCount', 'pageCount', 'pageSize'],
@@ -76,11 +82,14 @@ const fmt = (v: number) => {
   const k = kindOf(selected.value)
   return k === 'bytes' ? formatBytes(v) : k === 'duration' ? formatDuration(v) : formatCount(v)
 }
-const utc = (ms: number) => new Date(ms).toISOString().slice(0, 19).replace('T', ' ')
-const tick = (ms: number) => {
-  const iso = new Date(ms).toISOString()
-  return period.value === '7d' ? iso.slice(5, 10) + ' ' + iso.slice(11, 16) : iso.slice(11, 16)
-}
+const when = (ms: number) => formatDate(ms)
+const tick = (ms: number) =>
+  formatDate(
+    ms,
+    period.value === '7d'
+      ? { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }
+      : { hour: '2-digit', minute: '2-digit' }
+  )
 const label = (p: Point) =>
   p.values === null
     ? t('resourceHistory.noSample')
@@ -197,7 +206,7 @@ const readout = computed(() => {
   const current = hover.value === null || !keyboardInspect.value ? null : hovered.value
   if (!current) return ''
   return t('resourceHistory.keyboardReadout', {
-    time: utc(current.startMs) + ' UTC',
+    time: when(current.startMs),
     value: label(current),
   })
 })
@@ -253,7 +262,7 @@ const readout = computed(() => {
       <div class="rh-head"
         ><span class="rh-val mono">{{ label(latest) }}</span
         ><span class="rh-sub">{{
-          t('resourceHistory.lastSample', { time: utc(latest.sampledAtMs!) + ' UTC' })
+          t('resourceHistory.lastSample', { time: when(latest.sampledAtMs!) })
         }}</span></div
       >
       <div class="rh-chart">
@@ -334,7 +343,7 @@ const readout = computed(() => {
             :style="{ left: pct(hovered.startMs) }"
           >
             <span class="mono">{{ label(hovered) }}</span>
-            <span class="dim">{{ utc(hovered.startMs) }} UTC</span>
+            <span class="dim">{{ when(hovered.startMs) }}</span>
           </div>
         </div>
         <div class="rh-yax mono"
@@ -345,7 +354,7 @@ const readout = computed(() => {
         <div class="rh-xax mono"
           ><span>{{ tick(t0) }}</span
           ><span>{{ tick(t0 + span / 2) }}</span
-          ><span>{{ tick(t0 + span) }} UTC</span></div
+          ><span>{{ tick(t0 + span) }} · {{ localTimeZoneName() }}</span></div
         >
       </div>
       <details class="rh-samples"
@@ -353,15 +362,15 @@ const readout = computed(() => {
         <table class="tbl"
           ><thead
             ><tr
-              ><th>{{ t('resourceHistory.intervalStart') }}</th
-              ><th>{{ t('resourceHistory.observed') }}</th
+              ><th>{{ t('resourceHistory.intervalStart', { zone: localTimeZoneName() }) }}</th
+              ><th>{{ t('resourceHistory.observed', { zone: localTimeZoneName() }) }}</th
               ><th>{{ options.find(([key]) => key === selected)?.[1] }}</th></tr
             ></thead
           >
           <tbody
             ><tr v-for="p in points.slice().reverse()" :key="p.startMs"
-              ><td>{{ utc(p.startMs) }}</td
-              ><td>{{ p.sampledAtMs === null ? '—' : utc(p.sampledAtMs) }}</td
+              ><td>{{ when(p.startMs) }}</td
+              ><td>{{ p.sampledAtMs === null ? '—' : when(p.sampledAtMs) }}</td
               ><td>{{ label(p) }}</td></tr
             ></tbody
           >

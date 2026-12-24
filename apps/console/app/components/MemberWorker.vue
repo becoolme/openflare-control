@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import { nextTick, watch } from 'vue'
 import type { DeploySourceInput } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
@@ -10,7 +11,7 @@ const props = defineProps<{
   name: string
   role: 'viewer' | 'deployer' | 'owner'
 }>()
-const { t } = useI18n()
+const { t, plural } = useI18n()
 const cellPath = '/api/v1/cells/' + encodeURIComponent(props.cell)
 const base =
   cellPath +
@@ -200,7 +201,7 @@ async function deploy() {
           ></thead
         ><tbody
           ><tr v-for="entry in data.logs" :key="entry.id"
-            ><td class="mono">{{ new Date(entry.tsMs).toLocaleString() }}</td
+            ><td class="mono">{{ formatDate(entry.tsMs) }}</td
             ><td>{{ entry.message }}</td></tr
           ></tbody
         ></table
@@ -266,14 +267,7 @@ async function deploy() {
         :aria-label="t('memberWorker.confirmPublishAria')"
         @keydown.esc.prevent="cancelPublish"
       >
-        {{
-          t(
-            modules.length === 1
-              ? 'memberWorker.confirmPublishOne'
-              : 'memberWorker.confirmPublishMany',
-            { main, count: modules.length }
-          )
-        }}
+        {{ plural('memberWorker.confirmPublish', modules.length, { main }) }}
         <UiButton
           variant="primary"
           data-test="member-confirm-publish"

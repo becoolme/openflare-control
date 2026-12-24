@@ -1791,6 +1791,11 @@
       "grandfathered": true
     },
     {
+      "code": "OF_INSTALLATION_ADMIN_ONLY",
+      "meaning": "Reading the installation identity requires a platform owner or administrator principal.",
+      "stability": "contract"
+    },
+    {
       "code": "OF_INVALID_REQUEST",
       "meaning": "Request is malformed or violates a general request rule.",
       "stability": "contract"

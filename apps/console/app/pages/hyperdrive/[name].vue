@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { useCopy } from '~/composables/useCopy'
@@ -27,7 +28,7 @@ definePageMeta({
     { label: paramText(r.params.name), dynamic: true },
   ],
 })
-const { t, locale } = useI18n()
+const { t, plural } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const hname = computed(() => String((route.params as { name?: string }).name))
@@ -265,7 +266,7 @@ watch([activeCell, hname, () => route.query.id], () => {
   void load()
 }, { immediate: true })
 
-const fmtDate = (s?: string) => (s ? new Date(s).toLocaleString(locale.value) : '—')
+const fmtDate = (s?: string) => (s ? formatDate(s) : '—')
 const activeCount = computed(() => workers.value?.filter((w) => w.active).length ?? 0)
 </script>
 
@@ -411,7 +412,7 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
           <template #title>{{ t('hyperdrive.deleteTitle', { name: hd.name }) }}</template>
           <div class="dlg-body">
             <template v-if="boundCount > 0">
-              <p class="muted" style="font-size: 13px; margin: 0">{{ t('hyperdrive.deleteBoundBody', { target: boundCount === 1 ? t('hyperdrive.thisWorker') : t('hyperdrive.theseWorkers', { count: boundCount }) }) }}</p>
+              <p class="muted" style="font-size: 13px; margin: 0">{{ t('hyperdrive.deleteBoundBody', { target: plural({ one: 'hyperdrive.thisWorker', other: 'hyperdrive.theseWorkers' }, boundCount) }) }}</p>
               <ul class="hd-bound-list">
                 <li v-for="w in workers ?? []" :key="w.workerId"><NuxtLink :to="workerPath(w)" class="mono">{{ w.name }}</NuxtLink> <span class="muted">· {{ w.active ? t('hyperdrive.activeVersion') : t('hyperdrive.olderVersion') }}</span></li>
               </ul>

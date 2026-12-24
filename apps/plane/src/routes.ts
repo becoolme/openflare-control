@@ -65,6 +65,9 @@ export interface AppDeps {
   advisoryLockTimeoutMs?: number
   /** Per-bucket SQLite metrics (cell reports, host and container samples). */
   metrics: MetricsStore
+  /** Mutable built-in alert thresholds; the cell API reads the shared
+      missed-report count so its health state agrees with `cell_silent`. */
+  alertConfig?: Pick<import('./metrics/alerts.js').AlertConfig, 'cellSilentPeriods'>
   /** Plane-local observability log store. Undefined only in legacy tests. */
   logstore?: LogStore
   /** In-process live-log fanout fed by successful ingest. */
@@ -209,6 +212,8 @@ export interface AppDeps {
   browserRunDnsLookup?: import('./outboundUrl.js').OutboundDnsLookup
   /** Signed release-advisory feed; undefined leaves the route with a neutral 503. */
   advisories?: import('./advisories.js').AdvisoryService
+  /** Running plane release reported by the installation identity endpoint. */
+  installationVersion?: string | null
   /** Honor X-Forwarded-For for audit source addresses. */
   trustProxy?: boolean
   /** Tag → digest resolution for standalone container images. Defaults to

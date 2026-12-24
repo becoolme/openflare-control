@@ -94,6 +94,7 @@ import { registerStepUp } from './stepUp.js'
 import { stepUpMiddleware } from '../stepUp/enforce.js'
 import { featureMiddleware, featureRouteVisible, featureVisibilityKey } from '../featureGates.js'
 import { registerSystemAdvisories } from './systemAdvisories.js'
+import { registerInstallation } from './installation.js'
 import { registerWatch } from './watch.js'
 import { registerInstallationUpdate } from './installationUpdate.js'
 import {
@@ -320,6 +321,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerAudit(app, normalizedDeps)
   registerStepUp(app, normalizedDeps)
   registerSystemAdvisories(app, normalizedDeps)
+  registerInstallation(app, normalizedDeps)
   registerWatch(app, normalizedDeps)
   registerInstallationUpdate(app)
   registerExtensions(app, normalizedDeps)

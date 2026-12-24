@@ -6509,7 +6509,24 @@
                             }
                           ]
                         },
+                        "enrolledAt": {
+                          "type": "string"
+                        },
                         "lastPollAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "health": {
+                          "type": "string",
+                          "enum": [
+                            "healthy",
+                            "stale",
+                            "silent"
+                          ]
+                        },
+                        "lastHeartbeatAt": {
                           "type": [
                             "string",
                             "null"
@@ -6600,6 +6617,8 @@
                         "revision",
                         "capabilities",
                         "lastPollAt",
+                        "health",
+                        "lastHeartbeatAt",
                         "workerCount",
                         "publicationCount",
                         "d1Ops",
@@ -48413,6 +48432,7 @@
                                           "not_installed",
                                           "capability_missing",
                                           "capability_unknown",
+                                          "extension_missing",
                                           "instance_off"
                                         ]
                                       },
@@ -48462,6 +48482,60 @@
                                     "type": "integer",
                                     "minimum": 0,
                                     "maximum": 9007199254740991
+                                  },
+                                  "extension": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "displayName": {
+                                        "type": "string"
+                                      },
+                                      "status": {
+                                        "type": "string",
+                                        "enum": [
+                                          "healthy",
+                                          "degraded",
+                                          "unhealthy",
+                                          "offline",
+                                          "unregistered"
+                                        ]
+                                      },
+                                      "statusReason": {
+                                        "type": [
+                                          "string",
+                                          "null"
+                                        ]
+                                      },
+                                      "name": {
+                                        "type": "object",
+                                        "propertyNames": {
+                                          "type": "string"
+                                        },
+                                        "additionalProperties": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "description": {
+                                        "type": "object",
+                                        "propertyNames": {
+                                          "type": "string"
+                                        },
+                                        "additionalProperties": {
+                                          "type": "string"
+                                        }
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "displayName",
+                                      "status",
+                                      "statusReason",
+                                      "name",
+                                      "description"
+                                    ],
+                                    "additionalProperties": false
                                   }
                                 },
                                 "required": [
@@ -53701,6 +53775,16 @@
             }
           },
           {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          },
+          {
             "name": "q",
             "in": "query",
             "required": false,
@@ -54087,6 +54171,16 @@
             }
           },
           {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          },
+          {
             "name": "q",
             "in": "query",
             "required": false,
@@ -54367,6 +54461,16 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 128
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
             }
           },
           {
@@ -56351,6 +56455,7 @@
                                     "not_installed",
                                     "capability_missing",
                                     "capability_unknown",
+                                    "extension_missing",
                                     "instance_off"
                                   ]
                                 },
@@ -56400,6 +56505,60 @@
                               "type": "integer",
                               "minimum": 0,
                               "maximum": 9007199254740991
+                            },
+                            "extension": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "displayName": {
+                                  "type": "string"
+                                },
+                                "status": {
+                                  "type": "string",
+                                  "enum": [
+                                    "healthy",
+                                    "degraded",
+                                    "unhealthy",
+                                    "offline",
+                                    "unregistered"
+                                  ]
+                                },
+                                "statusReason": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "name": {
+                                  "type": "object",
+                                  "propertyNames": {
+                                    "type": "string"
+                                  },
+                                  "additionalProperties": {
+                                    "type": "string"
+                                  }
+                                },
+                                "description": {
+                                  "type": "object",
+                                  "propertyNames": {
+                                    "type": "string"
+                                  },
+                                  "additionalProperties": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "displayName",
+                                "status",
+                                "statusReason",
+                                "name",
+                                "description"
+                              ],
+                              "additionalProperties": false
                             }
                           },
                           "required": [
@@ -56569,6 +56728,7 @@
                                     "not_installed",
                                     "capability_missing",
                                     "capability_unknown",
+                                    "extension_missing",
                                     "instance_off"
                                   ]
                                 },
@@ -56618,6 +56778,60 @@
                               "type": "integer",
                               "minimum": 0,
                               "maximum": 9007199254740991
+                            },
+                            "extension": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "displayName": {
+                                  "type": "string"
+                                },
+                                "status": {
+                                  "type": "string",
+                                  "enum": [
+                                    "healthy",
+                                    "degraded",
+                                    "unhealthy",
+                                    "offline",
+                                    "unregistered"
+                                  ]
+                                },
+                                "statusReason": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "name": {
+                                  "type": "object",
+                                  "propertyNames": {
+                                    "type": "string"
+                                  },
+                                  "additionalProperties": {
+                                    "type": "string"
+                                  }
+                                },
+                                "description": {
+                                  "type": "object",
+                                  "propertyNames": {
+                                    "type": "string"
+                                  },
+                                  "additionalProperties": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "displayName",
+                                "status",
+                                "statusReason",
+                                "name",
+                                "description"
+                              ],
+                              "additionalProperties": false
                             }
                           },
                           "required": [
@@ -56736,6 +56950,74 @@
           "kind": "single"
         },
         "x-mcp": false
+      }
+    },
+    "/api/v1/system/installation": {
+      "get": {
+        "operationId": "get_system_installation",
+        "summary": "Read the stable installation identity",
+        "description": "Owner or admin only (403 `OF_INSTALLATION_ADMIN_ONLY`). The installation id is minted once by the schema migration, survives backup restore, and never changes afterwards. `version` is the running plane release, or null in source-tree development.",
+        "tags": [
+          "management"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "createdAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "version": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "createdAt",
+                        "version"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        },
+        "x-mcp": true
       }
     },
     "/api/v1/system/settings": {
@@ -59046,6 +59328,7 @@
                                           "not_installed",
                                           "capability_missing",
                                           "capability_unknown",
+                                          "extension_missing",
                                           "instance_off"
                                         ]
                                       },
@@ -59294,6 +59577,7 @@
                                     "not_installed",
                                     "capability_missing",
                                     "capability_unknown",
+                                    "extension_missing",
                                     "instance_off"
                                   ]
                                 },
@@ -59548,6 +59832,7 @@
                                     "not_installed",
                                     "capability_missing",
                                     "capability_unknown",
+                                    "extension_missing",
                                     "instance_off"
                                   ]
                                 },
@@ -67402,7 +67687,24 @@
               }
             ]
           },
+          "enrolledAt": {
+            "type": "string"
+          },
           "lastPollAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "health": {
+            "type": "string",
+            "enum": [
+              "healthy",
+              "stale",
+              "silent"
+            ]
+          },
+          "lastHeartbeatAt": {
             "type": [
               "string",
               "null"
@@ -67466,7 +67768,9 @@
           "clusterId",
           "revision",
           "capabilities",
-          "lastPollAt"
+          "lastPollAt",
+          "health",
+          "lastHeartbeatAt"
         ],
         "description": "A cell (edge node cluster) with its publication revision and optional fleet counts."
       },
@@ -72605,22 +72909,70 @@
                     "id": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 64,
-                      "pattern": "^[a-z0-9][a-z0-9-]*$"
+                      "maxLength": 150,
+                      "pattern": "^(?:ext\\.[a-z0-9][a-z0-9-]*\\.)?[a-z0-9][a-z0-9-]*$"
                     },
-                    "label": {
+                    "stage": {
                       "type": "string",
-                      "minLength": 1,
-                      "maxLength": 80
+                      "enum": [
+                        "beta",
+                        "labs"
+                      ]
+                    },
+                    "name": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$"
+                      },
+                      "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      }
                     },
                     "description": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 500
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$"
+                      },
+                      "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500
+                      }
+                    },
+                    "navItems": {
+                      "default": [],
+                      "maxItems": 100,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64,
+                        "pattern": "^[a-z0-9][a-z0-9-]*$"
+                      }
+                    },
+                    "consoleRoutes": {
+                      "default": [],
+                      "maxItems": 100,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200,
+                        "pattern": "^\\/[A-Za-z0-9._~:*-]+(?:\\/[A-Za-z0-9._~:*-]+)*\\/?$"
+                      }
                     }
                   },
                   "required": [
-                    "id"
+                    "id",
+                    "stage",
+                    "name",
+                    "description",
+                    "navItems",
+                    "consoleRoutes"
                   ],
                   "additionalProperties": false
                 }

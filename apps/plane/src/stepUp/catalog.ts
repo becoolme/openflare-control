@@ -190,6 +190,7 @@ export const STEP_UP_SENSITIVE_READS: readonly string[] = [
   'GET /api/v1/cells/:cellId/certificates',
   'GET /api/v1/cells/:cellId/render-inputs',
   'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/exec/:execId',
+  'GET /api/v1/system/installation',
 ]
 
 const RECOMMENDED_CATEGORIES: ReadonlySet<StepUpCategory> = new Set([
@@ -726,6 +727,12 @@ const ENTRIES: Record<StepUpCategory, readonly StepUpCatalogEntry[]> = {
       'critical',
       'Read decrypted cell render inputs',
       [`GET ${CELL}/render-inputs`],
+    ],
+    [
+      'installation.identity.read',
+      'medium',
+      'Read the stable installation identity',
+      ['GET /api/v1/system/installation'],
     ],
     [
       'backups.download',

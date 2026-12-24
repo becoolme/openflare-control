@@ -5145,6 +5145,11 @@
           "typed": true
         },
         {
+          "key": "GET /api/internal/extensions/features",
+          "schema": null,
+          "typed": false
+        },
+        {
           "key": "GET /api/v1/system/extensions",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -6220,6 +6225,11 @@
       "owner": "installation",
       "api": [
         {
+          "key": "GET /api/v1/system/installation",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "POST /api/v1/system/update/channel",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -6251,6 +6261,11 @@
           "repo": "control",
           "id": "installation-update",
           "source": "contract/definitions/installation-update.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "installation",
+          "source": "contract/definitions/installation.v1.json"
         }
       ],
       "bindingScenarios": [],
@@ -8411,6 +8426,13 @@
         "derived.operation.GET_api_v1_observability_invocations.query.limit.null",
         "derived.operation.GET_api_v1_observability_invocations.query.limit.omit",
         "derived.operation.GET_api_v1_observability_invocations.query.limit.wrong-type",
+        "derived.operation.GET_api_v1_observability_invocations.query.path.above-max-length",
+        "derived.operation.GET_api_v1_observability_invocations.query.path.below-min-length",
+        "derived.operation.GET_api_v1_observability_invocations.query.path.max-length",
+        "derived.operation.GET_api_v1_observability_invocations.query.path.min-length",
+        "derived.operation.GET_api_v1_observability_invocations.query.path.null",
+        "derived.operation.GET_api_v1_observability_invocations.query.path.omit",
+        "derived.operation.GET_api_v1_observability_invocations.query.path.wrong-type",
         "derived.operation.GET_api_v1_observability_invocations.query.q.above-max-length",
         "derived.operation.GET_api_v1_observability_invocations.query.q.max-length",
         "derived.operation.GET_api_v1_observability_invocations.query.q.null",
@@ -8501,6 +8523,13 @@
         "derived.operation.GET_api_v1_observability_logs.query.limit.null",
         "derived.operation.GET_api_v1_observability_logs.query.limit.omit",
         "derived.operation.GET_api_v1_observability_logs.query.limit.wrong-type",
+        "derived.operation.GET_api_v1_observability_logs.query.path.above-max-length",
+        "derived.operation.GET_api_v1_observability_logs.query.path.below-min-length",
+        "derived.operation.GET_api_v1_observability_logs.query.path.max-length",
+        "derived.operation.GET_api_v1_observability_logs.query.path.min-length",
+        "derived.operation.GET_api_v1_observability_logs.query.path.null",
+        "derived.operation.GET_api_v1_observability_logs.query.path.omit",
+        "derived.operation.GET_api_v1_observability_logs.query.path.wrong-type",
         "derived.operation.GET_api_v1_observability_logs.query.q.above-max-length",
         "derived.operation.GET_api_v1_observability_logs.query.q.max-length",
         "derived.operation.GET_api_v1_observability_logs.query.q.null",
@@ -8599,6 +8628,13 @@
         "derived.operation.GET_api_v1_observability_logs_stats.query.limit.null",
         "derived.operation.GET_api_v1_observability_logs_stats.query.limit.omit",
         "derived.operation.GET_api_v1_observability_logs_stats.query.limit.wrong-type",
+        "derived.operation.GET_api_v1_observability_logs_stats.query.path.above-max-length",
+        "derived.operation.GET_api_v1_observability_logs_stats.query.path.below-min-length",
+        "derived.operation.GET_api_v1_observability_logs_stats.query.path.max-length",
+        "derived.operation.GET_api_v1_observability_logs_stats.query.path.min-length",
+        "derived.operation.GET_api_v1_observability_logs_stats.query.path.null",
+        "derived.operation.GET_api_v1_observability_logs_stats.query.path.omit",
+        "derived.operation.GET_api_v1_observability_logs_stats.query.path.wrong-type",
         "derived.operation.GET_api_v1_observability_logs_stats.query.q.above-max-length",
         "derived.operation.GET_api_v1_observability_logs_stats.query.q.max-length",
         "derived.operation.GET_api_v1_observability_logs_stats.query.q.null",

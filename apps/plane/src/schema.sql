@@ -3,7 +3,8 @@ create table if not exists plane_cells (
   cell_id text primary key,
   cluster_id text not null unique,
   revision bigint not null default 0 check (revision >= 0),
-  capabilities jsonb
+  capabilities jsonb,
+  created_at timestamptz not null default now()
 );
 
 -- Per-cell pull credentials. The plaintext token is returned exactly once by
@@ -92,6 +93,10 @@ create table if not exists plane_installation (
   id text primary key check (id ~ '^inst_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'),
   created_at timestamptz not null default now()
 );
+-- The constant-expression unique index enforces the singleton without a
+-- discriminator column in the wire-visible table shape.
+create unique index if not exists plane_installation_singleton
+  on plane_installation ((true));
 -- The advisory lock serializes concurrent first boots: a bare
 -- `where not exists` insert can produce two different ids when two plane
 -- instances race against a fresh database (the generated ids never conflict,
@@ -779,6 +784,25 @@ alter table plane_publications add column if not exists scoped_worker_env boolea
 -- plane_publication_assets. Rows written before that side table existed start
 -- false, are extracted once by the post-commit backfill, then never expanded again.
 alter table plane_publications add column if not exists assets_indexed boolean not null default false;
+-- Enrollment time was added after cells already existed. Add it nullable first
+-- so existing rows can be backfilled from evidence instead of the ADD COLUMN
+-- default, then enforce the same shape a fresh install gets.
+alter table plane_cells add column if not exists created_at timestamptz;
+-- Approximate enrollment time for cells that predate this column: the earliest
+-- of the first cell token and the first publication, or now() when no evidence
+-- remains. Only null rows are touched, so re-applying the schema preserves
+-- recorded enrollment times.
+update plane_cells c
+   set created_at = coalesce(
+         least(
+           (select min(t.created_at) from plane_cell_tokens t where t.cell_id = c.cell_id),
+           (select min(p.issued_at) from plane_publications p where p.cell_id = c.cell_id)
+         ),
+         now()
+       )
+ where c.created_at is null;
+alter table plane_cells alter column created_at set default now();
+alter table plane_cells alter column created_at set not null;
 create index if not exists plane_publications_legacy_env on plane_publications (cell_id,revision) where not scoped_worker_env;
 create index if not exists plane_publications_applied on plane_publications (cell_id,revision desc) where ack_status='APPLIED';
 create index if not exists plane_publications_cell_rev on plane_publications (cell_id, revision desc);

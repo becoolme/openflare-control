@@ -1187,26 +1187,97 @@ describe('observability logs loading states', () => {
   })
 })
 
-describe('observability logs narrow filter grid', () => {
-  it('spans the where clause across two columns only at 420px and wider', async () => {
+describe('observability logs structured filters', () => {
+  beforeEach(() => {
     route.query = {}
     api.mockReset()
+    push.mockReset().mockResolvedValue(undefined)
     api.mockImplementation((path: string) => {
       if (path.includes('/logs/stats')) return Promise.resolve({ buckets: [] })
-      if (path.includes('/fields')) return Promise.resolve({ fields: [] })
-      return Promise.resolve({ logs: [], nextCursor: null })
+      if (path.includes('/fields')) return Promise.resolve({ fields: ['cacheStatus'] })
+      if (path.includes('/observability/logs'))
+        return Promise.resolve({ logs: [], nextCursor: null })
+      return Promise.resolve({ invocations: [], nextCursor: null })
     })
+  })
+
+  it('reads and writes the structured path filter', async () => {
+    route.query = { level: 'error', path: '/api/items', status: '5xx' }
     const wrapper = mountExplorer()
     await flush()
-    const where = wrapper.get('input.logs-where')
-    expect(where.attributes('style')).toBeUndefined()
+    const logCall = calls('/observability/logs?')[0]!
+    const query = new URLSearchParams(logCall.split('?')[1])
+    expect(query.get('level')).toBe('error')
+    expect(query.get('path')).toBe('/api/items')
+    expect(query.get('status')).toBe('5xx')
+
+    await wrapper.get('input[aria-label="Path"]').setValue('/checkout')
+    await wrapper.get('form').trigger('submit.prevent')
+    await flush()
+    const target = push.mock.calls.at(-1)?.[0] as { query: Record<string, unknown> }
+    expect(target.query.path).toBe('/checkout')
+    expect(target.query.level).toBe('error')
+    expect(target.query.status).toBe('5xx')
+
+    await wrapper.get('input[aria-label="Path"]').setValue('')
+    await wrapper.get('form').trigger('submit.prevent')
+    await flush()
+    const cleared = push.mock.calls.at(-1)?.[0] as { query: Record<string, unknown> }
+    expect(cleared.query.path).toBeUndefined()
+  })
+
+  it('localizes the level options instead of showing raw protocol values', async () => {
+    const wrapper = mountExplorer()
+    await flush()
+    useI18n().setLocale('zh-CN')
+    await flush()
+    try {
+      const options = wrapper
+        .get(`select[aria-label="${translate('zh-CN', 'logsExplorer.level')}"]`)
+        .findAll('option')
+      expect(options.map((option) => option.text())).toContain(
+        translate('zh-CN', 'common.logLevel.error')
+      )
+      expect(options.map((option) => option.text())).not.toContain('error')
+    } finally {
+      useI18n().setLocale('en')
+    }
+  })
+
+  it('keeps the where clause in a collapsed advanced section that opens from the field picker', async () => {
+    const wrapper = mountExplorer()
+    await flush()
+    const advanced = wrapper.get('details.logs-advanced')
+    expect(advanced.attributes('open')).toBeUndefined()
+    expect(advanced.get('summary').text()).toBe('Advanced')
+    expect(advanced.find('input.logs-where').exists()).toBe(true)
+
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'fields.cacheStatus')!
+      .trigger('click')
+    expect((advanced.element as HTMLDetailsElement).open).toBe(true)
+    expect((advanced.get('input.logs-where').element as HTMLInputElement).value).toBe(
+      'fields.cacheStatus = '
+    )
+  })
+
+  it('opens the advanced section immediately for a deep-linked where clause', async () => {
+    route.query = { where: 'outcome = exceededCpu' }
+    const wrapper = mountExplorer()
+    await flush()
+    expect(wrapper.get('details.logs-advanced').attributes('open')).toBeDefined()
+    expect((wrapper.get('input.logs-where').element as HTMLInputElement).value).toBe(
+      'outcome = exceededCpu'
+    )
+  })
+
+  it('spans the advanced filter section across the whole filter grid', () => {
     const source = readFileSync(
       join(process.cwd(), 'app/components/observability/LogsExplorer.vue'),
       'utf8'
     )
-    expect(source).not.toMatch(/style="grid-column: span 2"/)
-    expect(source).toMatch(
-      /@media \(min-width: 420px\) \{\s*\.logs-where \{\s*grid-column: span 2;/
-    )
+    expect(source).toContain('class="logs-advanced"')
+    expect(source).toMatch(/\.logs-advanced \{\s*grid-column: 1 \/ -1;/)
   })
 })

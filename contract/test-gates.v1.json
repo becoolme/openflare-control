@@ -87,6 +87,12 @@
       "reason": "requires the real browser/SPA/fake-cell integration environment; unit-only lanes must not silently pretend this coverage ran"
     },
     {
+      "file": "apps/console/test/e2e.projects.browser.test.ts",
+      "owner": "console",
+      "environment": "browser-e2e",
+      "reason": "requires the real browser/SPA/fake-cell integration environment; unit-only lanes must not silently pretend this coverage ran"
+    },
+    {
       "file": "apps/console/test/e2e.r2-queues.browser.test.ts",
       "owner": "console",
       "environment": "browser-e2e",
@@ -181,6 +187,12 @@
       "owner": "plane",
       "environment": "scratch-postgres",
       "reason": "requires a real isolated Postgres database to persist the accepted feed revision and per-administrator acknowledgements; the unit-only lane must not pretend this ran"
+    },
+    {
+      "file": "apps/plane/src/installation.e2e.test.ts",
+      "owner": "plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database for the schema-minted identity row, scoped keys, console sessions and step-up state; the unit-only lane must not pretend this ran"
     },
     {
       "file": "apps/plane/src/analyticsQuery.e2e.test.ts",

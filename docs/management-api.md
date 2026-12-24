@@ -611,8 +611,8 @@ Out-of-process plane extensions authenticate with ordinary `ofk_` API keys
 that are bound to one extension id. The binding is attribution, not extra
 power: on `/api/v1` the key passes the same resource-scope matrix above, it
 cannot use credential-issuing or master-only routes even with `*`, and it is
-never shown or mutable through `/api/v1/api-keys*`. The two registration
-channel endpoints under `/api/internal/extensions` accept only a bound
+never shown or mutable through `/api/v1/api-keys*`. Every registration
+channel endpoint under `/api/internal/extensions` accepts only a bound
 credential for the same extension id.
 
 | Method | Path                                                        | Purpose                                                                      |
@@ -650,12 +650,29 @@ a step-up action.
 `POST /api/internal/extensions/register` is idempotent. Its strict v1 body is
 `{id, displayName, version, extensionApi, manifest}`; `manifest` may declare
 `features`, `navItems` and `ui.basePath`, rejects unknown fields at every
-level, and rejects ids reserved by core features. The credential
+level, and rejects ids reserved by core features. Each feature is
+`{id, stage, name, description, navItems?, consoleRoutes?}`: `id` is the local
+feature name, exposed in the feature registry as `ext.<extensionId>.<id>`;
+`stage` is `beta` or `labs`; `name` and `description` are maps from locale tag
+to non-empty text; `navItems` references manifest nav item ids; and every
+`consoleRoutes` entry must live under `/ext/<extensionId>/`. The credential
 must belong to `id`. An unsupported extension API major answers `409
 OF_EXTENSION_API_UNSUPPORTED` with `details.supportedRange` (`minMajor` and
 `maxMajor`). A successful response returns `{installationId, extensionApi}`
 plus the stored extension record, so the extension does not need an owner-only
 installation read.
+
+Extension features are merged into the resolved feature list at read time,
+default off, and use the unchanged `plane_feature_overrides` table for
+instance overrides. They are beta or labs, instance-scoped, and cannot shadow
+core feature ids. An enabled extension feature is `unavailable` with reason
+`extension_missing` when the extension is not registered, `offline` or
+`unhealthy`; a `degraded` extension keeps its features available and exposes
+its `statusReason` alongside the extension metadata. Extensions read the
+effective state of their own features with `GET /api/internal/extensions/features`,
+which is scoped by the bound credential. Removing an extension drops its
+features from resolution but keeps override rows, so re-registering the same
+extension restores the previous overrides.
 
 `POST /api/internal/extensions/heartbeat` accepts `{status, statusReason?}`
 where status is `healthy`, `degraded`, `unhealthy` or `offline`, and updates
@@ -829,6 +846,10 @@ The approval is only as live as the principal that granted it. A code approved t
 
 `GET /api/v1/audit-events` (master token only) lists audit events newest first, filtered by `since`, `until`, `team`, `action` (exact or `prefix.*`), `actor` (`kind:id`, kind, or id), `actorKind`, `resource` (`kind` or `kind:id`) and `outcome`, paginated with `limit` (max 1000) and `cursor` (`data.nextCursor`); `format=csv|json` streams an export of every match. `POST /api/v1/audit-events {action, outcome?, actorId?, sourceIp?, details?}` records console-side events (`console.*` / `update.*` only; master bearer token only — console sessions are refused). Every `/api/v1` response carries `x-request-id`. See [security/audit-log.md](security/audit-log.md).
 
+### Installation identity
+
+`GET /api/v1/system/installation` (platform owner/admin principals only; 403 `OF_INSTALLATION_ADMIN_ONLY`) returns the stable installation identity `{id, createdAt, version}`. The id is an `inst_`-prefixed random UUID minted once by the schema migration in the single-row `plane_installation` table; it never changes afterwards, a backup restore carries it forward, and a fresh install mints a new one. `version` is the running plane release, or null in source-tree development. Scoped API keys, member credentials and member sessions are refused, and console sessions answer the `installation.identity.read` step-up challenge for this sensitive read.
+
 ### Release advisories
 
 `GET /api/v1/system/advisories` evaluates the signed release-advisory feed against the installed version and optional image digests and returns `status: "ok" | "unavailable"`, the accepted feed metadata and affecting advisories. `POST`/`DELETE /api/v1/system/advisories/:id/dismiss` record or clear an acknowledgement for the acting administrator only. A stale, expired or invalid feed is neutral and never blocks other operations; see [security/release-advisories.md](security/release-advisories.md).
@@ -837,22 +858,38 @@ The approval is only as live as the principal that granted it. A code approved t
 
 | Method | Path                                   | Purpose                                                                                               |
 | ------ | -------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| GET    | `/api/v1/cells`                        | list cells + revision, capabilities, counts, last poll time                                           |
+| GET    | `/api/v1/cells`                        | list cells + revision, capabilities, counts, poll/report liveness                                     |
 | POST   | `/api/v1/cells`                        | `{cellId}` create (idempotent)                                                                        |
 | POST   | `/api/v1/cells/{cellId}/token`         | issue/rotate the cell pull token (master token only); plaintext returned once                         |
-| GET    | `/api/v1/cells/{cellId}`               | cell state, counts, latest poll time, latest publication                                              |
+| GET    | `/api/v1/cells/{cellId}`               | cell state, counts, poll/report liveness, latest publication                                          |
 | PUT    | `/api/v1/cells/{cellId}/endpoint`      | `{endpoints: ["host:port", ...]}` edge-registry write (1-8 validated entries, bracketed IPv6 allowed) |
 | DELETE | `/api/v1/cells/{cellId}/endpoint`      | remove the cell from the edge registry                                                                |
 | PUT    | `/api/v1/cells/{cellId}/status`        | `{status: "ACTIVE" \| "DRAINING"}` — DRAINING refuses new worker placement (409 `OF_CELL_DRAINING`)   |
 | GET    | `/api/v1/cells/{cellId}/render-inputs` | vars/secret values for the cell (management view)                                                     |
 | DELETE | `/api/v1/cells/{cellId}`               | delete the cell and all cell-scoped rows                                                              |
 
+`GET /api/v1/cells` and `GET /api/v1/cells/{cellId}` include `enrolledAt` (ISO 8601), the time the cell first enrolled. For cells that already existed when the column was introduced, the backfill is approximate: it uses the earliest available evidence (the cell token, the first publication, or upgrade time).
+
 `GET /api/v1/cells` and `GET /api/v1/cells/{cellId}` include `lastPollAt`, the
 ISO 8601 time of the cell controller's last successful authenticated desired
 state poll (`GET /api/internal/clusters/{cellId}/of/desired`, counting both
 `200` and `304` responses), or `null` before the first poll. Polls update the
 stored timestamp at most once every 5 seconds, so the value can lag the latest
-poll by up to that interval. API keys with `cells:read` can read the field.
+poll by up to that interval.
+
+They also include telemetry liveness: `lastHeartbeatAt` is the sample time of
+the newest periodic cell report ingested into plane metrics (`null` before the
+first report), and `health` is `healthy`, `stale` or `silent`. The observed
+reporting period is the newest report's own window, then the spacing of the
+newest two pre-upgrade reports, then a 60-second fallback when neither has
+been recorded yet. `healthy` means the newest report is within that period,
+`stale` means the next report is overdue, and `silent` means the configured
+`cellSilentPeriods` missed-report threshold used by the `cell_silent` alert has
+been exceeded. A registered cell that has never reported is `silent` in this
+API even though the alert rule only starts evaluating silence after a first
+report. API keys with `cells:read` can read these fields. The operator
+enrollment, verification, draining and removal workflow is in
+[Cell operations](cells.md).
 
 ### Edge routing (multi-server)
 

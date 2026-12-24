@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import {
   ConsoleApiError,
   apiCreateGitConnection,
@@ -57,7 +58,7 @@ definePageMeta({
 })
 
 const status = ref<UpdateStatus | null>(null)
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const job = ref<UpdateJob | null>(null)
@@ -1234,7 +1235,7 @@ onBeforeUnmount(() => {
         <span class="muted pu-sub">{{
           status?.checkedAt
             ? t('settings.checkedAt', {
-                time: new Date(status.checkedAt).toLocaleString(locale),
+                time: formatDate(status.checkedAt),
               })
             : t('settings.notChecked')
         }}</span>
@@ -1342,7 +1343,7 @@ onBeforeUnmount(() => {
           statusLoading
             ? t('common.loading')
             : status?.checkedAt
-              ? new Date(status.checkedAt).toLocaleString(locale)
+              ? formatDate(status.checkedAt)
               : t('settings.notChecked')
         }}</UiMetricFoot>
       </UiMetricCard>
@@ -1372,6 +1373,7 @@ onBeforeUnmount(() => {
     </div>
 
 
+    <InstallationAbout />
     <TeamMembers />
     <SecurityTwoFactor />
     <SecurityStepUp />
