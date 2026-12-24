@@ -1,0 +1,450 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- JSON assertions in this e2e test */
+/**
+ * Extension credential and registry lifecycle: provision a scoped key,
+ * validate and register a manifest, heartbeat health, derive offline state,
+ * enforce the API-key scope matrix and revoke every credential on deregister.
+ */
+import { randomBytes } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { Pool } from 'pg'
+import type { BundleStore } from 'openflare-control'
+import { createApp } from './routes.js'
+import { createPlaneStore } from './store.js'
+import { resolvePlaneSigningKey } from './signing.js'
+import { createSecretsCipher } from './secretsCipher.js'
+import { testMetricsStore } from './metrics/testing.js'
+
+const url = process.env.DATABASE_URL
+const maybe = url ? describe : describe.skip
+const ADMIN = 'extensions-admin-token-0123456789abcdef'
+
+class NoBundles implements BundleStore {
+  async put() {
+    return { key: 'x', sha256: 'f'.repeat(64) }
+  }
+  async get() {
+    return null
+  }
+}
+
+maybe('extensions e2e', () => {
+  let pool: Pool
+  let app: ReturnType<typeof createApp>
+  const master = { authorization: `Bearer ${ADMIN}`, 'content-type': 'application/json' }
+
+  async function call(
+    method: string,
+    path: string,
+    body?: unknown,
+    headers: Record<string, string> = master
+  ): Promise<any> {
+    const res = await app.request(path, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    return { status: res.status, body: await res.json().catch(() => null) }
+  }
+
+  function extensionAuth(token: string): Record<string, string> {
+    return { authorization: `Bearer ${token}`, 'content-type': 'application/json' }
+  }
+
+  function manifest(extensionId: string, extra: Record<string, unknown> = {}) {
+    return {
+      features: [{ id: `${extensionId}-feature`, label: 'Lifecycle feature' }],
+      navItems: [
+        {
+          id: `${extensionId}-nav`,
+          label: 'Lifecycle',
+          path: `/extensions/${extensionId}`,
+        },
+      ],
+      ui: { basePath: `/extensions/${extensionId}` },
+      ...extra,
+    }
+  }
+
+  function registration(extensionId: string, overrides: Record<string, unknown> = {}) {
+    return {
+      id: extensionId,
+      displayName: 'Lifecycle extension',
+      version: '1.0.0',
+      extensionApi: 1,
+      manifest: manifest(extensionId),
+      ...overrides,
+    }
+  }
+
+  async function createCredential(
+    extensionId: string,
+    scopes: string[],
+    label = 'lifecycle credential'
+  ): Promise<any> {
+    const created = await call('POST', `/api/v1/system/extensions/${extensionId}/credentials`, {
+      label,
+      scopes,
+    })
+    expect(created.status).toBe(201)
+    expect(created.body.data.credential.extensionId).toBe(extensionId)
+    expect(created.body.data.credential.token).toMatch(/^ofk_[0-9a-f]{48}$/)
+    return created.body.data.credential
+  }
+
+  // Applying the whole schema is a single slow statement on smaller or busy
+  // machines, so this hook carries the same explicit budget as the heavier
+  // serial e2e files.
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: url })
+    await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
+    app = createApp({
+      metrics: testMetricsStore(),
+      store: createPlaneStore(pool),
+      pool,
+      adminToken: ADMIN,
+      signing: resolvePlaneSigningKey('extensions-signing-secret-test-0000001'),
+      secrets: createSecretsCipher('extensions-secrets-key-test-0000000001'),
+      bundleStore: new NoBundles(),
+    })
+  }, 60_000)
+
+  it('validates registration input before accepting an idempotent registration', async () => {
+    const extensionId = `ext-${randomBytes(4).toString('hex')}`
+    const credential = await createCredential(extensionId, ['workers:read'])
+    const auth = extensionAuth(credential.token)
+
+    const unsupported = await call(
+      'POST',
+      '/api/internal/extensions/register',
+      registration(extensionId, { extensionApi: 2 }),
+      auth
+    )
+    expect(unsupported.status).toBe(409)
+    expect(unsupported.body.error.code).toBe('OF_EXTENSION_API_UNSUPPORTED')
+    expect(unsupported.body.error.details.supportedRange).toEqual({ minMajor: 1, maxMajor: 1 })
+
+    const unknownField = await call(
+      'POST',
+      '/api/internal/extensions/register',
+      registration(extensionId, { manifest: manifest(extensionId, { execute: 'node server.js' }) }),
+      auth
+    )
+    expect(unknownField.status).toBe(400)
+
+    const collision = await call(
+      'POST',
+      '/api/internal/extensions/register',
+      registration(extensionId, {
+        manifest: { ...manifest(extensionId), features: [{ id: 'analytics' }] },
+      }),
+      auth
+    )
+    expect(collision.status).toBe(400)
+    expect(collision.body.error.code).toBe('OF_EXTENSION_MANIFEST_INVALID')
+
+    const registered = await call(
+      'POST',
+      '/api/internal/extensions/register',
+      registration(extensionId),
+      auth
+    )
+    expect(registered.status).toBe(200)
+    expect(registered.body.data.installationId).toMatch(
+      /^inst_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+    )
+    expect(registered.body.data.extensionApi).toBe(1)
+    expect(registered.body.data.extension.status).toBe('offline')
+
+    const repeated = await call(
+      'POST',
+      '/api/internal/extensions/register',
+      registration(extensionId, { version: '1.0.1' }),
+      auth
+    )
+    expect(repeated.status).toBe(200)
+    expect(repeated.body.data.installationId).toBe(registered.body.data.installationId)
+    expect(repeated.body.data.extension.version).toBe('1.0.1')
+    expect(repeated.body.data.extension.registeredAt).toBe(
+      registered.body.data.extension.registeredAt
+    )
+
+    const mismatch = await call(
+      'POST',
+      '/api/internal/extensions/register',
+      registration(`${extensionId}-other`),
+      auth
+    )
+    expect(mismatch.status).toBe(403)
+
+    await call('DELETE', `/api/v1/system/extensions/${extensionId}`)
+  })
+
+  it('runs the credential, heartbeat, offline and deregistration lifecycle with audit', async () => {
+    const extensionId = `ext-${randomBytes(4).toString('hex')}`
+    const credential = await createCredential(extensionId, ['workers:read'])
+    const auth = extensionAuth(credential.token)
+    expect(
+      (await call('POST', '/api/internal/extensions/register', registration(extensionId), auth))
+        .status
+    ).toBe(200)
+
+    const heartbeat = await call(
+      'POST',
+      '/api/internal/extensions/heartbeat',
+      { status: 'healthy', statusReason: null },
+      auth
+    )
+    expect(heartbeat.status).toBe(200)
+    expect(heartbeat.body.data.extension.status).toBe('healthy')
+
+    const heartbeatAuditCount = async () => {
+      const result = await pool.query(
+        `select count(*)::int as count from plane_audit_events
+          where actor_kind='extension' and actor_id=$1 and action='extension.heartbeat'`,
+        [extensionId]
+      )
+      return result.rows[0].count as number
+    }
+    const healthyList = await call('GET', '/api/v1/system/extensions')
+    expect(healthyList.status).toBe(200)
+    expect(
+      healthyList.body.data.extensions.find((entry: any) => entry.id === extensionId)?.status
+    ).toBe('healthy')
+
+    const beforeInvalidHeartbeat = await heartbeatAuditCount()
+    expect(beforeInvalidHeartbeat).toBe(0)
+    const invalidHeartbeat = await call(
+      'POST',
+      '/api/internal/extensions/heartbeat',
+      { status: 'unknown' },
+      auth
+    )
+    expect(invalidHeartbeat.status).toBe(400)
+    expect(await heartbeatAuditCount()).toBe(beforeInvalidHeartbeat + 1)
+    const invalidHeartbeatAudit = await pool.query(
+      `select outcome from plane_audit_events
+        where actor_kind='extension' and actor_id=$1 and action='extension.heartbeat'
+        order by id desc limit 1`,
+      [extensionId]
+    )
+    expect(invalidHeartbeatAudit.rows[0].outcome).toBe('failed')
+
+    const degraded = await call(
+      'POST',
+      '/api/internal/extensions/heartbeat',
+      { status: 'degraded', statusReason: 'one replica is behind' },
+      auth
+    )
+    expect(degraded.status).toBe(200)
+    expect(degraded.body.data.extension).toMatchObject({
+      status: 'degraded',
+      statusReason: 'one replica is behind',
+    })
+
+    const listed = await call('GET', '/api/v1/system/extensions')
+    expect(listed.status).toBe(200)
+    const row = listed.body.data.extensions.find((entry: any) => entry.id === extensionId)
+    expect(row).toMatchObject({
+      status: 'degraded',
+      statusReason: 'one replica is behind',
+      displayName: 'Lifecycle extension',
+    })
+
+    await pool.query(
+      "update plane_extensions set last_seen_at=now() - interval '91 seconds' where id=$1",
+      [extensionId]
+    )
+    const stale = await call('GET', '/api/v1/system/extensions')
+    expect(stale.body.data.extensions.find((entry: any) => entry.id === extensionId).status).toBe(
+      'offline'
+    )
+
+    const second = await createCredential(extensionId, ['workers:read'], 'revoked directly')
+    const revoked = await call(
+      'DELETE',
+      `/api/v1/system/extensions/${extensionId}/credentials/${second.id}`
+    )
+    expect(revoked.status).toBe(200)
+    expect(
+      (await call('GET', '/api/v1/identity', undefined, extensionAuth(second.token))).status
+    ).toBe(401)
+
+    const deregistered = await call('DELETE', `/api/v1/system/extensions/${extensionId}`)
+    expect(deregistered.status).toBe(200)
+    expect(deregistered.body.data).toMatchObject({ deregistered: true, credentialsRevoked: 1 })
+    expect((await call('GET', '/api/v1/identity', undefined, auth)).status).toBe(401)
+    expect(
+      (await call('POST', '/api/internal/extensions/register', registration(extensionId), auth))
+        .status
+    ).toBe(401)
+    const remaining = await pool.query(
+      'select count(*)::int as count from plane_api_keys where extension_id=$1 and revoked_at is null',
+      [extensionId]
+    )
+    expect(remaining.rows[0].count).toBe(0)
+
+    const audits = await pool.query(
+      `select action,actor_kind,actor_id,resource_id,outcome from plane_audit_events
+        where action in ('extension.register','extension.credential.create','extension.credential.revoke','extension.deregister')
+          and (resource_id=$1 or resource_id=$2 or details->>'extensionId'=$1)
+        order by id`,
+      [extensionId, credential.id]
+    )
+    const rows = audits.rows
+    expect(rows).toContainEqual(
+      expect.objectContaining({
+        action: 'extension.register',
+        actor_kind: 'extension',
+        actor_id: extensionId,
+        resource_id: extensionId,
+        outcome: 'success',
+      })
+    )
+    expect(rows).toContainEqual(
+      expect.objectContaining({
+        action: 'extension.credential.create',
+        actor_kind: 'admin',
+        actor_id: 'master',
+        resource_id: credential.id,
+        outcome: 'success',
+      })
+    )
+    expect(rows).toContainEqual(
+      expect.objectContaining({
+        action: 'extension.credential.revoke',
+        actor_kind: 'admin',
+        actor_id: 'master',
+        resource_id: second.id,
+        outcome: 'success',
+      })
+    )
+    expect(rows).toContainEqual(
+      expect.objectContaining({
+        action: 'extension.deregister',
+        actor_kind: 'admin',
+        actor_id: 'master',
+        resource_id: extensionId,
+        outcome: 'success',
+      })
+    )
+    expect(
+      rows.some((entry) => entry.action === 'extension.create' || entry.action === 'extension.set')
+    ).toBe(false)
+  })
+
+  it('paginates the extension inventory by id cursor', async () => {
+    const suffix = randomBytes(4).toString('hex')
+    const firstId = `ext-page-${suffix}-a`
+    const secondId = `ext-page-${suffix}-b`
+    for (const extensionId of [firstId, secondId]) {
+      const credential = await createCredential(extensionId, ['workers:read'])
+      expect(
+        (
+          await call(
+            'POST',
+            '/api/internal/extensions/register',
+            registration(extensionId),
+            extensionAuth(credential.token)
+          )
+        ).status
+      ).toBe(200)
+    }
+
+    const first = await call('GET', '/api/v1/system/extensions?limit=1')
+    expect(first.status).toBe(200)
+    expect(first.body.data.extensions).toHaveLength(1)
+    expect(first.body.data.hasMore).toBe(true)
+    expect(first.body.data.nextCursor).toBe(first.body.data.extensions[0].id)
+
+    const second = await call(
+      'GET',
+      `/api/v1/system/extensions?limit=1&cursor=${encodeURIComponent(first.body.data.nextCursor)}`
+    )
+    expect(second.status).toBe(200)
+    expect(second.body.data.extensions).toHaveLength(1)
+    expect(second.body.data.extensions[0].id).toBe(secondId)
+    expect(second.body.data.hasMore).toBe(false)
+    expect(second.body.data.nextCursor).toBeNull()
+
+    const invalid = await call('GET', '/api/v1/system/extensions?limit=0')
+    expect(invalid.status).toBe(400)
+
+    await call('DELETE', `/api/v1/system/extensions/${firstId}`)
+    await call('DELETE', `/api/v1/system/extensions/${secondId}`)
+  })
+
+  it('keeps extension credentials inside their scopes and out of credential administration', async () => {
+    const extensionId = `ext-${randomBytes(4).toString('hex')}`
+    const narrow = await createCredential(extensionId, ['workers:read'])
+    const narrowAuth = extensionAuth(narrow.token)
+
+    const identity = await call('GET', '/api/v1/identity', undefined, narrowAuth)
+    expect(identity.status).toBe(200)
+    expect(identity.body.data).toMatchObject({
+      authType: 'extension',
+      login: `extension:${extensionId}`,
+      extension: { id: extensionId },
+    })
+
+    expect((await call('GET', '/api/v1/backups', undefined, narrowAuth)).status).toBe(403)
+    const deniedAudit = await pool.query(
+      `select action,actor_kind,actor_id,outcome from plane_audit_events
+        where actor_kind='extension' and actor_id=$1 and outcome='denied'
+        order by id desc limit 1`,
+      [extensionId]
+    )
+    expect(deniedAudit.rows[0]).toMatchObject({
+      action: 'backup.read',
+      actor_kind: 'extension',
+      actor_id: extensionId,
+      outcome: 'denied',
+    })
+    expect(
+      (await call('POST', '/api/v1/api-keys', { label: 'escape', scopes: ['*'] }, narrowAuth))
+        .status
+    ).toBe(403)
+    expect((await call('GET', '/api/v1/system/extensions', undefined, narrowAuth)).status).toBe(403)
+
+    const wildcard = await createCredential(extensionId, ['*'], 'wildcard boundary probe')
+    const wildcardAuth = extensionAuth(wildcard.token)
+    for (const [method, path, body] of [
+      ['GET', '/api/v1/system/extensions', undefined],
+      ['POST', '/api/v1/api-keys', { label: 'escape', scopes: ['*'] }],
+      ['GET', '/api/v1/members', undefined],
+      ['GET', '/api/v1/audit-events', undefined],
+    ] as const) {
+      const denied = await call(method, path, body, wildcardAuth)
+      expect(denied.status, `${method} ${path}`).toBe(403)
+    }
+
+    // Extension credentials are governed only through the extension routes:
+    // the operator-key inventory and mutation routes must not expose or alter them.
+    const operatorKeyList = await call('GET', '/api/v1/api-keys')
+    expect(operatorKeyList.status).toBe(200)
+    const listedIds = operatorKeyList.body.data.keys.map((key: any) => key.id)
+    expect(listedIds).not.toContain(narrow.id)
+    expect(listedIds).not.toContain(wildcard.id)
+    expect(
+      (await call('PATCH', `/api/v1/api-keys/${narrow.id}`, { label: 'renamed' })).status
+    ).toBe(404)
+    expect((await call('DELETE', `/api/v1/api-keys/${narrow.id}`)).status).toBe(404)
+
+    // An ordinary operator key is not an extension credential on the internal channel.
+    const operator = await call('POST', '/api/v1/api-keys', { label: 'operator', scopes: ['*'] })
+    expect(operator.status).toBe(201)
+    expect(
+      (
+        await call(
+          'POST',
+          '/api/internal/extensions/register',
+          registration(extensionId),
+          extensionAuth(operator.body.data.key.token)
+        )
+      ).status
+    ).toBe(401)
+
+    await call('DELETE', `/api/v1/system/extensions/${extensionId}/credentials/${narrow.id}`)
+    await call('DELETE', `/api/v1/system/extensions/${extensionId}/credentials/${wildcard.id}`)
+  })
+})

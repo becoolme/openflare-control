@@ -1164,6 +1164,31 @@
       "grandfathered": true
     },
     {
+      "code": "OF_EXTENSION_API_UNSUPPORTED",
+      "meaning": "The extension declares an extensionApi major outside the range this control plane supports.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_EXTENSION_CREDENTIAL_NOT_FOUND",
+      "meaning": "The named credential does not exist for the extension, or it is already revoked.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_EXTENSION_MANIFEST_INVALID",
+      "meaning": "The extension manifest fails strict v1 validation or uses an id reserved by a core feature.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_EXTENSION_MASTER_ONLY",
+      "meaning": "Extension inventory and credential administration require the master principal.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_EXTENSION_NOT_FOUND",
+      "meaning": "The named extension is not registered.",
+      "stability": "contract"
+    },
+    {
       "code": "OF_FEATURE_DISABLED",
       "meaning": "The operation belongs to an optional feature that is explicitly disabled on this installation.",
       "stability": "contract"

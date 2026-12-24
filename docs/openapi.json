@@ -645,7 +645,8 @@
                 "git_runner",
                 "system",
                 "deploy_hook",
-                "r2_token"
+                "r2_token",
+                "extension"
               ]
             }
           },
@@ -55546,6 +55547,443 @@
         "x-mcp": true
       }
     },
+    "/api/v1/system/extensions": {
+      "get": {
+        "operationId": "get_system_extensions",
+        "summary": "List registered extensions",
+        "description": "Master-only inventory of out-of-process plane extensions. `status` is the latest reported state, derived to `offline` when no heartbeat arrived for 90 seconds. Results are cursor-paginated by extension id.",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-z0-9][a-z0-9-]*$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "extensions": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Extension"
+                          }
+                        },
+                        "hasMore": {
+                          "type": "boolean"
+                        },
+                        "nextCursor": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "extensions",
+                        "hasMore",
+                        "nextCursor"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "cursor"
+        },
+        "x-mcp": false
+      }
+    },
+    "/api/v1/system/extensions/{id}": {
+      "delete": {
+        "operationId": "delete_system_extensions_by_id",
+        "summary": "Deregister an extension",
+        "description": "Master-only. Removes the registration and revokes every credential bound to the extension in one transaction.",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "deregistered": {
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "credentialsRevoked": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "deregistered",
+                        "credentialsRevoked"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
+    "/api/v1/system/extensions/{id}/credentials": {
+      "post": {
+        "operationId": "post_system_extensions_by_id_credentials",
+        "summary": "Create an extension credential",
+        "description": "Master-only. Creates a scoped `ofk_` API key bound to the path extension. The plaintext token is returned once, by this call only.",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "scopes": {
+                    "minItems": 1,
+                    "maxItems": 64,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "*",
+                        "workers:read",
+                        "workers:write",
+                        "kv:read",
+                        "kv:write",
+                        "d1:read",
+                        "d1:write",
+                        "r2:read",
+                        "r2:write",
+                        "queues:read",
+                        "queues:write",
+                        "k2:read",
+                        "k2:write",
+                        "hyperdrive:read",
+                        "hyperdrive:write",
+                        "pg:read",
+                        "pg:write",
+                        "workflows:read",
+                        "workflows:write",
+                        "durable-objects:read",
+                        "durable-objects:write",
+                        "domains:read",
+                        "domains:write",
+                        "cells:read",
+                        "cells:write",
+                        "teams:read",
+                        "teams:write",
+                        "backups:read",
+                        "backups:write",
+                        "edge:read",
+                        "edge:write",
+                        "git-deploy:read",
+                        "git-deploy:write",
+                        "assets:read",
+                        "assets:write",
+                        "projects:read",
+                        "projects:write",
+                        "containers:read",
+                        "containers:write",
+                        "browser-run:read",
+                        "browser-run:write",
+                        "notifications:read",
+                        "notifications:write",
+                        "log-exports:read",
+                        "log-exports:write",
+                        "observability:read",
+                        "observability:write",
+                        "vectorize:read",
+                        "vectorize:write",
+                        "flagship:read",
+                        "flagship:write",
+                        "system:read",
+                        "system:write",
+                        "features:read",
+                        "features:write"
+                      ]
+                    }
+                  },
+                  "expiresAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                  }
+                },
+                "required": [
+                  "label",
+                  "scopes"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "credential": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "extensionId": {
+                              "type": "string"
+                            },
+                            "label": {
+                              "type": "string"
+                            },
+                            "scopes": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "createdAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "expiresAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "revokedAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "lastUsedAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "token": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "extensionId",
+                            "label",
+                            "scopes",
+                            "createdAt",
+                            "expiresAt",
+                            "revokedAt",
+                            "lastUsedAt",
+                            "token"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "credential"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
+    "/api/v1/system/extensions/{id}/credentials/{credentialId}": {
+      "delete": {
+        "operationId": "delete_system_extensions_by_id_credentials_by_credentialId",
+        "summary": "Revoke an extension credential",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "credentialId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "revoked": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "revoked"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
     "/api/v1/system/features/{id}": {
       "put": {
         "operationId": "put_system_features_by_id",
@@ -71650,6 +72088,157 @@
           "errorId"
         ]
       },
+      "Extension": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "extensionApi": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "manifest": {
+            "type": "object",
+            "properties": {
+              "features": {
+                "default": [],
+                "maxItems": 100,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^[a-z0-9][a-z0-9-]*$"
+                    },
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80
+                    },
+                    "description": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "navItems": {
+                "default": [],
+                "maxItems": 100,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^[a-z0-9][a-z0-9-]*$"
+                    },
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80
+                    },
+                    "path": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200,
+                      "pattern": "^\\/[A-Za-z0-9._~/-]*$"
+                    },
+                    "icon": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "label",
+                    "path"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "ui": {
+                "type": "object",
+                "properties": {
+                  "basePath": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "pattern": "^\\/[A-Za-z0-9._~/-]*$"
+                  }
+                },
+                "required": [
+                  "basePath"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "features",
+              "navItems"
+            ],
+            "additionalProperties": false
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "healthy",
+              "degraded",
+              "unhealthy",
+              "offline"
+            ]
+          },
+          "statusReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "registeredAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lastSeenAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "displayName",
+          "version",
+          "extensionApi",
+          "manifest",
+          "status",
+          "statusReason",
+          "registeredAt",
+          "lastSeenAt"
+        ],
+        "description": "Registered out-of-process plane extension metadata and derived health. `status` becomes `offline` in reads when no heartbeat arrived for 90 seconds."
+      },
       "GitCommitStatus": {
         "type": "object",
         "properties": {
@@ -72498,7 +73087,19 @@
               "master",
               "member",
               "api-key",
-              "member-key"
+              "member-key",
+              "extension"
+            ]
+          },
+          "extension": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id"
             ]
           },
           "key": {
@@ -72549,7 +73150,7 @@
           "login",
           "authType"
         ],
-        "description": "The authenticated principal. `key` is present only for API-key callers."
+        "description": "The authenticated principal. `key` is present only for API-key callers; `extension` names the extension a bound credential belongs to."
       },
       "K2Batch": {
         "type": "object",

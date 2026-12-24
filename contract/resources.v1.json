@@ -395,6 +395,22 @@
       "runtimeSchemas": []
     },
     {
+      "id": "extensions",
+      "owner": "extensions",
+      "api": [
+        "DELETE /api/v1/system/extensions/{id}",
+        "DELETE /api/v1/system/extensions/{id}/credentials/{credentialId}",
+        "GET /api/v1/system/extensions",
+        "POST /api/internal/extensions/heartbeat",
+        "POST /api/internal/extensions/register",
+        "POST /api/v1/system/extensions/{id}/credentials"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
       "id": "flagship",
       "owner": "flagship",
       "api": [
@@ -1193,6 +1209,7 @@
       "d1-sessions-typed": ["d1"],
       "domains-tls-typed": ["domains-tls"],
       "env-batch-writes": ["containers", "secrets", "vars"],
+      "extensions": ["extensions"],
       "extended-binding-smokes": [
         "analytics-engine",
         "flagship",

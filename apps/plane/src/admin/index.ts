@@ -7,6 +7,7 @@ import { registerPasswordResets } from './passwordResets.js'
 import { registerSetup } from './setup.js'
 import { isPublicRoute } from './accountLinks.js'
 import { authorizeApiKey, registerApiKeys } from './apiKeys.js'
+import { registerExtensions } from './extensions.js'
 import { authorizeMemberApiKey, registerMemberApiKeys } from './memberApiKeys.js'
 import { CLI_AUTH_EXCHANGE_PATH, CLI_AUTH_REGISTER_PATH, registerCliAuth } from './cliAuth.js'
 import {
@@ -182,6 +183,10 @@ export function createAdminApp(deps: AdminDeps): Hono {
       only: AUDITED_RUNNER_ROUTES,
     })
   )
+  app.use(
+    '/api/internal/extensions/*',
+    auditMiddleware({ pool: normalizedDeps.pool, trustProxy: normalizedDeps.trustProxy })
+  )
   app.use('/api/v1/*', async (c, next) => {
     c.header('Cache-Control', 'no-store')
     // Clients never percent-encode unreserved characters; a path that does
@@ -313,6 +318,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerStepUp(app, normalizedDeps)
   registerSystemAdvisories(app, normalizedDeps)
   registerInstallationUpdate(app)
+  registerExtensions(app, normalizedDeps)
   // Machine-readable description of this surface, behind the same /api/v1
   // auth as everything it describes (any master, API-key or member
   // credential may read it). Built lazily from the final route table.
