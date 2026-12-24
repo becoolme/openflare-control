@@ -8,17 +8,22 @@
  * the code or regenerate the baseline after a reduction, never raise a count
  * or add a new-file entry.
  *
+ * `--report` lists every finding; `--audit` prints non-gating translation
+ * heuristics (inconsistent zh terms, untranslated zh values, term casing).
+ *
  * Rules (sources are apps/console/app/**):
  *  - raw-error-text       a caught error's `.message` / `String(err)` is used,
  *                         which shows English server text and the errorId to
  *                         users. Use the shared error formatter instead.
  *  - locale-format        toLocale*String() / new Intl.*() without a locale, or
- *                         pinned to 'en-US', so dates and numbers ignore the
- *                         console language.
+ *                         pinned to 'en-US', toUTCString(), or an ISO timestamp
+ *                         printed in a template, so dates and numbers ignore the
+ *                         console language and time zone.
  *  - inline-danger-style  `var(--err)` painted through a style attribute on a
  *                         control instead of the shared danger variant.
  *  - raw-enum-text        a template prints `x.status`/`state`/`kind`/`phase`/
- *                         `severity`/`outcome` directly instead of a label.
+ *                         `severity`/`outcome`/`level`/`trigger` directly
+ *                         instead of a label.
  *  - script-copy          a sentence-shaped string literal in utils/ or
  *                         composables/ (the template i18n guard does not see
  *                         these) that should be a catalog key.
@@ -27,7 +32,34 @@
  *  - operator-hint        an en catalog value or template tells the console user
  *                         to set an env var, run an install script or touch the
  *                         server.
- *  - catalog-plural       an en catalog value fakes a plural with "(s)".
+ *  - catalog-plural       an en catalog value fakes a plural with "(s)", or code
+ *                         builds an English plural with `n === 1 ? '' : 's'`.
+ *  - string-concat-copy   translated text is glued to other text with `+`, which
+ *                         fixes English word order and spacing in every locale.
+ *  - catalog-fragment     an en catalog value starts or ends with whitespace or a
+ *                         separator: a sentence fragment meant to be concatenated.
+ *  - catalog-typography   "..." instead of "…", or doubled spaces, in a catalog.
+ *  - unit-literal         a template prints a unit (`ms`, `s`, `B`, `KB`, `MB`,
+ *                         `GB`) as literal text after an interpolation.
+ *  - raw-bytes-math       a byte size is converted by hand (`/ 1024`) instead of
+ *                         utils/format.ts formatBytes().
+ *  - raw-clipboard        navigator.clipboard is called directly instead of
+ *                         composables/useCopy.ts (one feedback and failure path).
+ *  - index-key            a v-for keys rows by their array index, so editing or
+ *                         removing a row reuses the wrong row's DOM and input state.
+ *  - a11y-interactive     `href="#"`, or a click handler on a non-interactive
+ *                         element without a role and tabindex (no keyboard access).
+ *  - raw-interval       setInterval outside composables/useVisiblePolling.ts, so
+ *                         the timer keeps running in hidden tabs.
+ *  - hardcoded-color      a color, background, fill, stroke or border color is a
+ *                         literal hex/rgb instead of a theme variable (breaks
+ *                         light/dark themes). `var(--x, #fallback)` is fine.
+ *  - zh-spacing           a zh catalog value puts Latin text or digits directly
+ *                         against Chinese characters (the catalogs separate them
+ *                         with a space).
+ *  - zh-glossary          a zh catalog value uses a term variant the glossary
+ *                         below rejects, or mixes simplified and traditional
+ *                         characters.
  *
  * Suppress an intentional case with an adjacent comment
  * `ux-lint-ignore: <rule> <reason>` on the same or the preceding nonblank line.
@@ -49,9 +81,24 @@ export const RULES = [
   'zh-term',
   'operator-hint',
   'catalog-plural',
+  'string-concat-copy',
+  'catalog-fragment',
+  'catalog-typography',
+  'unit-literal',
+  'raw-bytes-math',
+  'raw-clipboard',
+  'index-key',
+  'a11y-interactive',
+  'raw-interval',
+  'hardcoded-color',
+  'zh-spacing',
+  'zh-glossary',
 ]
 
 /** Files that are allowed to read raw error text because they format it. */
+const BYTES_ALLOW = new Set(['utils/format.ts'])
+const CLIPBOARD_ALLOW = new Set(['composables/useCopy.ts'])
+const INTERVAL_ALLOW = new Set(['composables/useVisiblePolling.ts'])
 const RAW_ERROR_ALLOW = new Set(['composables/useConsoleApi.ts', 'utils/errorText.ts'])
 
 const ERROR_VAR = '(?:e|err|error|ex|cause|reason|caught)'
@@ -60,10 +107,12 @@ const RAW_ERROR_RE = new RegExp(
   'g'
 )
 const LOCALE_RE =
-  /\.toLocale(?:String|DateString|TimeString)\(\s*(?:\)|undefined\b|['"]en-US['"])|\bnew\s+Intl\.[A-Za-z]+\(\s*(?:\)|undefined\b|\{|['"]en-US['"])/g
+  /\.toLocale(?:String|DateString|TimeString)\(\s*(?:\)|undefined\b|['"]en-US['"])|\bnew\s+Intl\.[A-Za-z]+\(\s*(?:\)|undefined\b|\{|['"]en-US['"])|\.toUTCString\(\)/g
+/** ISO timestamps rendered straight into a template. */
+const TEMPLATE_ISO_RE = /\{\{[^}]*\.toISOString\(\)[^}]*\}\}/g
 const DANGER_STYLE_RE = /:?style="[^"]*\bbackground(?:-color)?\s*:\s*var\(--err\)[^"]*"/g
 const RAW_ENUM_RE =
-  /\{\{\s*[A-Za-z_$][\w$]*(?:\??\.[\w$]+)*\??\.(?:status|state|kind|phase|severity|outcome)\s*\}\}/g
+  /\{\{\s*[A-Za-z_$][\w$]*(?:\??\.[\w$]+)*\??\.(?:status|state|kind|phase|severity|outcome|level|trigger)\s*\}\}/g
 const SENTENCE_RE = /^[A-Z][a-z]+(?:[ ,'\u2019-]+[A-Za-z]+){2,}/
 const ZH_TERM_RE = /\b(?:cells?|plane|nodes?|rollouts?|publications?|tenant)\b/gi
 const OPERATOR_RE =
@@ -72,15 +121,62 @@ const PLURAL_RE = /\b[a-z]+\(s\)/g
 const TEMPLATE_OPERATOR_RE =
   /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+=[\w.-]*|\binstall\.sh\b|\bscripts\/[\w.-]+\.sh\b/g
 
+const CODE_PLURAL_RE = /===?\s*1\s*\?\s*(['"`])\1\s*:\s*(['"`])s\2/g
+const CONCAT_RE =
+  /\bt\(\s*['"`][\w.-]+['"`][^()]*(?:\([^()]*\)[^()]*)*\)\s*\+\s*['"`]|['"`]\s*\+\s*t\(\s*['"`][\w.-]+['"`]/g
+const FRAGMENT_RE = /^(?:\s|[\u00b7\u2014,;:(]\s)|\s$/
+const UNIT_RE = /\}\}\s?(?:ms|s|B|KB|MB|GB|KiB|MiB|GiB)(?=\s*<)/g
+/** Dividing for display; `5 * 1024 * 1024` limits are fine. */
+const BYTES_MATH_RE = /\/\s*1024\b/g
+const CLIPBOARD_RE = /\bnavigator\.clipboard\.write(?:Text)?\(/g
+const INDEX_NAME = '(?:i|j|ri|ci|idx|index|[A-Za-z]+Index|[A-Za-z]+Idx)'
+const INDEX_KEY_RE = new RegExp(
+  `v-for="\\(\\s*([\\w$]+)\\s*,\\s*(${INDEX_NAME})\\s*\\)\\s+in\\s[^"]*"(?:[^>"']|"[^"]*"|'[^']*')*?:key="\\2"`,
+  'g'
+)
+/** An opening tag, quote-aware so `=>` inside an attribute does not end it. */
+const NON_INTERACTIVE_TAG_RE =
+  /<(?:div|span|li|tr|td|p|img|section|article|header)\b((?:[^>"']|"[^"]*"|'[^']*')*)>/g
+const HREF_HASH_RE = /\bhref="#"/g
+const INTERVAL_RE = /\b(?:window\.)?setInterval\(/g
+const COLOR_DECL_RE =
+  /(?:^|[\s;{"])((?:color|background(?:-color)?|fill|stroke|border(?:-(?:top|right|bottom|left))?(?:-color)?|outline(?:-color)?|--[\w-]+)\s*:\s*([^;"}\n]*))/g
+const COLOR_LITERAL_RE = /#[0-9a-fA-F]{3,8}\b|\brgba?\(\s*\d/
+const CJK = '\\u3400-\\u9fff'
+const ZH_SPACING_RE = new RegExp(`[${CJK}][A-Za-z0-9]|[A-Za-z0-9][${CJK}]`, 'g')
+/**
+ * Rejected term variants: `avoid` must not appear in that locale; use `prefer`.
+ * Keep entries uncontroversial (majority usage or regional standard).
+ */
+export const ZH_GLOSSARY = [
+  { locale: 'zh-CN', avoid: '\u5ba1\u8ba1\u8bb0\u5f55', prefer: '\u5ba1\u8ba1\u65e5\u5fd7' },
+  { locale: 'zh-CN', avoid: '\u53cc\u56e0\u7d20\u8ba4\u8bc1', prefer: '\u53cc\u91cd\u9a8c\u8bc1' },
+  { locale: 'zh-CN', avoid: '\u767b\u5165', prefer: '\u767b\u5f55' },
+  { locale: 'zh-TW', avoid: '\u9ed8\u8a8d', prefer: '\u9810\u8a2d' },
+  { locale: 'zh-TW', avoid: '\u8a2d\u7f6e', prefer: '\u8a2d\u5b9a' },
+  { locale: 'zh-TW', avoid: '\u4fe1\u606f', prefer: '\u8cc7\u8a0a' },
+  { locale: 'zh-TW', avoid: '\u7db2\u7d61', prefer: '\u7db2\u8def' },
+  { locale: 'zh-TW', avoid: '\u6578\u64da', prefer: '\u8cc7\u6599' },
+  { locale: 'zh-TW', avoid: '\u670d\u52d9\u5668', prefer: '\u4f3a\u670d\u5668' },
+  { locale: 'zh-TW', avoid: '\u8996\u983b', prefer: '\u5f71\u7247' },
+  { locale: 'zh-TW', avoid: '\u7a0b\u5e8f', prefer: '\u7a0b\u5f0f' },
+]
+/** Common characters that exist only in the other script. */
+const SIMPLIFIED_ONLY =
+  /[\u8bbe\u5220\u5e94\u636e\u4e3a\u8fd9\u4e2a\u53d1\u52a1\u7edc\u8bfb\u5199\u6570\u65f6\u95f4\u5f00\u5173\u5bf9\u8fd8\u4e0e\u9009\u62e9\u5bfc\u590d\u8bb0\u5f55\u663e\u9519\u8bef\u7c7b\u6001\u8d44\u5b9e\u8282\u70b9\u8bc1\u4e66\u7f51\u9875]/g
+const TRADITIONAL_ONLY =
+  /[\u8a2d\u522a\u61c9\u64da\u70ba\u9019\u500b\u767c\u52d9\u7d61\u8b80\u5beb\u6578\u6642\u9593\u958b\u95dc\u5c0d\u9084\u8207\u9078\u64c7\u5c0e\u8907\u8a18\u9304\u986f\u932f\u8aa4\u985e\u614b\u8cc7\u5be6\u7bc0\u9ede\u8b49\u66f8\u7db2\u9801]/g
+
 const IGNORE_RE = /ux-lint-ignore\s*:\s*([\w-]+)/
 
 function parseArgs(argv) {
-  const out = { root: REPO_ROOT, baseline: null, write: false, report: false }
+  const out = { root: REPO_ROOT, baseline: null, write: false, report: false, audit: false }
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
     if (arg === '--') continue
     if (arg === '--write') out.write = true
     else if (arg === '--report') out.report = true
+    else if (arg === '--audit') out.audit = true
     else if (arg === '--root' && argv[i + 1]) out.root = resolve(argv[++i])
     else if (arg === '--baseline' && argv[i + 1]) out.baseline = resolve(argv[++i])
     else if (arg === '--help' || arg === '-h') out.help = true
@@ -178,14 +274,77 @@ function scanSource(rel, source) {
     collect(RAW_ERROR_RE, code, 0, starts, lines, 'raw-error-text', findings)
   }
   collect(LOCALE_RE, code, 0, starts, lines, 'locale-format', findings)
+  collect(CODE_PLURAL_RE, code, 0, starts, lines, 'catalog-plural', findings)
+  collect(CONCAT_RE, code, 0, starts, lines, 'string-concat-copy', findings)
+  if (!BYTES_ALLOW.has(rel)) {
+    collect(BYTES_MATH_RE, code, 0, starts, lines, 'raw-bytes-math', findings)
+  }
+  if (!INTERVAL_ALLOW.has(rel)) {
+    collect(INTERVAL_RE, code, 0, starts, lines, 'raw-interval', findings)
+  }
+  if (isVue) {
+    // Colors live in <style> (masked out of `code`) and in style attributes.
+    const unmasked = source.replace(/<!--[\s\S]*?-->|\/\*[\s\S]*?\*\//g, (m) =>
+      m.replace(/[^\n]/g, ' ')
+    )
+    collect(COLOR_DECL_RE, unmasked, 0, starts, lines, 'hardcoded-color', findings, (m) => {
+      // Strip `var(--x, fallback)` before looking for a literal.
+      const value = m[2].replace(/var\(--[\w-]+\s*,[^()]*(?:\([^()]*\)[^()]*)*\)/g, '')
+      if (!COLOR_LITERAL_RE.test(value)) return false
+      const before = unmasked.slice(Math.max(0, m.index - 400), m.index)
+      const inStyle =
+        unmasked.lastIndexOf('<style', m.index) > unmasked.lastIndexOf('</style>', m.index)
+      const inAttr = /style="[^"]*$/.test(before + m[0].slice(0, 1))
+      return inStyle || inAttr || /\bstyle="$/.test(before)
+    })
+  }
+  if (!CLIPBOARD_ALLOW.has(rel)) {
+    collect(CLIPBOARD_RE, code, 0, starts, lines, 'raw-clipboard', findings)
+  }
 
   if (isVue) {
     const tpl = blockRange(code, 'template')
     if (tpl) {
       const text = code.slice(tpl[0], tpl[1])
+      collect(TEMPLATE_ISO_RE, text, tpl[0], starts, lines, 'locale-format', findings)
       collect(DANGER_STYLE_RE, text, tpl[0], starts, lines, 'inline-danger-style', findings)
       collect(RAW_ENUM_RE, text, tpl[0], starts, lines, 'raw-enum-text', findings)
       collect(TEMPLATE_OPERATOR_RE, text, tpl[0], starts, lines, 'operator-hint', findings)
+      collect(UNIT_RE, text, tpl[0], starts, lines, 'unit-literal', findings)
+      collect(INDEX_KEY_RE, text, tpl[0], starts, lines, 'index-key', findings, (m) => {
+        // Only rows the user edits or removes: static lists may key by index.
+        const body = text.slice(m.index + m[0].length, m.index + m[0].length + 2000)
+        const item = m[1].replace(/\$/g, '\\$')
+        const index = m[2]
+        const edits = new RegExp(
+          `v-model(?:\\.\\w+)*="[^"]*\\b(?:${item}|${index})\\b|@[\\w.:-]+="[^"]*\\b${index}\\b`
+        )
+        return edits.test(body)
+      })
+      collect(HREF_HASH_RE, text, tpl[0], starts, lines, 'a11y-interactive', findings)
+      collect(
+        NON_INTERACTIVE_TAG_RE,
+        text,
+        tpl[0],
+        starts,
+        lines,
+        'a11y-interactive',
+        findings,
+        (m) => {
+          const attrs = m[1]
+          if (!/(?:^|\s)(?:@click|v-on:click)(?![.\w-]*\.self)[.\w-]*=/.test(attrs)) return false
+          // Backdrops close on click and have Escape handling elsewhere.
+          if (/\bclass="[^"]*\b(?:backdrop|overlay|scrim)\b/.test(attrs)) return false
+          if (/(?:^|\s):?(?:role|tabindex)=/.test(attrs)) return false
+          // A row that also holds a real link or button is keyboard reachable.
+          if (m[0].startsWith('<tr')) {
+            const rest = text.slice(m.index + m[0].length)
+            const row = rest.slice(0, rest.indexOf('</tr>') + 1 || 4000)
+            if (/<(?:a|button|NuxtLink|RouterLink|UiButton)\b|<slot\b/.test(row)) return false
+          }
+          return true
+        }
+      )
     }
   }
 
@@ -237,15 +396,24 @@ function scanCatalog(rel, source) {
       let m
       while ((m = re.exec(text))) {
         if (ignored(lines, entry.line, rule)) return
-        findings.push({ rule, line: entry.line, value: `${entry.key}: ${m[0]}` })
+        const shown = re.global ? m[0] : `\u00ab${entry.value}\u00bb`
+        findings.push({ rule, line: entry.line, value: `${entry.key}: ${shown}` })
+        if (!re.global) return
       }
     }
+    check('catalog-typography', /\.\.\.|\S {2,}\S/g, entry.value)
     if (lang === 'zh-CN' || lang === 'zh-TW') {
       check('zh-term', ZH_TERM_RE, stripPlaceholders(entry.value))
+      check('zh-spacing', ZH_SPACING_RE, entry.value.replace(/`[^`]*`|<[^>]+>/g, ' '))
+      for (const g of ZH_GLOSSARY) {
+        if (g.locale === lang) check('zh-glossary', new RegExp(g.avoid, 'g'), entry.value)
+      }
+      check('zh-glossary', lang === 'zh-CN' ? TRADITIONAL_ONLY : SIMPLIFIED_ONLY, entry.value)
     }
     if (lang === 'en') {
       check('operator-hint', OPERATOR_RE, entry.value.replace(/\{[\w.]+\}/g, ' '))
       check('catalog-plural', PLURAL_RE, entry.value)
+      check('catalog-fragment', FRAGMENT_RE, entry.value) // non-global: one per entry
     }
   }
   return findings
@@ -266,6 +434,47 @@ export function scan(appRoot) {
     results.set(rel, { counts, findings })
   }
   return results
+}
+
+/**
+ * Non-gating translation audit: heuristics that need a human to judge, so they
+ * print but never fail. Run with --audit when reviewing catalog changes.
+ */
+export function audit(appRoot) {
+  const read = (lang) =>
+    new Map(
+      catalogEntries(readFileSync(join(appRoot, `locales/${lang}.ts`), 'utf8')).map((e) => [
+        e.key,
+        e.value,
+      ])
+    )
+  const en = read('en')
+  const out = {}
+  for (const lang of ['zh-CN', 'zh-TW']) {
+    const zh = read(lang)
+    // The same short English label translated more than one way.
+    const variants = new Map()
+    for (const [key, value] of en) {
+      if (value.length < 3 || value.length > 40 || !zh.has(key)) continue
+      const set = variants.get(value) ?? new Set()
+      set.add(zh.get(key))
+      variants.set(value, set)
+    }
+    out[`${lang} inconsistent`] = [...variants]
+      .filter(([, set]) => set.size > 1)
+      .map(([value, set]) => `${value} => ${[...set].join(' | ')}`)
+    // Left in English although it is more than a product name.
+    out[`${lang} untranslated`] = [...zh]
+      .filter(([key, value]) => value === en.get(key) && /[a-z]+ [a-z]+/i.test(value))
+      .map(([key, value]) => `${key}: ${value}`)
+  }
+  // "Worker" capitalized mid-sentence vs "worker".
+  const mid = [...en.values()].join('\n')
+  out['en Worker/worker mid-sentence'] = [
+    `Worker: ${(mid.match(/[a-z,] Workers?\b/g) ?? []).length}`,
+    `worker: ${(mid.match(/[a-z,] workers?\b/g) ?? []).length}`,
+  ]
+  return out
 }
 
 function loadBaseline(path) {
@@ -310,13 +519,20 @@ function main() {
   const args = parseArgs(process.argv.slice(2))
   if (args.help) {
     console.log(
-      `Usage: node scripts/check-console-ux.mjs [--write] [--report] [--root DIR] [--baseline FILE]`
+      `Usage: node scripts/check-console-ux.mjs [--write] [--report] [--audit] [--root DIR] [--baseline FILE]`
     )
     return
   }
   const appRoot = join(args.root, 'apps/console/app')
   const results = scan(appRoot)
 
+  if (args.audit) {
+    for (const [title, rows] of Object.entries(audit(appRoot))) {
+      console.log(`${title}: ${rows.length}`)
+      for (const row of rows) console.log(`  ${row}`)
+    }
+    return
+  }
   if (args.report) {
     for (const rule of RULES) {
       const rows = [...results.entries()].flatMap(([rel, r]) =>

@@ -25,6 +25,14 @@ function writeBaseline(root: string, files: Record<string, Record<string, number
   return path
 }
 
+function reportCounts(stdout: string) {
+  return Object.fromEntries(
+    [...stdout.matchAll(/^([a-z0-9-]+): (\d+)$/gm)]
+      .filter((m) => Number(m[2]) > 0)
+      .map((m) => [m[1], Number(m[2])])
+  )
+}
+
 function runGuard(args: string[] = []) {
   return spawnSync(process.execPath, [SCRIPT, ...args], {
     cwd: process.cwd(),
@@ -97,10 +105,7 @@ export const withFallback = msg('rollout.partial', 'Rollout partially applied he
     })
     const result = runGuard(['--root', root, '--report'])
     expect(result.status, result.stderr).toBe(0)
-    const counts = Object.fromEntries(
-      [...result.stdout.matchAll(/^([a-z-]+): (\d+)$/gm)].map((m) => [m[1], Number(m[2])])
-    )
-    expect(counts).toEqual({
+    expect(reportCounts(result.stdout)).toEqual({
       'raw-error-text': 2,
       'locale-format': 1,
       'inline-danger-style': 1,
@@ -113,6 +118,103 @@ export const withFallback = msg('rollout.partial', 'Rollout partially applied he
     expect(result.stdout).toContain('components/Bad.vue:12: {{ job.status }}')
     expect(result.stdout).toContain('utils/copy.ts:1:')
     expect(result.stdout).toContain('locales/en.ts:3: a.count: file(s)')
+  })
+
+  it('reports copy, layout, accessibility and translation rules', () => {
+    const root = fixture({
+      'components/Rows.vue': `<script setup lang="ts">
+const label = t('job.retry') + ' (' + count + ')'
+const size = bytes / 1024
+const limit = 5 * 1024 * 1024
+const timer = setInterval(tick, 1000)
+const noun = n === 1 ? '' : 's'
+function copy(text: string) {
+  void navigator.clipboard.writeText(text)
+}
+</script>
+<template>
+  <span>{{ took }}ms</span>
+  <span>{{ new Date(at).toISOString() }}</span>
+  <span>{{ row.level }}</span>
+  <div v-for="(p, i) in ports" :key="i"><input v-model="p.port" /></div>
+  <li v-for="(line, i) in notes" :key="i">{{ line }}</li>
+  <a href="#" @click.prevent="more">More</a>
+  <div class="card" @click="open">Open</div>
+  <div class="backdrop" @click="close" />
+  <tr @click="open"><td><button type="button">Open</button></td></tr>
+  <span style="color: #fff">x</span>
+  <span style="color: var(--t1, #fff)">y</span>
+</template>
+<style>
+.chart { --base: #3d9fd0; box-shadow: 0 2px 8px rgb(0 0 0 / 0.1); }
+</style>
+`,
+      'locales/en.ts': `export default {
+  'a.suffix': ' (default)',
+  'a.loading': 'Loading...',
+}
+`,
+      'locales/zh-CN.ts': `export default {
+  'a.suffix': '\uff08\u9ed8\u8ba4\uff09',
+  'a.loading': '\u52a0\u8f7dAPI\u4e2d\u2026',
+}
+`,
+      'locales/zh-TW.ts': `export default {
+  'a.suffix': '\uff08\u9ed8\u8a8d\uff09',
+  'a.loading': '\u8f09\u5165\u4e2d\u2026',
+}
+`,
+    })
+    const result = runGuard(['--root', root, '--report'])
+    expect(result.status, result.stderr).toBe(0)
+    expect(reportCounts(result.stdout)).toEqual({
+      'locale-format': 1,
+      'raw-enum-text': 1,
+      'catalog-plural': 1,
+      'string-concat-copy': 1,
+      'catalog-fragment': 1,
+      'catalog-typography': 1,
+      'unit-literal': 1,
+      'raw-bytes-math': 1,
+      'raw-clipboard': 1,
+      'index-key': 1,
+      'a11y-interactive': 2,
+      'raw-interval': 1,
+      'hardcoded-color': 2,
+      'zh-spacing': 2,
+      'zh-glossary': 1,
+    })
+    expect(result.stdout).toContain('components/Rows.vue:15: v-for="(p, i) in ports" :key="i"')
+    expect(result.stdout).toContain('locales/en.ts:2: a.suffix: \u00ab (default)\u00bb')
+  })
+
+  it('prints a non-gating translation audit', () => {
+    const root = fixture({
+      'locales/en.ts': `export default {
+  'a.one': 'Disconnect',
+  'a.two': 'Disconnect',
+  'a.three': 'Service props',
+}
+`,
+      'locales/zh-CN.ts': `export default {
+  'a.one': '\u65ad\u5f00',
+  'a.two': '\u65ad\u5f00\u8fde\u63a5',
+  'a.three': 'Service props',
+}
+`,
+      'locales/zh-TW.ts': `export default {
+  'a.one': '\u4e2d\u65b7',
+  'a.two': '\u4e2d\u65b7',
+  'a.three': '\u670d\u52d9\u5c6c\u6027',
+}
+`,
+    })
+    const result = runGuard(['--root', root, '--audit'])
+    expect(result.status, result.stderr).toBe(0)
+    expect(result.stdout).toContain('zh-CN inconsistent: 1')
+    expect(result.stdout).toContain('zh-CN untranslated: 1')
+    expect(result.stdout).toContain('zh-TW inconsistent: 0')
+    expect(result.stdout).toContain('a.three: Service props')
   })
 
   it('honours ux-lint-ignore and skips localized code', () => {
