@@ -174,7 +174,7 @@ describe('observability logs URL state', () => {
     expect(text).toContain('GET')
     expect(text).toContain('/checkout')
     expect(text).toContain('502')
-    expect(text).toContain('42ms')
+    expect(text).toContain('42 ms')
     expect(text).toContain('203.0.113.9')
     expect(text).toContain('DE · Berlin')
     expect(text).toContain('AS64500')

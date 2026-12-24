@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useFormat } from '~/composables/useFormat'
 import EdgeAnalytics, { type AnalyticsRow } from './EdgeAnalytics.vue'
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
@@ -9,6 +10,7 @@ const props = defineProps<{
   domains?: { hostname: string; portName: string }[]
 }>()
 const { t, locale } = useI18n()
+const { formatDuration } = useFormat()
 const tr = (key: string) => t('edge.' + key)
 const fmtTime = (ms: number) => new Date(ms).toLocaleString(locale.value)
 const edgeMessage = (key: string, params?: Record<string, string | number>) =>
@@ -797,11 +799,14 @@ function cancelRemove() {
               <span v-if="item.action === 'limit'"
                 >{{ item.countBy && item.countBy !== 'ip' ? tr(item.countBy) : 'IP'
                 }}<template v-if="item.mitigationSeconds">
-                  · {{ tr('penalty') }} {{ item.mitigationSeconds }}s</template
+                  · {{ tr('penalty') }}
+                  {{ formatDuration(item.mitigationSeconds * 1000) }}</template
                 ></span
               >
               <span>{{
-                item.action === 'limit' ? item.rate + ' / ' + item.period + 's' : tr(item.action)
+                item.action === 'limit'
+                  ? item.rate + ' / ' + formatDuration(item.period * 1000)
+                  : tr(item.action)
               }}</span>
               <UiBadge :tone="item.enabled && !item.simulate ? 'ok' : 'neu'">{{
                 tr(

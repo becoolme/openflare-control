@@ -284,7 +284,7 @@ describe('R2 object delete confirmation', () => {
     expect(deleteCalls).toEqual([['docs/a.txt', 'docs/b.txt', 'docs/c.txt']])
     expect([...store].sort()).toEqual(['docs/a.txt', 'docs/b.txt', 'docs/c.txt'])
     expect(toastErr).toHaveBeenCalledWith(
-      expect.stringContaining('0 of 3 confirmed deleted; 3 refused before acceptance')
+      expect.stringContaining('0 of 3 confirmed deleted, 3 refused before acceptance')
     )
     expect(toastErr).toHaveBeenCalledWith(
       expect.stringContaining('nothing in that batch was submitted')

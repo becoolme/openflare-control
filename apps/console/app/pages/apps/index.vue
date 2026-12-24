@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import I18nText from '~/components/I18nText.vue'
 import { ConsoleApiError } from '../../composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
 import { splitContainerImage } from '~/utils/containers'
@@ -120,7 +121,9 @@ const splitImage = splitContainerImage
           t('apps.title')
         }}</h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
-          {{ t('apps.subtitleBefore') }} <code>[[containers]]</code> {{ t('apps.subtitleAfter') }}
+          <I18nText keypath="apps.subtitle">
+            <template #manifest><code>[[containers]]</code></template>
+          </I18nText>
         </p>
       </div>
       <div v-if="available" style="display: flex; gap: 8px">
@@ -142,10 +145,13 @@ const splitImage = splitContainerImage
     >
       <div style="font-weight: 600">{{ t('apps.unavailableTitle') }}</div>
       <p class="muted" style="margin: 6px 0 0; font-size: 13px">
-        {{ t('apps.unavailableBefore') }} <span class="mono">{{ activeCell || '—' }}</span>
-        {{ t('apps.unavailableMiddle') }}
-        <NuxtLink to="/workers">{{ t('apps.workersLink') }}</NuxtLink>
-        {{ t('apps.unavailableAfter') }} <code>[[containers]]</code>{{ t('apps.unavailableEnd') }}
+        <I18nText keypath="apps.unavailable">
+          <template #cell><span class="mono">{{ activeCell || '—' }}</span></template>
+          <template #workers
+            ><NuxtLink to="/workers">{{ t('apps.workersLink') }}</NuxtLink></template
+          >
+          <template #manifest><code>[[containers]]</code></template>
+        </I18nText>
       </p>
       <p class="muted" style="margin: 6px 0 0; font-size: 13px" data-enable-standalone-command>
         {{ t('common.operatorEnableCommand') }}

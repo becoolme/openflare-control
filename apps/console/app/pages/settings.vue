@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import I18nText from '~/components/I18nText.vue'
+import { useFormat } from '~/composables/useFormat'
 import {
   ConsoleApiError,
   apiCreateGitConnection,
@@ -58,6 +60,7 @@ definePageMeta({
 
 const status = ref<UpdateStatus | null>(null)
 const { t, locale } = useI18n()
+const { formatDuration } = useFormat()
 const route = useRoute()
 const router = useRouter()
 const job = ref<UpdateJob | null>(null)
@@ -674,6 +677,9 @@ const updateChannelCurrent = computed(() => updateChannel.value?.channel ?? 'sta
 const updateChannelTarget = computed<'stable' | 'rc'>(() =>
   updateChannelCurrent.value === 'rc' ? 'stable' : 'rc'
 )
+const channelBodyKey = computed(() =>
+  updateChannelTarget.value === 'rc' ? 'settings.channelRcBody' : 'settings.channelStableBody'
+)
 const channelSwitchOpen = ref(false)
 const channelSwitchText = ref('')
 const channelSwitching = ref(false)
@@ -1258,7 +1264,7 @@ onBeforeUnmount(() => {
             <b>{{ advisory.title }}</b>
             <span class="muted"> {{ advisory.summary }}</span>
             <div v-if="advisory.fixedIn" class="upgrade-advisory-fixed">
-              <I18nText keypath="settings.fixedIn"
+              <I18nText v-if="advisoryFixedNow(advisory.fixedIn)" keypath="settings.fixedInResolves"
                 ><template #version
                   ><span
                     class="mono"
@@ -1268,7 +1274,11 @@ onBeforeUnmount(() => {
                   </span></template
                 ></I18nText
               >
-              <span v-if="advisoryFixedNow(advisory.fixedIn)">{{ t('settings.resolves') }}</span>
+              <I18nText v-else keypath="settings.fixedIn"
+                ><template #version
+                  ><span class="mono">{{ advisory.fixedIn }}</span></template
+                ></I18nText
+              >
             </div>
           </div>
           <a
@@ -1749,20 +1759,20 @@ onBeforeUnmount(() => {
         </div>
         <form class="dlg-body" @submit.prevent="submitChannelSwitch">
           <p class="muted" style="font-size: 13px; margin: 0">
-            <template v-if="updateChannelTarget === 'rc'">
-              {{ t('settings.channelRcBodyBefore') }} <span class="mono">vX.Y.Z-rc.N</span>
-              {{ t('settings.channelRcBodyAfter') }}
-            </template>
-            <template v-else>
-              {{ t('settings.channelStableBodyBefore') }} <span class="mono">vX.Y.Z</span>
-              {{ t('settings.channelStableBodyAfter') }}
-            </template>
+            <I18nText v-if="channelBodyKey === 'settings.channelRcBody'" keypath="settings.channelRcBody">
+              <template #version><span class="mono">vX.Y.Z-rc.N</span></template>
+            </I18nText>
+            <I18nText v-else keypath="settings.channelStableBody">
+              <template #version><span class="mono">vX.Y.Z</span></template>
+            </I18nText>
           </p>
           <label>
             <span class="muted"
-              >{{ t('settings.typeToConfirmBefore') }}
-              <span class="mono">{{ updateChannelTarget }}</span>
-              {{ t('settings.typeToConfirmAfter') }}</span
+              ><I18nText keypath="settings.typeToConfirm" :params="{ version: updateChannelTarget }">
+                <template #version
+                  ><span class="mono">{{ updateChannelTarget }}</span></template
+                ></I18nText
+              ></span
             >
             <input v-model="channelSwitchText" :placeholder="updateChannelTarget" autofocus />
           </label>
@@ -1805,22 +1815,30 @@ onBeforeUnmount(() => {
         </div>
         <form class="dlg-body" @submit.prevent="submitScaleSwitch">
           <p class="muted" style="font-size: 13px; margin: 0">
-            {{ t('settings.scaleBodyBefore') }} <span class="mono">of-host.toml</span
-            >{{ t('settings.scaleBodyAfter') }}
+            <I18nText keypath="settings.scaleBody">
+              <template #file><span class="mono">of-host.toml</span></template>
+            </I18nText>
           </p>
           <p v-if="scaleZeroTarget" class="muted" style="font-size: 13px; margin: 0">
-            {{ t('settings.scaleEnabledAfterBefore') }}
-            <span class="mono">{{ scaleZero?.idleMs ?? 600000 }}ms</span>
-            {{ t('settings.scaleEnabledAfterAfter') }}
+            <I18nText keypath="settings.scaleEnabledAfter">
+              <template #duration
+                ><span class="mono">{{ formatDuration(scaleZero?.idleMs ?? 600000) }}</span></template
+              >
+            </I18nText>
           </p>
           <p v-else class="muted" style="font-size: 13px; margin: 0">
             {{ t('settings.scaleDisabledAfter') }}
           </p>
           <label>
             <span class="muted"
-              >{{ t('settings.typeToConfirmBefore') }}
-              <span class="mono">{{ scaleZeroTargetLabel }}</span>
-              {{ t('settings.typeToConfirmAfter') }}</span
+              ><I18nText
+                keypath="settings.typeToConfirm"
+                :params="{ version: scaleZeroTargetLabel }"
+              >
+                <template #version
+                  ><span class="mono">{{ scaleZeroTargetLabel }}</span></template
+                ></I18nText
+              ></span
             >
             <input v-model="scaleSwitchText" :placeholder="scaleZeroTargetLabel" autofocus />
           </label>
@@ -1865,8 +1883,11 @@ onBeforeUnmount(() => {
         </div>
         <form class="dlg-body" @submit.prevent="submitEdgeSwitch">
           <p class="muted" style="font-size: 13px; margin: 0">
-            {{ t('settings.edgeBodyBefore') }}
-            <span class="mono">*.{{ edgeMode?.baseDomain }}</span> {{ t('settings.edgeBodyAfter') }}
+            <I18nText keypath="settings.edgeBody">
+              <template #wildcard
+                ><span class="mono">*.{{ edgeMode?.baseDomain }}</span></template
+              >
+            </I18nText>
           </p>
           <p v-if="edgeTargetMode === 'proxied'" class="muted" style="font-size: 13px; margin: 0">
             {{ t('settings.edgeProxiedAfter') }}
@@ -1885,15 +1906,16 @@ onBeforeUnmount(() => {
               color: var(--warn);
             "
           >
-            {{ t('settings.edgePreflightBefore') }} <strong>Full</strong>
-            {{ t('settings.edgePreflightOr') }} <strong>Full (strict)</strong>.
-            {{ t('settings.edgePreflightAfter') }}
+            <I18nText keypath="settings.edgePreflight">
+              <template #mode><strong>Full</strong></template>
+              <template #strict><strong>Full (strict)</strong></template>
+            </I18nText>
           </p>
           <label>
             <span class="muted"
-              >{{ t('settings.typeToConfirmBefore') }}
-              <span class="mono">{{ edgeTargetMode }}</span>
-              {{ t('settings.typeToConfirmAfter') }}</span
+              ><I18nText keypath="settings.typeToConfirm" :params="{ version: edgeTargetMode }">
+                <template #version><span class="mono">{{ edgeTargetMode }}</span></template>
+              </I18nText></span
             >
             <input v-model="edgeSwitchText" :placeholder="edgeTargetMode" autofocus />
           </label>

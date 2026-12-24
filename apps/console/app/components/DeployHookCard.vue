@@ -199,7 +199,12 @@ async function revokeSecretHook(hookId: string) {
 
       <div>
         <UiSegmented
-          :aria-label="t('deployHook.buildLatest') + ' / ' + t('deployHook.buildCurrent')"
+          :aria-label="
+            t('deployHook.buildAria', {
+              latest: t('deployHook.buildLatest'),
+              current: t('deployHook.buildCurrent'),
+            })
+          "
         >
           <UiSegment :pressed="build === 'latest'" @click="build = 'latest'">
             {{ t('deployHook.buildLatest') }}

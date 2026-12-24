@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useFormat } from '~/composables/useFormat'
 import { nextTick, useTemplateRef } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { useI18n } from '~/composables/useI18n'
@@ -64,6 +65,7 @@ const route = useRoute()
 const router = useRouter()
 const { activeCell, resolving: cellResolving } = useCellSelection()
 const { t, t: tr } = useI18n()
+const { formatBytes } = useFormat()
 
 /* ---------- source ----------
  * The chooser comes first. GitHub is recommended only when the plane reports
@@ -1601,7 +1603,9 @@ async function focusFirstInvalid() {
               ><span class="csf-l">{{ tr('common.version') }}</span>
               <UiSelect v-model="tdraft.major" :aria-label="tr('common.version')">
                 <option v-for="v in selectedTemplate.versions" :key="v.major" :value="v.major"
-                  >{{ v.major }}{{ v.default ? tr('appsNew.defaultSuffix') : '' }}</option
+                  >{{
+                    v.default ? tr('appsNew.versionDefault', { version: v.major }) : v.major
+                  }}</option
                 >
               </UiSelect>
             </label>
@@ -1969,7 +1973,9 @@ async function focusFirstInvalid() {
                   >
                     <option value="template">{{ tr('appsNew.templateDefault') }}</option>
                     <option v-for="preset in INSTANCE_PRESETS" :key="preset.id" :value="preset.id"
-                      >{{ preset.label }} · {{ preset.instance.memoryMib }} MiB</option
+                      >{{ preset.label }} · {{
+                        formatBytes(preset.instance.memoryMib * 1024 * 1024)
+                      }}</option
                     >
                   </UiSelect>
                   <span v-if="catalogStack" class="csf-hint" data-catalog-instance-hint>{{

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import I18nText from '~/components/I18nText.vue'
 import type { HostMetricsInfo, MetricSeries } from '../composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
 import { DEFAULT_METRIC_RANGE, metricWindow, type MetricRange } from '~/utils/metricRanges'
@@ -106,8 +107,9 @@ const percent = (v: number) => `${(v * 100).toFixed(1)}%`
       style="padding: 16px 18px"
       role="status"
     >
-      {{ t('hosts.emptyBefore') }}
-      <span class="mono">PLANE_HOST_METRICS=on</span>{{ t('hosts.emptyAfter') }}
+      <I18nText keypath="hosts.empty">
+        <template #setting><span class="mono">PLANE_HOST_METRICS=on</span></template>
+      </I18nText>
     </p>
     <template v-else-if="data">
       <p v-if="error" class="muted" style="font-size: 12.5px; margin: 0" data-last-known>

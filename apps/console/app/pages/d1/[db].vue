@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import I18nText from '~/components/I18nText.vue'
 /** D1 database detail, split into tabs (`?tab=`): overview, a table explorer,
  *  the SQL console, metric history, migrations and settings. Queries run as
  *  cell ops (the data plane executes SQLite on the cell); when no cell is
@@ -624,7 +625,11 @@ watch(activeCell, () => {
     </div>
     <div v-else-if="notFound" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('d1db.notFoundTitle') }}</h1>
-      <p class="muted" style="font-size: 13.5px">{{ t('d1db.notFoundBefore') }} <span class="mono">{{ dbName }}</span> {{ t('d1db.notFoundAfter') }}</p>
+      <p class="muted" style="font-size: 13.5px">
+        <I18nText keypath="d1db.notFoundBody">
+          <template #name><span class="mono">{{ dbName }}</span></template>
+        </I18nText>
+      </p>
       <NuxtLink class="lnk" to="/d1" style="font-size: 13.5px">{{ t('d1db.backToD1') }}</NuxtLink>
     </div>
     <template v-else>
@@ -688,7 +693,11 @@ watch(activeCell, () => {
           <template #value><UiSkeleton v-if="statsLoading" width="56px" height="22px" /><template v-else><UiNum :value="stats?.queries24h?.p50Ms ?? null" kind="duration" /><small> p50</small></template></template>
           <UiMetricFoot>
             <template v-if="stats?.queries24h">
-              {{ t('d1db.p99Before') }} <UiNum :value="stats.queries24h.p99Ms" kind="duration" /> {{ t('d1db.p99After') }}
+              <I18nText keypath="d1db.p99">
+                <template #value
+                  ><UiNum :value="stats.queries24h.p99Ms" kind="duration"
+                /></template>
+              </I18nText>
             </template>
             <template v-else>{{ statsReportFoot }}</template>
           </UiMetricFoot>
@@ -766,7 +775,11 @@ watch(activeCell, () => {
         />
         <div style="display: flex; align-items: center; gap: 10px">
           <UiButton variant="primary" size="sm" :disabled="running || !!pendingQuery" @click="execute">{{ running || pendingQuery ? t('d1db.running') : t('d1db.runQuery') }}</UiButton>
-          <span class="muted" style="font-size: 12px">{{ t('d1db.runShortcutBefore') }} <span class="mono">;</span></span>
+          <span class="muted" style="font-size: 12px"
+            ><I18nText keypath="d1db.runShortcut"
+              ><template #semicolon><span class="mono">;</span></template></I18nText
+            ></span
+          >
           <div style="flex: 1"></div>
           <a class="lnk" v-if="lastRawResult" href="#" style="font-size: 12px" @click.prevent="openRawResult">{{ t('d1db.rawJson') }}</a>
           <UiButton variant="secondary" size="sm" :aria-expanded="historyOpen" @click="historyOpen = !historyOpen">{{ t('d1db.history') }}<span class="dim" style="margin-left: 4px">{{ history.length }}</span></UiButton>

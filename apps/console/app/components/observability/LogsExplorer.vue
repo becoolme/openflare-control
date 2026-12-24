@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useFormat } from '~/composables/useFormat'
 import { useI18n } from '~/composables/useI18n'
 import { logVolumeInterval, type LogVolumeWindow } from '~/utils/logVolume'
 import LogVolumeChart from './LogVolumeChart.vue'
@@ -62,6 +63,7 @@ type LogPageResult =
  *  Workers and Apps filters are then hidden and their URL values ignored. */
 const props = defineProps<{ lockedWorkerId?: string; title?: string }>()
 const { t, locale } = useI18n()
+const { formatDuration } = useFormat()
 const route = useRoute()
 const router = useRouter()
 const { activeTeam } = useTeamSelection()
@@ -692,8 +694,10 @@ const metaOf = (row: LogRow | InvocationRow) =>
     row.clientIp ? t('logsExplorer.meta.ip', { value: row.clientIp }) : null,
     row.country ? t('logsExplorer.meta.country', { value: row.country }) : null,
     row.asn ? t('logsExplorer.meta.asn', { value: row.asn }) : null,
-    row.cpuMs != null ? t('logsExplorer.meta.cpu', { value: row.cpuMs }) : null,
-    row.wallMs != null ? t('logsExplorer.meta.wall', { value: row.wallMs }) : null,
+    row.cpuMs != null ? t('logsExplorer.meta.cpu', { duration: formatDuration(row.cpuMs) }) : null,
+    row.wallMs != null
+      ? t('logsExplorer.meta.wall', { duration: formatDuration(row.wallMs) })
+      : null,
     row.scriptVersion ? t('logsExplorer.meta.version', { value: row.scriptVersion }) : null,
   ]
     .filter(Boolean)
@@ -1013,7 +1017,9 @@ const timelineMetaOf = (row: LogRow) => {
                     >{{ row.status ?? row.outcome ?? t('logsExplorer.running') }}</UiBadge
                   ></td
                 >
-                <td class="mono">{{ row.cpuMs ?? '—' }} / {{ row.wallMs ?? '—' }} ms</td
+                <td class="mono"
+                  >{{ formatDuration(row.cpuMs) }} / {{ formatDuration(row.wallMs) }}</td
+                >
                 ><td class="mono">{{ row.logCount }}</td>
               </tr>
               <UiSkeletonRows v-if="pending && !invocations.length" :cols="7" :rows="8" />
@@ -1115,7 +1121,9 @@ const timelineMetaOf = (row: LogRow) => {
               <UiBadge :tone="Number(summary.status ?? 0) >= 500 ? 'err' : 'neu'">{{
                 summary.status ?? t('logsExplorer.running')
               }}</UiBadge>
-              <span v-if="summary.duration != null" class="mono dim">{{ summary.duration }}ms</span>
+              <span v-if="summary.duration != null" class="mono dim">{{
+                formatDuration(summary.duration)
+              }}</span>
             </div>
             <div v-else class="inv-title"
               ><strong>{{ t('logsExplorer.invocation') }}</strong></div
@@ -1136,11 +1144,12 @@ const timelineMetaOf = (row: LogRow) => {
           >
           <div v-if="summary.duration != null" class="inv-kv"
             ><dt>{{ t('logsExplorer.fields.wall') }}</dt
-            ><dd class="mono">{{ `${summary.duration} ms` }}</dd></div
+            ><dd class="mono">{{ formatDuration(summary.duration) }}</dd></div
           >
           <div v-if="summary.cpu != null" class="inv-kv"
             ><dt>{{ t('logsExplorer.fields.cpu') }}</dt
-            ><dd class="mono">{{ `${summary.cpu} ms` }}</dd></div
+            ><dd class="mono">{{ formatDuration(summary.cpu) }}</dd></div
+          >
           >
           <div v-if="summary.version" class="inv-kv"
             ><dt>{{ t('logsExplorer.fields.version') }}</dt

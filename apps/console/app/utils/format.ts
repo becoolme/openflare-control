@@ -50,7 +50,7 @@ export function exactCount(value: NumericInput): string {
   return exact(value) ?? DASH
 }
 
-const DURATION_STEPS: [limit: number, size: number, unit: string][] = [
+const DURATION_STEPS: [limit: number, size: number, unit: 's' | 'min' | 'h' | 'd'][] = [
   [60_000, 1_000, 's'],
   [3_600_000, 60_000, 'min'],
   [86_400_000, 3_600_000, 'h'],
@@ -58,6 +58,36 @@ const DURATION_STEPS: [limit: number, size: number, unit: string][] = [
 ]
 
 export type DurationUnit = 'ms' | 's' | 'min' | 'h' | 'd'
+export type DurationUnits = Record<DurationUnit, string>
+export const DEFAULT_DURATION_UNITS: DurationUnits = {
+  ms: 'ms',
+  s: 's',
+  min: 'min',
+  h: 'h',
+  d: 'd',
+}
+
+export type ByteUnit = 'B' | 'KiB' | 'MiB' | 'GiB' | 'TiB' | 'PiB'
+export interface ByteUnits extends Record<ByteUnit, string> {
+  byteOne: string
+  byteMany: string
+}
+export const DEFAULT_BYTE_UNITS: ByteUnits = {
+  B: 'B',
+  KiB: 'KiB',
+  MiB: 'MiB',
+  GiB: 'GiB',
+  TiB: 'TiB',
+  PiB: 'PiB',
+  byteOne: 'byte',
+  byteMany: 'bytes',
+}
+
+export interface SampleUnits {
+  second: string
+  minute: string
+}
+export const DEFAULT_SAMPLE_UNITS: SampleUnits = { second: 's', minute: 'm' }
 
 /** Structured form of a compact duration, for callers that localize units. */
 export function durationParts(ms: NumericInput): { value: string; unit: DurationUnit } | null {
@@ -75,29 +105,40 @@ export function durationParts(ms: NumericInput): { value: string; unit: Duration
 
 /** Compact sampling cadence for freshness labels: `30000` → `30s`,
  *  `120000` → `2m`. Whole minutes roll up; anything else rounds to seconds. */
-export function formatSampleInterval(ms: number): string {
-  return ms >= 60_000 && ms % 60_000 === 0 ? `${ms / 60_000}m` : `${Math.round(ms / 1000)}s`
+export function formatSampleInterval(
+  ms: number,
+  units: SampleUnits = DEFAULT_SAMPLE_UNITS
+): string {
+  return ms >= 60_000 && ms % 60_000 === 0
+    ? `${ms / 60_000}${units.minute}`
+    : `${Math.round(ms / 1000)}${units.second}`
 }
 
 /** Milliseconds scaled to ms / s / min / h / d: `1389730` → `23.2 min`. */
-export function formatDuration(ms: NumericInput): string {
+export function formatDuration(
+  ms: NumericInput,
+  units: DurationUnits = DEFAULT_DURATION_UNITS
+): string {
   const parts = durationParts(ms)
-  return parts ? `${parts.value} ${parts.unit}` : DASH
+  return parts ? `${parts.value} ${units[parts.unit]}` : DASH
 }
 
 /** `1389730` → `1,389,730 ms`. */
-export function exactDuration(ms: NumericInput): string {
+export function exactDuration(
+  ms: NumericInput,
+  units: DurationUnits = DEFAULT_DURATION_UNITS
+): string {
   const e = exact(ms)
-  return e === null ? DASH : e + ' ms'
+  return e === null ? DASH : e + ' ' + units.ms
 }
 
-const BYTE_UNITS = ['KiB', 'MiB', 'GiB', 'TiB', 'PiB']
+const BYTE_UNITS: ByteUnit[] = ['KiB', 'MiB', 'GiB', 'TiB', 'PiB']
 
 /** Bytes scaled by 1024: `38` → `38 B`, `2048` → `2.0 KiB`, `5e9` → `4.7 GiB`. */
-export function formatBytes(bytes: NumericInput): string {
+export function formatBytes(bytes: NumericInput, units: ByteUnits = DEFAULT_BYTE_UNITS): string {
   const n = toNumber(bytes)
   if (n === null) return DASH
-  if (Math.abs(n) < 1024) return grouped.format(n) + ' B'
+  if (Math.abs(n) < 1024) return grouped.format(n) + ' ' + units.B
   let v = n
   let i = -1
   // promote when rounding would print e.g. "1024.0 KiB"
@@ -105,11 +146,11 @@ export function formatBytes(bytes: NumericInput): string {
     v /= 1024
     i++
   }
-  return oneDecimal.format(v) + ' ' + BYTE_UNITS[i]
+  return oneDecimal.format(v) + ' ' + units[BYTE_UNITS[i]!]
 }
 
 /** `2048` → `2,048 bytes`. */
-export function exactBytes(bytes: NumericInput): string {
+export function exactBytes(bytes: NumericInput, units: ByteUnits = DEFAULT_BYTE_UNITS): string {
   const e = exact(bytes)
-  return e === null ? DASH : e + (e === '1' ? ' byte' : ' bytes')
+  return e === null ? DASH : e + ' ' + (e === '1' ? units.byteOne : units.byteMany)
 }

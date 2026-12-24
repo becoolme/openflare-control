@@ -228,7 +228,7 @@ export const en = {
   'edge.new': 'New rule',
   'edge.newList': 'New list',
   'edge.failed': 'Could not load security rules',
-  'edge.loading': 'Loading...',
+  'edge.loading': 'Loading…',
   'edge.name': 'Name',
   'edge.scope': 'Apply to',
   'edge.all': 'All resources',
@@ -668,7 +668,6 @@ export const en = {
   'containerMigration.cutoverBadge.manual': 'manual cutover',
   'containerMigration.cutoverBadge.automatic': 'automatic cutover',
   'containerMigration.timestamps': 'created {created} · updated {updated}',
-  'containerMigration.terminalAt': ' · terminal {at}',
   'containerMigration.switchTo': 'Switch to {cell}',
   'containerMigration.confirmCutover': 'Confirm cutover',
   'containerMigration.rollBack': 'Roll back',
@@ -1121,7 +1120,6 @@ export const en = {
   'settings.advisoryUnavailable':
     'Advisory feed unavailable — upgrade guidance cannot be shown right now.',
   'settings.fixedIn': 'Fixed in {version}',
-  'settings.resolves': '— this upgrade resolves it',
   'settings.details': 'Details',
   'settings.reloadConsole': 'Reload console',
   'settings.updateComplete': 'Update complete',
@@ -1151,12 +1149,6 @@ export const en = {
   'settings.channelSwitched': 'update channel switched to {target}',
   'settings.channelDialogTitle': 'Switch update channel',
   'settings.channelDialogHeading': 'Switch update channel to {target}?',
-  'settings.channelRcBodyBefore': 'rc discovery accepts immutable',
-  'settings.channelRcBodyAfter':
-    'release trains for deployments already running rc builds. It never upgrades a stable deployment to rc, or an rc deployment to stable, automatically.',
-  'settings.channelStableBodyBefore': 'Stable discovery returns to strict',
-  'settings.channelStableBodyAfter':
-    'releases only. A deployment currently pinned to an rc build becomes a manual-update deployment rather than being crossed back automatically.',
   'settings.switching': 'Switching…',
   'settings.switchChannel': 'Switch channel',
   'settings.edgeProxiedHint':
@@ -1170,18 +1162,10 @@ export const en = {
   'settings.edgeSwitchStarted': 'edge mode switch to {target} started',
   'settings.edgeDialogTitle': 'Switch edge mode',
   'settings.edgeDialogHeading': 'Switch edge mode to {target}?',
-  'settings.edgeBodyBefore': 'The wildcard DNS record for',
-  'settings.edgeBodyAfter':
-    'is rewritten at Cloudflare automatically, and the edge re-renders its client-IP trust chain to match. Tenant traffic sees a brief interruption while the runtime restarts.',
   'settings.edgeProxiedAfter':
     'After the switch, worker hostnames are proxied through Cloudflare. Custom hostnames keep working only for customer domains that are themselves on Cloudflare with the proxy enabled — anything else fails its TLS handshake at the Cloudflare edge.',
   'settings.edgeDnsOnlyAfter':
     "After the switch, worker hostnames resolve directly to this server's public IP address. Universal custom hostnames work, but traffic no longer passes through Cloudflare's protection.",
-  'settings.edgePreflightBefore':
-    "Required preflight: the zone's SSL/TLS encryption mode at Cloudflare must be",
-  'settings.edgePreflightOr': 'or',
-  'settings.edgePreflightAfter':
-    "On Flexible, Cloudflare connects to this server over plain HTTP and the edge's HTTPS redirect loops forever — all hostnames break. Check SSL/TLS → Overview in the Cloudflare dashboard before confirming.",
   'settings.switchEdgeMode': 'Switch edge mode',
   'settings.idleMinutes': 'idle {minutes}m',
   'settings.scaleEnabledHint':
@@ -1199,13 +1183,6 @@ export const en = {
   'settings.scaleDialogTitle': 'Switch scale-to-zero',
   'settings.scaleDialogHeadingEnable': 'Enable tenant scale-to-zero?',
   'settings.scaleDialogHeadingDisable': 'Disable tenant scale-to-zero?',
-  'settings.scaleBodyBefore':
-    'This updates host runtime policy for the local all-in-one cell. The updater rewrites the installation environment, re-renders',
-  'settings.scaleBodyAfter':
-    ', and recreates the worker runtime chain. Tenant traffic sees a brief interruption while the runtime restarts.',
-  'settings.scaleEnabledAfterBefore': 'After enabling, tenants idle for',
-  'settings.scaleEnabledAfterAfter':
-    'hibernate and wake on demand. Durable Objects only sleep when their alarm gate is safe; workflows never sleep.',
   'settings.scaleDisabledAfter':
     'After disabling, tenant workerd processes remain resident even when idle. This removes cold-start wake latency but keeps memory allocated on the cell.',
   'settings.enableScaleToZero': 'Enable scale-to-zero',
@@ -1219,8 +1196,6 @@ export const en = {
   'settings.disabledWord': 'disabled',
   'settings.failedWord': 'failed',
   'settings.interruptedWord': 'interrupted',
-  'settings.typeToConfirmBefore': 'Type',
-  'settings.typeToConfirmAfter': 'to confirm',
   'settings.releaseCheckComplete': 'release check complete',
   'settings.updateStarted': 'update to {version} started',
   'settings.githubAppCreated': 'GitHub App created',
@@ -1258,8 +1233,6 @@ export const en = {
   'd1db.createTableRequired': 'Table name and at least one column are required.',
   'd1db.tableCreated': 'table created',
   'd1db.notFoundTitle': 'Database not found',
-  'd1db.notFoundBefore': 'No D1 database named',
-  'd1db.notFoundAfter': 'on this cell.',
   'd1db.backToD1': '← Back to D1',
   'd1db.eyebrow': 'D1 database',
   'd1db.copyId': 'Copy ID',
@@ -1277,8 +1250,6 @@ export const en = {
   'd1db.rowsReadWritten': '{read} rows read · {written} written',
   'd1db.errorsCount': '{count} errors',
   'd1db.queryLatency24h': 'Query latency (24h)',
-  'd1db.p99Before': 'p99',
-  'd1db.p99After': '· bucket upper bound',
   'd1db.exploreTables': 'Explore tables →',
   'd1db.noUserTables': 'No user tables yet.',
   'd1db.moreCount': '+{count} more',
@@ -1294,7 +1265,6 @@ export const en = {
   'd1db.sql': 'SQL',
   'd1db.running': 'Running…',
   'd1db.runQuery': 'Run query',
-  'd1db.runShortcutBefore': '⌘⏎ to run · separate statements with',
   'd1db.rawJson': 'raw json',
   'd1db.history': 'History',
   'd1db.queryHistory': 'Query history',
@@ -1592,10 +1562,6 @@ export const en = {
   'metricAlerts.duration.min': '{value} min',
   'metricAlerts.duration.h': '{value} h',
   'metricAlerts.duration.d': '{value} d',
-  'legacyAuth.beforeEnv': 'This console uses deprecated HTTP Basic sign-in (',
-  'legacyAuth.afterEnv':
-    '). It cannot be signed out of or revoked and will be removed in a future release. Unset the variable to switch to session sign-in.',
-
   'jsonEditor.aria': 'JSON variable editor',
   'jsonEditor.edit': 'Edit',
   'jsonEditor.editKey': 'Edit {key}',
@@ -1917,10 +1883,9 @@ export const en = {
   'd1TimeTravel.restoredToast': 'database {name} restored',
   'd1TimeTravel.restoreQueued': 'restore queued — the cell has not executed it yet',
   'd1TimeTravel.gateOne':
-    'Time travel is unavailable while an operation is pending on this database — a restore discards writes and must never race other work. Pending:',
+    'Time travel is unavailable while an operation is pending on this database — a restore discards writes and must never race other work. Pending: {ops}.',
   'd1TimeTravel.gateMany':
-    'Time travel is unavailable while operations are pending on this database — a restore discards writes and must never race other work. Pending:',
-  'd1TimeTravel.gateSeeMigrations': '— see the {link}',
+    'Time travel is unavailable while operations are pending on this database — a restore discards writes and must never race other work. Pending: {ops}.',
   'd1TimeTravel.migrationsTab': 'migrations tab',
   'd1TimeTravel.currentBookmark': 'Current bookmark',
   'd1TimeTravel.currentBookmarkHint':
@@ -2094,8 +2059,6 @@ export const en = {
   'r2Stats.aria': 'Bucket statistics',
   'r2Stats.title': 'Bucket statistics',
   'r2Stats.scan': 'Scan bucket',
-  'r2Stats.atLeast': 'at least ',
-  'r2Stats.objects': 'objects',
   'r2Stats.stale': 'Stale',
   'r2Stats.noSample': 'No sample yet',
   'r2Stats.outdated': 'Objects changed since this sample — scan the bucket to update it.',
@@ -2138,7 +2101,6 @@ export const en = {
   'resourceHistory.loading': 'Loading history…',
   'resourceHistory.noSample': 'No sample',
   'resourceHistory.unavailable': 'Unavailable',
-  'resourceHistory.partialSuffix': ' · partial',
   'resourceHistory.lastSample': 'Last sample · {time}',
   'resourceHistory.chartAria': '{metric} history',
   'resourceHistory.interactiveAria': '{metric} history. Interactive chart values.',
@@ -2168,9 +2130,9 @@ export const en = {
   'gitBuild.settingsSubtitle': 'Injected into new builds only',
   'gitBuild.savedForNewBuilds': 'Saved for new builds',
   'gitBuild.conflictKeptEdits':
-    'The latest revision has been loaded and your edits were kept — review them, then save again to apply them on top of the latest version.',
+    '{message} The latest revision has been loaded and your edits were kept — review them, then save again to apply them on top of the latest version.',
   'gitBuild.conflictRefreshFailed':
-    'The latest revision could not be loaded. Reload to load it before saving again.',
+    '{message} The latest revision could not be loaded. Reload to load it before saving again.',
   'gitBuild.saveSettings': 'Save build settings',
   'gitBuild.confirmReloadDiscard': 'Reload build variables and discard the unsaved changes?',
   'gitBuild.variableNameAria': 'Build variable name',
@@ -2715,6 +2677,7 @@ export const en = {
   'deployHook.environmentHint':
     'Optional when only one resource uses this name; required when several environments share it.',
   'deployHook.environmentInvalid': 'Use a lowercase slug (letters, digits, hyphens).',
+  'deployHook.buildAria': '{latest} / {current}',
   'deployHook.buildLatest': 'Latest',
   'deployHook.buildCurrent': 'Current',
   'deployHook.buildHintLatest':
@@ -3257,8 +3220,8 @@ export const en = {
   'logsExplorer.meta.ip': 'IP {value}',
   'logsExplorer.meta.country': 'country {value}',
   'logsExplorer.meta.asn': 'ASN {value}',
-  'logsExplorer.meta.cpu': 'CPU {value} ms',
-  'logsExplorer.meta.wall': 'wall {value} ms',
+  'logsExplorer.meta.cpu': 'CPU {duration}',
+  'logsExplorer.meta.wall': 'wall {duration}',
   'logsExplorer.meta.version': 'version {value}',
   'logsExplorer.maskKind.token': 'token',
   'logsExplorer.maskKind.awsKey': 'AWS key',
@@ -3280,9 +3243,6 @@ export const en = {
   'hosts.loadFailed':
     'Could not load host metrics. Check the cell or plane is reachable, then retry.',
   'hosts.lastKnown': 'Showing last known data.',
-  'hosts.emptyBefore':
-    'No host samples yet. Cells report host metrics every minute; the plane host only when',
-  'hosts.emptyAfter': '.',
   'hosts.memory': 'Memory',
   'hosts.disk': 'disk',
   'hosts.diskPerMount': 'Disk (per mount)',
@@ -3319,8 +3279,6 @@ export const en = {
   'doList.statsLimit': 'Stats shown for the first {count} classes.',
 
   'doClass.eyebrow': 'Storage & Databases · Durable Objects',
-  'doClass.subtitleBefore': "One storage dir per object id under the declaring worker's",
-  'doClass.subtitleAfter': 'class dir.',
   'doClass.workersBindings': '{workers} worker(s) · {bindings} binding(s).',
   'doClass.autoRefreshTitle': 'Reload stats, instances and alarms every 30 s',
   'doClass.autoRefresh': 'Auto-refresh',
@@ -3328,7 +3286,6 @@ export const en = {
   'doClass.allClasses': 'All classes',
   'doClass.ambiguous':
     '{className} is declared by {count} Workers; the numbers below add them up. Pick one:',
-  'doClass.inactiveSuffix': ' (inactive)',
   'doClass.workerInactive':
     'Worker inactive: the declaring Worker is paused or has no deployed version. Stored objects are kept, but the class serves no requests until the Worker is deployed and active again.',
   'doClass.truncatedList': 'truncated list',
@@ -3454,16 +3411,9 @@ export const en = {
   'audit.requestEvent': 'request {request} · event {id}',
   'apps.compute': 'Compute',
   'apps.title': 'Apps',
-  'apps.subtitleBefore':
-    'Apps run as long-lived services with their own domains, variables and volumes. Containers a worker declares with',
-  'apps.subtitleAfter': "are on that worker's Containers tab.",
   'apps.registryCredentials': 'Registry credentials',
   'apps.newApp': 'New app',
   'apps.unavailableTitle': 'Apps are not available on this cell',
-  'apps.unavailableBefore': 'Cell',
-  'apps.unavailableMiddle': 'does not run standalone apps.',
-  'apps.unavailableAfter': 'can still declare containers with',
-  'apps.unavailableEnd': '.',
   'apps.workersLink': 'Workers',
   'apps.unsupportedTitle': 'This control plane does not list apps yet',
   'apps.unsupportedBody': 'Apps will appear here once the plane is updated.',
@@ -3528,13 +3478,7 @@ export const en = {
 
   'worker.containers.loading': 'Loading containers…',
   'worker.containers.notEnabledTitle': 'Containers are not enabled on this cell',
-  'worker.containers.notEnabledBefore': 'Cell',
-  'worker.containers.notEnabledAfter':
-    'does not report the containers capability, so container classes declared by this worker do not run here.',
   'worker.containers.noContainersTitle': 'No containers declared',
-  'worker.containers.noContainersBefore':
-    'The active version of this worker declares no container classes. Add a',
-  'worker.containers.noContainersAfter': 'block to its wrangler config and deploy it.',
   'worker.containers.classAria': 'Container class',
 
   'worker.cron.title': 'Cron triggers',
@@ -3554,9 +3498,6 @@ export const en = {
   'worker.cron.nextRunUnknown': 'unknown',
   'worker.cron.viewRuns': 'View runs →',
   'worker.cron.viewInLogsLink': 'view in logs →',
-  'worker.cron.adhocBefore': 'Test',
-  'worker.cron.adhocAfter':
-    'once with any expression — a manual run never consumes or blocks the automatic schedule.',
   'worker.cron.adhocAria': 'Test cron expression',
   'worker.cron.expressionPlaceholder': 'cron expression, e.g. */5 * * * *',
   'worker.cron.runExpression': 'Run expression',
@@ -3601,9 +3542,6 @@ export const en = {
   'worker.hostnames.connectTitle': 'Connect {hostname}',
   'worker.hostnames.challengeExpired': 'Challenge expired',
   'worker.hostnames.awaitingDns': 'Awaiting DNS',
-  'worker.hostnames.dnsLeadBefore': 'Add these records at your DNS provider, then press',
-  'worker.hostnames.dnsLeadAfter':
-    '. Records usually propagate within minutes; some providers take up to an hour.',
   'worker.hostnames.preemption':
     'Another unverified claim for this hostname is pending. This is your competing challenge; the first claimant to prove the TXT record becomes verified.',
   'worker.hostnames.dcChecking': 'Checking for one-click DNS setup…',
@@ -3619,17 +3557,8 @@ export const en = {
   'worker.hostnames.validUntil': 'Valid until {date}.',
   'worker.hostnames.enableManagedFirst': 'Enable the managed hostname first',
   'worker.hostnames.routesTraffic': 'Routes traffic to this worker once verified.',
-  'worker.hostnames.note1Before':
-    'Enter Name relative to your zone if your provider appends it (e.g.',
-  'worker.hostnames.note1For': 'for',
-  'worker.hostnames.note1End': ').',
   'worker.hostnames.note2':
     "Apex domains can't use CNAME — use ALIAS / ANAME / CNAME flattening, or attach a subdomain.",
-  'worker.hostnames.note3Before': 'Behind Cloudflare? Set the CNAME to',
-  'worker.hostnames.dnsOnly': 'DNS only',
-  'worker.hostnames.note3After': '(grey cloud) so TLS terminates here.',
-  'worker.hostnames.note4Before': 'Challenge expired? Press',
-  'worker.hostnames.note4After': 'and update the TXT value.',
   'worker.hostnames.verifyDns': 'Verify DNS',
   'worker.hostnames.refreshChallenge': 'Refresh challenge',
   'worker.hostnames.notAttached': 'Not attached',
@@ -3639,7 +3568,6 @@ export const en = {
   'worker.hostnames.tls.pending': 'TLS pending',
   'worker.hostnames.tls.failed': 'TLS failed',
   'worker.hostnames.tls.certExpires': 'cert expires {date}',
-  'worker.hostnames.tls.renewalOverdueSuffix': ' — renewal appears overdue',
   'worker.hostnames.tls.hint.renewalOverdue':
     'Automatic renewal should have completed by now — check the edge’s ACME state and logs.',
   'worker.hostnames.tls.hint.dnsPending':
@@ -3774,7 +3702,7 @@ export const en = {
   'appUpload.deploymentMissing': 'the deployment is not in the deployments list yet',
   'appUpload.pollFailed':
     'Could not refresh the build status ({reason}). Showing the last known status.',
-  'appUpload.pollFailures': '({count} consecutive failures)',
+  'appUpload.pollFailures': '{message} ({count} consecutive failures)',
   'appUpload.refusedTooLarge':
     'The control plane refused this build context as too large. Remove large files or run `{command}` from a terminal.',
   'appUpload.buildsDisabled':
@@ -4141,12 +4069,8 @@ export const en = {
   'hyperdrive.connection.keepEditing': 'Keep editing',
 
   'hyperdrive.detail.noCellSelected': 'No cell selected',
-  'hyperdrive.detail.noCellBodyBefore':
-    'Hyperdrive configs live on a cell — select or add a cell to view',
   'hyperdrive.detail.back': '← Back to Hyperdrive',
   'hyperdrive.detail.notFoundTitle': 'Config not found',
-  'hyperdrive.detail.notFoundBodyBefore': 'No Hyperdrive config named',
-  'hyperdrive.detail.notFoundBodyAfter': 'on this cell.',
   'hyperdrive.detail.cacheFoot': 'recorded, not yet enforced',
   'hyperdrive.detail.eyebrow': 'Hyperdrive config',
   'hyperdrive.detail.teamWord': 'team',
@@ -4165,7 +4089,6 @@ export const en = {
   'hyperdrive.detail.scheme': 'Scheme',
   'hyperdrive.detail.host': 'Host',
   'hyperdrive.detail.port': 'Port',
-  'hyperdrive.detail.defaultSuffix': '(default)',
   'hyperdrive.detail.database': 'Database',
   'hyperdrive.detail.sslMode': 'SSL mode',
   'hyperdrive.detail.sslNotSet': 'not set',
@@ -4174,19 +4097,11 @@ export const en = {
   'hyperdrive.detail.credentialsStored': 'Stored encrypted — never shown again.',
   'hyperdrive.detail.credentialsNotSet': 'Not set.',
   'hyperdrive.detail.connectTitle': 'Connect a Worker',
-  'hyperdrive.detail.connectBefore': 'Add the binding to your Wrangler config and deploy with the',
-  'hyperdrive.detail.connectMiddle': 'CLI —',
-  'hyperdrive.detail.connectAfter': 'names this config. Then read',
-  'hyperdrive.detail.connectEnd': 'with any Postgres driver.',
   'hyperdrive.detail.deployStarterHint':
     'Or deploy a starter Worker with this binding already attached.',
   'hyperdrive.detail.deployToWorker': 'Deploy to Worker',
   'hyperdrive.detail.noBoundWorkers': 'No Worker version binds this config yet.',
   'hyperdrive.detail.deployTitle': 'Deploy to Worker · {name}',
-  'hyperdrive.detail.deployHintBefore': 'Creates a new Worker in team',
-  'hyperdrive.detail.deployHintMiddle': 'bound as',
-  'hyperdrive.detail.deployHintAfter': ', with a starter that runs',
-  'hyperdrive.detail.deployHintEnd': '. If the deploy fails, the new Worker is removed again.',
   'hyperdrive.detail.rotateTitle': 'Rotate password · {name}',
   'hyperdrive.detail.newPassword': 'New password',
   'hyperdrive.detail.rotateHint':
@@ -4208,8 +4123,6 @@ export const en = {
   'hyperdrive.detail.error.severalTeams':
     'Several teams have a config with this name — open it from the list.',
 
-  'workflows.subtitleBefore': 'Durable multi-step runs declared with',
-  'workflows.subtitleAfter': '. Each step is checkpointed; failed steps retry with backoff.',
   'workflows.create': 'Create workflow',
   'workflows.instances': 'Instances',
   'workflows.ops': 'Ops',
@@ -4252,9 +4165,9 @@ export const en = {
   'workflows.deleteBody':
     'This removes the workflow declaration and its management operations. This cannot be undone.',
   'workflows.deleteConflictRefreshed':
-    'The latest version has been loaded — review it, then delete again only if you still want to remove this workflow.',
+    '{message} The latest version has been loaded — review it, then delete again only if you still want to remove this workflow.',
   'workflows.deleteConflictRefreshFailed':
-    'The latest list could not be loaded. Deleting again retries loading it, or cancel and reopen the dialog.',
+    '{message} The latest list could not be loaded. Deleting again retries loading it, or cancel and reopen the dialog.',
   'workflows.deleteGoneNotice':
     'That workflow is no longer in the list, so there is nothing to delete.',
 
@@ -4329,8 +4242,6 @@ export const en = {
   'workflowDetail.verb.resume': 'resume',
   'workflowDetail.verb.restart': 'restart',
   'workflowDetail.verb.terminate': 'terminate',
-  'workflowDetail.notFoundBodyBefore': 'No workflow named',
-  'workflowDetail.notFoundBodyAfter': 'on this cell.',
   'workflowDetail.noCell': 'No cell selected — select a cell to load this workflow.',
   'workflowDetail.loadFailed': 'Could not load this workflow',
 
@@ -4350,7 +4261,6 @@ export const en = {
   'notifications.type': 'Type',
   'notifications.typeAria': 'Channel type',
   'notifications.email': 'Email',
-  'notifications.emailNotConfiguredSuffix': ' (SMTP not configured)',
   'notifications.urlLabel': 'URL (https)',
   'notifications.recipientsLabel': 'Recipients (comma separated)',
   'notifications.events': 'Events',
@@ -4360,8 +4270,7 @@ export const en = {
   'notifications.createChannel': 'Create channel',
   'notifications.channelCreated': 'Channel created',
   'notifications.channelEnabled': '{name} enabled',
-  'notifications.channelDisabled': '{name} disabled',
-  'notifications.disabledSuffix': ' · disabled',
+  'notifications.channelDisabled': '{channel} · disabled',
   'notifications.testDelivered': 'Test delivered to {name}',
   'notifications.testFailed': 'Test failed: {detail}',
   'notifications.secretRotated': 'Signing secret rotated',
@@ -4404,13 +4313,8 @@ export const en = {
   'audit.exportCsv': 'Export CSV',
   'audit.exportJson': 'Export JSON',
   'backups.infrastructure': 'Infrastructure',
-  'backups.systemIntroBefore':
-    'Control-plane restore points: the postgres database, worker bundle/asset stores, and the installer state (secrets and configuration). Scheduled with retention pruning; an automatic snapshot also precedes every console-driven update. Restore with',
-  'backups.systemIntroAfter': 'and the artifact digest below.',
   'backups.destinationsIntro':
     'S3-compatible buckets that hold offsite copies. System backups upload to every enabled destination; app volume backups need one to upload to.',
-  'backups.appsIntroBefore':
-    'Application data: container volumes archived on their cell, encrypted with age and uploaded to an S3 destination. Restore is staged: prepare into a temporary volume, then apply explicitly, with script',
   'backups.backUpNow': 'Back up now',
   'backups.offsiteDestinations': 'Offsite destinations',
   'backups.secretKeysHint':
@@ -4432,12 +4336,6 @@ export const en = {
   'backups.noDestinations':
     "No offsite destinations — backups exist only on this machine's backup volume.",
   'backups.notEncryptedTitle': 'Backups are not encrypted',
-  'backups.plaintextWarningBefore': 'Each archive contains',
-  'backups.plaintextWarningMiddle':
-    ', the signing secret and every stored credential, so anyone who reads a backup file or its offsite bucket can decrypt all secrets. Generate a key pair offline with',
-  'backups.plaintextWarningRecipient': ', set the public key as',
-  'backups.plaintextWarningAfter': 'and keep the private key off this host —',
-  'backups.plaintextWarningEnd': 'needs it to restore.',
   'backups.retainedPlaintextOne':
     'New backups are encrypted, but {count} older artifact is still plaintext and holds every secret. Delete it here (and any offsite copies) unless you need it for a restore.',
   'backups.retainedPlaintextMany':
@@ -4585,7 +4483,6 @@ export const en = {
   'appsNew.templateSettings': '{name} settings',
   'appsNew.templateAppNameAria': 'Template app name',
   'appsNew.internalConnectHint': 'Other services connect to {address}.',
-  'appsNew.defaultSuffix': ' (default)',
   'appsNew.imageVersionHint':
     'Image {image} — the latest {major}.x at deploy time. Minor updates stay within {major}; a new major needs a new app and a dump/restore.',
   'appsNew.database': 'Database',
@@ -4944,7 +4841,6 @@ export const en = {
   'workerVersionSettings.availableFlags': 'Available compatibility flags',
   'workerVersionSettings.chooseFlag': 'Choose flag',
   'workerVersionSettings.noMatchingFlags': 'No matching flags',
-  'workerVersionSettings.conflictsWith': ' · conflicts with {flag}',
   'workerVersionSettings.addFlag': 'Add flag',
   'workerVersionSettings.discardInvalid': 'Discard invalid edit',
   'cronTriggers.title': 'Cron triggers',
@@ -5085,7 +4981,7 @@ export const en = {
   'doMigrations.refreshHistory': 'Refresh history',
   'doMigrations.empty': 'No recorded migrations.',
   'doMigrations.emptyForClass': 'No recorded migrations for this class.',
-  'doMigrations.revision': 'rev {revision}',
+  'doMigrations.historyLine': '{description} · rev {revision}',
   'doMigrations.noPublication': 'No publication',
   'doMigrations.olderMigrations': 'Older migrations',
   'doMigrations.confirmLabel': 'Delete {name}',
@@ -5099,7 +4995,6 @@ export const en = {
   'doMigrations.describe.rename': 'Rename {from} → {to}',
   'doMigrations.describe.delete': 'Delete {name}',
   'doMigrations.describe.transfer': 'Transfer {script}/{from} → {to}',
-  'doMigrations.listSeparator': ', ',
   'doAlarms.title': 'Alarm index',
   'doAlarms.subtitle': 'Cell-reported earliest alarms and classes whose scan could not be trusted.',
   'doAlarms.noSnapshot':
@@ -5159,8 +5054,7 @@ export const en = {
   'gitPreviews.tornDownOne': '{count} preview torn down',
   'gitPreviews.tornDownMany': '{count} previews torn down',
   'gitPreviews.confirmSaveAria': 'Confirm preview settings save',
-  'gitPreviews.confirmSaveText': 'Save anyway? This {risk} and tears down existing previews{live}.',
-  'gitPreviews.liveCount': ' ({count} live)',
+  'gitPreviews.confirmSaveText': 'Save anyway? This {risk} and tears down existing previews.',
   'gitPreviews.confirmSave': 'Confirm save',
   'jsonEditor.confirmRemoveKey': 'Confirm remove {key}',
   'jsonEditor.confirmRemoveTitle': 'Remove {key}? Its JSON value must be re-entered to restore it.',
@@ -5219,15 +5113,7 @@ export const en = {
   'tail.connectionInterrupted': 'Connection interrupted; the browser will retry automatically.',
   'tail.waiting': 'Waiting for matching log records…',
 
-  'browserRun.subtitleBefore':
-    'Cloudflare-aligned browser automation for Workers: attach the singleton',
-  'browserRun.subtitleAfter':
-    'binding, then drive sessions with Puppeteer, Playwright-style CDP clients, or raw CDP.',
   'browserRun.capabilityMissingTitle': 'This cell has not reported the browser capability',
-  'browserRun.capabilityMissingBefore':
-    'Deploys carrying a BROWSER binding fail closed until the cell runtime advertises',
-  'browserRun.capabilityMissingAfter':
-    '. The all-in-one runtime ships the kitesurf browser engine; older cell images may not.',
   'browserRun.metric.capability': 'Browser capability',
   'browserRun.capability.ready': 'Ready',
   'browserRun.capability.off': 'Off',
@@ -5277,9 +5163,6 @@ export const en = {
   'browserRun.removeSuccess': 'browser binding removed from {worker}',
   'browserRun.remove.dialogLabel': 'Remove browser binding',
   'browserRun.remove.title': 'Remove browser binding from {worker}?',
-  'browserRun.remove.bodyBefore': 'A new version without the',
-  'browserRun.remove.bodyAfter':
-    'binding will be created, activated and published. Worker code referencing the binding will fail.',
   'browserRun.remove.removing': 'Removing…',
   'browserRun.remove.confirm': 'Remove binding',
   'browserRun.semantics.title': 'Cloudflare Browser Run semantics',
@@ -5334,8 +5217,6 @@ export const en = {
   'kvDetail.viewer.reading': 'Reading value…',
   'kvDetail.viewer.stalled':
     'The read was submitted but is still running on the cell. Try again shortly.',
-  'kvDetail.viewer.binaryBefore': 'Binary,',
-  'kvDetail.viewer.binaryAfter': '— not valid UTF-8 text.',
   'kvDetail.viewer.jsonFormatted': 'JSON, formatted for display',
   'kvDetail.viewer.valueAria': 'Value',
   'kvDetail.viewer.size': 'Size',
@@ -5444,8 +5325,6 @@ export const en = {
   'r2Objects.upload.key': 'Key',
   'r2Objects.upload.storedUnder': 'Stored under',
   'r2Objects.upload.trimmedHint': 'Leading and trailing spaces are removed.',
-  'r2Objects.upload.multiBefore': 'Each file is stored under',
-  'r2Objects.upload.multiAfter': 'with its own file name.',
   'r2Objects.upload.files': 'Files',
   'r2Objects.upload.dropHint':
     'Drop files here or choose them. Up to 4 MiB each. Leave empty to upload text instead.',
@@ -5477,26 +5356,17 @@ export const en = {
   'r2Objects.viewer.size': 'Size',
   'r2Objects.viewer.etag': 'ETag',
   'r2Objects.viewer.uploaded': 'Uploaded',
-  'r2Objects.delete.countingBefore': 'Counting objects under',
-  'r2Objects.delete.countingAfter': '…',
-  'r2Objects.delete.folderFirstOne': 'The first {count} object under',
-  'r2Objects.delete.folderFirstMany': 'The first {count} objects under',
-  'r2Objects.delete.folderCountOne': '{count} object under',
-  'r2Objects.delete.folderCountMany': '{count} objects under',
-  'r2Objects.delete.folderNoneBefore': 'No objects under',
-  'r2Objects.delete.folderAfter': ' will be deleted.',
-  'r2Objects.delete.folderNoneAfter': '.',
+  'r2Objects.delete.folderFirstOne': 'The first {count} object under {folder} will be deleted.',
+  'r2Objects.delete.folderFirstMany': 'The first {count} objects under {folder} will be deleted.',
+  'r2Objects.delete.folderCountOne': '{count} object under {folder} will be deleted.',
+  'r2Objects.delete.folderCountMany': '{count} objects under {folder} will be deleted.',
   'r2Objects.delete.folderCappedHint':
     'The folder holds more objects; run the delete again for the rest.',
   'r2Objects.delete.andMore': '…and {count} more',
   'r2Objects.delete.permanentHint': 'This permanently deletes those objects; it cannot be undone.',
   'r2Objects.delete.permanentHintOne': 'This permanently deletes the object; it cannot be undone.',
-  'r2Objects.delete.typeFolderBefore': 'Type',
-  'r2Objects.delete.typeFolderAfter': 'to confirm deleting the folder',
   'r2Objects.delete.folderPrefixAria': 'Folder prefix',
   'r2Objects.deleteBucketBody': 'Delete this bucket and all of its objects. This cannot be undone.',
-  'r2Objects.typeBucketBefore': 'Type',
-  'r2Objects.typeBucketAfter': 'to confirm',
   'r2Objects.bucketNameAria': 'Bucket name',
   'r2Objects.opDidNotComplete': 'op did not complete',
   'r2Objects.opIncomplete': '{kind} {status}: {error}',
@@ -5524,7 +5394,6 @@ export const en = {
   'r2Objects.downloadStatus': 'download {status}: {error}',
   'r2Objects.keyNoLongerExists': '{key} no longer exists',
   'r2Objects.deletedPart': '{done} of {total} objects deleted',
-  'r2Objects.notSentPart': '; {count} not submitted',
   'r2Objects.deleteRestFailed': '{deletedPart}; the rest were not deleted',
   'r2Objects.objectDeletedOne': 'object {key} deleted',
   'r2Objects.objectDeletedMany': '{count} objects deleted',
@@ -5546,16 +5415,14 @@ export const en = {
   'r2Objects.deleteSummary.failedDetail': '{count} failed: {detail}',
   'r2Objects.deleteSummary.rejected': '{count} refused before acceptance',
   'r2Objects.deleteSummary.notSubmitted': '{count} not submitted',
-  'r2Objects.deleteSummary.separator': '; ',
-  'r2Objects.deleteResult.errorSuffix': ': {error}',
   'r2Objects.deleteResult.unknown':
-    '{summary}{error}; the request may have been accepted, so that outcome is unknown. The confirmation was cleared — re-list and review the current objects before deleting again.',
+    '{summary}; the request may have been accepted, so that outcome is unknown. The confirmation was cleared — re-list and review the current objects before deleting again.',
   'r2Objects.deleteResult.pending':
     '{summary}; waiting for a cell to run it. The confirmation was cleared — check the operation or re-list before deleting again.',
   'r2Objects.deleteResult.failed':
     '{summary}; the confirmation was cleared — reopen the delete from the refreshed listing to try again.',
   'r2Objects.deleteResult.rejected':
-    '{summary}{error}; nothing in that batch was submitted. The confirmation was cleared — reopen the delete to try again.',
+    '{summary}; nothing in that batch was submitted. The confirmation was cleared — reopen the delete to try again.',
   'r2Objects.deleteRecovery.title': 'Delete outcome unresolved.',
   'r2Objects.deleteRecovery.summaryLine': '{summary}.',
   'r2Objects.deleteRecovery.body':
@@ -5593,8 +5460,6 @@ export const en = {
   'r2Objects.deleteBucket': 'Delete bucket',
 
   'queueDetail.notFoundTitle': 'Queue not found',
-  'queueDetail.notFoundBefore': 'No queue named',
-  'queueDetail.notFoundAfter': 'on this cell.',
   'queueDetail.back': '← Back to queues',
   'queueDetail.eyebrow': 'Queue',
   'queueDetail.team': 'team',
@@ -5641,7 +5506,6 @@ export const en = {
   'queueDetail.workerConsumers': 'Worker consumers',
   'queueDetail.noConsumers': 'No Worker consumes this queue.',
   'queueDetail.httpPullDelivers': 'Messages are delivered through HTTP pull.',
-  'queueDetail.workerSettingsBefore': 'settings are part of the Worker version —',
   'queueDetail.editOnWorker': 'edit on the Worker',
   'queueDetail.consumer.batchSize': 'Batch size',
   'queueDetail.consumer.batchTimeout': 'Batch timeout',
@@ -5654,22 +5518,13 @@ export const en = {
   'queueDetail.pull.title': 'HTTP pull consumer',
   'queueDetail.pull.enabled': 'enabled',
   'queueDetail.pull.disabledState': 'disabled',
-  'queueDetail.pull.blockedBefore':
-    'A Worker consumes this queue, so HTTP pull cannot be enabled. Remove the queue consumer from',
-  'queueDetail.pull.blockedAfter': 'first.',
   'queueDetail.pull.maxRetries': 'Maximum retries',
   'queueDetail.pull.dlq': 'Dead-letter queue',
   'queueDetail.pull.saveConsumer': 'Save consumer',
-  'queueDetail.pull.dlqMissingBefore': 'Queue',
-  'queueDetail.pull.dlqMissingAfter': 'does not exist yet — it will be created when you save.',
-  'queueDetail.pull.dlqMoveBefore': 'Messages that exhaust their retries move to',
-  'queueDetail.pull.dlqMoveAfter': '.',
   'queueDetail.pull.settingsKept':
     'Settings are kept while disabled and apply again when you enable.',
   'queueDetail.pull.visibilityTimeout': 'Visibility timeout (seconds)',
   'queueDetail.pull.pullMessages': 'Pull messages',
-  'queueDetail.pull.leasedBefore': 'Pulled messages are leased for the visibility timeout',
-  'queueDetail.pull.leasedAfter': '; unacknowledged ones return to the queue when it expires.',
   'queueDetail.pull.retryDelayLabel': 'Retry delay (seconds)',
   'queueDetail.pull.ackAll': 'Ack all ({count})',
   'queueDetail.pull.retryAll': 'Retry all ({count})',
@@ -5749,9 +5604,6 @@ export const en = {
     'MVP control-plane execution through the tenant-local runner bridge. Actions:',
   'browserRun.quick.redeploying': 'Redeploying…',
   'browserRun.quick.redeployRunner': 'Redeploy runner',
-  'browserRun.quick.unsupportedBefore': 'This cell has not reported',
-  'browserRun.quick.unsupportedAfter':
-    'yet. Deploy the new cell image before executing control-plane actions; older cells fail closed.',
   'browserRun.quick.setupTitle': 'The runner is not enabled for this team',
   'browserRun.quick.setupBody':
     'Quick Actions execute through a platform-managed runner worker that must be enabled once per team before any action can run. Enabling deploys and activates it in one step.',
@@ -5762,8 +5614,6 @@ export const en = {
   'browserRun.quick.running': 'Running…',
   'browserRun.quick.runAction': 'Run action',
   'browserRun.quick.htmlLabel': 'Optional HTML input — when present it replaces URL',
-  'browserRun.quick.provisionedBefore': 'Runner is provisioned for team',
-  'browserRun.quick.provisionedAfter': '.',
   'browserRun.quick.opStatus': 'Op status:',
   'browserRun.quick.result': 'Result',
   'browserRun.quick.screenshotAlt': 'Browser Run screenshot',
@@ -5779,7 +5629,7 @@ export const en = {
   'queueDetail.send.errorTooLarge': 'Body exceeds the 128 KiB message limit',
   'queueDetail.send.errorBase64Only': 'Base64 input is only for bytes messages',
   'queueDetail.send.errorInvalidBase64': 'Invalid base64',
-  'queueDetail.send.errorInvalidJsonPrefix': 'Invalid JSON: ',
+  'queueDetail.send.errorInvalidJson': 'Invalid JSON: {error}',
   'r2Objects.upload.errorFileTooLarge': 'Maximum object size is 4 MiB',
   'r2Objects.upload.errorMetadataJson': 'Custom metadata must be valid JSON.',
   'r2Objects.upload.errorMetadataObject':
@@ -5918,7 +5768,6 @@ export const en = {
   'storageHub.selectCell':
     'Select a cell to load storage counts; unavailable tiles do not mean the resources are missing.',
   'storageHub.someUnavailable': 'Some counts could not be loaded and are shown as unavailable.',
-  'storageHub.countUnavailable': '— unavailable',
   'storageHub.open': 'open {label} →',
   'storageHub.code': 'code',
   'storageHub.fromWorkers': 'from workers',
@@ -6085,18 +5934,18 @@ export const en = {
   'bindingResources.secretChanged': 'Secret changed.',
   'bindingResources.saved': 'Saved',
   'bindingResources.conflict.saveRefreshed':
-    'The latest version has been loaded and the value you typed was kept — review it, then save again to apply it on top of the latest version.',
+    '{message} The latest version has been loaded and the value you typed was kept — review it, then save again to apply it on top of the latest version.',
   'bindingResources.conflict.saveGone':
-    'The secret no longer exists on the server. The value you typed was kept — saving again will create it.',
+    '{message} The secret no longer exists on the server. The value you typed was kept — saving again will create it.',
   'bindingResources.conflict.saveFailed':
-    'The latest version could not be loaded. Saving again retries loading it; or cancel and reopen to start over.',
+    '{message} The latest version could not be loaded. Saving again retries loading it; or cancel and reopen to start over.',
   'bindingResources.deleted': 'Deleted',
   'bindingResources.conflict.deleteRefreshed':
-    'The latest version has been loaded — review the references above, then delete again only if it is still unreferenced.',
+    '{message} The latest version has been loaded — review the references above, then delete again only if it is still unreferenced.',
   'bindingResources.conflict.deleteGone':
-    'The secret no longer exists, so it was removed from the list.',
+    '{message} The secret no longer exists, so it was removed from the list.',
   'bindingResources.conflict.deleteFailed':
-    'The latest version could not be loaded. Deleting again retries loading it; or cancel and reopen to start over.',
+    '{message} The latest version could not be loaded. Deleting again retries loading it; or cancel and reopen to start over.',
   'bindingResources.title': 'Binding resources',
   'bindingResources.resourceType': 'Resource type',
   'bindingResources.empty': 'No resources.',
@@ -6162,9 +6011,7 @@ export const en = {
   'appDomains.hostnameAria': 'Hostname',
   'appDomains.portAria': 'Port',
   'appDomains.noHttp': 'This app exposes no HTTP port, so it cannot serve a domain.',
-  'appDomains.publicTcpBefore': 'Reach its TCP ports from outside the cell with',
-  'appDomains.publicTcp': 'Public TCP',
-  'appDomains.publicTcpAfter': 'on Overview.',
+  'appDomains.publicTcp': 'Reach its TCP ports from outside the cell with {link} on Overview.',
   'appDomains.copyName': 'Copy name',
   'appDomains.copyValue': 'Copy value',
   'appDomains.dnsLead': 'Add this TXT record at your DNS provider, then select Verify.',
@@ -6304,7 +6151,7 @@ export const en = {
   'deployments.activating': 'Activating…',
   'projects.noEnvironments': 'No environments in this project yet.',
   'projects.teamsFailed': 'Could not load teams: {error}',
-  'workerTraffic.start': 'Start',
+  'workerTraffic.start': 'Start (UTC)',
   'workerTraffic.requests': 'Requests',
   'workerTraffic.errors': 'Errors',
   'workerTraffic.egress': 'Egress',
@@ -6429,9 +6276,9 @@ export const en = {
   'volumeBackups.policy.interval': 'every {hours}h',
   'volumeBackups.policy.keepDays': 'keep {count} / {days}d',
   'volumeBackups.policy.keep': 'keep {count}',
-  'volumeBackups.policy.stopsContainer': ' · stops container',
-  'volumeBackups.policy.summary.beforeDeploy': ' · backup before deploys',
-  'volumeBackups.policy.summary.beforeMajor': ' · backup before major upgrades',
+  'volumeBackups.policy.stopsContainer': 'stops container',
+  'volumeBackups.policy.summary.beforeDeploy': 'backup before deploys',
+  'volumeBackups.policy.summary.beforeMajor': 'backup before major upgrades',
   'volumeBackups.unavailable.deleted': 'Volume deleted',
   'volumeBackups.unavailable.capability': 'Cell does not support volume backups',
   'volumeBackups.unavailable.encryption': 'No age recipients configured',
@@ -6626,6 +6473,128 @@ export const en = {
   'volumeRestore.status.DONE': 'done',
   'volumeRestore.status.FAILED': 'failed',
   'volumeRestore.status.EXPIRED': 'expired',
+  'unit.duration.ms': 'ms',
+  'unit.duration.s': 's',
+  'unit.duration.min': 'min',
+  'unit.duration.h': 'h',
+  'unit.duration.d': 'd',
+  'unit.bytes.B': 'B',
+  'unit.bytes.KiB': 'KiB',
+  'unit.bytes.MiB': 'MiB',
+  'unit.bytes.GiB': 'GiB',
+  'unit.bytes.TiB': 'TiB',
+  'unit.bytes.PiB': 'PiB',
+  'unit.bytes.one': 'byte',
+  'unit.bytes.many': 'bytes',
+  'unit.interval.s': 's',
+  'unit.interval.m': 'm',
+  'containerMigration.timestampsWithTerminal':
+    'created {created} · updated {updated} · terminal {at}',
+  'settings.fixedInResolves': 'Fixed in {version} — this upgrade resolves it',
+  'settings.channelRcBody':
+    'rc discovery accepts immutable {version} release trains for deployments already running rc builds. It never upgrades a stable deployment to rc, or an rc deployment to stable, automatically.',
+  'settings.channelStableBody':
+    'Stable discovery returns to strict {version} releases only. A deployment currently pinned to an rc build becomes a manual-update deployment rather than being crossed back automatically.',
+  'settings.edgeBody':
+    'The wildcard DNS record for {wildcard} is rewritten at Cloudflare automatically, and the edge re-renders its client-IP trust chain to match. Tenant traffic sees a brief interruption while the runtime restarts.',
+  'settings.edgePreflight':
+    "Required preflight: the zone's SSL/TLS encryption mode at Cloudflare must be {mode} or {strict}. On Flexible, Cloudflare connects to this server over plain HTTP and the edge's HTTPS redirect loops forever — all hostnames break. Check SSL/TLS → Overview in the Cloudflare dashboard before confirming.",
+  'settings.scaleBody':
+    'This updates host runtime policy for the local all-in-one cell. The updater rewrites the installation environment, re-renders {file}, and recreates the worker runtime chain. Tenant traffic sees a brief interruption while the runtime restarts.',
+  'settings.scaleEnabledAfter':
+    'After enabling, tenants idle for {duration} hibernate and wake on demand. Durable Objects only sleep when their alarm gate is safe; workflows never sleep.',
+  'd1db.notFoundBody': 'No D1 database named {name} on this cell.',
+  'd1db.p99': 'p99 {value} · bucket upper bound',
+  'd1db.runShortcut': '⌘⏎ to run · separate statements with {semicolon}',
+  'resourceHistory.partialValue': '{value} · partial',
+  'doClass.subtitle': "One storage dir per object id under the declaring worker's {dir} class dir.",
+  'doClass.inactiveWorker': '{worker} (inactive)',
+  'appsNew.versionDefault': '{version} (default)',
+  'notifications.emailNotConfigured': 'Email (SMTP not configured)',
+  'hyperdrive.detail.portDefault': '{port} (default)',
+  'hyperdrive.detail.noCellBody':
+    'Hyperdrive configs live on a cell — select or add a cell to view {name}.',
+  'hyperdrive.detail.notFoundBody': 'No Hyperdrive config named {name} on this cell.',
+  'hyperdrive.detail.connectParagraph':
+    'Add the binding to your Wrangler config and deploy with the {cli} CLI — {database} names this config. Then read {binding} with any Postgres driver.',
+  'hyperdrive.detail.deployHint':
+    'Creates a new Worker in team {team} bound as {binding}, with a starter that runs {query}. If the deploy fails, the new Worker is removed again.',
+  'workflows.subtitle':
+    'Durable multi-step runs declared with {manifest}. Each step is checkpointed; failed steps retry with backoff.',
+  'workflowDetail.notFoundBody': 'No workflow named {name} on this cell.',
+  'queueDetail.notFoundBody': 'No queue named {name} on this cell.',
+  'queueDetail.workerSettings': 'settings are part of the Worker version — {edit}',
+  'queueDetail.pull.blocked':
+    'A Worker consumes this queue, so HTTP pull cannot be enabled. Remove the queue consumer from {consumers} first.',
+  'queueDetail.pull.dlqMissing':
+    'Queue {name} does not exist yet — it will be created when you save.',
+  'queueDetail.pull.dlqMove': 'Messages that exhaust their retries move to {queue}.',
+  'queueDetail.pull.leased':
+    'Pulled messages are leased for the visibility timeout; unacknowledged ones return to the queue when it expires.',
+  'queueDetail.pull.leasedTimed':
+    'Pulled messages are leased for the visibility timeout {timeout}; unacknowledged ones return to the queue when it expires.',
+  'legacyAuth.body':
+    'This console uses deprecated HTTP Basic sign-in ({env}). It cannot be signed out of or revoked and will be removed in a future release. Unset the variable to switch to session sign-in.',
+  'apps.subtitle':
+    "Apps run as long-lived services with their own domains, variables and volumes. Containers a worker declares with {manifest} are on that worker's Containers tab.",
+  'apps.unavailable':
+    'Cell {cell} does not run standalone apps. {workers} can still declare containers with {manifest}.',
+  'worker.containers.notEnabled':
+    'Cell {cell} does not report the containers capability, so container classes declared by this worker do not run here.',
+  'worker.containers.noContainers':
+    'The active version of this worker declares no container classes. Add a {manifest} block to its wrangler config and deploy it.',
+  'worker.cron.adhoc':
+    'Test {schedule} once with any expression — a manual run never consumes or blocks the automatic schedule.',
+  'worker.hostnames.dnsLead':
+    'Add these records at your DNS provider, then press {verify}. Records usually propagate within minutes; some providers take up to an hour.',
+  'worker.hostnames.note1':
+    'Enter Name relative to your zone if your provider appends it (e.g. {zone} for {domain}).',
+  'worker.hostnames.note3':
+    'Behind Cloudflare? Set the CNAME to {mode} (grey cloud) so TLS terminates here.',
+  'worker.hostnames.note4': 'Challenge expired? Press {refresh} and update the TXT value.',
+  'hosts.empty':
+    'No host samples yet. Cells report host metrics every minute; the plane host only when {setting}.',
+  'backups.systemIntro':
+    'Control-plane restore points: the postgres database, worker bundle/asset stores, and the installer state (secrets and configuration). Scheduled with retention pruning; an automatic snapshot also precedes every console-driven update. Restore with {script} and the artifact digest below.',
+  'backups.appsIntro':
+    'Application data: container volumes archived on their cell, encrypted with age and uploaded to an S3 destination. Restore is staged: prepare into a temporary volume, then apply explicitly, with script {script}.',
+  'backups.plaintextWarning':
+    'Each archive contains {secrets}, the signing secret and every stored credential, so anyone who reads a backup file or its offsite bucket can decrypt all secrets. Generate a key pair offline with {ageKeygen}, set the public key as {recipient} and keep the private key off this host — {restoreScript} needs it to restore.',
+  'browserRun.subtitle':
+    'Cloudflare-aligned browser automation for Workers: attach the singleton {binding} binding, then drive sessions with Puppeteer, Playwright-style CDP clients, or raw CDP.',
+  'browserRun.capabilityMissing':
+    'Deploys carrying a BROWSER binding fail closed until the cell runtime advertises {capability}. The all-in-one runtime ships the kitesurf browser engine; older cell images may not.',
+  'browserRun.remove.body':
+    'A new version without the {bindings} binding will be created, activated and published. Worker code referencing the binding will fail.',
+  'browserRun.quick.unsupported':
+    'This cell has not reported {binding} yet. Deploy the new cell image before executing control-plane actions; older cells fail closed.',
+  'browserRun.quick.provisioned': 'Runner is provisioned for team {team}.',
+  'kvDetail.viewer.binary': 'Binary, {size} — not valid UTF-8 text.',
+  'r2Objects.upload.multi': 'Each file is stored under {prefix} with its own file name.',
+  'r2Objects.delete.counting': 'Counting objects under {folder}…',
+  'r2Objects.delete.folderNone': 'No objects under {folder}.',
+  'r2Objects.delete.typeFolder': 'Type {folder} to confirm deleting the folder',
+  'r2Objects.typeBucket': 'Type {bucket} to confirm',
+  'gitPreviews.confirmSaveTextLive':
+    'Save anyway? This {risk} and tears down existing previews ({count} live).',
+  'r2Stats.objectsLine': '{count} objects · {size}',
+  'r2Stats.objectsLineAtLeast': 'at least {count} objects · at least {size}',
+  'workerVersionSettings.flagConflict': '{flag} · conflicts with {conflict}',
+  'r2Objects.deleteResult.unknownWithError':
+    '{summary}: {error}; the request may have been accepted, so that outcome is unknown. The confirmation was cleared — re-list and review the current objects before deleting again.',
+  'r2Objects.deleteResult.rejectedWithError':
+    '{summary}: {error}; nothing in that batch was submitted. The confirmation was cleared — reopen the delete to try again.',
+  'worker.hostnames.dnsOnly': 'DNS only',
+  'd1TimeTravel.gateOneLink':
+    'Time travel is unavailable while an operation is pending on this database — a restore discards writes and must never race other work. Pending: {ops} — see the {link}.',
+  'd1TimeTravel.gateManyLink':
+    'Time travel is unavailable while operations are pending on this database — a restore discards writes and must never race other work. Pending: {ops} — see the {link}.',
+  'appDomains.publicTcpLink': 'Public TCP',
+  'worker.hostnames.tls.certExpiresOverdue': 'cert expires {date} — renewal appears overdue',
+  'volumeBackups.policy.summaryBase': '{cadence} · {keep}',
+  'volumeBackups.policy.summaryStops': '{cadence} · {keep} · {stops}',
+  'volumeBackups.policy.summaryGate': '{cadence} · {keep} · {gate}',
+  'volumeBackups.policy.summaryStopsGate': '{cadence} · {keep} · {stops} · {gate}',
 } as const
 
 export type ConsoleMessages = typeof en

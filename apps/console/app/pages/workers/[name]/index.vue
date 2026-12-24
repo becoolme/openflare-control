@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useFormat } from '~/composables/useFormat'
 import { paramText } from '~/utils/routeParam'
 import { isRoutedHostname } from '~/utils/hostnames'
 import { workerPath } from "~/utils/workerPath"
@@ -14,6 +15,7 @@ definePageMeta({
 })
 const route = useRoute()
 const { t } = useI18n()
+const { formatSampleInterval } = useFormat()
 const name = computed(() => String((route.params as { name?: string }).name))
 const { detail, pending, refresh } = useWorkerDetail(name)
 const { activeCell } = useCellSelection()

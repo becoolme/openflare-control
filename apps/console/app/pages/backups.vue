@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import I18nText from '~/components/I18nText.vue'
 import { useVisiblePolling } from '~/composables/useVisiblePolling'
 import { useI18n } from '~/composables/useI18n'
 import { useCopy } from '~/composables/useCopy'
@@ -382,16 +383,21 @@ async function download(job: BackupJob) {
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; max-width: 720px">
           <span style="display: block; margin-bottom: 4px">{{ t('backups.subtitle') }}</span>
           <template v-if="tab === 'system'">
-            {{ t('backups.systemIntroBefore') }}
-            <span class="mono" style="color: var(--t2)">scripts/restore.sh --sha256</span>
-            {{ t('backups.systemIntroAfter') }}
+            <I18nText keypath="backups.systemIntro">
+              <template #script
+                ><span class="mono" style="color: var(--t2)">scripts/restore.sh --sha256</span></template
+              >
+            </I18nText>
           </template>
           <template v-else-if="tab === 'destinations'">
             {{ t('backups.destinationsIntro') }}
           </template>
           <template v-else>
-            {{ t('backups.appsIntroBefore') }}
-            <span class="mono" style="color: var(--t2)">scripts/restore-volume.sh</span>.
+            <I18nText keypath="backups.appsIntro">
+              <template #script
+                ><span class="mono" style="color: var(--t2)">scripts/restore-volume.sh</span></template
+              >
+            </I18nText>
           </template>
         </p>
       </div>
@@ -727,13 +733,16 @@ async function download(job: BackupJob) {
           {{ t('backups.notEncryptedTitle') }}
         </div>
         <p class="muted" style="margin: 4px 0 0; font-size: 12.5px; max-width: 760px">
-          {{ t('backups.plaintextWarningBefore') }} <span class="mono">PLANE_SECRETS_KEY</span
-          >{{ t('backups.plaintextWarningMiddle') }} <span class="mono">age-keygen</span
-          >{{ t('backups.plaintextWarningRecipient') }}
-          <span class="mono">OPENFLARE_BACKUP_AGE_RECIPIENTS</span>
-          {{ t('backups.plaintextWarningAfter') }}
-          <span class="mono">scripts/restore.sh --identity</span>
-          {{ t('backups.plaintextWarningEnd') }}
+          <I18nText keypath="backups.plaintextWarning">
+            <template #secrets><span class="mono">PLANE_SECRETS_KEY</span></template>
+            <template #ageKeygen><span class="mono">age-keygen</span></template>
+            <template #recipient
+              ><span class="mono">OPENFLARE_BACKUP_AGE_RECIPIENTS</span></template
+            >
+            <template #restoreScript
+              ><span class="mono">scripts/restore.sh --identity</span></template
+            >
+          </I18nText>
         </p>
       </section>
       <section

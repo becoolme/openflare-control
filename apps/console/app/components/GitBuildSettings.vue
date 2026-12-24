@@ -72,14 +72,14 @@ async function request(write = false) {
         )
         if (seq !== generation) return
         revision.value = typeof latest?.revision === 'string' ? latest.revision : ''
-        conflict.value =
-          message +
-          ' ' +
-          (revision.value ? t('gitBuild.conflictKeptEdits') : t('gitBuild.conflictRefreshFailed'))
+        conflict.value = t(
+          revision.value ? 'gitBuild.conflictKeptEdits' : 'gitBuild.conflictRefreshFailed',
+          { message }
+        )
       } catch {
         if (seq !== generation) return
         revision.value = ''
-        conflict.value = message + ' ' + t('gitBuild.conflictRefreshFailed')
+        conflict.value = t('gitBuild.conflictRefreshFailed', { message })
       }
       return
     }

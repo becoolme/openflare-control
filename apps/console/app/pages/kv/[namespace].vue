@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import I18nText from '~/components/I18nText.vue'
 import { usePendingPurges } from '~/composables/usePendingPurges'
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
@@ -786,7 +787,13 @@ watch([activeCell, nsId], () => {
         <p v-else-if="viewing.state === 'error'" style="margin: 0; color: var(--err)">{{ viewing.error }}</p>
         <template v-else>
           <p v-if="viewing.text !== null && viewing.editBlocked" class="dlg-hint" role="note" style="margin: 0; color: var(--warn)">{{ viewing.editBlocked }}</p>
-          <p v-if="viewing.text === null" class="dlg-hint" style="margin: 0">{{ t('kvDetail.viewer.binaryBefore') }} <UiNum :value="viewing.bytes?.length" kind="bytes" /> {{ t('kvDetail.viewer.binaryAfter') }}</p>
+          <p v-if="viewing.text === null" class="dlg-hint" style="margin: 0">
+            <I18nText keypath="kvDetail.viewer.binary">
+              <template #size
+                ><UiNum :value="viewing.bytes?.length" kind="bytes"
+              /></template>
+            </I18nText>
+          </p>
           <template v-else>
             <p v-if="prettyJson" class="dlg-hint" style="margin: 0">{{ t('kvDetail.viewer.jsonFormatted') }}</p>
             <pre class="dlg-pre mono" :aria-label="t('kvDetail.viewer.valueAria')">{{ prettyJson ?? viewing.text }}</pre>

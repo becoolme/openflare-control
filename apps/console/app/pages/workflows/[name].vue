@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import I18nText from '~/components/I18nText.vue'
 import { paramText } from '~/utils/routeParam'
 import { workerPath } from "~/utils/workerPath"
 import { useI18n } from '~/composables/useI18n'
@@ -335,7 +336,11 @@ async function confirmTerminate() {
 <template><div class="wrap pg-workflow" style="display: flex; flex-direction: column; gap: 18px">
     <div v-if="notFound" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('workflowDetail.notFoundTitle') }}</h1>
-      <p class="muted" style="font-size: 13.5px">{{ t('workflowDetail.notFoundBodyBefore') }} <span class="mono">{{ wfName }}</span> {{ t('workflowDetail.notFoundBodyAfter') }}</p>
+      <p class="muted" style="font-size: 13.5px">
+        <I18nText keypath="workflowDetail.notFoundBody">
+          <template #name><span class="mono">{{ wfName }}</span></template>
+        </I18nText>
+      </p>
       <NuxtLink class="lnk" to="/workflows" style="font-size: 13.5px">{{ t('workflowDetail.back') }}</NuxtLink>
     </div>
     <div v-else-if="loadError" style="padding: 30px 0">

@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import { useFormat } from '~/composables/useFormat'
 import type { R2StatsInfo } from '~/composables/useConsoleApi'
+import { formatCount } from '~/utils/format'
 import { useI18n } from '~/composables/useI18n'
 
 const props = defineProps<{
@@ -10,6 +12,7 @@ const props = defineProps<{
   changedAt?: number
 }>()
 const { t } = useI18n()
+const { formatBytes } = useFormat()
 const path = computed(
   () =>
     '/api/v1/cells/' +
@@ -64,9 +67,12 @@ const outdated = computed(
     <p v-if="error || stats?.error" role="alert">{{ error || stats?.error }}</p>
     <template v-if="stats">
       <p v-if="stats.sampledAt" class="r2s-line">
-        {{ stats.truncated ? t('r2Stats.atLeast') : '' }}<UiNum :value="stats.objects" />
-        {{ t('r2Stats.objects') }} · {{ stats.truncated ? t('r2Stats.atLeast') : ''
-        }}<UiNum :value="stats.sizeBytes" kind="bytes" />
+        {{
+          t(stats.truncated ? 'r2Stats.objectsLineAtLeast' : 'r2Stats.objectsLine', {
+            count: formatCount(stats.objects),
+            size: formatBytes(stats.sizeBytes),
+          })
+        }}
         ·
         <time :datetime="stats.sampledAt">{{ new Date(stats.sampledAt).toLocaleString() }}</time>
         <UiBadge v-if="stats.stale" tone="warn">{{ t('r2Stats.stale') }}</UiBadge>

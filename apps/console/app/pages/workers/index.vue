@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useFormat } from '~/composables/useFormat'
 import { nextTick } from 'vue'
 import type { OfFeatureId } from 'openflare-control/features'
 import type { GitSource, GitInstallationInfo, GitBuildVariable } from '~/composables/useConsoleApi'
@@ -15,6 +16,7 @@ definePageMeta({
 })
 
 const { t } = useI18n()
+const { formatSampleInterval } = useFormat()
 const overlays = useOverlays(['create', 'createTeam', 'confirmDelete'] as const)
 const { activeCell, cells, pending: cellsPending, resolving: cellResolving } = useCellSelection()
 const {

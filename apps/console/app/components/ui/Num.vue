@@ -1,14 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import {
-  exactBytes,
-  exactCount,
-  exactDuration,
-  formatBytes,
-  formatCount,
-  formatDuration,
-  type NumericInput,
-} from '~/utils/format'
+import { useFormat } from '~/composables/useFormat'
+import { exactCount, formatCount, type NumericInput } from '~/utils/format'
 
 /**
  * Compact rendering of a potentially large value, with the exact value kept
@@ -18,6 +11,7 @@ const props = withDefaults(
   defineProps<{ value: NumericInput; kind?: 'count' | 'duration' | 'bytes' }>(),
   { kind: 'count' }
 )
+const { exactBytes, exactDuration, formatBytes, formatDuration } = useFormat()
 const shown = computed(() =>
   props.kind === 'duration'
     ? formatDuration(props.value)

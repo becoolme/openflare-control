@@ -1,6 +1,7 @@
 import { mount } from '@vue/test-utils'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import Num from '../app/components/ui/Num.vue'
+import { useI18n } from '~/composables/useI18n'
 import {
   durationParts,
   exactBytes,
@@ -84,6 +85,27 @@ describe('formatDuration', () => {
   })
 })
 
+describe('localized formatter units', () => {
+  it('accepts localized unit labels', () => {
+    expect(formatDuration(90_000, { ms: '毫秒', s: '秒', min: '分钟', h: '小时', d: '天' })).toBe(
+      '1.5 分钟'
+    )
+    expect(
+      formatBytes(2048, {
+        B: '字节',
+        KiB: '千字节',
+        MiB: '兆字节',
+        GiB: '吉字节',
+        TiB: '太字节',
+        PiB: '拍字节',
+        byteOne: '字节',
+        byteMany: '字节',
+      })
+    ).toBe('2.0 千字节')
+    expect(formatSampleInterval(30_000, { second: '秒', minute: '分钟' })).toBe('30秒')
+  })
+})
+
 describe('formatSampleInterval', () => {
   it('shows whole minutes as m and everything else in whole seconds', () => {
     expect(formatSampleInterval(30_000)).toBe('30s')
@@ -119,6 +141,20 @@ describe('formatBytes', () => {
 })
 
 describe('UiNum', () => {
+  afterEach(() => useI18n().setLocale('en'))
+
+  it('uses the active locale for compact and exact unit labels', () => {
+    useI18n().setLocale('zh-CN')
+    const duration = mount(Num, { props: { value: 600_000, kind: 'duration' } })
+    expect(duration.text()).toBe('10.0 分钟')
+    expect(duration.attributes('title')).toBe('600,000 毫秒')
+    const bytes = mount(Num, { props: { value: 512, kind: 'bytes' } })
+    expect(bytes.text()).toBe('512 字节')
+    const kib = mount(Num, { props: { value: 2048, kind: 'bytes' } })
+    expect(kib.text()).toBe('2.0 KiB')
+    expect(kib.attributes('title')).toBe('2,048 字节')
+  })
+
   it('shows the compact value with the exact one as a tooltip', () => {
     const w = mount(Num, { props: { value: 1_389_730, kind: 'duration' } })
     expect(w.text()).toBe('23.2 min')

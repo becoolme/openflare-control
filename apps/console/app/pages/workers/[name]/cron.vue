@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import I18nText from '~/components/I18nText.vue'
 import { paramText } from '~/utils/routeParam'
 import { useI18n } from '~/composables/useI18n'
 /** Cron triggers of the active version. Run history lives in Logs (kind=cron);
@@ -281,7 +282,9 @@ async function runAdhoc() {
     </div>
     <div v-if="activeVersion" style="padding: 12px 16px; border-top: 1px solid var(--b1)">
       <div class="sm dim cron-adhoc-hint" style="margin-bottom: 8px">
-        {{ t('worker.cron.adhocBefore') }} <span class="mono">scheduled()</span> {{ t('worker.cron.adhocAfter') }}
+        <I18nText keypath="worker.cron.adhoc">
+          <template #schedule><span class="mono">scheduled()</span></template>
+        </I18nText>
       </div>
       <form style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px" @submit.prevent="runAdhoc">
         <input

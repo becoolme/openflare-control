@@ -939,7 +939,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     const banner = page.locator('[role="alert"]', { hasText: 'Delete outcome unresolved.' })
     await expect
       .poll(() => banner.textContent())
-      .toContain('0 of 3 confirmed deleted; 3 outcome unknown')
+      .toContain('0 of 3 confirmed deleted, 3 outcome unknown')
     await dismissErrorToasts()
 
     // An object recreated under a deleted key must not fall to a stale retry.
