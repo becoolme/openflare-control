@@ -7,8 +7,44 @@
  * derives the same list from the Rust source at the pinned revision so the
  * control plane gate still fails on drift.
  */
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+
+export const COMPUTE_DESIRED_PATH = 'snapshot-protocol/src/compute_desired.rs'
+const COMPUTE_DESIRED_DIR = 'snapshot-protocol/src/compute_desired'
+
+/**
+ * Production files of the runtime's `compute_desired` module, given every
+ * file path under `snapshot-protocol/src/compute_desired/`. The runtime split
+ * compute_desired.rs into submodules (constants such as the queue delay limit
+ * now live in `compute_desired/bindings.rs`), so read the root file plus its
+ * non-test submodules. Older pins have no directory and yield the root only.
+ */
+export function computeDesiredSourcePaths(submodulePaths) {
+  const production = submodulePaths
+    .filter((path) => path.startsWith(`${COMPUTE_DESIRED_DIR}/`) && path.endsWith('.rs'))
+    .filter((path) => {
+      const rest = path.slice(COMPUTE_DESIRED_DIR.length + 1)
+      return !rest.startsWith('tests/') && !/(?:^|_)tests\.rs$/.test(rest)
+    })
+    .sort()
+  return [COMPUTE_DESIRED_PATH, ...production]
+}
+
+/** Concatenated production source of `compute_desired` in a runtime checkout. */
+export function readComputeDesiredSource(upstream) {
+  let entries = []
+  try {
+    entries = readdirSync(join(upstream, COMPUTE_DESIRED_DIR), { recursive: true }).map(
+      (entry) => `${COMPUTE_DESIRED_DIR}/${String(entry).split('\\').join('/')}`
+    )
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error
+  }
+  return computeDesiredSourcePaths(entries)
+    .map((path) => readFileSync(join(upstream, path), 'utf8'))
+    .join('\n')
+}
 
 const CONSTANT_RE =
   /^\s*(?:pub\s+)?const\s+([A-Z][A-Z0-9_]*)\s*:\s*(?:usize|u64|u32|u16|u8|i64|i32)\s*=\s*([^;]+);/gm
@@ -104,8 +140,7 @@ export function parseRuntimeCapabilities(source) {
 
 /** Read the requested runtime limits, preserving `unit` from the caller. */
 export function readRuntimeLimits(upstream, requested) {
-  const source = readFileSync(join(upstream, 'snapshot-protocol/src/compute_desired.rs'), 'utf8')
-  const constants = parseRuntimeNumericConstants(source)
+  const constants = parseRuntimeNumericConstants(readComputeDesiredSource(upstream))
   const limits = requested.map(({ name, unit }) => {
     const value = constants.get(name)
     if (value === undefined) throw new Error(`runtime limit ${name} not found`)

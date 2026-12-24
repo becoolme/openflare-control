@@ -5,6 +5,7 @@ import {
   discoverRuntimeBindings,
   discoverRuntimeSchemas,
   discoverRuntimeSchemaSources,
+  readDesiredModules,
 } from '../../contract/lib/resources.mjs'
 
 const endpoint = 'GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/stats'
@@ -240,6 +241,48 @@ test('Runtime struct discovery includes generic, tuple and unit declarations', (
       'pub struct New<T> { value: T }\npub struct Tuple(String);\npub struct Unit;'
     ),
     ['New', 'Tuple', 'Unit']
+  )
+})
+
+test('Runtime discovery reads compute_desired submodules but not its tests', () => {
+  const modules = {
+    compute_desired: [
+      'mod bindings;',
+      'mod tests;',
+      'mod boundary_tests;',
+      'pub use bindings::{AiBinding, MAX_DELAY};',
+      'pub struct ComputeDesired {}',
+    ].join('\n'),
+    'compute_desired/bindings': [
+      'pub struct AiBinding {}',
+      'pub struct Private {}',
+      'pub enum BindingDesired {',
+      '    Ai(AiBinding),',
+      '}',
+    ].join('\n'),
+  }
+  const readModule = (name) => {
+    if (!(name in modules)) throw new Error(`unexpected module read: ${name}`)
+    return modules[name]
+  }
+  assert.deepEqual(
+    readDesiredModules(readModule).map(([name]) => name),
+    ['compute_desired', 'compute_desired/bindings']
+  )
+  assert.deepEqual(
+    [...discoverRuntimeSchemaSources(readModule)],
+    [
+      ['ComputeDesired', 'snapshot-protocol/src/compute_desired.rs'],
+      ['AiBinding', 'snapshot-protocol/src/compute_desired/bindings.rs'],
+    ]
+  )
+  assert.deepEqual(
+    discoverRuntimeBindings(
+      readDesiredModules(readModule)
+        .map(([, source]) => source)
+        .join('\n')
+    ),
+    [{ variant: 'Ai', schema: 'AiBinding' }]
   )
 })
 

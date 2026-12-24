@@ -27,21 +27,51 @@ const RUNTIME_PROTOCOL_DIR = 'snapshot-protocol/src'
 const RUNTIME_DESIRED = `${RUNTIME_PROTOCOL_DIR}/compute_desired.rs`
 
 /**
+ * The compute_desired root plus the private submodules it declares with
+ * `mod name;`, as `[module, source]` pairs. The runtime split compute_desired.rs
+ * into `compute_desired/*.rs` (BindingDesired now lives in `bindings.rs`) and
+ * re-exports their items from the root. Test modules are not payloads.
+ */
+export function readDesiredModules(readModule) {
+  const root = readModule('compute_desired')
+  const modules = [['compute_desired', root]]
+  for (const [, name] of root.matchAll(/^mod\s+(\w+)\s*;/gm)) {
+    if (/(?:^|_)tests$/.test(name)) continue
+    modules.push([`compute_desired/${name}`, readModule(`compute_desired/${name}`)])
+  }
+  return modules
+}
+
+/**
  * Map every compute.desired payload struct to the file that declares it. The
- * runtime keeps some payloads in sibling modules and re-exports them from
- * compute_desired.rs, so follow those re-exports instead of reading one file.
- * Re-exports that are not structs (constants, functions) are not payloads.
+ * runtime keeps some payloads in sibling modules or in compute_desired's own
+ * submodules and re-exports them from compute_desired.rs, so follow those
+ * re-exports instead of reading one file. Re-exports that are not structs
+ * (constants, functions) are not payloads.
  */
 export function discoverRuntimeSchemaSources(readModule) {
-  const root = readModule('compute_desired')
+  const [[, root], ...submodules] = readDesiredModules(readModule)
   const sources = new Map(discoverRuntimeSchemas(root).map((name) => [name, RUNTIME_DESIRED]))
-  for (const [, module, single, group] of root.matchAll(
-    /^pub use crate::(\w+)::(?:(\w+)|\{([^}]*)\});/gm
-  )) {
+  const reExports = (pattern) =>
+    [...root.matchAll(pattern)].map(([, module, single, group]) => [
+      module,
+      (single ?? group).split(',').map((part) => part.trim()),
+    ])
+  const follow = (module, names, file) => {
     const declared = new Set(discoverRuntimeSchemas(readModule(module)))
-    for (const name of (single ?? group).split(',').map((part) => part.trim())) {
-      if (declared.has(name)) sources.set(name, `${RUNTIME_PROTOCOL_DIR}/${module}.rs`)
-    }
+    for (const name of names) if (declared.has(name)) sources.set(name, file)
+  }
+  for (const [module, names] of reExports(/^pub use crate::(\w+)::(?:(\w+)|\{([^}]*)\});/gm)) {
+    follow(module, names, `${RUNTIME_PROTOCOL_DIR}/${module}.rs`)
+  }
+  const local = new Set(submodules.map(([module]) => module.slice('compute_desired/'.length)))
+  for (const [module, names] of reExports(/^pub use (\w+)::(?:(\w+)|\{([^}]*)\});/gm)) {
+    if (!local.has(module)) continue
+    follow(
+      `compute_desired/${module}`,
+      names,
+      `${RUNTIME_PROTOCOL_DIR}/compute_desired/${module}.rs`
+    )
   }
   return sources
 }
@@ -75,7 +105,11 @@ export function loadResourceInputs(root, runtimeRoot, surface, matrix) {
     matrix,
     runtimeSchemas: [...runtimeSchemaSources.keys()],
     runtimeSchemaSources,
-    runtimeBindings: discoverRuntimeBindings(readModule('compute_desired')),
+    runtimeBindings: discoverRuntimeBindings(
+      readDesiredModules(readModule)
+        .map(([, source]) => source)
+        .join('\n')
+    ),
     inventory: read(runtimeRoot, 'contract/binding-inventory.v1.json').bindings,
     runtimeDefinitions,
     metrics: read(root, 'contract/metrics.v1.json').endpoints,
