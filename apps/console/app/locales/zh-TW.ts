@@ -183,6 +183,18 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'common.checking': '檢查中…',
   'common.saving': '儲存中…',
   'common.deleting': '刪除中…',
+  'confirmDelete.references': '參照',
+  'confirmDelete.checkingReferences': '正在檢查參照…',
+  'confirmDelete.noReferences': '未發現參照。',
+  'confirmDelete.referencesBlocked': '這些參照存在時無法刪除此資源。請先移除它們：',
+  'confirmDelete.referencesWarn': '這些參照可能會失效，或刪除可能被拒絕：',
+  'confirmDelete.referencesUnknown': '無法載入參照（{error}）。如果參照仍然存在，平面會拒絕刪除。',
+  'confirmDelete.workerReferences': 'Worker 參照',
+  'confirmDelete.activeVersion': '使用中版本',
+  'confirmDelete.olderVersion': '舊版本',
+  'confirmDelete.referenceProducer': '生產者',
+  'confirmDelete.referenceConsumer': '消費者',
+  'confirmDelete.referenceDeadLetter': '無效信件佇列目標',
   'common.creating': '建立中…',
   'common.search': '搜尋',
   'common.filter': '篩選',
@@ -1546,7 +1558,6 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'queues.nameHint': '小寫字母、數字和短橫線。',
   'queues.createFailed': '建立失敗 — 該名稱可能已在此團隊中存在。',
   'queues.deleteTitle': '刪除 {name}？',
-  'queues.deleteBody': '未投遞的訊息會遺失。此操作無法復原。',
 
   'doUsage.title': 'Durable Object 用量',
   'doUsage.aria.metrics': 'Durable Object 用量指標',
@@ -1789,7 +1800,6 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'd1Settings.promote': '提升',
   'd1Settings.deleteTitle': '刪除 {name}？',
   'd1Settings.deleteBody': '單元上的所有資料表和資料都將被刪除。此操作無法復原。',
-  'd1Settings.typeToConfirm': '輸入 {name} 以確認',
   'd1Settings.deleting': '刪除中…',
   'd1Insights.title': '查詢洞察',
   'd1Insights.subtitle':
@@ -3746,6 +3756,7 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'hyperdrive.open': '開啟',
   'hyperdrive.editConnection': '編輯連線',
   'hyperdrive.deleteTitle': '刪除 {name}？',
+  'hyperdrive.deleteBody': '連線設定和已儲存的憑證都會被移除。此操作無法復原。',
   'appUpload.oversize':
     '此專案打包後為 {size}，超過 {limit} 的上傳上限。未上傳任何內容。請移除大型檔案（打包大小以套用 .dockerignore 後的檔案計算），或在終端機執行 `{command}` 部署較大的專案。',
   'appUpload.archiveUnsupported': '請拖入專案資料夾、.zip 或 .tar.gz 壓縮檔。',
@@ -3920,11 +3931,13 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'appSettings.resetBody':
     '重設會以已儲存的規格取代所有未儲存的修改（映像檔、連接埠、副本和健康檢查）。此操作無法復原。',
   'appSettings.deleteTitle': '刪除 {name}？',
-  'appSettings.deleteBody': '應用程式及其部署、網域、變數和機密都將被移除。此操作無法復原。',
+  'appSettings.deleteBody':
+    '應用程式及其部署、網域、變數和機密都將被移除。磁碟區及其資料會保留。此操作無法復原。',
+  'appSettings.deletePurgeBody':
+    '應用程式及其部署、網域、變數和機密都將被移除。磁碟區及其資料會被永久清除。此操作無法復原。',
   'appSettings.purgeVolumesAria': '同時清除儲存磁碟區',
   'appSettings.purgeVolumesLabel': '同時{purge} — 其中的資料將被永久清除',
   'appSettings.purgeVolumes': '清除儲存磁碟區',
-  'appSettings.typeToConfirm': '輸入 {name} 以確認',
   'appSettings.confirmNameAria': '確認應用程式名稱',
   'appSettings.deleteAndPurge': '刪除並清除',
   'registryCredentials.nameInvalid': '請使用小寫字母、數字及 . _ -，並以字母或數字開頭。',
@@ -4067,19 +4080,9 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'gitConnections.secretBodyWithPath':
     '此值只會顯示一次。請在關閉此對話框前，將其儲存為程式碼託管平台中 {path} 的 Webhook 機密。',
   'gitConnections.savedIt': '我已儲存',
-  'hyperdrive.deleteBoundBody':
-    '仍有 Worker 版本繫結此設定，因此無法刪除。請先從 {target} 移除繫結（包括舊版本）：',
-  'hyperdrive.thisWorker': '此 Worker',
-  'hyperdrive.theseWorkers': '以下 {count} 個 Worker',
-  'hyperdrive.activeVersion': '活躍版本',
   'hyperdrive.active': '活躍',
   'hyperdrive.detail.binding': '繫結',
   'hyperdrive.olderVersion': '舊版本',
-  'hyperdrive.noWorkerBinds': '沒有 Worker 繫結此設定。',
-  'hyperdrive.boundWorkersUnknown':
-    '尚不清楚繫結此設定的 Worker（{error}）— 若仍有 Worker 版本繫結，刪除會被拒絕。',
-  'hyperdrive.checkingBoundWorkers': '正在檢查繫結的 Worker…',
-  'hyperdrive.cannotUndo': '此操作無法復原。',
   'hyperdrive.connection.title': '編輯連線 · {name}',
   'hyperdrive.connection.pasteLabel': '貼上連線 URL（可選）',
   'hyperdrive.connection.error.notPostgresUrl':
@@ -5480,9 +5483,6 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'queueDetail.send.publish': '發佈',
   'queueDetail.deleteBody':
     '未投遞的訊息會被清除。此操作無法復原。當 Worker 版本繫結或消費該佇列，或其他佇列將其用作死信佇列時，刪除會被拒絕。',
-  'queueDetail.deleteInUse': '正在使用：',
-  'queueDetail.typeQueueBefore': '輸入',
-  'queueDetail.typeQueueAfter': '以確認',
   'queueDetail.confirmQueueName': '確認佇列名稱',
   'queueDetail.error.chooseFromList': '請從清單中選擇佇列以識別其團隊。',
   'queueDetail.sample.notReportedEvery': '尚未報告 · 單元每 {interval} 報告一次',
@@ -6659,7 +6659,6 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'r2Objects.upload.multi': '每個檔案都會儲存在 {prefix} 下，並保留自己的檔名。',
   'r2Objects.delete.counting': '正在統計 {folder} 下的物件…',
   'r2Objects.delete.typeFolder': '輸入 {folder} 以確認刪除該資料夾',
-  'r2Objects.typeBucket': '輸入 {bucket} 以確認',
   'gitPreviews.confirmSaveTextLive':
     '仍要儲存？此操作{risk}，並會拆除現有預覽（{count} 個執行中）。',
   'r2Stats.objectsLine': '{count} 個物件 · {size}',

@@ -72,7 +72,7 @@ async function checkControls(page: Page) {
           style.borderStyle === 'outset' ||
           (el.matches('input:not([type=checkbox]):not([type=radio]), textarea, select') &&
             style.borderStyle === 'inset') ||
-          (el.matches('button.btn') && !el.matches('.btn-s,.btn-p'))
+          (el.matches('button.btn') && !el.matches('.btn-s,.btn-p,.btn-d'))
         )
       })
       .map((el) => el.tagName + ' ' + (el.getAttribute('aria-label') ?? el.className))

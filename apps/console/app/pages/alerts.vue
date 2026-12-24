@@ -669,8 +669,7 @@ const matchText = (rule: AlertRule) =>
             >{{ t('common.cancel') }}</UiButton
           >
           <UiButton
-            variant="primary"
-            style="background: var(--err)"
+            variant="danger"
             :disabled="action.pending.value"
             @click="confirmRemoveRule"
             >{{ action.pending.value ? t('common.deleting') : t('alerts.deleteAction') }}</UiButton

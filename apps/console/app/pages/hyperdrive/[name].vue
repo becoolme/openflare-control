@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { formatDate } from '~/utils/format'
 import I18nText from '~/components/I18nText.vue'
+import ConfirmDeleteDialog from '~/components/ConfirmDeleteDialog.vue'
 import { useI18n } from '~/composables/useI18n'
+import type { ConfirmDeleteReference } from '~/utils/confirmDelete'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { useCopy } from '~/composables/useCopy'
 import { paramText } from '~/utils/routeParam'
-import { isValidWorkerName } from '~/utils/workerPath'
+import { isValidWorkerName, workerPath } from '~/utils/workerPath'
 import { ConsoleApiError } from '~/composables/useConsoleApi'
 /** Hyperdrive config detail: connection target, credential state and
  *  connection editing, the binding to paste into a Worker, and which Workers bind it. */
@@ -29,7 +31,7 @@ definePageMeta({
     { label: paramText(r.params.name), dynamic: true },
   ],
 })
-const { t, plural } = useI18n()
+const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const hname = computed(() => String((route.params as { name?: string }).name))
@@ -40,6 +42,8 @@ const { copy: copyToClipboard } = useCopy()
 const hd = ref<HyperdriveDetail | null>(null)
 const workers = ref<BoundWorker[] | null>(null)
 const workersError = ref('')
+/** Bound Workers still loading. */
+const boundLoading = computed(() => workers.value === null && !workersError.value)
 const notFound = ref(false)
 const loadError = ref('')
 let loadSeq = 0
@@ -242,12 +246,21 @@ async function submitDeployWorker() {
 
 /* delete */
 const confirmDelete = ref(false)
-const boundCount = computed(() => workers.value?.length ?? 0)
-/** Bound Workers still loading: the answer decides whether delete is allowed. */
-const boundLoading = computed(() => workers.value === null && !workersError.value)
+const deleteReferences = computed<ConfirmDeleteReference[] | null>(() => {
+  if (workersError.value || !workers.value) return null
+  return workers.value.map((worker) => ({
+    key: worker.workerId,
+    label: worker.name,
+    to: workerPath(worker),
+    detail: [
+      worker.active ? t('confirmDelete.activeVersion') : t('confirmDelete.olderVersion'),
+      ...worker.bindingNames.map((name) => `env.${name}`),
+    ].join(' · '),
+  }))
+})
 async function submitDelete() {
   const it = hd.value
-  if (!it || boundCount.value > 0 || boundLoading.value) return
+  if (!it) return
   let deleted = false
   await action.run(async () => {
     await apiDeleteHyperdrive(activeCell.value, it.hyperdrive_id)
@@ -304,7 +317,7 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
         <div style="display: flex; gap: 8px; flex-wrap: wrap">
           <UiButton variant="secondary" @click="connectionOpen = true"><UiIcon name="key" :size="13" />{{ t('hyperdrive.editConnection') }}</UiButton>
           <UiButton variant="secondary" @click="rotateOpen = true"><UiIcon name="key" :size="13" />{{ t('hyperdrive.detail.rotatePassword') }}</UiButton>
-          <UiButton variant="secondary" style="color: var(--err)" @click="confirmDelete = true"><UiIcon name="trash" :size="13" />{{ t('common.delete') }}</UiButton>
+          <UiButton variant="danger" @click="confirmDelete = true"><UiIcon name="trash" :size="13" />{{ t('common.delete') }}</UiButton>
         </div>
       </div>
 
@@ -435,24 +448,20 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
             </div>
           </form>
         </UiDialog>
-        <UiDialog :open="confirmDelete" width="420px" alert @close="confirmDelete = false">
-          <template #title>{{ t('hyperdrive.deleteTitle', { name: hd.name }) }}</template>
-          <div class="dlg-body">
-            <template v-if="boundCount > 0">
-              <p class="muted" style="font-size: 13px; margin: 0">{{ t('hyperdrive.deleteBoundBody', { target: plural({ one: 'hyperdrive.thisWorker', other: 'hyperdrive.theseWorkers' }, boundCount) }) }}</p>
-              <ul class="hd-bound-list">
-                <li v-for="w in workers ?? []" :key="w.workerId"><NuxtLink :to="workerPath(w)" class="mono">{{ w.name }}</NuxtLink> <span class="muted">· {{ w.active ? t('hyperdrive.activeVersion') : t('hyperdrive.olderVersion') }}</span></li>
-              </ul>
-            </template>
-            <p v-else class="muted" style="font-size: 13px; margin: 0">
-              {{ workers ? t('hyperdrive.noWorkerBinds') : workersError ? t('hyperdrive.boundWorkersUnknown', { error: workersError }) : t('hyperdrive.checkingBoundWorkers') }} {{ t('hyperdrive.cannotUndo') }}
-            </p>
-            <div class="dlg-acts">
-              <UiButton variant="secondary" @click="confirmDelete = false">{{ t('common.cancel') }}</UiButton>
-              <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value || boundCount > 0 || boundLoading" @click="submitDelete">{{ t('common.delete') }}</UiButton>
-            </div>
-          </div>
-        </UiDialog>
+        <ConfirmDeleteDialog
+          :open="confirmDelete"
+          :name="hd.name"
+          :title="t('hyperdrive.deleteTitle', { name: hd.name })"
+          :body="t('hyperdrive.deleteBody')"
+          :pending="action.pending.value"
+          :error="action.error.value"
+          :references="deleteReferences"
+          :references-title="t('confirmDelete.workerReferences')"
+          :references-error="workersError"
+          width="420px"
+          @close="confirmDelete = false"
+          @confirm="submitDelete"
+        />
       </Teleport>
       <HyperdriveConnectionDialog v-if="connectionOpen" :cell="activeCell" :hyperdrive="hd" @close="connectionOpen = false" @saved="onConnectionSaved" />
     </template>
@@ -501,13 +510,6 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
-}
-.hd-bound-list {
-  margin: 0;
-  padding-left: 18px;
-  font-size: 13px;
-  max-height: 180px;
-  overflow-y: auto;
 }
 .hd-snip pre {
   margin: 0;

@@ -117,6 +117,7 @@ describe.skipIf(!run)('console step-up browser e2e', { timeout: 120_000 }, () =>
       // direct delete action in the worker header; no overflow menu
       await page.getByRole('button', { name: 'Delete Worker', exact: true }).click()
       const confirmDelete = page.getByRole('alertdialog', { name: `Delete ${worker}?` })
+      await confirmDelete.getByLabel(`Confirm ${worker}`).fill(worker)
       await confirmDelete.getByRole('button', { name: 'Delete Worker' }).click()
       const stepUp = page.locator('[data-test="step-up-dialog"]')
       await stepUp.waitFor()

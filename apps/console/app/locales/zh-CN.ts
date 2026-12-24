@@ -182,6 +182,19 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'common.checking': '检查中…',
   'common.saving': '保存中…',
   'common.deleting': '删除中…',
+  'confirmDelete.references': '引用',
+  'confirmDelete.checkingReferences': '正在检查引用…',
+  'confirmDelete.noReferences': '未发现引用。',
+  'confirmDelete.referencesBlocked': '这些引用存在时无法删除此资源。请先移除它们：',
+  'confirmDelete.referencesWarn': '这些引用可能会失效，或删除可能被拒绝：',
+  'confirmDelete.referencesUnknown':
+    '无法加载引用（{error}）。如果引用仍然存在，控制平面会拒绝删除。',
+  'confirmDelete.workerReferences': 'Worker 引用',
+  'confirmDelete.activeVersion': '活动版本',
+  'confirmDelete.olderVersion': '旧版本',
+  'confirmDelete.referenceProducer': '生产者',
+  'confirmDelete.referenceConsumer': '消费者',
+  'confirmDelete.referenceDeadLetter': '死信队列目标',
   'common.creating': '创建中…',
   'common.search': '搜索',
   'common.filter': '筛选',
@@ -1546,7 +1559,6 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'queues.nameHint': '小写字母、数字和短横线。',
   'queues.createFailed': '创建失败 — 该名称可能已在此团队中存在。',
   'queues.deleteTitle': '删除 {name}？',
-  'queues.deleteBody': '未投递的消息会丢失。此操作无法撤销。',
 
   'doUsage.title': 'Durable Object 用量',
   'doUsage.aria.metrics': 'Durable Object 用量指标',
@@ -1789,7 +1801,6 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'd1Settings.promote': '提升',
   'd1Settings.deleteTitle': '删除 {name}？',
   'd1Settings.deleteBody': '单元上的所有表和数据都将被删除。此操作无法撤销。',
-  'd1Settings.typeToConfirm': '输入 {name} 以确认',
   'd1Settings.deleting': '删除中…',
   'd1Insights.title': '查询洞察',
   'd1Insights.subtitle':
@@ -3742,6 +3753,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'hyperdrive.open': '打开',
   'hyperdrive.editConnection': '编辑连接',
   'hyperdrive.deleteTitle': '删除 {name}？',
+  'hyperdrive.deleteBody': '连接配置和已存储的凭据都会被移除。此操作无法撤销。',
   'appUpload.oversize':
     '此项目打包后为 {size}，超过 {limit} 的上传上限。未上传任何内容。请移除大文件（打包大小按应用 .dockerignore 后的文件计算），或在终端运行 `{command}` 部署较大的项目。',
   'appUpload.archiveUnsupported': '请拖入项目文件夹、.zip 或 .tar.gz 压缩包。',
@@ -3914,11 +3926,13 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'appSettings.resetBody':
     '重置会用已保存的配置替换所有未保存的修改（镜像、端口、副本和健康检查）。此操作无法撤销。',
   'appSettings.deleteTitle': '删除 {name}？',
-  'appSettings.deleteBody': '应用及其部署、域名、变量和密钥都将被移除。此操作无法撤销。',
+  'appSettings.deleteBody':
+    '应用及其部署、域名、变量和密钥都将被移除。卷及其数据会保留。此操作无法撤销。',
+  'appSettings.deletePurgeBody':
+    '应用及其部署、域名、变量和密钥都将被移除。卷及其数据会被永久清除。此操作无法撤销。',
   'appSettings.purgeVolumesAria': '同时清除存储卷',
   'appSettings.purgeVolumesLabel': '同时{purge} — 其中的数据将被永久擦除',
   'appSettings.purgeVolumes': '清除存储卷',
-  'appSettings.typeToConfirm': '输入 {name} 以确认',
   'appSettings.confirmNameAria': '确认应用名称',
   'appSettings.deleteAndPurge': '删除并清除',
   'registryCredentials.nameInvalid': '请使用小写字母、数字及 . _ -，并以字母或数字开头。',
@@ -4061,19 +4075,9 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'gitConnections.secretBodyWithPath':
     '此值仅显示一次。请在关闭此对话框前，将其保存为代码托管平台中 {path} 的 Webhook 密钥。',
   'gitConnections.savedIt': '我已保存',
-  'hyperdrive.deleteBoundBody':
-    '仍有 Worker 版本绑定此配置，因此无法删除。请先从{target}移除绑定（包括旧版本）：',
-  'hyperdrive.thisWorker': '此 Worker',
-  'hyperdrive.theseWorkers': '以下 {count} 个 Worker',
-  'hyperdrive.activeVersion': '活跃版本',
   'hyperdrive.active': '活跃',
   'hyperdrive.detail.binding': '绑定',
   'hyperdrive.olderVersion': '旧版本',
-  'hyperdrive.noWorkerBinds': '没有 Worker 绑定此配置。',
-  'hyperdrive.boundWorkersUnknown':
-    '尚不清楚绑定此配置的 Worker（{error}）— 若仍有 Worker 版本绑定，删除会被拒绝。',
-  'hyperdrive.checkingBoundWorkers': '正在检查绑定的 Worker…',
-  'hyperdrive.cannotUndo': '此操作无法撤销。',
   'hyperdrive.connection.title': '编辑连接 · {name}',
   'hyperdrive.connection.pasteLabel': '粘贴连接 URL（可选）',
   'hyperdrive.connection.error.notPostgresUrl':
@@ -5496,9 +5500,6 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'queueDetail.send.publish': '发布',
   'queueDetail.deleteBody':
     '未投递的消息会被清除。此操作无法撤销。当 Worker 版本绑定或消费该队列，或其他队列将其用作死信队列时，删除会被拒绝。',
-  'queueDetail.deleteInUse': '正在使用：',
-  'queueDetail.typeQueueBefore': '输入',
-  'queueDetail.typeQueueAfter': '以确认',
   'queueDetail.confirmQueueName': '确认队列名称',
   'queueDetail.error.chooseFromList': '请从列表中选择队列以识别其团队。',
   'queueDetail.sample.notReportedEvery': '尚未报告 · 单元每 {interval} 报告一次',
@@ -6643,7 +6644,6 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'r2Objects.upload.multi': '每个文件都会存储在 {prefix} 下，并保留自己的文件名。',
   'r2Objects.delete.counting': '正在统计 {folder} 下的对象…',
   'r2Objects.delete.typeFolder': '输入 {folder} 以确认删除该文件夹',
-  'r2Objects.typeBucket': '输入 {bucket} 以确认',
   'gitPreviews.confirmSaveTextLive':
     '仍要保存？此操作{risk}，并会拆除现有预览（{count} 个运行中）。',
   'r2Stats.objectsLine': '{count} 个对象 · {size}',

@@ -223,7 +223,10 @@ describe('workflows list delete 412 recovery', () => {
         .findAll('button')
         .filter((b) => b.text() === 'Delete')
         .pop()!
-    await dialogDelete().trigger('click')
+    expect(dialogDelete().attributes('disabled')).toBeDefined()
+    await wrapper.get('input[aria-label="Confirm wf-one"]').setValue('wf-one')
+    expect(dialogDelete().attributes('disabled')).toBeUndefined()
+    await wrapper.get('form.confirm-delete').trigger('submit')
     await flushPromises()
     await nextTick()
     await flushPromises()
@@ -232,7 +235,7 @@ describe('workflows list delete 412 recovery', () => {
     expect(conflict.text()).toContain('Workflow changed. Reload before deleting.')
     expect(conflict.text()).toContain('latest version has been loaded')
 
-    await dialogDelete().trigger('click')
+    await wrapper.get('form.confirm-delete').trigger('submit')
     await flushPromises()
     expect(deletes).toBe(2)
     expect(wrapper.find('[data-test="workflow-delete-conflict"]').exists()).toBe(false)
@@ -266,11 +269,8 @@ describe('workflows list delete 412 recovery', () => {
       .find((b) => b.text() === 'Delete workflow')!
       .trigger('click')
     await flushPromises()
-    await wrapper
-      .findAll('button')
-      .filter((b) => b.text() === 'Delete')
-      .pop()!
-      .trigger('click')
+    await wrapper.get('input[aria-label="Confirm wf-one"]').setValue('wf-one')
+    await wrapper.get('form.confirm-delete').trigger('submit')
     await flushPromises()
     await nextTick()
     await flushPromises()

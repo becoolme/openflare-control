@@ -317,21 +317,17 @@ describe.skipIf(!run)('workers browser e2e', () => {
     const card = page.getByRole('button', { name: /^Container/ })
     await card.waitFor()
     expect(await card.isDisabled()).toBe(false)
-    const cron = page.getByRole('button', { name: /^Cron job/ })
-    expect(await cron.isDisabled()).toBe(true)
-    expect(await cron.innerText()).toContain('Not available on this cell')
-    const analytics = page.getByRole('button', { name: /^Analytics Engine/ })
-    expect(await analytics.isDisabled()).toBe(true)
-    expect(await analytics.innerText()).toContain('Not available on this cell')
-    const r2 = page.getByRole('button', { name: /^R2 object storage/ })
-    expect(await r2.isDisabled()).toBe(true)
-    expect(await r2.innerText()).toContain('Not available on this cell')
-    const workflow = page.getByRole('button', { name: /^Workflow/ })
-    expect(await workflow.isDisabled()).toBe(true)
-    expect(await workflow.innerText()).toContain('Not available on this cell')
-    const queue = page.getByRole('button', { name: /^Queue/ })
-    expect(await queue.isDisabled()).toBe(true)
-    expect(await queue.innerText()).toContain('Not available on this cell')
+    for (const name of [
+      /^Cron job/,
+      /^Analytics Engine/,
+      /^R2 object storage/,
+      /^Workflow/,
+      /^Queue/,
+    ]) {
+      const gated = page.getByRole('button', { name })
+      expect(await gated.isDisabled()).toBe(true)
+      expect(await gated.innerText()).toContain('Not available on this cell')
+    }
     expect(await page.locator('[data-operator-docs-link]').count()).toBeGreaterThan(0)
     await card.click()
     const dialog = page.getByRole('dialog', { name: 'Create Worker' })
@@ -625,6 +621,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await confirm.waitFor({ state: 'detached' })
     expect((await detail(name)).status).toBe(200)
     await directDelete.click()
+    await confirm.getByLabel(`Confirm ${name}`).fill(name)
     await confirm.getByRole('button', { name: 'Delete Worker' }).click()
     await page.waitForURL((u) => u.pathname === '/workers')
     await expect.poll(async () => (await detail(name)).status).toBe(404)

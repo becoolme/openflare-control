@@ -6,7 +6,7 @@ import UiIcon from './Icon.vue'
 
 defineOptions({ inheritAttrs: false })
 const props = defineProps<{
-  variant?: 'primary' | 'secondary'
+  variant?: 'primary' | 'secondary' | 'danger'
   size?: 'sm'
   to?: RouteLocationRaw
   href?: string
@@ -34,7 +34,7 @@ async function onLinkClick(event: MouseEvent) {
 }
 const classes = computed(() => [
   'btn',
-  props.variant === 'primary' ? 'btn-p' : 'btn-s',
+  props.variant === 'primary' ? 'btn-p' : props.variant === 'danger' ? 'btn-d' : 'btn-s',
   props.size === 'sm' ? 'btn-sm' : null,
 ])
 </script>

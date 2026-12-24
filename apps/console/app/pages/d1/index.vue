@@ -1,5 +1,8 @@
 <script setup lang="ts">
+import ConfirmDeleteDialog from '~/components/ConfirmDeleteDialog.vue'
 import { retryKeepingFocus } from '~/utils/retryFocus'
+import { workerPath } from '~/utils/workerPath'
+import type { ConfirmDeleteReference } from '~/utils/confirmDelete'
 import type { D1DatabaseInfo, D1StatsInfo } from '../../composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
 import { useResourceListFilter } from '~/composables/useResourceListFilter'
@@ -183,6 +186,41 @@ const rowActions = computed(() => [
 ])
 const router = useRouter()
 const confirmDelete = ref(false)
+interface D1DeleteBoundWorker {
+  workerId: string
+  name: string
+  teamId: string
+  active: boolean
+  bindingNames?: string[]
+}
+const deleteReferences = ref<ConfirmDeleteReference[] | null>(null)
+const deleteReferencesError = ref('')
+function workerDeleteReference(worker: D1DeleteBoundWorker): ConfirmDeleteReference {
+  return {
+    key: worker.workerId,
+    label: worker.name,
+    to: workerPath(worker),
+    detail: [
+      worker.active ? t('confirmDelete.activeVersion') : t('confirmDelete.olderVersion'),
+      ...(worker.bindingNames ?? []).map((name) => `env.${name}`),
+    ].join(' · '),
+  }
+}
+async function loadDeleteReferences(db: D1DatabaseInfo) {
+  const cell = activeCell.value
+  deleteReferences.value = null
+  deleteReferencesError.value = ''
+  try {
+    const result = await consoleApi<{ workers: D1DeleteBoundWorker[] }>(
+      `/api/v1/cells/${encodeURIComponent(cell)}/d1/databases/${encodeURIComponent(db.database_id)}/workers`
+    )
+    if (rowMenu.db === db && cell === activeCell.value)
+      deleteReferences.value = result.workers.map(workerDeleteReference)
+  } catch (error) {
+    if (rowMenu.db === db && cell === activeCell.value)
+      deleteReferencesError.value = error instanceof Error ? error.message : String(error)
+  }
+}
 const renameOpen = ref(false)
 const renameName = ref('')
 const renameError = ref<unknown>(null)
@@ -197,7 +235,10 @@ async function pickRowAction(key: string) {
     renameError.value = null
     renameOpen.value = true
   }
-  if (key === 'delete') confirmDelete.value = true
+  if (key === 'delete') {
+    confirmDelete.value = true
+    void loadDeleteReferences(db)
+  }
 }
 async function submitRename() {
   const db = rowMenu.db
@@ -381,24 +422,21 @@ async function submitDelete() {
       </form>
     </UiDialog>
 
-    <UiDialog :open="confirmDelete" :label="t('d1.deleteButton')" width="400px" alert @close="confirmDelete = false">
-      <template #title>{{ t('d1.deleteTitle', { name: rowMenu.db?.name ?? '' }) }}</template>
-      <div class="dlg-body">
-        <p class="muted" style="font-size: 13px; margin: 0">{{ t('d1.deleteBody') }}</p>
-        <div class="dlg-acts">
-          <UiButton variant="secondary" @click="confirmDelete = false">{{
-            t('common.cancel')
-          }}</UiButton>
-          <UiButton
-            variant="primary"
-            style="background: var(--err)"
-            :disabled="action.pending.value"
-            @click="submitDelete"
-            >{{ action.pending.value ? t('common.deleting') : t('d1.deleteButton') }}</UiButton
-          >
-        </div>
-      </div>
-    </UiDialog>
+    <ConfirmDeleteDialog
+      :open="confirmDelete"
+      :name="rowMenu.db?.name ?? ''"
+      :title="t('d1.deleteTitle', { name: rowMenu.db?.name ?? '' })"
+      :body="t('d1.deleteBody')"
+      :confirm-label="t('d1.deleteButton')"
+      :pending="action.pending.value"
+      :error="action.error.value"
+      :references="deleteReferences"
+      :references-title="t('confirmDelete.workerReferences')"
+      :references-error="deleteReferencesError"
+      width="400px"
+      @close="confirmDelete = false"
+      @confirm="submitDelete"
+    />
 
     <RowMenu
       v-if="rowMenu.open"

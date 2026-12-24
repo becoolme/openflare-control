@@ -9,6 +9,7 @@ import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { missingTemplateCapabilities } from '~/utils/workerTemplates'
 import { OPERATOR_DOCS } from '~/utils/operatorDocs'
 import { randomUuid } from '~/utils/randomUuid'
+import ConfirmDeleteDialog from '~/components/ConfirmDeleteDialog.vue'
 import { getSessionKey, removeSessionKey, setSessionKey } from '~/utils/sessionKey'
 import { statusLabel } from '~/utils/statusLabel'
 import { versionNameLabel } from '~/utils/versionLabel'
@@ -878,16 +879,18 @@ onMounted(() => {
     </UiDialog>
 
     <!-- delete confirmation -->
-    <UiDialog :open="overlays.isOpen('confirmDelete')" :label="t('workers.deleteWorker')" width="400px" alert :static="action.pending.value" @close="closeDeleteDialog">
-      <template #title>{{ t('workers.deleteTitle', { name: deleteTarget?.name ?? '' }) }}</template>
-      <div class="dlg-body">
-            <p class="muted" style="font-size: 13px; margin: 0">{{ t('workers.deleteBody') }}</p>
-            <div class="dlg-acts">
-              <UiButton variant="secondary" :disabled="action.pending.value" @click="closeDeleteDialog">{{ t('common.cancel') }}</UiButton>
-              <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">{{ action.pending.value ? t('common.deleting') : t('workers.deleteWorker') }}</UiButton>
-            </div>
-          </div>
-    </UiDialog>
+    <ConfirmDeleteDialog
+      :open="overlays.isOpen('confirmDelete')"
+      :name="deleteTarget?.name ?? ''"
+      :title="t('workers.deleteTitle', { name: deleteTarget?.name ?? '' })"
+      :body="t('workers.deleteBody')"
+      :confirm-label="t('workers.deleteWorker')"
+      :pending="action.pending.value"
+      :error="action.error.value"
+      width="400px"
+      @close="closeDeleteDialog"
+      @confirm="submitDelete"
+    />
 
     <RowMenu
       v-if="rowMenu.open"

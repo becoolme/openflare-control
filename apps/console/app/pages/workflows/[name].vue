@@ -429,7 +429,7 @@ async function confirmTerminate() {
         </p>
         <div class="dlg-acts">
           <UiButton variant="secondary" @click="terminateOpen = false">{{ t('common.cancel') }}</UiButton>
-          <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="confirmTerminate">{{ action.pending.value ? t('workflowDetail.terminating') : t('workflowDetail.terminateConfirm') }}</UiButton>
+          <UiButton variant="danger" :disabled="action.pending.value" @click="confirmTerminate">{{ action.pending.value ? t('workflowDetail.terminating') : t('workflowDetail.terminateConfirm') }}</UiButton>
         </div>
       </div>
     </UiDialog>

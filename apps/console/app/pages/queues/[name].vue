@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import I18nText from '~/components/I18nText.vue'
+import ConfirmDeleteDialog from '~/components/ConfirmDeleteDialog.vue'
 import { useI18n } from '~/composables/useI18n'
+import { workerPath } from '~/utils/workerPath'
+import type { ConfirmDeleteReference } from '~/utils/confirmDelete'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { useCopy } from '~/composables/useCopy'
 /** Real queue detail: live stats from the queue data plane, the Workers
@@ -150,6 +153,37 @@ const sampledLabel = computed(() => {
 
 const producerWorkers = computed(() => stats.value?.producerWorkers ?? [])
 const consumerWorkers = computed(() => stats.value?.consumerWorkers ?? [])
+const deleteReferences = computed<ConfirmDeleteReference[] | null>(() => {
+  if (!stats.value || !queue.value) return null
+  const refs: ConfirmDeleteReference[] = []
+  for (const worker of producerWorkers.value) {
+    refs.push({
+      key: `producer:${worker.workerId}`,
+      label: worker.name,
+      to: workerPath(worker),
+      detail: [t('confirmDelete.referenceProducer'), ...worker.bindings.map((name) => `env.${name}`)].join(' · '),
+    })
+  }
+  for (const worker of consumerWorkers.value) {
+    refs.push({
+      key: `consumer:${worker.workerId}`,
+      label: worker.name,
+      to: workerPath(worker),
+      detail: t('confirmDelete.referenceConsumer'),
+    })
+  }
+  for (const other of cellQueues.value) {
+    if (other.http_dead_letter_queue_id === queue.value.queue_id) {
+      refs.push({
+        key: `queue:${other.queue_id}`,
+        label: other.name,
+        to: queuePath(other),
+        detail: t('confirmDelete.referenceDeadLetter'),
+      })
+    }
+  }
+  return refs
+})
 const hasWorkerConsumer = computed(() => (stats.value?.consumers ?? 0) > 0)
 const teamQueues = computed(() =>
   cellQueues.value.filter(
@@ -276,14 +310,12 @@ async function saveRetention() {
 
 /* ---- delete: type the name; the drop is an async PURGE ---- */
 const confirmDelete = ref(false)
-const deleteConfirmText = ref('')
 function openDelete() {
-  deleteConfirmText.value = ''
   confirmDelete.value = true
 }
 async function submitDelete() {
   const target = queue.value
-  if (!target || deleteConfirmText.value !== target.name) return
+  if (!target) return
   const done = await action.run(() => apiDeleteQueue(activeCell.value, target.queue_id), {
     success: () => t('queueDetail.deleteStarted', { name: target.name }),
   })
@@ -774,7 +806,7 @@ watch(
             ><UiIcon name="redo" :size="13" />{{ refreshing ? t('queueDetail.refreshing') : t('common.refresh') }}</UiButton
           >
           <UiButton variant="primary" @click="showSend = true">{{ t('queueDetail.sendMessage') }}</UiButton>
-          <UiButton variant="secondary" style="color: var(--err)" @click="openDelete"
+          <UiButton variant="danger" @click="openDelete"
             ><UiIcon name="trash" :size="13" />{{ t('queueDetail.deleteQueue') }}</UiButton
           >
         </div>
@@ -1350,47 +1382,20 @@ watch(
             </div>
           </form>
         </UiDialog>
-        <UiDialog :open="confirmDelete" width="440px" alert @close="confirmDelete = false">
-          <template #title>{{ t('queues.deleteTitle', { name: queue.name }) }}</template>
-          <form class="dlg-body" @submit.prevent="submitDelete">
-            <p class="muted" style="font-size: 13px; margin: 0"
-              >{{ t('queueDetail.deleteBody') }}</p
-            >
-            <p
-              v-if="producerWorkers.length || consumerWorkers.length"
-              class="q-err"
-              style="margin: 0"
-              >{{ t('queueDetail.deleteInUse') }}
-              {{
-                [...producerWorkers, ...consumerWorkers]
-                  .map((w) => w.name)
-                  .filter((n, i, a) => a.indexOf(n) === i)
-                  .join(', ')
-              }}.</p
-            >
-            <label>
-              <span class="muted"
-                >{{ t('queueDetail.typeQueueBefore') }} <span class="mono">{{ queue.name }}</span> {{ t('queueDetail.typeQueueAfter') }}</span
-              >
-              <input
-                v-model="deleteConfirmText"
-                class="inp mono"
-                :aria-label="t('queueDetail.confirmQueueName')"
-                autocomplete="off"
-              />
-            </label>
-            <div class="dlg-acts">
-              <UiButton variant="secondary" @click="confirmDelete = false">{{ t('common.cancel') }}</UiButton>
-              <UiButton
-                type="submit"
-                variant="primary"
-                style="background: var(--err)"
-                :disabled="action.pending.value || deleteConfirmText !== queue.name"
-                >{{ t('queueDetail.deleteQueue') }}</UiButton
-              >
-            </div>
-          </form>
-        </UiDialog>
+        <ConfirmDeleteDialog
+          :open="confirmDelete"
+          :name="queue.name"
+          :title="t('queues.deleteTitle', { name: queue.name })"
+          :body="t('queueDetail.deleteBody')"
+          :confirm-label="t('queueDetail.deleteQueue')"
+          :pending="action.pending.value"
+          :error="action.error.value"
+          :references="deleteReferences"
+          :input-aria-label="t('queueDetail.confirmQueueName')"
+          width="440px"
+          @close="confirmDelete = false"
+          @confirm="submitDelete"
+        />
       </Teleport>
     </template>
     <UiSkeletonPage v-else-if="!loadError" :tiles="3" />

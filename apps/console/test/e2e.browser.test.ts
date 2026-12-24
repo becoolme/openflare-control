@@ -2221,8 +2221,9 @@ maybe('console browser e2e (real chromium clicks)', () => {
       .getByText(/delete worker/i)
       .first()
       .click()
-    // confirm dialog
+    // confirm dialog: type the exact worker name first
     await visible(page, '.dlg')
+    await page.locator('.dlg input').last().fill(`bx-${suffix}`)
     await page.locator('.dlg button:has-text("Delete")').last().click()
     const deadline = Date.now() + 12_000
     let gone = false

@@ -514,13 +514,9 @@ function listenerLabel(p: ContainerPublicPort): string {
       </p>
       <div class="dlg-acts">
         <UiButton variant="secondary" @click="removing = null">{{ t('common.cancel') }}</UiButton>
-        <UiButton
-          variant="primary"
-          style="background: var(--err)"
-          :disabled="action.pending.value"
-          @click="unexpose"
-          >{{ t('publicTcp.makeInternal') }}</UiButton
-        >
+        <UiButton variant="danger" :disabled="action.pending.value" @click="unexpose">{{
+          t('publicTcp.makeInternal')
+        }}</UiButton>
       </div>
     </div>
   </UiDialog>

@@ -988,7 +988,8 @@ describe('destructive confirmations', () => {
     await button(wrapper, 'Cancel').trigger('click')
     expect(wrapper.text()).not.toContain("Remove 'offsite-1'?")
     await button(wrapper, 'Remove').trigger('click')
-    await button(wrapper, 'Remove destination').trigger('click')
+    await wrapper.get('input[aria-label="Confirm offsite-1"]').setValue('offsite-1')
+    await wrapper.get('form.confirm-delete').trigger('submit')
     await flushPromises()
     expect(api).toHaveBeenCalledWith('/api/v1/backup-destinations/d1', { method: 'DELETE' })
     // Mid-flight the dialog cannot be cancelled or backdrop-dismissed…
@@ -1001,7 +1002,7 @@ describe('destructive confirmations', () => {
     expect(wrapper.text()).toContain("Remove 'offsite-1'?")
     expect(refreshDests).not.toHaveBeenCalled()
     api.mockResolvedValue({})
-    await button(wrapper, 'Remove destination').trigger('click')
+    await wrapper.get('form.confirm-delete').trigger('submit')
     await flushPromises()
     expect(wrapper.text()).not.toContain("Remove 'offsite-1'?")
     expect(refreshDests).toHaveBeenCalled()

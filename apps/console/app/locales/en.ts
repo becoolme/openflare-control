@@ -220,6 +220,20 @@ export const en = {
   'common.checking': 'Checking…',
   'common.saving': 'Saving…',
   'common.deleting': 'Deleting…',
+  'confirmDelete.references': 'References',
+  'confirmDelete.checkingReferences': 'Checking references…',
+  'confirmDelete.noReferences': 'No references found.',
+  'confirmDelete.referencesBlocked':
+    'This resource cannot be deleted while these references exist. Remove them first:',
+  'confirmDelete.referencesWarn': 'These references may break, or the delete may be refused:',
+  'confirmDelete.referencesUnknown':
+    'References could not be loaded ({error}). The plane still refuses the delete if references exist.',
+  'confirmDelete.workerReferences': 'Worker references',
+  'confirmDelete.activeVersion': 'active version',
+  'confirmDelete.olderVersion': 'older version',
+  'confirmDelete.referenceProducer': 'producer',
+  'confirmDelete.referenceConsumer': 'consumer',
+  'confirmDelete.referenceDeadLetter': 'dead-letter target',
   'common.creating': 'Creating…',
   'common.search': 'Search',
   'common.filter': 'Filter',
@@ -1635,7 +1649,6 @@ export const en = {
   'queues.nameHint': 'Lowercase letters, digits and dashes.',
   'queues.createFailed': 'Create failed — the name may already exist in this team.',
   'queues.deleteTitle': 'Delete {name}?',
-  'queues.deleteBody': 'Undelivered messages are lost. This cannot be undone.',
 
   'doUsage.title': 'Durable Object usage',
   'doUsage.aria.metrics': 'Durable Object usage metrics',
@@ -1894,7 +1907,6 @@ export const en = {
   'd1Settings.promote': 'Promote',
   'd1Settings.deleteTitle': 'Delete {name}?',
   'd1Settings.deleteBody': 'All tables and data are dropped on the cell. This cannot be undone.',
-  'd1Settings.typeToConfirm': 'Type {name} to confirm',
   'd1Settings.deleting': 'Deleting…',
   'd1Insights.title': 'Query Insights',
   'd1Insights.subtitle':
@@ -3923,6 +3935,8 @@ export const en = {
   'hyperdrive.open': 'Open',
   'hyperdrive.editConnection': 'Edit connection',
   'hyperdrive.deleteTitle': 'Delete {name}?',
+  'hyperdrive.deleteBody':
+    'The connection configuration and stored credentials are removed. This cannot be undone.',
   'appUpload.oversize':
     'This project packs to {size}, over the {limit} upload limit. Nothing was uploaded. Remove large files (the packed size counts files after .dockerignore), or run `{command}` from a terminal to deploy a larger project.',
   'appUpload.archiveUnsupported': 'Drop a project folder, a .zip or a .tar.gz archive.',
@@ -4110,11 +4124,12 @@ export const en = {
     'Resetting replaces every unsaved edit (image, ports, replicas and health check) with the stored spec. This cannot be undone.',
   'appSettings.deleteTitle': 'Delete {name}?',
   'appSettings.deleteBody':
-    'The app, its deployments, domains, variables and secrets are removed. This cannot be undone.',
+    'The app, its deployments, domains, variables and secrets are removed. Volumes and their data are kept. This cannot be undone.',
+  'appSettings.deletePurgeBody':
+    'The app, its deployments, domains, variables and secrets are removed. Volumes and their data are permanently erased. This cannot be undone.',
   'appSettings.purgeVolumesAria': 'Also purge volumes',
   'appSettings.purgeVolumesLabel': 'Also {purge} — their data is erased permanently',
   'appSettings.purgeVolumes': 'purge volumes',
-  'appSettings.typeToConfirm': 'Type {name} to confirm',
   'appSettings.confirmNameAria': 'Confirm app name',
   'appSettings.deleteAndPurge': 'Delete and purge',
   'registryCredentials.nameInvalid':
@@ -4267,19 +4282,9 @@ export const en = {
   'gitConnections.secretBodyWithPath':
     'This value is shown exactly once. Save it as the webhook secret for {path} in the forge before closing this dialog.',
   'gitConnections.savedIt': 'I saved it',
-  'hyperdrive.deleteBoundBody':
-    "This config can't be deleted while Worker versions bind it. Remove the binding from {target} (including older versions) first:",
-  'hyperdrive.thisWorker': 'this Worker',
-  'hyperdrive.theseWorkers': 'these {count} Workers',
-  'hyperdrive.activeVersion': 'active version',
   'hyperdrive.active': 'active',
   'hyperdrive.detail.binding': 'Binding',
   'hyperdrive.olderVersion': 'older version',
-  'hyperdrive.noWorkerBinds': 'No Worker binds this config.',
-  'hyperdrive.boundWorkersUnknown':
-    'Bound Workers unknown ({error}) — the delete is refused if any Worker version still binds this config.',
-  'hyperdrive.checkingBoundWorkers': 'Checking bound Workers…',
-  'hyperdrive.cannotUndo': 'This cannot be undone.',
   'hyperdrive.connection.title': 'Edit connection · {name}',
   'hyperdrive.connection.pasteLabel': 'Paste a connection URL (optional)',
   'hyperdrive.connection.error.notPostgresUrl':
@@ -5778,9 +5783,6 @@ export const en = {
   'queueDetail.send.publish': 'Publish',
   'queueDetail.deleteBody':
     'Undelivered messages are purged. This cannot be undone. Deletion is refused while a Worker version binds or consumes the queue, or another queue uses it as its dead-letter queue.',
-  'queueDetail.deleteInUse': 'In use by',
-  'queueDetail.typeQueueBefore': 'Type',
-  'queueDetail.typeQueueAfter': 'to confirm',
   'queueDetail.confirmQueueName': 'Confirm queue name',
   'queueDetail.error.chooseFromList': 'Choose the queue from the list to identify its team.',
   'queueDetail.sample.notReportedEvery': 'not reported yet · cell reports every {interval}',
@@ -6979,7 +6981,6 @@ export const en = {
   'r2Objects.upload.multi': 'Each file is stored under {prefix} with its own file name.',
   'r2Objects.delete.counting': 'Counting objects under {folder}…',
   'r2Objects.delete.typeFolder': 'Type {folder} to confirm deleting the folder',
-  'r2Objects.typeBucket': 'Type {bucket} to confirm',
   'gitPreviews.confirmSaveTextLive':
     'Save anyway? This {risk} and tears down existing previews ({count} live).',
   'r2Stats.objectsLine': '{count} objects · {size}',

@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { formatDate } from '~/utils/format'
+import { formatDate, formatNumber } from '~/utils/format'
 import I18nText from '~/components/I18nText.vue'
+import ConfirmDeleteDialog from '~/components/ConfirmDeleteDialog.vue'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { usePendingPurges } from '~/composables/usePendingPurges'
 import { useI18n } from '~/composables/useI18n'
@@ -1269,7 +1270,6 @@ function pickRowAction(key: string) {
 /* ---------- bucket-level public access + lifecycle ---------- */
 const publicAccessOpen = ref(false)
 const confirmBucketDelete = ref(false)
-const bucketDeleteTyped = ref('')
 const bucketIsRemote = computed(() => !!bucketInfo.value?.backend)
 const bucketDeleteLabel = computed(() =>
   bucketIsRemote.value ? t('r2Objects.detachBucket') : t('r2Objects.deleteBucket')
@@ -1279,11 +1279,9 @@ function syncBucketInfo(updated: R2BucketInfo) {
 }
 const purges = usePendingPurges('r2')
 function openBucketDelete() {
-  bucketDeleteTyped.value = ''
   confirmBucketDelete.value = true
 }
 async function submitBucketDelete() {
-  if (bucketDeleteTyped.value !== bucket.value) return
   const remote = bucketIsRemote.value
   const done = await bucketAction.run(() => apiDeleteR2(activeCell.value, bucket.value), {
     success: (result) =>
@@ -1802,7 +1800,7 @@ const publicObjectLinks = computed(() => {
           <p class="muted" style="font-size: 13px; margin: 0">
             <I18nText
               v-if="deleteFolderKeypath === 'r2Objects.delete.folderFirstOne'" keypath="r2Objects.delete.folderFirstOne"
-              :params="{ count: confirmDelete.keys.length }"
+              :params="{ count: formatNumber(confirmDelete.keys.length) }"
             >
               <template #folder
                 ><span class="mono" style="word-break: break-all">{{
@@ -1812,7 +1810,7 @@ const publicObjectLinks = computed(() => {
             </I18nText>
             <I18nText
               v-else-if="deleteFolderKeypath === 'r2Objects.delete.folderFirstMany'" keypath="r2Objects.delete.folderFirstMany"
-              :params="{ count: confirmDelete.keys.length }"
+              :params="{ count: formatNumber(confirmDelete.keys.length) }"
             >
               <template #folder
                 ><span class="mono" style="word-break: break-all">{{
@@ -1822,7 +1820,7 @@ const publicObjectLinks = computed(() => {
             </I18nText>
             <I18nText
               v-else-if="deleteFolderKeypath === 'r2Objects.delete.folderCountOne'" keypath="r2Objects.delete.folderCountOne"
-              :params="{ count: confirmDelete.keys.length }"
+              :params="{ count: formatNumber(confirmDelete.keys.length) }"
             >
               <template #folder
                 ><span class="mono" style="word-break: break-all">{{
@@ -1832,7 +1830,7 @@ const publicObjectLinks = computed(() => {
             </I18nText>
             <I18nText
               v-else-if="deleteFolderKeypath === 'r2Objects.delete.folderCountMany'" keypath="r2Objects.delete.folderCountMany"
-              :params="{ count: confirmDelete.keys.length }"
+              :params="{ count: formatNumber(confirmDelete.keys.length) }"
             >
               <template #folder
                 ><span class="mono" style="word-break: break-all">{{
@@ -1842,7 +1840,7 @@ const publicObjectLinks = computed(() => {
             </I18nText>
             <I18nText
               v-else keypath="r2Objects.delete.folderNone"
-              :params="{ count: confirmDelete.keys.length }"
+              :params="{ count: formatNumber(confirmDelete.keys.length) }"
             >
               <template #folder
                 ><span class="mono" style="word-break: break-all">{{
@@ -1901,8 +1899,7 @@ const publicObjectLinks = computed(() => {
         <div class="dlg-acts">
           <UiButton variant="secondary" @click="closeDelete">{{ t('common.cancel') }}</UiButton>
           <UiButton
-            variant="primary"
-            style="background: var(--err)"
+            variant="danger"
             :disabled="
               deleteAction.pending.value ||
               !!confirmDelete.counting ||
@@ -1926,41 +1923,19 @@ const publicObjectLinks = computed(() => {
     />
 
     <!-- bucket delete confirm -->
-    <UiDialog :open="confirmBucketDelete" width="420px" alert @close="confirmBucketDelete = false">
-      <template #title>{{
-        t(bucketIsRemote ? 'r2.detachTitle' : 'r2.deleteTitle', { name: bucket })
-      }}</template>
-      <form class="dlg-body" @submit.prevent="submitBucketDelete">
-        <p class="muted" style="font-size: 13px; margin: 0">{{
-          bucketIsRemote ? t('r2.detachBody') : t('r2Objects.deleteBucketBody')
-        }}</p>
-        <label>
-          <I18nText keypath="r2Objects.typeBucket">
-            <template #bucket><span class="mono">{{ bucket }}</span></template>
-          </I18nText>
-          <input
-            v-model="bucketDeleteTyped"
-            class="inp mono"
-            autocomplete="off"
-            spellcheck="false"
-            :aria-label="t('r2Objects.bucketNameAria')"
-          />
-        </label>
-        <div class="dlg-acts">
-          <UiButton variant="secondary" type="button" @click="confirmBucketDelete = false">{{
-            t('common.cancel')
-          }}</UiButton>
-          <UiButton
-            variant="primary"
-            type="submit"
-            style="background: var(--err)"
-            :disabled="bucketAction.pending.value || bucketDeleteTyped !== bucket"
-            :loading="bucketAction.pending.value"
-            >{{ bucketDeleteLabel }}</UiButton
-          >
-        </div>
-      </form>
-    </UiDialog>
+    <ConfirmDeleteDialog
+      :open="confirmBucketDelete"
+      :name="bucket"
+      :title="t(bucketIsRemote ? 'r2.detachTitle' : 'r2.deleteTitle', { name: bucket })"
+      :body="bucketIsRemote ? t('r2.detachBody') : t('r2Objects.deleteBucketBody')"
+      :confirm-label="bucketDeleteLabel"
+      :pending="bucketAction.pending.value"
+      :error="bucketAction.error.value"
+      :input-aria-label="t('r2Objects.bucketNameAria')"
+      width="420px"
+      @close="confirmBucketDelete = false"
+      @confirm="submitBucketDelete"
+    />
   </div>
 </template>
 

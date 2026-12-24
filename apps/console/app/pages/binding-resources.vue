@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { formatDate } from '~/utils/format'
+import ConfirmDeleteDialog from '~/components/ConfirmDeleteDialog.vue'
 import { ConsoleApiError } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
@@ -115,6 +116,7 @@ const config = ref('')
 const removing = ref<Resource | null>(null)
 const removingProduct = ref<Product>('Vectorize')
 const discardIntent = ref<null | { kind: 'close' } | { kind: 'open'; product: Product; row?: Resource }>(null)
+const deleteDialogError = computed(() => (secretConflict.value ? null : action.error.value))
 const secretEtag = ref('')
 const secretReferenced = ref(false)
 const secretConflict = ref('')
@@ -364,7 +366,7 @@ async function remove() {
       <table v-else class="tbl"><tbody><tr v-for="r in lists[p].data ?? []" :key="r.id">
         <td>{{ r.store ? r.store + ' / ' : '' }}{{ r.name }}</td><td class="mono">{{ r.detail }}</td>
         <td><UiButton v-if="p !== 'Vectorize'" size="sm" @click="openEdit(p, r)">{{ rowEditLabel(p) }}</UiButton>
-        <UiButton size="sm" @click="confirmDelete(p, r)">{{ t('common.delete') }}</UiButton></td>
+        <UiButton size="sm" variant="danger" @click="confirmDelete(p, r)">{{ t('common.delete') }}</UiButton></td>
       </tr></tbody></table>
     </section>
     <CachePurges v-if="activeTeam && activeCell" :key="activeCell + ':' + activeTeam" :team="activeTeam" :cell="activeCell" />
@@ -417,18 +419,21 @@ async function remove() {
             </div>
           </form>
     </UiDialog>
-    <UiDialog :open="!!removing" alert width="420px" :static="action.pending.value" @close="close()">
-      <template #title>{{ t('bindingResources.deleteTitle', { name: removing?.name ?? '' }) }}</template>
-      <div v-if="removing" class="dlg-body">
-            <SecretReferences v-if="removingProduct === 'Secrets Store'" :cell="activeCell" :store="removing.store ?? ''" :secret="removing.name" :team="activeTeam" @loaded="loadedReferences" />
-            <p v-else class="muted" style="font-size: 13px">{{ t('bindingResources.deleteBody') }}</p>
-            <p v-if="secretConflict" role="alert" class="resource-error" data-test="secret-conflict">{{ secretConflict }}</p>
-            <div class="dlg-acts">
-              <UiButton variant="secondary" :disabled="action.pending.value" @click="close()">{{ t('common.cancel') }}</UiButton>
-              <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value || (removingProduct === 'Secrets Store' && (!secretEtag || secretReferenced))" @click="remove">{{ t('common.delete') }}</UiButton>
-            </div>
-          </div>
-    </UiDialog>
+    <ConfirmDeleteDialog
+      :open="!!removing"
+      :name="removing?.name ?? ''"
+      :title="t('bindingResources.deleteTitle', { name: removing?.name ?? '' })"
+      :body="t('bindingResources.deleteBody')"
+      :pending="action.pending.value"
+      :error="deleteDialogError"
+      :confirm-disabled="removingProduct === 'Secrets Store' && (!secretEtag || secretReferenced)"
+      width="420px"
+      @close="close()"
+      @confirm="remove"
+    >
+      <SecretReferences v-if="removingProduct === 'Secrets Store' && removing" :cell="activeCell" :store="removing.store ?? ''" :secret="removing.name" :team="activeTeam" @loaded="loadedReferences" />
+      <p v-if="secretConflict" role="alert" class="resource-error" data-test="secret-conflict">{{ secretConflict }}</p>
+    </ConfirmDeleteDialog>
     <UiDialog
       :open="!!discardIntent"
       :title="t('common.discardUnsavedTitle')"
@@ -450,7 +455,6 @@ async function remove() {
           >
           <UiButton
             variant="primary"
-            style="background: var(--err)"
             :disabled="action.pending.value"
             @click="confirmDiscard"
             >{{ t('common.discard') }}</UiButton

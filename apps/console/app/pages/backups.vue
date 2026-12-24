@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { formatBytes, formatDate } from '~/utils/format'
 import I18nText from '~/components/I18nText.vue'
+import ConfirmDeleteDialog from '~/components/ConfirmDeleteDialog.vue'
 import { useVisiblePolling } from '~/composables/useVisiblePolling'
 import { useI18n } from '~/composables/useI18n'
 import { useCopy } from '~/composables/useCopy'
@@ -295,7 +296,9 @@ const removeTarget = ref<Destination | null>(null)
 function closeRemoveDestination() {
   if (!action.pending.value) removeTarget.value = null
 }
-async function removeDestination(dest: Destination) {
+async function removeDestination() {
+  const dest = removeTarget.value
+  if (!dest) return
   const done = await action.run(
     () =>
       consoleApi(`/api/v1/backup-destinations/${encodeURIComponent(dest.id)}`, {
@@ -660,7 +663,7 @@ async function download(job: BackupJob) {
                 >
                 <UiButton
                   size="sm"
-                  class="danger"
+                  variant="danger"
                   :disabled="action.pending.value"
                   :aria-label="t('backups.removeDestinationAria', { name: dest.name })"
                   @click="removeTarget = dest"
@@ -677,39 +680,19 @@ async function download(job: BackupJob) {
           {{ t('backups.noDestinations') }}
         </p>
       </section>
-      <UiDialog
-        :open="removeTarget"
-        :label="t('backups.removeDestination')"
+      <ConfirmDeleteDialog
+        :open="!!removeTarget"
+        :name="removeTarget?.name ?? ''"
+        :title="t('backups.removeDestinationTitle', { name: removeTarget?.name ?? '' })"
+        :body="t('backups.removeDestinationBody')"
+        :confirm-label="t('backups.removeDestination')"
+        :deleting-label="t('backups.removing')"
+        :pending="action.pending.value"
+        :error="action.error.value"
         width="440px"
-        alert
         @close="closeRemoveDestination"
-      >
-        <template #title>{{
-          t('backups.removeDestinationTitle', { name: removeTarget?.name ?? '' })
-        }}</template>
-        <div class="dlg-body">
-          <p class="muted" style="font-size: 13px; margin: 0">
-            {{ t('backups.removeDestinationBody') }}
-          </p>
-          <div class="dlg-acts">
-            <UiButton
-              variant="secondary"
-              :disabled="action.pending.value"
-              @click="closeRemoveDestination"
-              >{{ t('common.cancel') }}</UiButton
-            >
-            <UiButton
-              variant="primary"
-              style="background: var(--err)"
-              :disabled="action.pending.value"
-              @click="removeDestination(removeTarget!)"
-              >{{
-                action.pending.value ? t('backups.removing') : t('backups.removeDestination')
-              }}</UiButton
-            >
-          </div>
-        </div>
-      </UiDialog>
+        @confirm="removeDestination"
+      />
     </template>
     <template v-else>
       <BackupSystemSettings />
