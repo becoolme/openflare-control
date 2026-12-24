@@ -157,6 +157,96 @@ describe('console locale catalogs', () => {
     expect(missing).toEqual([])
   })
 
+  it('keeps operational copy in catalog keys at the converted call sites', () => {
+    const cases: {
+      file: string
+      uses: RegExp[]
+      absent: RegExp[]
+    }[] = [
+      {
+        file: 'pages/queues/index.vue',
+        uses: [
+          /\bt\(\s*'queues\.nameHint'/,
+          /\bt\(\s*'queues\.created'/,
+          /\bt\(\s*'queues\.deleted'/,
+          /\bt\(\s*'queues\.open'/,
+          /\bt\(\s*'queues\.filteredCount'/,
+        ],
+        absent: [
+          /success:\s*`queue created`/,
+          /success:\s*`queue deleted`/,
+          /label:\s*'Open'/,
+          /label:\s*'Delete'/,
+          /\{\{\s*filtered\.length\s*\}\}\s+of\s+\{\{\s*items\.length\s*\}\}/,
+          /createError\.value\s*=\s*'Lowercase letters, digits and dashes\.'/,
+        ],
+      },
+      {
+        file: 'pages/kv/index.vue',
+        uses: [/\bt\(\s*'kv\.filteredCount'/],
+        absent: [/\{\{\s*filtered\.length\s*\}\}\s+of\s+\{\{\s*items\.length\s*\}\}/],
+      },
+      {
+        file: 'pages/kv/[namespace].vue',
+        uses: [/copyText\(viewing\.base64!,\s*true\)/],
+        absent: [
+          /copyText\(viewing\.base64!,\s*'base64 value'\)/,
+          /copyText\(viewing\.text!,\s*'value'\)/,
+        ],
+      },
+      {
+        file: 'pages/hosts.vue',
+        uses: [/\bt\(\s*'hosts\.cpu'/],
+        absent: [/\(\)\s*=>\s*'CPU'/, /title="CPU"/],
+      },
+      {
+        file: 'pages/settings.vue',
+        uses: [
+          /\bt\(\s*'settings\.unknownWord'/,
+          /\bt\(\s*'settings\.edgeTlsModeFull'/,
+          /\bt\(\s*'settings\.edgeTlsModeFullStrict'/,
+        ],
+        absent: [/\?\?\s*'unknown'/, /<strong>Full<\/strong>/, /<strong>Full \(strict\)<\/strong>/],
+      },
+      {
+        file: 'pages/workers/[name].vue',
+        uses: [/\bt\(\s*'workerSettings\.deploymentCanceled'/],
+        absent: [/new Error\('Deployment canceled'\)/],
+      },
+      {
+        file: 'pages/workers/[name]/index.vue',
+        uses: [
+          /\bt\(\s*'workerSettings\.deploymentCanceled'/,
+          /\bt\(\s*'workerSettings\.cancellationRequested'/,
+          /\bt\(\s*'worker\.hostnames\.copyUrlAria'/,
+          /\bt\(\s*'domainStatus\.DISABLED'/,
+        ],
+        absent: [/`Copy \$\{h\.hostname\} URL`/, /\?\s*'DISABLED'\s*:/],
+      },
+      {
+        file: 'pages/workers/[name]/bindings.vue',
+        uses: [/\bt\(\s*'common\.unavailable'/],
+        absent: [/—\s*unavailable<\//],
+      },
+      {
+        file: 'pages/workers/[name]/cron.vue',
+        uses: [/\bt\(\s*'worker\.cron\.run\.outcome\.ok'/],
+        absent: [/typeof outcome === 'string' \? outcome : 'ok'/],
+      },
+      {
+        file: 'components/observability/LogsExplorer.vue',
+        uses: [/\bt\(\s*'logsExplorer\.wherePlaceholder'/],
+        absent: [/placeholder="where: fields\.cacheStatus = HIT"/],
+      },
+    ]
+    for (const item of cases) {
+      const source = readFileSync(join(process.cwd(), 'app', item.file), 'utf8')
+      for (const pattern of item.uses) expect(source, `${item.file}: ${pattern}`).toMatch(pattern)
+      for (const pattern of item.absent)
+        expect(source, `${item.file}: unexpected ${pattern}`).not.toMatch(pattern)
+    }
+  })
+
   it('resolves every static breadcrumb label while dynamic names pass through', () => {
     for (const [label, key] of Object.entries(CRUMB_LABEL_KEYS)) {
       const catalogKey = key as keyof typeof en

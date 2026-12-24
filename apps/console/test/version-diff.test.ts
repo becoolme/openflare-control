@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { translate } from '~/composables/useI18n'
 import { diffVersions, publicationFailure, sameVersionValue } from '~/utils/versionDiff'
 
 const versions = [
@@ -60,15 +61,62 @@ describe('versionDiff', () => {
       })
     ).toEqual({
       title: 'Rollout rejected',
-      detail: 'bundle digest mismatch',
+      detail: 'The cell rejected this revision.',
       next: 'Review the cell-reported error, then redeploy or activate the previous version.',
+      rawDetails: ['bundle digest mismatch'],
     })
     expect(publicationFailure({ ackStatus: 'APPLIED' })).toBeNull()
+    const partial = publicationFailure({
+      ackStatus: 'PARTIAL',
+      ackTenantFailures: [{ tenant: 'acme', code: 'OF_APPLY_FAILED' }],
+    })
+    expect(partial?.detail).toBe('Some tenants applied the revision and some did not.')
+    expect(partial?.rawDetails).toEqual(['acme: OF_APPLY_FAILED'])
+  })
+
+  it('explains a superseded rollout as needing no action', () => {
+    expect(publicationFailure({ ackStatus: 'SUPERSEDED' })).toEqual({
+      title: 'Superseded',
+      detail: 'A newer publication replaced this revision before it was applied.',
+      next: 'No action is needed; the newer revision is the current rollout.',
+      rawDetails: [],
+    })
+  })
+
+  it('distinguishes an expired rollout from a still-pending one', () => {
     expect(
       publicationFailure({
-        ackStatus: 'PARTIAL',
-        ackTenantFailures: [{ tenant: 'acme', code: 'OF_APPLY_FAILED' }],
-      })?.detail
-    ).toContain('acme: OF_APPLY_FAILED')
+        ackStatus: 'EXPIRED',
+        ackReason: 'no acknowledgement before expiry',
+        ackTenantFailures: [],
+      })
+    ).toEqual({
+      title: 'Rollout expired',
+      detail: 'The cell did not acknowledge this publication before it expired.',
+      next: 'Check the cell connection and logs, then retry the deployment or activation.',
+      rawDetails: ['no acknowledgement before expiry'],
+    })
+    expect(publicationFailure({ ackStatus: 'ACKED' })?.detail).toBe(
+      'The cell has not applied this revision yet.'
+    )
+  })
+
+  it('localizes rollout failure copy while keeping cell diagnostics raw', () => {
+    const zh = (key: string) => translate('zh-CN', key)
+    const failure = publicationFailure(
+      {
+        ackStatus: 'REJECTED',
+        ackReason: 'bundle digest mismatch',
+        ackTenantFailures: [],
+      },
+      zh
+    )
+    expect(failure).toEqual({
+      title: translate('zh-CN', 'deployments.rolloutFailure.rejected.title'),
+      detail: translate('zh-CN', 'deployments.rolloutFailure.rejected.detail'),
+      next: translate('zh-CN', 'deployments.rolloutFailure.rejected.next'),
+      rawDetails: ['bundle digest mismatch'],
+    })
+    expect(failure?.detail).not.toContain('bundle digest mismatch')
   })
 })

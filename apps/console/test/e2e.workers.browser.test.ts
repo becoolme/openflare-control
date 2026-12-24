@@ -521,13 +521,12 @@ describe.skipIf(!run)('workers browser e2e', () => {
     const editor = dialog.locator('textarea.mono:not(.inp)')
     await expect.poll(() => editor.inputValue()).toContain('"v1"')
     const error = dialog.locator('[data-deploy-error]')
+    const errorLength = async () => ((await error.textContent().catch(() => '')) ?? '').length
 
     // empty ES module source: the plane rejects it, the dialog stays open
     await editor.fill('')
     await dialog.getByRole('button', { name: 'Save and deploy', exact: true }).click()
-    await expect
-      .poll(async () => ((await error.textContent().catch(() => '')) ?? '').length)
-      .toBeGreaterThan(0)
+    await expect.poll(errorLength).toBeGreaterThan(0)
     expect(await dialog.isVisible()).toBe(true)
 
     // fix main.js, but add an invalid (empty) JS module → also rejected
@@ -540,9 +539,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
       .poll(() => dialog.getByLabel('Module', { exact: true }).inputValue())
       .toBe('empty.js')
     await dialog.getByRole('button', { name: 'Save and deploy', exact: true }).click()
-    await expect
-      .poll(async () => ((await error.textContent().catch(() => '')) ?? '').length)
-      .toBeGreaterThan(0)
+    await expect.poll(errorLength).toBeGreaterThan(0)
     // client-side module path validation
     await mods.getByLabel('Module path').fill('../escape.js')
     await mods.getByRole('button', { name: 'Add module' }).click()
@@ -785,11 +782,15 @@ describe.skipIf(!run)('workers browser e2e', () => {
     const banner = bannerBox.getByText(/^Rollout rejected/)
     await banner.waitFor()
     await page.getByText('Live on all cells').first().waitFor()
-    // the banner states the cell's reason exactly once, plus the tenant's own
-    // error and what to do next (the inline history may repeat the reason)
-    expect(await bannerBox.getByText('tenant boot failed', { exact: true }).count()).toBe(1)
-    await bannerBox.getByText('ReferenceError: x is not defined').waitFor()
+    // Localized summary first; raw cell and tenant diagnostics stay behind Details.
     await bannerBox.getByText(/^Review the cell-reported error/).waitFor()
+    const rawDetails = bannerBox.locator('details pre')
+    expect(await rawDetails.isVisible()).toBe(false)
+    await bannerBox.locator('details summary').click()
+    await rawDetails.waitFor({ state: 'visible' })
+    expect(await rawDetails.textContent()).toMatch(
+      /tenant boot failed[\s\S]*BOOT[\s\S]*ReferenceError: x is not defined/
+    )
     expect(await bannerBox.isVisible()).toBe(true)
 
     // REJECTED is terminal, so that banner does not poll. A rollout still in

@@ -1374,6 +1374,8 @@ export const en = {
   'settings.edgePreflightOr': 'or',
   'settings.edgePreflightAfter':
     "On Flexible, Cloudflare connects to this host over plain HTTP and the edge's HTTPS redirect loops forever — all hostnames break. Check SSL/TLS → Overview in the Cloudflare dashboard before confirming.",
+  'settings.edgeTlsModeFull': 'Full',
+  'settings.edgeTlsModeFullStrict': 'Full (strict)',
   'settings.switchEdgeMode': 'Switch edge mode',
   'settings.idleMinutes': 'idle {minutes}m',
   'settings.scaleEnabledHint':
@@ -1602,6 +1604,8 @@ export const en = {
   'kv.open': 'Open namespace',
   'kv.delete': 'Delete namespace',
 
+  'kv.filteredCount': '{filtered} of {total}',
+
   'r2.title': 'R2 buckets',
   'r2.subtitle': 'S3-compatible object storage bound with [[r2_buckets]].',
   'r2.create': 'Create bucket',
@@ -1668,6 +1672,11 @@ export const en = {
   'queues.createFailed': 'Create failed — the name may already exist in this team.',
   'queues.deleteTitle': 'Delete {name}?',
   'queues.deleteBody': 'Undelivered messages are lost. This cannot be undone.',
+
+  'queues.created': 'queue created',
+  'queues.deleted': 'queue deleted',
+  'queues.open': 'Open',
+  'queues.filteredCount': '{filtered} of {total}',
 
   'doUsage.title': 'Durable Object usage',
   'doUsage.aria.metrics': 'Durable Object usage metrics',
@@ -3496,6 +3505,8 @@ export const en = {
   'hosts.disk': 'disk',
   'hosts.diskPerMount': 'Disk (per mount)',
 
+  'hosts.cpu': 'CPU',
+
   'doList.eyebrow': 'Storage & Databases',
   'doList.title': 'Durable Objects',
   'doList.subtitle': 'Declare and migrate classes in Worker settings.',
@@ -3801,6 +3812,8 @@ export const en = {
   'worker.cron.phase.failed': 'failed',
   'worker.cron.phase.expired': 'expired',
   'worker.cron.phase.pending': 'pending',
+
+  'worker.cron.run.outcome.ok': 'ok',
 
   'worker.domains.invalidHostname': 'Enter a valid hostname like api.example.com',
   'worker.domains.attached': 'hostname {hostname} attached',
@@ -5057,6 +5070,31 @@ export const en = {
   'workerVersionDiff.change': 'Change',
   'workerVersionDiff.summary': 'Summary',
   'workerVersionDiff.rawValues': '{label}: raw values',
+  'deployments.rolloutFailure.superseded.title': 'Superseded',
+  'deployments.rolloutFailure.superseded.detail':
+    'A newer publication replaced this revision before it was applied.',
+  'deployments.rolloutFailure.superseded.next':
+    'No action is needed; the newer revision is the current rollout.',
+  'deployments.rolloutFailure.rejected.title': 'Rollout rejected',
+  'deployments.rolloutFailure.rejected.detail': 'The cell rejected this revision.',
+  'deployments.rolloutFailure.rejected.next':
+    'Review the cell-reported error, then redeploy or activate the previous version.',
+  'deployments.rolloutFailure.partial.title': 'Rollout partially applied',
+  'deployments.rolloutFailure.partial.detail':
+    'Some tenants applied the revision and some did not.',
+  'deployments.rolloutFailure.partial.next': 'Check the failed tenant detail before retrying.',
+  'deployments.rolloutFailure.pending.title': 'Rollout pending',
+  'deployments.rolloutFailure.pending.detail':
+    'The cell has not pulled or acknowledged this publication yet.',
+  'deployments.rolloutFailure.pending.next':
+    'Wait for the cell to pull and apply the snapshot; check the cell logs if it stays pending.',
+  'deployments.rolloutFailure.expired.title': 'Rollout expired',
+  'deployments.rolloutFailure.expired.detail':
+    'The cell did not acknowledge this publication before it expired.',
+  'deployments.rolloutFailure.expired.next':
+    'Check the cell connection and logs, then retry the deployment or activation.',
+  'deployments.rolloutFailure.notApplied': 'The cell has not applied this revision yet.',
+  'deployments.rolloutFailure.noReason': 'The cell reported a rollout failure without a reason.',
   'versionDiff.none': 'none',
   'versionDiff.yes': 'yes',
   'versionDiff.no': 'no',

@@ -342,9 +342,9 @@ const prettyJson = computed(() => {
     return null
   }
 })
-async function copyText(text: string, what: string) {
+async function copyText(text: string, base64 = false) {
   await copy(text, {
-    success: t(what === 'value' ? 'kvDetail.valueCopied' : 'kvDetail.base64Copied'),
+    success: t(base64 ? 'kvDetail.base64Copied' : 'kvDetail.valueCopied'),
   })
 }
 function downloadValue() {
@@ -799,9 +799,9 @@ watch([activeCell, nsId], () => {
         <div class="dlg-acts" style="flex-wrap: wrap">
           <UiButton v-if="viewing.state === 'stalled' || viewing.state === 'error'" variant="secondary" @click="viewKey(viewing.key)">{{ t('common.retry') }}</UiButton>
           <template v-if="viewing.state === 'ready'">
-            <UiButton v-if="viewing.text !== null" variant="secondary" @click="copyText(viewing.text!, 'value')"><UiIcon name="copy" :size="13" />{{ t('kvDetail.viewer.copyValue') }}</UiButton>
+            <UiButton v-if="viewing.text !== null" variant="secondary" @click="copyText(viewing.text!)"><UiIcon name="copy" :size="13" />{{ t('kvDetail.viewer.copyValue') }}</UiButton>
             <template v-else>
-              <UiButton variant="secondary" @click="copyText(viewing.base64!, 'base64 value')"><UiIcon name="copy" :size="13" />{{ t('kvDetail.viewer.copyBase64') }}</UiButton>
+              <UiButton variant="secondary" @click="copyText(viewing.base64!, true)"><UiIcon name="copy" :size="13" />{{ t('kvDetail.viewer.copyBase64') }}</UiButton>
               <UiButton variant="secondary" @click="downloadValue"><UiIcon name="download" :size="13" />{{ t('common.download') }}</UiButton>
             </template>
             <UiButton v-if="viewing.text !== null" variant="secondary" :disabled="!!viewing.editBlocked" :title="viewing.editBlocked ?? undefined" @click="openEdit">{{ t('common.edit') }}</UiButton>

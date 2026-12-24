@@ -190,7 +190,7 @@ const permissions = (b: BindingInfo) =>
             <td>
               <NuxtLink v-if="linkFor(b)" :to="linkFor(b)!" class="bind-res">{{ resourceLabel(b) }}</NuxtLink>
               <span v-else-if="listStateFor(b) === 'loading'" class="muted inline-row" style="font-size: 12.5px">{{ resourceLabel(b) }} <UiSkeleton width="60px" /></span>
-              <span v-else-if="listStateFor(b) === 'unavailable'" class="muted" style="font-size: 12.5px" :title="listErrorMessageFor(b)">{{ resourceLabel(b) }} — unavailable</span>
+              <span v-else-if="listStateFor(b) === 'unavailable'" class="muted" style="font-size: 12.5px" :title="listErrorMessageFor(b)">{{ resourceLabel(b) }} — {{ t('common.unavailable') }}</span>
               <span v-else class="mono" style="font-size: 12.5px">{{ resourceLabel(b) }}</span>
             </td>
             <td>

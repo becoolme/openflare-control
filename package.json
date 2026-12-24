@@ -80,6 +80,7 @@
   "lint-staged": {
     "*.{js,mjs,cjs,ts,mts,cts}": "eslint --fix --no-warn-ignored",
     "apps/console/app/**/*.vue": "node scripts/check-console-i18n.mjs",
+    "apps/console/app/utils/**/*.ts": "node scripts/check-console-i18n.mjs",
     "*": "prettier --write --ignore-unknown"
   },
   "pnpm": {

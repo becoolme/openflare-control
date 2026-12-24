@@ -1290,6 +1290,8 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'settings.edgePreflightOr': '或',
   'settings.edgePreflightAfter':
     '在 Flexible 模式下，Cloudflare 會透過明文 HTTP 連線到本主機，邊緣的 HTTPS 重新導向會無限迴圈 — 所有主機名稱都會中斷。請在確認前於 Cloudflare 控制台檢視 SSL/TLS → 概覽。',
+  'settings.edgeTlsModeFull': '完整',
+  'settings.edgeTlsModeFullStrict': '完整（嚴格）',
   'settings.switchEdgeMode': '切換邊緣模式',
   'settings.idleMinutes': '空閒 {minutes} 分鐘',
   'settings.scaleEnabledHint':
@@ -1513,6 +1515,8 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'kv.open': '開啟命名空間',
   'kv.delete': '刪除命名空間',
 
+  'kv.filteredCount': '{total} 個中的 {filtered} 個',
+
   'r2.title': 'R2 儲存桶',
   'r2.subtitle': '透過 [[r2_buckets]] 繫結的 S3 相容物件儲存。',
   'r2.create': '建立儲存桶',
@@ -1578,6 +1582,11 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'queues.createFailed': '建立失敗 — 該名稱可能已在此團隊中存在。',
   'queues.deleteTitle': '刪除 {name}？',
   'queues.deleteBody': '未投遞的訊息會遺失。此操作無法復原。',
+
+  'queues.created': '佇列已建立',
+  'queues.deleted': '佇列已刪除',
+  'queues.open': '開啟',
+  'queues.filteredCount': '{total} 個中的 {filtered} 個',
 
   'doUsage.title': 'Durable Object 用量',
   'doUsage.aria.metrics': 'Durable Object 用量指標',
@@ -3333,6 +3342,8 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'hosts.disk': '磁碟',
   'hosts.diskPerMount': '磁碟（按掛載點）',
 
+  'hosts.cpu': 'CPU',
+
   'doList.eyebrow': '儲存與資料庫',
   'doList.title': 'Durable Objects',
   'doList.subtitle': '在 Worker 設定中宣告和遷移類。',
@@ -3624,6 +3635,8 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'worker.cron.phase.failed': '失敗',
   'worker.cron.phase.expired': '已過期',
   'worker.cron.phase.pending': '待處理',
+
+  'worker.cron.run.outcome.ok': '成功',
 
   'worker.domains.invalidHostname': '請輸入有效主機名稱，例如 api.example.com',
   'worker.domains.attached': '主機名稱 {hostname} 已附加',
@@ -4780,6 +4793,24 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'workerVersionDiff.change': '變更項目',
   'workerVersionDiff.summary': '摘要',
   'workerVersionDiff.rawValues': '{label}：原始值',
+  'deployments.rolloutFailure.superseded.title': '已取代',
+  'deployments.rolloutFailure.superseded.detail': '此修訂版本在套用前已被較新的發佈取代。',
+  'deployments.rolloutFailure.superseded.next': '無需操作；較新的修訂版本是目前發佈。',
+  'deployments.rolloutFailure.rejected.title': '發佈被拒絕',
+  'deployments.rolloutFailure.rejected.detail': '單元拒絕了此修訂版本。',
+  'deployments.rolloutFailure.rejected.next': '查看單元報告的錯誤，然後重新部署或啟用先前版本。',
+  'deployments.rolloutFailure.partial.title': '發佈部分套用',
+  'deployments.rolloutFailure.partial.detail': '部分租戶套用了此修訂版本，部分租戶沒有。',
+  'deployments.rolloutFailure.partial.next': '請先查看失敗租戶的詳細資料再重試。',
+  'deployments.rolloutFailure.pending.title': '發佈待處理',
+  'deployments.rolloutFailure.pending.detail': '單元尚未拉取或確認此發佈。',
+  'deployments.rolloutFailure.pending.next':
+    '等待單元拉取並套用快照；如果一直處於待處理狀態，請檢查單元日誌。',
+  'deployments.rolloutFailure.expired.title': '發佈已過期',
+  'deployments.rolloutFailure.expired.detail': '單元在此發佈過期前未確認它。',
+  'deployments.rolloutFailure.expired.next': '檢查單元連線和日誌，然後重試部署或啟用。',
+  'deployments.rolloutFailure.notApplied': '單元尚未套用此修訂版本。',
+  'deployments.rolloutFailure.noReason': '單元報告了發佈失敗，但未提供原因。',
   'versionDiff.none': '無',
   'versionDiff.yes': '是',
   'versionDiff.no': '否',
