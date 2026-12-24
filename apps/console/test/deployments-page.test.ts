@@ -144,9 +144,60 @@ describe('worker deployments publications', () => {
     expect(consoleApiMock).toHaveBeenCalledWith(
       '/api/v1/cells/cell-1/publications?limit=50&workerId=team-1%3Aworker-a'
     )
-    expect(wrapper.text()).toContain('applied · rev 7')
+    expect(wrapper.text()).toContain('Live on all cells')
+    const row = wrapper.findAll('tbody tr').find((r) => r.text().includes('version-1'))!
+    const status = row.findAll('td')[4]!.find('span[title]')
+    expect(status.attributes('title')).toBe('rev 7')
     expect(wrapper.text()).toContain('ACTIVE')
     expect(wrapper.text()).not.toContain('LIVE')
+    expect(wrapper.text()).not.toContain('applied · rev')
+  })
+
+  it('renders plain rollout wording instead of internal ack statuses', async () => {
+    detail.value = {
+      ...workerDetail,
+      worker: { ...workerDetail.worker, activeVersionId: 'version-1' },
+      versions: [{ ...workerDetail.versions[0]!, status: 'ACTIVE', isActive: true }],
+    }
+    consoleApiMock.mockImplementation((path: string) => {
+      if (path.includes('/publications')) {
+        return Promise.resolve({
+          publications: [{ ...publication, ackStatus: 'PARTIAL' }],
+        })
+      }
+      return Promise.reject(new Error(`unexpected ${path}`))
+    })
+    const wrapper = mountPage()
+    await flush()
+    const row = wrapper.findAll('tbody tr').find((r) => r.text().includes('version-1'))!
+    expect(row.text()).toContain('Rolling out — failures reported')
+    expect(row.text()).not.toContain('partial')
+    consoleApiMock.mockImplementation((path: string) => {
+      if (path.includes('/publications')) {
+        return Promise.resolve({
+          publications: [{ ...publication, ackStatus: 'PENDING' }],
+        })
+      }
+      return Promise.reject(new Error(`unexpected ${path}`))
+    })
+    const pending = mountPage()
+    await flush()
+    const pendingRow = pending.findAll('tbody tr').find((r) => r.text().includes('version-1'))!
+    expect(pendingRow.text()).toContain('Rolling out…')
+    expect(pendingRow.text()).not.toContain('pending')
+    consoleApiMock.mockImplementation((path: string) => {
+      if (path.includes('/publications')) {
+        return Promise.resolve({
+          publications: [{ ...publication, ackStatus: 'REJECTED' }],
+        })
+      }
+      return Promise.reject(new Error(`unexpected ${path}`))
+    })
+    const rejected = mountPage()
+    await flush()
+    const rejectedRow = rejected.findAll('tbody tr').find((r) => r.text().includes('version-1'))!
+    expect(rejectedRow.text()).toContain('Rollout rejected')
+    expect(rejectedRow.text()).not.toContain('rejected ·')
   })
 
   it('shows version and creator names before their copyable IDs', async () => {
@@ -260,6 +311,64 @@ describe('worker deployments publications', () => {
     expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
     expect(refreshDetail).toHaveBeenCalled()
     expect(publicationCalls()).toBe(4)
+  })
+
+  it('offers a rollback row action whose confirm names the current and target versions', async () => {
+    detail.value = {
+      ...workerDetail,
+      worker: { ...workerDetail.worker, activeVersionId: 'version-2' },
+      versions: [
+        {
+          versionId: 'version-2',
+          status: 'ACTIVE',
+          isActive: true,
+          createdAt: '2026-01-02T00:00:00.000Z',
+        },
+        {
+          versionId: 'version-1',
+          status: 'SUPERSEDED',
+          isActive: false,
+          createdAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+    }
+    consoleApiMock.mockImplementation((path: string) => {
+      if (path.includes('/publications')) return Promise.resolve({ publications: [publication] })
+      if (path.includes('/activate')) return Promise.resolve({ activated: true })
+      return Promise.reject(new Error(`unexpected ${path}`))
+    })
+    const wrapper = mountPage()
+    await flush()
+    const rows = wrapper.findAll('tbody tr')
+    const activeRow = rows.find((row) => row.text().includes('version-2'))!
+    const inactiveRow = rows.find((row) => row.text().includes('version-1'))!
+    expect(
+      activeRow.findAll('button').some((button) => button.text() === 'Roll back to this version')
+    ).toBe(false)
+    const rollback = inactiveRow
+      .findAll('button')
+      .find((button) => button.text() === 'Roll back to this version')!
+    expect(rollback).toBeDefined()
+    await rollback.trigger('click')
+    await flush()
+    expect(consoleApiMock.mock.calls.some(([path]) => String(path).includes('/activate'))).toBe(
+      false
+    )
+    const dialog = wrapper.get('[role="alertdialog"]')
+    expect(dialog.text()).toContain('Roll back to version version-1?')
+    expect(dialog.text()).toContain('currently-serving version version-2')
+    expect(dialog.text()).toContain('version-1')
+    await dialog
+      .findAll('button')
+      .find((button) => button.text() === 'Roll back')!
+      .trigger('click')
+    await flush()
+    const activation = consoleApiMock.mock.calls.find(([path]) =>
+      String(path).includes('/activate')
+    )
+    expect(activation).toBeTruthy()
+    expect(activation![0]).toContain('version-1')
+    expect(successMock).toHaveBeenCalledWith('worker-a rolled back to version-1')
   })
 
   it('does not poll terminal publication states', async () => {

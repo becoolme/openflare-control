@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import { useI18n } from '~/composables/useI18n'
+import { useCopy } from '~/composables/useCopy'
 import { logVolumeInterval, type LogVolumeWindow } from '~/utils/logVolume'
 import LogVolumeChart from './LogVolumeChart.vue'
 
@@ -61,7 +63,8 @@ type LogPageResult =
  *  and the invocation drawer) to one worker, as the worker Logs tab does; the
  *  Workers and Apps filters are then hidden and their URL values ignored. */
 const props = defineProps<{ lockedWorkerId?: string; title?: string }>()
-const { t, locale } = useI18n()
+const { t } = useI18n()
+const { copy } = useCopy()
 const route = useRoute()
 const router = useRouter()
 const { activeTeam } = useTeamSelection()
@@ -72,6 +75,7 @@ const keys = [
   'workers',
   'apps',
   'level',
+  'path',
   'kind',
   'status',
   'trigger',
@@ -81,11 +85,13 @@ const keys = [
   'until',
   'where',
 ] as const
+const LOG_LEVELS = ['debug', 'info', 'warn', 'error'] as const
 const form = reactive({
   q: '',
   workers: '',
   apps: '',
   level: '',
+  path: '',
   kind: '',
   status: '',
   trigger: '',
@@ -95,6 +101,14 @@ const form = reactive({
   until: '',
   where: '',
 })
+const advancedOpen = ref(Boolean(route.query.where))
+function onAdvancedToggle(event: Event) {
+  advancedOpen.value = (event.target as HTMLDetailsElement).open
+}
+function pickField(key: string) {
+  advancedOpen.value = true
+  form.where = `fields.${key} = `
+}
 /** `<input type="datetime-local">` holds local wall-clock minutes, which is
  *  also how Date.parse reads them back. */
 const toLocalInput = (raw: string) => {
@@ -110,6 +124,7 @@ const readForm = () => {
     const value = typeof raw === 'string' ? raw : ''
     form[key] = key === 'since' || key === 'until' ? toLocalInput(value) : value
   }
+  if (form.where) advancedOpen.value = true
 }
 watch(() => route.query, readForm, { immediate: true, deep: true })
 
@@ -149,7 +164,6 @@ const drawer = ref<{ invocationId: string; logs: LogRow[] } | null>(null)
 const drawerPending = ref(false)
 const drawerError = ref('')
 const bodyCopied = ref(false)
-const bodyCopyError = ref(false)
 let bodyCopyTimer: ReturnType<typeof setTimeout> | undefined
 
 /* Sequence guards: a slow response for an older filter (or an older drawer
@@ -312,7 +326,6 @@ async function setView(value: string) {
 }
 async function loadInvocation(invocationId: string) {
   bodyCopied.value = false
-  bodyCopyError.value = false
   const seq = ++drawerSeq
   drawerError.value = ''
   drawer.value = { invocationId, logs: [] }
@@ -663,16 +676,10 @@ async function copyRequestBody() {
   const text = requestBodyView.value?.text
   if (!text) return
   bodyCopied.value = false
-  bodyCopyError.value = false
-  try {
-    await navigator.clipboard.writeText(text)
-    bodyCopied.value = true
-    if (bodyCopyTimer) clearTimeout(bodyCopyTimer)
-    bodyCopyTimer = setTimeout(() => (bodyCopied.value = false), 3000)
-  } catch {
-    bodyCopied.value = false
-    bodyCopyError.value = true
-  }
+  if (!(await copy(text))) return
+  bodyCopied.value = true
+  if (bodyCopyTimer) clearTimeout(bodyCopyTimer)
+  bodyCopyTimer = setTimeout(() => (bodyCopied.value = false), 3000)
 }
 
 function requestTarget(url: string | null) {
@@ -684,7 +691,7 @@ function requestTarget(url: string | null) {
     return url
   }
 }
-const fmt = (ms: number) => new Date(ms).toLocaleString(locale.value)
+const fmt = (ms: number) => formatDate(ms)
 const hint = computed(() => t('logsExplorer.ipHint'))
 const metaOf = (row: LogRow | InvocationRow) =>
   [
@@ -774,9 +781,15 @@ const timelineMetaOf = (row: LogRow) => {
       />
       <UiSelect v-model="form.level" :aria-label="t('logsExplorer.level')"
         ><option value="">{{ t('logsExplorer.allLevels') }}</option
-        ><option>debug</option><option>info</option><option>warn</option
-        ><option>error</option></UiSelect
+        ><option v-for="level in LOG_LEVELS" :key="level" :value="level">{{
+          t('common.logLevel.' + level)
+        }}</option></UiSelect
       >
+      <input
+        v-model="form.path"
+        :placeholder="t('logsExplorer.pathPlaceholder')"
+        :aria-label="t('logsExplorer.path')"
+      />
       <UiSelect v-model="form.kind" :aria-label="t('ops.kind')"
         ><option value="">{{ t('ops.allKinds') }}</option
         ><option>log</option><option>exception</option><option>outcome</option><option>cron</option
@@ -805,12 +818,15 @@ const timelineMetaOf = (row: LogRow) => {
       />
       <input v-model="form.since" type="datetime-local" :aria-label="t('ops.since')" />
       <input v-model="form.until" type="datetime-local" :aria-label="t('ops.until')" />
-      <input
-        v-model="form.where"
-        class="logs-where"
-        placeholder="where: fields.cacheStatus = HIT"
-        :aria-label="t('logsExplorer.whereClause')"
-      />
+      <details class="logs-advanced" :open="advancedOpen" @toggle="onAdvancedToggle">
+        <summary>{{ t('logsExplorer.advanced') }}</summary>
+        <input
+          v-model="form.where"
+          class="logs-where"
+          :placeholder="t('logsExplorer.wherePlaceholder')"
+          :aria-label="t('logsExplorer.whereClause')"
+        />
+      </details>
       <UiButton type="submit">{{ t('common.apply') }}</UiButton>
     </form>
     <p
@@ -1071,7 +1087,7 @@ const timelineMetaOf = (row: LogRow) => {
               padding: 3px 8px;
               font-size: 11px;
             "
-            @click="form.where = `fields.${key} = `"
+            @click="pickField(key)"
             >fields.{{ key }}</button
           >
           <UiSkeleton v-if="fieldsState === 'pending'" :lines="3" style="width: 100%" />
@@ -1185,12 +1201,9 @@ const timelineMetaOf = (row: LogRow) => {
                 {{ t('logsExplorer.requestBody.bytes', { count: requestBodyView.size }) }}</template
               >
             </span>
-            <span v-if="bodyCopyError" role="alert" style="color: var(--err); margin-left: auto">{{
-              t('logsExplorer.requestBody.copyFailed')
-            }}</span>
             <UiButton
               v-if="requestBodyView.state === 'captured'"
-              :style="bodyCopyError ? undefined : 'margin-left: auto'"
+              style="margin-left: auto"
               size="sm"
               variant="secondary"
               @click="copyRequestBody"
@@ -1323,13 +1336,20 @@ const timelineMetaOf = (row: LogRow) => {
 .logs-layout > * {
   min-width: 0;
 }
-.logs-where {
+.logs-advanced {
+  grid-column: 1 / -1;
   min-width: 0;
 }
-@media (min-width: 420px) {
-  .logs-where {
-    grid-column: span 2;
-  }
+.logs-advanced summary {
+  cursor: pointer;
+  color: var(--t2);
+  font-size: 12px;
+  user-select: none;
+}
+.logs-advanced .logs-where {
+  width: 100%;
+  min-width: 0;
+  margin-top: 6px;
 }
 @media (max-width: 900px) {
   .logs-layout {

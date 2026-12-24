@@ -11,7 +11,7 @@ const props = defineProps<{
   busy: boolean
 }>()
 const emit = defineEmits<{ dirty: [dirty: boolean] }>()
-const { t } = useI18n()
+const { t, plural } = useI18n()
 const routingOptions = computed(() =>
   (['BINDING_ONLY', 'ASSETS_FIRST', 'WORKER_FIRST'] as const).map((value) => ({
     value,
@@ -185,10 +185,7 @@ const excludedSummary = computed(() => {
   const shown = excludedPaths.value.slice(0, 3).join(', ')
   const paths =
     count > 3 ? t('workerAssets.excludedMore', { paths: shown, count: count - 3 }) : shown
-  return t(count === 1 ? 'workerAssets.excludedOne' : 'workerAssets.excludedMany', {
-    count,
-    paths,
-  })
+  return plural('workerAssets.excluded', count, { paths })
 })
 function selectDirectory(event: Event) {
   error.value = ''

@@ -1,6 +1,7 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import Num from '../app/components/ui/Num.vue'
+import { useI18n } from '../app/composables/useI18n'
 import {
   durationParts,
   exactBytes,
@@ -8,7 +9,9 @@ import {
   exactDuration,
   formatBytes,
   formatCount,
+  formatDate,
   formatDuration,
+  formatNumber,
   formatSampleInterval,
 } from '../app/utils/format'
 
@@ -135,5 +138,58 @@ describe('UiNum', () => {
   it('omits the tooltip when the compact value is already exact', () => {
     expect(mount(Num, { props: { value: 85 } }).attributes('title')).toBeUndefined()
     expect(mount(Num, { props: { value: null } }).text()).toBe('—')
+  })
+})
+
+describe('active-locale formatting', () => {
+  it('formats dates, numbers, bytes and durations in the selected locale', () => {
+    useI18n().setLocale('zh-CN')
+    try {
+      const when = new Date(2026, 0, 15, 8, 5, 30)
+      const zhDate = formatDate(when)
+      expect(zhDate).toBe(
+        new Intl.DateTimeFormat('zh-CN', {
+          year: 'numeric',
+          month: 'numeric',
+          day: 'numeric',
+          hour: 'numeric',
+          minute: '2-digit',
+          second: '2-digit',
+        }).format(when)
+      )
+      // zh-CN orders the date year-first and uses a 24-hour clock; a formatter
+      // pinned to en would render the month first with AM/PM.
+      expect(zhDate).not.toBe(
+        new Intl.DateTimeFormat('en', {
+          year: 'numeric',
+          month: 'numeric',
+          day: 'numeric',
+          hour: 'numeric',
+          minute: '2-digit',
+          second: '2-digit',
+        }).format(when)
+      )
+      expect(formatNumber(1234.5)).toBe(new Intl.NumberFormat('zh-CN').format(1234.5))
+      expect(formatCount(12_345)).toBe(
+        new Intl.NumberFormat('zh-CN', {
+          notation: 'compact',
+          maximumSignificantDigits: 3,
+        }).format(12_345)
+      )
+      // Duration units localize: minutes use the Chinese unit (\u5206\u949f), not min.
+      expect(formatDuration(1_389_730)).toContain('\u5206\u949f')
+      expect(formatDuration(1_389_730)).not.toContain('min')
+      expect(formatBytes(2048)).toContain('KiB')
+    } finally {
+      useI18n().setLocale('en')
+    }
+  })
+
+  it('returns to the en compact forms when the locale switches back', () => {
+    useI18n().setLocale('zh-CN')
+    formatDuration(1_389_730)
+    useI18n().setLocale('en')
+    expect(formatDuration(1_389_730)).toBe('23.2 min')
+    expect(formatCount(12_345)).toBe('12.3K')
   })
 })

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 /** The signed-in principal's second factors: passkeys and an authenticator
  *  app (TOTP), plus the recovery codes issued with the first of them. Adding
  *  either asks for the sign-in password again; removing one, or issuing new
@@ -40,9 +41,8 @@ type Gated =
   | { kind: 'remove-passkey'; passkey: PasskeyItem }
 
 const { principal, legacyBasicAuth, enrollmentRequired, refresh: refreshAuth } = useConsoleAuth()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const { copy } = useCopy()
-const toasts = useToasts()
 const status = ref<MfaStatus | null>(null)
 const enrollment = ref<Enrollment | null>(null)
 const issued = ref<string[]>([])
@@ -310,18 +310,13 @@ function submitGated() {
 
 const codesText = () => issued.value.join('\n') + '\n'
 async function copyCodes() {
-  try {
-    await navigator.clipboard.writeText(codesText())
-    toasts.ok(t('twoFactor.codesCopied'))
-  } catch {
-    toasts.err(t('common.copyFailed'))
-  }
+  await copy(codesText(), { success: t('twoFactor.codesCopied') })
 }
 function downloadCodes() {
   const who = principal.value?.login ?? 'console'
   downloadText(`openflare-recovery-codes-${who}.txt`, codesText(), 'text/plain')
 }
-const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString(locale.value) : '—')
+const since = (iso: string | null) => (iso ? formatDate(iso) : '—')
 const proofLabel = computed<Record<ProofMethod, string>>(() => ({
   passkey: t('twoFactor.method.passkey'),
   totp: t('twoFactor.method.totp'),

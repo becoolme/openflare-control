@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { usePendingPurges } from '~/composables/usePendingPurges'
 import { useI18n } from '~/composables/useI18n'
@@ -42,7 +43,7 @@ definePageMeta({
     { label: paramText(r.params.bucket), dynamic: true },
   ],
 })
-const { t } = useI18n()
+const { t, plural } = useI18n()
 const route = useRoute()
 const bucket = computed(() => String((route.params as { bucket?: string }).bucket))
 /** Folder prefix. Keys may hold empty segments (`a//b`, a leading `/`) that
@@ -586,24 +587,21 @@ async function submitUpload() {
   if (written.length) {
     statsChangedAt.value = Date.now()
     toasts.ok(
-      t(written.length === 1 ? 'r2Objects.objectWrittenOne' : 'r2Objects.objectWrittenMany', {
+      plural('r2Objects.objectWritten', written.length, {
         key: written[0] ?? '',
-        count: written.length,
       })
     )
   }
   if (pending.length)
     toasts.ok(
-      t(pending.length === 1 ? 'r2Objects.uploadPendingOne' : 'r2Objects.uploadPendingMany', {
+      plural('r2Objects.uploadPending', pending.length, {
         key: pending[0] ?? '',
-        count: pending.length,
       })
     )
   if (unknown.length)
     toasts.err(
-      t(unknown.length === 1 ? 'r2Objects.uploadUnknownOne' : 'r2Objects.uploadUnknownMany', {
+      plural('r2Objects.uploadUnknown', unknown.length, {
         key: unknown[0] ?? '',
-        count: unknown.length,
       })
     )
   const hasPending = uploadItems.value.some((i) => i.status === 'pending')
@@ -1099,9 +1097,8 @@ async function submitDelete() {
   }
   if (allConfirmed) {
     toasts.ok(
-      t(keys.length === 1 ? 'r2Objects.objectDeletedOne' : 'r2Objects.objectDeletedMany', {
+      plural('r2Objects.objectDeleted', keys.length, {
         key: keys[0] ?? '',
-        count: keys.length,
       })
     )
     return
@@ -1163,9 +1160,10 @@ const deleteTitle = computed(() => {
     return t('r2Objects.deleteFolderTitle', {
       folder: r2RelativeName(req.folder, prefixPath.value),
     })
-  return t(req.keys.length === 1 ? 'r2Objects.deleteObjectTitle' : 'r2Objects.deleteObjectsTitle', {
-    count: req.keys.length,
-  })
+  return plural(
+    { one: 'r2Objects.deleteObjectTitle', other: 'r2Objects.deleteObjectsTitle' },
+    req.keys.length
+  )
 })
 /** The destructive action is named on the button, not a bare "Delete":
  *  a folder delete wipes every key under the prefix. Single-object deletes
@@ -1489,7 +1487,7 @@ const publicObjectLinks = computed(() => {
                 ><time
                   v-if="o.uploaded"
                   :datetime="o.uploaded"
-                  :title="new Date(o.uploaded).toLocaleString()"
+                  :title="formatDate(o.uploaded)"
                   >{{ relativeAge(o.uploaded) }}</time
                 ><span v-else>—</span></td
               >
@@ -1730,7 +1728,7 @@ const publicObjectLinks = computed(() => {
           >
           <template v-if="viewing.meta?.uploaded"
             ><dt>{{ t('r2Objects.viewer.uploaded') }}</dt
-            ><dd>{{ new Date(viewing.meta.uploaded).toLocaleString() }}</dd></template
+            ><dd>{{ formatDate(viewing.meta.uploaded) }}</dd></template
           >
           <template v-for="[k, v] in viewHttpMeta" :key="'h:' + k"
             ><dt>{{ k }}</dt
@@ -1778,15 +1776,11 @@ const publicObjectLinks = computed(() => {
           <p class="muted" style="font-size: 13px; margin: 0">
             {{
               confirmDelete.keys.length
-                ? t(
+                ? plural(
                     confirmDelete.capped
-                      ? confirmDelete.keys.length === 1
-                        ? 'r2Objects.delete.folderFirstOne'
-                        : 'r2Objects.delete.folderFirstMany'
-                      : confirmDelete.keys.length === 1
-                        ? 'r2Objects.delete.folderCountOne'
-                        : 'r2Objects.delete.folderCountMany',
-                    { count: confirmDelete.keys.length }
+                      ? 'r2Objects.delete.folderFirst'
+                      : 'r2Objects.delete.folderCount',
+                    confirmDelete.keys.length
                   )
                 : t('r2Objects.delete.folderNoneBefore')
             }}
@@ -1833,10 +1827,12 @@ const publicObjectLinks = computed(() => {
           class="dlg-hint"
           style="margin: 0"
         >{{
-          t(
-            confirmDelete.keys.length === 1
-              ? 'r2Objects.delete.permanentHintOne'
-              : 'r2Objects.delete.permanentHint'
+          plural(
+            {
+              one: 'r2Objects.delete.permanentHintOne',
+              other: 'r2Objects.delete.permanentHint',
+            },
+            confirmDelete.keys.length
           )
         }}</p>
         <div class="dlg-acts">

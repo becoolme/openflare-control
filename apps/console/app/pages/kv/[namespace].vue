@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import { usePendingPurges } from '~/composables/usePendingPurges'
 import { useI18n } from '~/composables/useI18n'
+import { useCopy } from '~/composables/useCopy'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { paramText } from '~/utils/routeParam'
 import { statusLabel } from '~/utils/statusLabel'
@@ -13,12 +15,13 @@ definePageMeta({
   nav: 'KV',
   crumbs: (r) => [{ label: 'storage', to: '/storage' }, { label: 'kv', to: '/kv' }, { label: paramText(r.params.namespace), dynamic: true }],
 })
-const { t } = useI18n()
+const { t, plural } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const nsId = computed(() => String((route.params as { namespace?: string }).namespace))
 const { activeCell } = useCellSelection()
 const toasts = useToasts()
+const { copy } = useCopy()
 /* one runner per operation kind: useAction drops a run while its own
  * previous run is pending, so a shared runner silently swallowed e.g. a
  * second delete while a write was in flight */
@@ -54,7 +57,7 @@ async function resolveNs() {
 watch([activeCell, nsId], () => void resolveNs(), { immediate: true })
 const createdAt = computed(() => {
   const at = ns.value?.createdAt ? new Date(ns.value.createdAt) : null
-  return at && !Number.isNaN(at.getTime()) ? at.toLocaleString() : null
+  return at && !Number.isNaN(at.getTime()) ? formatDate(at) : null
 })
 
 /* op runner: submit + poll, surface the real terminal state */
@@ -189,7 +192,7 @@ function formatMetadata(value: unknown) {
   return value === undefined || value === null ? null : JSON.stringify(value)
 }
 function formatExpiration(seconds?: number | null) {
-  return seconds ? new Date(seconds * 1000).toLocaleString() : '—'
+  return seconds ? formatDate(seconds * 1000) : '—'
 }
 
 /* selection + delete selected */
@@ -203,8 +206,7 @@ function toggleAll(on: boolean) {
 }
 const confirmSelected = ref(false)
 function keyCount(n: number, verb: 'written' | 'deleted') {
-  const key = `kvDetail.count.${verb}.${n === 1 ? 'one' : 'many'}`
-  return t(key, { count: n })
+  return plural(`kvDetail.count.${verb}`, n)
 }
 const BULK_LIMIT = 1000
 async function submitDeleteSelected() {
@@ -341,12 +343,9 @@ const prettyJson = computed(() => {
   }
 })
 async function copyText(text: string, what: string) {
-  try {
-    await navigator.clipboard.writeText(text)
-    toasts.ok(t(what === 'value' ? 'kvDetail.valueCopied' : 'kvDetail.base64Copied'))
-  } catch {
-    toasts.err(t('common.copyFailed'))
-  }
+  await copy(text, {
+    success: t(what === 'value' ? 'kvDetail.valueCopied' : 'kvDetail.base64Copied'),
+  })
 }
 function downloadValue() {
   const v = viewing.value
@@ -607,12 +606,7 @@ async function submitDeleteKey() {
 /* namespace */
 async function copyId() {
   if (!ns.value) return
-  try {
-    await navigator.clipboard.writeText(ns.value.namespaceId)
-    toasts.ok(t('kvDetail.namespaceIdCopied'))
-  } catch {
-    toasts.err(t('common.copyFailed'))
-  }
+  await copy(ns.value.namespaceId, { success: t('kvDetail.namespaceIdCopied') })
 }
 const confirmNsDelete = ref(false)
 const purges = usePendingPurges('kv')
@@ -774,7 +768,7 @@ watch([activeCell, nsId], () => {
                   statusLabel('operation', o.status).label
                 }}</UiBadge>
               </td>
-              <td class="sm">{{ new Date(o.createdAt).toLocaleString() }}</td>
+              <td class="sm">{{ formatDate(o.createdAt) }}</td>
               <td class="sm" style="overflow-wrap: anywhere">{{ o.error ?? '—' }}</td>
             </tr>
           </tbody>
@@ -798,7 +792,7 @@ watch([activeCell, nsId], () => {
           </template>
           <dl class="dlg-meta">
             <dt>{{ t('kvDetail.viewer.size') }}</dt><dd><UiNum :value="viewing.bytes?.length" kind="bytes" /></dd>
-            <dt>{{ t('kvDetail.viewer.expires') }}</dt><dd>{{ viewing.expiresAtMs ? new Date(viewing.expiresAtMs).toLocaleString() : t('kvDetail.viewer.never') }}</dd>
+            <dt>{{ t('kvDetail.viewer.expires') }}</dt><dd>{{ viewing.expiresAtMs ? formatDate(viewing.expiresAtMs) : t('kvDetail.viewer.never') }}</dd>
             <template v-if="viewing.hasMetadata"><dt>{{ t('kvDetail.viewer.metadata') }}</dt><dd><pre class="mono" style="margin: 0; white-space: pre-wrap">{{ JSON.stringify(viewing.metadata, null, 2) }}</pre></dd></template>
           </dl>
         </template>
@@ -835,7 +829,7 @@ watch([activeCell, nsId], () => {
           :aria-label="t('kvDetail.bulk.confirmLabel')"
           style="font-size: 12.5px"
         >
-          {{ t(bulkDeleteCount === 1 ? 'kvDetail.bulk.confirmOne' : 'kvDetail.bulk.confirmMany', { count: bulkDeleteCount }) }}
+          {{ plural('kvDetail.bulk.confirm', bulkDeleteCount) }}
         </div>
         <div class="dlg-acts">
           <template v-if="confirmBulkDelete && bulkMode === 'delete'">
@@ -885,7 +879,7 @@ watch([activeCell, nsId], () => {
 
     <!-- delete selected confirm -->
     <UiDialog :open="confirmSelected" width="400px" alert :static="bulkAction.pending.value" @close="!bulkAction.pending.value && (confirmSelected = false)">
-      <template #title>{{ t(selected.length === 1 ? 'kvDetail.deleteSelected.titleOne' : 'kvDetail.deleteSelected.titleMany', { count: selected.length }) }}</template>
+      <template #title>{{ plural('kvDetail.deleteSelected.title', selected.length) }}</template>
       <div class="dlg-body">
         <p class="muted" style="font-size: 13px; margin: 0">{{ t('kvDetail.deleteSelected.body') }}</p>
         <div class="dlg-acts">

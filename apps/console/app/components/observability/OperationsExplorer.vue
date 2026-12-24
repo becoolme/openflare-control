@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import { useI18n } from '~/composables/useI18n'
 import { statusLabel } from '~/utils/statusLabel'
 
@@ -18,7 +19,7 @@ interface OperationRow {
   target: Record<string, unknown> | null
 }
 
-const { t } = useI18n()
+const { t, plural } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const { activeTeam } = useTeamSelection()
@@ -90,6 +91,8 @@ const pending = ref(false)
 const error = ref('')
 const errorContext = ref<'refresh' | 'older' | null>(null)
 const loadedOlder = ref(false)
+const expandedError = ref<string | null>(null)
+const toggleError = (id: string) => (expandedError.value = expandedError.value === id ? null : id)
 
 let requestSeq = 0
 
@@ -187,6 +190,7 @@ watch(
     // Rows of the previous filter must not pass for the new one's result.
     operations.value = []
     nextCursor.value = null
+    expandedError.value = null
     void load()
   },
   { immediate: true }
@@ -205,7 +209,7 @@ onBeforeUnmount(() => {
   if (timer) clearInterval(timer)
 })
 
-const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : '—')
+const fmt = (iso: string | null) => (iso ? formatDate(iso) : '—')
 const latency = (ms: number | null) => {
   if (ms == null) return '—'
   if (ms < 1000) return `${ms} ms`
@@ -242,17 +246,17 @@ const targetText = (row: OperationRow) => {
       : t('ops.target.keysTruncated', { keys: keys.slice(0, 3).join(', '), remaining: total - 3 })
   }
   if (typeof target.messageCount === 'number')
-    return t(target.messageCount === 1 ? 'ops.target.messageOne' : 'ops.target.messages', {
-      count: target.messageCount,
-    })
+    return plural(
+      { one: 'ops.target.messageOne', other: 'ops.target.messages' },
+      target.messageCount
+    )
   if (typeof target.migrationCount === 'number')
-    return t(target.migrationCount === 1 ? 'ops.target.migrationOne' : 'ops.target.migrations', {
-      count: target.migrationCount,
-    })
+    return plural(
+      { one: 'ops.target.migrationOne', other: 'ops.target.migrations' },
+      target.migrationCount
+    )
   if (typeof target.tableCount === 'number')
-    return t(target.tableCount === 1 ? 'ops.target.tableOne' : 'ops.target.tables', {
-      count: target.tableCount,
-    })
+    return plural({ one: 'ops.target.tableOne', other: 'ops.target.tables' }, target.tableCount)
   return '—'
 }
 const resourceText = (row: OperationRow) =>
@@ -395,54 +399,70 @@ const resourceText = (row: OperationRow) =>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="row in operations" :key="row.id">
-              <td class="mono" style="white-space: nowrap">{{ fmt(row.createdAt) }}</td>
-              <td>
-                <div style="display: flex; align-items: center; gap: 6px">
-                  <UiBadge tone="info">{{ resourceTypeText(row.resource.type) }}</UiBadge>
-                  <span style="font-size: 12px">{{ resourceText(row) }}</span>
-                </div>
-                <div class="mono dim" style="font-size: 11px">
-                  {{ row.teamId || t('ops.unknownTeam') }} · {{ row.cellId }}
-                </div>
-              </td>
-              <td class="sm">{{ kindText(row.kind) }}</td>
-              <td
-                ><UiBadge :tone="statusTone(row.status)" dot>{{
-                  statusText(row.status)
-                }}</UiBadge></td
+            <template v-for="row in operations" :key="row.id">
+              <tr>
+                <td class="mono" style="white-space: nowrap">{{ fmt(row.createdAt) }}</td>
+                <td>
+                  <div style="display: flex; align-items: center; gap: 6px">
+                    <UiBadge tone="info">{{ resourceTypeText(row.resource.type) }}</UiBadge>
+                    <span style="font-size: 12px">{{ resourceText(row) }}</span>
+                  </div>
+                  <div class="mono dim" style="font-size: 11px">
+                    {{ row.teamId || t('ops.unknownTeam') }} · {{ row.cellId }}
+                  </div>
+                </td>
+                <td class="sm">{{ kindText(row.kind) }}</td>
+                <td
+                  ><UiBadge :tone="statusTone(row.status)" dot>{{
+                    statusText(row.status)
+                  }}</UiBadge></td
+                >
+                <td class="mono">{{ latency(row.latencyMs) }}</td>
+                <td
+                  class="mono"
+                  style="
+                    max-width: 220px;
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                    white-space: nowrap;
+                    font-size: 12px;
+                  "
+                  :title="targetText(row)"
+                  >{{ targetText(row) }}</td
+                >
+                <td style="max-width: 180px" :title="submitterTitle(row)">
+                  <div style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">
+                    {{ submitterText(row) }}
+                  </div>
+                </td>
+                <td class="muted" style="max-width: 260px">
+                  <button
+                    v-if="row.error"
+                    type="button"
+                    class="ops-error-toggle"
+                    :aria-expanded="expandedError === row.id"
+                    :aria-controls="expandedError === row.id ? `ops-error-${row.id}` : undefined"
+                    :title="expandedError === row.id ? undefined : row.error"
+                    @click="toggleError(row.id)"
+                  >
+                    <span>{{ row.error }}</span>
+                    <span class="sr-only">{{
+                      expandedError === row.id ? t('ops.errorCollapse') : t('ops.errorExpand')
+                    }}</span>
+                  </button>
+                  <template v-else>—</template>
+                </td>
+              </tr>
+              <tr
+                v-if="row.error && expandedError === row.id"
+                :id="`ops-error-${row.id}`"
+                class="ops-error-detail"
               >
-              <td class="mono">{{ latency(row.latencyMs) }}</td>
-              <td
-                class="mono"
-                style="
-                  max-width: 220px;
-                  overflow: hidden;
-                  text-overflow: ellipsis;
-                  white-space: nowrap;
-                  font-size: 12px;
-                "
-                :title="targetText(row)"
-                >{{ targetText(row) }}</td
-              >
-              <td style="max-width: 180px" :title="submitterTitle(row)">
-                <div style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">
-                  {{ submitterText(row) }}
-                </div>
-              </td>
-              <td
-                class="muted"
-                style="
-                  max-width: 260px;
-                  overflow: hidden;
-                  text-overflow: ellipsis;
-                  white-space: nowrap;
-                  font-size: 12px;
-                "
-                :title="row.error || undefined"
-                >{{ row.error || '—' }}</td
-              >
-            </tr>
+                <td colspan="8">
+                  <pre class="mono">{{ row.error }}</pre>
+                </td>
+              </tr>
+            </template>
             <UiSkeletonRows
               v-if="pending && !operations.length"
               :cols="8"
@@ -490,5 +510,38 @@ const resourceText = (row: OperationRow) =>
   margin: 0;
   color: var(--err);
   font-size: 12.5px;
+}
+.ops-error-toggle {
+  display: block;
+  max-width: 260px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.ops-error-toggle > span:first-child {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ops-error-toggle:hover > span:first-child,
+.ops-error-toggle:focus-visible > span:first-child {
+  text-decoration: underline;
+}
+.ops-error-detail td {
+  padding: 10px 14px;
+  background: var(--s2);
+}
+.ops-error-detail pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  color: var(--t1);
 }
 </style>

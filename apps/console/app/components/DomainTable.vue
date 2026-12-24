@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 /**
  * Shared hostname/domain table for Workers and standalone apps. The page or
  * wrapper owns fetching, validation and mutations; this component renders the
@@ -13,6 +14,7 @@ import UiIconButton from './ui/IconButton.vue'
 import UiSkeleton from './ui/Skeleton.vue'
 import type { DnsProgress } from '~/composables/useCloudflareDns'
 import { useI18n } from '~/composables/useI18n'
+import { useCopy } from '~/composables/useCopy'
 import type { DomainConnectState, DomainRow } from '~/utils/hostnames'
 import {
   domainConnectApplyUrl,
@@ -53,6 +55,7 @@ const emit = defineEmits<{
   copy: [hostname: string]
 }>()
 const { t } = useI18n()
+const { copy } = useCopy()
 const draft = defineModel<string>('draft', { default: '' })
 const isApp = computed(() => props.variant === 'app')
 const columnCount = computed(() => (isApp.value ? 3 : 4))
@@ -62,15 +65,11 @@ const hostnameErrorId = `domain-error-${useId()}`
 const confirmRemove = ref<string | null>(null)
 
 async function copyText(value: string) {
-  try {
-    await navigator.clipboard.writeText(value)
-    copied.value = value
-    setTimeout(() => {
-      if (copied.value === value) copied.value = null
-    }, 1500)
-  } catch {
-    /* clipboard unavailable — value stays selectable */
-  }
+  if (!(await copy(value))) return
+  copied.value = value
+  setTimeout(() => {
+    if (copied.value === value) copied.value = null
+  }, 1500)
 }
 async function copyRecordValue(value: string) {
   if (props.copyRecord) await props.copyRecord(value)
@@ -372,7 +371,7 @@ const hasUnlistedDefault = computed(
                   }}<template v-if="row.verificationExpiresAt">
                     {{
                       t('appDomains.validUntil', {
-                        date: new Date(row.verificationExpiresAt).toLocaleString(),
+                        date: formatDate(row.verificationExpiresAt),
                       })
                     }}</template
                   >
@@ -475,7 +474,7 @@ const hasUnlistedDefault = computed(
                         >{{ t('worker.hostnames.provesOwnership') }}
                         <template v-if="row.verificationExpiresAt">{{
                           t('worker.hostnames.validUntil', {
-                            date: new Date(row.verificationExpiresAt).toLocaleString(),
+                            date: formatDate(row.verificationExpiresAt),
                           })
                         }}</template></td
                       >

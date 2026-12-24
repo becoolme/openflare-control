@@ -4,6 +4,8 @@ import { ref } from 'vue'
 import UsersPage from '~/pages/users.vue'
 import UiBadge from '~/components/ui/Badge.vue'
 import UiButton from '~/components/ui/Button.vue'
+import UiErrorState from '~/components/ui/ErrorState.vue'
+import UiErrorInline from '~/components/ui/ErrorInline.vue'
 
 const { apiMock, toastOk, toastErr } = vi.hoisted(() => ({
   apiMock: vi.fn(),
@@ -107,7 +109,7 @@ function storageValues(storage: Storage) {
 async function mountPage() {
   const wrapper = mount(UsersPage, {
     global: {
-      components: { UiBadge, UiButton },
+      components: { UiBadge, UiButton, UiErrorState, UiErrorInline },
       stubs: { teleport: true },
     },
   })

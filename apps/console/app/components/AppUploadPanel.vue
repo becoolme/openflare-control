@@ -43,12 +43,12 @@ import {
   type StandaloneContainer,
   type StandaloneDeployment,
 } from '~/utils/standaloneContainers'
-import { formatBytes } from '~/utils/format'
+import { formatBytes, formatTime } from '~/utils/format'
 import { focusControlById, isFieldValidationStatus, serverErrorField } from '~/utils/formValidation'
 import I18nText from '~/components/I18nText.vue'
 import { useI18n } from '~/composables/useI18n'
 
-const { t, locale } = useI18n()
+const { t, plural } = useI18n()
 
 function oversizeMessage(bytes: number, maxBytes: number): string {
   return buildContextOversizeMessage(bytes, maxBytes, cliCommand.value, t)
@@ -608,7 +608,7 @@ const secretLabel = computed(
           <I18nText
             v-if="includeSecrets"
             keypath="appUpload.secretsIncluded"
-            :params="{ count: packed.secretFiles.length }"
+            :params="{ secretFiles: plural('appUpload.secretFiles', packed.secretFiles.length) }"
           >
             <template #files
               ><span class="mono">{{ secretLabel }}</span></template
@@ -617,7 +617,7 @@ const secretLabel = computed(
           <I18nText
             v-else
             keypath="appUpload.secretsExcluded"
-            :params="{ count: packed.secretFiles.length }"
+            :params="{ secretFiles: plural('appUpload.secretFiles', packed.secretFiles.length) }"
           >
             <template #files
               ><span class="mono">{{ secretLabel }}</span></template
@@ -803,7 +803,7 @@ const secretLabel = computed(
         <span>
           {{ pollError }}
           <span v-if="lastPollOkAt" class="muted">{{
-            t('appUpload.lastCheck', { time: new Date(lastPollOkAt).toLocaleTimeString(locale) })
+            t('appUpload.lastCheck', { time: formatTime(lastPollOkAt) })
           }}</span>
         </span>
         <UiButton

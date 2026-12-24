@@ -20,7 +20,12 @@ import {
 import { publishCellInput } from '../../admin/publications.js'
 import { analyticsQueryInput } from '../../admin/services/analytics.js'
 import { versionPreviewCreateInput, versionPreviewListQuery } from '../../admin/versionPreviews.js'
-import { createWorkerInput, patchWorkerInput } from '../../admin/workerLifecycleRoutes.js'
+import {
+  createWorkerInput,
+  patchWorkerInput,
+  workerLabelsPatchInput,
+  workerListQuery,
+} from '../../admin/workerLifecycleRoutes.js'
 import {
   deployBody,
   templateDeploymentBody,
@@ -28,6 +33,7 @@ import {
   workerJsonVarsInput,
 } from '../../admin/workers.js'
 import { createWorkerApiTokenInput } from '../../admin/workerTokens.js'
+import { workerMoveInput, workerTransferabilityQuery } from '../../admin/workerMoves.js'
 import { deploySourceInput } from '../../admin/workerVersionSchemas.js'
 import { LogPage, MetricsAggregate, OperationRecord, VersionPreview } from '../resourceSchemas.js'
 import {
@@ -42,6 +48,7 @@ import {
   WorkerVersionState,
 } from '../schemas.js'
 import { revision, timestamp } from '../schemaSupport.js'
+import { WorkerMove, WorkerMoveDryRun, WorkerTransferabilityReport } from '../workerMoveSchemas.js'
 import {
   cellAsyncOp,
   deleted,
@@ -107,7 +114,9 @@ export const workersContracts: Record<string, OperationContract> = {
   // -------------------------------------------------------------- workers
   'GET /api/v1/cells/:cellId/workers': {
     summary: 'List workers in a cell',
-    query: teamQuery,
+    description:
+      'Each repeated `label=key=value` query narrows the list to Workers carrying that label; filters combine with AND.',
+    query: workerListQuery,
     response: z.looseObject({ workers: z.array(Worker) }),
   },
   'POST /api/v1/cells/:cellId/workers': {
@@ -158,9 +167,57 @@ export const workersContracts: Record<string, OperationContract> = {
     body: patchWorkerInput,
     response: z.looseObject({ worker: Worker, revision }),
   },
+  'PATCH /api/v1/workers/:workerId/labels': {
+    summary: 'Update operator-defined Worker labels',
+    description:
+      'Applies `set` and `remove` idempotently to the Worker identified by `workerId` (`team:name`). ' +
+      'Keys use Kubernetes-style names with an optional `prefix/`; the `openflare.app/` prefix is reserved for the system. ' +
+      'A Worker has at most 32 labels, keys and values are at most 63 characters, and invalid keys or values return 400 naming the offending key. ' +
+      'Labels are plane-only metadata: they are not published to cells and do not change routing.',
+    body: workerLabelsPatchInput,
+    response: z.looseObject({ worker: Worker, labels: z.record(z.string(), z.string()) }),
+  },
   [`DELETE ${W}`]: {
     summary: 'Delete a worker',
     response: deletedWithRevision,
+  },
+  [`GET ${W}/transferability`]: {
+    summary: 'Report whether a Worker can move to another cell',
+    description:
+      'Computes blockers from the active version (every traffic split member) and the optional target cell. ' +
+      'Without `target`, returns only target-independent blockers. Target blockers are `TARGET_NOT_ACTIVE`, ' +
+      '`TARGET_CAPABILITY_MISSING` (using the same capability requirements as version creation) and `NAME_TAKEN`. ' +
+      'Cell-local resource bindings block with codes such as `KV_CELL_LOCAL`, `D1_CELL_LOCAL`, `R2_CELL_LOCAL`, ' +
+      '`QUEUE_CELL_LOCAL`, `DO_CELL_LOCAL`, `CONTAINER_CELL_LOCAL`, `VOLUME_CELL_LOCAL`, `SERVICE_CELL_LOCAL`, ' +
+      '`WORKFLOW_CELL_LOCAL`, `PG_CELL_LOCAL`, `HYPERDRIVE_CELL_LOCAL`, `VECTORIZE_CELL_LOCAL`, ' +
+      '`ANALYTICS_ENGINE_CELL_LOCAL` and `K2_CELL_LOCAL`; unknown bindings fail closed with ' +
+      '`UNKNOWN_BINDING_CELL_LOCAL`. Requires `workers:read`.',
+    query: workerTransferabilityQuery,
+    response: WorkerTransferabilityReport,
+  },
+  [`POST ${W}/move`]: {
+    summary: 'Move a stateless Worker to another cell with make-before-break cutover',
+    description:
+      'Runs the transferability check in the same transaction that creates the move and publishes the target ' +
+      'desired state. Any blocker answers 409 `OF_WORKER_MOVE_BLOCKED` with a `blockers` array in the error ' +
+      'envelope. `dryRun: true` returns the report and planned publications without writing anything (and still ' +
+      'answers 409 when blocked). The move is idempotent through `Idempotency-Key` or body `moveId`; retrying ' +
+      'the same id with the same source/worker/target returns the existing move, while reuse with different ' +
+      'inputs answers 409 `OF_WORKER_MOVE_IDEMPOTENCY_CONFLICT`. During overlap the target runs the Worker with ' +
+      'cron triggers suppressed; routing stays on the source until the target acknowledges the publication as ' +
+      '`APPLIED`. Cutover then moves placement/routing, republishes target cron triggers, and publishes source ' +
+      'removal. A target rejection or expiry ends `FAILED` without moving routing. The old cell path answers ' +
+      '404 after cutover; poll `GET /api/v1/worker-moves/{moveId}`. Requires `workers:write` for the Worker ' +
+      'resource scope.',
+    body: workerMoveInput,
+    response: z.union([WorkerMove, WorkerMoveDryRun]),
+  },
+  'GET /api/v1/worker-moves/:moveId': {
+    summary: 'Get one Worker move status',
+    description:
+      'Reports `PENDING` → `TARGET_APPLIED` → `DONE`, or `FAILED` with a reason. Reconciling on read advances ' +
+      'the move when the target publication is already applied or terminal. Requires `workers:read`.',
+    response: WorkerMove,
   },
   [`PUT ${W}/environment`]: {
     summary: 'Assign a Worker to a project environment',

@@ -431,9 +431,9 @@ maybe('console browser e2e (real chromium clicks)', () => {
       await dialog.locator('input[type=date][max]').waitFor()
       expect(await date.getAttribute('max')).toBe(policy.maxDate)
       await date.fill('2100-01-01')
-      expect(await dialog.getByRole('button', { name: 'Deploy', exact: true }).isDisabled()).toBe(
-        true
-      )
+      expect(
+        await dialog.getByRole('button', { name: 'Save and deploy', exact: true }).isDisabled()
+      ).toBe(true)
       await date.fill(policy.maxDate)
       await dialog.getByLabel('Configuration', { exact: true }).selectOption('compatibilityFlags')
       const filter = dialog.getByLabel('Filter compatibility flags')
@@ -448,7 +448,6 @@ maybe('console browser e2e (real chromium clicks)', () => {
       await filter.fill('r2_list_honor_include')
       await options.selectOption('r2_list_honor_include')
       await dialog.getByRole('button', { name: 'Add flag', exact: true }).click()
-      await dialog.getByLabel('Activate on save').uncheck()
       const post = page.waitForResponse(
         (r) => r.url().endsWith('/deploy-source') && r.request().method() === 'POST'
       )
@@ -490,14 +489,14 @@ maybe('console browser e2e (real chromium clicks)', () => {
       await dialog.getByLabel('JSON variable name').fill('FEATURES')
       await dialog.getByLabel('JSON value', { exact: true }).fill('{"levels":[1,true]}')
       expect(await dialog.getByLabel('JSON preview').textContent()).toContain('object')
-      expect(await dialog.getByRole('button', { name: 'Deploy', exact: true }).isDisabled()).toBe(
-        true
-      )
+      expect(
+        await dialog.getByRole('button', { name: 'Save and deploy', exact: true }).isDisabled()
+      ).toBe(true)
       await dialog.getByRole('button', { name: 'Apply variable' }).click()
       const first = page.waitForResponse(
         (r) => r.url().endsWith('/deploy-source') && r.request().method() === 'POST'
       )
-      await dialog.getByRole('button', { name: 'Deploy', exact: true }).click()
+      await dialog.getByRole('button', { name: 'Save and deploy', exact: true }).click()
       expect((await first).status()).toBe(201)
       const panel = page.getByRole('region', { name: 'JSON variables', exact: true })
       await panel.getByRole('button', { name: 'Edit FEATURES' }).click()
@@ -607,7 +606,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
       const posted = page.waitForResponse(
         (r) => r.url().endsWith('/deploy-source') && r.request().method() === 'POST'
       )
-      await editor.getByRole('button', { name: 'Deploy', exact: true }).click()
+      await editor.getByRole('button', { name: 'Save and deploy', exact: true }).click()
       expect((await posted).status()).toBe(201)
       const references = page.getByRole('region', { name: 'Worker dependencies' })
       await references.getByRole('cell', { name: 'References', exact: true }).waitFor()
@@ -675,7 +674,6 @@ maybe('console browser e2e (real chromium clicks)', () => {
       expect(await dialog.getByLabel('Routing decision').textContent()).toBe('Worker')
       await dialog.getByLabel('Request path').fill('/site/index.html')
       expect(await dialog.getByLabel('Routing decision').textContent()).toBe('Check asset manifest')
-      await dialog.getByLabel('Activate on save').uncheck()
       const deployed = page.waitForResponse(
         (r) => r.url().endsWith('/deploy-source') && r.request().method() === 'POST',
         { timeout: 12000 }
@@ -739,7 +737,6 @@ maybe('console browser e2e (real chromium clicks)', () => {
       await fallback.waitFor()
       expect(await fallback.inputValue()).toBe('single-page-application')
       await fallback.selectOption('404-page')
-      await dialog.getByLabel('Activate on save').uncheck()
       const edited = page.waitForResponse(
         (r) => r.url().endsWith('/deploy-source') && r.request().method() === 'POST'
       )
@@ -996,16 +993,16 @@ maybe('console browser e2e (real chromium clicks)', () => {
       await dialog.getByRole('combobox', { name: /^Configuration/ }).selectOption('quotas')
       const cpu = dialog.getByLabel('CPU (ms)', { exact: true })
       await cpu.fill('0')
-      expect(await dialog.getByRole('button', { name: 'Deploy', exact: true }).isDisabled()).toBe(
-        true
-      )
+      expect(
+        await dialog.getByRole('button', { name: 'Save and deploy', exact: true }).isDisabled()
+      ).toBe(true)
       await dialog.getByRole('button', { name: 'Use platform defaults' }).click()
       expect(await cpu.inputValue()).toBe('50')
       await cpu.fill('75')
       const posted = page.waitForResponse(
         (r) => r.url().endsWith('/deploy-source') && r.request().method() === 'POST'
       )
-      await dialog.getByRole('button', { name: 'Deploy', exact: true }).click()
+      await dialog.getByRole('button', { name: 'Save and deploy', exact: true }).click()
       const result = await posted
       expect(result.status(), await result.text()).toBe(201)
       await page

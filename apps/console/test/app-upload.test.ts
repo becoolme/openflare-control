@@ -763,13 +763,17 @@ describe('app upload panel', () => {
       },
     })
     await flushPromises()
-    expect(w.get('[data-upload-secrets]').text()).toContain('Excluded 1 file(s)')
+    expect(w.get('[data-upload-secrets]').text()).toContain(
+      'Excluded 1 file that looks like a secret'
+    )
     expect(w.get('[data-upload-secrets]').text()).toContain('.env')
     const include = w.get('[data-upload-include-secrets]')
     await include.setValue(true)
     await flushPromises()
     expect((include.element as HTMLInputElement).checked).toBe(true)
-    expect(w.get('[data-upload-secrets]').text()).toContain('Included 1 file(s)')
+    expect(w.get('[data-upload-secrets]').text()).toContain(
+      'Included 1 file that looks like a secret'
+    )
   })
 })
 

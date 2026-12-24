@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import { paramText } from '~/utils/routeParam'
 import { useVisiblePolling } from '~/composables/useVisiblePolling'
 import { publicationFailure } from '~/utils/versionDiff'
@@ -11,7 +12,7 @@ definePageMeta({
   crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: paramText(r.params.name), dynamic: true, to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'deployments' }],
 })
 const route = useRoute()
-const { t, locale } = useI18n()
+const { t, plural, locale } = useI18n()
 const name = computed(() => String((route.params as { name?: string }).name))
 const { detail, pending, refresh } = useWorkerDetail(name)
 const { activeCell } = useCellSelection()
@@ -44,6 +45,7 @@ const versions = computed(() =>
  * the active version (or the newest other version when none is active). */
 const compareWith = ref<VersionInfo | null>(null)
 const activateTarget = ref<VersionInfo | null>(null)
+const activateMode = ref<'activate' | 'rollback'>('activate')
 const previewVersion = ref<string | null>(null)
 const compareFrom = computed(() => {
   const target = compareWith.value?.versionId
@@ -51,12 +53,22 @@ const compareFrom = computed(() => {
   if (activeId.value && activeId.value !== target) return activeId.value
   return versions.value.find((v) => v.versionId !== target)?.versionId ?? null
 })
+function openActivate(v: VersionInfo) {
+  action.error.value = null
+  activateMode.value = 'activate'
+  activateTarget.value = v
+}
+function openRollback(v: VersionInfo) {
+  if (!activeId.value) return
+  action.error.value = null
+  activateMode.value = 'rollback'
+  activateTarget.value = v
+}
 function activateFromCompare() {
   const v = compareWith.value
   compareWith.value = null
   if (!v) return
-  action.error.value = null
-  activateTarget.value = v
+  openActivate(v)
 }
 
 function cancelActivate() {
@@ -64,10 +76,32 @@ function cancelActivate() {
   activateTarget.value = null
 }
 
+function publicationLabel(status: string | null | undefined): string {
+  switch ((status ?? 'PENDING').toUpperCase()) {
+    case 'APPLIED':
+      return t('deployments.pubLive')
+    case 'PENDING':
+      return t('deployments.pubRollingOut')
+    case 'ACKED':
+      return t('deployments.pubApplying')
+    case 'PARTIAL':
+      return t('deployments.pubPartial')
+    case 'REJECTED':
+      return t('deployments.pubRejected')
+    case 'SUPERSEDED':
+      return t('deployments.pubSuperseded')
+    case 'EXPIRED':
+      return t('deployments.pubExpired')
+    default:
+      return t('deployments.pubUnknown')
+  }
+}
+
 async function confirmActivate() {
   const v = activateTarget.value
   const w = detail.value?.worker
   if (!v || !w || action.pending.value) return
+  const mode = activateMode.value
   const done = await action.run(
     () =>
       consoleApi<{ activated?: boolean }>(
@@ -77,10 +111,14 @@ async function confirmActivate() {
     {
       // 202: the cell has not confirmed the switch yet, so do not claim it.
       success: (result) =>
-        t(
-          result.activated === false ? 'deployments.activationPending' : 'deployments.activated',
-          { version: v.versionId, name: w.name }
-        ),
+        mode === 'rollback'
+          ? result.activated === false
+            ? t('deployments.rollbackPending', { version: v.versionId, name: w.name })
+            : t('deployments.rolledBack', { version: v.versionId, name: w.name })
+          : t(
+              result.activated === false ? 'deployments.activationPending' : 'deployments.activated',
+              { version: v.versionId, name: w.name }
+            ),
     }
   )
   if (done === undefined) return
@@ -88,7 +126,7 @@ async function confirmActivate() {
   await Promise.all([refresh(), refreshPublications()])
 }
 const fmtTime = (iso: string | null | undefined) =>
-  iso ? new Date(iso).toLocaleString(locale.value) : '—'
+  iso ? formatDate(iso) : '—'
 const versionName = (v: VersionInfo) => versionNameLabel(v, t, locale.value)
 const actorName = (id: string) => versionActorLabel(id, t).name
 
@@ -274,8 +312,7 @@ function endSplit() {
   const w = detail.value?.worker
   const primary = primarySplitVersion.value
   if (!w || !primary) return
-  action.error.value = null
-  activateTarget.value = { versionId: primary } as VersionInfo
+  openActivate({ versionId: primary } as VersionInfo)
 }
 
 /* Rollout facts are separate from control-plane activation truth: the row's
@@ -373,7 +410,7 @@ useVisiblePolling(
   <section class="card" style="padding: 0">
     <div style="display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--b1)">
       <span class="sec-t" style="font-size: 14px">{{ t('deployments.title') }}</span>
-      <span class="mono dim" style="font-size: 12px">{{ t('deployments.count', { count: versions.length, noun: versions.length === 1 ? t('deployments.version') : t('deployments.versions') }) }}</span>
+      <span class="mono dim" style="font-size: 12px">{{ t('deployments.count', { count: versions.length, noun: plural({ one: 'deployments.version', other: 'deployments.versions' }, versions.length) }) }}</span>
       <div style="flex: 1"></div>
       <span class="muted" style="font-size: 12px">{{ t('deployments.note') }}</span>
     </div>
@@ -446,15 +483,17 @@ useVisiblePolling(
             <span v-else-if="v.isActive !== true" class="muted sm">{{ t('deployments.inactive') }}</span>
           </td>
           <td class="sm">
-            <template v-if="pubByVersion.get(v.versionId)">
-              {{ pubByVersion.get(v.versionId)!.ackStatus.toLowerCase() }} · {{ t('deployments.rev', { revision: pubByVersion.get(v.versionId)!.revision }) }}
-            </template>
+            <span
+              v-if="pubByVersion.get(v.versionId)"
+              :title="t('deployments.rev', { revision: pubByVersion.get(v.versionId)!.revision })"
+              >{{ publicationLabel(pubByVersion.get(v.versionId)!.ackStatus) }}</span
+            >
             <span v-else-if="publicationsError" class="muted">{{ t('common.unavailable') }}</span>
             <UiSkeleton v-else-if="publicationsPending" width="90px" :label="t('deployments.loading')" />
             <span v-else class="muted">—</span>
           </td>
           <td>
-            <div class="tbl-acts">
+            <div class="tbl-acts dep-acts">
               <UiButton
                 v-if="v.isActive !== true"
                 variant="secondary"
@@ -468,6 +507,13 @@ useVisiblePolling(
                 data-version-preview-open
                 @click="previewVersion = v.versionId"
               >{{ t('deployments.preview') }}</UiButton>
+              <UiButton
+                v-if="v.isActive !== true && activeId"
+                variant="secondary"
+                size="sm"
+                :disabled="action.pending.value"
+                @click="openRollback(v)"
+              >{{ t('deployments.rollbackAction') }}</UiButton>
               <UiButton
                 v-if="v.isActive !== true && activeId"
                 variant="secondary"
@@ -506,7 +552,13 @@ useVisiblePolling(
     </UiDialog>
     <UiDialog
       :open="!!activateTarget"
-      :title="activateTarget ? t('deployments.activateTitle', { version: activateTarget.versionId }) : ''"
+      :title="
+        activateTarget
+          ? activateMode === 'rollback'
+            ? t('deployments.rollbackTitle', { version: activateTarget.versionId })
+            : t('deployments.activateTitle', { version: activateTarget.versionId })
+          : ''
+      "
       width="440px"
       alert
       :static="action.pending.value"
@@ -515,12 +567,17 @@ useVisiblePolling(
       <div v-if="activateTarget" class="dlg-body">
         <p style="font-size: 13px; margin: 0">
           {{
-            activeId
-              ? t('deployments.activateReplaces', {
+            activateMode === 'rollback'
+              ? t('deployments.rollbackBody', {
                   version: activateTarget.versionId,
-                  current: activeId,
+                  current: activeId ?? '',
                 })
-              : t('deployments.activateNoCurrent', { version: activateTarget.versionId })
+              : activeId
+                ? t('deployments.activateReplaces', {
+                    version: activateTarget.versionId,
+                    current: activeId,
+                  })
+                : t('deployments.activateNoCurrent', { version: activateTarget.versionId })
           }}
         </p>
         <p
@@ -542,7 +599,13 @@ useVisiblePolling(
             :disabled="action.pending.value"
             @click="confirmActivate"
             >{{
-              action.pending.value ? t('deployments.activating') : t('deployments.activate')
+              action.pending.value
+                ? activateMode === 'rollback'
+                  ? t('deployments.rollingBack')
+                  : t('deployments.activating')
+                : activateMode === 'rollback'
+                  ? t('deployments.rollback')
+                  : t('deployments.activate')
             }}</UiButton
           >
         </div>
@@ -613,7 +676,7 @@ useVisiblePolling(
             <td class="mono sm">{{ p.revision }}</td>
             <td class="sm">{{ fmtTime(p.issuedAt) }}</td>
             <td class="sm">{{ (p.cause ?? '—').toLowerCase() }}</td>
-            <td class="sm">{{ p.ackStatus.toLowerCase() }}</td>
+            <td class="sm">{{ publicationLabel(p.ackStatus) }}</td>
             <td class="mono sm">{{ p.versionId ?? '—' }}</td>
             <td class="sm">{{ p.ackReason ?? p.ackTenantFailures[0]?.code ?? '—' }}</td>
           </tr>
@@ -622,3 +685,11 @@ useVisiblePolling(
     </div>
   </section>
 </template>
+
+<style scoped>
+.dep-acts {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  white-space: normal;
+}
+</style>

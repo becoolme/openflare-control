@@ -98,6 +98,7 @@ export default defineConfig({
           items: [
             { slug: 'guides/console' },
             { slug: 'guides/deploy-a-worker' },
+            { slug: 'guides/worker-labels' },
             { slug: 'guides/local-development' },
             { slug: 'guides/bindings' },
             { slug: 'guides/r2-storage' },

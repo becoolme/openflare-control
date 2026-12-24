@@ -6,7 +6,7 @@ import { defineComponent, h } from 'vue'
 import D1WriterView from '~/components/D1WriterView.vue'
 import Badge from '~/components/ui/Badge.vue'
 import Button from '~/components/ui/Button.vue'
-import UiError from '~/components/ui/Error.vue'
+import UiErrorState from '~/components/ui/ErrorState.vue'
 import MetricCard from '~/components/ui/MetricCard.vue'
 import MetricFoot from '~/components/ui/MetricFoot.vue'
 
@@ -22,7 +22,7 @@ const global = {
     NuxtLink,
     UiBadge: Badge,
     UiButton: Button,
-    UiError,
+    UiErrorState,
     UiMetricCard: MetricCard,
     UiMetricFoot: MetricFoot,
   },
@@ -61,7 +61,7 @@ describe('d1 writer page', () => {
     expect(src).toContain('/promotions`')
     expect(src).toContain('<D1WriterView')
     expect(src).toContain(':databases-pending="databasesPending"')
-    expect(src).toContain(':databases-error="databasesError ? String(databasesError) : null"')
+    expect(src).toContain(':databases-error="databasesError"')
     expect(src).toContain('@refresh-databases="refreshDatabases()"')
   })
 
@@ -160,8 +160,7 @@ describe('d1 writer page', () => {
       },
       global,
     })
-    expect(failed.get('[role="alert"]').text()).toContain('D1 databases could not be loaded')
-    expect(failed.text()).toContain('catalog unavailable')
+    expect(failed.get('[role="alert"]').text()).toContain('catalog unavailable')
     expect(failed.text()).not.toContain('No D1 databases on this cell.')
     await failed
       .findAll('button')

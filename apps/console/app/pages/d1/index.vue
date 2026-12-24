@@ -7,7 +7,7 @@ definePageMeta({
   nav: 'D1',
   crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'd1' }],
 })
-const { t } = useI18n()
+const { t, plural } = useI18n()
 const { activeCell, resolving: cellResolving } = useCellSelection()
 const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
 const teamName = (id: string) => teams.value.find((team) => team.teamId === id)?.name || id
@@ -136,7 +136,7 @@ const filtered = computed(() => {
 /* real create */
 const createOpen = ref(false)
 const createName = ref('')
-const createError = ref<string | null>(null)
+const createError = ref<unknown>(null)
 const nameRe = /^[a-z0-9][a-z0-9-]{0,62}$/
 async function submitCreate() {
   createError.value = null
@@ -157,7 +157,7 @@ async function submitCreate() {
     createName.value = ''
     await refresh()
   } else {
-    createError.value = t('d1.createFailed')
+    createError.value = action.errorDetail?.value ?? action.error.value ?? t('d1.createFailed')
   }
 }
 
@@ -185,7 +185,7 @@ const router = useRouter()
 const confirmDelete = ref(false)
 const renameOpen = ref(false)
 const renameName = ref('')
-const renameError = ref<string | null>(null)
+const renameError = ref<unknown>(null)
 async function pickRowAction(key: string) {
   const db = rowMenu.db
   rowMenu.open = false
@@ -219,7 +219,7 @@ async function submitRename() {
     renameOpen.value = false
     await refresh()
   } else {
-    renameError.value = t('d1.renameFailed')
+    renameError.value = action.errorDetail?.value ?? action.error.value ?? t('d1.renameFailed')
   }
 }
 async function submitDelete() {
@@ -255,7 +255,7 @@ async function submitDelete() {
     <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
       <UiMetricCard :label="t('d1.metric.databases')"><template #value><UiSkeleton v-if="listLoading" width="40px" height="22px" /><template v-else>{{ databases.length }}</template></template><UiMetricFoot>{{ activeCell || t('common.noCellSelected') }}</UiMetricFoot></UiMetricCard>
       <UiMetricCard :label="t('d1.metric.storage')"><template #value><UiSkeleton v-if="totalsLoading" width="56px" height="22px" /><UiNum v-else :value="totalBytes" kind="bytes" /></template><UiMetricFoot>{{ statsLoading ? t('common.loading') : statsPartial ? partialStatsFoot : t('d1.foot.dataPlane') }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard :label="t('d1.metric.tables')"><template #value><UiSkeleton v-if="totalsLoading" width="56px" height="22px" /><UiNum v-else :value="totalTables" /></template><UiMetricFoot>{{ statsLoading ? t('common.loading') : statsPartial ? partialStatsFoot : t('d1.foot.pending', { count: pendingMigrations ?? 0, noun: pendingMigrations === 1 ? t('d1.pendingMigration') : t('d1.pendingMigrations') }) }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('d1.metric.tables')"><template #value><UiSkeleton v-if="totalsLoading" width="56px" height="22px" /><UiNum v-else :value="totalTables" /></template><UiMetricFoot>{{ statsLoading ? t('common.loading') : statsPartial ? partialStatsFoot : t('d1.foot.pending', { count: pendingMigrations ?? 0, noun: plural({ one: 'd1.pendingMigration', other: 'd1.pendingMigrations' }, pendingMigrations ?? 0) }) }}</UiMetricFoot></UiMetricCard>
       <UiMetricCard :label="t('d1.metric.migrations')"><template #value><UiSkeleton v-if="totalsLoading" width="56px" height="22px" /><UiNum v-else :value="pendingMigrations" /></template><UiMetricFoot>{{ statsLoading ? t('common.loading') : statsPartial ? partialStatsFoot : t('d1.foot.pendingOps') }}</UiMetricFoot></UiMetricCard>
     </div>
 
@@ -310,7 +310,7 @@ async function submitDelete() {
         <tbody>
           <UiSkeletonRows v-if="listLoading" :cols="8" :label="t('d1.loading')" />
           <tr v-else-if="error"
-            ><td colspan="8" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton></td></tr
+            ><td colspan="8" style="padding: 12px 14px"><UiErrorState :error="error" :retry="refresh" /></td></tr
           >
           <tr v-else-if="databases.length === 0"
             ><td colspan="8" class="muted" style="padding: 18px">{{ t('d1.empty') }}</td></tr
@@ -334,10 +334,10 @@ async function submitDelete() {
         </tbody>
       </table>
       <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border-top: 1px solid var(--b1); font-size: 12.5px" class="muted">
-        <span v-if="!listLoading">{{ t(filtered.length === 1 ? 'd1.footerCountOne' : 'd1.footerCountMany', { count: filtered.length }) }}</span>
+        <span v-if="!listLoading">{{ plural('d1.footerCount', filtered.length) }}</span>
         <span v-if="statsTruncated">{{ t('d1.statsTruncated', { count: STATS_LIMIT }) }}</span>
         <span v-if="failedStatsCount" role="alert" style="color: var(--err)" data-d1-stats-error>
-          {{ t(failedStatsCount === 1 ? 'd1.statsExcludedOne' : 'd1.statsExcludedMany', { count: failedStatsCount }) }}<UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="statsLoading" @click="retryKeepingFocus('data-d1-stats-error', loadStats)">{{ t('common.retry') }}</UiButton>
+          {{ plural('d1.statsExcluded', failedStatsCount) }}<UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="statsLoading" @click="retryKeepingFocus('data-d1-stats-error', loadStats)">{{ t('common.retry') }}</UiButton>
         </span>
       </div>
     </section>
@@ -357,9 +357,7 @@ async function submitDelete() {
         <p class="dlg-hint">{{
           t('d1.createHint', { team: activeTeam ?? '', cell: activeCell ?? '' })
         }}</p>
-        <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{
-          createError
-        }}</p>
+        <UiErrorInline v-if="createError" :error="createError" />
         <div class="dlg-acts">
           <UiButton variant="secondary" type="button" @click="createOpen = false">{{
             t('common.cancel')
@@ -379,7 +377,7 @@ async function submitDelete() {
           <input v-model="renameName" placeholder="my-database" autofocus />
         </label>
         <p class="dlg-hint">{{ t('d1.renameHint') }}</p>
-        <p v-if="renameError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ renameError }}</p>
+        <UiErrorInline v-if="renameError" :error="renameError" />
         <div class="dlg-acts">
           <UiButton variant="secondary" type="button" @click="renameOpen = false">{{ t('common.cancel') }}</UiButton>
           <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ action.pending.value ? t('common.saving') : t('d1.renameButton') }}</UiButton>

@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "id": "installation",
+  "version": 1,
+  "owner": "installation",
+  "operations": [
+    {
+      "id": "installation.identity.get",
+      "method": "GET",
+      "path": "/api/v1/system/installation",
+      "source": "admin/installation.ts#registerInstallation",
+      "input": [],
+      "owner": "installation",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/installation.e2e.test.ts"],
+      "description": "Stable control-plane installation identity. The id is minted once by the schema migration, survives backup restore, and never changes afterwards. Only platform owner/admin principals and the master credential may read it; scoped API keys, member credentials and member sessions are refused."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "installation.identity.get",
+      "method": "GET",
+      "path": "/api/v1/system/installation",
+      "fields": ["createdAt", "id", "version"],
+      "owner": "installation",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/installation.e2e.test.ts asserts the exact id, creation timestamp and injected version over real HTTP; apps/plane/src/applySchema.test.ts covers one-time generation and backup/restore survival."
+    }
+  ]
+}

@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import type { OpInfo } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
 const props = defineProps<{ cell: string; team: string; worker?: string }>()
 const action = useAction()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 // i18n-ignore: example cache tag values in the API's literal tag syntax
 const tagsPlaceholder = 'static, images'
 const mode = ref<'tags' | 'pathPrefix' | 'all'>('tags')
@@ -152,7 +153,7 @@ onMounted(refresh)
       >
       <tbody
         ><tr v-for="op in history" :key="op.id"
-          ><td>{{ op.createdAt && new Date(op.createdAt).toLocaleString(locale) }}</td
+          ><td>{{ op.createdAt && formatDate(op.createdAt) }}</td
           ><td>{{
             op.target.workerId ??
             op.target.tags?.join(', ') ??

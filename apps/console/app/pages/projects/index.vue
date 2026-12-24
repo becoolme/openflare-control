@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import { formatDateOnly } from '~/utils/format'
 import { useI18n } from '~/composables/useI18n'
 import { focusControlById, isFieldValidationStatus } from '~/utils/formValidation'
 import { DNS_LABEL, projectsApiPath, type ProjectInfo } from '~/utils/standaloneContainers'
 /** Projects group a team's Workers and standalone containers into
  *  environments; each environment is its own private network. */
-const { t, locale } = useI18n()
+const { t } = useI18n()
 definePageMeta({
   nav: 'Projects',
   crumbs: () => [{ label: 'projects' }],
@@ -74,7 +75,7 @@ async function submitCreate() {
           <tr v-for="p in projects" :key="p.name" :data-project="p.name">
             <td><NuxtLink :to="projectPath(p)" class="mono" style="color: inherit; font-weight: 500"><UiIcon name="folder" :size="13" /> {{ p.name }}</NuxtLink><div v-if="p.description" class="muted sm">{{ p.description }}</div></td>
             <td><span v-for="e in p.environments ?? []" :key="e.name" style="margin-right: 6px"><UiBadge tone="neu">{{ e.name }}</UiBadge></span><span v-if="!p.environments?.length" class="dim">—</span></td>
-            <td class="sm">{{ p.createdAt ? new Date(p.createdAt).toLocaleDateString(locale) : '—' }}</td>
+            <td class="sm">{{ p.createdAt ? formatDateOnly(p.createdAt) : '—' }}</td>
           </tr>
         </tbody>
       </table>

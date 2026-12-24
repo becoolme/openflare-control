@@ -22,7 +22,7 @@ function feedNotConfigured(e: unknown): boolean {
 export function useAdvisories() {
   const data = useState<SystemAdvisories | null>('system-advisories', () => null)
   const pending = useState('system-advisories-pending', () => false)
-  const error = useState<string | null>('system-advisories-error', () => null)
+  const error = useState<unknown>('system-advisories-error', () => null)
 
   async function refresh() {
     pending.value = true
@@ -35,7 +35,7 @@ export function useAdvisories() {
         error.value = null
         return
       }
-      error.value = e instanceof Error ? e.message : String(e)
+      error.value = e
     } finally {
       pending.value = false
     }
