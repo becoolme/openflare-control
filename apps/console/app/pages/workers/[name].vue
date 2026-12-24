@@ -74,7 +74,7 @@ function visit() {
 const pendingTemplate = computed(() =>
   worker.value && !worker.value.activeVersionId ? (worker.value.pendingTemplate ?? null) : null
 )
-const resumeError = ref<string | null>(null)
+const resumeError = ref<unknown>(null)
 async function resumeTemplate() {
   const w = worker.value
   const attempt = pendingTemplate.value
@@ -84,7 +84,8 @@ async function resumeTemplate() {
     () => apiDeployTemplate(activeCell.value, w.teamId, w.name, attempt.attemptId),
     { success: t('worker.deployed', { name: w.name }) }
   )
-  if (!deployed) resumeError.value = action.error.value ?? t('workers.templateFailed')
+  if (!deployed)
+    resumeError.value = action.errorDetail.value ?? action.error.value ?? t('workers.templateFailed')
   await refresh()
 }
 
@@ -96,7 +97,6 @@ const loadingModule = ref(false)
 const selectedFile = ref('')
 const selectedModule = computed(() => modules.value.find((file) => file.name === selectedFile.value))
 const baseVersion = ref<string | null>(null)
-const activate = ref(true)
 const currentConfig = ref<Record<string, unknown>>({})
 const configEdits = ref<Record<string, unknown>>({})
 const invalidConfig = ref(false)
@@ -139,7 +139,7 @@ watch([name, activeCell, () => route.query.team], () => {
   editorGeneration++
   deployOpen.value = false
 })
-const deployError = ref<string | null>(null)
+const deployError = ref<unknown>(null)
 const DEFAULT_SOURCE =
   'export default {\n  fetch(req) {\n    return new Response(`hello from ${req.headers.get("host")}\\n`)\n  },\n}\n'
 /** Version-settings section to open first (e.g. `?configure=observability` from the logs drawer). */
@@ -160,7 +160,6 @@ async function openDeploy(field?: string) {
   initialModulesJson.value = null
   initialMainModule.value = null
   deployOpen.value = true
-  activate.value = true
   baseVersion.value = w.activeVersionId
   loadingSource.value = true
   try {
@@ -176,7 +175,7 @@ async function openDeploy(field?: string) {
     initialModulesJson.value = JSON.stringify(source.modules)
     initialMainModule.value = source.mainModule
   } catch (error) {
-    if (generation === editorGeneration) deployError.value = error instanceof Error ? error.message : String(error)
+    if (generation === editorGeneration) deployError.value = error
   } finally { if (generation === editorGeneration) loadingSource.value = false }
 }
 /* deep link: `?configure=<field>` opens the deploy dialog on that version setting, then drops the query */
@@ -190,10 +189,10 @@ watch(
   },
   { immediate: true }
 )
-async function submitDeploy() {
+async function submitDeploy(deploy: boolean) {
   deployError.value = null
   const w = worker.value
-  if (!w || !activeCell.value || action.pending.value || loadingModule.value || invalidConfig.value || (activate.value && unsupportedJson.value)) return
+  if (!w || !activeCell.value || action.pending.value || loadingModule.value || invalidConfig.value || (deploy && unsupportedJson.value)) return
   if (!modules.value.length) {
     deployError.value = t('worker.sourceEmpty')
     return
@@ -211,42 +210,21 @@ async function submitDeploy() {
         baseVersionId: baseVersion.value,
         mainModule: mainModule.value,
         modules: modules.value,
-        activate: activate.value,
-        publish: activate.value,
+        activate: deploy,
+        publish: deploy,
       })
     },
-    { success: activate.value ? t('worker.deployed', { name: w.name }) : t('worker.versionSaved') }
+    { success: deploy ? t('worker.deployed', { name: w.name }) : t('worker.versionSaved') }
   )
   if (generation !== editorGeneration) return
   if (r !== undefined) {
     deployOpen.value = false
     await refresh()
   } else {
-    deployError.value = action.error.value ?? t('worker.deployFailed')
+    deployError.value = action.errorDetail.value ?? action.error.value ?? t('worker.deployFailed')
   }
 }
 
-/* header overflow menu incl. delete — teleported popover anchored to the
-   trigger button so it never participates in document flow */
-const menuOpen = ref(false)
-const menuPos = reactive({ x: 0, y: 0 })
-const menuActions = computed(() => [
-  { key: 'delete', label: t('worker.delete'), icon: 'trash', danger: true },
-])
-function toggleMenu(event: MouseEvent) {
-  if (menuOpen.value) {
-    menuOpen.value = false
-    return
-  }
-  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
-  menuPos.x = Math.max(8, rect.right - 180)
-  menuPos.y = rect.bottom + 6
-  menuOpen.value = true
-}
-function pickMenuAction(key: string) {
-  menuOpen.value = false
-  if (key === 'delete') confirmDelete.value = true
-}
 const confirmDelete = ref(false)
 function closeDelete() {
   if (!action.pending.value) confirmDelete.value = false
@@ -273,8 +251,9 @@ async function submitDelete() {
     </div>
     <div v-else-if="error" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('worker.loadFailed') }}</h1>
-      <p role="alert" style="color: var(--err); font-size: 13.5px; margin: 0 0 12px">{{ error }}</p>
-      <UiButton variant="secondary" size="sm" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton>
+      <div style="margin: 0 0 12px">
+        <UiErrorState :error="error" :retry="refresh" />
+      </div>
       <NuxtLink class="lnk" to="/workers" style="font-size: 13.5px; margin-left: 12px">{{ t('worker.back') }}</NuxtLink>
     </div>
 
@@ -300,34 +279,16 @@ async function submitDelete() {
           </div>
         </div>
       </div>
-      <div style="display: flex; gap: 8px; flex: none">
+      <div style="display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; flex: none">
         <UiButton variant="secondary" :disabled="!primaryHostname" :style="!primaryHostname ? 'opacity:.5' : ''" @click="visit"><UiIcon name="ext" :size="13" />{{ t('worker.visit') }}</UiButton>
         <UiButton variant="primary" @click="openDeploy()"><UiIcon name="upload" :size="13" />{{ t('worker.deploy') }}</UiButton>
-        <UiIconButton
-          icon="more"
-          :size="15"
-          :label="t('worker.more')"
-          style="width: 34px; height: 34px; border-color: var(--b2)"
-          aria-haspopup="menu"
-          :aria-expanded="menuOpen"
-          :aria-controls="menuOpen ? 'worker-header-menu' : undefined"
-          @click="toggleMenu"
-        />
+        <UiButton variant="secondary" style="color: var(--err)" @click="confirmDelete = true"><UiIcon name="trash" :size="13" />{{ t('worker.delete') }}</UiButton>
       </div>
     </div>
-    <RowMenu
-      v-if="menuOpen"
-      id="worker-header-menu"
-      :actions="menuActions"
-      :x="menuPos.x"
-      :y="menuPos.y"
-      @pick="pickMenuAction"
-      @close="menuOpen = false"
-    />
     <div v-if="pendingTemplate" class="card" role="status" style="padding: 12px 14px; display: flex; align-items: center; gap: 12px; justify-content: space-between">
       <div style="font-size: 13px; min-width: 0">
         <div>{{ t('worker.pendingTemplate', { name: pendingTemplate.name }) }}</div>
-        <div v-if="resumeError" role="alert" style="color: var(--err); font-size: 12.5px; margin-top: 4px">{{ resumeError }}</div>
+        <UiErrorInline v-if="resumeError" :error="resumeError" />
       </div>
       <UiButton size="sm" :disabled="action.pending.value" @click="resumeTemplate">{{ t('worker.resumeTemplate') }}</UiButton>
     </div>
@@ -339,7 +300,7 @@ async function submitDelete() {
     <!-- deploy dialog -->
     <UiDialog :open="deployOpen" :label="t('worker.deployLabel')" dlg-class="dd" :static="action.pending.value" @close="closeDeploy">
           <div class="dd-h">{{ t('worker.deployTitle', { name: worker.name }) }}</div>
-          <form class="dd-f" @submit.prevent="submitDeploy">
+          <form class="dd-f" @submit.prevent="submitDeploy(true)">
             <div class="dd-body">
             <p v-if="pendingTemplate" role="status" class="muted" style="font-size: 12.5px; margin: 0">
               {{ t('worker.templateReplaced', { name: pendingTemplate.name }) }}
@@ -363,12 +324,15 @@ async function submitDelete() {
             <WorkerVersionSettings v-if="modules.length" v-model="configEdits" v-model:invalid="invalidConfig" :worker="worker.name" :current="currentConfig" :cell="activeCell" :team="worker.teamId" :worker-id="worker.workerId" :initial-field="deployField" @dirty="versionSettingsDirty = $event" />
             <WorkerAssetDirectory v-if="modules.length" ref="assetDirectory" :cell="activeCell" :team="worker.teamId" :worker="worker.name" :config="{ ...currentConfig, ...configEdits }" :busy="action.pending.value" @dirty="assetDirectoryDirty = $event" />
             <p v-if="unsupportedJson" role="status" class="pnl-note">{{ t('worker.jsonCandidate') }}</p>
-            <p v-if="deployError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ deployError }}</p>
+            <UiErrorInline v-if="deployError" :error="deployError" data-deploy-error />
             </div>
             <div class="dd-foot">
-              <label class="dd-act"><input v-model="activate" type="checkbox"> {{ t('worker.activateOnSave') }}</label>
-              <UiButton variant="secondary" type="button" :disabled="action.pending.value" @click="closeDeploy">{{ t('common.cancel') }}</UiButton>
-              <UiButton variant="primary" type="submit" :disabled="action.pending.value || loadingSource || loadingModule || invalidConfig || (activate && unsupportedJson) || !modules.length">{{ action.pending.value ? t('worker.saving') : activate ? t('worker.deploy') : t('worker.saveVersion') }}</UiButton>
+              <p class="dd-hint">{{ t('worker.deployHint') }}</p>
+              <div class="dd-btns">
+                <UiButton variant="secondary" type="button" :disabled="action.pending.value" @click="closeDeploy">{{ t('common.cancel') }}</UiButton>
+                <UiButton variant="secondary" type="button" :disabled="action.pending.value || loadingSource || loadingModule || invalidConfig || !modules.length" @click="submitDeploy(false)">{{ action.pending.value ? t('worker.saving') : t('worker.saveVersion') }}</UiButton>
+                <UiButton variant="primary" type="submit" :disabled="action.pending.value || loadingSource || loadingModule || invalidConfig || unsupportedJson || !modules.length">{{ action.pending.value ? t('worker.saving') : t('worker.saveAndDeploy') }}</UiButton>
+              </div>
             </div>
           </form>
     </UiDialog>
@@ -442,19 +406,23 @@ async function submitDelete() {
 .dd-foot {
   display: flex;
   flex: none;
-  align-items: center;
+  flex-direction: column;
   gap: 8px;
   padding: 12px 20px;
   border-top: 1px solid var(--b1);
   background: var(--s2);
 }
-.dd-act {
-  display: inline-flex;
-  align-items: center;
+.dd-hint {
+  margin: 0;
+  color: var(--t3);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.dd-btns {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 8px;
-  margin-right: auto;
-  color: var(--t1);
-  font-size: 13px;
 }
 @media (max-width: 900px) {
   .wk-head {

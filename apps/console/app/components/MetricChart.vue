@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useId } from 'vue'
 import { useI18n } from '~/composables/useI18n'
+import { formatDate, formatNumber, localTimeZoneName } from '~/utils/format'
 
 /**
  * Line chart over plane metric series. Missing points (`null`) break the line:
@@ -19,7 +20,7 @@ interface ChartSeries {
   points: ChartPoint[]
   dashed?: boolean
 }
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const props = defineProps<{
   title: string
   series: ChartSeries[]
@@ -38,7 +39,7 @@ const COLORS = [
   'var(--warn, #d9822b)',
   'var(--sky)',
 ]
-const fmt = (v: number) => (props.format ? props.format(v) : v.toLocaleString(locale.value))
+const fmt = (v: number) => (props.format ? props.format(v) : formatNumber(v))
 
 const sampled = computed(() => props.series.flatMap((s) => s.points.filter((p) => p.v !== null)))
 const hasData = computed(() => sampled.value.length > 0)
@@ -147,7 +148,7 @@ function when(t: number): string {
     domain.value.span > 86_400_000
       ? { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }
       : { hour: '2-digit', minute: '2-digit' }
-  return new Date(t).toLocaleString(locale.value, opts)
+  return formatDate(t, opts)
 }
 
 // ---- hover / keyboard inspection ----
@@ -343,6 +344,7 @@ const bucketText = computed(() => {
       <span data-since>{{
         domain.cropped ? t('chart.since', { time: when(domain.t0) }) : when(domain.t0)
       }}</span>
+      <span data-timezone>{{ localTimeZoneName() }}</span>
       <span>{{ when(domain.t1) }}</span>
     </footer>
   </section>

@@ -28,7 +28,7 @@ const props = defineProps<{
   supported: boolean | null
 }>()
 const emit = defineEmits<{ restored: [] }>()
-const { t, locale } = useI18n()
+const { t, locale, plural } = useI18n()
 
 const base = computed(
   () =>
@@ -445,7 +445,7 @@ const displayVersion = (value: string) => value || '—'
             <td class="num sm" style="text-align: right"
               ><UiNum :value="snapshot.bytes" kind="bytes" />
               <span class="muted" style="font-size: 11.5px">
-                · {{ t('doPreDeploy.files', { count: snapshot.files }) }}</span
+                · {{ plural('doPreDeploy.files', snapshot.files) }}</span
               ></td
             >
             <td class="sm mono" :title="localTitle(snapshot.expiresAtMs)">{{

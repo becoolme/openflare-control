@@ -6,6 +6,8 @@ import UiBadge from '~/components/ui/Badge.vue'
 import UiButton from '~/components/ui/Button.vue'
 import UiSkeleton from '~/components/ui/Skeleton.vue'
 import UiSwitch from '~/components/ui/Switch.vue'
+import UiErrorState from '~/components/ui/ErrorState.vue'
+import UiErrorInline from '~/components/ui/ErrorInline.vue'
 import { useConsoleAuth } from '~/composables/useConsoleAuth'
 import { en } from '~/locales/en'
 import { zhCN } from '~/locales/zh-CN'
@@ -77,7 +79,12 @@ interface FeatureRow {
   id: string
   status: 'on' | 'off' | 'unavailable'
   reason?: {
-    code: 'dependency_off' | 'not_installed' | 'capability_missing' | 'capability_unknown'
+    code:
+      | 'dependency_off'
+      | 'not_installed'
+      | 'capability_missing'
+      | 'capability_unknown'
+      | 'extension_missing'
     featureIds?: string[]
     check?: string
     missingKeys?: string[]
@@ -87,6 +94,14 @@ interface FeatureRow {
   default: boolean
   stage: 'stable' | 'beta' | 'labs' | 'deprecated'
   revision: number
+  extension?: {
+    id: string
+    displayName: string
+    status: 'healthy' | 'degraded' | 'unhealthy' | 'offline' | 'unregistered'
+    statusReason: string | null
+    name: Record<string, string>
+    description: Record<string, string>
+  }
 }
 
 const feature = (id: string, overrides: Partial<FeatureRow> = {}): FeatureRow => ({
@@ -116,7 +131,7 @@ function installApi(rows: FeatureRow[] = [mcpOn(), browserUnavailable()]) {
 async function mountPage() {
   const wrapper = mount(FeaturesPage, {
     global: {
-      components: { UiBadge, UiButton, UiSkeleton, UiSwitch },
+      components: { UiBadge, UiButton, UiSkeleton, UiSwitch, UiErrorState, UiErrorInline },
       stubs: { teleport: true },
     },
   })
@@ -169,6 +184,67 @@ describe('features settings page', () => {
     expect(wrapper.find('[data-test="feature-section-deprecated"]').exists()).toBe(false)
     expect(
       (wrapper.get('[data-test="switch-feature-browserRun"]').element as HTMLButtonElement).disabled
+    ).toBe(true)
+  })
+
+  it('lists extension features under their extension name with localized text and status reason', async () => {
+    installApi([
+      feature('ext.usage.insights', {
+        status: 'on',
+        overridden: true,
+        default: false,
+        stage: 'beta',
+        extension: {
+          id: 'usage',
+          displayName: 'Usage Insights',
+          status: 'degraded',
+          statusReason: 'one replica is behind',
+          name: { en: 'Usage reports', 'zh-CN': '\u4f7f\u7528\u62a5\u544a' },
+          description: {
+            en: 'Scheduled usage reports.',
+            'zh-CN': '\u5b9a\u65f6\u4f7f\u7528\u62a5\u544a\u3002',
+          },
+        },
+      }),
+    ])
+    const wrapper = await mountPage()
+    const row = wrapper.get('[data-test="feature-row-ext.usage.insights"]')
+    expect(row.text()).toContain('Usage reports')
+    expect(row.text()).toContain('Scheduled usage reports.')
+    expect(row.text()).toContain('Extension: Usage Insights')
+    expect(row.text()).toContain('Extension status: one replica is behind')
+    expect(row.text()).not.toContain('How to enable')
+
+    useI18n().setLocale('zh-CN')
+    await flushPromises()
+    expect(row.text()).toContain('\u4f7f\u7528\u62a5\u544a')
+    expect(row.text()).toContain('\u5b9a\u65f6\u4f7f\u7528\u62a5\u544a\u3002')
+  })
+
+  it('explains an unavailable extension feature with its status', async () => {
+    installApi([
+      feature('ext.usage.insights', {
+        status: 'unavailable',
+        default: false,
+        stage: 'beta',
+        reason: { code: 'extension_missing' },
+        extension: {
+          id: 'usage',
+          displayName: 'Usage Insights',
+          status: 'offline',
+          statusReason: null,
+          name: { en: 'Usage reports' },
+          description: { en: 'Scheduled usage reports.' },
+        },
+      }),
+    ])
+    const wrapper = await mountPage()
+    const row = wrapper.get('[data-test="feature-row-ext.usage.insights"]')
+    expect(row.text()).toContain('Unavailable because extension Usage Insights is offline.')
+    expect(row.find('a').exists()).toBe(false)
+    expect(
+      (wrapper.get('[data-test="switch-feature-ext.usage.insights"]').element as HTMLButtonElement)
+        .disabled
     ).toBe(true)
   })
 

@@ -91,6 +91,100 @@ export const en = {
   'consoleApi.containerAmbiguousTeam':
     'Multiple teams have this container. Select it from Containers.',
   'consoleApi.containerInvalidTeam': 'Invalid container team.',
+  'errorState.generic': 'Something went wrong. Try again.',
+  'errorState.network': 'Network error — check your connection and try again.',
+  'errorState.signInAgain': 'Your session has ended. Sign in again.',
+  'errorState.forbidden': 'You do not have permission to do this.',
+  'errorState.notFound':
+    'This item could not be found. It may have been removed — reload to check.',
+  'errorState.conflict': 'Someone else changed this. Reload to see the latest state.',
+  'errorState.timeout': 'The request timed out. Try again.',
+  'errorState.rateLimited': 'Too many requests. Wait a moment and try again.',
+  'errorState.server': 'The server had a problem. Try again shortly.',
+  'errorState.requestFailed': 'The request failed. Check the details and try again.',
+  'errorState.copyDetails': 'Copy error details',
+  'errorState.code.featureUnavailable':
+    'This feature is unavailable on the current host. Check host capabilities or choose another cell.',
+  'errorState.code.featureDisabled':
+    'This feature is turned off. An administrator can enable it under Features.',
+  'errorState.code.featureConflict':
+    'The feature state changed elsewhere. Reload before applying your change.',
+  'errorState.code.cellCapabilityMissing':
+    'The selected cell does not support this operation. Choose another cell or update the cell.',
+  'errorState.code.cellDraining':
+    'The selected cell is draining and does not accept new work. Choose another cell.',
+  'errorState.code.workerConflict':
+    'A Worker with this name already exists in this team. Choose another name.',
+  'errorState.code.hostnameTaken':
+    'This hostname is already assigned to another Worker. Choose a different hostname.',
+  'errorState.code.containerExists':
+    'A container with this name already exists in this team. Choose another name.',
+  'errorState.code.buildContextTooLarge':
+    'The build upload is too large. Reduce the upload size and try again.',
+  'errorState.code.buildArgSecretCollision':
+    'A build variable name collides with a secret. Rename one of them and try again.',
+  'errorState.code.imageBuildsDisabled':
+    'Image builds are disabled on this installation. Use a prebuilt image or upload source instead.',
+  'errorState.code.composeRevisionMismatch':
+    'Someone else changed this compose stack. Reload before saving.',
+  'errorState.code.gitBindingNotFound':
+    'No Git repository is connected to this workload. Connect one first.',
+  'errorState.code.gitBindingDisabled':
+    'This Git binding is disabled. Enable it before redeploying.',
+  'errorState.code.gitRepositoryBound': 'This repository is already bound to another workload.',
+  'errorState.code.gitInstallationNotOwned':
+    'This Git installation belongs to another account. Choose an installation you manage.',
+  'errorState.code.githubInstallationCredentialConflict':
+    'This GitHub installation is already connected with different credentials. Review it in Settings before retrying.',
+  'errorState.code.consoleInsecureOrigin':
+    'Open the console over HTTPS or localhost to use this security feature.',
+  'errorState.code.passkeysUnavailable':
+    'Passkeys are unavailable because the console origin is not configured for them.',
+  'errorState.code.passwordWeak':
+    'That password does not meet the password policy. Choose a stronger password.',
+  'errorState.code.passwordResetInvalid':
+    'This password reset link is invalid or expired. Request a new one.',
+  'errorState.code.signInFailed':
+    'The login name or password is incorrect. Check them and try again.',
+  'errorState.code.secondFactorRequired': 'Finish two-factor verification to continue.',
+  'errorState.code.secondFactorInvalid': 'That verification code is not valid. Try again.',
+  'errorState.code.stepUpRequired': "Confirm it's you to continue.",
+  'errorState.code.stepUpCancelled': 'Confirmation was cancelled. Nothing was changed.',
+  'errorState.code.userExists': 'A user with this login already exists.',
+  'errorState.code.userEmailTaken': 'An account already uses this email address.',
+  'errorState.code.teamExists': 'A team with this ID already exists. Choose another ID.',
+  'errorState.code.lastOwner':
+    'The installation must keep at least one enabled owner. Add another owner before changing this one.',
+  'errorState.code.teamLastOwner':
+    'A team must keep at least one owner. Make another member an owner first.',
+  'errorState.code.rateLimited': 'Too many requests. Wait a moment and try again.',
+  'errorState.code.d1OpsPending':
+    'Previous database operations are still running. Wait for them to finish and retry.',
+  'errorState.code.d1WriterFenced':
+    'This database is fenced while it is restored or moved. Reload and check its state before retrying.',
+  'errorState.code.volumeBackupBusy':
+    'A backup is already running for this volume. Wait for it to finish.',
+  'errorState.code.containerMigrationUnavailable':
+    'Container migration is unavailable for this app. Check the source and target cell.',
+  'errorState.code.setupClosed': 'Setup is already complete. Sign in instead.',
+  'errorState.code.setupTokenInvalid':
+    'The setup token is missing or invalid. Check the installation output for the current token.',
+  'errorState.code.inviteInvalid': 'This invitation is invalid or expired.',
+  'errorState.code.inviteEmailMismatch':
+    'Sign in with the email address this invitation was sent to.',
+  'errorState.code.workerEnvNameConflict':
+    'An environment variable or secret with this name already exists. Choose another name.',
+  'errorState.code.workerVarsRevisionConflict':
+    'Someone else changed this Worker environment. Reload before saving.',
+  'errorState.code.reauthRequired': 'Confirm your identity again to continue.',
+  'errorState.code.reauthFailed': 'Your current password or credential did not match. Try again.',
+  'errorState.code.cliAuthUnknown':
+    'This login request is unknown. Run `of login` again to sign in.',
+  'errorState.code.cliAuthExpired':
+    'This login request has expired. Run `of login` again to sign in.',
+  'errorState.code.cliAuthUsed':
+    'This login request was already approved. Run `of login` again to sign in.',
+  'errorState.code.backupDirUnavailable': 'Backup directory is not configured on the plane',
   'deployments.rolloutStatus': 'Rollout status',
   'locale.label': 'Language',
   'locale.en': 'English',
@@ -154,6 +248,8 @@ export const en = {
   'common.copiedToast': 'copied',
   'common.enable': 'Enable',
   'common.disable': 'Disable',
+  'common.typeToConfirm': 'Type {name} to confirm',
+  'common.confirmNameAria': 'Confirm {name}',
 
   'dirtyGuard.discardChanges': 'You have unsaved changes. Leaving now will discard them.',
 
@@ -605,7 +701,8 @@ export const en = {
   'workers.foot.source': 'from the {source} source',
   'workers.foot.asOf': 'as of {time}',
   'workers.foot.asOfEvery': 'as of {time} · every {interval}',
-  'workers.foot.errors': '{count} errors',
+  'workers.foot.errors.one': '{count} error',
+  'workers.foot.errors.other': '{count} errors',
   'workers.foot.wallTime': 'worker wall time',
   'workers.foot.teamCpu': 'tenant CPU for the selected team',
   'workers.filterPlaceholder': 'Filter by name or id…',
@@ -968,7 +1065,6 @@ export const en = {
   'worker.noActiveVersion': 'no active version',
   'worker.visit': 'Visit',
   'worker.deploy': 'Deploy',
-  'worker.more': 'More',
   'worker.delete': 'Delete worker',
   'worker.deleted': 'worker {name} deleted',
   'worker.pendingTemplate':
@@ -983,8 +1079,10 @@ export const en = {
   'worker.templateReplaced':
     'The {name} template was never deployed. This is starter code, not the template; deploying it replaces the template.',
   'worker.jsonCandidate': 'This cell supports saving JSON variables as a candidate only.',
-  'worker.activateOnSave': 'Activate on save',
   'worker.saveVersion': 'Save version',
+  'worker.saveAndDeploy': 'Save and deploy',
+  'worker.deployHint':
+    'Save version keeps the current active version live. Save and deploy makes this version active; production traffic switches once the cell applies the publication.',
   'worker.saving': 'Saving…',
   'worker.sourceEmpty': 'Source is empty.',
   'worker.versionSaved': 'Version saved',
@@ -1032,6 +1130,23 @@ export const en = {
   'deployments.active': 'ACTIVE',
   'deployments.inactive': 'inactive',
   'deployments.activate': 'Activate',
+  'deployments.rollbackAction': 'Roll back to this version',
+  'deployments.rollbackTitle': 'Roll back to version {version}?',
+  'deployments.rollbackBody':
+    'Rolling back replaces currently-serving version {current} with version {version}. Production traffic switches once the cell applies the publication.',
+  'deployments.rollback': 'Roll back',
+  'deployments.rollingBack': 'Rolling back…',
+  'deployments.rolledBack': '{name} rolled back to {version}',
+  'deployments.rollbackPending':
+    'Rollback of {name} to {version} was published; the cell has not confirmed it yet',
+  'deployments.pubLive': 'Live on all cells',
+  'deployments.pubRollingOut': 'Rolling out…',
+  'deployments.pubApplying': 'Applying…',
+  'deployments.pubPartial': 'Rolling out — failures reported',
+  'deployments.pubRejected': 'Rollout rejected',
+  'deployments.pubSuperseded': 'Superseded',
+  'deployments.pubExpired': 'Expired',
+  'deployments.pubUnknown': 'Unknown status',
   'deployments.preview': 'Preview',
   'deployments.review': 'Review',
   'deployments.compare': 'Compare',
@@ -1277,6 +1392,7 @@ export const en = {
   'd1db.sampledAgo': 'sampled {time}',
   'd1db.notReported': 'not reported yet',
   'd1db.statsUnavailable': 'stats unavailable',
+  'd1db.statsLoadFailed': 'Could not load database stats',
   'd1db.indexes': '{count} indexes',
   'd1db.operations': 'Operations',
   'd1db.lastOperation': 'last {time}',
@@ -1284,7 +1400,8 @@ export const en = {
   'd1db.opLedger': 'control-plane op ledger',
   'd1db.readsWrites24h': 'Reads / writes (24h)',
   'd1db.rowsReadWritten': '{read} rows read · {written} written',
-  'd1db.errorsCount': '{count} errors',
+  'd1db.errorsCount.one': '{count} error',
+  'd1db.errorsCount.other': '{count} errors',
   'd1db.queryLatency24h': 'Query latency (24h)',
   'd1db.p99Before': 'p99',
   'd1db.p99After': '· bucket upper bound',
@@ -1874,7 +1991,15 @@ export const en = {
   'd1Transfer.runExport': 'Run export',
   'd1Transfer.exportPending':
     'The export op is still pending — no cell has finished it yet. This page keeps waiting; the op continues even if you leave.',
-  'd1Transfer.exportDone': 'Export finished: {size}, {tables} table(s), sha256 {sha}',
+  'd1Transfer.exportDone': 'Export finished: {size}, {tables}, sha256 {sha}',
+  'd1Transfer.tableCount.one': '{count} table',
+  'd1Transfer.tableCount.other': '{count} tables',
+  'd1Transfer.rowCount.one': '{count} row',
+  'd1Transfer.rowCount.other': '{count} rows',
+  'd1Transfer.columnCount.one': '{count} column',
+  'd1Transfer.columnCount.other': '{count} columns',
+  'd1Transfer.statementCount.one': '{count} statement',
+  'd1Transfer.statementCount.other': '{count} statements',
   'd1Transfer.downloading': 'Downloading…',
   'd1Transfer.downloadSql': 'Download .sql',
   'd1Transfer.csvTitle': 'Import CSV',
@@ -1897,7 +2022,7 @@ export const en = {
   'd1Transfer.csvPending':
     'The CSV import op is still pending — no rows are complete unless the op acks DONE. This page keeps waiting; the op continues even if you leave.',
   'd1Transfer.csvDone':
-    'CSV import finished: {rows} row(s) converted into {columns} column(s), {statements} statement(s), {written} row(s) written.',
+    'CSV import finished: {rows} converted into {columns}, {statements}, {written} written.',
   'd1Transfer.noSubtleCsv':
     'Browser-side sha256 verification unavailable on plain HTTP — input byte count verified, plane attestation trusted.',
   'd1Transfer.sqlTitle': 'Import SQL',
@@ -1908,7 +2033,7 @@ export const en = {
   'd1Transfer.runImport': 'Run import',
   'd1Transfer.sqlPending':
     'The import op is still pending — the database is unchanged unless the op acks DONE. This page keeps waiting; the op continues even if you leave.',
-  'd1Transfer.sqlDone': 'Import finished: {statements} statement(s), {written} row(s) written.',
+  'd1Transfer.sqlDone': 'Import finished: {statements}, {written} written.',
   'd1TimeTravel.justNow': 'just now',
   'd1TimeTravel.noSignedBookmark': 'the cell did not sign a bookmark for this database',
   'd1TimeTravel.readQueued':
@@ -2155,8 +2280,8 @@ export const en = {
     'Use the arrow keys to inspect values; Home and End move to the ends.',
   'resourceHistory.keyboardReadout': '{time} — {value}',
   'resourceHistory.samples': 'Samples',
-  'resourceHistory.intervalStart': 'Interval start (UTC)',
-  'resourceHistory.observed': 'Observed (UTC)',
+  'resourceHistory.intervalStart': 'Interval start ({zone})',
+  'resourceHistory.observed': 'Observed ({zone})',
   'resourceHistory.metric.size': 'Size',
   'resourceHistory.metric.tables': 'Tables',
   'resourceHistory.metric.indexes': 'Indexes',
@@ -2906,6 +3031,12 @@ export const en = {
   'stepUpDialog.waiting.one': '{count} more request is waiting for a confirmation.',
   'stepUpDialog.waiting.other': '{count} more requests are waiting for a confirmation.',
   'stepUpDialog.confirm': 'Confirm',
+  'installation.title': 'About this installation',
+  'installation.subtitle': 'Stable identity of this control plane for support and extensions',
+  'installation.id': 'Installation ID',
+  'installation.createdAt': 'Created',
+  'installation.version': 'Version',
+  'installation.copyId': 'Copy',
   'sessions.title': 'Sign-in sessions',
   'sessions.subtitle': 'Browsers signed in to this console as you',
   'sessions.signOutOthers': 'Sign out other sessions',
@@ -2980,7 +3111,7 @@ export const en = {
   'teamUsage.col.metric': 'Metric',
   'teamUsage.col.observed': 'Observed',
   'teamUsage.col.threshold': 'Current threshold',
-  'teamUsage.col.observations': 'First / last observation (UTC)',
+  'teamUsage.col.observations': 'First / last observation ({zone})',
   'teamUsage.noSamples': 'No samples',
   'teamUsage.workers': 'Workers ({count})',
   'teamUsage.col.worker': 'Worker',
@@ -3324,7 +3455,11 @@ export const en = {
   'doClass.eyebrow': 'Storage & Databases · Durable Objects',
   'doClass.subtitleBefore': "One storage dir per object id under the declaring worker's",
   'doClass.subtitleAfter': 'class dir.',
-  'doClass.workersBindings': '{workers} worker(s) · {bindings} binding(s).',
+  'doClass.workersBindings': '{workers} · {bindings}.',
+  'doClass.workerCount.one': '{count} worker',
+  'doClass.workerCount.other': '{count} workers',
+  'doClass.bindingCount.one': '{count} binding',
+  'doClass.bindingCount.other': '{count} bindings',
   'doClass.autoRefreshTitle': 'Reload stats, instances and alarms every 30 s',
   'doClass.autoRefresh': 'Auto-refresh',
   'doClass.workerSettings': 'Worker settings',
@@ -3388,6 +3523,8 @@ export const en = {
   'doClass.time.ago.h': '{count}h ago',
   'doClass.time.ago.d': '{count}d ago',
 
+  'doPreDeploy.files.one': '{count} file',
+  'doPreDeploy.files.other': '{count} files',
   'doPreDeploy.title': 'Pre-deploy snapshots',
   'doPreDeploy.subtitle': 'Pinned class storage from before a deploy replaced a generation.',
   'doPreDeploy.capabilityLoading': 'Checking cell capability…',
@@ -3415,7 +3552,7 @@ export const en = {
   'doPreDeploy.loadError': 'Pre-deploy snapshots could not be loaded: {error}',
   'doPreDeploy.empty':
     'No active pre-deploy snapshots. The runtime pins one only when a deploy replaces a Durable Object generation, and pins expire.',
-  'doPreDeploy.files': '{count} file(s)',
+
   'doPreDeploy.restore': 'Restore…',
   'doPreDeploy.restoreAria': 'Restore snapshot epoch {epoch}, sequence {seq}',
   'doPreDeploy.dialogLabel': 'Restore Durable Object pre-deploy snapshot',
@@ -3693,6 +3830,13 @@ export const en = {
   'worker.files.deploying': 'Deploying…',
   'worker.files.converging': 'Converging…',
   'worker.files.saveDeploy': 'Save & deploy',
+  'worker.files.reviewTitle': 'Review changes before deploying',
+  'worker.files.reviewIntro': 'These edits will be saved as a new version of {name}.',
+  'worker.files.reviewDeployHint':
+    'Save and deploy makes the new version active; production traffic switches once the cell applies the publication.',
+  'worker.files.saveVersionOnly': 'Save version only',
+  'worker.files.diffAria': 'Changes to {name}',
+  'worker.files.versionSavedOnly': 'Version saved without deploying',
   'worker.files.noDeployedVersion': 'No deployed version yet.',
   'worker.files.generatedTitle': '{name} · generated from the active version',
   'worker.files.generatedNote':
@@ -3792,8 +3936,10 @@ export const en = {
   'appUpload.dockerignoreApplied': '.dockerignore applied',
   'appUpload.noDockerignore': 'no .dockerignore',
   'appUpload.excluded': '{count} excluded',
-  'appUpload.secretsIncluded': 'Included {count} file(s) that look like secrets: {files}.',
-  'appUpload.secretsExcluded': 'Excluded {count} file(s) that look like secrets: {files}.',
+  'appUpload.secretsIncluded': 'Included {secretFiles}: {files}.',
+  'appUpload.secretsExcluded': 'Excluded {secretFiles}: {files}.',
+  'appUpload.secretFiles.one': '{count} file that looks like a secret',
+  'appUpload.secretFiles.other': '{count} files that look like secrets',
   'appUpload.includeSecrets': 'Include them anyway',
   'appUpload.dockerfilePath': 'Dockerfile path',
   'appUpload.dockerfilePathHint':
@@ -4286,7 +4432,7 @@ export const en = {
   'workflowDetail.noInstances': 'No instances observed.',
   'workflowDetail.noInstancesFiltered': 'No instances observed with status {status}.',
   'workflowDetail.loadingInstances': 'Loading instances…',
-  'workflowDetail.instancesLoadFailed': 'Could not load instances: {message}',
+  'workflowDetail.instancesLoadFailed': 'Could not load instances',
   'workflowDetail.inspectSection': 'Inspect an instance',
   'workflowDetail.instanceIdPlaceholder': 'instance id',
   'workflowDetail.instanceIdAria': 'Instance id',
@@ -5013,13 +5159,13 @@ export const en = {
   'workerTraffic.window24h': '24 hours',
   'workerTraffic.window7d': '7 days',
   'workerTraffic.noLatency': 'No latency samples in this window',
-  'workerTraffic.latencyCaption': 'Request wall time · {minutes} minutes · UTC',
+  'workerTraffic.latencyCaption': 'Request wall time · {minutes} minutes · {zone}',
   'workerTraffic.durations': 'Durations',
   'workerTraffic.mean': 'Mean',
   'workerTraffic.noSample': 'No sample',
   'workerTraffic.viewLogs': 'View logs',
   'workerTraffic.noMeter': 'No reported meter windows',
-  'workerTraffic.meterCaption': 'Reported intervals · {minutes} minutes · UTC',
+  'workerTraffic.meterCaption': 'Reported intervals · {minutes} minutes · {zone}',
   'runtimeSettings.saveOrDiscard': 'Save or discard changes first',
   'deployments.rev': 'rev {revision}',
   'workflowSettings.titleEdit': 'Edit workflow',
@@ -5143,11 +5289,11 @@ export const en = {
   'backups.noChanges': 'No changes to save.',
   'backups.keepSecretKeyHint': 'Leave blank to keep the current secret key.',
   'backups.saveChanges': 'Save changes',
-  'backups.destinationsLoadFailed': 'Offsite destinations could not be loaded: {error}',
+  'backups.destinationsLoadFailed': 'Offsite destinations could not be loaded',
   'backups.loadingDestinations': 'Loading offsite destinations…',
   'backups.editDestinationAria': 'Edit destination {name}',
   'd1db.loadFailedTitle': 'Database could not be loaded',
-  'd1db.schemaLoadFailed': 'Could not load schema: {error}',
+  'd1db.schemaLoadFailed': 'Could not load schema',
   'd1db.inspectCellAria': 'Inspect {column} in row {row}',
   'd1db.inspectFullValue': 'Inspect full value',
   'common.confirmRemove': 'Confirm remove',
@@ -5852,7 +5998,7 @@ export const en = {
   'alerts.notificationChannels': 'notification channels',
   'alerts.newRule': 'New rule',
   'alerts.teamScopesFailed':
-    'Could not load team scopes, so team alert rules may be shown by ID and new rules may default to platform scope: {error}',
+    'Could not load team scopes, so team alert rules may be shown by ID and new rules may default to platform scope.',
   'alerts.recentTitle': 'Firing and recent alerts',
   'alerts.firingCount': '{count} firing',
   'alerts.col.state': 'State',
@@ -5954,6 +6100,40 @@ export const en = {
   'projects.egressMode': 'Egress mode',
   'projects.egressAllowed': 'Allowed',
   'projects.egressBlocked': 'Blocked',
+  'projects.settings': 'Project settings',
+  'projects.settingsHint': 'Rename or delete the project {name}.',
+  'projects.rename': 'Rename project',
+  'projects.renameTitle': 'Rename project {name}',
+  'projects.renameLabel': 'New project name',
+  'projects.renameAction': 'Rename',
+  'projects.renameEnv': 'Rename environment',
+  'projects.renameEnvTitle': 'Rename environment {name}',
+  'projects.renameEnvLabel': 'New environment name',
+  'projects.deleteProject': 'Delete project',
+  'projects.deleteTitle': 'Delete project {name}?',
+  'projects.deleteBody':
+    'The project and all its environments are removed. Workers and apps are never deleted with it. This cannot be undone.',
+  'projects.deleteEnv': 'Delete environment',
+  'projects.deleteEnvTitle': 'Delete environment {name}?',
+  'projects.deleteEnvBody':
+    'The environment and its private network are removed. This cannot be undone.',
+  'projects.deleteEnvWorkersNote':
+    'Linked Workers and apps are not deleted. Move or delete them first, because the plane refuses to delete an environment that still contains resources.',
+  'projects.envSettings': 'Environment settings',
+  'projects.envSettingsHint': 'Actions for the selected environment {env}.',
+  'projects.envDeleteNote':
+    'Deleting an environment never deletes its Workers or apps. Move or delete linked resources first; a non-empty environment cannot be deleted.',
+  'projects.linkedLoading': 'Loading linked Workers and apps…',
+  'projects.linkedFailed': 'Could not load linked Workers and apps: {error}',
+  'projects.linkedEmpty': 'No Workers or apps are linked. You can delete it after typing the name.',
+  'projects.linkedEmptyEnv':
+    'No Workers or apps are linked to {env}. You can delete it after typing the name.',
+  'projects.linkedHint':
+    'Move or delete these first. The plane refuses to delete a non-empty project or environment.',
+  'projects.toast.renamed': 'project renamed to {name}',
+  'projects.toast.envRenamed': 'environment renamed to {name}',
+  'projects.toast.deleted': 'project {name} deleted',
+  'projects.toast.envDeleted': 'environment {name} deleted',
   'advisory.severity.info': 'Info',
   'advisory.severity.low': 'Low',
   'advisory.severity.medium': 'Medium',
@@ -6479,12 +6659,20 @@ export const en = {
     'Deprecated features remain visible so operators can turn them off or reset existing overrides before removal.',
   'featuresSettings.dependencies': 'Depends on: {dependencies}',
   'featuresSettings.override': 'Administrator override',
+  'featuresSettings.extensionOwner': 'Extension: {name}',
+  'featuresSettings.extensionStatusReason': 'Extension status: {reason}',
+  'featuresSettings.extensionStatus.healthy': 'healthy',
+  'featuresSettings.extensionStatus.degraded': 'degraded',
+  'featuresSettings.extensionStatus.unhealthy': 'unhealthy',
+  'featuresSettings.extensionStatus.offline': 'offline',
+  'featuresSettings.extensionStatus.unregistered': 'not registered',
   'featuresSettings.reason.dependencyOff': 'Unavailable because {features} is not on.',
   'featuresSettings.reason.notInstalled':
     'Unavailable because the {check} pipeline is not installed.',
   'featuresSettings.reason.capabilityMissing':
     'Unavailable because no cell reports the required capability: {capabilities}.',
   'featuresSettings.reason.capabilityUnknown': 'Waiting for capability reports from: {cells}.',
+  'featuresSettings.reason.extensionMissing': 'Unavailable because extension {name} is {status}.',
   'featuresSettings.reason.capabilityUnknownEmpty': 'No cell has reported its capabilities yet.',
   'featuresSettings.howToEnable': 'How to enable',
   'featuresSettings.reset': 'Reset to default',

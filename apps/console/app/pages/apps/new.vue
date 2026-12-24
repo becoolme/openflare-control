@@ -63,7 +63,7 @@ definePageMeta({
 const route = useRoute()
 const router = useRouter()
 const { activeCell, resolving: cellResolving } = useCellSelection()
-const { t, t: tr } = useI18n()
+const { t, t: tr, plural } = useI18n()
 
 /* ---------- source ----------
  * The chooser comes first. GitHub is recommended only when the plane reports
@@ -579,7 +579,7 @@ const catalogOptionalDiagnostics = computed(() =>
   (selectedCatalogTemplate.value?.diagnostics ?? []).filter((reason) => reason.optional === true)
 )
 function catalogServiceCountLabel(count: number): string {
-  return tr(count === 1 ? 'appsNew.catalogServiceOne' : 'appsNew.catalogServiceMany', { count })
+  return plural('appsNew.catalogService', count)
 }
 function envNameAria(secret: boolean, index: number): string {
   return tr(secret ? 'appsNew.secretNameAria' : 'appsNew.variableNameAria', { index })

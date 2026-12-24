@@ -100,8 +100,13 @@ maybe('watch endpoint e2e', () => {
     return publication
   }
 
+  // A private schema keeps other test files' concurrent plane_events writes
+  // out of this suite, and keeps this suite's full prune out of theirs.
+  const schema = `watch_e2e_${suffix.replace(/-/g, '_')}`
+
   beforeAll(async () => {
-    pool = new Pool({ connectionString: url })
+    pool = new Pool({ connectionString: url, options: `-c search_path=${schema},public` })
+    await pool.query(`create schema ${schema}`)
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
     store = createPlaneStore(pool)
     app = createApp({
@@ -131,6 +136,7 @@ maybe('watch endpoint e2e', () => {
   })
 
   afterAll(async () => {
+    await pool.query(`drop schema if exists ${schema} cascade`)
     await pool.end()
   })
 

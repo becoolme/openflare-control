@@ -95,7 +95,6 @@ async function save() {
             :placeholder="t('workerLabels.valuePlaceholder')"
           />
           <UiButton
-            size="sm"
             :disabled="action.pending.value"
             :aria-label="t('workerLabels.removeRow')"
             @click="removeRow(index)"
@@ -106,7 +105,7 @@ async function save() {
           {{ t('workerLabels.empty') }}
         </div>
         <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
-          <UiButton size="sm" :disabled="rows.length >= 32" @click="addRow">{{
+          <UiButton :disabled="rows.length >= 32" @click="addRow">{{
             t('workerLabels.add')
           }}</UiButton>
           <UiButton type="submit" variant="primary" :loading="action.pending.value">{{

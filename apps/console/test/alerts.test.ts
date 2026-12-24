@@ -15,6 +15,8 @@ import AlertsPage from '~/pages/alerts.vue'
 import UiBadge from '~/components/ui/Badge.vue'
 import UiButton from '~/components/ui/Button.vue'
 import UiIcon from '~/components/ui/Icon.vue'
+import UiErrorState from '~/components/ui/ErrorState.vue'
+import UiErrorInline from '~/components/ui/ErrorInline.vue'
 import { useAction } from '~/composables/useAction'
 
 const api = vi.fn()
@@ -129,7 +131,10 @@ function mountPage(current: RuleFixture) {
   )
   metricAlerts.mockResolvedValue({ alerts: [] })
   return mount(AlertsPage, {
-    global: { components: { UiBadge, UiButton, UiIcon }, stubs: { teleport: true } },
+    global: {
+      components: { UiBadge, UiButton, UiIcon, UiErrorState, UiErrorInline },
+      stubs: { teleport: true },
+    },
   })
 }
 
@@ -148,7 +153,6 @@ describe('alerts page edit', () => {
     const w = mountPage(ruleFixture())
     await flushPromises()
     const failure = w.get('[data-test="alert-team-scope-error"]')
-    expect(failure.text()).toContain('Could not load team scopes')
     expect(failure.text()).toContain('teams endpoint down')
     await failure.find('button').trigger('click')
     expect(refreshTeams).toHaveBeenCalled()

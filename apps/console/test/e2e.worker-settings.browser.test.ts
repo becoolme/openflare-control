@@ -113,7 +113,6 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
     return dialog
   }
   async function saveInactive(page: Page, dialog: Locator) {
-    await dialog.getByLabel('Activate on save').uncheck()
     const posted = page.waitForResponse(
       (r) => r.url().endsWith('/deploy-source') && r.request().method() === 'POST',
       { timeout: 15_000 }
@@ -704,9 +703,9 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
       const invalid = dialog.getByRole('alert').filter({ hasText: 'Invalid JSON' })
       await invalid.waitFor()
       expect(await configSelect.isDisabled()).toBe(true)
-      expect(await dialog.getByRole('button', { name: 'Deploy', exact: true }).isDisabled()).toBe(
-        true
-      )
+      expect(
+        await dialog.getByRole('button', { name: 'Save and deploy', exact: true }).isDisabled()
+      ).toBe(true)
       await invalid.getByRole('button', { name: 'Discard invalid edit' }).click()
       await invalid.waitFor({ state: 'detached' })
       expect(await raw.inputValue()).toBe('null')
@@ -1020,7 +1019,7 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
         (r) => r.url().endsWith('/deploy-source') && r.request().method() === 'POST',
         { timeout: 15_000 }
       )
-      await dialog.getByRole('button', { name: 'Deploy', exact: true }).click()
+      await dialog.getByRole('button', { name: 'Save and deploy', exact: true }).click()
       const response = await posted
       expect(response.status(), await response.text()).toBe(201)
       await dialog.waitFor({ state: 'hidden' })
