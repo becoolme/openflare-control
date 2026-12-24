@@ -117,6 +117,27 @@ interface RunState {
 const runs = ref<Record<string, RunState>>({})
 const adhocExpression = ref('')
 const adhocBusy = ref(false)
+/** Inline two-step confirmation for manual production execution. Keys are
+ *  namespaced because a user schedule id could otherwise collide with the
+ *  ad-hoc form's target. */
+const runConfirmation = ref<string | null>(null)
+const scheduleConfirmKey = (scheduleId: string) => `schedule:${scheduleId}`
+function armRunConfirmation(key: string) {
+  if (runBusy(key === 'adhoc' ? 'adhoc' : key.slice('schedule:'.length))) return
+  runConfirmation.value = key
+}
+function cancelRunConfirmation() {
+  runConfirmation.value = null
+}
+watch(triggers, (list) => {
+  if (runConfirmation.value?.startsWith('schedule:')) {
+    const id = runConfirmation.value.slice('schedule:'.length)
+    if (!list.some((trigger) => trigger.scheduleId === id)) runConfirmation.value = null
+  }
+})
+watch(adhocExpression, () => {
+  if (runConfirmation.value === 'adhoc') runConfirmation.value = null
+})
 
 function setRun(target: string, state: RunState) {
   runs.value = { ...runs.value, [target]: state }
@@ -152,6 +173,7 @@ async function runNow(target: string, body: Record<string, unknown>) {
   const w = worker.value
   const cell = activeCell.value
   if (!w || !cell || runBusy(target)) return
+  runConfirmation.value = null
   setRun(target, { phase: 'queued', tone: 'info', message: t('worker.cron.run.queued') })
   try {
     const { opId } = await consoleApi<{ opId: string }>(
@@ -203,15 +225,25 @@ async function runNow(target: string, body: Record<string, unknown>) {
   }
 }
 
-async function runAdhoc() {
+function runAdhoc() {
   const expression = adhocExpression.value.trim()
   if (!expression || adhocBusy.value || runBusy('adhoc')) return
+  armRunConfirmation('adhoc')
+}
+async function confirmAdhocRun() {
+  const expression = adhocExpression.value.trim()
+  if (runConfirmation.value !== 'adhoc' || !expression || adhocBusy.value || runBusy('adhoc'))
+    return
   adhocBusy.value = true
   try {
     await runNow('adhoc', { expression })
   } finally {
     adhocBusy.value = false
   }
+}
+async function confirmScheduleRun(trigger: Trigger) {
+  if (runConfirmation.value !== scheduleConfirmKey(trigger.scheduleId)) return
+  await runNow(trigger.scheduleId, { scheduleId: trigger.scheduleId })
 }
 </script>
 
@@ -256,16 +288,36 @@ async function runAdhoc() {
               <span v-else class="dim">{{ t('worker.cron.never') }}</span>
             </td>
             <td><div class="tbl-acts">
+              <template v-if="runConfirmation === scheduleConfirmKey(trig.scheduleId)">
+                <UiButton
+                  variant="secondary"
+                  size="sm"
+                  class="danger"
+                  :disabled="runBusy(trig.scheduleId)"
+                  :aria-label="t('worker.cron.confirmRunNowAria', { id: trig.scheduleId })"
+                  @click="confirmScheduleRun(trig)"
+                >{{ t('worker.cron.confirmRunNow') }}</UiButton>
+                <UiButton variant="secondary" size="sm" :disabled="runBusy(trig.scheduleId)" @click="cancelRunConfirmation">{{ t('common.cancel') }}</UiButton>
+              </template>
               <UiButton
+                v-else
                 variant="secondary"
                 size="sm"
                 :disabled="runBusy(trig.scheduleId)"
                 :loading="runs[trig.scheduleId]?.phase === 'queued'"
                 :aria-label="t('worker.cron.runNowAria', { id: trig.scheduleId })"
-                @click="runNow(trig.scheduleId, { scheduleId: trig.scheduleId })"
+                @click="armRunConfirmation(scheduleConfirmKey(trig.scheduleId))"
               >{{ t('worker.cron.runNow') }}</UiButton>
               <UiButton variant="secondary" size="sm" :to="logsLink(trig.expression)">{{ t('worker.cron.viewRuns') }}</UiButton>
             </div></td>
+          </tr>
+          <tr v-if="runConfirmation === scheduleConfirmKey(trig.scheduleId)" class="tbl-sub">
+            <td colspan="5" class="sm">
+              <span class="inline-row cron-status-text">
+                <UiBadge tone="warn" dot>{{ t('worker.cron.productionRun') }}</UiBadge>
+                <span class="muted">{{ t('worker.cron.productionRunWarning') }}</span>
+              </span>
+            </td>
           </tr>
           <tr v-if="runs[trig.scheduleId]" class="tbl-sub">
             <td colspan="5" class="sm">
@@ -291,7 +343,19 @@ async function runAdhoc() {
           class="mono"
           style="flex: 0 1 320px"
         />
-        <UiButton variant="secondary" type="submit" :disabled="!adhocExpression.trim() || adhocBusy || runBusy('adhoc')" :loading="adhocBusy">{{ t('worker.cron.runExpression') }}</UiButton>
+        <template v-if="runConfirmation === 'adhoc'">
+          <span class="sm muted cron-adhoc-confirm">{{ t('worker.cron.productionRunWarning') }}</span>
+          <UiButton
+            variant="secondary"
+            type="button"
+            class="danger"
+            :disabled="adhocBusy || runBusy('adhoc')"
+            :loading="adhocBusy"
+            @click="confirmAdhocRun"
+          >{{ t('worker.cron.confirmRunNow') }}</UiButton>
+          <UiButton variant="secondary" type="button" :disabled="adhocBusy" @click="cancelRunConfirmation">{{ t('common.cancel') }}</UiButton>
+        </template>
+        <UiButton v-else variant="secondary" type="submit" :disabled="!adhocExpression.trim() || adhocBusy || runBusy('adhoc')" :loading="adhocBusy">{{ t('worker.cron.runExpression') }}</UiButton>
       </form>
       <div v-if="runs['adhoc']" class="sm inline-row cron-status-text" style="margin-top: 8px">
         <UiBadge :tone="runs['adhoc']!.tone" dot>{{ t(`worker.cron.phase.${runs['adhoc']!.phase}`) }}</UiBadge>
@@ -320,6 +384,7 @@ async function runAdhoc() {
    the run-status / load-error messages (which can carry long server text)
    wrap instead of stretching the whole document past the viewport. */
 .cron-adhoc-hint,
+.cron-adhoc-confirm,
 .cron-status-text {
   white-space: normal;
   overflow-wrap: anywhere;

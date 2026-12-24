@@ -1161,14 +1161,37 @@ describe('destructive confirmations', () => {
     await flushPromises()
     expect(actionOps()).toHaveLength(1)
     toastErr.mockClear()
+    // Pause is a two-step production action: the first click only explains
+    // what happens to in-flight work, and cancelling submits nothing.
     await button(wrapper, 'Pause').trigger('click')
     await flushPromises()
+    expect(wrapper.text()).toContain('Pause instance inst-1?')
+    expect(wrapper.text()).toContain('A step already in flight can finish')
+    expect(actionOps()).toHaveLength(1)
+    await button(wrapper, 'Cancel').trigger('click')
+    await flushPromises()
+    expect(actionOps()).toHaveLength(1)
+    await button(wrapper, 'Pause').trigger('click')
+    await button(wrapper, 'Pause instance').trigger('click')
+    await flushPromises()
+    expect(actionOps()).toHaveLength(2)
     expect(button(wrapper, 'Working…').attributes('disabled')).toBeDefined()
     await wrapper.get('input[aria-label="Instance id"]').trigger('keydown.enter')
     await flushPromises()
     expect(toastErr).not.toHaveBeenCalledWith(expect.stringContaining('op did not complete'))
     resolveOp({ status: 'DONE', result: { status: 'paused', instanceId: 'inst-1' } })
     await flushPromises()
+    // Restart likewise explains that current progress is not resumed before
+    // the operator confirms it.
+    const actionsBeforeRestart = actionOps().length
+    await button(wrapper, 'Restart').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Restart instance inst-1?')
+    expect(wrapper.text()).toContain('instead of resuming current progress')
+    expect(actionOps()).toHaveLength(actionsBeforeRestart)
+    await button(wrapper, 'Restart instance').trigger('click')
+    await flushPromises()
+    expect(actionOps()).toHaveLength(actionsBeforeRestart + 1)
     // A duplicate create submit while one is in flight is likewise quiet:
     // the pending guard adds no misleading "create failed" toast.
     toastErr.mockClear()

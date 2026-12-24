@@ -86,6 +86,10 @@ describe('worker cron manual run refresh', () => {
 
       await runButton().trigger('click')
       await flushPromises()
+      expect(wrapper.text()).toContain('This runs the handler against production data.')
+      expect(api.mock.calls.some(([url]) => String(url).includes('/cron/run'))).toBe(false)
+      await buttonWith(wrapper, 'Confirm production run')!.trigger('click')
+      await flushPromises()
       releaseOp({ status: 'DONE', result: { outcome: 'ok' } })
       await flushPromises()
       expect(logCalls()).toBe(1)
@@ -94,6 +98,8 @@ describe('worker cron manual run refresh', () => {
       expect(logCalls()).toBe(2)
 
       await runButton().trigger('click')
+      await flushPromises()
+      await buttonWith(wrapper, 'Confirm production run')!.trigger('click')
       await flushPromises()
       releaseOp({ status: 'DONE', result: { outcome: 'ok' } })
       await flushPromises()
@@ -115,6 +121,8 @@ describe('worker cron manual run refresh', () => {
       expect(logCalls()).toBe(1)
 
       await buttonWith(wrapper, 'Run now')!.trigger('click')
+      await flushPromises()
+      await buttonWith(wrapper, 'Confirm production run')!.trigger('click')
       await flushPromises()
       wrapper.unmount()
       releaseOp({ status: 'DONE', result: { outcome: 'ok' } })
