@@ -243,6 +243,19 @@ importers:
         specifier: workspace:*
         version: link:../../packages/advisory-feed
 
+  contrib/extension-hello:
+    dependencies:
+      openflare-control:
+        specifier: workspace:*
+        version: link:../../packages/control
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.12
+        version: 26.6.12
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+
   packages/advisory-feed: {}
 
   packages/app-build:
