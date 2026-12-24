@@ -265,13 +265,19 @@ maybe('worker labels e2e', () => {
   })
 
   it('rejects invalid keys and values with 400 naming the offending key', async () => {
-    const badKey = await call('PATCH', labelsPath(id), { set: { 'Bad Key': 'v' } })
+    const rejected = 'rejected'
+    expect(
+      (await call('POST', `/api/v1/cells/${otherCell}/workers`, { teamId: team, name: rejected }))
+        .status
+    ).toBe(201)
+    const rejectedId = `${team}:${rejected}`
+    const badKey = await call('PATCH', labelsPath(rejectedId), { set: { 'Bad Key': 'v' } })
     expect(badKey.status).toBe(400)
     expect(badKey.body.error.message).toContain('Bad Key')
-    const badValue = await call('PATCH', labelsPath(id), { set: { env: 'has space' } })
+    const badValue = await call('PATCH', labelsPath(rejectedId), { set: { env: 'has space' } })
     expect(badValue.status).toBe(400)
     expect(badValue.body.error.message).toContain('env')
-    const reserved = await call('PATCH', labelsPath(id), {
+    const reserved = await call('PATCH', labelsPath(rejectedId), {
       set: { 'openflare.app/system': 'x' },
     })
     expect(reserved.status).toBe(400)
@@ -279,19 +285,18 @@ maybe('worker labels e2e', () => {
     const tooMany = Object.fromEntries(
       Array.from({ length: 33 }, (_, index) => [`label-${index}`, 'value'])
     )
-    const limit = await call('PATCH', labelsPath(id), { set: tooMany })
+    const limit = await call('PATCH', labelsPath(rejectedId), { set: tooMany })
     expect(limit.status).toBe(400)
 
     const badFilter = await call('GET', listPath(cell, '&label=Bad=value'))
     expect(badFilter.status).toBe(400)
     expect(badFilter.body.error.message).toContain('Bad')
-    // Rejected patches leave the stored labels untouched (the Worker moved
-    // to otherCell in the previous test).
+    // Rejected patches leave the stored labels untouched.
     const unchanged = await call(
       'GET',
-      `/api/v1/cells/${otherCell}/teams/${team}/workers/${worker}`
+      `/api/v1/cells/${otherCell}/teams/${team}/workers/${rejected}`
     )
-    expect(unchanged.body.data.worker.labels).toEqual({ 'app.example.com/tier': 'critical' })
+    expect(unchanged.body.data.worker.labels).toEqual({})
   })
 
   it('requires workers:write for PATCH and admits list reads with workers:read', async () => {
