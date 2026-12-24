@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import EdgeAnalytics, { type AnalyticsRow } from './EdgeAnalytics.vue'
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
@@ -9,10 +10,10 @@ const props = defineProps<{
   hostname?: string
   domains?: { hostname: string; portName: string }[]
 }>()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const rowKey = createRowKeyer()
 const tr = (key: string) => t('edge.' + key)
-const fmtTime = (ms: number) => new Date(ms).toLocaleString(locale.value)
+const fmtTime = (ms: number) => formatDate(ms)
 const edgeMessage = (key: string, params?: Record<string, string | number>) =>
   t('edge.' + key, params)
 const fields = [

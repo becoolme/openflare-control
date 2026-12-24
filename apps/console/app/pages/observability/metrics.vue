@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatTime } from '~/utils/format'
 import { useI18n } from '~/composables/useI18n'
 import { workerPath } from "~/utils/workerPath"
 /** Real usage metering: per-worker aggregates summed from the cell meter
@@ -7,9 +8,9 @@ import { workerPath } from "~/utils/workerPath"
  *  double counting; a worker with no traffic simply does not appear. */
 definePageMeta({
   nav: 'Metrics',
-  crumbs: () => [{ label: 'observability' }, { label: 'metrics' }],
+  crumbs: () => [{ label: 'observability' }, { label: 'usage' }],
 })
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const { activeCell, resolving: cellResolving } = useCellSelection()
 const { activeTeam } = useTeamSelection()
 const windowMs = ref(86_400_000)
@@ -73,6 +74,7 @@ function errorRate(w: UsageWorker): string {
         <div class="gl" style="margin-bottom: 6px">{{ t('usagePage.eyebrow') }}</div>
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('usagePage.title') }}</h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">{{ t('usagePage.cell', { cell: activeCell }) }}</p>
+        <p class="muted" style="margin: 4px 0 0; font-size: 12.5px">{{ t('usagePage.description') }}</p>
       </div>
       <div style="display: flex; gap: 8px; align-items: center; flex: none; white-space: nowrap">
         <UiSegmented :aria-label="t('usagePage.period')">
@@ -95,7 +97,7 @@ function errorRate(w: UsageWorker): string {
         <span class="sec-t" style="font-size: 14px">{{ t('nav.Workers') }}</span>
         <span v-if="data && !error" class="mono dim" style="font-size: 12px">{{ workers.length }}</span>
         <span v-if="data" class="muted" style="font-size: 12px; margin-left: auto">
-          {{ t('usagePage.batches', { batches: data.batches, entries: data.entries }) }}<span v-if="data.newestWindow"> · {{ t('usagePage.latest', { time: new Date(data.newestWindow).toLocaleTimeString(locale) }) }}</span>
+          {{ t('usagePage.batches', { batches: data.batches, entries: data.entries }) }}<span v-if="data.newestWindow"> · {{ t('usagePage.latest', { time: formatTime(data.newestWindow) }) }}</span>
         </span>
       </div>
       <div style="overflow-x: auto"><table class="tbl" style="width: 100%; min-width: 640px">

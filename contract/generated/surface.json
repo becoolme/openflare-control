@@ -256,6 +256,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/internal/extensions/features"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/api-keys"
     },
     {
@@ -1253,6 +1257,10 @@
     {
       "method": "PATCH",
       "path": "/api/v1/users/{login}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/workers/{workerId}/labels"
     },
     {
       "method": "POST",
@@ -9917,6 +9925,39 @@
           "defaulted": false
         },
         {
+          "path": "cells[].enrolledAt",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "cells[].health",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "healthy",
+              "stale",
+              "silent"
+            ]
+          },
+          "values": [
+            "healthy",
+            "stale",
+            "silent"
+          ]
+        },
+        {
+          "path": "cells[].lastHeartbeatAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "cells[].lastPollAt",
           "type": "string",
           "optional": false,
@@ -10038,6 +10079,39 @@
           "path": "endpointsUpdatedAt",
           "type": "string",
           "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "enrolledAt",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "health",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "healthy",
+              "stale",
+              "silent"
+            ]
+          },
+          "values": [
+            "healthy",
+            "stale",
+            "silent"
+          ]
+        },
+        {
+          "path": "lastHeartbeatAt",
+          "type": "string",
+          "optional": false,
           "nullable": true,
           "defaulted": false
         },
@@ -23795,6 +23869,13 @@
           "defaulted": false
         },
         {
+          "path": "worker.labels.*",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "worker.name",
           "type": "string",
           "optional": false,
@@ -29137,6 +29218,20 @@
       "bodyFields": [],
       "queryFields": [
         {
+          "path": "label[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "label[]",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "teamId",
           "type": "string",
           "optional": true,
@@ -29185,6 +29280,13 @@
           "type": "string",
           "optional": false,
           "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "workers[].labels.*",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
           "defaulted": false
         },
         {
@@ -29655,6 +29757,7 @@
                     "not_installed",
                     "capability_missing",
                     "capability_unknown",
+                    "extension_missing",
                     "instance_off"
                   ]
                 },
@@ -29663,6 +29766,7 @@
                   "not_installed",
                   "capability_missing",
                   "capability_unknown",
+                  "extension_missing",
                   "instance_off"
                 ]
               },
@@ -29762,6 +29866,64 @@
                   "minimum": 0,
                   "minimumInclusive": true
                 }
+              },
+              {
+                "path": "features[].extension.id",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "features[].extension.displayName",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "features[].extension.status",
+                "type": "enum",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "values": [
+                    "healthy",
+                    "degraded",
+                    "unhealthy",
+                    "offline",
+                    "unregistered"
+                  ]
+                },
+                "values": [
+                  "healthy",
+                  "degraded",
+                  "unhealthy",
+                  "offline",
+                  "unregistered"
+                ]
+              },
+              {
+                "path": "features[].extension.statusReason",
+                "type": "string",
+                "optional": false,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
+                "path": "features[].extension.name.*",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "features[].extension.description.*",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
               }
             ],
             [
@@ -30731,7 +30893,22 @@
       "key": "GET /api/v1/identity/workers",
       "typed": true,
       "bodyFields": [],
-      "queryFields": [],
+      "queryFields": [
+        {
+          "path": "label[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "label[]",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ],
       "responseFields": [
         {
           "path": "teams[].role",
@@ -30749,6 +30926,13 @@
         },
         {
           "path": "workers[].cellId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "workers[].labels.*",
           "type": "string",
           "optional": false,
           "nullable": false,
@@ -32017,6 +32201,17 @@
           }
         },
         {
+          "path": "path",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        {
           "path": "q",
           "type": "string",
           "optional": true,
@@ -32251,6 +32446,17 @@
           }
         },
         {
+          "path": "path",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        {
           "path": "q",
           "type": "string",
           "optional": true,
@@ -32481,6 +32687,17 @@
             "minimumInclusive": true,
             "maximum": 1000,
             "maximumInclusive": true
+          }
+        },
+        {
+          "path": "path",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512
           }
         },
         {
@@ -33283,9 +33500,38 @@
           "defaulted": false
         },
         {
-          "path": "extensions[].manifest.features[].description",
+          "path": "extensions[].manifest.features[].consoleRoutes[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 200,
+            "stringFormat": "regex",
+            "pattern": "^\\/[A-Za-z0-9._~:*-]+(?:\\/[A-Za-z0-9._~:*-]+)*\\/?$",
+            "check:custom": true
+          }
+        },
+        {
+          "path": "extensions[].manifest.features[].consoleRoutes[]",
           "type": "string",
           "optional": true,
+          "nullable": false,
+          "defaulted": true,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 200,
+            "stringFormat": "regex",
+            "pattern": "^\\/[A-Za-z0-9._~:*-]+(?:\\/[A-Za-z0-9._~:*-]+)*\\/?$",
+            "check:custom": true
+          },
+          "defaultValue": []
+        },
+        {
+          "path": "extensions[].manifest.features[].description.*",
+          "type": "string",
+          "optional": false,
           "nullable": false,
           "defaulted": false,
           "constraints": {
@@ -33301,21 +33547,65 @@
           "defaulted": false,
           "constraints": {
             "minLength": 1,
-            "maxLength": 64,
+            "maxLength": 150,
             "stringFormat": "regex",
-            "pattern": "^[a-z0-9][a-z0-9-]*$"
+            "pattern": "^(?:ext\\.[a-z0-9][a-z0-9-]*\\.)?[a-z0-9][a-z0-9-]*$"
           }
         },
         {
-          "path": "extensions[].manifest.features[].label",
+          "path": "extensions[].manifest.features[].name.*",
           "type": "string",
-          "optional": true,
+          "optional": false,
           "nullable": false,
           "defaulted": false,
           "constraints": {
             "minLength": 1,
             "maxLength": 80
           }
+        },
+        {
+          "path": "extensions[].manifest.features[].navItems[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 64,
+            "stringFormat": "regex",
+            "pattern": "^[a-z0-9][a-z0-9-]*$"
+          }
+        },
+        {
+          "path": "extensions[].manifest.features[].navItems[]",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": true,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 64,
+            "stringFormat": "regex",
+            "pattern": "^[a-z0-9][a-z0-9-]*$"
+          },
+          "defaultValue": []
+        },
+        {
+          "path": "extensions[].manifest.features[].stage",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "beta",
+              "labs"
+            ]
+          },
+          "values": [
+            "beta",
+            "labs"
+          ]
         },
         {
           "path": "extensions[].manifest.navItems[].icon",
@@ -33530,6 +33820,64 @@
           "defaulted": false
         },
         {
+          "path": "feature.extension.description.*",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "feature.extension.displayName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "feature.extension.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "feature.extension.name.*",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "feature.extension.status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "healthy",
+              "degraded",
+              "unhealthy",
+              "offline",
+              "unregistered"
+            ]
+          },
+          "values": [
+            "healthy",
+            "degraded",
+            "unhealthy",
+            "offline",
+            "unregistered"
+          ]
+        },
+        {
+          "path": "feature.extension.statusReason",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "feature.id",
           "type": "string",
           "optional": false,
@@ -33576,6 +33924,7 @@
               "not_installed",
               "capability_missing",
               "capability_unknown",
+              "extension_missing",
               "instance_off"
             ]
           },
@@ -33584,6 +33933,7 @@
             "not_installed",
             "capability_missing",
             "capability_unknown",
+            "extension_missing",
             "instance_off"
           ]
         },
@@ -35588,6 +35938,7 @@
                     "not_installed",
                     "capability_missing",
                     "capability_unknown",
+                    "extension_missing",
                     "instance_off"
                   ]
                 },
@@ -35596,6 +35947,7 @@
                   "not_installed",
                   "capability_missing",
                   "capability_unknown",
+                  "extension_missing",
                   "instance_off"
                 ]
               },
@@ -35855,6 +36207,7 @@
               "not_installed",
               "capability_missing",
               "capability_unknown",
+              "extension_missing",
               "instance_off"
             ]
           },
@@ -35863,6 +36216,7 @@
             "not_installed",
             "capability_missing",
             "capability_unknown",
+            "extension_missing",
             "instance_off"
           ]
         },
@@ -40938,6 +41292,13 @@
           "defaulted": false
         },
         {
+          "path": "worker.labels.*",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "worker.name",
           "type": "string",
           "optional": false,
@@ -42997,6 +43358,220 @@
             "admin",
             "member"
           ]
+        }
+      ]
+    },
+    {
+      "key": "PATCH /api/v1/workers/{workerId}/labels",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "remove[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "remove[]",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "set.*",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "labels.*",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.activeVersionId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "worker.clusterId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.compatibilityDate",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.deployedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "worker.entrypoint",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.environmentName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "worker.labels.*",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.pendingTemplate.attemptId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.pendingTemplate.deploy.body.attemptId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.pendingTemplate.deploy.method",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [
+              "POST"
+            ]
+          },
+          "values": [
+            "POST"
+          ]
+        },
+        {
+          "path": "worker.pendingTemplate.deploy.path",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.pendingTemplate.name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.projectName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "worker.runtime",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "ACTIVE",
+              "PENDING_TEMPLATE",
+              "SUSPENDED",
+              "DELETED"
+            ]
+          },
+          "values": [
+            "ACTIVE",
+            "PENDING_TEMPLATE",
+            "SUSPENDED",
+            "DELETED"
+          ]
+        },
+        {
+          "path": "worker.statusReason",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "worker.teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.trafficSplit[].percentage",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 100,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "worker.trafficSplit[].versionId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.workerId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -74488,6 +75063,13 @@
           "defaulted": false
         },
         {
+          "path": "worker.labels.*",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "worker.name",
           "type": "string",
           "optional": false,
@@ -87159,6 +87741,64 @@
           "defaulted": false
         },
         {
+          "path": "feature.extension.description.*",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "feature.extension.displayName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "feature.extension.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "feature.extension.name.*",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "feature.extension.status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "healthy",
+              "degraded",
+              "unhealthy",
+              "offline",
+              "unregistered"
+            ]
+          },
+          "values": [
+            "healthy",
+            "degraded",
+            "unhealthy",
+            "offline",
+            "unregistered"
+          ]
+        },
+        {
+          "path": "feature.extension.statusReason",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "feature.id",
           "type": "string",
           "optional": false,
@@ -87205,6 +87845,7 @@
               "not_installed",
               "capability_missing",
               "capability_unknown",
+              "extension_missing",
               "instance_off"
             ]
           },
@@ -87213,6 +87854,7 @@
             "not_installed",
             "capability_missing",
             "capability_unknown",
+            "extension_missing",
             "instance_off"
           ]
         },
@@ -88143,6 +88785,7 @@
               "not_installed",
               "capability_missing",
               "capability_unknown",
+              "extension_missing",
               "instance_off"
             ]
           },
@@ -88151,6 +88794,7 @@
             "not_installed",
             "capability_missing",
             "capability_unknown",
+            "extension_missing",
             "instance_off"
           ]
         },

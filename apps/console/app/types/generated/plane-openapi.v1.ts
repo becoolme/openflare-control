@@ -415,7 +415,10 @@ export type Cell = {
   clusterId: string
   revision: number
   capabilities: Record<string, unknown> | null
+  enrolledAt?: string
   lastPollAt: string | null
+  health: 'healthy' | 'stale' | 'silent'
+  lastHeartbeatAt: string | null
   status?: 'ACTIVE' | 'DRAINING'
   endpoints?: Array<string> | null
   endpointsUpdatedAt?: string | null
@@ -1430,8 +1433,15 @@ export type Extension = {
   manifest: {
     features: Array<{
       id: string
-      label?: string
-      description?: string
+      stage: 'beta' | 'labs'
+      name: {
+        [key: string]: string
+      }
+      description: {
+        [key: string]: string
+      }
+      navItems: Array<string>
+      consoleRoutes: Array<string>
     }>
     navItems: Array<{
       id: string
@@ -2419,6 +2429,9 @@ export type Worker = {
   compatibilityDate: string
   statusReason: string | null
   deployedAt: string | null
+  labels: {
+    [key: string]: string
+  }
   pendingTemplate?: WorkerPendingTemplate
 }
 

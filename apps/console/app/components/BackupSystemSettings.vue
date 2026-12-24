@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import { nextTick, useTemplateRef } from 'vue'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { useI18n } from '~/composables/useI18n'
@@ -15,7 +16,7 @@ import {
  * a blank field keeps the env default.
  */
 const action = useAction()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const { data, pending, error, refresh } = useLazyAsyncData('backup-settings', () =>
   consoleApi<{ settings: BackupSettings }>('/api/v1/backups/settings')
 )
@@ -95,8 +96,7 @@ async function save() {
     await refresh()
   } else if (action.error.value) errors.value = [action.error.value]
 }
-const fmtDate = (iso: string | null | undefined) =>
-  iso ? new Date(iso).toLocaleString(locale.value) : '—'
+const fmtDate = (iso: string | null | undefined) => (iso ? formatDate(iso) : '—')
 </script>
 
 <template>
