@@ -263,10 +263,10 @@ In the commands below, `<target>` is the exact release tag you are moving to —
      "$work/ofctl"
    sudo install -m 0755 "$work/ofctl" "$ofctl_dest"
    rm -rf "$work"
-   sudo ofctl --version
+   sudo "$ofctl_dest" --version
    ```
 
-   `ofctl --version` should print `<target>`. Use a `cosign` obtained independently of the bootstrap script: the sha256 check is only transport integrity, and the sigstore bundle proves the release workflow signed these bytes.
+   `--version` should print `<target>`. Use a `cosign` obtained independently of the bootstrap script: the sha256 check is only transport integrity, and the sigstore bundle proves the release workflow signed these bytes.
 
 7. Verify: `docker compose … ps` should show every release service `healthy` on the new tag, the health endpoints in [Health and monitoring](/operations/health-monitoring/) should answer `{"ok":true}`, and the console's Settings page should report the new version. If any service is `unhealthy` or restarting, read its log (`docker compose … logs <service>`) before exposing traffic again.
 
@@ -288,7 +288,7 @@ docker compose --project-directory /opt/openflare \
 
 You should see every service come back `healthy` on the previous tag (`docker compose … ps`, plus the health endpoints in [Health and monitoring](/operations/health-monitoring/)). If the failed release changed the database schema in a non-additive way, restore the Postgres dump into a consistent database of the matching version first or afterwards: the updater's dump is `<job-id>-postgres.sql` — or `<job-id>-postgres.sql.age` when age recipients are configured, which needs the age identity to decrypt — in the `updater-state` volume. See [Backups](/operations/backups/).
 
-A manual rollback has the same stale-CLI consideration as a manual upgrade: if `<previous-version>` is a stable release, replace the installed `ofctl` with that tag's verified asset using the procedure in [step 6 under Manual upgrade](#manual-upgrade) (`tag=<previous-version>`), and confirm `sudo ofctl --version` prints `<previous-version>`. Without a matching CLI, only `status`, `doctor`, `upgrade` and `rollback` run across releases.
+A manual rollback has the same stale-CLI consideration as a manual upgrade: if `<previous-version>` is a stable release, replace the installed `ofctl` with that tag's verified asset using the procedure in [step 6 under Manual upgrade](#manual-upgrade) (`tag=<previous-version>`), and confirm the installed `ofctl` reports `<previous-version>`. Without a matching CLI, only `status`, `doctor`, `upgrade` and `rollback` run across releases.
 
 ## Releases, prereleases and pinning
 

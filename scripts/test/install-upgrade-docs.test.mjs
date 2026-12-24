@@ -112,7 +112,7 @@ test('manual upgrade and rollback replace the installed ofctl with a verified re
       'sha256sum -c ofctl.sha256',
       'cosign verify-blob --bundle',
       'install -m 0755',
-      'ofctl --version',
+      'sudo "$ofctl_dest" --version',
     ],
     'manual upgrade section'
   )
