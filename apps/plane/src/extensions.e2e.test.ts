@@ -553,6 +553,24 @@ maybe('extensions e2e', () => {
     })
     expect(extensionEffective.reason).toBeUndefined()
 
+    const otherId = `ext-${randomBytes(4).toString('hex')}`
+    const otherCredential = await createCredential(otherId, ['workers:read'])
+    const otherAuth = extensionAuth(otherCredential.token)
+    expect(
+      (await call('POST', '/api/internal/extensions/register', registration(otherId), otherAuth))
+        .status
+    ).toBe(200)
+    const ownList = await call('GET', '/api/internal/extensions/features', undefined, auth)
+    expect(ownList.status).toBe(200)
+    expect(ownList.body.data.features.map((entry: any) => entry.id)).toEqual([featureId])
+    const otherList = await call('GET', '/api/internal/extensions/features', undefined, otherAuth)
+    expect(otherList.status).toBe(200)
+    expect(otherList.body.data.features.map((entry: any) => entry.id)).toEqual([
+      `ext.${otherId}.lifecycle`,
+    ])
+    expect((await call('GET', '/api/internal/extensions/features')).status).toBe(401)
+    await call('DELETE', `/api/v1/system/extensions/${otherId}`)
+
     await call(
       'POST',
       '/api/internal/extensions/heartbeat',
