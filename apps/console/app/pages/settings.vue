@@ -1372,6 +1372,7 @@ onBeforeUnmount(() => {
     </div>
 
 
+    <InstallationAbout />
     <TeamMembers />
     <SecurityTwoFactor />
     <SecurityStepUp />

@@ -1430,8 +1430,15 @@ export type Extension = {
   manifest: {
     features: Array<{
       id: string
-      label?: string
-      description?: string
+      stage: 'beta' | 'labs'
+      name: {
+        [key: string]: string
+      }
+      description: {
+        [key: string]: string
+      }
+      navItems: Array<string>
+      consoleRoutes: Array<string>
     }>
     navItems: Array<{
       id: string
@@ -1942,6 +1949,14 @@ export type PgTenant = {
   read_only: boolean
   created_at: string
   credentialConfigured: boolean
+}
+
+export type PlannedWorkerMovePublication = {
+  phase: 'TARGET_OVERLAP' | 'SOURCE_REMOVAL' | 'TARGET_CUTOVER'
+  cellId: string
+  cause: string
+  includesWorker: boolean
+  cronsEnabled: boolean
 }
 
 export type Preview = {
@@ -2713,6 +2728,29 @@ export type WorkerGitDeployment = {
   updatedAt: string | null
 }
 
+export type WorkerMove = {
+  moveId: string
+  state: 'PENDING' | 'TARGET_APPLIED' | 'DONE' | 'FAILED'
+  sourceCellId: string
+  targetCellId: string
+  reason: string | null
+}
+
+export type WorkerMoveBlocker = {
+  code: string
+  binding?: string
+  detail: string
+}
+
+export type WorkerMoveDryRun = {
+  dryRun: true
+  moveId: string
+  sourceCellId: string
+  targetCellId: string
+  report: WorkerTransferabilityReport
+  plannedPublications: Array<PlannedWorkerMovePublication>
+}
+
 export type WorkerPendingTemplate = {
   name: string
   attemptId: string
@@ -2723,6 +2761,11 @@ export type WorkerPendingTemplate = {
       attemptId: string
     }
   }
+}
+
+export type WorkerTransferabilityReport = {
+  transferable: boolean
+  blockers: Array<WorkerMoveBlocker>
 }
 
 export type WorkerVersion = {

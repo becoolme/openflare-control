@@ -1,4 +1,9 @@
+import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { applySchema } from './applySchema.js'
@@ -507,4 +512,106 @@ maybe('applySchema', () => {
       await pool.query('delete from plane_workers where id=$1', [liveWorkerId])
     }
   })
+
+  it('keeps the same installation id when the schema is applied twice', async () => {
+    await applySchema(pool)
+    const first = await pool.query('select id, created_at from plane_installation')
+    expect(first.rows).toHaveLength(1)
+    expect(first.rows[0]?.id).toMatch(/^inst_[0-9a-f-]{36}$/)
+
+    await applySchema(pool)
+    const second = await pool.query('select id, created_at from plane_installation')
+    expect(second.rows).toEqual(first.rows)
+  })
+
+  it('creates the identity row exactly once on upgrade from a release without the table', async () => {
+    // Simulate the upgrade: a pre-release database has no plane_installation
+    // at all, so boot must mint the row — and a second boot must not mint a
+    // second one or rewrite the first.
+    await pool.query('drop table if exists plane_installation')
+    try {
+      await applySchema(pool)
+      const created = await pool.query('select id, created_at from plane_installation')
+      expect(created.rows).toHaveLength(1)
+      expect(created.rows[0]?.id).toMatch(/^inst_[0-9a-f-]{36}$/)
+
+      await applySchema(pool)
+      const again = await pool.query('select id, created_at from plane_installation')
+      expect(again.rows).toEqual(created.rows)
+    } finally {
+      // Never leak a missing table into the shared test database.
+      await applySchema(pool).catch(() => undefined)
+    }
+  })
+
+  it('keeps the installation id across a pg_dump/pg_restore backup roundtrip', async () => {
+    // The host backup archives the whole database with pg_dump and restore.sh
+    // loads it with pg_restore into a fresh data directory; the first boot
+    // after that restore must find the archived row and leave it untouched.
+    await applySchema(pool)
+    const original = await pool.query('select id, created_at from plane_installation')
+    expect(original.rows).toHaveLength(1)
+
+    const execFileAsync = promisify(execFile)
+    const source = new URL(url as string)
+    const suffix = Math.random().toString(16).slice(2, 10)
+    const scratchDb = `inst_restore_${suffix}`
+    const workdir = await mkdtemp(join(tmpdir(), 'inst-restore-'))
+    const dumpFile = join(workdir, 'plane.pgdump')
+    const pgEnv = {
+      ...process.env,
+      PGPASSWORD: decodeURIComponent(source.password),
+    }
+    const host = source.hostname
+    const port = source.port || '5432'
+    const user = decodeURIComponent(source.username)
+    const database = source.pathname.replace(/^\//, '')
+    await pool.query(`create database "${scratchDb}"`)
+    const scratch = new Pool({
+      connectionString: `postgresql://${encodeURIComponent(user)}:${encodeURIComponent(
+        decodeURIComponent(source.password)
+      )}@${host}:${port}/${scratchDb}`,
+    })
+    try {
+      // The dump runs against a live database, exactly like the host backup.
+      await execFileAsync(
+        'pg_dump',
+        [
+          '--format=custom',
+          `--file=${dumpFile}`,
+          `--host=${host}`,
+          `--port=${port}`,
+          `--username=${user}`,
+          database,
+        ],
+        { env: pgEnv }
+      )
+      await execFileAsync(
+        'pg_restore',
+        [
+          `--dbname=${scratchDb}`,
+          `--host=${host}`,
+          `--port=${port}`,
+          `--username=${user}`,
+          '--no-owner',
+          dumpFile,
+        ],
+        { env: pgEnv }
+      )
+
+      const restored = await scratch.query('select id, created_at from plane_installation')
+      expect(restored.rows).toHaveLength(1)
+      expect(restored.rows[0]?.id).toBe(original.rows[0]?.id)
+
+      // Boot after the restore: the schema seed must not mint a new id.
+      await applySchema(scratch)
+      const afterBoot = await scratch.query('select id, created_at from plane_installation')
+      expect(afterBoot.rows).toHaveLength(1)
+      expect(afterBoot.rows[0]?.id).toBe(original.rows[0]?.id)
+    } finally {
+      await scratch.end().catch(() => undefined)
+      await pool.query(`drop database if exists "${scratchDb}"`).catch(() => undefined)
+      await rm(workdir, { recursive: true, force: true }).catch(() => undefined)
+    }
+  }, 120_000)
 })

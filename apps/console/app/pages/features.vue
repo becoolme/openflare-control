@@ -21,11 +21,25 @@ type FeatureStage = 'stable' | 'beta' | 'labs' | 'deprecated'
 type FeatureStatusValue = 'on' | 'off' | 'unavailable'
 
 interface FeatureUnavailableReason {
-  code: 'dependency_off' | 'not_installed' | 'capability_missing' | 'capability_unknown'
+  code:
+    | 'dependency_off'
+    | 'not_installed'
+    | 'capability_missing'
+    | 'capability_unknown'
+    | 'extension_missing'
   featureIds?: string[]
   check?: string
   missingKeys?: string[]
   cells?: string[]
+}
+
+interface FeatureExtension {
+  id: string
+  displayName: string
+  status: 'healthy' | 'degraded' | 'unhealthy' | 'offline' | 'unregistered'
+  statusReason: string | null
+  name: Record<string, string>
+  description: Record<string, string>
 }
 
 interface AdminFeature {
@@ -36,6 +50,7 @@ interface AdminFeature {
   default: boolean
   stage: FeatureStage
   revision: number
+  extension?: FeatureExtension
 }
 
 interface FeatureListResponse {
@@ -72,7 +87,7 @@ interface FeatureUpdateResponse {
 const FEATURE_HELP_URL =
   'https://github.com/becoolme/openflare-control/blob/main/docs/runtime-settings.md#feature-overrides'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const auth = useConsoleAuth()
 const sharedFeatures = useFeatures()
 const writeAction = useAction()
@@ -149,8 +164,25 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+function localizedExtensionText(text: Record<string, string> | undefined): string {
+  if (!text) return ''
+  return text[locale.value] ?? text.en ?? Object.values(text)[0] ?? ''
+}
+
 function featureName(id: string): string {
   return isKnownFeatureId(id) ? t(`feature.${id}.name`) : id
+}
+
+function extensionFeatureName(feature: AdminFeature): string {
+  return (
+    localizedExtensionText(feature.extension?.name) ||
+    featureName(feature.id)
+  )
+}
+
+function extensionFeatureDescription(feature: AdminFeature): string {
+  if (feature.extension) return localizedExtensionText(feature.extension.description)
+  return featureDescription(feature.id)
 }
 
 function featureDescription(id: string): string {
@@ -238,7 +270,14 @@ function localizedList(values: readonly string[]): string {
   return values.join(' · ')
 }
 
-function reasonText(reason: FeatureUnavailableReason): string {
+function reasonText(reason: FeatureUnavailableReason, feature?: AdminFeature): string {
+  if (reason.code === 'extension_missing') {
+    const extension = feature?.extension
+    return t('featuresSettings.reason.extensionMissing', {
+      name: extension?.displayName ?? feature?.id ?? '',
+      status: extension ? t(`featuresSettings.extensionStatus.${extension.status}`) : '',
+    })
+  }
   if (reason.code === 'dependency_off') {
     return t('featuresSettings.reason.dependencyOff', {
       features: localizedList((reason.featureIds ?? []).map((id) => featureName(id))),
@@ -267,7 +306,7 @@ function canSwitch(feature: AdminFeature): boolean {
 }
 
 function successMessage(feature: AdminFeature, enabled: boolean | null): string {
-  const name = featureName(feature.id)
+  const name = extensionFeatureName(feature)
   if (enabled === null) return t('featuresSettings.resetDone', { name })
   return enabled
     ? t('featuresSettings.enabled', { name })
@@ -315,7 +354,7 @@ async function writeFeature(
       await reloadAfterConflict(feature)
     } else if (detail?.code === 'OF_FEATURE_UNAVAILABLE') {
       rowErrors[feature.id] = t('featuresSettings.enableRejected', {
-        name: featureName(feature.id),
+        name: extensionFeatureName(feature),
       })
       await loadFeatures()
     } else {
@@ -466,7 +505,7 @@ const impactCountEntries = computed(() => {
             >
               <div class="feature-main">
                 <div class="feature-titleline">
-                  <h4>{{ featureName(feature.id) }}</h4>
+                  <h4>{{ extensionFeatureName(feature) }}</h4>
                   <UiBadge :tone="stageTone(feature.stage)">{{
                     t(`featuresSettings.stage.${feature.stage}`)
                   }}</UiBadge>
@@ -475,8 +514,26 @@ const impactCountEntries = computed(() => {
                     t('featuresSettings.override')
                   }}</span>
                 </div>
-                <p v-if="featureDescription(feature.id)" class="muted feature-description">
-                  {{ featureDescription(feature.id) }}
+                <p v-if="extensionFeatureDescription(feature)" class="muted feature-description">
+                  {{ extensionFeatureDescription(feature) }}
+                </p>
+                <p v-if="feature.extension" class="feature-meta feature-extension">
+                  {{
+                    t('featuresSettings.extensionOwner', {
+                      name: feature.extension.displayName,
+                    })
+                  }}
+                </p>
+                <p
+                  v-if="feature.extension?.statusReason"
+                  class="feature-meta feature-extension-reason"
+                  :data-test="`feature-extension-reason-${feature.id}`"
+                >
+                  {{
+                    t('featuresSettings.extensionStatusReason', {
+                      reason: feature.extension.statusReason,
+                    })
+                  }}
                 </p>
                 <p v-if="dependencyNames(feature).length" class="feature-meta">
                   {{
@@ -486,9 +543,12 @@ const impactCountEntries = computed(() => {
                   }}
                 </p>
                 <p v-if="feature.status === 'unavailable' && feature.reason" class="feature-reason">
-                  {{ reasonText(feature.reason) }}
+                  {{ reasonText(feature.reason, feature) }}
                   <a
-                    v-if="feature.reason.code !== 'capability_unknown'"
+                    v-if="
+                      feature.reason.code !== 'capability_unknown' &&
+                      feature.reason.code !== 'extension_missing'
+                    "
                     :href="FEATURE_HELP_URL"
                     target="_blank"
                     rel="noopener noreferrer"
@@ -520,7 +580,7 @@ const impactCountEntries = computed(() => {
                   class="feature-switch"
                   role="switch"
                   :aria-checked="feature.status === 'on'"
-                  :aria-label="t('featuresSettings.switch', { name: featureName(feature.id) })"
+                  :aria-label="t('featuresSettings.switch', { name: extensionFeatureName(feature) })"
                   :disabled="!canSwitch(feature)"
                   :data-test="`switch-feature-${feature.id}`"
                   @click="toggleFeature(feature)"
@@ -541,7 +601,7 @@ const impactCountEntries = computed(() => {
       :static="writeAction.pending.value"
       :title="
         disableTarget
-          ? t('featuresSettings.disableTitle', { name: featureName(disableTarget.id) })
+          ? t('featuresSettings.disableTitle', { name: extensionFeatureName(disableTarget) })
           : ''
       "
       @close="closeDisableDialog()"

@@ -133,6 +133,13 @@ export function normalizeAdvisoryFeedUrl(raw: string): string {
   return url.toString()
 }
 
+/** The running plane release as deployment wiring injects it. Shared by the
+ * advisory matcher and the installation identity endpoint so both report the
+ * same version. Null in source-tree development. */
+export function installedVersionFromEnv(env: NodeJS.ProcessEnv = process.env): string | null {
+  return env.OPENFLARE_VERSION?.trim() || env.OF_VERSION?.trim() || null
+}
+
 export function advisoryConfigFromEnv(
   env: NodeJS.ProcessEnv = process.env,
   bundledKeys: Record<string, string> = BUNDLED_ADVISORY_KEYS
@@ -162,7 +169,7 @@ export function advisoryConfigFromEnv(
   ) {
     throw new Error('PLANE_ADVISORY_REFRESH_MS must be an integer between 60000 and 604800000')
   }
-  const version = env.OPENFLARE_VERSION?.trim() || env.OF_VERSION?.trim() || null
+  const version = installedVersionFromEnv(env)
   const digests = parseInstalledDigests(env.OPENFLARE_IMAGE_DIGESTS)
   return {
     enabled,

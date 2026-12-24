@@ -294,6 +294,10 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'PATCH /api/v1/metrics/alert-rules/:ruleId': reviewedAllowed,
   'DELETE /api/v1/metrics/alert-rules/:ruleId': reviewedAllowed,
   'POST /api/v1/maintenance/prune': reviewedAllowed,
+  // The installation identity is a stable opaque identifier and release
+  // version; it carries no credential, secret or tenant data. The handler
+  // still gates it to owner/admin principals.
+  'GET /api/v1/system/installation': reviewedAllowed,
   // Release advisories are public signed metadata; dismissal is per-actor UI state.
   'GET /api/v1/system/advisories': reviewedAllowed,
   'POST /api/v1/system/advisories/:id/dismiss': reviewedAllowed,
