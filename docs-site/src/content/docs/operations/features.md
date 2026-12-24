@@ -35,6 +35,22 @@ All features below are stable and default on.
 
 The six team-scoped entries are core primitives. A small team that does not use them can hide them to keep its console uncluttered.
 
+## Extension features
+
+A registered out-of-process extension can declare optional features in its
+manifest. They appear in the same registry and console settings page as core
+features, listed under their extension's name with localized names and
+descriptions. They are beta or labs, instance-scoped and off by default;
+operators enable them through the unchanged feature override table.
+
+An enabled extension feature is **unavailable** with reason
+`extension_missing` when the extension is not registered, offline or
+unhealthy. A degraded extension keeps its features available and its status
+reason is shown. The extension reads the effective state of its own features
+through `GET /api/internal/extensions/features` and must stop acting on a
+feature that is off or unavailable. Removing an extension hides its features
+but keeps their overrides, so reinstalling restores the previous state.
+
 ## What hiding a feature does
 
 When a feature is off for an installation or a team:

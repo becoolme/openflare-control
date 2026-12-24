@@ -472,7 +472,6 @@ describe.skipIf(!run)('worker settings components, part 2 (real chromium)', () =
       await dialog.locator('summary', { hasText: 'Queue consumers · 2' }).waitFor()
       await row('q3').waitFor()
 
-      await dialog.getByLabel('Activate on save').uncheck()
       const posted = page.waitForResponse(
         (r) => r.url().endsWith('/deploy-source') && r.request().method() === 'POST'
       )
