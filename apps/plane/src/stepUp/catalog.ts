@@ -800,6 +800,7 @@ const ENTRIES: Record<StepUpCategory, readonly StepUpCatalogEntry[]> = {
   workers: [
     ['workers.create', 'low', 'Create a worker', [`POST ${CELL}/workers`]],
     ['workers.update', 'medium', 'Change worker settings', [`PATCH ${WORKER}`]],
+    ['workers.move', 'high', 'Move a worker to another cell', [`POST ${WORKER}/move`]],
     ['workers.deploy', 'medium', 'Deploy a worker', [`POST ${WORKER}/deploy`]],
     [
       'workers.deploy_hook',

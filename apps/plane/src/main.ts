@@ -1347,6 +1347,7 @@ const jobSweepMs = Number(process.env.PLANE_JOB_SWEEP_MS ?? DEFAULT_JOB_SWEEP_MS
 const jobSweeper = startJobSweeper({
   pool,
   imageBuildsEnabled: imageBuilds.enabled,
+  workerMoveSigning: signing,
   metrics,
   composeDeployRecovery: () => reconcileInterruptedComposeDeploys({ pool, signing, metrics }),
   intervalMs: Number.isFinite(jobSweepMs) && jobSweepMs > 0 ? jobSweepMs : 0,

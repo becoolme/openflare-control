@@ -11,6 +11,8 @@ import { sweepGitCommitStatusOutbox, type CommitStatusSweepResult } from './gitC
 import { sweepNotificationOutbox, type OutboxSweepResult } from './notifications/outbox.js'
 import { runVolumeBackupTick, type VolumeBackupDeps } from './volumeBackups.js'
 import { runWithJobContext } from './observability.js'
+import { reconcileActiveWorkerMoves, type WorkerMoveReconcileReport } from './workerMoves.js'
+import type { SnapshotSigningContext } from 'openflare-control'
 import type { ComposeDeployRecoveryResult } from './admin/standaloneContainers.js'
 
 /**
@@ -154,6 +156,7 @@ export interface SweepResult {
   notifications: OutboxSweepResult
   commitStatuses: CommitStatusSweepResult
   ops: OpExpiryResult
+  workerMoves: WorkerMoveReconcileReport
   composeDeploys?: ComposeDeployRecoveryResult
 }
 
@@ -163,6 +166,10 @@ export async function sweepStuckJobs(
     metrics?: ImageBuildMetricsSink
     imageBuildsEnabled?: boolean
     composeDeployRecovery?: () => Promise<ComposeDeployRecoveryResult>
+    /** When configured, active Worker moves are reconciled after publication
+     * expiry so rejected/expired publications fail the move and APPLIED
+     * target publications advance toward cutover. */
+    workerMoveSigning?: SnapshotSigningContext | null
   } = {}
 ): Promise<SweepResult> {
   const git = await expireGitDeploymentLeases(pool)
@@ -183,6 +190,7 @@ export async function sweepStuckJobs(
   // the same transition happen even when neither occurs.
   await expireContainerExecs(pool)
   const ops = await expireUndeliveredOps(pool)
+  const workerMoves = await reconcileActiveWorkerMoves(pool, options.workerMoveSigning)
   const composeDeploys = options.composeDeployRecovery
     ? await options.composeDeployRecovery()
     : undefined
@@ -194,6 +202,7 @@ export async function sweepStuckJobs(
     notifications,
     commitStatuses,
     ops,
+    workerMoves,
     composeDeploys,
   }
 }
@@ -215,6 +224,8 @@ export function startJobSweeper(opts: {
   intervalMs: number
   metrics?: ImageBuildMetricsSink
   imageBuildsEnabled?: boolean
+  /** Snapshot signing key for active Worker move publications. */
+  workerMoveSigning?: SnapshotSigningContext | null
   /** Compose deploy crash recovery; supplied by main.ts because deleting a
    * partial stack needs signing and metrics beyond this module's plain pool. */
   composeDeployRecovery?: () => Promise<ComposeDeployRecoveryResult>
@@ -245,6 +256,7 @@ export function startJobSweeper(opts: {
         metrics: opts.metrics,
         imageBuildsEnabled: opts.imageBuildsEnabled,
         composeDeployRecovery: opts.composeDeployRecovery,
+        workerMoveSigning: opts.workerMoveSigning,
       })
       const touched =
         r.git.requeuedDeploymentIds.length +
@@ -265,6 +277,9 @@ export function startJobSweeper(opts: {
         r.commitStatuses.expired +
         r.ops.cellOps +
         r.ops.d1Ops +
+        r.workerMoves.done +
+        r.workerMoves.failed +
+        r.workerMoves.errors.length +
         (r.composeDeploys?.interrupted ?? 0) +
         (r.composeDeploys?.rolledBack ?? 0) +
         (r.composeDeploys?.failed ?? 0)
@@ -280,6 +295,8 @@ export function startJobSweeper(opts: {
             `notifications reclaimed=${r.notifications.reclaimed} expired=${r.notifications.expired}; ` +
             `commit statuses reclaimed=${r.commitStatuses.reclaimed} expired=${r.commitStatuses.expired}; ` +
             `ops expired=${r.ops.cellOps + r.ops.d1Ops} (cell=${r.ops.cellOps} d1=${r.ops.d1Ops}); ` +
+            `worker moves scanned=${r.workerMoves.scanned} done=${r.workerMoves.done} failed=${r.workerMoves.failed} ` +
+            `errors=${r.workerMoves.errors.length}; ` +
             `compose deploys interrupted=${r.composeDeploys?.interrupted ?? 0} ` +
             `rolledBack=${r.composeDeploys?.rolledBack ?? 0} failed=${r.composeDeploys?.failed ?? 0}`
         )
