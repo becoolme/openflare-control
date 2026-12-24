@@ -25,9 +25,10 @@ const { activeTeam, teams, resolving: teamResolving } = useTeamSelection()
 const action = useAction()
 const projectName = computed(() => String((route.params as { project?: string }).project ?? ''))
 const team = computed(() => (typeof route.query.team === 'string' && route.query.team) || activeTeam.value)
-const teamLabel = computed(
-  () => teams?.value?.find((item) => item.teamId === team.value)?.name ?? team.value
-)
+const teamLabel = computed(() => {
+  if (!team.value) return '—'
+  return teams?.value?.find((item) => item.teamId === team.value)?.name ?? team.value
+})
 
 const { data: project, pending: projectPending, error, refresh } = useLazyAsyncData(
   () => `project:${team.value}:${projectName.value}`,
