@@ -1462,6 +1462,13 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
+    <GitHubAppSettings
+      :apps="gitHubApps"
+      :loading="gitHubAppsLoading"
+      :error="gitHubAppsError"
+      @refresh="refreshGitHubApps"
+    />
+
     <GitConnections
       v-model:provider="gitConnectionForm.provider"
       v-model:display-name="gitConnectionForm.displayName"
@@ -1517,13 +1524,6 @@ onBeforeUnmount(() => {
       @transition="transitionGitInstallation"
       @refresh="refreshGitInstallations"
       @clear-field="gitInstallationFieldErrors[$event] = ''"
-    />
-
-    <GitHubAppSettings
-      :apps="gitHubApps"
-      :loading="gitHubAppsLoading"
-      :error="gitHubAppsError"
-      @refresh="refreshGitHubApps"
     />
 
     <Teleport to="body">

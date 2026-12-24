@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import OperatorSetup from '~/components/OperatorSetup.vue'
 import { nextTick } from 'vue'
 import type { OfFeatureId } from 'openflare-control/features'
 import type { GitSource, GitInstallationInfo, GitBuildVariable } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { missingTemplateCapabilities } from '~/utils/workerTemplates'
+import { OPERATOR_DOCS } from '~/utils/operatorDocs'
 import { randomUuid } from '~/utils/randomUuid'
 import { getSessionKey, removeSessionKey, setSessionKey } from '~/utils/sessionKey'
 import { workerPath, WORKER_NAME_RE } from "~/utils/workerPath"
@@ -292,14 +294,13 @@ function templateMissing(t: WorkerTemplate): string[] {
 }
 function templateUnavailable(template: WorkerTemplate): string | null {
   if (noTeams.value) return t('workers.teamRequired')
-  const missing = templateMissing(template)
-  return missing.length
-    ? t('workers.templateUnavailable', {
-        cell: activeCell.value,
-        missing: missing.join(', '),
-      })
-    : null
+  return templateMissing(template).length ? t('workers.templateUnavailable') : null
 }
+const unavailableTemplates = computed(() =>
+  templates.value
+    .map((template) => ({ template, missing: templateMissing(template) }))
+    .filter((entry) => entry.missing.length > 0)
+)
 
 const TEAM_ID_RE = /^[a-z0-9][a-z0-9-]{0,62}$/
 const createTeamName = ref('')
@@ -724,6 +725,25 @@ onMounted(() => {
           <div class="muted" style="font-size: 12px; margin-top: 3px">{{ templateUnavailable(t) ?? t.blurb }}</div>
         </button>
       </div>
+      <OperatorSetup
+        v-if="unavailableTemplates.length"
+        class="tpl-setup"
+        style="margin-top: 12px"
+        :docs="OPERATOR_DOCS.cellCapabilities"
+        message-key="workers.templateUnavailable"
+      >
+        <ul style="margin: 0; padding-left: 18px">
+          <li v-for="entry in unavailableTemplates" :key="entry.template.key">
+            {{ entry.template.title }} —
+            {{
+              t('workers.templateUnavailableAdmin', {
+                cell: activeCell || '—',
+                missing: entry.missing.join(', '),
+              })
+            }}
+          </li>
+        </ul>
+      </OperatorSetup>
     </section>
 
     <!-- create dialog -->

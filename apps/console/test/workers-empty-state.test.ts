@@ -9,6 +9,7 @@ import type { CellInfo } from '~/composables/useConsoleApi'
 let activeCell: Ref<string>
 let cells: Ref<CellInfo[]>
 const featureOn = ref<Record<string, boolean>>({})
+const principal = ref<{ kind: 'admin' | 'member'; login: string } | null>(null)
 
 const DialogStub = defineComponent({
   props: { open: { type: Boolean, default: false } },
@@ -40,6 +41,7 @@ beforeEach(() => {
   activeCell = ref('cell-1')
   cells = ref([cell('cell-1', 0), cell('local', 14)])
   featureOn.value = {}
+  principal.value = null
   const activeTeam = ref('team-1')
   const overlayState = reactive<Record<string, boolean>>({})
   for (const [name, value] of Object.entries({
@@ -80,6 +82,7 @@ beforeEach(() => {
       refresh: vi.fn(async () => undefined),
     }),
     useCopy: () => ({ copy: vi.fn() }),
+    useConsoleAuth: () => ({ principal, legacyBasicAuth: ref(false) }),
     useRouter: () => ({ push: vi.fn() }),
     navigateTo: vi.fn(async () => undefined),
     useLazyAsyncData: () => ({
@@ -163,5 +166,21 @@ describe('workers empty state across cells', () => {
     cards = wrapper.findAll('button.tpl').map((card) => card.text())
     expect(cards.some((text) => text.includes('Container'))).toBe(true)
     expect(cards.some((text) => text.includes('Analytics Engine'))).toBe(false)
+  })
+  it('shows plain template availability copy to members without capability syntax', async () => {
+    const wrapper = await mountWorkersPage()
+    expect(wrapper.text()).toContain('Not available on this cell. Ask your administrator.')
+    expect(wrapper.text()).not.toContain('lacks cron')
+    expect(wrapper.find('[data-operator-docs-link]').attributes('href')).toBe(
+      'https://docs.openflare.app/guides/console-setup/#worker-templates-and-cell-capabilities'
+    )
+    expect(wrapper.find('[data-operator-admin-details]').exists()).toBe(false)
+  })
+
+  it('lets an administrator expand the missing capabilities for each template', async () => {
+    principal.value = { kind: 'admin', login: 'admin' }
+    const wrapper = await mountWorkersPage()
+    const details = wrapper.get('[data-operator-admin-details]')
+    expect(details.text()).toContain('Cell cell-1 lacks cron')
   })
 })

@@ -222,6 +222,7 @@ describe('apiPutGitInstallation', () => {
 describe('GitInstallations', () => {
   it('renders installation, account, status, secret-reference and binding metadata', () => {
     const wrapper = mountManager()
+    expect(wrapper.text()).toContain('Prefer the GitHub App flow above')
     expect(wrapper.text()).toContain('openflare-test')
     expect(wrapper.text()).toContain('12345')
     expect(wrapper.text()).toContain('777')
@@ -310,6 +311,10 @@ describe('GitInstallations', () => {
   it('renders the registration form with external references only and emits input/save/cancel', async () => {
     const wrapper = mountManager({ dialogOpen: true })
     expect(wrapper.text()).toContain('Add installation')
+    const hint = wrapper.get('[data-test="git-installations-secret-ref-hint"]').text()
+    expect(hint).toContain('secret reference names a server-side file')
+    expect(hint).toContain('file:/path')
+    expect(hint).toContain('env-file:NAME')
     const idInput = wrapper.get('input[inputmode="numeric"]')
     await idInput.setValue('12345')
     expect(wrapper.emitted('update:installationId')).toEqual([['12345']])

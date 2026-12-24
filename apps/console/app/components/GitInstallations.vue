@@ -113,6 +113,14 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
       </UiButton>
     </div>
 
+    <p
+      class="muted git-installations-hint"
+      data-test="git-installations-prefer-app"
+      style="margin: 0; padding: 10px 16px 0; font-size: 12.5px"
+    >
+      {{ t('gitInstallations.preferAppHint') }}
+    </p>
+
     <div
       v-if="loadError"
       role="alert"
@@ -349,6 +357,9 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
               >
             </label>
           </div>
+          <p class="dlg-hint" data-test="git-installations-secret-ref-hint" style="margin: 0">
+            {{ t('gitInstallations.secretRefHint') }}
+          </p>
           <label class="control-field">
             <span class="muted">{{ t('gitInstallations.privateKeySecretRef') }}</span>
             <input

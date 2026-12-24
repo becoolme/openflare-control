@@ -387,17 +387,15 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'signIn.error.expired': '登录已过期，请重新登录。',
   'signIn.error.consoleUnreachable': '无法连接控制台，请检查网络连接后重试。',
   'signIn.passkey.unavailable': '此控制面尚未配置通行密钥。',
-  'signIn.passkey.setup':
-    '通行密钥未启用，因为控制面不知道控制台的访问地址。如果大家都通过下面的地址打开控制台，请将这一行加入服务器的 .env 文件，然后重新创建 plane 容器。',
+  'signIn.passkey.setup': '此安装未启用通行密钥。请联系管理员。',
   'signIn.passkey.insecure':
     '通行密钥需要安全页面。请通过 https:// 打开控制台，或在开发环境使用 localhost。',
   'signIn.passkey.unsupported': '此浏览器不支持通行密钥。',
-  'signIn.passkey.wrongOrigin':
-    '通行密钥只能在 {origin}（CONSOLE_PUBLIC_ORIGIN）上使用。请在该地址打开控制台。',
+  'signIn.passkey.wrongOrigin': '通行密钥只能在 {origin} 上使用。请在该地址打开控制台。',
   'signIn.passkey.errorDismissed': '通行密钥提示已被关闭或超时。',
   'signIn.passkey.errorAlreadyHeld': '此身份验证器已为该账户保存了通行密钥。',
   'signIn.passkey.errorSecurity':
-    '浏览器拒绝了对通行密钥的站点访问。请确认 CONSOLE_PUBLIC_ORIGIN 与地址栏中的地址一致。',
+    '浏览器拒绝了对通行密钥的站点访问。请在与通行密钥配置一致的地址打开控制台。',
   'signIn.passkey.errorCancelled': '通行密钥提示已取消。',
   'signIn.passkey.errorFailed': '通行密钥提示失败。',
   'signIn.passkey.errorStart': '无法开始通行密钥验证。',
@@ -617,7 +615,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'workers.workers': 'Worker',
   'workers.templateTitle': '从模板开始',
   'workers.templateSubtitle': '创建并部署一个真实 Worker',
-  'workers.templateUnavailable': '单元 {cell} 缺少 {missing}',
+  'workers.templateUnavailable': '此单元上不可用。请联系管理员。',
   'workers.template.hello.title': 'Hello World',
   'workers.template.hello.blurb': 'fetch 处理器 · 纯文本',
   'workers.template.json.title': 'JSON API',
@@ -3098,8 +3096,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'logsExplorer.requestBody.notCaptured': '请求体未捕获。',
   'logsExplorer.privacyHint':
     'URL 查询值会被编辑隐藏，请求头在存储前仅限固定允许列表。只有 Worker 启用屏蔽捕获时才会存储请求体；敏感值在存储前会替换为 [REDACTED]。',
-  'logsExplorer.ipHint':
-    'IP 和国家/地区需要在单元配置中启用 [ingress.clientIp]；值可能会因隐私保护而被平台截断。',
+  'logsExplorer.ipHint': '仅当此安装启用客户端 IP 捕获时才显示 IP 和国家/地区。',
   'logsExplorer.meta.ip': 'IP {value}',
   'logsExplorer.meta.country': '国家/地区 {value}',
   'logsExplorer.meta.asn': 'ASN {value}',
@@ -3125,8 +3122,6 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
     '无法刷新主机指标 — 显示的是最后已知数据。请检查单元或 plane 是否可达，然后重试。',
   'hosts.loadFailed': '无法加载主机指标。请检查单元或 plane 是否可达，然后重试。',
   'hosts.lastKnown': '正在显示最后已知数据。',
-  'hosts.emptyBefore': '还没有主机样本。单元每分钟报告主机指标；plane 主机只有在',
-  'hosts.emptyAfter': ' 时才会报告。',
   'hosts.memory': '内存',
   'hosts.disk': '磁盘',
   'hosts.diskPerMount': '磁盘（按挂载点）',
@@ -3292,15 +3287,9 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'audit.requestEvent': '请求 {request} · 事件 {id}',
   'apps.compute': '计算',
   'apps.title': '应用',
-  'apps.subtitleBefore': '应用作为长生命周期服务运行，具有自己的域、变量和卷。Worker 使用',
-  'apps.subtitleAfter': '声明的容器位于该 Worker 的“容器”选项卡。',
   'apps.registryCredentials': '注册表凭据',
   'apps.newApp': '新建应用',
-  'apps.unavailableTitle': '应用在此单元上不可用',
-  'apps.unavailableBefore': '单元',
-  'apps.unavailableMiddle': '不运行独立应用。',
-  'apps.unavailableAfter': '仍可使用',
-  'apps.unavailableEnd': ' 声明容器。',
+  'apps.unavailableTitle': '此单元未启用应用',
   'apps.workersLink': 'Worker',
   'apps.unsupportedTitle': '此控制面尚不能列出应用',
   'apps.unsupportedBody': '控制面更新后，应用会显示在这里。',
@@ -3363,8 +3352,6 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
 
   'worker.containers.loading': '正在加载容器…',
   'worker.containers.notEnabledTitle': '此单元未启用容器',
-  'worker.containers.notEnabledBefore': '单元',
-  'worker.containers.notEnabledAfter': '未报告容器能力，因此此 Worker 声明的容器类不会在此运行。',
   'worker.containers.noContainersTitle': '未声明容器',
   'worker.containers.noContainersBefore':
     '此 Worker 的活跃版本未声明容器类。请在其 wrangler 配置中添加',
@@ -3814,7 +3801,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'appDeployments.checkingAccess': '正在检查写入权限…',
   'appDeployments.buildSettingsError': '无法加载镜像构建设置：{error}',
   'appDeployments.checkingBuilds': '正在检查镜像构建是否可用…',
-  'appDeployments.buildsDisabled': '此控制平面已禁用镜像构建（{flag}），因此上传部署会被拒绝。',
+  'appDeployments.buildsDisabled': '此安装未启用镜像构建。',
   'appDeployments.subtitle': '每次配置变更都会创建一个部署；回滚可重新部署之前的配置',
   'appDeployments.deployment': '部署',
   'appDeployments.causeHeader': '原因',
@@ -4305,16 +4292,12 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'appsNew.selectCellTeamCompose': '检查 Compose 文件前，请选择单元和团队。',
   'appsNew.buildAvailabilityLoadFailed': '无法加载镜像构建可用性：{error}',
   'appsNew.checkingBuildAvailability': '正在检查镜像构建可用性…',
-  'appsNew.buildsDisabled': '此控制面已禁用镜像构建（{flag}）。',
-  'appsNew.uploadBuildsDisabled':
-    '此控制面已禁用镜像构建（{flag}）。运维启用构建后，请使用 {command}。',
-  'appsNew.githubBuildsDisabled': '运维启用构建前，GitHub 导入会被拒绝。',
-  'appsNew.operatorEnableBuilds': '运维命令：',
-  'appsNew.buildsDocsLink': '镜像构建设置文档',
+  'appsNew.buildsDisabled': '此安装未启用镜像构建。',
+  'appsNew.uploadBuildsDisabled': '此安装未启用镜像构建。',
+  'appsNew.githubBuildsDisabled': '启用镜像构建之前无法从 GitHub 导入。',
   'appsNew.uploadDropHint':
     '拖入项目文件夹、{zip} 或 {tarGz}：控制台会打包构建上下文，显示上传进度并展示构建日志。较大的项目可使用下方的 CLI 命令。',
   'appsNew.uploadsClosedUntilKnown': '确认构建可用性前，上传保持关闭。',
-  'appsNew.uploadDisabledCommandReference': '该命令仅供参考；运维启用构建前会被拒绝。',
   'appsNew.uploadRunsAgainst': '将在单元 {cell} 和团队 {team} 上运行。',
   'appsNew.openUploadPanel': '打开上传面板',
   'appsNew.createdHeading': '{name} 已创建',
@@ -4634,8 +4617,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'workerObservability.captureLabel': '在日志中记录脱敏后的请求正文',
   'workerObservability.captureNote':
     '默认关闭。开启后，POST/PUT/PATCH/DELETE 请求正文（JSON、表单和文本，不超过下方的大小上限）的脱敏副本会保存在调用记录中，敏感值会替换为 {redacted}。',
-  'workerObservability.instanceOff':
-    '运维人员已为此实例关闭请求正文捕获（{setting}），因此无法在此启用。',
+  'workerObservability.instanceOff': '此实例已关闭请求正文捕获。',
   'workerObservability.confirmAria': '确认请求正文捕获',
   'workerObservability.confirmBody':
     '要为此 Worker 启用请求正文捕获吗？脱敏后的请求正文将在日志中保存 {retention}。敏感值会在存储前替换为 {redacted}，但正文的其余部分会按原样存储。',
@@ -5675,8 +5657,8 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'aePage.capabilitiesFailed': '无法加载单元能力信息。',
   'aePage.availabilityUnknown': 'Analytics Engine 的可用性未知：{error}',
   'aePage.checking': '正在检查 Analytics Engine 是否可用…',
-  'aePage.notEnabled': '当前单元未启用 Analytics Engine。',
-  'aePage.requiresCapability': '此页面需要单元能力 {capability}。',
+  'aePage.notEnabled': 'Analytics Engine 未启用。',
+  'aePage.requiresCapability': '活动单元必须报告 {capability} 能力。',
   'aePage.dataset': '数据集',
   'aePage.declaredBy': '由你的 Worker 声明：',
   'aePage.boundBy': '绑定者：{workers}',
@@ -5729,8 +5711,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'cellsPage.toast.draining': '{cell} 正在排空——拒绝新的 Worker 调度',
   'cellsPage.toast.active': '{cell} 已重新启用',
   'cellsPage.eyebrow': '基础设施',
-  'cellsPage.subtitle':
-    '单元是一台服务器上的运行时：Worker 在创建时被调度到某个单元，之后不会迁移（其 KV/D1/R2 状态保存在单元本地）。边缘路由通过单元已注册的端点访问它——没有端点的单元会保留其 Worker，但不会收到租户流量。要接入新服务器，请先在管理节点上运行 {enroll}，然后在该节点上运行 {install}。',
+  'cellsPage.subtitle': '单元是一台服务器的运行环境。Worker 在创建时被放入某个单元，之后不会迁移。',
   'cellsPage.edgeEndpoints': '边缘端点',
   'cellsPage.revision': '修订版本',
   'cellsPage.empty': '还没有单元。',
@@ -5831,7 +5812,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
     '如需经过验证的公网 TLS，请将 CA 证书保存为运行 {psql} 的目录中的 {file}，或将 {sslrootcert} 指向其路径。',
   'publicTcp.title': '公网 TCP 访问',
   'publicTcp.subtitle': '默认关闭 · 在单元 IP 上提供纯 TCP，不终止 TLS',
-  'publicTcp.notOffered': '此单元不提供公网 TCP。请在主机上运行 {command}，然后重新加载此页面。',
+  'publicTcp.notOffered': '此安装未启用公开 TCP 访问。请联系管理员。',
   'publicTcp.copyUrl': '复制 URL',
   'publicTcp.openToInternet': '对互联网开放',
   'publicTcp.makeInternal': '改为内部',
@@ -6300,4 +6281,30 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'volumeRestore.status.DONE': '完成',
   'volumeRestore.status.FAILED': '失败',
   'volumeRestore.status.EXPIRED': '已过期',
+  'operatorSetup.notEnabled': '此安装未启用此功能。请联系管理员。',
+  'operatorSetup.docsLink': '设置指南',
+  'operatorSetup.details': '运维详情',
+  'operatorSetup.imageBuildsFlag':
+    'plane 环境中设置了 OF_IMAGE_BUILDS_DISABLED，已禁用所有单元上的镜像构建。',
+  'hosts.empty': '还没有主机样本。',
+  'hosts.emptyAdmin':
+    '单元每分钟报告主机指标。在 plane 环境中设置 {setting} 即可包含 plane 主机本身。',
+  'logsExplorer.ipHintAdmin':
+    '单元配置需要 [ingress.clientIp] 部分；值可能会被平台因隐私保护而截断。',
+  'apps.subtitle': '应用作为长生命周期服务运行，拥有自己的域名、变量和卷。',
+  'apps.unavailableAdmin': '单元 {cell} 未报告 standaloneContainers 能力。',
+  'publicTcp.notOfferedAdmin': '请在主机上运行 {command}，然后重新加载此页面。',
+  'worker.containers.notEnabledAdmin':
+    '单元 {cell} 未报告容器能力，因此此 Worker 声明的容器类不会在此运行。',
+  'workerObservability.instanceOffAdmin':
+    'plane 环境中设置了 {setting}；将其移除或设为 allow 后 Worker 才能启用。',
+  'signIn.passkey.setupAdmin': 'plane 环境变量：',
+  'gitInstallations.preferAppHint':
+    '优先使用上方的 GitHub App 流程：它会创建或连接 App 并为你存储凭据。仅在你自己管理凭据时才添加手动安装。',
+  'gitInstallations.secretRefHint':
+    '机密引用指向服务器上保存凭据的文件（file:/path）或由环境变量指定的文件（env-file:NAME）；切勿直接粘贴机密本身。',
+  'cellsPage.setupHint': '新单元由运维人员从管理节点配置。',
+  'cellsPage.setupAdmin':
+    '先在管理节点上运行 {enroll} 配置新服务器，然后在该节点上运行 {install}。放入单元的 Worker 不会迁移；其 KV/D1/R2 状态保存在单元本地。',
+  'workers.templateUnavailableAdmin': '单元 {cell} 缺少 {missing}。',
 }

@@ -514,13 +514,52 @@ describe('app stack navigation', () => {
 })
 
 describe('apps unavailable on the cell', () => {
-  it('names the one-click command that enables Standalone containers', async () => {
+  function stubPrincipal(kind: 'admin' | 'member') {
+    vi.stubGlobal('useConsoleAuth', () => ({
+      principal: ref({ kind, login: kind }),
+      legacyBasicAuth: ref(false),
+    }))
+  }
+
+  it('lets an administrator expand the one-click command that enables Standalone containers', async () => {
     vi.stubGlobal('useCellCapabilities', () => ({ has: () => false }))
+    stubPrincipal('admin')
     const w = pageWith()
     await flushPromises()
     const banner = w.get('[data-apps-unavailable]')
+    expect(banner.text()).toContain(
+      'This feature is not enabled on this installation. Ask your administrator.'
+    )
+    expect(banner.get('[data-operator-docs-link]').attributes('href')).toBe(
+      'https://docs.openflare.app/guides/console-setup/#standalone-containers'
+    )
+    expect(banner.get('[data-operator-admin-details] summary').text()).toBe('Operator details')
     expect(banner.get('[data-enable-standalone-command] .mono').text()).toBe(
       'install.sh --reconfigure --enable-containers --enable-standalone-containers'
     )
+  })
+
+  it('shows a member only the plain message and setup link', async () => {
+    vi.stubGlobal('useCellCapabilities', () => ({ has: () => false }))
+    stubPrincipal('member')
+    const w = pageWith()
+    await flushPromises()
+    const banner = w.get('[data-apps-unavailable]')
+    expect(banner.text()).toContain(
+      'This feature is not enabled on this installation. Ask your administrator.'
+    )
+    expect(banner.get('[data-operator-docs-link]').exists()).toBe(true)
+    expect(banner.text()).not.toContain('install.sh')
+    expect(banner.text()).not.toContain('standaloneContainers')
+    expect(banner.text()).not.toContain('[[containers]]')
+    expect(banner.find('[data-operator-admin-details]').exists()).toBe(false)
+  })
+
+  it('does not put container TOML syntax in the Apps subtitle', async () => {
+    stubPrincipal('member')
+    const w = pageWith()
+    await flushPromises()
+    expect(w.text()).toContain('Apps run as long-lived services')
+    expect(w.text()).not.toContain('[[containers]]')
   })
 })

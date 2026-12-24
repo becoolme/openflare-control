@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import OperatorSetup from '~/components/OperatorSetup.vue'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { useI18n } from '~/composables/useI18n'
 import { sameVersionValue } from '~/utils/versionDiff'
+import { OPERATOR_DOCS } from '~/utils/operatorDocs'
 definePageMeta({
   nav: 'Cells',
   crumbs: () => [{ label: 'cells' }],
@@ -173,11 +175,21 @@ async function submitToggleDrain() {
       <div class="gl" style="margin-bottom: 6px">{{ t('cellsPage.eyebrow') }}</div>
       <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('nav.Cells') }}</h1>
       <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; max-width: 720px">
-        <I18nText keypath="cellsPage.subtitle">
-          <template #enroll><span class="mono" style="color: var(--t2)">scripts/enroll-node.sh</span></template>
-          <template #install><span class="mono" style="color: var(--t2)">scripts/install-node.sh</span></template>
-        </I18nText>
+        {{ t('cellsPage.subtitle') }}
       </p>
+      <OperatorSetup
+        class="cells-setup"
+        style="margin-top: 8px"
+        :docs="OPERATOR_DOCS.cells"
+        message-key="cellsPage.setupHint"
+      >
+        <p class="muted" style="margin: 0; font-size: 12.5px">
+          <I18nText keypath="cellsPage.setupAdmin">
+            <template #enroll><span class="mono">scripts/enroll-node.sh</span></template>
+            <template #install><span class="mono">scripts/install-node.sh</span></template>
+          </I18nText>
+        </p>
+      </OperatorSetup>
     </div>
 
     <section class="card" style="padding: 0">

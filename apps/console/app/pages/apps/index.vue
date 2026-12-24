@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import OperatorSetup from '~/components/OperatorSetup.vue'
 import { ConsoleApiError } from '../../composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
 import { splitContainerImage } from '~/utils/containers'
 import { REGISTRY_CREDENTIALS_PAGE } from '~/utils/registryCredentials'
 import { appSource, type AppSource } from '~/utils/appGitSource'
 import { groupApps } from '~/utils/appStacks'
+import { OPERATOR_DOCS } from '~/utils/operatorDocs'
 import {
   NEW_APP_PAGE,
   containerStatusTone,
@@ -120,7 +122,7 @@ const splitImage = splitContainerImage
           t('apps.title')
         }}</h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
-          {{ t('apps.subtitleBefore') }} <code>[[containers]]</code> {{ t('apps.subtitleAfter') }}
+          {{ t('apps.subtitle') }}
         </p>
       </div>
       <div v-if="available" style="display: flex; gap: 8px">
@@ -136,21 +138,20 @@ const splitImage = splitContainerImage
     <section
       v-if="!available && !loading"
       class="card"
-      style="padding: 16px 18px"
+      style="padding: 16px 18px; display: flex; flex-direction: column; gap: 8px"
       role="status"
       data-apps-unavailable
     >
       <div style="font-weight: 600">{{ t('apps.unavailableTitle') }}</div>
-      <p class="muted" style="margin: 6px 0 0; font-size: 13px">
-        {{ t('apps.unavailableBefore') }} <span class="mono">{{ activeCell || '—' }}</span>
-        {{ t('apps.unavailableMiddle') }}
-        <NuxtLink to="/workers">{{ t('apps.workersLink') }}</NuxtLink>
-        {{ t('apps.unavailableAfter') }} <code>[[containers]]</code>{{ t('apps.unavailableEnd') }}
-      </p>
-      <p class="muted" style="margin: 6px 0 0; font-size: 13px" data-enable-standalone-command>
-        {{ t('common.operatorEnableCommand') }}
-        <span class="mono">install.sh --reconfigure --enable-containers --enable-standalone-containers</span>
-      </p>
+      <OperatorSetup :docs="OPERATOR_DOCS.standaloneContainers">
+        <p class="muted" style="margin: 0; font-size: 13px">
+          {{ t('apps.unavailableAdmin', { cell: activeCell || '—' }) }}
+        </p>
+        <p class="muted" style="margin: 0; font-size: 13px" data-enable-standalone-command>
+          {{ t('common.operatorEnableCommand') }}
+          <span class="mono">install.sh --reconfigure --enable-containers --enable-standalone-containers</span>
+        </p>
+      </OperatorSetup>
     </section>
 
     <section v-else-if="!supported && !loading" class="card" style="padding: 16px 18px" role="status">

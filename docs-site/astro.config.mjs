@@ -97,6 +97,7 @@ export default defineConfig({
           label: 'Build and run workers',
           items: [
             { slug: 'guides/console' },
+            { slug: 'guides/console-setup' },
             { slug: 'guides/deploy-a-worker' },
             { slug: 'guides/local-development' },
             { slug: 'guides/bindings' },

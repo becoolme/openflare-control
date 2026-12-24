@@ -203,6 +203,10 @@ describe('error-copy: WorkerQueueConsumers load failure', () => {
 describe('error-copy: hosts page metrics failure', () => {
   beforeEach(() => {
     stubVueGlobals()
+    vi.stubGlobal('useConsoleAuth', () => ({
+      principal: ref(null),
+      legacyBasicAuth: ref(false),
+    }))
   })
   it('keeps stale charts labelled as last-known behind a retry banner', async () => {
     const hostMetrics = vi
@@ -244,6 +248,51 @@ describe('error-copy: hosts page metrics failure', () => {
     await flushPromises()
     expect(hostMetrics).toHaveBeenCalledTimes(3)
     expect(wrapper.text()).not.toContain('Could not refresh host metrics')
+  })
+
+  it('shows the host-metrics setup message to members and the variable to admins', async () => {
+    const hostMetrics = vi.fn().mockResolvedValue({ nodes: [], series: [] })
+    vi.stubGlobal('hostMetrics', hostMetrics)
+    const member = mount(HostsPage, {
+      global: {
+        components: {
+          UiButton: ButtonStub,
+          UiSelect: UiSelectReal,
+          MetricChart: { template: '<div />' },
+          MetricRangePicker: { template: '<div />' },
+          UiSkeletonPage: { template: '<div>loading</div>' },
+        },
+      },
+    })
+    await flushPromises()
+    const notice = member.get('[data-hosts-empty] [data-operator-setup]')
+    expect(notice.text()).toContain(
+      'This feature is not enabled on this installation. Ask your administrator.'
+    )
+    expect(notice.text()).not.toContain('PLANE_HOST_METRICS=on')
+    expect(notice.get('[data-operator-docs-link]').attributes('href')).toBe(
+      'https://docs.openflare.app/guides/console-setup/#host-metrics'
+    )
+
+    vi.stubGlobal('useConsoleAuth', () => ({
+      principal: ref({ kind: 'admin', login: 'admin' }),
+      legacyBasicAuth: ref(false),
+    }))
+    const admin = mount(HostsPage, {
+      global: {
+        components: {
+          UiButton: ButtonStub,
+          UiSelect: UiSelectReal,
+          MetricChart: { template: '<div />' },
+          MetricRangePicker: { template: '<div />' },
+          UiSkeletonPage: { template: '<div>loading</div>' },
+        },
+      },
+    })
+    await flushPromises()
+    expect(admin.get('[data-hosts-empty] [data-operator-admin-details]').text()).toContain(
+      'PLANE_HOST_METRICS=on'
+    )
   })
 })
 

@@ -304,9 +304,18 @@ describe('new app source chooser', () => {
     expect(disabled.get('[data-enable-builds-command]').text()).toBe(
       'install.sh --reconfigure --enable-builds'
     )
-    expect(disabled.get('[data-builds-docs-link]').attributes('href')).toBe(
-      'https://docs.openflare.app/guides/containers/'
+    expect(disabled.get('[data-operator-docs-link]').attributes('href')).toBe(
+      'https://docs.openflare.app/guides/console-setup/#image-builds'
     )
+    principalKind = 'member'
+    const member = mountPage(NewContainerPage).get('[data-git-build-disabled]')
+    await flushPromises()
+    expect(member.text()).toContain(
+      'This feature is not enabled on this installation. Ask your administrator.'
+    )
+    expect(member.text()).not.toContain('OF_IMAGE_BUILDS_DISABLED')
+    expect(member.text()).not.toContain('install.sh')
+    expect(member.find('[data-operator-admin-details]').exists()).toBe(false)
   })
 
   it('opens the image form for ?source=image', async () => {
@@ -1355,9 +1364,14 @@ describe('public TCP access card', () => {
 
   it('disables exposing when the cell offers no public TCP', () => {
     const w = mountCard(db)
-    expect(w.text()).toContain('does not offer public TCP')
+    expect(w.text()).toContain('Public TCP access is not enabled on this installation.')
     expect(w.text()).toContain('install.sh --reconfigure --standalone-public-tcp-address <address>')
     expect(w.get('[data-internal-port="pg"] button').attributes('disabled')).toBeDefined()
+    principalKind = 'member'
+    const notice = mountCard(db).get('[data-public-tcp-not-offered]')
+    expect(notice.text()).toContain('Ask your administrator.')
+    expect(notice.text()).not.toContain('install.sh')
+    expect(notice.find('[data-operator-admin-details]').exists()).toBe(false)
   })
 })
 

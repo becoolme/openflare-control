@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import OperatorSetup from '~/components/OperatorSetup.vue'
 import type { HostMetricsInfo, MetricSeries } from '../composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
 import { DEFAULT_METRIC_RANGE, metricWindow, type MetricRange } from '~/utils/metricRanges'
+import { OPERATOR_DOCS } from '~/utils/operatorDocs'
 
 definePageMeta({
   nav: 'Hosts',
@@ -100,15 +102,20 @@ const percent = (v: number) => `${(v * 100).toFixed(1)}%`
       <UiButton variant="secondary" size="sm" :disabled="pending" @click="load()">{{ t('common.retry') }}</UiButton>
     </section>
     <UiSkeletonPage v-if="(pending && !data) || nodeLoading" :label="t('hosts.loading')" />
-    <p
+    <section
       v-else-if="data && !nodes.length"
       class="card pnl-empty"
-      style="padding: 16px 18px"
+      style="padding: 16px 18px; display: flex; flex-direction: column; gap: 8px"
       role="status"
+      data-hosts-empty
     >
-      {{ t('hosts.emptyBefore') }}
-      <span class="mono">PLANE_HOST_METRICS=on</span>{{ t('hosts.emptyAfter') }}
-    </p>
+      <p style="margin: 0">{{ t('hosts.empty') }}</p>
+      <OperatorSetup :docs="OPERATOR_DOCS.hostMetrics">
+        <p style="margin: 0; font-size: 12.5px">
+          {{ t('hosts.emptyAdmin', { setting: 'PLANE_HOST_METRICS=on' }) }}
+        </p>
+      </OperatorSetup>
+    </section>
     <template v-else-if="data">
       <p v-if="error" class="muted" style="font-size: 12.5px; margin: 0" data-last-known>
         {{ t('hosts.lastKnown') }}
