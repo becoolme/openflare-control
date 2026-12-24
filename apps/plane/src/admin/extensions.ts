@@ -30,6 +30,22 @@ const extensionIdSchema = z
   .max(64)
   .regex(/^[a-z0-9][a-z0-9-]*$/, 'extension id must be a lowercase slug')
 
+/** A manifest feature id is either its local name or the fully namespaced
+ * `ext.<extensionId>.<name>` form; validation normalizes it to one registry id. */
+const extensionFeatureIdSchema = z
+  .string()
+  .min(1)
+  .max(150)
+  .regex(
+    /^(?:ext\.[a-z0-9][a-z0-9-]*\.)?[a-z0-9][a-z0-9-]*$/,
+    'feature id must be a lowercase slug or ext.<extensionId>.<name>'
+  )
+
+function extensionFeatureLocalId(extensionId: string, id: string): string {
+  const prefix = `ext.${extensionId}.`
+  return id.startsWith(prefix) ? id.slice(prefix.length) : id
+}
+
 const extensionPathSchema = z
   .string()
   .min(1)
@@ -39,6 +55,32 @@ const extensionPathSchema = z
     message: 'path must not contain empty or parent-directory segments',
   })
 
+/** Console route templates may use vue-router parameters and a trailing
+ * catch-all segment, while remaining absolute paths without `..` segments. */
+const extensionConsoleRouteSchema = z
+  .string()
+  .min(1)
+  .max(200)
+  .regex(
+    /^\/[A-Za-z0-9._~:*-]+(?:\/[A-Za-z0-9._~:*-]+)*\/?$/,
+    'route must be an absolute path template'
+  )
+  .refine((value) => !value.includes('//') && !value.split('/').includes('..'), {
+    message: 'path must not contain empty or parent-directory segments',
+  })
+
+const localeTagSchema = z
+  .string()
+  .regex(/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/, 'locale must be a language tag')
+
+function localizedTextSchema(maxLength: number) {
+  return z
+    .record(localeTagSchema, z.string().min(1).max(maxLength))
+    .refine((value) => Object.keys(value).length > 0 && Object.keys(value).length <= 20, {
+      message: 'localized text must have between 1 and 20 locales',
+    })
+}
+
 /** v1 manifest. The object is strict at every level: adding a field is a
  * new extension manifest version, not something this plane silently drops. */
 export const extensionManifestInput = z
@@ -47,9 +89,12 @@ export const extensionManifestInput = z
       .array(
         z
           .object({
-            id: extensionIdSchema,
-            label: z.string().min(1).max(80).optional(),
-            description: z.string().min(1).max(500).optional(),
+            id: extensionFeatureIdSchema,
+            stage: z.enum(['beta', 'labs']),
+            name: localizedTextSchema(80),
+            description: localizedTextSchema(500),
+            navItems: z.array(extensionIdSchema).max(100).default([]),
+            consoleRoutes: z.array(extensionConsoleRouteSchema).max(100).default([]),
           })
           .strict()
       )
@@ -135,9 +180,22 @@ export function validateExtensionManifestIds(
   extensionId: string,
   manifest: z.infer<typeof extensionManifestInput>
 ) {
+  const prefix = `ext.${extensionId}.`
+  for (const feature of manifest.features) {
+    if (feature.id.includes('.') && !feature.id.startsWith(prefix)) {
+      throw new OfControlError(
+        400,
+        `Extension feature id '${feature.id}' must be namespaced under ${prefix}`,
+        'OF_EXTENSION_MANIFEST_INVALID'
+      )
+    }
+  }
+  const featureLocalIds = manifest.features.map((feature) =>
+    extensionFeatureLocalId(extensionId, feature.id)
+  )
   const ids = [
     { kind: 'extension', id: extensionId },
-    ...manifest.features.map((feature) => ({ kind: 'feature', id: feature.id })),
+    ...featureLocalIds.map((id) => ({ kind: 'feature', id })),
     ...manifest.navItems.map((item) => ({ kind: 'nav item', id: item.id })),
   ]
   const collisions = ids.filter(({ id }) => CORE_FEATURE_SLUGS.has(id)).map(({ id }) => id)
@@ -151,7 +209,7 @@ export function validateExtensionManifestIds(
   // Feature and navigation ids are different namespaces: a feature commonly
   // has a nav item of the same id. Duplicates matter only within one namespace.
   for (const [kind, values] of [
-    ['feature', manifest.features.map((feature) => feature.id)],
+    ['feature', featureLocalIds],
     ['nav item', manifest.navItems.map((item) => item.id)],
   ] as const) {
     const seen = new Set<string>()
@@ -166,7 +224,32 @@ export function validateExtensionManifestIds(
       seen.add(id)
     }
   }
+
+  const navItemIds = new Set(manifest.navItems.map((item) => item.id))
+  const routePrefix = `/ext/${extensionId}/`
+  for (const feature of manifest.features) {
+    for (const navItem of feature.navItems) {
+      if (!navItemIds.has(navItem)) {
+        throw new OfControlError(
+          400,
+          `Extension feature '${feature.id}' references unknown nav item '${navItem}'`,
+          'OF_EXTENSION_MANIFEST_INVALID'
+        )
+      }
+    }
+    for (const route of feature.consoleRoutes) {
+      if (!route.startsWith(routePrefix)) {
+        throw new OfControlError(
+          400,
+          `Extension feature '${feature.id}' console route '${route}' must live under ${routePrefix}`,
+          'OF_EXTENSION_MANIFEST_INVALID'
+        )
+      }
+    }
+  }
 }
+
+export const validateExtensionManifest = validateExtensionManifestIds
 
 function assertSupportedExtensionApi(extensionApi: number): void {
   if (extensionApi < EXTENSION_API_MIN_MAJOR || extensionApi > EXTENSION_API_MAX_MAJOR) {
@@ -178,6 +261,18 @@ async function installationId(deps: AdminDeps): Promise<string> {
   const [row] = await rows(deps, 'select id from plane_installation limit 1')
   if (!row) throw new Error('plane installation row is missing')
   return String(row.id)
+}
+
+/** Extension feature state is resolved through the shared feature registry.
+ * Refresh immediately after a registry/health change so callers observe it
+ * without waiting for the periodic refresh; the write itself already committed. */
+async function refreshFeatureState(deps: AdminDeps): Promise<void> {
+  if (!deps.featureFlags) return
+  try {
+    await deps.featureFlags.refresh()
+  } catch (error) {
+    console.error('Failed to refresh feature overrides after extension change', error)
+  }
 }
 
 const mapExtension = (row: Record<string, unknown>) => ({
@@ -307,6 +402,7 @@ export function registerExtensions(app: Hono, deps: AdminDeps): void {
       )
       return result.rows[0] as Record<string, unknown>
     })
+    await refreshFeatureState(deps)
     auditHint(c, {
       resourceKind: 'extension',
       resourceId: body.id,
@@ -341,7 +437,19 @@ export function registerExtensions(app: Hono, deps: AdminDeps): void {
       throw new OfControlError(404, 'Extension is not registered', 'OF_EXTENSION_NOT_FOUND')
     }
     auditHint(c, { resourceKind: 'extension', resourceId: extensionId })
+    await refreshFeatureState(deps)
     return c.json({ data: { extension: mapExtension(result.rows[0] as Record<string, unknown>) } })
+  })
+
+  // An extension reads only the effective state of the features it declared;
+  // the id is taken from the bound credential, never from the query.
+  app.get('/api/internal/extensions/features', async (c) => {
+    const extensionId = c.get('apiKey')?.extensionId
+    if (!extensionId) throw new OfControlError(401, 'Invalid extension credential')
+    if (!deps.featureFlags) {
+      throw new OfControlError(503, 'Features unavailable', 'OF_FEATURES_UNAVAILABLE')
+    }
+    return c.json({ data: deps.featureFlags.extensionView(extensionId) })
   })
 
   // The inventory and credential lifecycle are installation governance. The
@@ -518,6 +626,7 @@ export function registerExtensions(app: Hono, deps: AdminDeps): void {
         throw error
       }
     })
+    await refreshFeatureState(deps)
     return c.json({ data: outcome })
   })
 }

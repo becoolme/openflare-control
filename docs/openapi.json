@@ -48413,6 +48413,7 @@
                                           "not_installed",
                                           "capability_missing",
                                           "capability_unknown",
+                                          "extension_missing",
                                           "instance_off"
                                         ]
                                       },
@@ -48462,6 +48463,60 @@
                                     "type": "integer",
                                     "minimum": 0,
                                     "maximum": 9007199254740991
+                                  },
+                                  "extension": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "displayName": {
+                                        "type": "string"
+                                      },
+                                      "status": {
+                                        "type": "string",
+                                        "enum": [
+                                          "healthy",
+                                          "degraded",
+                                          "unhealthy",
+                                          "offline",
+                                          "unregistered"
+                                        ]
+                                      },
+                                      "statusReason": {
+                                        "type": [
+                                          "string",
+                                          "null"
+                                        ]
+                                      },
+                                      "name": {
+                                        "type": "object",
+                                        "propertyNames": {
+                                          "type": "string"
+                                        },
+                                        "additionalProperties": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "description": {
+                                        "type": "object",
+                                        "propertyNames": {
+                                          "type": "string"
+                                        },
+                                        "additionalProperties": {
+                                          "type": "string"
+                                        }
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "displayName",
+                                      "status",
+                                      "statusReason",
+                                      "name",
+                                      "description"
+                                    ],
+                                    "additionalProperties": false
                                   }
                                 },
                                 "required": [
@@ -56351,6 +56406,7 @@
                                     "not_installed",
                                     "capability_missing",
                                     "capability_unknown",
+                                    "extension_missing",
                                     "instance_off"
                                   ]
                                 },
@@ -56400,6 +56456,60 @@
                               "type": "integer",
                               "minimum": 0,
                               "maximum": 9007199254740991
+                            },
+                            "extension": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "displayName": {
+                                  "type": "string"
+                                },
+                                "status": {
+                                  "type": "string",
+                                  "enum": [
+                                    "healthy",
+                                    "degraded",
+                                    "unhealthy",
+                                    "offline",
+                                    "unregistered"
+                                  ]
+                                },
+                                "statusReason": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "name": {
+                                  "type": "object",
+                                  "propertyNames": {
+                                    "type": "string"
+                                  },
+                                  "additionalProperties": {
+                                    "type": "string"
+                                  }
+                                },
+                                "description": {
+                                  "type": "object",
+                                  "propertyNames": {
+                                    "type": "string"
+                                  },
+                                  "additionalProperties": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "displayName",
+                                "status",
+                                "statusReason",
+                                "name",
+                                "description"
+                              ],
+                              "additionalProperties": false
                             }
                           },
                           "required": [
@@ -56569,6 +56679,7 @@
                                     "not_installed",
                                     "capability_missing",
                                     "capability_unknown",
+                                    "extension_missing",
                                     "instance_off"
                                   ]
                                 },
@@ -56618,6 +56729,60 @@
                               "type": "integer",
                               "minimum": 0,
                               "maximum": 9007199254740991
+                            },
+                            "extension": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "displayName": {
+                                  "type": "string"
+                                },
+                                "status": {
+                                  "type": "string",
+                                  "enum": [
+                                    "healthy",
+                                    "degraded",
+                                    "unhealthy",
+                                    "offline",
+                                    "unregistered"
+                                  ]
+                                },
+                                "statusReason": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "name": {
+                                  "type": "object",
+                                  "propertyNames": {
+                                    "type": "string"
+                                  },
+                                  "additionalProperties": {
+                                    "type": "string"
+                                  }
+                                },
+                                "description": {
+                                  "type": "object",
+                                  "propertyNames": {
+                                    "type": "string"
+                                  },
+                                  "additionalProperties": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "displayName",
+                                "status",
+                                "statusReason",
+                                "name",
+                                "description"
+                              ],
+                              "additionalProperties": false
                             }
                           },
                           "required": [
@@ -59114,6 +59279,7 @@
                                           "not_installed",
                                           "capability_missing",
                                           "capability_unknown",
+                                          "extension_missing",
                                           "instance_off"
                                         ]
                                       },
@@ -59362,6 +59528,7 @@
                                     "not_installed",
                                     "capability_missing",
                                     "capability_unknown",
+                                    "extension_missing",
                                     "instance_off"
                                   ]
                                 },
@@ -59616,6 +59783,7 @@
                                     "not_installed",
                                     "capability_missing",
                                     "capability_unknown",
+                                    "extension_missing",
                                     "instance_off"
                                   ]
                                 },
@@ -72673,22 +72841,70 @@
                     "id": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 64,
-                      "pattern": "^[a-z0-9][a-z0-9-]*$"
+                      "maxLength": 150,
+                      "pattern": "^(?:ext\\.[a-z0-9][a-z0-9-]*\\.)?[a-z0-9][a-z0-9-]*$"
                     },
-                    "label": {
+                    "stage": {
                       "type": "string",
-                      "minLength": 1,
-                      "maxLength": 80
+                      "enum": [
+                        "beta",
+                        "labs"
+                      ]
+                    },
+                    "name": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$"
+                      },
+                      "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      }
                     },
                     "description": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 500
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$"
+                      },
+                      "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500
+                      }
+                    },
+                    "navItems": {
+                      "default": [],
+                      "maxItems": 100,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64,
+                        "pattern": "^[a-z0-9][a-z0-9-]*$"
+                      }
+                    },
+                    "consoleRoutes": {
+                      "default": [],
+                      "maxItems": 100,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200,
+                        "pattern": "^\\/[A-Za-z0-9._~:*-]+(?:\\/[A-Za-z0-9._~:*-]+)*\\/?$"
+                      }
                     }
                   },
                   "required": [
-                    "id"
+                    "id",
+                    "stage",
+                    "name",
+                    "description",
+                    "navItems",
+                    "consoleRoutes"
                   ],
                   "additionalProperties": false
                 }

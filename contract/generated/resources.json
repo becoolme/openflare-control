@@ -5145,6 +5145,11 @@
           "typed": true
         },
         {
+          "key": "GET /api/internal/extensions/features",
+          "schema": null,
+          "typed": false
+        },
+        {
           "key": "GET /api/v1/system/extensions",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
