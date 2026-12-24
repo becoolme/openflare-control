@@ -14,7 +14,10 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": ["apps/plane/src/extensions.e2e.test.ts"],
+      "evidence": [
+        "apps/plane/src/extensions.e2e.test.ts",
+        "apps/plane/src/extensionApiContract.e2e.test.ts"
+      ],
       "description": "Extension credential-bound idempotent registration. Strict v1 manifest validation rejects unknown keys and collisions with core feature ids; unsupported extensionApi majors return 409 with the supported range."
     },
     {
@@ -27,7 +30,10 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": ["apps/plane/src/extensions.e2e.test.ts"],
+      "evidence": [
+        "apps/plane/src/extensions.e2e.test.ts",
+        "apps/plane/src/extensionApiContract.e2e.test.ts"
+      ],
       "description": "Extension health heartbeat. Updates status, statusReason and lastSeenAt for the credential-bound extension."
     },
     {
@@ -105,7 +111,10 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": ["apps/plane/src/extensions.e2e.test.ts"],
+      "evidence": [
+        "apps/plane/src/extensions.e2e.test.ts",
+        "apps/plane/src/extensionApiContract.e2e.test.ts"
+      ],
       "description": "Extension credential-scoped read of the effective state of features declared by that extension. The extension id comes from the bound credential; feature states include off, on, unavailable with reason, and the extension health status and status reason."
     }
   ],
@@ -138,7 +147,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Production strict zod schemas extensionRegisterInput and extensionManifestInput in apps/plane/src/admin/extensions.ts; apps/plane/src/extensions.unit.test.ts and apps/plane/src/extensions.e2e.test.ts exercise localized names, beta/labs stages, console route scoping, nav references, unknown-field rejection, core-id collisions and unsupported extensionApi majors."
+      "evidence": "Production strict zod schemas ofExtensionRegisterInput and ofExtensionManifestInput in packages/control/src/extensionApi.ts, imported by apps/plane/src/admin/extensions.ts and published to extensions as openflare-control/extension-api; apps/plane/src/extensions.unit.test.ts and apps/plane/src/extensions.e2e.test.ts exercise localized names, beta/labs stages, console route scoping, nav references, unknown-field rejection, core-id collisions and unsupported extensionApi majors."
     },
     {
       "operation": "extensions.heartbeat",
@@ -150,7 +159,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Production strict zod schema extensionHeartbeatInput in apps/plane/src/admin/extensions.ts; apps/plane/src/extensions.e2e.test.ts writes status and statusReason through real HTTP and reads them back."
+      "evidence": "Production strict zod schema ofExtensionHeartbeatInput in packages/control/src/extensionApi.ts, imported by apps/plane/src/admin/extensions.ts; apps/plane/src/extensions.e2e.test.ts writes status and statusReason through real HTTP and reads them back."
     },
     {
       "operation": "extensions.list",

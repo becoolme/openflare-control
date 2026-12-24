@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { extensionManifestInput } from '../admin/extensions.js'
+import { ofExtensionManifestInput } from 'openflare-control'
 import { named, timestamp } from './schemaSupport.js'
 
 export const Extension = named(
@@ -9,7 +9,7 @@ export const Extension = named(
     displayName: z.string(),
     version: z.string(),
     extensionApi: z.number().int(),
-    manifest: extensionManifestInput,
+    manifest: ofExtensionManifestInput,
     status: z.enum(['healthy', 'degraded', 'unhealthy', 'offline']),
     statusReason: z.string().nullable(),
     registeredAt: timestamp,

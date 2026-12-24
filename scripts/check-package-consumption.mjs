@@ -39,11 +39,13 @@ try {
       '-e',
       `import { serializeBinding, OF_CELL_CAPABILITY_KEYS } from 'openflare-control';
        import { OF_FEATURE_DEFINITIONS } from 'openflare-control/features';
+       import { OF_EXTENSION_API_V1, ofExtensionRegisterInput } from 'openflare-control/extension-api';
        const b = serializeBinding({ name: 'B', type: 'QUEUE', resourceId: 'b'.repeat(26), permissionRead: true, permissionWrite: false }, 'self', null, []);
        if (
          b.type !== 'queue' ||
          !OF_CELL_CAPABILITY_KEYS.includes('serviceProps') ||
-         !OF_FEATURE_DEFINITIONS.some((feature) => feature.id === 'apps')
+         !OF_FEATURE_DEFINITIONS.some((feature) => feature.id === 'apps') ||
+         !ofExtensionRegisterInput.safeParse({ id: 'x', displayName: 'X', version: '1', extensionApi: OF_EXTENSION_API_V1, manifest: {} }).success
        )
          process.exit(1);
        console.log('OK: packed package imports and serializes');`,

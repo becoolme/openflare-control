@@ -909,6 +909,12 @@
       "reason": "requires a real isolated Postgres database because encryption-at-rest constraints, optimistic concurrency, audit transaction semantics and logical backup/restore are SQL behavior; run with DATABASE_URL in CI or a disposable local container"
     },
     {
+      "file": "apps/plane/src/extensionApiContract.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "runs the reference extension against a real plane over HTTP; registration, credential binding, feature resolution, encrypted configuration and the event log are SQL behavior; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
       "file": "apps/plane/src/runtimeSettings.e2e.test.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres",
