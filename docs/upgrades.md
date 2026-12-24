@@ -852,6 +852,57 @@ of the deployment returns to the previous release; the image pin and the
 running sidecar therefore disagree until the updater is recreated manually or
 on a later release. The console action is a later slice.
 
+## Extensions as Compose services
+
+The updater installs, upgrades and removes out-of-process extensions as extra
+Compose services through the same job engine. Each mutation is an updater job
+(`extension.install`, `extension.upgrade` or `extension.remove`) behind the
+existing bearer token and active/interrupted job gates:
+
+```text
+POST /v1/extensions/install   { id, image, scopes, registryAuth?, env? }
+POST /v1/extensions/upgrade   { id, image, registryAuth? }
+POST /v1/extensions/remove    { id, purge? }
+GET  /v1/extensions
+```
+
+`image` must be digest-only (`repo@sha256:<64 hex>`); mutable tags are refused.
+The generated override for `ext-<id>` runs on the internal `extensions` network
+(no egress, no host ports), drops all capabilities, sets `no-new-privileges`,
+uses a read-only root filesystem with a bounded `/tmp` tmpfs and resource
+limits, carries no Docker socket or bind mounts, and leaves the image's own
+HEALTHCHECK in effect. The extension credential is mounted as a per-extension
+Compose secret file (inside the container at
+`/run/secrets/extension_credential`) rather than an environment value or the
+override file; on the host it sits in a root-only directory, and the file is
+readable by any container user so non-root images work. Override values are
+written with `$` escaped, so Compose never interpolates stack variables into
+operator-supplied env values. `env` values are stored in plain text in the
+extension's `state.json` and override; put secrets in the extension's own
+configuration store instead. Optional per-extension registry credentials are
+encrypted at rest in the updater state volume and never appear in job records
+or logs.
+
+`ofctl ext install|upgrade|remove|list` is the terminal front end. The updater
+mints the credential through the plane's
+`POST /api/v1/system/extensions/<id>/credentials` route, labelled
+`updater:ext-<id>`. A failed install stops and removes the service, deletes the
+override, credential file and stored registry auth, and revokes the credential
+along with any other live key carrying that label (a create call that timed
+out may still have committed). A failed revoke leaves `cleanupPending` in the
+extension state so `ext remove` can finish it.
+
+An upgrade stops the old container before it reads the plane's `lastSeenAt` for
+the extension, then waits for a registration newer than that, so the old
+container can never satisfy the health wait. A failed upgrade restores the
+previous override and re-creates the previous service. Removing an extension
+deregisters it from the plane (which revokes all of its credentials), keeps
+the extension directory unless `--purge` is passed, and leaves its stored
+plane configuration values untouched. Core release upgrades only reconcile
+base Compose services, so installed extension containers are preserved;
+`GET /api/v1/system/extensions` reports each extension's status after a core
+upgrade, including an extension API version the new core no longer serves.
+
 ## Interrupted jobs and the acknowledgment gate
 
 If the updater process dies while a job is active — host reboot, daemon

@@ -10,7 +10,7 @@
 import { readFileSync } from 'node:fs'
 import { mkdir, readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import { isAbsolute, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import { timingSafeEqual } from 'node:crypto'
 import { setImmediate } from 'node:timers'
 import { evaluateTargetAdmission } from './lib/admission.mjs'
@@ -36,6 +36,19 @@ import { execText } from './lib/proc.mjs'
 import { sigstoreConfigFromEnv } from './lib/releaseSignatureVerification.mjs'
 import { detectConfiguredVersion } from './lib/version.mjs'
 import { AdvisoryFeedStore, advisoryConfigFromEnv } from './lib/securityAdvisories.mjs'
+import {
+  extensionInstallState,
+  listInstalledExtensions,
+  performExtensionInstall,
+  performExtensionRemove,
+  performExtensionUpgrade,
+} from './lib/extensions.mjs'
+import {
+  ExtensionInputError,
+  normalizeExtensionInstallInput,
+  normalizeExtensionRemoveInput,
+  normalizeExtensionUpgradeInput,
+} from './lib/extensionOverride.mjs'
 
 const secret = (name) => {
   const file = process.env[`${name}_FILE`]
@@ -78,6 +91,7 @@ if (sigstore.allowUnsignedReleaseAssets) {
   )
 }
 
+const extensionConfigRoot = () => configRoot ?? dirname(envFile)
 const store = new JobStore(stateDir)
 await mkdir(stateDir, { recursive: true, mode: 0o700 })
 await store.init()
@@ -460,6 +474,207 @@ const server = createServer(async (req, res) => {
         logUpdateCheckFailure('update check', error)
         const code = error instanceof UpdateCheckError ? error.code : 'REGISTRY_UNAVAILABLE'
         fail(res, 502, code, UPDATE_CHECK_FAILED_MESSAGE)
+      }
+      return
+    }
+
+    if (req.method === 'GET' && url.pathname === '/v1/extensions') {
+      ok(res, {
+        extensions: await listInstalledExtensions({ configRoot: extensionConfigRoot() }),
+      })
+      return
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/extensions/install') {
+      const body = await readJsonBody(req, 64 * 1024)
+      let input
+      try {
+        input = normalizeExtensionInstallInput(body)
+      } catch (error) {
+        if (error instanceof ExtensionInputError) {
+          fail(res, 400, 'EXTENSION_INVALID', error.message)
+          return
+        }
+        throw error
+      }
+      const interrupted = await store.interruptedBlockingJob()
+      if (interrupted) {
+        fail(
+          res,
+          409,
+          'INTERRUPTED_JOB_UNRESOLVED',
+          `update job ${interrupted.id} was interrupted — inspect and repair the deployment, then acknowledge the interruption with POST /v1/jobs/${interrupted.id}/acknowledge-interrupted before installing an extension.`
+        )
+        return
+      }
+      if (starting) {
+        fail(res, 409, 'JOB_ALREADY_RUNNING', 'an update or extension job is already active')
+        return
+      }
+      starting = true
+      try {
+        if (await store.active()) {
+          fail(res, 409, 'JOB_ALREADY_RUNNING', 'an update or extension job is already active')
+          return
+        }
+        const state = await extensionInstallState({
+          configRoot: extensionConfigRoot(),
+          id: input.id,
+        })
+        if (state.installed) {
+          fail(
+            res,
+            409,
+            'EXTENSION_ALREADY_INSTALLED',
+            `extension ${input.id} is already installed; use extension.upgrade or extension.remove`
+          )
+          return
+        }
+        const job = await store.create(`ext-${input.id}`)
+        job.kind = 'extension.install'
+        job.extension = {
+          action: 'install',
+          id: input.id,
+          image: input.image,
+          scopes: input.scopes,
+          envKeys: Object.keys(input.env).sort(),
+        }
+        await store.save(job)
+        setImmediate(() => {
+          void performExtensionInstall(job, store, {
+            repoDir,
+            composeFile,
+            envFile,
+            configRoot: extensionConfigRoot(),
+            stateDir,
+            input,
+          })
+        })
+        ok(res, { job: serializeJob(job) }, 202)
+      } finally {
+        starting = false
+      }
+      return
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/extensions/upgrade') {
+      const body = await readJsonBody(req, 64 * 1024)
+      let input
+      try {
+        input = normalizeExtensionUpgradeInput(body)
+      } catch (error) {
+        if (error instanceof ExtensionInputError) {
+          fail(res, 400, 'EXTENSION_INVALID', error.message)
+          return
+        }
+        throw error
+      }
+      const interrupted = await store.interruptedBlockingJob()
+      if (interrupted) {
+        fail(
+          res,
+          409,
+          'INTERRUPTED_JOB_UNRESOLVED',
+          `update job ${interrupted.id} was interrupted — inspect and repair the deployment, then acknowledge the interruption with POST /v1/jobs/${interrupted.id}/acknowledge-interrupted before upgrading an extension.`
+        )
+        return
+      }
+      if (starting) {
+        fail(res, 409, 'JOB_ALREADY_RUNNING', 'an update or extension job is already active')
+        return
+      }
+      starting = true
+      try {
+        if (await store.active()) {
+          fail(res, 409, 'JOB_ALREADY_RUNNING', 'an update or extension job is already active')
+          return
+        }
+        const state = await extensionInstallState({
+          configRoot: extensionConfigRoot(),
+          id: input.id,
+        })
+        if (!state.installed) {
+          fail(res, 404, 'EXTENSION_NOT_FOUND', `extension ${input.id} is not installed`)
+          return
+        }
+        const job = await store.create(`ext-${input.id}`)
+        job.kind = 'extension.upgrade'
+        job.extension = { action: 'upgrade', id: input.id, image: input.image }
+        await store.save(job)
+        setImmediate(() => {
+          void performExtensionUpgrade(job, store, {
+            repoDir,
+            composeFile,
+            envFile,
+            configRoot: extensionConfigRoot(),
+            stateDir,
+            input,
+          })
+        })
+        ok(res, { job: serializeJob(job) }, 202)
+      } finally {
+        starting = false
+      }
+      return
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/extensions/remove') {
+      const body = await readJsonBody(req, 64 * 1024)
+      let input
+      try {
+        input = normalizeExtensionRemoveInput(body)
+      } catch (error) {
+        if (error instanceof ExtensionInputError) {
+          fail(res, 400, 'EXTENSION_INVALID', error.message)
+          return
+        }
+        throw error
+      }
+      const interrupted = await store.interruptedBlockingJob()
+      if (interrupted) {
+        fail(
+          res,
+          409,
+          'INTERRUPTED_JOB_UNRESOLVED',
+          `update job ${interrupted.id} was interrupted — inspect and repair the deployment, then acknowledge the interruption with POST /v1/jobs/${interrupted.id}/acknowledge-interrupted before removing an extension.`
+        )
+        return
+      }
+      if (starting) {
+        fail(res, 409, 'JOB_ALREADY_RUNNING', 'an update or extension job is already active')
+        return
+      }
+      starting = true
+      try {
+        if (await store.active()) {
+          fail(res, 409, 'JOB_ALREADY_RUNNING', 'an update or extension job is already active')
+          return
+        }
+        const state = await extensionInstallState({
+          configRoot: extensionConfigRoot(),
+          id: input.id,
+        })
+        if (!state.installed) {
+          fail(res, 404, 'EXTENSION_NOT_FOUND', `extension ${input.id} is not installed`)
+          return
+        }
+        const job = await store.create(`ext-${input.id}`)
+        job.kind = 'extension.remove'
+        job.extension = { action: 'remove', id: input.id, purge: input.purge }
+        await store.save(job)
+        setImmediate(() => {
+          void performExtensionRemove(job, store, {
+            repoDir,
+            composeFile,
+            envFile,
+            configRoot: extensionConfigRoot(),
+            stateDir,
+            input,
+          })
+        })
+        ok(res, { job: serializeJob(job) }, 202)
+      } finally {
+        starting = false
       }
       return
     }
