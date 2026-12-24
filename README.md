@@ -256,8 +256,8 @@ environment invariants.
 
 The historical `install.sh` asset remains as a compatibility shim: it forwards
 `install`, `status`, `doctor`, `start`, `stop`, `restart`, `logs`, `upgrade`,
-`rollback`, `config`, `backup`, `restore`, `repair-updater` and `uninstall`
-to `ofctl`, and a flag-only invocation still runs the install flow. See
+`rollback`, `config`, `backup`, `restore`, `repair-updater`, `ext` and
+`uninstall` to `ofctl`, and a flag-only invocation still runs the install flow. See
 [operations](docs/operations.md#operator-cli-ofctl) and
 [upgrades](docs/upgrades.md#terminal-upgrades-with-ofctl).
 

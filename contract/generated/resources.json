@@ -5131,6 +5131,56 @@
       ]
     },
     {
+      "id": "extension-configs",
+      "owner": "extension-configs",
+      "api": [
+        {
+          "key": "GET /api/v1/system/extensions/{id}/config/{key}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "PUT /api/v1/system/extensions/{id}/config/{key}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "DELETE /api/v1/system/extensions/{id}/config/{key}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/internal/extensions/config",
+          "schema": null,
+          "typed": false
+        }
+      ],
+      "bindings": [],
+      "runtime": [],
+      "runtimeSchemas": [],
+      "inventory": [],
+      "conformance": [],
+      "metrics": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "extension-configs",
+          "source": "contract/definitions/extension-configs.v1.json"
+        }
+      ],
+      "bindingScenarios": [],
+      "parserCases": [
+        "derived.operation.DELETE_api_v1_system_extensions_id_config_key.query.revision.null",
+        "derived.operation.DELETE_api_v1_system_extensions_id_config_key.query.revision.omit",
+        "derived.operation.DELETE_api_v1_system_extensions_id_config_key.query.revision.pattern-negative",
+        "derived.operation.DELETE_api_v1_system_extensions_id_config_key.query.revision.wrong-type",
+        "derived.operation.PUT_api_v1_system_extensions_id_config_key.query.revision.null",
+        "derived.operation.PUT_api_v1_system_extensions_id_config_key.query.revision.omit",
+        "derived.operation.PUT_api_v1_system_extensions_id_config_key.query.revision.pattern-negative",
+        "derived.operation.PUT_api_v1_system_extensions_id_config_key.query.revision.wrong-type"
+      ]
+    },
+    {
       "id": "extensions",
       "owner": "extensions",
       "api": [
@@ -5182,6 +5232,11 @@
       "conformance": [],
       "metrics": [],
       "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "extension-configs",
+          "source": "contract/definitions/extension-configs.v1.json"
+        },
         {
           "repo": "control",
           "id": "extensions",

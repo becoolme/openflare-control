@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { formatDate } from '~/utils/format'
 import { useI18n } from '~/composables/useI18n'
+import { useCopy } from '~/composables/useCopy'
 import { useVisiblePolling } from '~/composables/useVisiblePolling'
 import { paramText } from '~/utils/routeParam'
 import { workerPath } from '~/utils/workerPath'
@@ -36,6 +37,7 @@ type ClassMeta = {
 }
 
 const { t, plural } = useI18n()
+const { copy: copyToClipboard } = useCopy()
 const route = useRoute()
 const { activeCell, resolving: cellResolving } = useCellSelection()
 const { caps: cellCapabilities, resolving: cellCapabilitiesResolving } = useCellCapabilities()
@@ -208,16 +210,12 @@ function relativeText(value: RelativeTimePart) {
 
 const copied = ref('')
 async function copy(text: string) {
-  try {
-    await navigator.clipboard.writeText(text)
-    copied.value = text
-    setTimeout(() => copied.value === text && (copied.value = ''), 1500)
-  } catch {
+  if (!(await copyToClipboard(text))) {
     copied.value = ''
-    useToasts().err(
-      'Copy failed — clipboard unavailable. Select the text and copy it manually.'
-    )
+    return
   }
+  copied.value = text
+  setTimeout(() => copied.value === text && (copied.value = ''), 1500)
 }
 </script>
 

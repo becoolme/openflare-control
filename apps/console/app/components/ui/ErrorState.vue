@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
+import { useCopy } from '~/composables/useCopy'
 import { useI18n } from '~/composables/useI18n'
 import {
   consoleErrorDetailText,
@@ -30,6 +31,7 @@ const props = withDefaults(
   { retry: undefined, inline: false, role: 'alert', retryLabel: undefined, title: undefined }
 )
 const { t } = useI18n()
+const { copy } = useCopy()
 const copied = ref(false)
 let copiedTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -56,16 +58,15 @@ const hasDetail = computed(() => !plain.value && Boolean(detail.value))
 
 async function copyDetails() {
   if (!copyText.value) return
-  try {
-    await navigator.clipboard.writeText(copyText.value)
-    copied.value = true
-    if (copiedTimer) clearTimeout(copiedTimer)
-    copiedTimer = setTimeout(() => {
-      copied.value = false
-    }, 1800)
-  } catch {
+  if (!(await copy(copyText.value))) {
     copied.value = false
+    return
   }
+  copied.value = true
+  if (copiedTimer) clearTimeout(copiedTimer)
+  copiedTimer = setTimeout(() => {
+    copied.value = false
+  }, 1800)
 }
 
 onBeforeUnmount(() => {

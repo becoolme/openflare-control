@@ -655,6 +655,65 @@ export const en = {
   'users.link.value': 'One-time link',
   'users.link.copy': 'Copy link',
   'users.link.done': 'Done',
+  'users.actions.changeRole': 'Change role',
+  'users.actions.editDetails': 'Edit email or display name',
+  'users.actions.rename': 'Rename',
+  'users.actions.disable': 'Disable account',
+  'users.actions.enable': 'Enable account',
+  'users.actions.resetLink': 'Reset link',
+  'users.roleDialogTitle': 'Change role for {login}',
+  'users.roleLabel': 'Console role',
+  'users.roleHint':
+    'Owners manage other owners and admins and installation settings. Admins manage users, teams and resources. Members reach only the teams they are granted.',
+  'users.roleChanged': '{login} is now {role}',
+  'users.changingRole': 'Changing…',
+  'users.selfDemoteWarning':
+    'You are changing your own role. You may lose access to this page or parts of the console immediately.',
+  'users.lastOwnerBlocked':
+    'The installation must keep at least one enabled owner. Promote another user to owner before moving this account to a lower role.',
+  'users.disableTitle': 'Disable {login}?',
+  'users.enableTitle': 'Enable {login}?',
+  'users.disableWarning':
+    'Disabling {login} ends their sessions and sign-in immediately, revokes API keys and member credentials and blocks password reset links. You can enable the account again later.',
+  'users.enableNote':
+    'Enabling {login} lets them sign in again. A member user receives a fresh member credential; previous credentials stay invalid.',
+  'users.selfDisableBlocked': 'You cannot disable your own account.',
+  'users.lastOwnerDisableBlocked':
+    'This is the only enabled owner. The installation must keep at least one enabled owner, so this account cannot be disabled.',
+  'users.disableConfirm': 'Disable account',
+  'users.enableConfirm': 'Enable account',
+  'users.disabling': 'Disabling…',
+  'users.enabling': 'Enabling…',
+  'users.disabledToast': '{login} disabled',
+  'users.enabledToast': '{login} enabled',
+  'users.detailsTitle': 'Edit details for {login}',
+  'users.detailsHint': 'Leave a field blank to clear it.',
+  'users.detailsEmail': 'Email address',
+  'users.detailsDisplayName': 'Display name',
+  'users.emailInvalid': 'Enter a valid email address.',
+  'users.displayNameTooLong': 'Use 100 characters or fewer for the display name.',
+  'users.detailsSaved': 'Details updated for {login}',
+  'users.renameTitle': 'Rename {login}',
+  'users.newLogin': 'New login',
+  'users.newLoginHint':
+    'Lowercase letters, digits, underscore and dash; must start with a letter. The old login cannot be reused.',
+  'users.renameWarning':
+    "Renaming ends the user's sessions (your current session continues if you rename yourself). Second factors, team grants, API keys and MCP grants follow the new login; the old login is retired for good.",
+  'users.renameSame': 'Enter a login different from the current one.',
+  'users.renameInvalid':
+    'Use lowercase letters, digits, underscore or dash, starting with a letter, and not a reserved login (up to 63 characters).',
+  'users.renameReserved': 'The `admin` user cannot be renamed.',
+  'users.renameAction': 'Rename',
+  'users.renaming': 'Renaming…',
+  'users.renamed': '{from} renamed to {to}',
+  'users.resetConfirmTitle': 'Issue a password reset link for {login}?',
+  'users.resetConfirmBody':
+    'Creating the link does not change the password or sign anyone out: the current password and existing sessions keep working until the link is used.',
+  'users.resetConfirmEffect':
+    'When the user completes the reset, the old password stops working, their existing sessions end and API keys are revoked; a member user also gets a new member credential. Two-factor authentication and recovery codes stay in place.',
+  'users.resetExpiry': 'The single-use link is valid for 24 hours.',
+  'users.resetConfirm': 'Create reset link',
+  'users.resetCreating': 'Creating…',
 
   'workers.title': 'Workers',
   'workers.subtitle':
@@ -1405,8 +1464,8 @@ export const en = {
   'd1db.indexes': '{count} indexes',
   'd1db.operations': 'Operations',
   'd1db.lastOperation': 'last {time}',
-  'd1db.failedPendingOps': 'Failed / pending ops',
-  'd1db.opLedger': 'control-plane op ledger',
+  'd1db.failedPendingOps': 'Failed / pending operations',
+  'd1db.opLedger': 'Pending and failed database operations',
   'd1db.readsWrites24h': 'Reads / writes (24h)',
   'd1db.rowsReadWritten': '{read} rows read · {written} written',
   'd1db.errorsCount.one': '{count} error',
@@ -1855,7 +1914,8 @@ export const en = {
   'd1Settings.versionActive': 'active',
   'd1Settings.versionOlder': 'older version',
   'd1Settings.writer': 'Writer',
-  'd1Settings.writerHint': 'The replica that accepts writes; promotion moves it with a new epoch',
+  'd1Settings.writerHint':
+    'The server that currently accepts writes. Promoting switches writes to a new writer.',
   'd1Settings.promotionHistory': 'Promotion history',
   'd1Settings.promoteWriter': 'Promote writer',
   'd1Settings.writerUnavailable': 'Writer state unavailable.',
@@ -1871,9 +1931,12 @@ export const en = {
     '{count} Workers still bind it — remove the binding before deleting.',
   'd1Settings.deleteHint': 'Drops the SQLite file on the cell. This cannot be undone.',
   'd1Settings.deleteDatabase': 'Delete database',
-  'd1Settings.promoteHintEpoch': 'Queues a PROMOTE op that bumps the writer epoch from {epoch}.',
-  'd1Settings.promoteHintLsn': 'It only applies if the writer is still at LSN {lsn}.',
-  'd1Settings.promoteHintRefused': 'Refused while other operations on this database are pending.',
+  'd1Settings.promoteHintEpoch':
+    'Switches writes to a new writer. The current writer is generation {epoch}.',
+  'd1Settings.promoteHintLsn':
+    'This only applies if the database is still at write position {lsn}.',
+  'd1Settings.promoteHintRefused':
+    'Unavailable while other changes to this database are still in progress.',
   'd1Settings.reason': 'Reason',
   'd1Settings.optional': '(optional)',
   'd1Settings.reasonPlaceholder': 'planned failover',
@@ -2064,7 +2127,6 @@ export const en = {
     'the read op is still queued — no cell has executed it yet; retry in a moment',
   'd1TimeTravel.bookmarkCopied': 'bookmark copied',
   'd1TimeTravel.undoBookmarkCopied': 'undo bookmark copied',
-  'd1TimeTravel.copyFailed': 'copy failed — clipboard unavailable',
   'd1TimeTravel.invalidTime': 'not a valid date/time',
   'd1TimeTravel.futureTarget': 'the target is in the future — nothing is committed there yet',
   'd1TimeTravel.bookmarkTooLong': 'bookmarks are at most 512 characters',
@@ -2184,7 +2246,6 @@ export const en = {
     'Submission outcome unknown — press Insert again with the same rows to replay safely; {count} rows already committed.',
   'd1Insert.insertedOne': '{count} row inserted',
   'd1Insert.insertedMany': '{count} rows inserted',
-  'd1Insert.copyFailed': 'copy failed — clipboard unavailable (select the SQL manually below)',
   'd1Insert.sqlCopied': 'SQL copied',
   'd1Insert.enterRow': 'Enter at least one non-default row.',
   'd1Insert.pasteNoRows': 'the paste contains a header but no rows',
@@ -2676,8 +2737,6 @@ export const en = {
     'Scoped credentials for the management API — plural, labeled, expirable, revocable. Use them for CI, scripts and integrations instead of the master admin token. Keys are shown once at creation; only the hash is stored. Key management itself always requires the master token, so a leaked key can never mint new credentials. The {workersScope} and {containersScope} scopes also authorize the per-request deploy hooks ({deployHook}) shown on Worker and app settings pages.',
   'adminApiKeys.cloudflareDns': 'Cloudflare DNS',
   'adminApiKeys.copyNowTitle': 'Copy this key now — it will never be shown again',
-  'adminApiKeys.copyFailed':
-    'Copy failed — clipboard unavailable. Select the key and copy it manually.',
   'adminApiKeys.done': 'Done',
   'adminApiKeys.new': 'New API key',
   'adminApiKeys.expiresAtOptional': 'Expires at (optional)',
@@ -4407,8 +4466,6 @@ export const en = {
   'hyperdrive.detail.error.leftover':
     '{message} — the empty Worker {name} could not be removed; delete it from Workers.',
   'hyperdrive.detail.deleted': 'config {name} deleted',
-  'hyperdrive.detail.error.copyFailed':
-    'Could not copy to the clipboard{detail} — select the text and copy it manually.',
   'hyperdrive.detail.error.severalTeams':
     'Several teams have a config with this name — open it from the list.',
 
@@ -4583,7 +4640,6 @@ export const en = {
   'notifications.deleteConfirm':
     "Delete channel '{name}'? Pending deliveries are dropped. This cannot be undone.",
   'notifications.channelDeleted': '{name} deleted',
-  'notifications.copyFailed': 'copy failed — clipboard unavailable',
   'notifications.table.channel': 'Channel',
   'notifications.table.target': 'Target',
   'notifications.table.lastDelivery': 'Last delivery',
@@ -5335,7 +5391,6 @@ export const en = {
   'doAlarms.noMatch': 'No alarms match the filters.',
   'doAlarms.noPending': 'No pending alarms.',
   'doAlarms.copyClassKey': 'Copy class key {id}',
-  'doAlarms.copyFailed': 'Copy failed — clipboard unavailable. Select the id and copy it manually.',
   'doAlarms.unsafeClasses': 'Unsafe classes',
   'doAlarms.badgeUnknown': 'unknown',
   'doAlarms.badgeTruncated': 'truncated',
@@ -5343,8 +5398,6 @@ export const en = {
   'resourceHistory.noSamples': 'No samples in this period.',
   'resourceHistory.tryLongerPeriod': 'Try a longer period.',
   'resourceHistory.show7Days': 'Show 7 days',
-  'apiKeys.copyFailed':
-    'Copy failed — clipboard unavailable. Select the key above and copy it manually before hiding it.',
   'doList.statsUnavailable': 'stats unavailable',
   'metricAlerts.updatesUnavailable': 'updates unavailable — showing last known alerts',
   'r2PublicAccess.removeDomain': 'Remove {domain}',
@@ -5882,6 +5935,8 @@ export const en = {
     'Settings are kept while disabled and apply again when you enable.',
   'queueDetail.pull.visibilityTimeout': 'Visibility timeout (seconds)',
   'queueDetail.pull.pullMessages': 'Pull messages',
+  'queueDetail.pull.pulledCount': 'Pulled messages ({count})',
+  'queueDetail.pull.hidePulled': 'Hide pulled messages',
   'queueDetail.pull.leasedBefore': 'Pulled messages are leased for the visibility timeout',
   'queueDetail.pull.leasedAfter': '; unacknowledged ones return to the queue when it expires.',
   'queueDetail.pull.retryDelayLabel': 'Retry delay (seconds)',
@@ -5951,7 +6006,7 @@ export const en = {
   'queueDetail.pull.ackSuccess': '{noun} acknowledged',
   'queueDetail.pull.retrySuccess': '{noun} scheduled for retry',
   'queueDetail.pull.cleared':
-    'Cleared — unacknowledged messages return to the queue when their lease expires.',
+    'Hidden — unacknowledged messages return to the queue when their lease expires.',
   'queueDetail.messageBodyCopied': 'message body copied',
   'queueDetail.body.jsonUnparsed': 'JSON (unparsed)',
   'queueDetail.body.binaryHex': '{type} · {count} B · hex',
@@ -6372,6 +6427,7 @@ export const en = {
   'bindingResources.title': 'Binding resources',
   'bindingResources.resourceType': 'Resource type',
   'bindingResources.empty': 'No resources.',
+  'bindingResources.selectScope': 'Select a cell and team to load binding resources.',
   'bindingResources.rotate': 'Rotate',
   'bindingResources.store': 'Store',
   'bindingResources.dimensions': 'Dimensions',
@@ -6836,7 +6892,6 @@ export const en = {
   'chart.keyboardInstructions':
     'Use the arrow keys to inspect values; Home and End move to the ends.',
   'resourceHistory.refreshError': "Couldn't refresh history — showing the last loaded chart.",
-  'logsExplorer.requestBody.copyFailed': 'Copy failed — select the body and copy manually.',
   'backupSettings.scopeTitle': 'What a system backup contains',
   'backupSettings.scopeSubtitle':
     'Enough to rebuild the control plane on a new host with {restoreScript}.',
@@ -6870,6 +6925,22 @@ export const en = {
     'Interval must be 0–720 hours (0 turns scheduled backups off).',
   'backupSettings.error.retentionCount': 'Keep count must be 1–1000.',
   'backupSettings.error.retentionDays': 'Keep days must be 0–3650 (0 = no age limit).',
+  'extensionConfig.subtitle': 'Extension configuration',
+  'extensionConfig.title': 'Configuration',
+  'extensionConfig.hint':
+    'Files are stored as opaque bytes, encrypted at rest. The console never displays a stored value; uploading a file replaces it. The maximum size is 64 KiB.',
+  'extensionConfig.key': 'Configuration key',
+  'extensionConfig.keyAria': 'Configuration key',
+  'extensionConfig.file': 'Configuration file',
+  'extensionConfig.fileAria': 'Configuration file to upload',
+  'extensionConfig.fileSummary': '{name} ({size} bytes)',
+  'extensionConfig.upload': 'Upload configuration file',
+  'extensionConfig.uploaded': 'Configuration uploaded.',
+  'extensionConfig.uploadedRevision': 'Configuration uploaded; revision {revision}.',
+  'extensionConfig.tooLarge': 'Configuration files are limited to 64 KiB.',
+  'extensionConfig.conflict':
+    'This configuration changed while uploading. Review the key and upload again to replace the newer revision.',
+  'extensionConfig.failed': 'Configuration upload failed (status {status}).',
   'appVolumes.title': 'Volumes',
   'appVolumes.retainedHint': 'kept when the app is deleted unless you purge them',
   'appVolumes.manageBackups': 'Manage backups →',

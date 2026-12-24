@@ -74,6 +74,25 @@ describe('console locale catalogs', () => {
     }
   })
 
+  it('rewrites D1 promote and ledger copy in user terms', () => {
+    for (const key of [
+      'd1db.opLedger',
+      'd1Settings.writerHint',
+      'd1Settings.promoteHintEpoch',
+      'd1Settings.promoteHintLsn',
+      'd1Settings.promoteHintRefused',
+    ] as const) {
+      for (const catalog of [en, zhCN, zhTW]) {
+        const text = catalog[key].replace(/\{\w+\}/g, '')
+        expect(text, key).not.toMatch(
+          /\bPROMOTE\b|\bepoch\b|\bLSN\b|op ledger|\u64cd\u4f5c\u8d26\u672c|\u64cd\u4f5c\u5e33\u672c/
+        )
+      }
+    }
+    expect(en['d1Settings.promoteHintEpoch']).toContain('{epoch}')
+    expect(en['d1Settings.promoteHintLsn']).toContain('{lsn}')
+  })
+
   it('recognizes catalog keys in multiline translation calls', () => {
     expect(
       translationKeyLiterals(

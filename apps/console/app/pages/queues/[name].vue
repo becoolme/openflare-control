@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { useCopy } from '~/composables/useCopy'
 /** Real queue detail: live stats from the queue data plane, the Workers
  *  that produce to / consume from it, editable delivery delay, publish and
  *  HTTP pull consumer operations. */
@@ -34,6 +35,7 @@ const { activeCell } = useCellSelection()
 const { has: cellHasCapability, resolving: capsResolving } = useCellCapabilities()
 const action = useAction()
 const toasts = useToasts()
+const { copy } = useCopy()
 
 /* The list endpoint also returns the resolved DLQ id; the shared type
  * predates it. Stats carry the Worker lists next to the counts. */
@@ -700,12 +702,7 @@ function bodyView(m: PulledMessage) {
   return view
 }
 async function copyBody(m: PulledMessage) {
-  try {
-    await navigator.clipboard.writeText(m.body)
-    toasts.ok(t('queueDetail.messageBodyCopied'))
-  } catch {
-    toasts.err(t('common.copyFailed'))
-  }
+  await copy(m.body, { success: t('queueDetail.messageBodyCopied') })
 }
 
 watch(
@@ -1148,9 +1145,6 @@ watch(
               :disabled="action.pending.value || pulled.length > 0 || !pullValid"
               >{{ t('queueDetail.pull.pullMessages') }}</UiButton
             >
-            <UiButton v-if="pulled.length" size="sm" variant="secondary" @click="clearPulled"
-              >{{ t('common.clear') }}</UiButton
-            >
           </form>
           <p class="muted" style="margin: 6px 0 0; font-size: 12px"
             >{{ t('queueDetail.pull.leasedBefore') }}{{
@@ -1169,6 +1163,18 @@ watch(
           <p v-if="expiredNote" class="muted" style="margin: 12px 0 0; font-size: 13px">{{
             expiredNote
           }}</p>
+          <div
+            v-if="pulled.length"
+            style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px"
+          >
+            <span class="muted" style="font-size: 12.5px">{{
+              t('queueDetail.pull.pulledCount', { count: pulled.length })
+            }}</span>
+            <div style="flex: 1"></div>
+            <UiButton size="sm" variant="secondary" @click="clearPulled">{{
+              t('queueDetail.pull.hidePulled')
+            }}</UiButton>
+          </div>
           <div
             v-if="pulled.length"
             class="control-row"

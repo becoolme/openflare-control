@@ -31,6 +31,24 @@ describe('secretsCipher', () => {
     }
   })
 
+  it('round-trips opaque bytes without UTF-8 loss', () => {
+    const plaintext = Buffer.from([0, 1, 2, 0xff, 0xfe, 0x80, 10, 0])
+    const stored = cipher.encryptBytes(plaintext, context)
+    expect(stored.subarray(0, 7).toString('utf8')).toBe('enc:v2:')
+    expect(cipher.decryptBytes(stored, context)).toEqual(plaintext)
+    expect(Buffer.from(cipher.decrypt(stored.toString('utf8'), context), 'utf8')).not.toEqual(
+      plaintext
+    )
+    expect(cipher.decryptBytes(stored, context)).toHaveLength(plaintext.length)
+  })
+
+  it('keeps byte encryption bound to the owning row coordinates', () => {
+    const stored = cipher.encryptBytes(Buffer.from([0xff, 0x00]), context)
+    expect(() =>
+      cipher.decryptBytes(stored, secretContexts.workerSecret('worker-two', 'TOKEN'))
+    ).toThrow()
+  })
+
   it('never reuses an IV', () => {
     expect(cipher.encrypt('same', context)).not.toBe(cipher.encrypt('same', context))
   })

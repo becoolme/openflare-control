@@ -593,7 +593,9 @@ of `<resource>:read` and `<resource>:write` scopes for `workers`, `kv`, `d1`,
 for full resource access. The scope each operation needs is published per
 operation in the [OpenAPI document](#openapi-document) as `x-openflare-scope`. Write does not imply read.
 `system` covers plane-wide system administration (`/api/v1/system/settings` and
-`/api/v1/maintenance/prune`); read-only helpers map to the resource they serve
+`/api/v1/maintenance/prune`), but not opaque extension configuration under
+`/api/v1/system/extensions/*/config/*`, which stays owner/admin-master-only;
+read-only helpers map to the resource they serve
 (`/api/v1/cron/preview` and `/api/v1/worker-compatibility` need `workers:read`,
 `/api/v1/metrics/host` needs `observability:read`, and
 `/api/v1/enrollment-info` needs `system:read`), and

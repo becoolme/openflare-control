@@ -363,11 +363,11 @@ describe('retry affordances: every audited instance wires a retry to its loader'
     ['pages/apps/registry-credentials.vue', ':retry="refresh"'],
     ['pages/projects/index.vue', '@click="refresh()"'],
     ['pages/containers/[...path].vue', 'error, refresh'],
-    ['pages/d1/index.vue', ':retry="refresh"'],
-    ['pages/r2/index.vue', ':retry="refresh"'],
-    ['pages/queues/index.vue', ':retry="refresh"'],
-    ['pages/workflows/index.vue', ':retry="refresh"'],
-    ['pages/hyperdrive/index.vue', ':retry="refresh"'],
+    ['pages/d1/index.vue', '@retry="refresh()"'],
+    ['pages/r2/index.vue', '@retry="refresh()"'],
+    ['pages/queues/index.vue', '@retry="refresh()"'],
+    ['pages/workflows/index.vue', '@retry="refresh()"'],
+    ['pages/hyperdrive/index.vue', '@retry="refresh()"'],
     ['pages/apps/[name]/deployments.vue', '@click="load()"'],
     ['pages/queues/[name].vue', '@click="refresh">{{ t(\'common.retry\') }}</UiButton>'],
     ['pages/hyperdrive/[name].vue', 'reloadWorkers'],
@@ -385,12 +385,14 @@ describe('retry affordances: every audited instance wires a retry to its loader'
       expect(existsSync(join(process.cwd(), 'app', file)), file).toBe(true)
       const src = read(file)
       // Shared error states render their own retry button; direct banners use
-      // t('common.retry') or a hard-coded "Retry".
+      // t('common.retry') or a hard-coded "Retry"; list pages use the shared
+      // list-state row.
       expect(
         src.includes('Retry') ||
           src.includes('common.retry') ||
           src.includes('UiErrorState') ||
-          src.includes('UiErrorInline'),
+          src.includes('UiErrorInline') ||
+          snippet.startsWith('@retry="'),
         file
       ).toBe(true)
       expect(src, file).toContain(snippet)

@@ -5869,6 +5869,24 @@ create table if not exists plane_runtime_settings (
   payload text not null
 );
 
+-- Opaque per-extension configuration values. `value` is the ASCII enc:v2
+-- envelope stored in bytea so arbitrary plaintext bytes survive without a
+-- UTF-8 round trip; the secret cipher additionally binds the ciphertext to
+-- the composite (extension_id, key) row coordinates. Values are write-only
+-- over the product API: reads expose metadata, never this column.
+create table if not exists plane_extension_configs (
+  extension_id text not null,
+  key text not null,
+  value bytea not null check (substring(value from 1 for 7) = 'enc:v2:'::bytea),
+  size_bytes integer not null check (size_bytes >= 0 and size_bytes <= 65536),
+  sha256 text not null check (sha256 ~ '^[0-9a-f]{64}$'),
+  content_type text not null,
+  revision integer not null check (revision > 0),
+  updated_by text not null,
+  updated_at timestamptz not null default now(),
+  primary key (extension_id, key)
+);
+
 -- Persisted operator overrides for the control-plane feature registry. The
 -- composite scope key carries installation-wide and team-scoped rows without
 -- migrating rows or relaxing the primary key.

@@ -87,7 +87,7 @@ const pageComponents = {
   UiIconButton: IconButtonStub,
   UiMetricCard: MetricCardStub,
   UiMetricFoot: MetricFootStub,
-  UiNoMatchesRow: simple('tr'),
+  UiListState: simple('tr'),
   UiNum: NumStub,
   UiSegment: ButtonStub,
   UiSegmented: simple(),

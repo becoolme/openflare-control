@@ -14,6 +14,7 @@ import {
 } from '~/utils/consoleError'
 
 enableAutoUnmount(afterEach)
+vi.stubGlobal('useToasts', () => ({ ok: vi.fn(), err: vi.fn() }))
 
 describe('console error description', () => {
   it('maps HTTP statuses to localized actionable summaries', () => {
