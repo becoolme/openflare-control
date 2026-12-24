@@ -36,10 +36,12 @@ describe('worker cron manual run refresh', () => {
   const waitForOp = vi.fn()
   let releaseOp!: (value: { status: string; result: { outcome: string } }) => void
   const detail = ref<unknown>(null)
+  const activeCell = ref('cell-1')
 
   beforeEach(() => {
     api.mockReset()
     waitForOp.mockReset()
+    activeCell.value = 'cell-1'
     detail.value = {
       worker: { workerId: 'team-1:app', teamId: 'team-1', name: 'app', activeVersionId: 'v1' },
       versions: [{ versionId: 'v1', crons: [{ scheduleId: 'nightly', expression: '0 0 * * *' }] }],
@@ -56,7 +58,7 @@ describe('worker cron manual run refresh', () => {
       vi.stubGlobal(name, value)
     vi.stubGlobal('useRoute', () => ({ params: { name: 'app' }, query: {} }))
     vi.stubGlobal('useWorkerDetail', () => ({ detail, refresh: vi.fn(async () => {}) }))
-    vi.stubGlobal('useCellSelection', () => ({ activeCell: ref('cell-1') }))
+    vi.stubGlobal('useCellSelection', () => ({ activeCell }))
     vi.stubGlobal('consoleApi', api)
     vi.stubGlobal('waitForOp', waitForOp)
     vi.stubGlobal('workerPath', workerPath)
@@ -110,6 +112,21 @@ describe('worker cron manual run refresh', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('cancels an armed confirmation when the worker or cell scope changes', async () => {
+    const wrapper = mount(CronPage, { global: { stubs } })
+    await flushPromises()
+
+    await buttonWith(wrapper, 'Run now')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('This runs the handler against production data.')
+
+    activeCell.value = 'cell-2'
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('This runs the handler against production data.')
+    expect(api.mock.calls.some(([url]) => String(url).includes('/cron/run'))).toBe(false)
+    wrapper.unmount()
   })
 
   it('does not refresh when a manual run finishes after unmount', async () => {
