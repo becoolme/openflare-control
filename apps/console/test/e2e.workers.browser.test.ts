@@ -1180,22 +1180,13 @@ describe.skipIf(!run)('workers browser e2e', () => {
     // the cell executes CRON_RUN ops: five succeeds, hourly's handler throws,
     // and the adhoc expression run succeeds — all through the real op channel.
     fakeCell.on('CRON_RUN', (op) => {
-      if (op.payload.scheduleId === 'hourly')
-        return {
-          status: 'DONE',
-          result: {
-            delivered: true,
-            outcome: 'exception',
-            cron: '0 * * * *',
-            scheduledTime: '2026-12-05T10:23:41.000Z',
-          },
-        }
+      const hourly = op.payload.scheduleId === 'hourly'
       return {
         status: 'DONE',
         result: {
           delivered: true,
-          outcome: 'ok',
-          cron: op.payload.expression ?? '*/5 * * * *',
+          outcome: hourly ? 'exception' : 'ok',
+          cron: hourly ? '0 * * * *' : (op.payload.expression ?? '*/5 * * * *'),
           scheduledTime: '2026-12-05T10:23:41.000Z',
         },
       }
