@@ -16012,6 +16012,7 @@
             "manifest.navItems[].label",
             "manifest.navItems[].path",
             "manifest.ui.basePath",
+            "manifest.ui.baseUrl",
             "version"
           ],
           "io": "body",
@@ -16191,6 +16192,22 @@
           "owner": "extensions",
           "path": "/api/internal/extensions/features",
           "source": "admin/extensions.ts#registerExtensions"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "description": "Member-readable console navigation for registered extension UIs. Lists only extensions that are not offline and registered a ui.baseUrl, and only nav items whose owning and route-gating features are on; never includes the internal base URL. Owned by the core extensions feature.",
+          "evidence": [
+            "apps/plane/src/consoleExtensionIdentity.e2e.test.ts",
+            "apps/console/test/extension.e2e.test.ts"
+          ],
+          "id": "extensions.nav",
+          "input": [],
+          "method": "GET",
+          "owner": "extensions",
+          "path": "/api/v1/extensions/nav",
+          "source": "admin/extensions.ts#registerExtensions"
         }
       ],
       "owner": "extensions",
@@ -16286,6 +16303,7 @@
             "extensions[].manifest.navItems[].label",
             "extensions[].manifest.navItems[].path",
             "extensions[].manifest.ui.basePath",
+            "extensions[].manifest.ui.baseUrl",
             "extensions[].registeredAt",
             "extensions[].status",
             "extensions[].statusReason",
@@ -16394,6 +16412,24 @@
           "operation": "extensions.features",
           "owner": "extensions",
           "path": "/api/internal/extensions/features"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The nav handler in apps/plane/src/admin/extensions.ts derives entries from the stored manifest and feature state; the typed ExtensionNav contract in apps/plane/src/openapi/contracts/platform.ts models exactly this shape. apps/plane/src/consoleExtensionIdentity.e2e.test.ts asserts member access, feature filtering and the absence of the base URL.",
+          "fields": [
+            "extensions[].displayName",
+            "extensions[].id",
+            "extensions[].navItems[].icon",
+            "extensions[].navItems[].id",
+            "extensions[].navItems[].label",
+            "extensions[].navItems[].path"
+          ],
+          "method": "GET",
+          "operation": "extensions.nav",
+          "owner": "extensions",
+          "path": "/api/v1/extensions/nav"
         }
       ],
       "schemaVersion": 1,
@@ -16586,6 +16622,7 @@
             "impact.counts.existingApps",
             "impact.counts.existingD1Databases",
             "impact.counts.existingDurableObjectClasses",
+            "impact.counts.existingExtensions",
             "impact.counts.existingHyperdrives",
             "impact.counts.existingQueues",
             "impact.counts.existingWorkflows",
@@ -16627,6 +16664,7 @@
             "impact.counts.existingApps",
             "impact.counts.existingD1Databases",
             "impact.counts.existingDurableObjectClasses",
+            "impact.counts.existingExtensions",
             "impact.counts.existingHyperdrives",
             "impact.counts.existingQueues",
             "impact.counts.existingWorkflows",
@@ -16683,6 +16721,7 @@
             "impact.counts.existingHyperdrives",
             "impact.counts.existingWorkflows",
             "impact.counts.existingDurableObjectClasses",
+            "impact.counts.existingExtensions",
             "impact.counts.publicR2Buckets",
             "impact.counts.existingD1Databases"
           ],
@@ -16721,6 +16760,7 @@
             "impact.counts.existingHyperdrives",
             "impact.counts.existingWorkflows",
             "impact.counts.existingDurableObjectClasses",
+            "impact.counts.existingExtensions",
             "impact.counts.publicR2Buckets",
             "impact.counts.existingD1Databases"
           ],
@@ -30760,6 +30800,22 @@
       "method": "GET",
       "owner": "extensions",
       "path": "/api/internal/extensions/features",
+      "source": "admin/extensions.ts#registerExtensions"
+    },
+    {
+      "basis": {
+        "kind": "status-quo"
+      },
+      "description": "Member-readable console navigation for registered extension UIs. Lists only extensions that are not offline and registered a ui.baseUrl, and only nav items whose owning and route-gating features are on; never includes the internal base URL. Owned by the core extensions feature.",
+      "evidence": [
+        "apps/plane/src/consoleExtensionIdentity.e2e.test.ts",
+        "apps/console/test/extension.e2e.test.ts"
+      ],
+      "id": "extensions.nav",
+      "input": [],
+      "method": "GET",
+      "owner": "extensions",
+      "path": "/api/v1/extensions/nav",
       "source": "admin/extensions.ts#registerExtensions"
     },
     {

@@ -48398,6 +48398,64 @@
         "x-mcp": true
       }
     },
+    "/api/v1/extensions/nav": {
+      "get": {
+        "operationId": "get_extensions_nav",
+        "summary": "List extension console navigation",
+        "description": "Any signed-in console principal may read the navigation entries of extensions that serve console pages under `/ext/<extensionId>/`. Offline extensions, extensions without a console UI and entries whose owning or route-gating feature is not on are omitted. The list is complete (at most 200 extensions) and never includes the internal UI base URL. Owned by the `extensions` feature: 404 `OF_FEATURE_DISABLED` while it is off.",
+        "tags": [
+          "management"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "extensions": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ExtensionNav"
+                          }
+                        }
+                      },
+                      "required": [
+                        "extensions"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "complete"
+        },
+        "x-mcp": true
+      }
+    },
     "/api/v1/features": {
       "get": {
         "operationId": "get_features",
@@ -56990,6 +57048,11 @@
                                   "type": "integer",
                                   "minimum": 0,
                                   "maximum": 9007199254740991
+                                },
+                                "existingExtensions": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
                                 }
                               },
                               "additionalProperties": false
@@ -57260,6 +57323,11 @@
                                   "maximum": 9007199254740991
                                 },
                                 "existingD1Databases": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "existingExtensions": {
                                   "type": "integer",
                                   "minimum": 0,
                                   "maximum": 9007199254740991
@@ -60086,6 +60154,11 @@
                                   "type": "integer",
                                   "minimum": 0,
                                   "maximum": 9007199254740991
+                                },
+                                "existingExtensions": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
                                 }
                               },
                               "additionalProperties": false
@@ -60338,6 +60411,11 @@
                                   "maximum": 9007199254740991
                                 },
                                 "existingD1Databases": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "existingExtensions": {
                                   "type": "integer",
                                   "minimum": 0,
                                   "maximum": 9007199254740991
@@ -73483,6 +73561,12 @@
                     "minLength": 1,
                     "maxLength": 200,
                     "pattern": "^\\/[A-Za-z0-9._~/-]*$"
+                  },
+                  "baseUrl": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2048,
+                    "pattern": "^https?:\\/\\/[^\\s?#]+$"
                   }
                 },
                 "required": [
@@ -73596,6 +73680,50 @@
           "lastUsedAt"
         ],
         "description": "Extension credential metadata. The plaintext token is returned once at creation; only its hash is stored."
+      },
+      "ExtensionNav": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "navItems": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "icon": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "label",
+                "path"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "id",
+          "displayName",
+          "navItems"
+        ],
+        "additionalProperties": false,
+        "description": "Console navigation entries of one online extension with a console UI. Internal routing facts such as `ui.baseUrl` are never included."
       },
       "GitCommitStatus": {
         "type": "object",

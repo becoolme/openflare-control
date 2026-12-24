@@ -5200,6 +5200,11 @@
           "typed": false
         },
         {
+          "key": "GET /api/v1/extensions/nav",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "GET /api/v1/system/extensions",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true

@@ -8923,6 +8923,22 @@
             "apps/plane/src/extensionApiContract.e2e.test.ts"
           ],
           "description": "Extension credential-scoped read of the effective state of features declared by that extension. The extension id comes from the bound credential; feature states include off, on, unavailable with reason, and the extension health status and status reason."
+        },
+        {
+          "id": "extensions.nav",
+          "method": "GET",
+          "path": "/api/v1/extensions/nav",
+          "source": "admin/extensions.ts#registerExtensions",
+          "input": [],
+          "owner": "extensions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/consoleExtensionIdentity.e2e.test.ts",
+            "apps/console/test/extension.e2e.test.ts"
+          ],
+          "description": "Member-readable console navigation for registered extension UIs. Lists only extensions that are not offline and registered a ui.baseUrl, and only nav items whose owning and route-gating features are on; never includes the internal base URL. Owned by the core extensions feature."
         }
       ],
       "inputCoverage": [
@@ -8948,6 +8964,7 @@
             "manifest.navItems[].label",
             "manifest.navItems[].path",
             "manifest.ui.basePath",
+            "manifest.ui.baseUrl",
             "version"
           ],
           "owner": "extensions",
@@ -9094,6 +9111,7 @@
             "extensions[].manifest.navItems[].label",
             "extensions[].manifest.navItems[].path",
             "extensions[].manifest.ui.basePath",
+            "extensions[].manifest.ui.baseUrl",
             "extensions[].registeredAt",
             "extensions[].status",
             "extensions[].statusReason",
@@ -9203,6 +9221,24 @@
             "kind": "status-quo"
           },
           "evidence": "The features handler in apps/plane/src/admin/extensions.ts returns FeatureFlags.extensionView(extensionId) filtered to ext.<extensionId>.*; apps/plane/src/extensions.e2e.test.ts reads healthy, degraded and unhealthy states through real extension HTTP credentials."
+        },
+        {
+          "operation": "extensions.nav",
+          "method": "GET",
+          "path": "/api/v1/extensions/nav",
+          "fields": [
+            "extensions[].displayName",
+            "extensions[].id",
+            "extensions[].navItems[].icon",
+            "extensions[].navItems[].id",
+            "extensions[].navItems[].label",
+            "extensions[].navItems[].path"
+          ],
+          "owner": "extensions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The nav handler in apps/plane/src/admin/extensions.ts derives entries from the stored manifest and feature state; the typed ExtensionNav contract in apps/plane/src/openapi/contracts/platform.ts models exactly this shape. apps/plane/src/consoleExtensionIdentity.e2e.test.ts asserts member access, feature filtering and the absence of the base URL."
         }
       ],
       "file": "extensions.v1.json"
@@ -9398,6 +9434,7 @@
             "impact.counts.existingApps",
             "impact.counts.existingD1Databases",
             "impact.counts.existingDurableObjectClasses",
+            "impact.counts.existingExtensions",
             "impact.counts.existingHyperdrives",
             "impact.counts.existingQueues",
             "impact.counts.existingWorkflows",
@@ -9439,6 +9476,7 @@
             "impact.counts.existingApps",
             "impact.counts.existingD1Databases",
             "impact.counts.existingDurableObjectClasses",
+            "impact.counts.existingExtensions",
             "impact.counts.existingHyperdrives",
             "impact.counts.existingQueues",
             "impact.counts.existingWorkflows",
@@ -9495,6 +9533,7 @@
             "impact.counts.existingHyperdrives",
             "impact.counts.existingWorkflows",
             "impact.counts.existingDurableObjectClasses",
+            "impact.counts.existingExtensions",
             "impact.counts.publicR2Buckets",
             "impact.counts.existingD1Databases"
           ],
@@ -9533,6 +9572,7 @@
             "impact.counts.existingHyperdrives",
             "impact.counts.existingWorkflows",
             "impact.counts.existingDurableObjectClasses",
+            "impact.counts.existingExtensions",
             "impact.counts.publicR2Buckets",
             "impact.counts.existingD1Databases"
           ],
@@ -23252,6 +23292,22 @@
         "apps/plane/src/extensionApiContract.e2e.test.ts"
       ],
       "description": "Extension credential-scoped read of the effective state of features declared by that extension. The extension id comes from the bound credential; feature states include off, on, unavailable with reason, and the extension health status and status reason."
+    },
+    {
+      "id": "extensions.nav",
+      "method": "GET",
+      "path": "/api/v1/extensions/nav",
+      "source": "admin/extensions.ts#registerExtensions",
+      "input": [],
+      "owner": "extensions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/consoleExtensionIdentity.e2e.test.ts",
+        "apps/console/test/extension.e2e.test.ts"
+      ],
+      "description": "Member-readable console navigation for registered extension UIs. Lists only extensions that are not offline and registered a ui.baseUrl, and only nav items whose owning and route-gating features are on; never includes the internal base URL. Owned by the core extensions feature."
     },
     {
       "id": "system.features.get",

@@ -904,6 +904,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/extensions/nav"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/features"
     },
     {
@@ -29758,6 +29762,56 @@
       ]
     },
     {
+      "key": "GET /api/v1/extensions/nav",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "extensions[].displayName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "extensions[].id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "extensions[].navItems[].icon",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "extensions[].navItems[].id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "extensions[].navItems[].label",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "extensions[].navItems[].path",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
       "key": "GET /api/v1/features",
       "typed": true,
       "bodyFields": [],
@@ -33723,6 +33777,19 @@
           }
         },
         {
+          "path": "extensions[].manifest.ui.baseUrl",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 2048,
+            "stringFormat": "regex",
+            "pattern": "^https?:\\/\\/[^\\s?#]+$"
+          }
+        },
+        {
           "path": "extensions[].registeredAt",
           "type": "string",
           "optional": false,
@@ -34206,6 +34273,19 @@
         },
         {
           "path": "impact.counts.existingDurableObjectClasses",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true
+          }
+        },
+        {
+          "path": "impact.counts.existingExtensions",
           "type": "number",
           "optional": true,
           "nullable": false,
@@ -36489,6 +36569,19 @@
         },
         {
           "path": "impact.counts.existingDurableObjectClasses",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true
+          }
+        },
+        {
+          "path": "impact.counts.existingExtensions",
           "type": "number",
           "optional": true,
           "nullable": false,
@@ -88234,6 +88327,19 @@
           }
         },
         {
+          "path": "impact.counts.existingExtensions",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true
+          }
+        },
+        {
           "path": "impact.counts.existingHyperdrives",
           "type": "number",
           "optional": true,
@@ -89162,6 +89268,19 @@
         },
         {
           "path": "impact.counts.existingDurableObjectClasses",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true
+          }
+        },
+        {
+          "path": "impact.counts.existingExtensions",
           "type": "number",
           "optional": true,
           "nullable": false,
