@@ -3182,6 +3182,16 @@
       "stability": "undecided"
     },
     {
+      "code": "OF_WORKER_LABEL_INVALID",
+      "meaning": "A Worker label key, value or list filter violates the Kubernetes-style label format or reserved prefix rules.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_WORKER_LABEL_LIMIT",
+      "meaning": "A Worker would exceed the maximum of 32 labels.",
+      "stability": "contract"
+    },
+    {
       "code": "OF_WORKER_LABEL_RESERVED",
       "meaning": "",
       "stability": "undecided",

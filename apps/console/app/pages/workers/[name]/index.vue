@@ -115,6 +115,8 @@ const errRate = computed(() => {
       </section>
     </div>
 
+    <WorkerLabels :worker="worker" @saved="refresh" />
+
     <section class="card" style="padding: 16px">
       <div class="ch-h"><span class="t">{{ t('overview.githubDeployment') }}</span><NuxtLink :to="workerPath(worker, '/settings')" class="muted" style="font-size: 12.5px">{{ t('overview.manage') }}</NuxtLink></div>
       <UiSkeleton v-if="git.pending.value && !git.latestJob.value" :lines="2" />

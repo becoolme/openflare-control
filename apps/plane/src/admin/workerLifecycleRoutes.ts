@@ -1,4 +1,11 @@
-import { auditHint } from '../audit.js'
+import { auditHint, recordAudit } from '../audit.js'
+import {
+  applyWorkerLabelPatch,
+  MAX_WORKER_LABELS,
+  parseWorkerLabelFilter,
+  parseWorkerLabels,
+  workerLabelFilterQuery,
+} from '../workerLabels.js'
 import {
   buildEnvironmentDraft,
   resolveBuildEnvironment,
@@ -34,6 +41,7 @@ import { purgeQueuedWorkerLogs } from '../logstore/purge.js'
 import { mapTlsWireFields } from '../tlsVerification.js'
 import {
   type AdminDeps,
+  type Row,
   claimHostname,
   defaultHostnameFor,
   doWorkerLockKey,
@@ -102,6 +110,24 @@ export const patchWorkerInput = z
     status: z.enum(['ACTIVE', 'SUSPENDED', 'DELETED']).optional(),
   })
   .strict()
+
+export const workerListQuery = z.object({
+  teamId: z.string().optional().describe('Only return resources owned by this team.'),
+  ...workerLabelFilterQuery.shape,
+})
+
+export const workerLabelsPatchInput = z
+  .object({
+    set: z.record(z.string(), z.string()).optional(),
+    remove: z.array(z.string()).optional(),
+  })
+  .strict()
+
+function parseLabelFilters(raw: readonly string[]): Array<{ key: string; value: string }> {
+  if (raw.length > MAX_WORKER_LABELS)
+    throw new OfControlError(400, `At most ${MAX_WORKER_LABELS} label filters are allowed`)
+  return raw.map(parseWorkerLabelFilter)
+}
 
 /**
  * The wire entries for one worker's hostnames: stored claims plus any live
@@ -175,17 +201,25 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
   app.get('/api/v1/cells/:cellId/workers', async (c) => {
     const cell = c.req.param('cellId')
     const team = c.req.query('teamId')
+    const labelFilters = parseLabelFilters(c.req.queries('label') ?? [])
+    const params: unknown[] = [cell, team ?? null]
+    let labelSql = ''
+    for (const filter of labelFilters) {
+      const keyParam = params.push(filter.key)
+      const valueParam = params.push(filter.value)
+      labelSql += ` and w.labels->>$${keyParam} = $${valueParam}`
+    }
     const list = await rows(
       deps,
       `select w.*, v.created_at as deployed_at
          from plane_workers w
          left join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id
-        where w.cluster_id=$1 and ($2::text is null or w.team_id=$2)
+        where w.cluster_id=$1 and ($2::text is null or w.team_id=$2)${labelSql}
           and w.name not like 'sys-%'
           and w.name !~ '^pr-[0-9]+--'
           and w.name !~ '^vp-[a-z0-9-]*-[0-9a-f]{8}-'
         order by w.team_id, w.name`,
-      [cell, team ?? null]
+      params
     )
     return c.json({ data: { workers: list.map(mapWorker) } })
   })
@@ -569,6 +603,47 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
       }
     )
     return c.json({ data: { worker: mapWorker(mutation.result), revision: mutation.revision } })
+  })
+
+  app.patch('/api/v1/workers/:workerId/labels', async (c) => {
+    const id = c.req.param('workerId')
+    const body = parse(workerLabelsPatchInput, await readJson(c))
+    const client = await deps.pool.connect()
+    let updated: Row
+    try {
+      await client.query('begin')
+      const locked = await client.query('select * from plane_workers where id=$1 for update', [id])
+      const current = locked.rows[0] as Row | undefined
+      if (!current) throw new OfControlError(404, 'Worker not found', 'OF_WORKER_NOT_FOUND')
+      assertNotSystemWorker(String(current.name))
+      const before = parseWorkerLabels(current.labels)
+      const after = applyWorkerLabelPatch(before, body)
+      const result = await client.query(
+        'update plane_workers set labels=$2::jsonb where id=$1 returning *',
+        [id, JSON.stringify(after)]
+      )
+      await recordAudit(
+        c,
+        {
+          action: 'worker.labels.updated',
+          teamId: String(current.team_id),
+          resourceKind: 'worker',
+          resourceId: id,
+          details: { before, after },
+        },
+        client
+      )
+      updated = result.rows[0] as Row
+      await client.query('commit')
+    } catch (error) {
+      await client.query('rollback').catch(() => {})
+      throw error
+    } finally {
+      client.release()
+    }
+    return c.json({
+      data: { worker: mapWorker(updated), labels: parseWorkerLabels(updated.labels) },
+    })
   })
 
   app.delete('/api/v1/cells/:cellId/teams/:teamId/workers/:name', async (c) => {

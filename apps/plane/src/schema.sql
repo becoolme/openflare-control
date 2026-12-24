@@ -670,6 +670,10 @@ alter table plane_workers add column if not exists vars_revision bigint not null
 -- the snapshot renders. Write-side validation lives in the activation
 -- transaction (sum/unique/membership), atomically with publication.
 alter table plane_workers add column if not exists traffic_split jsonb;
+-- Operator-defined labels on a Worker. Plane-only metadata: never included in
+-- cell snapshots or routing. Validation lives in workerLabels.ts; the default
+-- backfills existing rows on upgrade.
+alter table plane_workers add column if not exists labels jsonb not null default '{}'::jsonb;
 -- The legacy plane_workers_project_environment index is dropped by the
 -- projects block below (names are now unique per environment); never recreate it.
 alter table plane_workers alter column compatibility_date set default '2025-01-01';
