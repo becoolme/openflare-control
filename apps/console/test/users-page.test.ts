@@ -132,9 +132,6 @@ function installApi() {
       const match = path.match(/^\/api\/v1\/users\/([^/]+)\/password-reset-link$/)
       return resetResult(decodeURIComponent(match![1]!))
     }
-    if (path === '/api/v1/users/member1' && method === 'PATCH') {
-      return patchUser(path, body)
-    }
     const userMatch = path.match(/^\/api\/v1\/users\/([^/]+)$/)
     if (userMatch && method === 'PATCH') return patchUser(path, body)
     throw new Error(`unexpected consoleApi: ${method} ${path}`)
@@ -281,6 +278,7 @@ describe('users administration page', () => {
     const confirm = wrapper.get('[data-test="reset-confirm"]')
     expect(confirm.text()).toContain('does not change the password or sign anyone out')
     expect(confirm.text()).toContain('current password and existing sessions keep working')
+    expect(confirm.text()).toContain('old password stops working')
     expect(confirm.text()).toContain('existing sessions end')
     expect(confirm.text()).toContain('Two-factor authentication and recovery codes stay in place')
     await wrapper.get('[data-test="confirm-reset"]').trigger('click')
@@ -324,7 +322,7 @@ describe('users administration page', () => {
     const lastOwnerWrapper = await mountPage()
     await chooseUserAction(lastOwnerWrapper, 'owner1', 'Change role')
     await lastOwnerWrapper.get('[data-test="role-select"]').setValue('member')
-    expect(lastOwnerWrapper.text()).toContain('This is the only enabled owner')
+    expect(lastOwnerWrapper.text()).toContain('must keep at least one enabled owner')
     expect(lastOwnerWrapper.get('[data-test="submit-role"]').attributes('disabled')).toBeDefined()
     await lastOwnerWrapper.get('[data-test="role-dialog"]').trigger('submit')
     await flushPromises()

@@ -568,7 +568,7 @@ export const en = {
   'users.selfDemoteWarning':
     'You are changing your own role. You may lose access to this page or parts of the console immediately.',
   'users.lastOwnerBlocked':
-    'This is the only enabled owner. Promote another user to owner first: the installation must keep at least one enabled owner.',
+    'The installation must keep at least one enabled owner. Promote another user to owner before moving this account to a lower role.',
   'users.disableTitle': 'Disable {login}?',
   'users.enableTitle': 'Enable {login}?',
   'users.disableWarning':
@@ -608,7 +608,7 @@ export const en = {
   'users.resetConfirmBody':
     'Creating the link does not change the password or sign anyone out: the current password and existing sessions keep working until the link is used.',
   'users.resetConfirmEffect':
-    'When the user completes the reset, their existing sessions end and API keys minted from them are revoked; a member user also gets a new member credential. Two-factor authentication and recovery codes stay in place.',
+    'When the user completes the reset, the old password stops working, their existing sessions end and API keys are revoked; a member user also gets a new member credential. Two-factor authentication and recovery codes stay in place.',
   'users.resetExpiry': 'The single-use link is valid for 24 hours.',
   'users.resetConfirm': 'Create reset link',
   'users.resetCreating': 'Creating…',

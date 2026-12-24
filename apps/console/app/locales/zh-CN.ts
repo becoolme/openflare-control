@@ -548,7 +548,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'users.selfDemoteWarning':
     '你正在更改自己的角色，可能会立即失去对此页面或控制台部分功能的访问权限。',
   'users.lastOwnerBlocked':
-    '这是唯一启用的所有者。请先将其他用户提升为所有者：安装必须至少保留一位启用的所有者。',
+    '安装必须至少保留一位启用的所有者。在将此账户降级前，请先将其他用户提升为所有者。',
   'users.disableTitle': '禁用 {login}？',
   'users.enableTitle': '启用 {login}？',
   'users.disableWarning':
@@ -587,7 +587,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'users.resetConfirmBody':
     '创建链接不会更改密码，也不会让任何人退出登录：在链接被使用前，当前密码和现有会话仍然有效。',
   'users.resetConfirmEffect':
-    '当用户完成重置后，其现有会话会结束，由这些会话创建的 API 密钥会被撤销；成员用户还会获得新的成员凭据。双因素认证和恢复码保持不变。',
+    '当用户完成重置后，旧密码将失效，其现有会话会结束，API 密钥会被撤销；成员用户还会获得新的成员凭据。双因素认证和恢复码保持不变。',
   'users.resetExpiry': '一次性链接有效期为 24 小时。',
   'users.resetConfirm': '创建重置链接',
   'users.resetCreating': '创建中…',

@@ -548,7 +548,7 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'users.selfDemoteWarning':
     '你正在變更自己的角色，可能會立即失去對此頁面或部分控制台功能的存取權。',
   'users.lastOwnerBlocked':
-    '這是唯一啟用的擁有者。請先將其他使用者提升為擁有者：安裝必須至少保留一位啟用的擁有者。',
+    '安裝必須至少保留一位啟用的擁有者。在將此帳戶降級前，請先將其他使用者提升為擁有者。',
   'users.disableTitle': '停用 {login}？',
   'users.enableTitle': '啟用 {login}？',
   'users.disableWarning':
@@ -587,7 +587,7 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'users.resetConfirmBody':
     '建立連結不會變更密碼，也不會讓任何人登出：在連結被使用前，目前密碼和現有工作階段仍然有效。',
   'users.resetConfirmEffect':
-    '當使用者完成重設後，其現有工作階段會結束，由這些工作階段建立的 API 金鑰會被撤銷；成員使用者還會取得新的成員憑證。雙因素驗證和復原碼維持不變。',
+    '當使用者完成重設後，舊密碼將失效，其現有工作階段會結束，API 金鑰會被撤銷；成員使用者還會取得新的成員憑證。雙因素驗證和復原碼維持不變。',
   'users.resetExpiry': '一次性連結有效期為 24 小時。',
   'users.resetConfirm': '建立重設連結',
   'users.resetCreating': '建立中…',
