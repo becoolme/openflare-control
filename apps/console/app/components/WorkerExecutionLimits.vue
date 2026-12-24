@@ -84,7 +84,7 @@ const supportLabel = (value: Limit['support']) =>
         }}</UiButton></div
       ></header
     >
-    <p v-if="error" role="alert">{{ error.message }}</p>
+    <UiErrorState v-if="error" :error="error" :retry="refresh" />
     <UiSkeleton v-else-if="!data" :lines="3" />
     <template v-else-if="editing">
       <div class="control-row lim-fields">

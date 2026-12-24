@@ -904,6 +904,8 @@ export interface UpdateStatus {
   incompleteVersion: string | null
   checkedAt: string | null
   support: { supported: boolean; reason: string | null }
+  /** How long cell-router holds tenant requests during the runtime restart. */
+  edgeUpstreamHoldMs?: number
   edgeMode?: { mode: string | null; baseDomain: string | null; available: boolean } | null
   scaleZero?: {
     enabled: boolean | null
@@ -1772,7 +1774,7 @@ export interface WorkerDetail {
 interface WorkerDetailState {
   detail: WorkerDetail | null
   pending: boolean
-  error: string | null
+  error: unknown
   notFound: boolean
   /** Generation within this cell/worker scope; stale same-scope reads never commit. */
   seq: number
@@ -1858,7 +1860,7 @@ export function useWorkerDetail(name: Ref<string>) {
       commit({
         detail: null,
         notFound: e instanceof ConsoleApiError && e.status === 404,
-        error: e instanceof Error ? e.message : String(e),
+        error: e,
         pending: false,
       })
     }

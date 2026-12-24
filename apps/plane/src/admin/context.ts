@@ -184,6 +184,9 @@ export interface AdminDeps {
   /** Signed release-advisory feed. Absent in tests that do not exercise it;
       the route then reports a neutral 503 instead of inventing advisories. */
   advisories?: import('../advisories.js').AdvisoryService
+  /** Running plane release reported by the installation identity endpoint.
+      Null in source-tree development when no release version was injected. */
+  installationVersion?: string | null
   /** Honor X-Forwarded-For for audit source addresses (PLANE_TRUST_PROXY=1).
       Only safe when every request reaches the plane through a proxy that
       overwrites the header. */
@@ -615,6 +618,9 @@ export const mapCell = (r: Row) => ({
   clusterId: s(r.cluster_id),
   revision: n(r.revision),
   capabilities: r.capabilities ?? null,
+  // Keep sub-second precision: iso() formats dates through String() at
+  // whole-second resolution, which cannot order cells that enrolled together.
+  enrolledAt: r.created_at instanceof Date ? r.created_at.toISOString() : iso(r.created_at),
   // pg returns timestamptz as a Date, and `iso` stringifies Date values
   // through their second-precision string form; keep the stored sub-second
   // precision for this liveness timestamp.

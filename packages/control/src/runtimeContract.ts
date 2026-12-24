@@ -163,7 +163,9 @@ export const OF_PENDING_RUNTIME_CAPABILITIES: readonly OfPendingRuntimeCapabilit
 /**
  * Runtime ACK capabilities that are real but not plain booleans in
  * `OF_CELL_CAPABILITY_KEYS`; the control plane reads them through a dedicated
- * accessor instead.
+ * accessor instead. `storageDomain` (becoolme/openflare#1383) joins this list
+ * once the pinned runtime reports it: the runtime-capability classification test
+ * fails on that pin bump until it is added here.
  */
 export const OF_NON_BOOLEAN_RUNTIME_CAPABILITIES: readonly string[] = [
   'standaloneContainersPublicTcp',

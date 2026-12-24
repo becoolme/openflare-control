@@ -166,6 +166,17 @@ describe('ShellSideNav', () => {
     expect(active[0]!.classes()).toContain('on')
   })
 
+  it('marks the General settings entry with the update dot too', async () => {
+    vi.stubGlobal('useUpdateAvailable', () => ({ latest: ref<string | null>('v1.1.0') }))
+    const nav = mountNav('Workers')
+    const trigger = nav.get('button[data-k="Settings"]')
+    expect(trigger.find('.upd-dot').exists()).toBe(true)
+    await trigger.trigger('click')
+    const general = nav.get('.nv-pop [data-k="General"]')
+    expect(general.find('.upd-dot').exists()).toBe(true)
+    expect(general.get('.upd-dot').attributes('aria-label')).toBe('Update available: v1.1.0')
+  })
+
   it('renders counts only for entries that carry one', () => {
     // Counts are live data now (loaded by pages themselves), so nav entries
     // ship without hardcoded numbers and no .cnt badge renders.

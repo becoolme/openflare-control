@@ -3,6 +3,8 @@ import { computed, defineComponent, h, onBeforeUnmount, onMounted, reactive, ref
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import CronPage from '~/pages/workers/[name]/cron.vue'
 import { workerPath } from '~/utils/workerPath'
+import UiErrorInline from '~/components/ui/ErrorInline.vue'
+import UiErrorState from '~/components/ui/ErrorState.vue'
 
 const ButtonStub = defineComponent({
   props: {
@@ -25,7 +27,13 @@ const LinkStub = defineComponent({
     return () => h('a', {}, slots.default?.())
   },
 })
-const stubs = { UiButton: ButtonStub, UiBadge: BadgeStub, NuxtLink: LinkStub }
+const stubs = {
+  UiButton: ButtonStub,
+  UiBadge: BadgeStub,
+  NuxtLink: LinkStub,
+  UiErrorInline,
+  UiErrorState,
+}
 
 function buttonWith(wrapper: ReturnType<typeof mount>, text: string) {
   return wrapper.findAll('button').find((b) => b.text().includes(text))
@@ -76,6 +84,27 @@ describe('worker cron manual run refresh', () => {
     })
   })
   afterEach(() => vi.unstubAllGlobals())
+
+  it('renders a failed manual run through the shared error state without a duplicate POST retry', async () => {
+    let fail = true
+    api.mockImplementation(async (url: string) => {
+      if (url.includes('/cron/preview')) return { times: ['2030-01-01T00:00:00.000Z'] }
+      if (url.includes('/logs')) return { logs: [] }
+      if (url.includes('/cron/run')) {
+        if (fail) throw new Error('cron endpoint down')
+        return { opId: 'op-1' }
+      }
+      return {}
+    })
+    const wrapper = mount(CronPage, { global: { stubs } })
+    await flushPromises()
+    await buttonWith(wrapper, 'Run now')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('cron endpoint down')
+    expect(wrapper.findAll('button').some((b) => b.text() === 'Retry')).toBe(false)
+    expect(fail).toBe(true)
+    wrapper.unmount()
+  })
 
   it('refreshes last runs shortly after a manual run and cancels the timer on unmount', async () => {
     vi.useFakeTimers()

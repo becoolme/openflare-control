@@ -545,10 +545,10 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     failStats = true
     await rowOf(failedName).getByRole('link', { name: failedName, exact: true }).click()
     await page.waitForURL(`**/d1/${failedName}?id=${failed.database_id}`)
-    await shown(page.locator('[data-d1-stats-error]'))
-    expect(await page.locator('[data-d1-stats-error]').innerText()).toContain(
-      'stats temporarily unavailable'
-    )
+    const statsError = page.locator('[data-d1-stats-error]')
+    await shown(statsError)
+    expect(await statsError.innerText()).toContain('Could not load database stats')
+    expect(await statsError.textContent()).toContain('stats temporarily unavailable')
     const sizeMetric = page.locator('.card.met', { hasText: 'Database size' })
     expect(await sizeMetric.innerText()).toContain('stats unavailable')
     expect(await sizeMetric.innerText()).not.toContain('not reported yet')

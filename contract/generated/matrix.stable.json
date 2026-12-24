@@ -1262,6 +1262,10 @@
     {"adapter":"derivedOperationParser","base":{"windowMs":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":32},"defaulted":false,"nullable":false,"optional":true,"path":"windowMs","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_metrics.query.windowMs.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/metrics","operationPart":"query","owner":"derived-zod-surface","path":"windowMs","status":"supported","surface":"zod-operation-query"},
     {"adapter":"derivedOperationParser","base":{"windowMs":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":32},"defaulted":false,"nullable":false,"optional":true,"path":"windowMs","type":"string"},"expect":{"outcome":"accept","presence":"absent"},"id":"derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_metrics.query.windowMs.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/metrics","operationPart":"query","owner":"derived-zod-surface","path":"windowMs","status":"supported","surface":"zod-operation-query"},
     {"adapter":"derivedOperationParser","base":{"windowMs":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":32},"defaulted":false,"nullable":false,"optional":true,"path":"windowMs","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_metrics.query.windowMs.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/metrics","operationPart":"query","owner":"derived-zod-surface","path":"windowMs","status":"supported","surface":"zod-operation-query"},
+    {"adapter":"derivedOperationParser","base":{"target":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":true,"path":"target","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_transferability.query.target.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability","operationPart":"query","owner":"derived-zod-surface","path":"target","status":"supported","surface":"zod-operation-query"},
+    {"adapter":"derivedOperationParser","base":{"target":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":true,"path":"target","type":"string"},"expect":{"outcome":"accept","presence":"absent"},"id":"derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_transferability.query.target.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability","operationPart":"query","owner":"derived-zod-surface","path":"target","status":"supported","surface":"zod-operation-query"},
+    {"adapter":"derivedOperationParser","base":{"target":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":true,"path":"target","type":"string"},"expect":{"outcome":"reject","reason":"pattern"},"id":"derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_transferability.query.target.pattern-negative","input":{"expectReject":true,"kind":"invalid","label":"pattern-negative","reason":"pattern","value":"not valid!"},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability","operationPart":"query","owner":"derived-zod-surface","path":"target","status":"supported","surface":"zod-operation-query"},
+    {"adapter":"derivedOperationParser","base":{"target":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":true,"path":"target","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_transferability.query.target.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability","operationPart":"query","owner":"derived-zod-surface","path":"target","status":"supported","surface":"zod-operation-query"},
     {"adapter":"derivedOperationParser","base":{"metric":"traffic","windowMs":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"values":["traffic","latency"]},"defaulted":false,"nullable":false,"optional":true,"path":"metric","type":"enum","values":["traffic","latency"]},"expect":{"outcome":"reject","reason":"invalid-choice"},"id":"derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_usage_series.query.metric.invalid-choice","input":{"expectReject":true,"kind":"invalid","label":"invalid-choice","reason":"invalid-choice","value":"__invalid__"},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/usage/series","operationPart":"query","owner":"derived-zod-surface","path":"metric","status":"supported","surface":"zod-operation-query"},
     {"adapter":"derivedOperationParser","base":{"metric":"traffic","windowMs":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"values":["traffic","latency"]},"defaulted":false,"nullable":false,"optional":true,"path":"metric","type":"enum","values":["traffic","latency"]},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_usage_series.query.metric.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/usage/series","operationPart":"query","owner":"derived-zod-surface","path":"metric","status":"supported","surface":"zod-operation-query"},
     {"adapter":"derivedOperationParser","base":{"metric":"traffic","windowMs":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"values":["traffic","latency"]},"defaulted":false,"nullable":false,"optional":true,"path":"metric","type":"enum","values":["traffic","latency"]},"expect":{"outcome":"accept","presence":"absent"},"id":"derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_usage_series.query.metric.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/usage/series","operationPart":"query","owner":"derived-zod-surface","path":"metric","status":"supported","surface":"zod-operation-query"},
@@ -5286,6 +5290,17 @@
     {"adapter":"derivedOperationParser","base":{"activate":true,"baseVersionId":"valid","jsonVars":{}},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:custom":true},"defaulted":false,"nullable":false,"optional":false,"path":"jsonVars","type":"custom"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_json_vars.body.jsonVars.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/json-vars","operationPart":"body","owner":"derived-zod-surface","path":"jsonVars","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"activate":true,"baseVersionId":"valid","jsonVars":{}},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:custom":true},"defaulted":false,"nullable":false,"optional":false,"path":"jsonVars","type":"custom"},"expect":{"outcome":"reject","reason":"required-omitted"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_json_vars.body.jsonVars.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/json-vars","operationPart":"body","owner":"derived-zod-surface","path":"jsonVars","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"activate":true,"baseVersionId":"valid","jsonVars":{}},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:custom":true},"defaulted":false,"nullable":false,"optional":false,"path":"jsonVars","type":"custom"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_json_vars.body.jsonVars.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/json-vars","operationPart":"body","owner":"derived-zod-surface","path":"jsonVars","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"dryRun":true,"moveId":"valid","targetCellId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":true,"path":"dryRun","type":"boolean"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.dryRun.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move","operationPart":"body","owner":"derived-zod-surface","path":"dryRun","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"dryRun":true,"moveId":"valid","targetCellId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":true,"path":"dryRun","type":"boolean"},"expect":{"outcome":"accept","presence":"absent"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.dryRun.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move","operationPart":"body","owner":"derived-zod-surface","path":"dryRun","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"dryRun":true,"moveId":"valid","targetCellId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":true,"path":"dryRun","type":"boolean"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.dryRun.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move","operationPart":"body","owner":"derived-zod-surface","path":"dryRun","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"dryRun":true,"moveId":"valid","targetCellId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":true,"path":"moveId","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.moveId.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move","operationPart":"body","owner":"derived-zod-surface","path":"moveId","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"dryRun":true,"moveId":"valid","targetCellId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":true,"path":"moveId","type":"string"},"expect":{"outcome":"accept","presence":"absent"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.moveId.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move","operationPart":"body","owner":"derived-zod-surface","path":"moveId","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"dryRun":true,"moveId":"valid","targetCellId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":true,"path":"moveId","type":"string"},"expect":{"outcome":"reject","reason":"pattern"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.moveId.pattern-negative","input":{"expectReject":true,"kind":"invalid","label":"pattern-negative","reason":"pattern","value":"not valid!"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move","operationPart":"body","owner":"derived-zod-surface","path":"moveId","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"dryRun":true,"moveId":"valid","targetCellId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":true,"path":"moveId","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.moveId.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move","operationPart":"body","owner":"derived-zod-surface","path":"moveId","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"dryRun":true,"moveId":"valid","targetCellId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"targetCellId","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.targetCellId.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move","operationPart":"body","owner":"derived-zod-surface","path":"targetCellId","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"dryRun":true,"moveId":"valid","targetCellId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"targetCellId","type":"string"},"expect":{"outcome":"reject","reason":"required-omitted"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.targetCellId.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move","operationPart":"body","owner":"derived-zod-surface","path":"targetCellId","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"dryRun":true,"moveId":"valid","targetCellId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"targetCellId","type":"string"},"expect":{"outcome":"reject","reason":"pattern"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.targetCellId.pattern-negative","input":{"expectReject":true,"kind":"invalid","label":"pattern-negative","reason":"pattern","value":"not valid!"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move","operationPart":"body","owner":"derived-zod-surface","path":"targetCellId","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"dryRun":true,"moveId":"valid","targetCellId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"targetCellId","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.targetCellId.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move","operationPart":"body","owner":"derived-zod-surface","path":"targetCellId","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"attemptId":"00000000-0000-0000-0000-000000000000"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$","stringFormat":"uuid"},"defaulted":false,"nullable":false,"optional":false,"path":"attemptId","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_template_deployment.body.attemptId.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/template-deployment","operationPart":"body","owner":"derived-zod-surface","path":"attemptId","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"attemptId":"00000000-0000-0000-0000-000000000000"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$","stringFormat":"uuid"},"defaulted":false,"nullable":false,"optional":false,"path":"attemptId","type":"string"},"expect":{"outcome":"reject","reason":"required-omitted"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_template_deployment.body.attemptId.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/template-deployment","operationPart":"body","owner":"derived-zod-surface","path":"attemptId","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"attemptId":"00000000-0000-0000-0000-000000000000"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$","stringFormat":"uuid"},"defaulted":false,"nullable":false,"optional":false,"path":"attemptId","type":"string"},"expect":{"outcome":"reject","reason":"pattern"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_template_deployment.body.attemptId.pattern-negative","input":{"expectReject":true,"kind":"invalid","label":"pattern-negative","reason":"pattern","value":"not valid!"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/template-deployment","operationPart":"body","owner":"derived-zod-surface","path":"attemptId","status":"supported","surface":"zod-operation-body"},
@@ -15769,14 +15784,19 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production strict zod schemas extensionRegisterInput and extensionManifestInput in apps/plane/src/admin/extensions.ts; apps/plane/src/extensions.e2e.test.ts exercises valid input, unknown-field rejection, core-id collisions and unsupported extensionApi majors.",
+          "evidence": "Production strict zod schemas extensionRegisterInput and extensionManifestInput in apps/plane/src/admin/extensions.ts; apps/plane/src/extensions.unit.test.ts and apps/plane/src/extensions.e2e.test.ts exercise localized names, beta/labs stages, console route scoping, nav references, unknown-field rejection, core-id collisions and unsupported extensionApi majors.",
           "fields": [
             "displayName",
             "extensionApi",
             "id",
+            "manifest.features[].consoleRoutes[]",
             "manifest.features[].description",
+            "manifest.features[].description.*",
             "manifest.features[].id",
-            "manifest.features[].label",
+            "manifest.features[].name",
+            "manifest.features[].name.*",
+            "manifest.features[].navItems[]",
+            "manifest.features[].stage",
             "manifest.navItems[].icon",
             "manifest.navItems[].id",
             "manifest.navItems[].label",
@@ -15903,6 +15923,21 @@
           "basis": {
             "kind": "status-quo"
           },
+          "description": "Master-principal inventory of the credentials bound to one extension id, newest first and revoked rows included, capped at 200 rows with a truncation flag. Returns metadata only, never the plaintext token or its hash; an id that never registered still lists its credentials.",
+          "evidence": [
+            "apps/plane/src/extensions.e2e.test.ts"
+          ],
+          "id": "extensions.credentials.list",
+          "input": [],
+          "method": "GET",
+          "owner": "extensions",
+          "path": "/api/v1/system/extensions/{id}/credentials",
+          "source": "admin/extensions.ts#registerExtensions"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
           "description": "Master-principal revocation of one extension credential.",
           "evidence": [
             "apps/plane/src/extensions.e2e.test.ts"
@@ -15918,7 +15953,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "description": "Master-principal extension deregistration. Deletes the registry row and revokes all credentials bound to that extension.",
+          "description": "Master-principal extension deregistration. Deletes the registry row when one exists and always revokes every live credential bound to that extension id, including credentials minted before any registration; answers 404 only when there was neither a registration nor a live credential.",
           "evidence": [
             "apps/plane/src/extensions.e2e.test.ts"
           ],
@@ -15927,6 +15962,21 @@
           "method": "DELETE",
           "owner": "extensions",
           "path": "/api/v1/system/extensions/{id}",
+          "source": "admin/extensions.ts#registerExtensions"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "description": "Extension credential-scoped read of the effective state of features declared by that extension. The extension id comes from the bound credential; feature states include off, on, unavailable with reason, and the extension health status and status reason.",
+          "evidence": [
+            "apps/plane/src/extensions.e2e.test.ts"
+          ],
+          "id": "extensions.features",
+          "input": [],
+          "method": "GET",
+          "owner": "extensions",
+          "path": "/api/internal/extensions/features",
           "source": "admin/extensions.ts#registerExtensions"
         }
       ],
@@ -15942,9 +15992,14 @@
             "extension.extensionApi",
             "extension.id",
             "extension.lastSeenAt",
+            "extension.manifest.features[].consoleRoutes[]",
             "extension.manifest.features[].description",
+            "extension.manifest.features[].description.*",
             "extension.manifest.features[].id",
-            "extension.manifest.features[].label",
+            "extension.manifest.features[].name",
+            "extension.manifest.features[].name.*",
+            "extension.manifest.features[].navItems[]",
+            "extension.manifest.features[].stage",
             "extension.manifest.navItems[].icon",
             "extension.manifest.navItems[].id",
             "extension.manifest.navItems[].label",
@@ -15972,9 +16027,14 @@
             "extension.extensionApi",
             "extension.id",
             "extension.lastSeenAt",
+            "extension.manifest.features[].consoleRoutes[]",
             "extension.manifest.features[].description",
+            "extension.manifest.features[].description.*",
             "extension.manifest.features[].id",
-            "extension.manifest.features[].label",
+            "extension.manifest.features[].name",
+            "extension.manifest.features[].name.*",
+            "extension.manifest.features[].navItems[]",
+            "extension.manifest.features[].stage",
             "extension.manifest.navItems[].icon",
             "extension.manifest.navItems[].id",
             "extension.manifest.navItems[].label",
@@ -16000,9 +16060,14 @@
             "extensions[].extensionApi",
             "extensions[].id",
             "extensions[].lastSeenAt",
+            "extensions[].manifest.features[].consoleRoutes[]",
             "extensions[].manifest.features[].description",
+            "extensions[].manifest.features[].description.*",
             "extensions[].manifest.features[].id",
-            "extensions[].manifest.features[].label",
+            "extensions[].manifest.features[].name",
+            "extensions[].manifest.features[].name.*",
+            "extensions[].manifest.features[].navItems[]",
+            "extensions[].manifest.features[].stage",
             "extensions[].manifest.navItems[].icon",
             "extensions[].manifest.navItems[].id",
             "extensions[].manifest.navItems[].label",
@@ -16032,12 +16097,35 @@
             "credential.id",
             "credential.label",
             "credential.lastUsedAt",
+            "credential.revoked",
             "credential.revokedAt",
             "credential.scopes[]",
             "credential.token"
           ],
           "method": "POST",
           "operation": "extensions.credentials.create",
+          "owner": "extensions",
+          "path": "/api/v1/system/extensions/{id}/credentials"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The typed OpenAPI contract in apps/plane/src/openapi/contracts/platform.ts uses the ExtensionCredential schema and matches mapCredential in apps/plane/src/admin/extensions.ts; apps/plane/src/extensions.e2e.test.ts asserts the exact key set, revoked state, lastUsedAt after use, the absence of token material and refusal for non-master callers.",
+          "fields": [
+            "credentials[].createdAt",
+            "credentials[].expiresAt",
+            "credentials[].extensionId",
+            "credentials[].id",
+            "credentials[].label",
+            "credentials[].lastUsedAt",
+            "credentials[].revoked",
+            "credentials[].revokedAt",
+            "credentials[].scopes[]",
+            "truncated"
+          ],
+          "method": "GET",
+          "operation": "extensions.credentials.list",
           "owner": "extensions",
           "path": "/api/v1/system/extensions/{id}/credentials"
         },
@@ -16058,7 +16146,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "The deregister handler and OpenAPI contract return the acknowledgement and count of credentials revoked in the same transaction; apps/plane/src/extensions.e2e.test.ts verifies subsequent credential authentication fails.",
+          "evidence": "The deregister handler and OpenAPI contract return whether a registration was removed and the count of credentials revoked in the same transaction; apps/plane/src/extensions.e2e.test.ts verifies subsequent credential authentication fails, including for an id that never registered.",
           "fields": [
             "credentialsRevoked",
             "deregistered"
@@ -16067,6 +16155,32 @@
           "operation": "extensions.deregister",
           "owner": "extensions",
           "path": "/api/v1/system/extensions/{id}"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The features handler in apps/plane/src/admin/extensions.ts returns FeatureFlags.extensionView(extensionId) filtered to ext.<extensionId>.*; apps/plane/src/extensions.e2e.test.ts reads healthy, degraded and unhealthy states through real extension HTTP credentials.",
+          "fields": [
+            "<root>",
+            "features[].default",
+            "features[].extension.description",
+            "features[].extension.displayName",
+            "features[].extension.id",
+            "features[].extension.name",
+            "features[].extension.status",
+            "features[].extension.statusReason",
+            "features[].id",
+            "features[].overridden",
+            "features[].reason.code",
+            "features[].revision",
+            "features[].stage",
+            "features[].status"
+          ],
+          "method": "GET",
+          "operation": "extensions.features",
+          "owner": "extensions",
+          "path": "/api/internal/extensions/features"
         }
       ],
       "schemaVersion": 1,
@@ -16208,17 +16322,23 @@
           "evidence": "apps/plane/src/featureFlags.e2e.test.ts",
           "fields": [
             "<root>",
+            "features[].default",
+            "features[].extension.description.*",
+            "features[].extension.displayName",
+            "features[].extension.id",
+            "features[].extension.name.*",
+            "features[].extension.status",
+            "features[].extension.statusReason",
             "features[].id",
-            "features[].status",
+            "features[].overridden",
+            "features[].reason.cells[]",
+            "features[].reason.check",
             "features[].reason.code",
             "features[].reason.featureIds[]",
-            "features[].reason.check",
             "features[].reason.missingKeys[]",
-            "features[].reason.cells[]",
-            "features[].overridden",
-            "features[].default",
+            "features[].revision",
             "features[].stage",
-            "features[].revision"
+            "features[].status"
           ],
           "method": "GET",
           "operation": "system.features.get",
@@ -16231,29 +16351,35 @@
           },
           "evidence": "apps/plane/src/featureFlags.e2e.test.ts",
           "fields": [
+            "feature.default",
+            "feature.extension.description.*",
+            "feature.extension.displayName",
+            "feature.extension.id",
+            "feature.extension.name.*",
+            "feature.extension.status",
+            "feature.extension.statusReason",
             "feature.id",
-            "feature.status",
+            "feature.overridden",
+            "feature.reason.cells[]",
+            "feature.reason.check",
             "feature.reason.code",
             "feature.reason.featureIds[]",
-            "feature.reason.check",
             "feature.reason.missingKeys[]",
-            "feature.reason.cells[]",
-            "feature.overridden",
-            "feature.default",
-            "feature.stage",
             "feature.revision",
-            "impact.message",
-            "impact.counts.existingApps",
-            "impact.counts.activeBuilds",
+            "feature.stage",
+            "feature.status",
             "impact.counts.activeBindings",
-            "impact.counts.livePreviews",
-            "impact.counts.registeredClients",
-            "impact.counts.existingQueues",
-            "impact.counts.existingHyperdrives",
-            "impact.counts.existingWorkflows",
+            "impact.counts.activeBuilds",
+            "impact.counts.existingApps",
+            "impact.counts.existingD1Databases",
             "impact.counts.existingDurableObjectClasses",
+            "impact.counts.existingHyperdrives",
+            "impact.counts.existingQueues",
+            "impact.counts.existingWorkflows",
+            "impact.counts.livePreviews",
             "impact.counts.publicR2Buckets",
-            "impact.counts.existingD1Databases"
+            "impact.counts.registeredClients",
+            "impact.message"
           ],
           "method": "GET",
           "operation": "system.features.impact",
@@ -16266,29 +16392,35 @@
           },
           "evidence": "apps/plane/src/featureFlags.e2e.test.ts",
           "fields": [
+            "feature.default",
+            "feature.extension.description.*",
+            "feature.extension.displayName",
+            "feature.extension.id",
+            "feature.extension.name.*",
+            "feature.extension.status",
+            "feature.extension.statusReason",
             "feature.id",
-            "feature.status",
+            "feature.overridden",
+            "feature.reason.cells[]",
+            "feature.reason.check",
             "feature.reason.code",
             "feature.reason.featureIds[]",
-            "feature.reason.check",
             "feature.reason.missingKeys[]",
-            "feature.reason.cells[]",
-            "feature.overridden",
-            "feature.default",
-            "feature.stage",
             "feature.revision",
-            "impact.message",
-            "impact.counts.existingApps",
-            "impact.counts.activeBuilds",
+            "feature.stage",
+            "feature.status",
             "impact.counts.activeBindings",
-            "impact.counts.livePreviews",
-            "impact.counts.registeredClients",
-            "impact.counts.existingQueues",
-            "impact.counts.existingHyperdrives",
-            "impact.counts.existingWorkflows",
+            "impact.counts.activeBuilds",
+            "impact.counts.existingApps",
+            "impact.counts.existingD1Databases",
             "impact.counts.existingDurableObjectClasses",
+            "impact.counts.existingHyperdrives",
+            "impact.counts.existingQueues",
+            "impact.counts.existingWorkflows",
+            "impact.counts.livePreviews",
             "impact.counts.publicR2Buckets",
-            "impact.counts.existingD1Databases"
+            "impact.counts.registeredClients",
+            "impact.message"
           ],
           "method": "PUT",
           "operation": "system.features.update",
@@ -17251,6 +17383,47 @@
       "version": 1
     },
     {
+      "file": "installation.v1.json",
+      "id": "installation",
+      "operations": [
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "description": "Stable control-plane installation identity. The id is minted once by the schema migration, survives backup restore, and never changes afterwards. Only platform owner/admin principals and the master credential may read it; scoped API keys, member credentials and member sessions are refused.",
+          "evidence": [
+            "apps/plane/src/installation.e2e.test.ts"
+          ],
+          "id": "installation.identity.get",
+          "input": [],
+          "method": "GET",
+          "owner": "installation",
+          "path": "/api/v1/system/installation",
+          "source": "admin/installation.ts#registerInstallation"
+        }
+      ],
+      "owner": "installation",
+      "responseCoverage": [
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/installation.e2e.test.ts asserts the exact id, creation timestamp and injected version over real HTTP; apps/plane/src/applySchema.test.ts covers one-time generation and backup/restore survival.",
+          "fields": [
+            "createdAt",
+            "id",
+            "version"
+          ],
+          "method": "GET",
+          "operation": "installation.identity.get",
+          "owner": "installation",
+          "path": "/api/v1/system/installation"
+        }
+      ],
+      "schemaVersion": 1,
+      "version": 1
+    },
+    {
       "file": "integrated-metrics.v1.json",
       "id": "integrated-metrics",
       "owner": "metrics",
@@ -18063,6 +18236,7 @@
             "cells[].d1Ops",
             "cells[].endpointsUpdatedAt",
             "cells[].endpoints[]",
+            "cells[].enrolledAt",
             "cells[].lastPollAt",
             "cells[].latestRevision",
             "cells[].publicationCount",
@@ -18087,6 +18261,7 @@
             "d1Ops",
             "endpointsUpdatedAt",
             "endpoints[]",
+            "enrolledAt",
             "lastPollAt",
             "latestPublication.ack_status",
             "latestPublication.expires_at",
@@ -29100,6 +29275,93 @@
       "version": 1
     },
     {
+      "file": "worker-moves.v1.json",
+      "id": "worker-moves",
+      "inputCoverage": [
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production query schema workerTransferabilityQuery in apps/plane/src/admin/workerMoves.ts is shared by the handler and OpenAPI registry; apps/plane/src/workerMoves.e2e.test.ts exercises targetless and targeted reports, inactive/missing targets, target capability checks, name clashes and KV blockers. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document.",
+          "fields": [
+            "target"
+          ],
+          "io": "query",
+          "method": "GET",
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability",
+          "owner": "workers",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod schema workerMoveInput in apps/plane/src/admin/workerMoves.ts is shared by the handler and OpenAPI registry. apps/plane/src/workerMoves.e2e.test.ts covers dry-run planning with no writes, Idempotency-Key and client move-id reuse/conflict, make-before-break cutover, rejected/expired targets, unreachable sources, cron handoff, render inputs, placement history, meter attribution, audit details and API-key scopes; apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document.",
+          "fields": [
+            "dryRun",
+            "moveId",
+            "targetCellId"
+          ],
+          "io": "body",
+          "method": "POST",
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move",
+          "owner": "workers",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move"
+        }
+      ],
+      "owner": "workers",
+      "responseCoverage": [
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production report mapping in apps/plane/src/workerMoves.ts (computeWorkerTransferability) and contract schema WorkerTransferabilityReport/WorkerMoveBlocker in apps/plane/src/openapi/workerMoveSchemas.ts; apps/plane/src/workerMoves.e2e.test.ts asserts empty transferable reports and structured blocker entries including KV_CELL_LOCAL with binding, name clash and target capability blockers.",
+          "fields": [
+            "blockers[].binding",
+            "blockers[].code",
+            "blockers[].detail",
+            "transferable"
+          ],
+          "method": "GET",
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability",
+          "owner": "workers",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered WorkerMove and WorkerMoveDryRun response schemas in apps/plane/src/openapi/workerMoveSchemas.ts; apps/plane/src/workerMoves.e2e.test.ts asserts the dry-run plan shape, PENDING/DONE and FAILED status payloads and idempotency conflict error envelope.",
+          "fields": [
+            "<root>"
+          ],
+          "method": "POST",
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move",
+          "owner": "workers",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered WorkerMove response schema in apps/plane/src/openapi/workerMoveSchemas.ts; apps/plane/src/workerMoves.e2e.test.ts advances PENDING moves through APPLIED target publications, observes FAILED reasons for rejected/expired targets and DONE cutover, and replays finished moves idempotently.",
+          "fields": [
+            "moveId",
+            "reason",
+            "sourceCellId",
+            "state",
+            "targetCellId"
+          ],
+          "method": "GET",
+          "operation": "GET /api/v1/worker-moves/{moveId}",
+          "owner": "workers",
+          "path": "/api/v1/worker-moves/{moveId}"
+        }
+      ],
+      "schemaVersion": 1,
+      "version": 1
+    },
+    {
       "file": "worker-traffic-splits.v1.json",
       "id": "worker-traffic-splits",
       "inputCoverage": [
@@ -30007,6 +30269,21 @@
       "basis": {
         "kind": "status-quo"
       },
+      "description": "Master-principal inventory of the credentials bound to one extension id, newest first and revoked rows included, capped at 200 rows with a truncation flag. Returns metadata only, never the plaintext token or its hash; an id that never registered still lists its credentials.",
+      "evidence": [
+        "apps/plane/src/extensions.e2e.test.ts"
+      ],
+      "id": "extensions.credentials.list",
+      "input": [],
+      "method": "GET",
+      "owner": "extensions",
+      "path": "/api/v1/system/extensions/{id}/credentials",
+      "source": "admin/extensions.ts#registerExtensions"
+    },
+    {
+      "basis": {
+        "kind": "status-quo"
+      },
       "description": "Master-principal revocation of one extension credential.",
       "evidence": [
         "apps/plane/src/extensions.e2e.test.ts"
@@ -30022,7 +30299,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "description": "Master-principal extension deregistration. Deletes the registry row and revokes all credentials bound to that extension.",
+      "description": "Master-principal extension deregistration. Deletes the registry row when one exists and always revokes every live credential bound to that extension id, including credentials minted before any registration; answers 404 only when there was neither a registration nor a live credential.",
       "evidence": [
         "apps/plane/src/extensions.e2e.test.ts"
       ],
@@ -30031,6 +30308,21 @@
       "method": "DELETE",
       "owner": "extensions",
       "path": "/api/v1/system/extensions/{id}",
+      "source": "admin/extensions.ts#registerExtensions"
+    },
+    {
+      "basis": {
+        "kind": "status-quo"
+      },
+      "description": "Extension credential-scoped read of the effective state of features declared by that extension. The extension id comes from the bound credential; feature states include off, on, unavailable with reason, and the extension health status and status reason.",
+      "evidence": [
+        "apps/plane/src/extensions.e2e.test.ts"
+      ],
+      "id": "extensions.features",
+      "input": [],
+      "method": "GET",
+      "owner": "extensions",
+      "path": "/api/internal/extensions/features",
       "source": "admin/extensions.ts#registerExtensions"
     },
     {
@@ -30186,6 +30478,21 @@
       "owner": "installation",
       "path": "/api/v1/system/update/scale-zero",
       "source": "admin/installationUpdate.ts#registerInstallationUpdate"
+    },
+    {
+      "basis": {
+        "kind": "status-quo"
+      },
+      "description": "Stable control-plane installation identity. The id is minted once by the schema migration, survives backup restore, and never changes afterwards. Only platform owner/admin principals and the master credential may read it; scoped API keys, member credentials and member sessions are refused.",
+      "evidence": [
+        "apps/plane/src/installation.e2e.test.ts"
+      ],
+      "id": "installation.identity.get",
+      "input": [],
+      "method": "GET",
+      "owner": "installation",
+      "path": "/api/v1/system/installation",
+      "source": "admin/installation.ts#registerInstallation"
     },
     {
       "basis": {
