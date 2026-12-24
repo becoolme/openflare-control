@@ -232,4 +232,26 @@ describe('worker create with blocked session storage', () => {
     expect(wrapper.get('#worker-create-name-error').text()).toContain('Invalid worker name')
     expect(apiCreateWorker).not.toHaveBeenCalled()
   })
+
+  it('does not flag an untouched empty name on blur', async () => {
+    const wrapper = mount(WorkersPage, {
+      global: {
+        stubs: {
+          UiDialog: DialogStub,
+          UiButton: ButtonStub,
+        },
+      },
+    })
+    await flushPromises()
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text().includes('Create worker'))!
+      .trigger('click')
+    await flushPromises()
+
+    // Leaving the empty field (for example to pick a source) must not insert
+    // an error above the rest of the form and shift what is being clicked.
+    await wrapper.get('#worker-create-name').trigger('blur')
+    expect(wrapper.find('#worker-create-name-error').exists()).toBe(false)
+  })
 })

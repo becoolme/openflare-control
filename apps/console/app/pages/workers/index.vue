@@ -750,7 +750,7 @@ onMounted(() => {
                     : 'worker-create-name-hint'
                 "
                 @input="createServerNameError = ''"
-                @blur="createNameTouched = true"
+                @blur="createNameTouched = createName.trim() !== ''"
               />
               <span id="worker-create-name-hint" class="dlg-hint" style="display: block; margin-top: 4px">{{ t('workers.nameHint') }}</span>
               <span

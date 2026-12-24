@@ -646,11 +646,14 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     expect(await row.textContent()).toContain('10.8.0.12:8080')
     expect(await endpointsRow()).toEqual(['10.8.0.12:8080', '10.8.0.13:8080'])
 
-    // invalid input keeps the dialog open with the plane's error
+    // invalid input keeps the dialog open with the inline validation error
     await row.getByRole('button', { name: 'Endpoints' }).click()
     await dialog.locator('textarea').fill('http://bad/path')
     await dialog.getByRole('button', { name: 'Save' }).click()
-    await expect.poll(() => dialog.textContent()).toMatch(/Invalid endpoints/)
+    await expect
+      .poll(() => dialog.textContent())
+      .toMatch(/Line 1 must be host:port or \[IPv6\]:port/)
+    expect(await endpointsRow()).toEqual(['10.8.0.12:8080', '10.8.0.13:8080'])
 
     // cancel discards the edit
     await dialog.locator('textarea').fill('10.9.9.9:1')
