@@ -904,6 +904,8 @@ export interface UpdateStatus {
   incompleteVersion: string | null
   checkedAt: string | null
   support: { supported: boolean; reason: string | null }
+  /** How long cell-router holds tenant requests during the runtime restart. */
+  edgeUpstreamHoldMs?: number
   edgeMode?: { mode: string | null; baseDomain: string | null; available: boolean } | null
   scaleZero?: {
     enabled: boolean | null

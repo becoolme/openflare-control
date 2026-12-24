@@ -6,7 +6,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { Pool } from 'pg'
 import type { BundleStore } from 'openflare-control'
 import { createApp } from './routes.js'
@@ -356,6 +356,164 @@ maybe('extensions e2e', () => {
     expect(
       rows.some((entry) => entry.action === 'extension.create' || entry.action === 'extension.set')
     ).toBe(false)
+  })
+
+  it('revokes the credentials of an extension that never registered', async () => {
+    const extensionId = `ext-${randomBytes(4).toString('hex')}`
+    // Credentials are provisioned before the first registration; one that
+    // leaks in that window must not survive deregistration.
+    const credential = await createCredential(extensionId, ['workers:read'], 'pre-registration')
+    const auth = extensionAuth(credential.token)
+    expect((await call('GET', '/api/v1/identity', undefined, auth)).status).toBe(200)
+
+    const deregistered = await call('DELETE', `/api/v1/system/extensions/${extensionId}`)
+    expect(deregistered.status).toBe(200)
+    expect(deregistered.body.data).toEqual({ deregistered: false, credentialsRevoked: 1 })
+
+    expect((await call('GET', '/api/v1/identity', undefined, auth)).status).toBe(401)
+    expect(
+      (await call('POST', '/api/internal/extensions/register', registration(extensionId), auth))
+        .status
+    ).toBe(401)
+    const stored = await pool.query('select revoked_at from plane_api_keys where id=$1', [
+      credential.id,
+    ])
+    expect(stored.rows[0].revoked_at).not.toBeNull()
+
+    const audit = await pool.query(
+      `select outcome, details from plane_audit_events
+        where action='extension.deregister' and resource_id=$1 and outcome='success'`,
+      [extensionId]
+    )
+    expect(audit.rows).toHaveLength(1)
+    expect(audit.rows[0].details).toMatchObject({ registered: false, revokedCredentialCount: 1 })
+
+    // Nothing registered and nothing left to revoke.
+    const again = await call('DELETE', `/api/v1/system/extensions/${extensionId}`)
+    expect(again.status).toBe(404)
+    expect(again.body.error.code).toBe('OF_EXTENSION_NOT_FOUND')
+    const unknown = await call(
+      'DELETE',
+      `/api/v1/system/extensions/ext-never-${randomBytes(4).toString('hex')}`
+    )
+    expect(unknown.status).toBe(404)
+    expect(unknown.body.error.code).toBe('OF_EXTENSION_NOT_FOUND')
+  })
+
+  it('lists extension credential metadata to the master principal only', async () => {
+    const extensionId = `ext-${randomBytes(4).toString('hex')}`
+    const otherId = `ext-${randomBytes(4).toString('hex')}`
+    const expiresAt = new Date(Date.now() + 86_400_000).toISOString()
+    const created = await call('POST', `/api/v1/system/extensions/${extensionId}/credentials`, {
+      label: 'first',
+      scopes: ['workers:read'],
+      expiresAt,
+    })
+    expect(created.status).toBe(201)
+    const first = created.body.data.credential
+    const second = await createCredential(extensionId, ['*'], 'second')
+    const other = await createCredential(otherId, ['workers:read'], 'other extension')
+    expect(
+      (await call('DELETE', `/api/v1/system/extensions/${extensionId}/credentials/${first.id}`))
+        .status
+    ).toBe(200)
+
+    // An id that never registered still lists its credentials.
+    const listed = await call('GET', `/api/v1/system/extensions/${extensionId}/credentials`)
+    expect(listed.status).toBe(200)
+    expect(listed.body.data.truncated).toBe(false)
+    const credentials = listed.body.data.credentials as any[]
+    expect(credentials.map((entry) => entry.id).sort()).toEqual([first.id, second.id].sort())
+    expect(credentials.map((entry) => entry.id)).not.toContain(other.id)
+    const revokedEntry = credentials.find((entry) => entry.id === first.id)
+    expect(revokedEntry).toMatchObject({
+      id: first.id,
+      extensionId,
+      label: 'first',
+      scopes: ['workers:read'],
+      revoked: true,
+      lastUsedAt: null,
+    })
+    expect(revokedEntry.revokedAt).toEqual(expect.any(String))
+    expect(Date.parse(revokedEntry.expiresAt)).toBe(Date.parse(expiresAt))
+    expect(revokedEntry.createdAt).toEqual(expect.any(String))
+    expect(credentials.find((entry) => entry.id === second.id)).toMatchObject({
+      label: 'second',
+      scopes: ['*'],
+      revoked: false,
+      revokedAt: null,
+      expiresAt: null,
+    })
+    for (const entry of credentials) {
+      expect(Object.keys(entry).sort()).toEqual(
+        [
+          'createdAt',
+          'expiresAt',
+          'extensionId',
+          'id',
+          'label',
+          'lastUsedAt',
+          'revoked',
+          'revokedAt',
+          'scopes',
+        ].sort()
+      )
+    }
+    const serialized = JSON.stringify(listed.body)
+    expect(serialized).not.toContain(second.token)
+    expect(serialized).not.toMatch(/token|hash/i)
+
+    // Using a credential is reflected as lastUsedAt.
+    expect(
+      (await call('GET', '/api/v1/identity', undefined, extensionAuth(second.token))).status
+    ).toBe(200)
+    // The last-used touch is asynchronous to the authenticated request.
+    await vi.waitFor(async () => {
+      const afterUse = await call('GET', `/api/v1/system/extensions/${extensionId}/credentials`)
+      expect(
+        afterUse.body.data.credentials.find((entry: any) => entry.id === second.id).lastUsedAt
+      ).toEqual(expect.any(String))
+    })
+
+    const empty = await call(
+      'GET',
+      `/api/v1/system/extensions/ext-none-${randomBytes(4).toString('hex')}/credentials`
+    )
+    expect(empty.status).toBe(200)
+    expect(empty.body.data).toEqual({ credentials: [], truncated: false })
+    expect((await call('GET', '/api/v1/system/extensions/Not_A_Slug/credentials')).status).toBe(400)
+
+    // Non-master callers: an operator wildcard key, the extension's own
+    // wildcard credential, another extension's credential and a team owner.
+    const operator = await call('POST', '/api/v1/api-keys', { label: 'operator', scopes: ['*'] })
+    expect(operator.status).toBe(201)
+    const team = `ext-team-${randomBytes(4).toString('hex')}`
+    await pool.query('insert into plane_teams (team_id, name) values ($1,$2)', [team, 'extensions'])
+    const member = await call('POST', '/api/v1/members', {
+      login: `extowner${randomBytes(3).toString('hex')}`,
+      teamId: team,
+      role: 'owner',
+    })
+    expect(member.status).toBe(201)
+    for (const [label, token] of [
+      ['operator key', operator.body.data.key.token],
+      ['own extension credential', second.token],
+      ['other extension credential', other.token],
+      ['team owner', member.body.data.credential],
+    ] as const) {
+      const denied = await call(
+        'GET',
+        `/api/v1/system/extensions/${extensionId}/credentials`,
+        undefined,
+        { authorization: `Bearer ${token}` }
+      )
+      expect(denied.status, label).toBe(403)
+      expect(JSON.stringify(denied.body), label).not.toContain(first.id)
+    }
+
+    await call('DELETE', `/api/v1/system/extensions/${extensionId}`)
+    await call('DELETE', `/api/v1/system/extensions/${otherId}`)
+    await call('DELETE', `/api/v1/api-keys/${operator.body.data.key.id}`)
   })
 
   it('paginates the extension inventory by id cursor', async () => {

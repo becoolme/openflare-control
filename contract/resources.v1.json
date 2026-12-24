@@ -411,6 +411,7 @@
         "DELETE /api/v1/system/extensions/{id}/credentials/{credentialId}",
         "GET /api/internal/extensions/features",
         "GET /api/v1/system/extensions",
+        "GET /api/v1/system/extensions/{id}/credentials",
         "POST /api/internal/extensions/heartbeat",
         "POST /api/internal/extensions/register",
         "POST /api/v1/system/extensions/{id}/credentials"

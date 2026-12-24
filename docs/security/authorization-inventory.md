@@ -619,6 +619,7 @@ when a new master-only operation is introduced.
 | PUT    | `/api/v1/system/features/{id}`                                                          | Installation feature policy; master-only even for `features:write` or `*`.                      |
 | GET    | `/api/v1/system/extensions`                                                             | Extension inventory and credential administration; owner installation governance.               |
 | DELETE | `/api/v1/system/extensions/{id}`                                                        | Extension deregistration revokes credentials; owner installation governance.                    |
+| GET    | `/api/v1/system/extensions/{id}/credentials`                                            | Extension credential inventory; credential management must never be key-automatable.            |
 | POST   | `/api/v1/system/extensions/{id}/credentials`                                            | Extension credential minting; credential management must never be key-automatable.              |
 | DELETE | `/api/v1/system/extensions/{id}/credentials/{credentialId}`                             | Extension credential revocation; credential management must never be key-automatable.           |
 | GET    | `/api/v1/teams/{teamId}/features/{id}/impact`                                           | Team feature switching preview; team-owner governance, not key automation.                      |

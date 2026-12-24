@@ -55710,7 +55710,7 @@
       "delete": {
         "operationId": "delete_system_extensions_by_id",
         "summary": "Deregister an extension",
-        "description": "Master-only. Removes the registration and revokes every credential bound to the extension in one transaction.",
+        "description": "Master-only. Removes the registration and revokes every credential bound to the extension in one transaction. Credentials can exist before the first registration, so they are revoked even when no registration exists; `deregistered` is then `false`. Answers 404 `OF_EXTENSION_NOT_FOUND` only when there was neither a registration nor a live credential.",
         "tags": [
           "management"
         ],
@@ -55736,8 +55736,7 @@
                       "type": "object",
                       "properties": {
                         "deregistered": {
-                          "type": "boolean",
-                          "const": true
+                          "type": "boolean"
                         },
                         "credentialsRevoked": {
                           "type": "integer",
@@ -55775,6 +55774,77 @@
       }
     },
     "/api/v1/system/extensions/{id}/credentials": {
+      "get": {
+        "operationId": "get_system_extensions_by_id_credentials",
+        "summary": "List extension credentials",
+        "description": "Master-only inventory of the credentials bound to the path extension, newest first, including revoked ones. Returns metadata only; plaintext tokens and token hashes are never returned. An extension id that has not registered yet still lists its credentials. At most 200 rows; `truncated` is true when older credentials exist.",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "credentials": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ExtensionCredential"
+                          }
+                        },
+                        "truncated": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "credentials",
+                        "truncated"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "capped",
+          "cap": 200,
+          "signal": "truncated"
+        },
+        "x-mcp": false
+      },
       "post": {
         "operationId": "post_system_extensions_by_id_credentials",
         "summary": "Create an extension credential",
@@ -55927,6 +55997,9 @@
                                 "null"
                               ]
                             },
+                            "revoked": {
+                              "type": "boolean"
+                            },
                             "revokedAt": {
                               "type": [
                                 "string",
@@ -55950,6 +56023,7 @@
                             "scopes",
                             "createdAt",
                             "expiresAt",
+                            "revoked",
                             "revokedAt",
                             "lastUsedAt",
                             "token"
@@ -72608,6 +72682,65 @@
           "lastSeenAt"
         ],
         "description": "Registered out-of-process plane extension metadata and derived health. `status` becomes `offline` in reads when no heartbeat arrived for 90 seconds."
+      },
+      "ExtensionCredential": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "extensionId": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expiresAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revoked": {
+            "type": "boolean"
+          },
+          "revokedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lastUsedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "extensionId",
+          "label",
+          "scopes",
+          "createdAt",
+          "expiresAt",
+          "revoked",
+          "revokedAt",
+          "lastUsedAt"
+        ],
+        "description": "Extension credential metadata. The plaintext token is returned once at creation; only its hash is stored."
       },
       "GitCommitStatus": {
         "type": "object",
