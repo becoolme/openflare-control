@@ -116,10 +116,19 @@ export const platformContracts: Record<string, OperationContract> = {
   'DELETE /api/v1/system/extensions/:id': {
     summary: 'Deregister an extension',
     description:
-      'Master-only. Removes the registration and revokes every credential bound to the extension in one transaction.',
+      'Master-only. Removes the registration and revokes every credential bound to the extension in one transaction. Credentials can exist before the first registration, so they are revoked even when no registration exists; `deregistered` is then `false`. Answers 404 `OF_EXTENSION_NOT_FOUND` only when there was neither a registration nor a live credential.',
     response: z.looseObject({
-      deregistered: z.literal(true),
+      deregistered: z.boolean(),
       credentialsRevoked: z.number().int(),
+    }),
+  },
+  'GET /api/v1/system/extensions/:id/credentials': {
+    summary: 'List extension credentials',
+    description:
+      'Master-only inventory of the credentials bound to the path extension, newest first, including revoked ones. Returns metadata only; plaintext tokens and token hashes are never returned. An extension id that has not registered yet still lists its credentials. At most 200 rows; `truncated` is true when older credentials exist.',
+    response: z.looseObject({
+      credentials: z.array(ExtensionCredential),
+      truncated: z.boolean(),
     }),
   },
   'POST /api/v1/system/extensions/:id/credentials': {

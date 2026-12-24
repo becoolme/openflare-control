@@ -80,6 +80,7 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   // Extension inventory and extension-bound operator credentials.
   'GET /api/v1/system/extensions': authUnavailable,
   'DELETE /api/v1/system/extensions/:id': authUnavailable,
+  'GET /api/v1/system/extensions/:id/credentials': authUnavailable,
   'POST /api/v1/system/extensions/:id/credentials': authUnavailable,
   'DELETE /api/v1/system/extensions/:id/credentials/:credentialId': authUnavailable,
 

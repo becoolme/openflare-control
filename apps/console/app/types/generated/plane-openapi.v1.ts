@@ -1449,6 +1449,18 @@ export type Extension = {
   lastSeenAt: string | null
 }
 
+export type ExtensionCredential = {
+  id: string
+  extensionId: string
+  label: string
+  scopes: Array<string>
+  createdAt: string | null
+  expiresAt: string | null
+  revoked: boolean
+  revokedAt: string | null
+  lastUsedAt: string | null
+}
+
 export type GitCommitStatus = {
   statusId: string
   externalId: string

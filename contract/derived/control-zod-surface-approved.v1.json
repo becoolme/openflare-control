@@ -1032,6 +1032,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/system/extensions/{id}/credentials"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/system/features/{id}/impact"
     },
     {
@@ -6254,14 +6258,10 @@
         },
         {
           "path": "deregistered",
-          "type": "literal",
+          "type": "boolean",
           "optional": false,
           "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "literalValues": [true]
-          },
-          "values": [true]
+          "defaulted": false
         }
       ]
     },
@@ -31498,6 +31498,84 @@
           "type": "string",
           "optional": false,
           "nullable": true,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/system/extensions/{id}/credentials",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "credentials[].createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "credentials[].expiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "credentials[].extensionId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "credentials[].id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "credentials[].label",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "credentials[].lastUsedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "credentials[].revoked",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "credentials[].revokedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "credentials[].scopes[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "truncated",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
           "defaulted": false
         }
       ]
@@ -75560,6 +75638,13 @@
           "type": "string",
           "optional": false,
           "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "credential.revoked",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
           "defaulted": false
         },
         {

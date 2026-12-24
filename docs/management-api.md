@@ -189,6 +189,7 @@ the OpenAPI document nor explicitly excluded.
 | `GET /api/v1/backups/volumes`                                                                                                                                                                                                                                                                           | 2000 volumes and, independently, 2000 orphan archives                                     | `data.truncated`         |
 | `GET /api/v1/backups/volumes/{volumeId}/history`                                                                                                                                                                                                                                                        | cursor paginated (see above)                                                              | `data.nextCursor`        |
 | `GET /api/v1/backups/volumes/{volumeId}/restores`                                                                                                                                                                                                                                                       | 100 rows, newest first                                                                    | `data.truncated`         |
+| `GET /api/v1/system/extensions/{id}/credentials`                                                                                                                                                                                                                                                        | 200 rows, newest first, revoked included                                                  | `data.truncated`         |
 
 ### Existing fixed caps without a truncation signal
 
@@ -614,12 +615,13 @@ never shown or mutable through `/api/v1/api-keys*`. The two registration
 channel endpoints under `/api/internal/extensions` accept only a bound
 credential for the same extension id.
 
-| Method | Path                                                        | Purpose                                                               |
-| ------ | ----------------------------------------------------------- | --------------------------------------------------------------------- |
-| GET    | `/api/v1/system/extensions`                                 | master-only inventory, cursor-paginated by extension id               |
-| DELETE | `/api/v1/system/extensions/{id}`                            | master-only deregistration; revokes every bound credential atomically |
-| POST   | `/api/v1/system/extensions/{id}/credentials`                | master-only credential mint; plaintext `token` is returned once       |
-| DELETE | `/api/v1/system/extensions/{id}/credentials/{credentialId}` | master-only revocation of one credential                              |
+| Method | Path                                                        | Purpose                                                                      |
+| ------ | ----------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| GET    | `/api/v1/system/extensions`                                 | master-only inventory, cursor-paginated by extension id                      |
+| DELETE | `/api/v1/system/extensions/{id}`                            | master-only deregistration; revokes every bound credential atomically        |
+| GET    | `/api/v1/system/extensions/{id}/credentials`                | master-only credential inventory; metadata only, never the token or its hash |
+| POST   | `/api/v1/system/extensions/{id}/credentials`                | master-only credential mint; plaintext `token` is returned once              |
+| DELETE | `/api/v1/system/extensions/{id}/credentials/{credentialId}` | master-only revocation of one credential                                     |
 
 Credential creation uses the operator-key input `{label, scopes, expiresAt?}`;
 `scopes` are chosen from the `<resource>:read` / `<resource>:write` values
@@ -628,6 +630,22 @@ are the high-risk step-up action `system.extensions.credentials`;
 deregistration is `system.extensions.deregister`. Extension credentials do
 not themselves receive step-up challenges because machine credentials are
 outside interactive step-up enforcement.
+
+Deregistration always revokes the extension's live credentials, including
+credentials minted for an id that never registered: credentials are
+provisioned before the first registration, and one that leaks before then must
+not survive deregistration. The response is `{deregistered, credentialsRevoked}`;
+`deregistered` is `false` when no registration existed. It answers `404
+OF_EXTENSION_NOT_FOUND` only when there was neither a registration nor a live
+credential.
+
+`GET /api/v1/system/extensions/{id}/credentials` is the only inventory of
+extension credentials, which `/api/v1/api-keys` never lists. It returns
+`{credentials, truncated}`, newest first and revoked rows included, at most 200
+rows. Each entry carries `id`, `extensionId`, `label`, `scopes`, `createdAt`,
+`expiresAt`, `lastUsedAt`, `revoked` and `revokedAt`; the plaintext token and
+its hash are never returned. Like the inventory, it is a metadata read without
+a step-up action.
 
 `POST /api/internal/extensions/register` is idempotent. Its strict v1 body is
 `{id, displayName, version, extensionApi, manifest}`; `manifest` may declare
