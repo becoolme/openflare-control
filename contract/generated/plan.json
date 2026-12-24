@@ -8627,6 +8627,198 @@
     },
     {
       "schemaVersion": 1,
+      "id": "extension-configs",
+      "version": 1,
+      "owner": "extension-configs",
+      "operations": [
+        {
+          "id": "extension-configs.metadata.get",
+          "method": "GET",
+          "path": "/api/v1/system/extensions/{id}/config/{key}",
+          "owner": "extension-configs",
+          "basis": {
+            "kind": "reviewed-product-contract"
+          },
+          "source": "admin/extensionConfigs.ts#registerExtensionConfigs",
+          "input": [],
+          "evidence": [
+            "apps/plane/src/extensionConfigs.e2e.test.ts"
+          ],
+          "description": "Owner/admin metadata read for one opaque extension configuration value. The product API deliberately never returns the value bytes."
+        },
+        {
+          "id": "extension-configs.value.put",
+          "method": "PUT",
+          "path": "/api/v1/system/extensions/{id}/config/{key}",
+          "owner": "extension-configs",
+          "basis": {
+            "kind": "reviewed-product-contract"
+          },
+          "source": "admin/extensionConfigs.ts#registerExtensionConfigs",
+          "input": [],
+          "evidence": [
+            "apps/plane/src/extensionConfigs.e2e.test.ts"
+          ],
+          "description": "Owner/admin replacement of at most 64 KiB of opaque bytes. The raw request body is the exact value, its Content-Type is metadata, and revision zero means create-only."
+        },
+        {
+          "id": "extension-configs.value.delete",
+          "method": "DELETE",
+          "path": "/api/v1/system/extensions/{id}/config/{key}",
+          "owner": "extension-configs",
+          "basis": {
+            "kind": "reviewed-product-contract"
+          },
+          "source": "admin/extensionConfigs.ts#registerExtensionConfigs",
+          "input": [],
+          "evidence": [
+            "apps/plane/src/extensionConfigs.e2e.test.ts"
+          ],
+          "description": "Owner/admin compare-and-swap deletion of one opaque extension configuration value."
+        }
+      ],
+      "inputCoverage": [
+        {
+          "operation": "extension-configs.value.put",
+          "method": "PUT",
+          "path": "/api/v1/system/extensions/{id}/config/{key}",
+          "owner": "extension-configs",
+          "basis": {
+            "kind": "reviewed-product-contract"
+          },
+          "io": "query",
+          "fields": [
+            "revision"
+          ],
+          "evidence": "apps/plane/src/extensionConfigs.e2e.test.ts proves create-only revision zero, stale-write conflict, successful compare-and-swap replacement and the exact 64 KiB boundary through real HTTP against Postgres."
+        },
+        {
+          "operation": "extension-configs.value.delete",
+          "method": "DELETE",
+          "path": "/api/v1/system/extensions/{id}/config/{key}",
+          "owner": "extension-configs",
+          "basis": {
+            "kind": "reviewed-product-contract"
+          },
+          "io": "query",
+          "fields": [
+            "revision"
+          ],
+          "evidence": "apps/plane/src/extensionConfigs.e2e.test.ts proves a stale delete is refused with 409 and the matching revision deletes the row through real HTTP against Postgres."
+        },
+        {
+          "operation": "POST /api/v1/api-keys",
+          "method": "POST",
+          "path": "/api/v1/api-keys",
+          "owner": "api-keys",
+          "basis": {
+            "kind": "reviewed-product-contract"
+          },
+          "io": "body",
+          "fields": [
+            "extensionId"
+          ],
+          "evidence": "apps/plane/src/extensionConfigs.e2e.test.ts creates extension-bound API keys through the real owner/admin route and proves that only those credentials can use the internal extension configuration channel."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "GET /api/v1/api-keys",
+          "method": "GET",
+          "path": "/api/v1/api-keys",
+          "owner": "api-keys",
+          "basis": {
+            "kind": "reviewed-product-contract"
+          },
+          "fields": [
+            "keys[].extensionId"
+          ],
+          "evidence": "apps/plane/src/extensionConfigs.e2e.test.ts creates extension-bound keys and reads the real key list back, asserting that the created rows carry their immutable extension binding."
+        },
+        {
+          "operation": "POST /api/v1/api-keys",
+          "method": "POST",
+          "path": "/api/v1/api-keys",
+          "owner": "api-keys",
+          "basis": {
+            "kind": "reviewed-product-contract"
+          },
+          "fields": [
+            "key.extensionId"
+          ],
+          "evidence": "apps/plane/src/extensionConfigs.e2e.test.ts asserts the creation response carries the requested extension binding before using that credential on the internal configuration channel."
+        },
+        {
+          "operation": "PATCH /api/v1/api-keys/{id}",
+          "method": "PATCH",
+          "path": "/api/v1/api-keys/{id}",
+          "owner": "api-keys",
+          "basis": {
+            "kind": "reviewed-product-contract"
+          },
+          "fields": [
+            "key.extensionId"
+          ],
+          "evidence": "apps/plane/src/extensionConfigs.e2e.test.ts renames an extension-bound key through the real patch route and asserts that the response still carries the same immutable extension binding."
+        },
+        {
+          "operation": "extension-configs.metadata.get",
+          "method": "GET",
+          "path": "/api/v1/system/extensions/{id}/config/{key}",
+          "owner": "extension-configs",
+          "basis": {
+            "kind": "reviewed-product-contract"
+          },
+          "fields": [
+            "config.contentType",
+            "config.extensionId",
+            "config.key",
+            "config.revision",
+            "config.sizeBytes",
+            "config.sha256",
+            "config.updatedAt",
+            "config.updatedBy"
+          ],
+          "evidence": "apps/plane/src/extensionConfigs.e2e.test.ts reads back every metadata field through the real route and asserts that neither plaintext nor a value field appears in the product API response."
+        },
+        {
+          "operation": "extension-configs.value.put",
+          "method": "PUT",
+          "path": "/api/v1/system/extensions/{id}/config/{key}",
+          "owner": "extension-configs",
+          "basis": {
+            "kind": "reviewed-product-contract"
+          },
+          "fields": [
+            "config.contentType",
+            "config.extensionId",
+            "config.key",
+            "config.revision",
+            "config.sizeBytes",
+            "config.sha256",
+            "config.updatedAt",
+            "config.updatedBy"
+          ],
+          "evidence": "apps/plane/src/extensionConfigs.e2e.test.ts writes binary bytes through the real route, reads back every metadata field and verifies the sealed database bytes decrypt exactly to the uploaded value only on the owning extension's internal channel."
+        },
+        {
+          "operation": "extension-configs.value.delete",
+          "method": "DELETE",
+          "path": "/api/v1/system/extensions/{id}/config/{key}",
+          "owner": "extension-configs",
+          "basis": {
+            "kind": "reviewed-product-contract"
+          },
+          "fields": [
+            "deleted"
+          ],
+          "evidence": "apps/plane/src/extensionConfigs.e2e.test.ts asserts the deleted response and verifies that subsequent metadata and owning-extension reads no longer contain the key."
+        }
+      ],
+      "file": "extension-configs.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "features",
       "version": 1,
       "owner": "features",
@@ -22098,6 +22290,51 @@
         "apps/plane/src/tlsMaterializer.test.ts"
       ],
       "description": "Private certificate material consumed by the trusted cell-side tls-materializer. Excluded from the public OpenAPI document because it carries decrypted private keys."
+    },
+    {
+      "id": "extension-configs.metadata.get",
+      "method": "GET",
+      "path": "/api/v1/system/extensions/{id}/config/{key}",
+      "owner": "extension-configs",
+      "basis": {
+        "kind": "reviewed-product-contract"
+      },
+      "source": "admin/extensionConfigs.ts#registerExtensionConfigs",
+      "input": [],
+      "evidence": [
+        "apps/plane/src/extensionConfigs.e2e.test.ts"
+      ],
+      "description": "Owner/admin metadata read for one opaque extension configuration value. The product API deliberately never returns the value bytes."
+    },
+    {
+      "id": "extension-configs.value.put",
+      "method": "PUT",
+      "path": "/api/v1/system/extensions/{id}/config/{key}",
+      "owner": "extension-configs",
+      "basis": {
+        "kind": "reviewed-product-contract"
+      },
+      "source": "admin/extensionConfigs.ts#registerExtensionConfigs",
+      "input": [],
+      "evidence": [
+        "apps/plane/src/extensionConfigs.e2e.test.ts"
+      ],
+      "description": "Owner/admin replacement of at most 64 KiB of opaque bytes. The raw request body is the exact value, its Content-Type is metadata, and revision zero means create-only."
+    },
+    {
+      "id": "extension-configs.value.delete",
+      "method": "DELETE",
+      "path": "/api/v1/system/extensions/{id}/config/{key}",
+      "owner": "extension-configs",
+      "basis": {
+        "kind": "reviewed-product-contract"
+      },
+      "source": "admin/extensionConfigs.ts#registerExtensionConfigs",
+      "input": [],
+      "evidence": [
+        "apps/plane/src/extensionConfigs.e2e.test.ts"
+      ],
+      "description": "Owner/admin compare-and-swap deletion of one opaque extension configuration value."
     },
     {
       "id": "system.features.get",
@@ -58104,6 +58341,168 @@
       },
       "base": {
         "purgeVolumes": "1"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.DELETE_api_v1_system_extensions_id_config_key.query.revision.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "DELETE /api/v1/system/extensions/{id}/config/{key}",
+      "operationPart": "query",
+      "path": "revision",
+      "derivedField": {
+        "path": "revision",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^(0|[1-9][0-9]{0,9})$",
+          "check:custom": true
+        }
+      },
+      "base": {
+        "revision": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.DELETE_api_v1_system_extensions_id_config_key.query.revision.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "DELETE /api/v1/system/extensions/{id}/config/{key}",
+      "operationPart": "query",
+      "path": "revision",
+      "derivedField": {
+        "path": "revision",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^(0|[1-9][0-9]{0,9})$",
+          "check:custom": true
+        }
+      },
+      "base": {
+        "revision": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.DELETE_api_v1_system_extensions_id_config_key.query.revision.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "DELETE /api/v1/system/extensions/{id}/config/{key}",
+      "operationPart": "query",
+      "path": "revision",
+      "derivedField": {
+        "path": "revision",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^(0|[1-9][0-9]{0,9})$",
+          "check:custom": true
+        }
+      },
+      "base": {
+        "revision": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.DELETE_api_v1_system_extensions_id_config_key.query.revision.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "DELETE /api/v1/system/extensions/{id}/config/{key}",
+      "operationPart": "query",
+      "path": "revision",
+      "derivedField": {
+        "path": "revision",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^(0|[1-9][0-9]{0,9})$",
+          "check:custom": true
+        }
+      },
+      "base": {
+        "revision": "valid"
       },
       "input": {
         "kind": "invalid",
@@ -138208,6 +138607,7 @@
       },
       "base": {
         "expiresAt": "2025-01-01T00:00:00Z",
+        "extensionId": "valid",
         "label": "valid",
         "scopes": [
           "*"
@@ -138250,6 +138650,7 @@
       },
       "base": {
         "expiresAt": "2025-01-01T00:00:00Z",
+        "extensionId": "valid",
         "label": "valid",
         "scopes": [
           "*"
@@ -138292,6 +138693,7 @@
       },
       "base": {
         "expiresAt": "2025-01-01T00:00:00Z",
+        "extensionId": "valid",
         "label": "valid",
         "scopes": [
           "*"
@@ -138337,6 +138739,383 @@
       },
       "base": {
         "expiresAt": "2025-01-01T00:00:00Z",
+        "extensionId": "valid",
+        "label": "valid",
+        "scopes": [
+          "*"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_api_keys.body.extensionId.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/api-keys",
+      "operationPart": "body",
+      "path": "extensionId",
+      "derivedField": {
+        "path": "extensionId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 128,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "extensionId": "valid",
+        "label": "valid",
+        "scopes": [
+          "*"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_api_keys.body.extensionId.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/api-keys",
+      "operationPart": "body",
+      "path": "extensionId",
+      "derivedField": {
+        "path": "extensionId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 128,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "extensionId": "valid",
+        "label": "valid",
+        "scopes": [
+          "*"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_api_keys.body.extensionId.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/api-keys",
+      "operationPart": "body",
+      "path": "extensionId",
+      "derivedField": {
+        "path": "extensionId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 128,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "extensionId": "valid",
+        "label": "valid",
+        "scopes": [
+          "*"
+        ]
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_api_keys.body.extensionId.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/api-keys",
+      "operationPart": "body",
+      "path": "extensionId",
+      "derivedField": {
+        "path": "extensionId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 128,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "extensionId": "valid",
+        "label": "valid",
+        "scopes": [
+          "*"
+        ]
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_api_keys.body.extensionId.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/api-keys",
+      "operationPart": "body",
+      "path": "extensionId",
+      "derivedField": {
+        "path": "extensionId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 128,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "extensionId": "valid",
+        "label": "valid",
+        "scopes": [
+          "*"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_api_keys.body.extensionId.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/api-keys",
+      "operationPart": "body",
+      "path": "extensionId",
+      "derivedField": {
+        "path": "extensionId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 128,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "extensionId": "valid",
+        "label": "valid",
+        "scopes": [
+          "*"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_api_keys.body.extensionId.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/api-keys",
+      "operationPart": "body",
+      "path": "extensionId",
+      "derivedField": {
+        "path": "extensionId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 128,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "extensionId": "valid",
+        "label": "valid",
+        "scopes": [
+          "*"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_api_keys.body.extensionId.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/api-keys",
+      "operationPart": "body",
+      "path": "extensionId",
+      "derivedField": {
+        "path": "extensionId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 128,
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "extensionId": "valid",
         "label": "valid",
         "scopes": [
           "*"
@@ -138382,6 +139161,7 @@
       },
       "base": {
         "expiresAt": "2025-01-01T00:00:00Z",
+        "extensionId": "valid",
         "label": "valid",
         "scopes": [
           "*"
@@ -138427,6 +139207,7 @@
       },
       "base": {
         "expiresAt": "2025-01-01T00:00:00Z",
+        "extensionId": "valid",
         "label": "valid",
         "scopes": [
           "*"
@@ -138472,6 +139253,7 @@
       },
       "base": {
         "expiresAt": "2025-01-01T00:00:00Z",
+        "extensionId": "valid",
         "label": "valid",
         "scopes": [
           "*"
@@ -138516,6 +139298,7 @@
       },
       "base": {
         "expiresAt": "2025-01-01T00:00:00Z",
+        "extensionId": "valid",
         "label": "valid",
         "scopes": [
           "*"
@@ -138560,6 +139343,7 @@
       },
       "base": {
         "expiresAt": "2025-01-01T00:00:00Z",
+        "extensionId": "valid",
         "label": "valid",
         "scopes": [
           "*"
@@ -138602,6 +139386,7 @@
       },
       "base": {
         "expiresAt": "2025-01-01T00:00:00Z",
+        "extensionId": "valid",
         "label": "valid",
         "scopes": [
           "*"
@@ -138644,6 +139429,7 @@
       },
       "base": {
         "expiresAt": "2025-01-01T00:00:00Z",
+        "extensionId": "valid",
         "label": "valid",
         "scopes": [
           "*"
@@ -138801,6 +139587,7 @@
       },
       "base": {
         "expiresAt": "2025-01-01T00:00:00Z",
+        "extensionId": "valid",
         "label": "valid",
         "scopes": [
           "*"
@@ -138958,6 +139745,7 @@
       },
       "base": {
         "expiresAt": "2025-01-01T00:00:00Z",
+        "extensionId": "valid",
         "label": "valid",
         "scopes": [
           "*"
@@ -139112,6 +139900,7 @@
       },
       "base": {
         "expiresAt": "2025-01-01T00:00:00Z",
+        "extensionId": "valid",
         "label": "valid",
         "scopes": [
           "*"
@@ -139266,6 +140055,7 @@
       },
       "base": {
         "expiresAt": "2025-01-01T00:00:00Z",
+        "extensionId": "valid",
         "label": "valid",
         "scopes": [
           "*"
@@ -523632,6 +524422,168 @@
         "kind": "invalid",
         "label": "wrong-type",
         "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_system_extensions_id_config_key.query.revision.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "PUT /api/v1/system/extensions/{id}/config/{key}",
+      "operationPart": "query",
+      "path": "revision",
+      "derivedField": {
+        "path": "revision",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^(0|[1-9][0-9]{0,9})$",
+          "check:custom": true
+        }
+      },
+      "base": {
+        "revision": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_system_extensions_id_config_key.query.revision.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "PUT /api/v1/system/extensions/{id}/config/{key}",
+      "operationPart": "query",
+      "path": "revision",
+      "derivedField": {
+        "path": "revision",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^(0|[1-9][0-9]{0,9})$",
+          "check:custom": true
+        }
+      },
+      "base": {
+        "revision": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_system_extensions_id_config_key.query.revision.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "PUT /api/v1/system/extensions/{id}/config/{key}",
+      "operationPart": "query",
+      "path": "revision",
+      "derivedField": {
+        "path": "revision",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^(0|[1-9][0-9]{0,9})$",
+          "check:custom": true
+        }
+      },
+      "base": {
+        "revision": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_system_extensions_id_config_key.query.revision.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "PUT /api/v1/system/extensions/{id}/config/{key}",
+      "operationPart": "query",
+      "path": "revision",
+      "derivedField": {
+        "path": "revision",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^(0|[1-9][0-9]{0,9})$",
+          "check:custom": true
+        }
+      },
+      "base": {
+        "revision": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
         "expectReject": true,
         "reason": "wrong-type"
       },

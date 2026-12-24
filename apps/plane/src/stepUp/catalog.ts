@@ -445,6 +445,18 @@ const ENTRIES: Record<StepUpCategory, readonly StepUpCatalogEntry[]> = {
       [`PUT ${TEAM}/secrets-store/:storeId/:secretName`],
     ],
     [
+      'extension_config.set',
+      'high',
+      'Set an extension configuration value',
+      ['PUT /api/v1/system/extensions/:id/config/:key'],
+    ],
+    [
+      'extension_config.delete',
+      'medium',
+      'Delete an extension configuration value',
+      ['DELETE /api/v1/system/extensions/:id/config/:key'],
+    ],
+    [
       'secrets_store.secret.delete',
       'medium',
       'Delete a secrets-store secret',

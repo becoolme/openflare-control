@@ -126,6 +126,8 @@ function fakePool(
 const secrets = {
   encrypt: (value: string) => value,
   decrypt: (value: string) => value,
+  encryptBytes: (value: Uint8Array) => Buffer.from(value),
+  decryptBytes: (value: Uint8Array) => Buffer.from(value),
   decryptLegacyForMigration: (value: string) => value,
   isEncrypted: () => false,
   hmacSha256Hex: () => '0'.repeat(64),

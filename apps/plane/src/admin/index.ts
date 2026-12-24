@@ -74,6 +74,7 @@ import { registerGitHubApps } from './githubApps.js'
 import { registerGitDetectionPreview } from './gitDetectionPreview.js'
 import { registerEdge } from './edge.js'
 import { registerBackups } from './backups.js'
+import { registerExtensionConfigs } from './extensionConfigs.js'
 import { registerVolumeBackups } from './volumeBackups.js'
 import { registerNotifications } from './notifications.js'
 import { registerLogExports } from './logExports.js'
@@ -304,6 +305,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerRuntimeSettings(app, normalizedDeps)
   registerVolumeBackups(app, normalizedDeps)
   registerBackups(app, normalizedDeps)
+  registerExtensionConfigs(app, normalizedDeps)
   registerApiKeys(app, normalizedDeps)
   registerMemberApiKeys(app, normalizedDeps)
   registerCliAuth(app, normalizedDeps)

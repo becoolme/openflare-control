@@ -11,6 +11,10 @@ export const ApiKey = named(
     id: z.string(),
     label: z.string(),
     scopes: z.array(z.string()),
+    extensionId: z
+      .string()
+      .nullable()
+      .describe('Extension identity this key is bound to, or null for an ordinary operator key.'),
     createdAt: timestamp,
     expiresAt: timestamp,
     revokedAt: timestamp,

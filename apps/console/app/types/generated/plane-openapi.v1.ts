@@ -52,6 +52,7 @@ export type ApiKey = {
   id: string
   label: string
   scopes: Array<string>
+  extensionId: string | null
   createdAt: string | null
   expiresAt: string | null
   revokedAt: string | null

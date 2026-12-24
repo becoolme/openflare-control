@@ -311,6 +311,12 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
     reason: 'installation updates run outside the management API through the console updater proxy',
   },
 
+  // Extension configuration is opaque secret material. Writes are write-only
+  // and metadata reads never decrypt or return the value.
+  'GET /api/v1/system/extensions/:id/config/:key': writeOnlySecretAllowed,
+  'PUT /api/v1/system/extensions/:id/config/:key': writeOnlySecretAllowed,
+  'DELETE /api/v1/system/extensions/:id/config/:key': writeOnlySecretAllowed,
+
   // Credential-looking operations reviewed as write-only secret configuration.
   // They neither mint a control-plane credential nor return secret material.
   'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/secrets': writeOnlySecretAllowed,

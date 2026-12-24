@@ -1152,6 +1152,16 @@
       "grandfathered": true
     },
     {
+      "code": "OF_EXTENSION_CREDENTIAL_REQUIRED",
+      "meaning": "The internal extension endpoint requires an API credential bound to an extension identity.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_EXTENSION_UNAUTHORIZED",
+      "meaning": "The bearer token is missing or is not a live extension credential.",
+      "stability": "contract"
+    },
+    {
       "code": "OF_EXISTING_TOKEN",
       "meaning": "",
       "stability": "undecided",
@@ -1162,6 +1172,31 @@
       "meaning": "",
       "stability": "undecided",
       "grandfathered": true
+    },
+    {
+      "code": "OF_EXTENSION_CONFIG_CONFLICT",
+      "meaning": "Extension configuration revision does not match the current database state; read the metadata again before retrying.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_EXTENSION_CONFIG_FORBIDDEN",
+      "meaning": "An extension credential attempted to read configuration owned by another extension.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_EXTENSION_CONFIG_MASTER_ONLY",
+      "meaning": "Extension configuration requires the master administrator credential or an owner/admin console session.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_EXTENSION_CONFIG_NOT_FOUND",
+      "meaning": "The requested extension configuration key does not exist.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_EXTENSION_CONFIG_UNAVAILABLE",
+      "meaning": "The stored extension configuration cannot be decrypted with the configured plane secrets key.",
+      "stability": "contract"
     },
     {
       "code": "OF_FEATURE_DISABLED",

@@ -1,0 +1,171 @@
+{
+  "schemaVersion": 1,
+  "id": "extension-configs",
+  "version": 1,
+  "owner": "extension-configs",
+  "operations": [
+    {
+      "id": "extension-configs.metadata.get",
+      "method": "GET",
+      "path": "/api/v1/system/extensions/{id}/config/{key}",
+      "owner": "extension-configs",
+      "basis": {
+        "kind": "reviewed-product-contract"
+      },
+      "source": "admin/extensionConfigs.ts#registerExtensionConfigs",
+      "input": [],
+      "evidence": ["apps/plane/src/extensionConfigs.e2e.test.ts"],
+      "description": "Owner/admin metadata read for one opaque extension configuration value. The product API deliberately never returns the value bytes."
+    },
+    {
+      "id": "extension-configs.value.put",
+      "method": "PUT",
+      "path": "/api/v1/system/extensions/{id}/config/{key}",
+      "owner": "extension-configs",
+      "basis": {
+        "kind": "reviewed-product-contract"
+      },
+      "source": "admin/extensionConfigs.ts#registerExtensionConfigs",
+      "input": [],
+      "evidence": ["apps/plane/src/extensionConfigs.e2e.test.ts"],
+      "description": "Owner/admin replacement of at most 64 KiB of opaque bytes. The raw request body is the exact value, its Content-Type is metadata, and revision zero means create-only."
+    },
+    {
+      "id": "extension-configs.value.delete",
+      "method": "DELETE",
+      "path": "/api/v1/system/extensions/{id}/config/{key}",
+      "owner": "extension-configs",
+      "basis": {
+        "kind": "reviewed-product-contract"
+      },
+      "source": "admin/extensionConfigs.ts#registerExtensionConfigs",
+      "input": [],
+      "evidence": ["apps/plane/src/extensionConfigs.e2e.test.ts"],
+      "description": "Owner/admin compare-and-swap deletion of one opaque extension configuration value."
+    }
+  ],
+  "inputCoverage": [
+    {
+      "operation": "extension-configs.value.put",
+      "method": "PUT",
+      "path": "/api/v1/system/extensions/{id}/config/{key}",
+      "owner": "extension-configs",
+      "basis": {
+        "kind": "reviewed-product-contract"
+      },
+      "io": "query",
+      "fields": ["revision"],
+      "evidence": "apps/plane/src/extensionConfigs.e2e.test.ts proves create-only revision zero, stale-write conflict, successful compare-and-swap replacement and the exact 64 KiB boundary through real HTTP against Postgres."
+    },
+    {
+      "operation": "extension-configs.value.delete",
+      "method": "DELETE",
+      "path": "/api/v1/system/extensions/{id}/config/{key}",
+      "owner": "extension-configs",
+      "basis": {
+        "kind": "reviewed-product-contract"
+      },
+      "io": "query",
+      "fields": ["revision"],
+      "evidence": "apps/plane/src/extensionConfigs.e2e.test.ts proves a stale delete is refused with 409 and the matching revision deletes the row through real HTTP against Postgres."
+    },
+    {
+      "operation": "POST /api/v1/api-keys",
+      "method": "POST",
+      "path": "/api/v1/api-keys",
+      "owner": "api-keys",
+      "basis": {
+        "kind": "reviewed-product-contract"
+      },
+      "io": "body",
+      "fields": ["extensionId"],
+      "evidence": "apps/plane/src/extensionConfigs.e2e.test.ts creates extension-bound API keys through the real owner/admin route and proves that only those credentials can use the internal extension configuration channel."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/api-keys",
+      "method": "GET",
+      "path": "/api/v1/api-keys",
+      "owner": "api-keys",
+      "basis": {
+        "kind": "reviewed-product-contract"
+      },
+      "fields": ["keys[].extensionId"],
+      "evidence": "apps/plane/src/extensionConfigs.e2e.test.ts creates extension-bound keys and reads the real key list back, asserting that the created rows carry their immutable extension binding."
+    },
+    {
+      "operation": "POST /api/v1/api-keys",
+      "method": "POST",
+      "path": "/api/v1/api-keys",
+      "owner": "api-keys",
+      "basis": {
+        "kind": "reviewed-product-contract"
+      },
+      "fields": ["key.extensionId"],
+      "evidence": "apps/plane/src/extensionConfigs.e2e.test.ts asserts the creation response carries the requested extension binding before using that credential on the internal configuration channel."
+    },
+    {
+      "operation": "PATCH /api/v1/api-keys/{id}",
+      "method": "PATCH",
+      "path": "/api/v1/api-keys/{id}",
+      "owner": "api-keys",
+      "basis": {
+        "kind": "reviewed-product-contract"
+      },
+      "fields": ["key.extensionId"],
+      "evidence": "apps/plane/src/extensionConfigs.e2e.test.ts renames an extension-bound key through the real patch route and asserts that the response still carries the same immutable extension binding."
+    },
+    {
+      "operation": "extension-configs.metadata.get",
+      "method": "GET",
+      "path": "/api/v1/system/extensions/{id}/config/{key}",
+      "owner": "extension-configs",
+      "basis": {
+        "kind": "reviewed-product-contract"
+      },
+      "fields": [
+        "config.contentType",
+        "config.extensionId",
+        "config.key",
+        "config.revision",
+        "config.sizeBytes",
+        "config.sha256",
+        "config.updatedAt",
+        "config.updatedBy"
+      ],
+      "evidence": "apps/plane/src/extensionConfigs.e2e.test.ts reads back every metadata field through the real route and asserts that neither plaintext nor a value field appears in the product API response."
+    },
+    {
+      "operation": "extension-configs.value.put",
+      "method": "PUT",
+      "path": "/api/v1/system/extensions/{id}/config/{key}",
+      "owner": "extension-configs",
+      "basis": {
+        "kind": "reviewed-product-contract"
+      },
+      "fields": [
+        "config.contentType",
+        "config.extensionId",
+        "config.key",
+        "config.revision",
+        "config.sizeBytes",
+        "config.sha256",
+        "config.updatedAt",
+        "config.updatedBy"
+      ],
+      "evidence": "apps/plane/src/extensionConfigs.e2e.test.ts writes binary bytes through the real route, reads back every metadata field and verifies the sealed database bytes decrypt exactly to the uploaded value only on the owning extension's internal channel."
+    },
+    {
+      "operation": "extension-configs.value.delete",
+      "method": "DELETE",
+      "path": "/api/v1/system/extensions/{id}/config/{key}",
+      "owner": "extension-configs",
+      "basis": {
+        "kind": "reviewed-product-contract"
+      },
+      "fields": ["deleted"],
+      "evidence": "apps/plane/src/extensionConfigs.e2e.test.ts asserts the deleted response and verifies that subsequent metadata and owning-extension reads no longer contain the key."
+    }
+  ]
+}

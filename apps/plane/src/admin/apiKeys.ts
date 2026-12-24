@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import { type AdminDeps, parse, readJson, requireMasterToken, rows, type Row } from './context.js'
 import { auditHint } from '../audit.js'
+import { extensionConfigId } from './extensionConfigs.js'
 import { sqlFragment } from '../sqlFragment.js'
 
 declare module 'hono' {
@@ -20,6 +21,8 @@ declare module 'hono' {
       createdAt: unknown
       expiresAt: unknown
       lastUsedAt: unknown
+      /** Bound extension id; null for ordinary operator keys. */
+      extensionId?: string | null
     }
   }
 }
@@ -458,6 +461,18 @@ export function staticScopeRequirement(
   ) {
     return none
   }
+  // Extension configuration values are opaque secrets governed interactively
+  // by owner/admin principals. They are not a generic system-scope API-key
+  // operation even though they live under `/system`.
+  if (
+    segments.length >= 4 &&
+    segments[0] === 'api' &&
+    segments[1] === 'v1' &&
+    segments[2] === 'system' &&
+    segments[3] === 'extensions'
+  ) {
+    return none
+  }
   // Feature writes are installation policy and master-only even when a key
   // carries `features:write` (or `*`); the handler checks the master
   // principal again. The public `GET /api/v1/features` read below is the
@@ -789,7 +804,7 @@ export async function authorizeApiKey(c: Context, deps: AdminDeps, token: string
   const {
     rows: [key],
   } = await deps.pool.query(
-    `select id,label,scopes,created_at,expires_at,last_used_at from plane_api_keys
+    `select id,label,scopes,created_at,expires_at,last_used_at,extension_id from plane_api_keys
       where token_hash=$1 and revoked_at is null and (expires_at is null or expires_at>now())`,
     [tokenHash(token)]
   )
@@ -829,6 +844,7 @@ export async function authorizeApiKey(c: Context, deps: AdminDeps, token: string
     createdAt: key.created_at,
     expiresAt: key.expires_at,
     lastUsedAt: key.last_used_at,
+    extensionId: key.extension_id == null ? null : String(key.extension_id),
   })
 }
 
@@ -871,6 +887,10 @@ export const createApiKeyInput = z
     label: z.string().min(1).max(80),
     scopes: apiKeyScopeShape,
     expiresAt: z.string().datetime({ offset: true }).optional(),
+    /** Bind the key to one extension identity. Such keys are the credentials
+     * extensions use on plane-internal extension channels; their ordinary
+     * management API access remains governed by `scopes`. */
+    extensionId: extensionConfigId.optional(),
   })
   .strict()
 export const patchApiKeyInput = z
@@ -887,6 +907,7 @@ const mapKey = (r: Record<string, unknown>) => ({
   scopes: r.scopes,
   createdAt: r.created_at,
   expiresAt: r.expires_at,
+  extensionId: r.extension_id ?? null,
   revokedAt: r.revoked_at,
   lastUsedAt: r.last_used_at,
   // token plaintext never appears here — it is returned once at creation.
@@ -925,7 +946,7 @@ export function registerApiKeys(app: Hono, deps: AdminDeps): void {
     const token = `ofk_${randomBytes(24).toString('hex')}`
     const session = c.get('consoleSession')
     await deps.pool.query(
-      'insert into plane_api_keys (id,label,token_hash,scopes,expires_at,created_by) values ($1,$2,$3,$4,$5,$6)',
+      'insert into plane_api_keys (id,label,token_hash,scopes,expires_at,created_by,extension_id) values ($1,$2,$3,$4,$5,$6,$7)',
       [
         id,
         body.label,
@@ -933,12 +954,18 @@ export function registerApiKeys(app: Hono, deps: AdminDeps): void {
         JSON.stringify(body.scopes),
         body.expiresAt ?? null,
         session?.kind === 'admin' ? session.login : null,
+        body.extensionId ?? null,
       ]
     )
     const [row] = await rows(deps, 'select * from plane_api_keys where id=$1', [id])
     auditHint(c, {
       resourceId: id,
-      details: { label: body.label, scopes: body.scopes, expiresAt: body.expiresAt ?? null },
+      details: {
+        label: body.label,
+        scopes: body.scopes,
+        expiresAt: body.expiresAt ?? null,
+        extensionId: body.extensionId ?? null,
+      },
     })
     return c.json({ data: { key: { ...mapKey(row!), token } } }, 201)
   })

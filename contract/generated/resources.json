@@ -195,7 +195,13 @@
       "inventory": [],
       "conformance": [],
       "metrics": [],
-      "testDefinitions": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "extension-configs",
+          "source": "contract/definitions/extension-configs.v1.json"
+        }
+      ],
       "bindingScenarios": [],
       "parserCases": [
         "derived.operation.PATCH_api_v1_api_keys_id.body.expiresAt.null",
@@ -217,6 +223,14 @@
         "derived.operation.POST_api_v1_api_keys.body.expiresAt.omit",
         "derived.operation.POST_api_v1_api_keys.body.expiresAt.pattern-negative",
         "derived.operation.POST_api_v1_api_keys.body.expiresAt.wrong-type",
+        "derived.operation.POST_api_v1_api_keys.body.extensionId.above-max-length",
+        "derived.operation.POST_api_v1_api_keys.body.extensionId.below-min-length",
+        "derived.operation.POST_api_v1_api_keys.body.extensionId.max-length",
+        "derived.operation.POST_api_v1_api_keys.body.extensionId.min-length",
+        "derived.operation.POST_api_v1_api_keys.body.extensionId.null",
+        "derived.operation.POST_api_v1_api_keys.body.extensionId.omit",
+        "derived.operation.POST_api_v1_api_keys.body.extensionId.pattern-negative",
+        "derived.operation.POST_api_v1_api_keys.body.extensionId.wrong-type",
         "derived.operation.POST_api_v1_api_keys.body.label.above-max-length",
         "derived.operation.POST_api_v1_api_keys.body.label.below-min-length",
         "derived.operation.POST_api_v1_api_keys.body.label.max-length",
@@ -5087,6 +5101,51 @@
       ],
       "bindingScenarios": [],
       "parserCases": []
+    },
+    {
+      "id": "extension-configs",
+      "owner": "extension-configs",
+      "api": [
+        {
+          "key": "GET /api/v1/system/extensions/{id}/config/{key}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "PUT /api/v1/system/extensions/{id}/config/{key}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "DELETE /api/v1/system/extensions/{id}/config/{key}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        }
+      ],
+      "bindings": [],
+      "runtime": [],
+      "runtimeSchemas": [],
+      "inventory": [],
+      "conformance": [],
+      "metrics": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "extension-configs",
+          "source": "contract/definitions/extension-configs.v1.json"
+        }
+      ],
+      "bindingScenarios": [],
+      "parserCases": [
+        "derived.operation.DELETE_api_v1_system_extensions_id_config_key.query.revision.null",
+        "derived.operation.DELETE_api_v1_system_extensions_id_config_key.query.revision.omit",
+        "derived.operation.DELETE_api_v1_system_extensions_id_config_key.query.revision.pattern-negative",
+        "derived.operation.DELETE_api_v1_system_extensions_id_config_key.query.revision.wrong-type",
+        "derived.operation.PUT_api_v1_system_extensions_id_config_key.query.revision.null",
+        "derived.operation.PUT_api_v1_system_extensions_id_config_key.query.revision.omit",
+        "derived.operation.PUT_api_v1_system_extensions_id_config_key.query.revision.pattern-negative",
+        "derived.operation.PUT_api_v1_system_extensions_id_config_key.query.revision.wrong-type"
+      ]
     },
     {
       "id": "features",

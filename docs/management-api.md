@@ -551,7 +551,10 @@ credential-issuing route: the cell pull token (`POST /api/v1/cells/{cellId}/toke
 edge-router tokens (`/api/v1/edge/tokens*`) and per-worker `ofw_` tokens
 (`.../workers/{name}/api-tokens*`) answer 403 `OF_CREDENTIAL_MASTER_ONLY` to
 any API key, member or worker token. Plaintext is returned only by the
-create call; the plane stores only its SHA-256. Keys can carry any combination
+create call; the plane stores only its SHA-256. A key may optionally carry an
+immutable `extensionId` binding; that binding identifies the key to
+plane-internal extension channels and is returned as metadata, while ordinary
+management access remains governed by the key's scopes. Keys can carry any combination
 of `<resource>:read` and `<resource>:write` scopes for `workers`, `kv`, `d1`,
 `r2`, `queues`, `k2`, `hyperdrive`, `pg`, `workflows`, `durable-objects`,
 `domains`, `cells`, `teams`, `backups`, `edge`, `git-deploy`, `assets`, `projects`,
@@ -560,7 +563,9 @@ of `<resource>:read` and `<resource>:write` scopes for `workers`, `kv`, `d1`,
 for full resource access. The scope each operation needs is published per
 operation in the [OpenAPI document](#openapi-document) as `x-openflare-scope`. Write does not imply read.
 `system` covers plane-wide system administration (`/api/v1/system/settings` and
-`/api/v1/maintenance/prune`); read-only helpers map to the resource they serve
+`/api/v1/maintenance/prune`), but not opaque extension configuration under
+`/api/v1/system/extensions/*/config/*`, which stays owner/admin-master-only;
+read-only helpers map to the resource they serve
 (`/api/v1/cron/preview` and `/api/v1/worker-compatibility` need `workers:read`,
 `/api/v1/metrics/host` needs `observability:read`, and
 `/api/v1/enrollment-info` needs `system:read`), and

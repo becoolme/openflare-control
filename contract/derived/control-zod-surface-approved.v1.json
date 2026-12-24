@@ -208,6 +208,10 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/v1/system/extensions/{id}/config/{key}"
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v1/teams/{teamId}"
     },
     {
@@ -1017,6 +1021,10 @@
     {
       "method": "GET",
       "path": "/api/v1/system/advisories"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/system/extensions/{id}/config/{key}"
     },
     {
       "method": "GET",
@@ -2037,6 +2045,10 @@
     {
       "method": "PUT",
       "path": "/api/v1/member-api-keys/policy"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/system/extensions/{id}/config/{key}"
     },
     {
       "method": "PUT",
@@ -6208,6 +6220,38 @@
       ]
     },
     {
+      "key": "DELETE /api/v1/system/extensions/{id}/config/{key}",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [
+        {
+          "path": "revision",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^(0|[1-9][0-9]{0,9})$",
+            "check:custom": true
+          }
+        }
+      ],
+      "responseFields": [
+        {
+          "path": "deleted",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [true]
+          },
+          "values": [true]
+        }
+      ]
+    },
+    {
       "key": "DELETE /api/v1/teams/{teamId}",
       "typed": true,
       "bodyFields": [],
@@ -6471,6 +6515,13 @@
         },
         {
           "path": "keys[].expiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "keys[].extensionId",
           "type": "string",
           "optional": false,
           "nullable": true,
@@ -31188,6 +31239,88 @@
       ]
     },
     {
+      "key": "GET /api/v1/system/extensions/{id}/config/{key}",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "config.contentType",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "config.extensionId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "config.key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "config.revision",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": false
+          }
+        },
+        {
+          "path": "config.sha256",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        {
+          "path": "config.sizeBytes",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true,
+            "maximum": 65536,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "config.updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "config.updatedBy",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
       "key": "GET /api/v1/system/features/{id}/impact",
       "typed": true,
       "bodyFields": [],
@@ -36053,6 +36186,13 @@
           "defaulted": false
         },
         {
+          "path": "key.extensionId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "key.id",
           "type": "string",
           "optional": false,
@@ -39984,6 +40124,19 @@
           }
         },
         {
+          "path": "extensionId",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 128,
+            "stringFormat": "regex",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          }
+        },
+        {
           "path": "label",
           "type": "string",
           "optional": false,
@@ -40129,6 +40282,13 @@
         },
         {
           "path": "key.expiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "key.extensionId",
           "type": "string",
           "optional": false,
           "nullable": true,
@@ -80643,6 +80803,101 @@
           "type": "string",
           "optional": false,
           "nullable": true,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "PUT /api/v1/system/extensions/{id}/config/{key}",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [
+        {
+          "path": "revision",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^(0|[1-9][0-9]{0,9})$",
+            "check:custom": true
+          }
+        }
+      ],
+      "responseFields": [
+        {
+          "path": "config.contentType",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "config.extensionId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "config.key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "config.revision",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": false
+          }
+        },
+        {
+          "path": "config.sha256",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        {
+          "path": "config.sizeBytes",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true,
+            "maximum": 65536,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "config.updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "config.updatedBy",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
           "defaulted": false
         }
       ]

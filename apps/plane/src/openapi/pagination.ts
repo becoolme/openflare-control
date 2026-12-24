@@ -176,6 +176,7 @@ add(SINGLE, [
   '/api/v1/setup',
   '/api/v1/system/advisories',
   '/api/v1/system/features/:id/impact',
+  '/api/v1/system/extensions/:id/config/:key',
   '/api/v1/teams/:teamId/features/:id/impact',
   '/api/v1/system/settings',
   '/api/v1/teams/:teamId',

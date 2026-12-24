@@ -25,6 +25,7 @@ import { registerInternalBackupRoutes } from './internal/backupRoutes.js'
 import { registerR2S3 } from './r2S3.js'
 import { registerInternalCellRoutes } from './internal/cellRoutes.js'
 import { registerInternalBuildRegistryRevisionRoutes } from './internal/buildRegistryRevisionRoutes.js'
+import { registerInternalExtensionConfigRoutes } from './internal/extensionConfigRoutes.js'
 
 import {
   registerGitConnectionWebhook,
@@ -487,6 +488,7 @@ export function createApp(deps: AppDeps): Hono {
     }
   }
 
+  registerInternalExtensionConfigRoutes(app, { pool: deps.pool, secrets: deps.secrets })
   registerInternalCellRoutes(app, sharedDeps, (c, error) => respondError(c, error))
 
   // Management API (cells/workers/versions/vars/secrets/hostnames/bundles/publish/ops/logs).

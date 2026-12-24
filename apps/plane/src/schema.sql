@@ -83,6 +83,14 @@ alter table plane_api_keys add column if not exists created_by text;
 create index if not exists plane_api_keys_created_by
   on plane_api_keys(created_by) where created_by is not null and revoked_at is null;
 
+-- Nullable extension binding: when set, the key is the credential of exactly
+-- that extension. Until the extension registry lands with #2347 this column
+-- is the minimal identity seam used by the internal configuration channel;
+-- ordinary operator keys keep it null and can never use that channel.
+alter table plane_api_keys add column if not exists extension_id text;
+create index if not exists plane_api_keys_extension_id
+  on plane_api_keys(extension_id) where extension_id is not null and revoked_at is null;
+
 -- One-time codes for browser login of the `of` CLI (loopback + PKCE). Only
 -- the code hash is stored; rows are short-lived and pruned on approve.
 create table if not exists plane_cli_auth_codes (
@@ -5748,6 +5756,24 @@ create table if not exists plane_runtime_settings (
   name text primary key,
   revision integer not null check (revision > 0),
   payload text not null
+);
+
+-- Opaque per-extension configuration values. `value` is the ASCII enc:v2
+-- envelope stored in bytea so arbitrary plaintext bytes survive without a
+-- UTF-8 round trip; the secret cipher additionally binds the ciphertext to
+-- the composite (extension_id, key) row coordinates. Values are write-only
+-- over the product API: reads expose metadata, never this column.
+create table if not exists plane_extension_configs (
+  extension_id text not null,
+  key text not null,
+  value bytea not null check (substring(value from 1 for 7) = 'enc:v2:'::bytea),
+  size_bytes integer not null check (size_bytes >= 0 and size_bytes <= 65536),
+  sha256 text not null check (sha256 ~ '^[0-9a-f]{64}$'),
+  content_type text not null,
+  revision integer not null check (revision > 0),
+  updated_by text not null,
+  updated_at timestamptz not null default now(),
+  primary key (extension_id, key)
 );
 
 -- Persisted operator overrides for the control-plane feature registry. The
