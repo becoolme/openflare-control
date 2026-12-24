@@ -306,7 +306,7 @@ function operationsSql(
   if (q.apiKey) {
     const needle = param(q.apiKey)
     where.push(
-      `submitter_kind in ('api_key','member_api_key') and (submitter_id = ${needle} or position(lower(${needle}) in lower(coalesce(submitter_label,''))) > 0)`
+      `submitter_kind in ('api_key','extension','member_api_key') and (submitter_id = ${needle} or position(lower(${needle}) in lower(coalesce(submitter_label,''))) > 0)`
     )
   }
   if (q.since !== undefined) {

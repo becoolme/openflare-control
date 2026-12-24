@@ -76,12 +76,57 @@ create table if not exists plane_api_keys (
   revoked_at timestamptz,
   last_used_at timestamptz
 );
+
+-- Stable control-plane installation identity (#2346). Exactly one row exists
+-- for the lifetime of the database — a restored backup keeps its id, a fresh
+-- install generates one here. Extensions receive it at registration so they
+-- can namespace installation-local state without calling an owner-only
+-- endpoint.
+create table if not exists plane_installation (
+  id text primary key check (id ~ '^inst_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'),
+  created_at timestamptz not null default now()
+);
+-- The advisory lock serializes concurrent first boots: a bare
+-- `where not exists` insert can produce two different ids when two plane
+-- instances race against a fresh database (the generated ids never conflict,
+-- so neither insert fails). Each plpgsql query takes a fresh READ COMMITTED
+-- snapshot, so the loser sees the winner's row once it can run.
+do $$
+begin
+  perform pg_advisory_xact_lock(hashtext('plane_installation_bootstrap'));
+  if not exists (select 1 from plane_installation) then
+    insert into plane_installation (id) values ('inst_' || gen_random_uuid()::text);
+  end if;
+end
+$$;
+
+-- Out-of-process plane extensions and their registration health. The
+-- manifest is declarative metadata owned by the extension; the plane does not
+-- execute it. Health is the latest reported state, derived to `offline` in
+-- reads once heartbeats stop.
+create table if not exists plane_extensions (
+  id text primary key check (id ~ '^[a-z0-9][a-z0-9-]*$'),
+  display_name text not null,
+  version text not null,
+  extension_api_version integer not null,
+  manifest jsonb not null check (jsonb_typeof(manifest) = 'object'),
+  status text not null default 'offline' check (status in ('healthy','degraded','unhealthy','offline')),
+  status_reason text,
+  registered_at timestamptz not null default now(),
+  last_seen_at timestamptz
+);
 -- Console user whose session minted the key (`POST /api/v1/api-keys` or an
 -- approved `of login`); null when the master token minted it directly.
 -- Disabling that user revokes its keys.
 alter table plane_api_keys add column if not exists created_by text;
 create index if not exists plane_api_keys_created_by
   on plane_api_keys(created_by) where created_by is not null and revoked_at is null;
+-- Credentials minted for one extension. There is deliberately no foreign key:
+-- deregistration revokes every credential but keeps the revoked rows as key
+-- history after the extension row itself is removed.
+alter table plane_api_keys add column if not exists extension_id text;
+create index if not exists plane_api_keys_extension
+  on plane_api_keys(extension_id) where extension_id is not null;
 
 -- One-time codes for browser login of the `of` CLI (loopback + PKCE). Only
 -- the code hash is stored; rows are short-lived and pruned on approve.
@@ -3617,7 +3662,7 @@ create table if not exists plane_container_migrations (
   updated_at timestamptz not null default now(),
   terminal_at timestamptz,
   check (source_cell_id <> target_cell_id),
-  check (actor_kind in ('admin','api_key','member_key','mcp','member','worker_token','cell','git_runner','system')),
+  check (actor_kind in ('admin','api_key','member_key','mcp','member','worker_token','cell','git_runner','system','extension')),
   check (
     (state in ('done','rolled-back') and terminal_at is not null)
     or (state not in ('done','rolled-back') and terminal_at is null)
@@ -3634,6 +3679,9 @@ create index if not exists plane_container_migrations_team_created
   on plane_container_migrations(team_id, created_at desc);
 create index if not exists plane_container_migrations_cells
   on plane_container_migrations(source_cell_id, target_cell_id, state);
+alter table plane_container_migrations drop constraint if exists plane_container_migrations_actor_kind_check;
+alter table plane_container_migrations add constraint plane_container_migrations_actor_kind_check
+  check (actor_kind in ('admin','api_key','member_key','mcp','member','worker_token','cell','git_runner','system','extension'));
 alter table plane_container_migrations add column if not exists env_secret_meta jsonb;
 alter table plane_container_migrations
   add column if not exists cutover_mode text not null default 'manual'
@@ -3813,7 +3861,7 @@ create table if not exists plane_container_migration_events (
   actor_id text not null default '',
   details jsonb not null default '{}'::jsonb check (jsonb_typeof(details) = 'object'),
   created_at timestamptz not null default now(),
-  check (actor_kind in ('admin','api_key','member_key','mcp','member','worker_token','cell','git_runner','system')),
+  check (actor_kind in ('admin','api_key','member_key','mcp','member','worker_token','cell','git_runner','system','extension')),
   check (
     (kind = 'state' and state is not null and step_key is null and attempt is null and status is null)
     or (kind = 'step' and state is null and step_key is not null and attempt is not null and status is not null)
@@ -3821,6 +3869,9 @@ create table if not exists plane_container_migration_events (
 );
 create index if not exists plane_container_migration_events_migration
   on plane_container_migration_events(migration_id, event_id);
+alter table plane_container_migration_events drop constraint if exists plane_container_migration_events_actor_kind_check;
+alter table plane_container_migration_events add constraint plane_container_migration_events_actor_kind_check
+  check (actor_kind in ('admin','api_key','member_key','mcp','member','worker_token','cell','git_runner','system','extension'));
 
 create or replace function plane_container_migration_events_guard() returns trigger
 language plpgsql as $$
@@ -3962,7 +4013,7 @@ begin
   -- existed gains it on the next boot; the window is startup-only.
   alter table plane_audit_events drop constraint if exists plane_audit_events_actor_kind;
   alter table plane_audit_events add constraint plane_audit_events_actor_kind
-    check (actor_kind in ('admin', 'api_key', 'member_key', 'mcp', 'member', 'worker_token', 'cell', 'git_runner', 'system', 'deploy_hook', 'r2_token'));
+    check (actor_kind in ('admin', 'api_key', 'member_key', 'mcp', 'member', 'worker_token', 'cell', 'git_runner', 'system', 'deploy_hook', 'r2_token', 'extension'));
 end
 $$;
 drop index if exists plane_audit_events_team;

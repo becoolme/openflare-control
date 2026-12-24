@@ -29,6 +29,7 @@ import {
   type StepUpRisk,
 } from './catalogCommon.js'
 import { DO_CLASS_DESTRUCTIVE_ENTRIES, DO_CLASS_WORKER_ENTRIES } from './catalogDurableObjects.js'
+import { EXTENSION_INSTALLATION_ENTRIES } from './catalogExtensions.js'
 
 export { STEP_UP_RISKS } from './catalogCommon.js'
 export type { StepUpRisk } from './catalogCommon.js'
@@ -649,6 +650,7 @@ const ENTRIES: Record<StepUpCategory, readonly StepUpCatalogEntry[]> = {
       'Change an installation feature',
       ['PUT /api/v1/system/features/:id'],
     ],
+    ...EXTENSION_INSTALLATION_ENTRIES,
     ['backups.restore', 'critical', 'Restore a backup', []],
     ['backups.delete', 'high', 'Delete a backup', ['DELETE /api/v1/backups/:id']],
     [
