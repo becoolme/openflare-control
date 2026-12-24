@@ -1,6 +1,7 @@
 {
   "name": "openflare-control",
   "private": true,
+  "license": "MIT",
   "packageManager": "pnpm@9.15.3",
   "scripts": {
     "prepare": "husky",

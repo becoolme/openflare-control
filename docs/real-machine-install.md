@@ -1,7 +1,7 @@
 # Real-machine installer verification
 
 The installer's strongest checks only run on a real host. This workflow turns
-the previous manual `colo001` process into a repeatable, manually triggered
+the previous manual verification process into a repeatable, manually triggered
 GitHub Actions run:
 
 `.github/workflows/real-install.yml`
@@ -18,7 +18,7 @@ verifies both checksums, copies them over SSH, and runs one of three modes:
 
 ## Prerequisites
 
-1. A dedicated host (currently `colo001`) on **Ubuntu 24.04**. The old CentOS
+1. A dedicated verification host on **Ubuntu 24.04**. The old CentOS
    7 image is unsupported; the workflow fails closed on a different OS.
 2. A GitHub **Environment** named `real-install` with required reviewers.
    In the environment settings, set **Deployment branches and tags** to
