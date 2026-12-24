@@ -16,7 +16,7 @@ import UiBadge from '~/components/ui/Badge.vue'
 import UiButton from '~/components/ui/Button.vue'
 import UiIcon from '~/components/ui/Icon.vue'
 import UiIconButton from '~/components/ui/IconButton.vue'
-import UiNoMatchesRow from '~/components/ui/NoMatchesRow.vue'
+import UiListState from '~/components/ui/ListState.vue'
 import UiErrorState from '~/components/ui/ErrorState.vue'
 import UiErrorInline from '~/components/ui/ErrorInline.vue'
 import { useAction } from '~/composables/useAction'
@@ -90,7 +90,7 @@ function mountPage() {
           UiErrorInline,
           UiIcon,
           UiIconButton,
-          UiNoMatchesRow,
+          UiListState,
         },
         stubs: { teleport: true, RowMenu: true },
       },

@@ -808,7 +808,7 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     const sizeMetric = page.locator('.card.met', { hasText: 'Database size' })
     expect(await sizeMetric.innerText()).toContain('stats unavailable')
     expect(await sizeMetric.innerText()).not.toContain('not reported yet')
-    const operationsMetric = page.locator('.card.met', { hasText: 'Operations' })
+    const operationsMetric = page.locator('.card.met', { hasText: /^\s*Operations/ })
     expect(await operationsMetric.innerText()).toContain('stats unavailable')
     expect(await operationsMetric.innerText()).not.toContain('last never')
     failStats = false

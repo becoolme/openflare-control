@@ -4,6 +4,7 @@ import UiSelect from '../app/components/ui/Select.vue'
 import UiDialog from '../app/components/ui/Dialog.vue'
 import UiSegment from '../app/components/ui/Segment.vue'
 import UiSegmented from '../app/components/ui/Segmented.vue'
+import UiListState from '../app/components/ui/ListState.vue'
 
 /**
  * Nuxt auto-registers NuxtLink and every app component, but these unit tests
@@ -56,6 +57,7 @@ stubs.UiDialog = UiDialog
 // The range pickers are real segmented buttons the tests click by data-range.
 stubs.UiSegmented = UiSegmented
 stubs.UiSegment = UiSegment
+stubs.UiListState = UiListState
 config.global.components = { ...config.global.components, ...stubs }
 
 // Nuxt also auto-imports useFeatures. Defaults are all on: tests that care

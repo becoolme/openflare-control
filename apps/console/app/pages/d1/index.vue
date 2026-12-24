@@ -309,14 +309,10 @@ async function submitDelete() {
         ></thead>
         <tbody>
           <UiSkeletonRows v-if="listLoading" :cols="8" :label="t('d1.loading')" />
-          <tr v-else-if="error"
-            ><td colspan="8" style="padding: 12px 14px"><UiErrorState :error="error" :retry="refresh" /></td></tr
-          >
-          <tr v-else-if="databases.length === 0"
-            ><td colspan="8" class="muted" style="padding: 18px">{{ t('d1.empty') }}</td></tr
-          >
-          <UiNoMatchesRow v-else-if="filtered.length === 0" :colspan="8" @clear="query = ''" />
-          <UiLinkRow v-for="db in filtered" :key="db.database_id" :to="`/d1/${encodeURIComponent(db.name)}?id=${encodeURIComponent(db.database_id)}`" @contextmenu="openRowMenu($event, db)">
+          <UiListState v-else-if="error" state="error" :colspan="8" :error="error" @retry="refresh()" />
+          <UiListState v-else-if="databases.length === 0" state="empty" :colspan="8" :message="t('d1.empty')" />
+          <UiListState v-else-if="filtered.length === 0" state="nomatch" :colspan="8" @clear="query = ''" />
+          <UiLinkRow v-for="db in (error ? [] : filtered)" :key="db.database_id" :to="`/d1/${encodeURIComponent(db.name)}?id=${encodeURIComponent(db.database_id)}`" @contextmenu="openRowMenu($event, db)">
             <td><div class="nm"><NuxtLink :to="`/d1/${encodeURIComponent(db.name)}?id=${encodeURIComponent(db.database_id)}`">{{ db.name }}</NuxtLink></div><div class="sm">{{ db.database_id }}</div></td>
             <td><span class="wk">{{ teamName(db.team_id) }}</span></td>
             <td class="num dim" style="text-align: right"><UiSkeleton v-if="statsLoading && !statsFor(db.database_id)" width="48px" height="14px" /><template v-else-if="statsFailed(db.database_id)">{{ t('common.unavailable') }}</template><UiNum v-else :value="statsFor(db.database_id)?.sizeBytes" kind="bytes" /></td>

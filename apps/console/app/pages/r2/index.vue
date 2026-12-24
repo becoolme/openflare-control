@@ -317,10 +317,10 @@ function syncPublicAccess(updated: R2BucketInfo) {
         <thead><tr><th>{{ t('r2.table.bucket') }}</th><th>{{ t('r2.table.backend') }}</th><th>{{ t('common.team') }}</th><th></th></tr></thead>
         <tbody>
           <UiSkeletonRows v-if="cellResolving || (pending && !data)" :cols="4" />
-          <tr v-else-if="error"><td colspan="4" style="padding: 12px 14px"><UiErrorState :error="error" :retry="refresh" /></td></tr>
-          <tr v-else-if="items.length === 0"><td colspan="4" class="muted" style="padding: 18px">{{ t('r2.empty') }}</td></tr>
-          <UiNoMatchesRow v-else-if="filtered.length === 0" :colspan="4" @clear="query = ''" />
-          <UiLinkRow v-for="b in filtered" :key="b.bucket_name" :to="`/r2/${encodeURIComponent(b.bucket_name)}/objects`" @contextmenu="openRowMenu($event, b)">
+          <UiListState v-else-if="error" state="error" :colspan="4" :error="error" @retry="refresh()" />
+          <UiListState v-else-if="items.length === 0" state="empty" :colspan="4" :message="t('r2.empty')" />
+          <UiListState v-else-if="filtered.length === 0" state="nomatch" :colspan="4" @clear="query = ''" />
+          <UiLinkRow v-for="b in (error ? [] : filtered)" :key="b.bucket_name" :to="`/r2/${encodeURIComponent(b.bucket_name)}/objects`" @contextmenu="openRowMenu($event, b)">
             <td><div class="nm"><NuxtLink :to="`/r2/${encodeURIComponent(b.bucket_name)}/objects`">{{ b.bucket_name }}</NuxtLink></div><div class="sm">{{ b.bucket_id }}</div><div v-if="b.shared_storage === false" class="sm">{{ t('r2.legacy') }}</div></td>
             <td><span>{{ b.backend ? BACKEND_NAMES[b.backend.type === 's3' ? 's3' : 'cloudflare-r2'] : t('r2.cellDefault') }}</span><div v-if="b.backend" class="sm" :title="b.checked_at ? formatDate(b.checked_at) : undefined">{{ b.backend.bucket }}/{{ b.backend.prefix }} · {{ b.backend_state }}<span v-if="b.last_probe && b.last_probe!=='connected'"> · {{ b.last_probe }}</span></div></td>
             <td><span class="wk">{{ b.team_id }}</span></td>
