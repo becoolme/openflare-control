@@ -114,6 +114,21 @@ describe('worker cron manual run refresh', () => {
     }
   })
 
+  it('cancelling an armed confirmation submits nothing', async () => {
+    const wrapper = mount(CronPage, { global: { stubs } })
+    await flushPromises()
+
+    await buttonWith(wrapper, 'Run now')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('This runs the handler against production data.')
+    await buttonWith(wrapper, 'Cancel')!.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).not.toContain('This runs the handler against production data.')
+    expect(api.mock.calls.some(([url]) => String(url).includes('/cron/run'))).toBe(false)
+    wrapper.unmount()
+  })
+
   it('cancels an armed confirmation when the worker or cell scope changes', async () => {
     const wrapper = mount(CronPage, { global: { stubs } })
     await flushPromises()
@@ -123,6 +138,18 @@ describe('worker cron manual run refresh', () => {
     expect(wrapper.text()).toContain('This runs the handler against production data.')
 
     activeCell.value = 'cell-2'
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('This runs the handler against production data.')
+    expect(api.mock.calls.some(([url]) => String(url).includes('/cron/run'))).toBe(false)
+
+    await wrapper.get('input[aria-label="Test cron expression"]').setValue('*/5 * * * *')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).toContain('This runs the handler against production data.')
+    detail.value = {
+      worker: { workerId: 'team-1:other', teamId: 'team-1', name: 'other', activeVersionId: 'v1' },
+      versions: [{ versionId: 'v1', crons: [{ scheduleId: 'nightly', expression: '0 0 * * *' }] }],
+    }
     await flushPromises()
     expect(wrapper.text()).not.toContain('This runs the handler against production data.')
     expect(api.mock.calls.some(([url]) => String(url).includes('/cron/run'))).toBe(false)

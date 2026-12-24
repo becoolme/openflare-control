@@ -138,7 +138,7 @@ watch(triggers, (list) => {
 watch(adhocExpression, () => {
   if (runConfirmation.value === 'adhoc') runConfirmation.value = null
 })
-watch(() => [worker.value?.workerId, activeCell.value], () => {
+watch([() => worker.value?.workerId, activeCell], () => {
   runConfirmation.value = null
 })
 
