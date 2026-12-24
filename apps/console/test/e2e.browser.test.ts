@@ -1658,6 +1658,8 @@ maybe('console browser e2e (real chromium clicks)', () => {
 
     const installationRow = card.locator('tr', { hasText: installationId }).first()
     await installationRow.getByRole('button', { name: /^suspend$/i }).click()
+    const suspendDialog = page.getByRole('alertdialog')
+    await suspendDialog.getByRole('button', { name: 'Suspend installation' }).click()
     deadline = Date.now() + 12_000
     while (Date.now() < deadline) {
       current = await readInstallation()
