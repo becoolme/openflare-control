@@ -27,6 +27,7 @@ import {
   runR2DeleteBatches,
 } from '~/utils/r2Delete'
 import { relativeAge } from '~/utils/hostnames'
+import { statusLabel } from '~/utils/statusLabel'
 import { OpOutcomeUnknownError } from '~/composables/useConsoleApi'
 import type { OpInfo, R2BucketInfo } from '~/composables/useConsoleApi'
 import type { RowMenuAction } from '~/components/RowMenu.vue'
@@ -88,11 +89,8 @@ async function loadBucketInfo() {
 watch([activeCell, bucket], () => void loadBucketInfo(), { immediate: true })
 const backendBadge = computed(() => {
   const state = bucketInfo.value?.backend ? bucketInfo.value.backend_state : null
-  if (state === 'pending') return { tone: 'warn' as const, label: t('r2Objects.backendPending') }
-  if (state === 'failed') return { tone: 'err' as const, label: t('r2Objects.backendFailed') }
-  if (state === 'detaching')
-    return { tone: 'warn' as const, label: t('r2Objects.backendDetaching') }
-  return null
+  if (!state || state === 'ready') return null
+  return statusLabel('r2Backend', state)
 })
 
 function errorMessage(e: unknown): string {

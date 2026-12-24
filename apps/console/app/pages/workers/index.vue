@@ -8,6 +8,8 @@ import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { missingTemplateCapabilities } from '~/utils/workerTemplates'
 import { randomUuid } from '~/utils/randomUuid'
 import { getSessionKey, removeSessionKey, setSessionKey } from '~/utils/sessionKey'
+import { statusLabel } from '~/utils/statusLabel'
+import { versionNameLabel } from '~/utils/versionLabel'
 import { workerPath, WORKER_NAME_RE } from "~/utils/workerPath"
 import { projectConsolePath } from '~/utils/projectConsolePath'
 definePageMeta({
@@ -15,7 +17,7 @@ definePageMeta({
   crumbs: () => [{ label: 'workers' }],
 })
 
-const { t, plural } = useI18n()
+const { t, plural, locale } = useI18n()
 const overlays = useOverlays(['create', 'createTeam', 'confirmDelete'] as const)
 const { activeCell, cells, pending: cellsPending, resolving: cellResolving } = useCellSelection()
 const {
@@ -79,7 +81,15 @@ const errorRate = computed(() => {
   const r = metrics.value?.requests ?? 0
   return r === 0 ? null : ((metrics.value?.errors ?? 0) / r) * 100
 })
-const fmtDeployed = (iso: string | null | undefined) => (iso ? formatDate(iso) : t('workers.neverDeployed'))
+const activeTeamName = computed(
+  () => teams.value.find((team) => team.teamId === activeTeam.value)?.name ?? activeTeam.value
+)
+const activeVersionName = (w: WorkerInfo) =>
+  versionNameLabel(
+    { versionId: w.activeVersionId ?? '', createdAt: w.deployedAt, isActive: true },
+    t,
+    locale.value
+  )
 const workerMetrics = computed<Record<string, WorkerMetricsInfo>>(() =>
   Object.fromEntries((metrics.value?.workers ?? []).map((w) => [w.workerId, w]))
 )
@@ -107,7 +117,7 @@ const metricsFreshness = computed(() => {
 async function refreshWorkersPage() {
   await Promise.all([refresh(), refreshMetrics()])
 }
-const tone = (s: string) => (s === 'ACTIVE' ? 'ok' : s === 'FAILED' ? 'err' : 'neu')
+const workerStatus = (status: string) => statusLabel('worker', status)
 
 /* ---------- real search / status filter / sort / pagination ---------- */
 const query = ref('')
@@ -633,7 +643,7 @@ onMounted(() => {
     </div>
 
     <div style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px">
-      <UiMetricCard :label="t('workers.metric.workers')"><template #value><UiSkeleton v-if="listLoading" width="40px" height="22px" /><template v-else>{{ workers.length }}</template></template><UiMetricFoot>{{ activeCell || t('common.noCellSelected') }} · {{ activeTeam || t('common.noTeam') }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('workers.metric.workers')"><template #value><UiSkeleton v-if="listLoading" width="40px" height="22px" /><template v-else>{{ workers.length }}</template></template><UiMetricFoot>{{ activeCell || t('common.noCellSelected') }} · {{ activeTeam ? activeTeamName : t('common.noTeam') }}</UiMetricFoot></UiMetricCard>
       <UiMetricCard :label="t('workers.metric.requests')" :hint="t('workers.hint.24h')"><template #value><UiSkeleton v-if="metricsLoading" width="56px" height="22px" /><template v-else-if="metricsUnavailable">—</template><UiNum v-else :value="metrics?.requests" /></template><UiMetricFoot>{{ metricsLoading ? t('common.loading') : metricsUnavailable ? t('common.metricsUnavailable') : metrics ? metricsFreshness ? `${t('workers.foot.source', { source: metrics.source })} · ${metricsFreshness}` : t('workers.foot.source', { source: metrics.source }) : t('common.metricsUnavailable') }}</UiMetricFoot></UiMetricCard>
       <UiMetricCard :label="t('workers.metric.errorRate')" :hint="t('workers.hint.24h')"><template #value><UiSkeleton v-if="metricsLoading" width="56px" height="22px" /><template v-else>{{ metricsUnavailable || errorRate === null ? '—' : errorRate.toFixed(2) + '%' }}</template></template><UiMetricFoot>{{ metricsLoading ? t('common.loading') : metricsUnavailable ? t('common.metricsUnavailable') : plural('workers.foot.errors', metrics?.errors ?? 0, { count: formatCount(metrics?.errors) }) }}</UiMetricFoot></UiMetricCard>
       <UiMetricCard :label="t('workers.metric.latency')" :hint="t('workers.hint.24h')"><template #value><UiSkeleton v-if="metricsLoading" width="56px" height="22px" /><template v-else-if="metricsUnavailable">—</template><template v-else><UiNum :value="metrics?.latency.p50" kind="duration" /> / <UiNum :value="metrics?.latency.p99" kind="duration" /></template></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : metricsFreshness ? `${t('workers.foot.wallTime')} · ${metricsFreshness}` : t('workers.foot.wallTime') }}</UiMetricFoot></UiMetricCard>
@@ -674,7 +684,7 @@ onMounted(() => {
                 <UiButton variant="primary" size="sm" data-test="create-first-team-empty" @click="openCreateTeam"><UiIcon name="plus" />{{ t('workers.createTeam') }}</UiButton>
               </div>
               <template v-else-if="workers.length === 0">
-                {{ t('workers.emptyCell', { cell: activeCell || t('common.noCellSelected'), team: activeTeam || t('common.noTeam') }) }}
+                {{ t('workers.emptyCell', { cell: activeCell || t('common.noCellSelected'), team: activeTeam ? activeTeamName : t('common.noTeam') }) }}
                 <span v-if="otherCellsWorkerCount > 0" data-test="other-cells-hint">
                   {{ plural('workers.emptyCellOther', otherCellsWorkerCount) }}
                 </span>
@@ -689,9 +699,9 @@ onMounted(() => {
             :to="workerPath(w)"
             @contextmenu="openRowMenu($event, w)"
           >
-            <td><div class="nm"><NuxtLink :to="workerPath(w)">{{ w.name }}</NuxtLink></div><div class="sm">{{ w.workerId }}</div><div class="sm"><NuxtLink v-if="w.projectName" :to="projectConsolePath(w.projectName, w.teamId, w.environmentName)">{{ w.projectName }} / {{ w.environmentName ?? '—' }}</NuxtLink><span v-else class="dim">—</span></div></td>
-            <td><UiBadge :tone="tone(w.status)" dot>{{ w.status }}</UiBadge></td>
-            <td><UiButton v-if="w.pendingTemplate" size="sm" :disabled="action.pending.value" @click.stop="resumeTemplate(w)">{{ t('workers.resumeTemplate') }}</UiButton><UiErrorInline v-if="resumeError?.workerId === w.workerId" :error="resumeError.error" :retry="() => resumeTemplate(w)" /><div v-if="!w.pendingTemplate" class="num">{{ w.activeVersionId || '—' }}</div><div class="sm">{{ fmtDeployed(w.deployedAt) }}</div></td>
+            <td><div class="nm"><NuxtLink :to="workerPath(w)">{{ w.name }}</NuxtLink></div><div class="sm id-line"><span class="mono">{{ w.workerId }}</span><UiCopyButton :text="w.workerId" :label="t('workers.copyWorkerId')" /></div><div class="sm"><NuxtLink v-if="w.projectName" :to="projectConsolePath(w.projectName, w.teamId, w.environmentName)">{{ w.projectName }} / {{ w.environmentName ?? '—' }}</NuxtLink><span v-else class="dim">—</span></div></td>
+            <td><UiBadge :tone="workerStatus(w.status).tone" dot>{{ workerStatus(w.status).label }}</UiBadge></td>
+            <td><UiButton v-if="w.pendingTemplate" size="sm" :disabled="action.pending.value" @click.stop="resumeTemplate(w)">{{ t('workers.resumeTemplate') }}</UiButton><UiErrorInline v-if="resumeError?.workerId === w.workerId" :error="resumeError.error" :retry="() => resumeTemplate(w)" /><template v-if="!w.pendingTemplate"><div v-if="w.activeVersionId" class="num">{{ activeVersionName(w) }}</div><div v-else class="muted">—</div><div v-if="w.activeVersionId" class="sm id-line"><span class="mono">{{ w.activeVersionId }}</span><UiCopyButton :text="w.activeVersionId" :label="t('workers.copyVersionId')" /></div></template></td>
             <td><span class="sm">{{ t('workers.entrypoint', { entrypoint: w.entrypoint }) }}</span></td>
             <td class="num"><UiSkeleton v-if="metricsLoading" width="40px" height="14px" /><UiNum v-else :value="workerMetrics[w.workerId]?.requests" /></td>
             <td class="num" :style="workerMetrics[w.workerId]?.errors ? 'color: var(--err)' : ''"><UiSkeleton v-if="metricsLoading" width="32px" height="14px" /><UiNum v-else :value="workerMetrics[w.workerId]?.errors" /></td>
@@ -778,7 +788,7 @@ onMounted(() => {
               <GitBuildVariables v-model="gitBuildEnvironment" />
             </template>
             <p v-if="!activeTeam" class="dlg-hint" role="alert">{{ t('workers.teamRequired') }}</p>
-            <p v-else-if="createTemplate !== 'git'" class="dlg-hint">{{ t('workers.createHint', { team: activeTeam, cell: activeCell }) }}</p>
+            <p v-else-if="createTemplate !== 'git'" class="dlg-hint">{{ t('workers.createHint', { team: activeTeamName, cell: activeCell }) }}</p>
             <p v-if="activeCellDraining" style="color: var(--warn); font-size: 12.5px; margin: 0">{{ t('workers.draining', { cell: activeCell ?? '' }) }}</p>
             <UiErrorInline v-if="createError && !createServerNameError" :error="createError" />
             <div class="dlg-acts">
@@ -869,6 +879,11 @@ onMounted(() => {
   </div></template>
 
 <style>
+.id-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
 .tpl:hover {
   border-color: var(--t3) !important;
 }

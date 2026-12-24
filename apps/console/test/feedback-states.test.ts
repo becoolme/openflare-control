@@ -516,7 +516,7 @@ describe('project detail error retry', () => {
     const group = wrapper.get('[data-stack-group]')
     expect(group.text()).toContain('acme-demo-stack')
     expect(group.text()).toContain('3 services')
-    expect(group.text()).toContain('BUILDING')
+    expect(group.text()).toContain('Building')
     expect(wrapper.findAll('[data-stack-service]').map((row) => row.text())).toEqual([
       expect.stringContaining('shop-cache'),
       expect.stringContaining('shop-db'),

@@ -192,7 +192,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     expect(await seg('All').getAttribute('aria-pressed')).toBe('false')
     await expect.poll(() => footer.textContent()).toContain('1 worker · page 1 of 1')
     expect(await rows.locator('.nm').allTextContents()).toEqual(['w-00'])
-    expect(await rows.first().textContent()).toContain('FAILED')
+    expect(await rows.first().textContent()).toContain('Failed')
 
     await seg('Other').click()
     await expect.poll(() => rows.locator('.nm').allTextContents()).toEqual(['w-01', 'w-02'])
@@ -835,7 +835,10 @@ describe.skipIf(!run)('workers browser e2e', () => {
     const to = diff.getByLabel(/^To\b/)
     expect(await from.inputValue()).toBe(v3)
     expect(await to.inputValue()).toBe(v1)
-    const fieldRows = () => diff.locator('tbody th .vd-key').allTextContents()
+    const fieldRows = () =>
+      diff
+        .locator('tbody th[data-field-key]')
+        .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-field-key') ?? ''))
     await expect.poll(fieldRows).toContain('bundleSha256')
     await to.selectOption(v3)
     await diff.getByText('No configuration or bundle changes').waitFor()

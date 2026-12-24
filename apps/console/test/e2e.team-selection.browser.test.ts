@@ -73,7 +73,7 @@ describe.skipIf(!run)('workers team selection browser e2e', () => {
 
     await page.getByRole('button', { name: 'Create worker', exact: true }).click()
     const workerDialog = page.getByRole('dialog', { name: 'Create worker' })
-    await expect.poll(() => workerDialog.textContent()).toContain(`team ${teamA}`)
+    await expect.poll(() => workerDialog.textContent()).toContain('team First Team')
     expect(await workerDialog.textContent()).not.toContain('in team  on cell')
     await workerDialog.getByPlaceholder('my-worker').fill(firstWorker)
     await workerDialog.getByRole('button', { name: 'Create and deploy' }).click()
@@ -93,7 +93,7 @@ describe.skipIf(!run)('workers team selection browser e2e', () => {
     const emptyPage = await openPage('/workers', teamA, metricsCell)
     await expect
       .poll(() => emptyPage.locator('tbody').textContent())
-      .toContain(`Team ${teamA} has no workers`)
+      .toContain('Team First Team has no workers')
     await emptyPage.context().close()
 
     await ok('POST', `/api/v1/cells/${metricsCell}/workers`, { teamId: teamA, name: workerA })

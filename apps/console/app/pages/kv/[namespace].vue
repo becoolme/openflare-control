@@ -5,6 +5,7 @@ import { useI18n } from '~/composables/useI18n'
 import { useCopy } from '~/composables/useCopy'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { paramText } from '~/utils/routeParam'
+import { statusLabel } from '~/utils/statusLabel'
 /** Real KV namespace detail: keys are listed/read/written/deleted through
  *  cell ops (KV_LIST/KV_GET/KV_PUT/KV_DELETE/KV_BULK_*). Ops execute on the
  *  cell — an op that is still PENDING after the wait was submitted and will
@@ -761,8 +762,12 @@ watch([activeCell, nsId], () => {
           <thead><tr><th>{{ t('kvDetail.table.operation') }}</th><th>{{ t('common.status') }}</th><th>{{ t('kvDetail.table.submitted') }}</th><th>{{ t('kvDetail.table.error') }}</th></tr></thead>
           <tbody>
             <tr v-for="o in recentOps" :key="o.id">
-              <td class="mono sm">{{ o.kind }}</td>
-              <td class="sm" :style="{ color: o.status === 'DONE' ? 'var(--ok)' : o.status === 'PENDING' ? 'var(--t2)' : 'var(--err)' }">{{ o.status }}</td>
+              <td class="sm">{{ statusLabel('operationKind', o.kind).label }}</td>
+              <td>
+                <UiBadge :tone="statusLabel('operation', o.status).tone" dot>{{
+                  statusLabel('operation', o.status).label
+                }}</UiBadge>
+              </td>
               <td class="sm">{{ formatDate(o.createdAt) }}</td>
               <td class="sm" style="overflow-wrap: anywhere">{{ o.error ?? '—' }}</td>
             </tr>

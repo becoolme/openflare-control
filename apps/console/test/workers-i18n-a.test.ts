@@ -165,6 +165,40 @@ describe('workers batch A localization', () => {
     expect(diffVersions(versions, 'v1', 'v2')[0]!.label).toBe('Compatibility date')
   })
 
+  it('labels version selectors with date, note, active marker and ID last', async () => {
+    const versions = [
+      {
+        versionId: 'v-new',
+        status: 'ACTIVE',
+        isActive: true,
+        createdAt: '2026-01-02T12:00:00.000Z',
+        changeNote: 'Smoke test',
+        compatibilityDate: '2026-01-02',
+      },
+      {
+        versionId: 'v-old',
+        status: 'SUPERSEDED',
+        isActive: false,
+        createdAt: '2026-01-01T12:00:00.000Z',
+        compatibilityDate: '2026-01-01',
+      },
+    ]
+    const wrapper = mount(WorkerVersionDiff, {
+      props: { versions, from: 'v-old', to: 'v-new' },
+      global: { components: stubs },
+    })
+    await flushPromises()
+    const options = wrapper.findAll('option').map((option) => option.text())
+    const active = options.find((label) => label.includes('v-new'))!
+    expect(active).toContain('Smoke test')
+    expect(active).toContain(translate('en', 'versionLabel.active'))
+    expect(active?.endsWith(' · v-new')).toBe(true)
+    expect(active).toMatch(/2026/)
+    expect(wrapper.find('.vd-key').exists()).toBe(false)
+    expect(wrapper.find('[data-field-key="compatibilityDate"]').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('compatibilityDate')
+  })
+
   it('localizes module manager validation and the publication bar', async () => {
     useI18n().setLocale('zh-CN')
     const modules = mount(WorkerModules, {

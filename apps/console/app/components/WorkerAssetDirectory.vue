@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
 import { previewAssetRoute, type AssetRoutePreview } from '~/utils/assetRoute'
+import { statusLabel } from '~/utils/statusLabel'
 
 const props = defineProps<{
   cell: string
@@ -11,6 +12,12 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ dirty: [dirty: boolean] }>()
 const { t, plural } = useI18n()
+const routingOptions = computed(() =>
+  (['BINDING_ONLY', 'ASSETS_FIRST', 'WORKER_FIRST'] as const).map((value) => ({
+    value,
+    ...statusLabel('assetRouting', value),
+  }))
+)
 const entries = ref<{ file: File; path: string }[]>([])
 const excludedPaths = ref<string[]>([])
 interface Manifest {
@@ -364,9 +371,9 @@ defineExpose({ prepare })
         <label class="control-field"
           >{{ t('workerAssets.routing') }}
           <UiSelect v-model="routing">
-            <option value="BINDING_ONLY">{{ t('workerAssets.bindingOnly') }}</option>
-            <option value="ASSETS_FIRST">{{ t('workerAssets.assetsFirst') }}</option>
-            <option value="WORKER_FIRST">{{ t('workerAssets.workerFirst') }}</option>
+            <option v-for="option in routingOptions" :key="option.value" :value="option.value">{{
+              option.label
+            }}</option>
           </UiSelect>
         </label>
         <label v-if="routing !== 'BINDING_ONLY'" class="control-field"

@@ -14,6 +14,7 @@ import {
 } from '~/utils/standaloneContainers'
 import { appBuildEvidence, appFrameworkLabel } from '~/utils/appBuildDetection'
 import { useI18n } from '~/composables/useI18n'
+import { statusLabel } from '~/utils/statusLabel'
 definePageMeta({
   nav: 'Apps',
   crumbs: (r) => [{ label: 'apps', to: '/apps' }, { label: paramText(r.params.name), dynamic: true, to: `/apps/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'deployments' }],
@@ -245,7 +246,7 @@ const CAUSES: Record<string, string> = {
   ROLLBACK: 'appDeployments.cause.rollback',
 }
 const causeLabel = (d: StandaloneDeployment) => {
-  if (!d.cause) return d.status ?? '—'
+  if (!d.cause) return d.status ? statusLabel('app', d.status).label : '—'
   const key = CAUSES[d.cause]
   return key ? t(key) : d.cause.toLowerCase().replace(/_/g, ' ')
 }
@@ -265,22 +266,10 @@ const digest = (d: StandaloneDeployment) => {
   const at = ref.lastIndexOf('@')
   return at < 0 ? { name: ref, sha: '' } : { name: ref.slice(0, at), sha: ref.slice(at + 1).replace(/^sha256:/, '').slice(0, 12) }
 }
-type Tone = 'ok' | 'warn' | 'err' | 'info' | 'vio' | 'org' | 'neu'
 const deploymentStatus = (d: StandaloneDeployment) => d.status ?? 'ACTIVE'
-const deploymentTone = (status: string): Tone => {
-  if (status === 'ACTIVE') return 'ok'
-  if (status === 'FAILED') return 'err'
-  if (status === 'BUILDING') return 'info'
-  if (status === 'CANCELED' || status === 'SUPERSEDED') return 'warn'
-  return 'neu'
-}
-const buildTone = (status: string): Tone => {
-  if (status === 'SUCCEEDED') return 'ok'
-  if (status === 'FAILED') return 'err'
-  if (status === 'CANCELED' || status === 'SUPERSEDED') return 'warn'
-  if (status === 'QUEUED') return 'neu'
-  return 'info'
-}
+const deploymentStatusInfo = (d: StandaloneDeployment) =>
+  statusLabel('app', deploymentStatus(d))
+const buildStatusInfo = (status: string) => statusLabel('app', status)
 const sourceLabel = (d: StandaloneDeployment) => d.source ?? 'image'
 const shortSha = (sha: string) => sha.slice(0, 12)
 const commitUrl = (d: StandaloneDeployment) =>
@@ -399,7 +388,7 @@ onBeforeUnmount(() => {
               <div v-if="d.tlsAudit?.error" class="muted sm" style="max-width: 420px; overflow-wrap: anywhere">{{ d.tlsAudit.error }}</div>
             </td>
             <td class="sm" data-deployment-status>
-              <UiBadge :tone="deploymentTone(deploymentStatus(d))" dot>{{ deploymentStatus(d) }}</UiBadge>
+              <UiBadge :tone="deploymentStatusInfo(d).tone" dot>{{ deploymentStatusInfo(d).label }}</UiBadge>
               <UiBadge v-if="cancelOutcomes[d.deploymentId] === 'CANCEL_REQUESTED' && deploymentStatus(d) === 'BUILDING'" tone="warn" dot style="margin-left: 4px">{{ t('appDeployments.cancelRequested') }}</UiBadge>
               <div v-if="d.error" role="alert" data-build-error style="color: var(--err); max-width: 280px; overflow-wrap: anywhere">
                 <strong v-if="d.error.code">{{ d.error.code }}</strong><span v-if="d.error.code && d.error.message">: </span>{{ d.error.message }}
@@ -429,7 +418,7 @@ onBeforeUnmount(() => {
                 <div v-if="d.sourceCommit" class="mono sm muted" :title="d.sourceCommit">{{ t('appDeployments.commit', { sha: shortSha(d.sourceCommit) }) }}</div>
               </template>
               <div v-if="d.build" class="sm" data-build-state>
-                {{ t('appDeployments.build') }} <UiBadge :tone="buildTone(d.build.status)" dot>{{ d.build.status }}</UiBadge>
+                {{ t('appDeployments.build') }} <UiBadge :tone="buildStatusInfo(d.build.status).tone" dot>{{ buildStatusInfo(d.build.status).label }}</UiBadge>
                 <span v-if="d.build.strategy" class="dim"> · {{ d.build.strategy }}</span>
                 <div class="mono muted sm" :title="d.build.buildId">{{ d.build.buildId }}</div>
               </div>
@@ -448,7 +437,7 @@ onBeforeUnmount(() => {
                 </details>
               </div>
             </td>
-            <td class="sm">{{ causeLabel(d) }}<div v-if="d.reason" class="muted sm">{{ d.reason }}</div><div v-if="d.preDeployBackups?.length" class="muted sm" data-pre-deploy :title="d.preDeployBackups.map((b) => `${b.volumeId}: ${b.backupId}`).join('\n')">{{ t('appDeployments.preDeployBackups', { statuses: d.preDeployBackups.map((b) => b.status.toLowerCase()).join(', ') }) }}</div></td>
+            <td class="sm">{{ causeLabel(d) }}<div v-if="d.reason" class="muted sm">{{ d.reason }}</div><div v-if="d.preDeployBackups?.length" class="muted sm" data-pre-deploy :title="d.preDeployBackups.map((b) => `${b.volumeId}: ${b.backupId}`).join('\n')">{{ t('appDeployments.preDeployBackups', { statuses: d.preDeployBackups.map((b) => statusLabel('app', b.status).label).join(', ') }) }}</div></td>
             <td class="mono sm" style="word-break: break-all" :title="deploymentImage(d) ?? undefined">{{ digest(d).name }}<span v-if="digest(d).sha" class="dim"> @{{ digest(d).sha }}</span></td>
             <td class="sm">{{ fmt(d.createdAt) }}<div v-if="d.createdBy" class="muted sm">{{ t('appDeployments.by', { name: d.createdBy }) }}</div></td>
             <td style="text-align: right">

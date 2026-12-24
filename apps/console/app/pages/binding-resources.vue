@@ -3,6 +3,7 @@ import { formatDate } from '~/utils/format'
 import { ConsoleApiError } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { statusLabel } from '~/utils/statusLabel'
 definePageMeta({ nav: 'Resources', crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'binding resources' }] })
 const { t } = useI18n()
 const { activeCell, resolving: cellResolving } = useCellSelection()
@@ -325,7 +326,7 @@ async function remove() {
     })
     if (!response.opId) return t('bindingResources.deleted')
     const op = await waitForOp(cell, response.opId, 12000)
-    return `${op.status} · ${response.opId}${op.error ? ' · ' + op.error : ''}`
+    return `${statusLabel('operation', op.status).label} · ${response.opId}${op.error ? ' · ' + op.error : ''}`
   })
   if (result !== undefined) { notices[product] = result; close(true); await lists[product].refresh(); return }
   if (product === 'Secrets Store' && action.errorDetail.value?.status === 412 && removing.value === row) {

@@ -3,11 +3,11 @@ import { useI18n } from '~/composables/useI18n'
 import { workerContainersPath } from '~/utils/containers'
 import {
   APPS_PAGE,
-  containerStatusTone,
   isStandaloneRow,
   standalonePath,
   type ContainerListRow,
 } from '~/utils/standaloneContainers'
+import { statusLabel } from '~/utils/statusLabel'
 /** Worker Overview card: container classes the Worker declares (linking to
  *  its Containers tab) plus apps it is linked to. Hidden when there are none. */
 const props = defineProps<{ cell: string; team: string; name: string; workerId: string }>()
@@ -100,8 +100,8 @@ watch(
             ? t('workerRelatedContainers.kindApp')
             : t('workerRelatedContainers.kindWorker')
         }}</UiBadge>
-        <UiBadge v-if="isStandaloneRow(r)" :tone="containerStatusTone(r.status)" dot>{{
-          r.status
+        <UiBadge v-if="isStandaloneRow(r)" :tone="statusLabel('app', r.status).tone" dot>{{
+          statusLabel('app', r.status).label
         }}</UiBadge>
       </span>
     </div>
