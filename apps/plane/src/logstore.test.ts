@@ -107,6 +107,10 @@ describe('LogStore', () => {
         ],
       })
       expect(page.logs).toHaveLength(1)
+      expect(
+        f.store.query({ teamIds: ['team-a'], path: '/PATH', limit: 10 }).logs.map((row) => row.seq)
+      ).toEqual([1])
+      expect(f.store.query({ teamIds: ['team-a'], path: '/missing', limit: 10 }).logs).toEqual([])
       const row = page.logs[0]!
       expect(row.clientIp).toBe('203.0.113.99')
       expect(row.country).toBe('DE')

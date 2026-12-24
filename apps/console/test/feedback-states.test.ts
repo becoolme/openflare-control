@@ -325,7 +325,7 @@ describe('live tail stale error', () => {
     expect(cell?.attributes('title')).toBe('post-filter row')
   })
 
-  it('counts records skipped while paused and keeps the note after resuming', async () => {
+  it('buffers records while paused, shows a count and resumes from the buffer', async () => {
     const wrapper = mount(TailPage, {
       global: { stubs: { UiBadge: BadgeStub, UiButton: ButtonStub, UiSelect: SelectStub } },
     })
@@ -345,20 +345,27 @@ describe('live tail stale error', () => {
     expect(wrapper.text()).toContain('first visible')
 
     await buttonWith(wrapper, 'Pause display')!.trigger('click')
-    es.emit('log', row('2', 'skipped one'))
-    es.emit('log', row('3', 'skipped two'))
+    es.emit('log', row('2', 'buffered one'))
+    es.emit('log', row('3', 'buffered two'))
     await nextTick()
-    expect(wrapper.text()).not.toContain('skipped one')
-    expect(wrapper.text()).toContain('2 records skipped while paused')
+    expect(wrapper.text()).not.toContain('buffered one')
+    expect(wrapper.text()).not.toContain('buffered two')
+    expect(wrapper.get('[data-testid="tail-paused-buffered"]').text()).toBe(
+      '2 new records buffered — select Resume display to show them'
+    )
 
     await buttonWith(wrapper, 'Resume display')!.trigger('click')
+    await nextTick()
+    expect(wrapper.text()).toContain('buffered one')
+    expect(wrapper.text()).toContain('buffered two')
+    expect(wrapper.find('[data-testid="tail-paused-buffered"]').exists()).toBe(false)
+    // Buffered rows are inserted newest first, ahead of rows shown before the pause.
+    const visible = wrapper.findAll('tbody tr td:last-child').map((cell) => cell.text())
+    expect(visible).toEqual(['buffered two', 'buffered one', 'first visible'])
+
     es.emit('log', row('4', 'after resume'))
     await nextTick()
     expect(wrapper.text()).toContain('after resume')
-    expect(wrapper.text()).toContain('2 records skipped while paused')
-
-    await buttonWith(wrapper, 'Clear')!.trigger('click')
-    expect(wrapper.text()).not.toContain('records skipped while paused')
   })
 
   it('renders zh-CN controls while preserving an in-progress filter', async () => {
@@ -377,6 +384,9 @@ describe('live tail stale error', () => {
     expect(wrapper.text()).toContain(zhCN['tail.pauseDisplay'])
     expect(wrapper.text()).toContain(zhCN['common.apply'])
     expect(input.attributes('aria-label')).toBe(zhCN['tail.workerIdsAria'])
+    expect(wrapper.findAll('option').map((option) => option.text())).toContain(
+      zhCN['common.logLevel.error']
+    )
   })
 })
 
