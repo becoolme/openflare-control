@@ -9,7 +9,7 @@ definePageMeta({
   crumbs: (r) => [{ label: 'apps', to: '/apps' }, { label: paramText(r.params.name), dynamic: true }],
 })
 const route = useRoute()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const name = computed(() => String((route.params as { name?: string }).name))
 const { detail, apiPath, refresh } = useStandaloneContainer(name)
 const c = computed(() => detail.value?.container ?? null)

@@ -43,7 +43,7 @@ onMounted(() => {
 })
 
 const action = useAction()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const translate = t
 const removingRule = ref<AlertRule | null>(null)
 const {

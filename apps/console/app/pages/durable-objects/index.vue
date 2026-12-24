@@ -11,7 +11,7 @@ definePageMeta({
 /** Per-class stats requests are capped; beyond it the totals are marked partial. */
 const STATS_LIMIT = 100
 type ClassRow = { className: string; workerId: string; enableSql: boolean; workerActive?: boolean }
-const { t, locale, plural } = useI18n()
+const { t, plural } = useI18n()
 const { activeCell, resolving: cellResolving } = useCellSelection()
 const { data, pending, error, refresh } = useLazyAsyncData(
   () => `do:${activeCell.value}`,

@@ -3,7 +3,7 @@ import { formatDateOnly } from '~/utils/format'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { useI18n } from '~/composables/useI18n'
 const props = defineProps<{ cell: string; team: string; worker: string }>()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const path =
   '/api/v1/cells/' +
   encodeURIComponent(props.cell) +

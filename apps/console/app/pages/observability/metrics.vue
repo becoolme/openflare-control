@@ -10,7 +10,7 @@ definePageMeta({
   nav: 'Metrics',
   crumbs: () => [{ label: 'observability' }, { label: 'metrics' }],
 })
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const { activeCell, resolving: cellResolving } = useCellSelection()
 const { activeTeam } = useTeamSelection()
 const windowMs = ref(86_400_000)

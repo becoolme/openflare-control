@@ -4,7 +4,7 @@ import { ConsoleApiError } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 definePageMeta({ nav: 'Resources', crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'binding resources' }] })
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const { activeCell, resolving: cellResolving } = useCellSelection()
 const { activeTeam, resolving: teamResolving } = useTeamSelection()
 const action = useAction()

@@ -58,7 +58,7 @@ definePageMeta({
 })
 
 const status = ref<UpdateStatus | null>(null)
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const job = ref<UpdateJob | null>(null)

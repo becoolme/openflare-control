@@ -11,7 +11,7 @@ definePageMeta({
   nav: 'R2',
   crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'r2' }],
 })
-const { t, locale } = useI18n()
+const { t } = useI18n()
 // i18n-ignore: provider product names stay untranslated
 const BACKEND_NAMES = { 'cloudflare-r2': 'Cloudflare R2', s3: 'Amazon S3' } as const
 const { activeCell, resolving: cellResolving } = useCellSelection()

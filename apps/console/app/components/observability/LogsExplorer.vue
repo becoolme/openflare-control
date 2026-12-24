@@ -62,7 +62,7 @@ type LogPageResult =
  *  and the invocation drawer) to one worker, as the worker Logs tab does; the
  *  Workers and Apps filters are then hidden and their URL values ignored. */
 const props = defineProps<{ lockedWorkerId?: string; title?: string }>()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const { activeTeam } = useTeamSelection()

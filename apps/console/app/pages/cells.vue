@@ -9,7 +9,7 @@ definePageMeta({
 })
 
 const action = useAction()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const { refresh: refreshCellSelection } = useCellSelection()
 
 const { data, pending, error, refresh } = useLazyAsyncData('cells', () =>

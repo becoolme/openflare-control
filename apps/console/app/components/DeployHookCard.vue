@@ -47,7 +47,7 @@ const props = withDefaults(
 )
 const emit = defineEmits<{ triggered: [result: DeployHookResult] }>()
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const action = useAction()
 const { copy } = useCopy()
 

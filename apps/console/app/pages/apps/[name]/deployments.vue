@@ -23,7 +23,7 @@ const name = computed(() => String((route.params as { name?: string }).name))
 const { detail, apiPath, teamId, refresh } = useStandaloneContainer(name)
 const { activeCell } = useCellSelection()
 const action = useAction()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 
 /* Upload deployments are gated by the plane-wide build flag, not by a per-cell
  * capability: read the limits once so the panel can refuse an oversized pack

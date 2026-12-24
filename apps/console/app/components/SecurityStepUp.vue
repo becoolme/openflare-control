@@ -60,7 +60,7 @@ interface Draft {
 }
 
 const { principal, legacyBasicAuth, refresh: refreshAuth } = useConsoleAuth()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const categories = ref<CatalogCategory[]>([])
 const policy = ref<Policy | null>(null)
 const draft = reactive<Draft>({

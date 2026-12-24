@@ -16,7 +16,7 @@ const props = defineProps<{
   error: string | null
 }>()
 const emit = defineEmits<{ refresh: [] }>()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 function relativeText(value: RelativeTimePart) {
   const direction = value.direction === 'future' ? 'in' : 'ago'
   return t(`doClass.time.${direction}.${value.unit}`, { count: value.count })

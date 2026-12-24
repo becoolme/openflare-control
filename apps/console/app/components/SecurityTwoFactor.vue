@@ -41,7 +41,7 @@ type Gated =
   | { kind: 'remove-passkey'; passkey: PasskeyItem }
 
 const { principal, legacyBasicAuth, enrollmentRequired, refresh: refreshAuth } = useConsoleAuth()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const { copy } = useCopy()
 const toasts = useToasts()
 const status = ref<MfaStatus | null>(null)

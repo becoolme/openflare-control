@@ -35,7 +35,7 @@ const fmtUsed = (v: BackupableVolume) => (v.usedBytes == null ? '—' : formatBy
  * manages per-volume policies, manual runs and the backup history.
  */
 const action = useAction()
-const { t, locale, plural } = useI18n()
+const { t, plural } = useI18n()
 const { copy } = useCopy()
 const { data, pending, error, refresh } = useLazyAsyncData('volume-backups', () =>
   consoleApi<{ volumes: BackupableVolume[]; readiness: VolumeBackupReadiness }>(

@@ -1823,7 +1823,8 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'd1Transfer.converting': '正在轉換…',
   'd1Transfer.csvPending':
     'CSV 匯入操作仍在等待中 — 在操作確認 DONE 之前，沒有任何資料列算作完成。此頁面會繼續等待；即使離開，操作也會繼續進行。',
-  'd1Transfer.csvDone': 'CSV 匯入完成：已將{rows}轉換為{columns}，{statements}，寫入{written}。',
+  'd1Transfer.csvDone':
+    'CSV 匯入完成：已將 {rows} 轉換為 {columns}，{statements}，寫入 {written}。',
   'd1Transfer.noSubtleCsv':
     '純 HTTP 下無法在瀏覽器端驗證 sha256 — 已驗證輸入位元組數，信任控制平面的證明。',
   'd1Transfer.sqlTitle': '匯入 SQL',
@@ -1834,7 +1835,7 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'd1Transfer.runImport': '開始匯入',
   'd1Transfer.sqlPending':
     '匯入操作仍在等待中 — 在操作確認 DONE 之前，資料庫不會改變。此頁面會繼續等待；即使離開，操作也會繼續進行。',
-  'd1Transfer.sqlDone': '匯入完成：{statements}，寫入{written}。',
+  'd1Transfer.sqlDone': '匯入完成：{statements}，寫入 {written}。',
   'd1TimeTravel.justNow': '剛剛',
   'd1TimeTravel.noSignedBookmark': 'cell 未為此資料庫簽發書籤',
   'd1TimeTravel.readQueued': '讀取操作仍在佇列中 — 尚無 cell 執行；請稍後重試',

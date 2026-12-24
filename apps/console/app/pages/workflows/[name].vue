@@ -14,7 +14,7 @@ definePageMeta({
   nav: 'Workflows',
   crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: 'workflows', to: '/workflows' }, { label: paramText(r.params.name), dynamic: true }],
 })
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const route = useRoute()
 const wfName = computed(() => String((route.params as { name?: string }).name))
 const { activeCell, resolving: cellResolving } = useCellSelection()

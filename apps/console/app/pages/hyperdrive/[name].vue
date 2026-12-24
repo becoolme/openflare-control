@@ -27,7 +27,7 @@ definePageMeta({
     { label: paramText(r.params.name), dynamic: true },
   ],
 })
-const { t, locale, plural } = useI18n()
+const { t, plural } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const hname = computed(() => String((route.params as { name?: string }).name))

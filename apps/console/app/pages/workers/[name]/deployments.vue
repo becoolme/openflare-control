@@ -11,7 +11,7 @@ definePageMeta({
   crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: paramText(r.params.name), dynamic: true, to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'deployments' }],
 })
 const route = useRoute()
-const { t, locale, plural } = useI18n()
+const { t, plural } = useI18n()
 const name = computed(() => String((route.params as { name?: string }).name))
 const { detail, pending, refresh } = useWorkerDetail(name)
 const { activeCell } = useCellSelection()

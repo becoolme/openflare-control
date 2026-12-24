@@ -49,7 +49,7 @@ const props = defineProps<{
 const route = useRoute()
 const router = useRouter()
 const action = useAction()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const { cells, cellId: selectedCellId } = useCellSelection()
 
 const queryMigrationId = () =>

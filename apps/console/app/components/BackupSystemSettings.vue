@@ -16,7 +16,7 @@ import {
  * a blank field keeps the env default.
  */
 const action = useAction()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const { data, pending, error, refresh } = useLazyAsyncData('backup-settings', () =>
   consoleApi<{ settings: BackupSettings }>('/api/v1/backups/settings')
 )

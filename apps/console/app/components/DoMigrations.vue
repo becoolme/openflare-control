@@ -3,7 +3,7 @@ import { formatDate } from '~/utils/format'
 import { useI18n } from '~/composables/useI18n'
 import { workerPath } from '~/utils/workerPath'
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const props = defineProps<{
   cell: string
   team: string

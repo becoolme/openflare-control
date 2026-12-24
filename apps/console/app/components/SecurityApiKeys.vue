@@ -33,7 +33,7 @@ interface TeamInfo {
   role: 'viewer' | 'deployer' | 'owner'
 }
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 
 const keys = ref<MemberApiKey[]>([])
 // The plane's GET response supplies the accepted member-usable scopes so this

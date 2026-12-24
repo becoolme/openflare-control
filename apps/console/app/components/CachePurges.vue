@@ -4,7 +4,7 @@ import type { OpInfo } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
 const props = defineProps<{ cell: string; team: string; worker?: string }>()
 const action = useAction()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 // i18n-ignore: example cache tag values in the API's literal tag syntax
 const tagsPlaceholder = 'static, images'
 const mode = ref<'tags' | 'pathPrefix' | 'all'>('tags')

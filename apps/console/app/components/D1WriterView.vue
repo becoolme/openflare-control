@@ -40,7 +40,7 @@ const props = withDefaults(
 const selected = defineModel<string>('selected', { required: true })
 const emit = defineEmits<{ refresh: []; refreshDatabases: [] }>()
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const fmt = (v: string | null) => (v ? formatDate(v) : '—')
 </script>
 

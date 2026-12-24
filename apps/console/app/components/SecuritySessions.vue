@@ -7,7 +7,7 @@ import type { ConsoleSessionInfo } from '~/composables/useConsoleAuth'
 import { useI18n } from '~/composables/useI18n'
 
 const { legacyBasicAuth, refresh: refreshAuth } = useConsoleAuth()
-const { t, locale, plural } = useI18n()
+const { t, plural } = useI18n()
 const sessions = ref<ConsoleSessionInfo[]>([])
 const loaded = ref(false)
 const busy = ref(false)

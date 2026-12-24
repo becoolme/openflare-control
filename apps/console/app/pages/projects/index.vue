@@ -5,7 +5,7 @@ import { focusControlById, isFieldValidationStatus } from '~/utils/formValidatio
 import { DNS_LABEL, projectsApiPath, type ProjectInfo } from '~/utils/standaloneContainers'
 /** Projects group a team's Workers and standalone containers into
  *  environments; each environment is its own private network. */
-const { t, locale } = useI18n()
+const { t } = useI18n()
 definePageMeta({
   nav: 'Projects',
   crumbs: () => [{ label: 'projects' }],

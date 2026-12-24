@@ -13,7 +13,7 @@ definePageMeta({
   crumbs: () => [{ label: 'api keys' }],
 })
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 
 interface ApiKey {
   id: string

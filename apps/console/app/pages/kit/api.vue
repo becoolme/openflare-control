@@ -14,7 +14,7 @@ type Row = {
   note: string
 }
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const { activeCell, refresh, resolving: cellResolving } = useCellSelection()
 const STATUS_KEYS = {
   live: 'kitApi.status.live',

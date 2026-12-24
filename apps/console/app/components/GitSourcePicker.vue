@@ -26,7 +26,7 @@ const props = defineProps<{
   errorId?: string
 }>()
 const emit = defineEmits<{ select: [source: GitSource | null] }>()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 
 /** Catalog pages (100 repositories each) fetched without a click. */
 const AUTO_REPOSITORY_PAGES = 10

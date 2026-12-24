@@ -17,7 +17,7 @@ definePageMeta({
   crumbs: () => [{ label: 'audit log' }],
 })
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 
 const PAGE_SIZE = 100
 

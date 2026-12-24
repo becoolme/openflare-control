@@ -47,7 +47,7 @@ import { focusControlById, isFieldValidationStatus, serverErrorField } from '~/u
 import I18nText from '~/components/I18nText.vue'
 import { useI18n } from '~/composables/useI18n'
 
-const { t, locale, plural } = useI18n()
+const { t, plural } = useI18n()
 
 function oversizeMessage(bytes: number, maxBytes: number): string {
   return buildContextOversizeMessage(bytes, maxBytes, cliCommand.value, t)
