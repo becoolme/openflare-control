@@ -6509,6 +6509,9 @@
                             }
                           ]
                         },
+                        "enrolledAt": {
+                          "type": "string"
+                        },
                         "lastPollAt": {
                           "type": [
                             "string",
@@ -67653,6 +67656,9 @@
                 "type": "null"
               }
             ]
+          },
+          "enrolledAt": {
+            "type": "string"
           },
           "lastPollAt": {
             "type": [

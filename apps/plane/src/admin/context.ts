@@ -621,6 +621,9 @@ export const mapCell = (r: Row) => ({
   clusterId: s(r.cluster_id),
   revision: n(r.revision),
   capabilities: r.capabilities ?? null,
+  // Keep sub-second precision: iso() formats dates through String() at
+  // whole-second resolution, which cannot order cells that enrolled together.
+  enrolledAt: r.created_at instanceof Date ? r.created_at.toISOString() : iso(r.created_at),
   // pg returns timestamptz as a Date, and `iso` stringifies Date values
   // through their second-precision string form; keep the stored sub-second
   // precision for this liveness timestamp.
