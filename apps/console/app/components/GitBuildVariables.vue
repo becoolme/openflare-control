@@ -2,10 +2,12 @@
 import { ref, watch } from 'vue'
 import type { GitBuildVariable } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
+import { createRowKeyer } from '~/utils/rowKeys'
 
 withDefaults(defineProps<{ readonly?: boolean }>(), { readonly: false })
 const { t } = useI18n()
 const entries = defineModel<GitBuildVariable[]>({ required: true })
+const rowKey = createRowKeyer()
 const confirmRemove = ref<{
   index: number
   name: string
@@ -14,7 +16,12 @@ const confirmRemove = ref<{
 } | null>(null)
 function set(index: number, patch: Partial<GitBuildVariable>) {
   confirmRemove.value = null
-  entries.value = entries.value.map((entry, i) => (i === index ? { ...entry, ...patch } : entry))
+  const entry = entries.value[index]
+  if (!entry) return
+  // Keep the row object (and its DOM identity) while publishing a new array
+  // so the parent sees the update.
+  Object.assign(entry, patch)
+  entries.value = [...entries.value]
 }
 function isArmed(index: number, entry: GitBuildVariable) {
   const armed = confirmRemove.value
@@ -55,7 +62,7 @@ watch(entries, () => {
 </script>
 <template>
   <div class="build-vars">
-    <div v-for="(v, i) in entries" :key="i" class="build-var">
+    <div v-for="(v, i) in entries" :key="rowKey(v)" class="build-var">
       <input
         :value="v.name"
         class="mono"

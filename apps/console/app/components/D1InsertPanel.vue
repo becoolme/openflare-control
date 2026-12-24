@@ -6,6 +6,7 @@
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { useI18n } from '~/composables/useI18n'
 import { sameVersionValue } from '~/utils/versionDiff'
+import { createRowKeyer } from '~/utils/rowKeys'
 import { followD1Op, newD1SubmissionKey, opFailure, runD1Query } from '../utils/d1'
 import type { D1OpResult } from '../utils/d1'
 import {
@@ -45,6 +46,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ inserted: [rows: number]; viewRows: [] }>()
 const { t } = useI18n()
+const rowKey = createRowKeyer()
 
 const guard = computed(() =>
   insertGuardReason(
@@ -467,7 +469,9 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
 
     <div v-if="success" class="d1i-ok" role="status">
       {{ success }}
-      <a class="lnk" href="#" @click.prevent="emit('viewRows')">{{ t('d1Insert.viewRows') }}</a>
+      <button type="button" class="lnk" @click="emit('viewRows')">{{
+        t('d1Insert.viewRows')
+      }}</button>
     </div>
     <div v-if="pendingNotice" class="muted d1i-note" role="status">{{ pendingNotice }}</div>
     <div v-if="formError" class="d1i-err" role="alert">{{ formError }}</div>
@@ -617,7 +621,7 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="(row, ri) in grid" :key="ri">
+            <tr v-for="(row, ri) in grid" :key="rowKey(row)">
               <td class="dim d1i-rownum">{{ ri + 1 }}</td>
               <td v-for="column in columns" :key="column.cid" class="d1i-gcell">
                 <div class="d1i-gc">

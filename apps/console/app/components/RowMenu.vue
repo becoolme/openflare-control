@@ -143,18 +143,18 @@ onBeforeUnmount(restoreFocus)
       tabindex="-1"
       @keydown="onKeydown"
     >
-      <a
+      <button
         v-for="(a, index) in actions"
         :key="a.key"
-        href="#"
+        type="button"
         role="menuitem"
         :tabindex="index === activeIndex ? 0 : -1"
         :class="{ danger: a.danger }"
         @focus="activeIndex = index"
-        @click.prevent="pick(a.key)"
+        @click="pick(a.key)"
       >
         <UiIcon v-if="a.icon" :name="a.icon as never" :size="14" />{{ a.label }}
-      </a>
+      </button>
     </div>
   </Teleport>
 </template>
@@ -170,7 +170,27 @@ onBeforeUnmount(restoreFocus)
   z-index: 260;
   min-width: 180px;
 }
-.rmenu a.danger {
+.rmenu button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  height: 30px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--t2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.rmenu button:hover,
+.rmenu button:focus-visible {
+  background: var(--s3);
+  color: var(--t1);
+}
+.rmenu button.danger {
   color: var(--err, #f85149);
 }
 </style>

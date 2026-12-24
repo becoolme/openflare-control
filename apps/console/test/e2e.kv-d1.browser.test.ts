@@ -858,7 +858,7 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     expect(opsOf('EXECUTE', (op) => op.payload.sql === 'SELECT 9 AS nine')).toHaveLength(1)
 
     // raw json viewer of the last result
-    await page.getByRole('link', { name: 'raw json' }).click()
+    await page.getByRole('button', { name: 'raw json' }).click()
     const viewer = page.getByRole('dialog', { name: 'Value viewer' })
     await shown(viewer.getByText('Raw query result'))
     const raw = JSON.parse((await viewer.locator('pre').textContent())!)
@@ -991,7 +991,7 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     expect(await clipboard(page)).toBe(`INSERT INTO "users" ("name") VALUES ('copy me');`)
 
     // View rows invalidates and reloads Data with the new total
-    await explorer.getByRole('link', { name: 'View rows' }).click()
+    await explorer.getByRole('button', { name: 'View rows' }).click()
     await shown(explorer.locator('td.mono', { hasText: `O'Brien; SELECT ✓` }))
     await shown(explorer.getByText('1–2 of 2 rows'))
 

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
 import type { ContainerDeclaration } from '~/utils/containers'
+import { randomUuid } from '~/utils/randomUuid'
 const props = defineProps<{
   cell: string
   team: string
@@ -72,6 +73,15 @@ const {
 )
 const date = computed(() => String(currentValue('compatibilityDate') ?? ''))
 const flags = computed(() => (currentValue('compatibilityFlags') ?? []) as string[])
+const flagKeys = new Map<string, string>()
+function flagKey(flag: string): string {
+  let key = flagKeys.get(flag)
+  if (!key) {
+    key = randomUuid()
+    flagKeys.set(flag, key)
+  }
+  return key
+}
 const selectedFlag = ref('')
 const filterFlags = ref('')
 const visibleFlags = computed(() =>
@@ -124,7 +134,9 @@ function addFlag() {
   filterFlags.value = ''
 }
 function removeFlag(index: number) {
+  const removed = flags.value[index]
   edits.value = { ...edits.value, compatibilityFlags: flags.value.filter((_, i) => i !== index) }
+  if (removed !== undefined) flagKeys.delete(removed)
 }
 const configuredLimits = computed(() => currentValue('quotas') as Record<string, number> | null)
 const configuredObservability = computed(
@@ -568,7 +580,7 @@ function addBinding() {
             class="flag-editor"
             :aria-label="t('workerVersionSettings.field.compatibilityFlags')"
           >
-            <div v-for="(flag, index) in flags" :key="index" class="binding-row vs-row">
+            <div v-for="(flag, index) in flags" :key="flagKey(flag)" class="binding-row vs-row">
               <code>{{ flag }}</code><UiButton
                 size="sm"
                 type="button"

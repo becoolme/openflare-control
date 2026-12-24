@@ -345,9 +345,9 @@ async function submit() {
         </div>
         <p v-if="sslrootcertRaw" class="dlg-hint" style="margin: 0">
           {{ t('hyperdrive.connection.caHint') }}
-          <a class="lnk" href="#" @click.prevent="sslrootcertRaw = null">{{
+          <button type="button" class="lnk" @click="sslrootcertRaw = null">{{
             t('hyperdrive.connection.remove')
-          }}</a>
+          }}</button>
         </p>
         <p class="dlg-hint">{{ t('hyperdrive.connection.hint') }}</p>
         <p v-if="error" role="alert" style="color: var(--err); font-size: 12.5px; margin: 0">

@@ -2,6 +2,7 @@
 import EdgeAnalytics, { type AnalyticsRow } from './EdgeAnalytics.vue'
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { createRowKeyer } from '~/utils/rowKeys'
 const props = defineProps<{
   team: string
   resource?: string
@@ -9,6 +10,7 @@ const props = defineProps<{
   domains?: { hostname: string; portName: string }[]
 }>()
 const { t, locale } = useI18n()
+const rowKey = createRowKeyer()
 const tr = (key: string) => t('edge.' + key)
 const fmtTime = (ms: number) => new Date(ms).toLocaleString(locale.value)
 const edgeMessage = (key: string, params?: Record<string, string | number>) =>
@@ -531,9 +533,9 @@ function cancelRemove() {
               ></label
             >
           </div>
-          <div v-for="(group, i) in edit.groups" :key="i" class="group">
+          <div v-for="(group, i) in edit.groups" :key="rowKey(group)" class="group">
             <strong v-if="i">{{ tr('or') }}</strong>
-            <div v-for="(m, j) in group" :key="j" class="row">
+            <div v-for="(m, j) in group" :key="rowKey(m)" class="row">
               <span v-if="j">{{ tr('and') }}</span>
               <UiSelect
                 v-model="m.field"
