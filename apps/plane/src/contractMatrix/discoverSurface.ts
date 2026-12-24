@@ -211,8 +211,19 @@ function sorted<T>(items: T[], key: (item: T) => string): T[] {
 }
 
 const admin = createAdminApp({ adminToken: 'surface-discovery-token' } as AdminDeps)
+// Extension registration/heartbeat are `/api/internal` by network convention,
+// but unlike private cell and runner plumbing they are the versioned contract
+// an out-of-process extension implements against. Include exactly that family
+// in the resource surface; private internal channels remain out of scope.
+const extensionIntegrationRoutes = admin.routes
+  .filter(
+    (route) =>
+      ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'].includes(route.method) &&
+      route.path.startsWith('/api/internal/extensions/')
+  )
+  .map((route) => ({ method: route.method, path: route.path }))
 const routes = sorted(
-  managementRoutes(admin).map((route) => ({
+  [...managementRoutes(admin), ...extensionIntegrationRoutes].map((route) => ({
     method: route.method,
     path: route.path.replace(/:([A-Za-z0-9_]+)/g, '{$1}'),
   })),

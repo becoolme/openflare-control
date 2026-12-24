@@ -1164,6 +1164,31 @@
       "grandfathered": true
     },
     {
+      "code": "OF_EXTENSION_API_UNSUPPORTED",
+      "meaning": "The extension declares an extensionApi major outside the range this control plane supports.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_EXTENSION_CREDENTIAL_NOT_FOUND",
+      "meaning": "The named credential does not exist for the extension, or it is already revoked.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_EXTENSION_MANIFEST_INVALID",
+      "meaning": "The extension manifest fails strict v1 validation or uses an id reserved by a core feature.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_EXTENSION_MASTER_ONLY",
+      "meaning": "Extension inventory and credential administration require the master principal.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_EXTENSION_NOT_FOUND",
+      "meaning": "The named extension is not registered.",
+      "stability": "contract"
+    },
+    {
       "code": "OF_FEATURE_DISABLED",
       "meaning": "The operation belongs to an optional feature that is explicitly disabled on this installation.",
       "stability": "contract"
@@ -1764,6 +1789,11 @@
       "meaning": "",
       "stability": "undecided",
       "grandfathered": true
+    },
+    {
+      "code": "OF_INSTALLATION_ADMIN_ONLY",
+      "meaning": "Reading the installation identity requires a platform owner or administrator principal.",
+      "stability": "contract"
     },
     {
       "code": "OF_INVALID_REQUEST",
@@ -3161,6 +3191,26 @@
       "meaning": "",
       "stability": "undecided",
       "grandfathered": true
+    },
+    {
+      "code": "OF_WORKER_MOVE_BLOCKED",
+      "meaning": "A worker move was refused because the transferability report contains blockers; the error envelope carries the blockers array.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_WORKER_MOVE_IDEMPOTENCY_CONFLICT",
+      "meaning": "A client-supplied move id or Idempotency-Key was reused with a different worker, source cell, or target cell.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_WORKER_MOVE_NOT_FOUND",
+      "meaning": "No worker move exists for the requested move id.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_WORKER_MOVE_SIGNING_UNAVAILABLE",
+      "meaning": "A worker move requires a configured snapshot signing key to publish target or source desired state.",
+      "stability": "internal"
     },
     {
       "code": "OF_WORKER_NOT_FOUND",

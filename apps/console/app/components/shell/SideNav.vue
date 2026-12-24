@@ -115,8 +115,15 @@ useUpdatePolling()
           :aria-current="item.key === active ? 'page' : undefined"
           :data-k="item.key === 'Settings' ? 'General' : item.key"
           @click="closeMenu()"
-          >{{ item.key === 'Settings' ? t('nav.general') : label(item) }}</NuxtLink
-        >
+          ><span>{{ item.key === 'Settings' ? t('nav.general') : label(item) }}</span
+          ><span
+            v-if="item.key === 'Settings' && updateLatest"
+            class="upd-dot"
+            role="img"
+            :aria-label="t('nav.updateAvailable', { version: updateLatest })"
+            :title="t('nav.updateAvailable', { version: updateLatest })"
+            ><UiIcon name="arrup" :size="11" /></span
+        ></NuxtLink>
       </div>
       <button
         ref="settingsButton"

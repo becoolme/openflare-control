@@ -5131,6 +5131,98 @@
       ]
     },
     {
+      "id": "extensions",
+      "owner": "extensions",
+      "api": [
+        {
+          "key": "DELETE /api/v1/system/extensions/{id}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "DELETE /api/v1/system/extensions/{id}/credentials/{credentialId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/internal/extensions/features",
+          "schema": null,
+          "typed": false
+        },
+        {
+          "key": "GET /api/v1/system/extensions",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/system/extensions/{id}/credentials",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/internal/extensions/heartbeat",
+          "schema": null,
+          "typed": false
+        },
+        {
+          "key": "POST /api/internal/extensions/register",
+          "schema": null,
+          "typed": false
+        },
+        {
+          "key": "POST /api/v1/system/extensions/{id}/credentials",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        }
+      ],
+      "bindings": [],
+      "runtime": [],
+      "runtimeSchemas": [],
+      "inventory": [],
+      "conformance": [],
+      "metrics": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "extensions",
+          "source": "contract/definitions/extensions.v1.json"
+        }
+      ],
+      "bindingScenarios": [],
+      "parserCases": [
+        "derived.operation.GET_api_v1_system_extensions.query.cursor.above-max-length",
+        "derived.operation.GET_api_v1_system_extensions.query.cursor.below-min-length",
+        "derived.operation.GET_api_v1_system_extensions.query.cursor.max-length",
+        "derived.operation.GET_api_v1_system_extensions.query.cursor.min-length",
+        "derived.operation.GET_api_v1_system_extensions.query.cursor.null",
+        "derived.operation.GET_api_v1_system_extensions.query.cursor.omit",
+        "derived.operation.GET_api_v1_system_extensions.query.cursor.pattern-negative",
+        "derived.operation.GET_api_v1_system_extensions.query.cursor.wrong-type",
+        "derived.operation.GET_api_v1_system_extensions.query.limit.above-max",
+        "derived.operation.GET_api_v1_system_extensions.query.limit.below-min",
+        "derived.operation.GET_api_v1_system_extensions.query.limit.max",
+        "derived.operation.GET_api_v1_system_extensions.query.limit.min",
+        "derived.operation.GET_api_v1_system_extensions.query.limit.null",
+        "derived.operation.GET_api_v1_system_extensions.query.limit.omit",
+        "derived.operation.GET_api_v1_system_extensions.query.limit.wrong-type",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.expiresAt.null",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.expiresAt.omit",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.expiresAt.pattern-negative",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.expiresAt.wrong-type",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.above-max-length",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.below-min-length",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.max-length",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.min-length",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.null",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.omit",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.wrong-type",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.scopes[].invalid-choice",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.scopes[].null",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.scopes[].omit",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.scopes[].wrong-type"
+      ]
+    },
+    {
       "id": "features",
       "owner": "features",
       "api": [
@@ -6133,6 +6225,11 @@
       "owner": "installation",
       "api": [
         {
+          "key": "GET /api/v1/system/installation",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "POST /api/v1/system/update/channel",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -6164,6 +6261,11 @@
           "repo": "control",
           "id": "installation-update",
           "source": "contract/definitions/installation-update.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "installation",
+          "source": "contract/definitions/installation.v1.json"
         }
       ],
       "bindingScenarios": [],
@@ -11722,6 +11824,11 @@
           "typed": true
         },
         {
+          "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/usage/series",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -11762,6 +11869,11 @@
           "typed": true
         },
         {
+          "key": "GET /api/v1/worker-moves/{moveId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "PATCH /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -11793,6 +11905,11 @@
         },
         {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/verify",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
         },
@@ -12141,6 +12258,11 @@
         },
         {
           "repo": "control",
+          "id": "worker-moves",
+          "source": "contract/definitions/worker-moves.v1.json"
+        },
+        {
+          "repo": "control",
           "id": "worker-traffic-splits",
           "source": "contract/definitions/worker-traffic-splits.v1.json"
         },
@@ -12242,6 +12364,10 @@
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_metrics.query.windowMs.null",
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_metrics.query.windowMs.omit",
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_metrics.query.windowMs.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_transferability.query.target.null",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_transferability.query.target.omit",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_transferability.query.target.pattern-negative",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_transferability.query.target.wrong-type",
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_usage_series.query.metric.invalid-choice",
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_usage_series.query.metric.null",
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_usage_series.query.metric.omit",
@@ -12889,6 +13015,17 @@
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_hostnames.body.hostname.null",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_hostnames.body.hostname.omit",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_hostnames.body.hostname.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.dryRun.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.dryRun.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.dryRun.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.moveId.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.moveId.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.moveId.pattern-negative",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.moveId.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.targetCellId.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.targetCellId.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.targetCellId.pattern-negative",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.targetCellId.wrong-type",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_template_deployment.body.attemptId.null",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_template_deployment.body.attemptId.omit",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_template_deployment.body.attemptId.pattern-negative",

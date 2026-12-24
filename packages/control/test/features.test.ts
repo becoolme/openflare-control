@@ -2,9 +2,12 @@ import { describe, expect, it } from 'vitest'
 import {
   OF_FEATURE_DEFINITIONS,
   OfFeatureRegistryError,
+  extensionFeatureDefinitions,
+  extensionFeatureId,
   resolveFeatureStates,
   resolveTeamFeatureStates,
   validateFeatureDefinitions,
+  type OfExtensionAvailability,
   type OfFeatureDefinition,
 } from '../src/index.js'
 
@@ -640,5 +643,184 @@ describe('feature definition validation', () => {
         ])
       )
     ).toMatch(/feature x: requires.capabilities must be an object/)
+  })
+})
+
+describe('extension-declared features', () => {
+  const extensionSource = {
+    id: 'usage',
+    displayName: 'Usage Insights',
+    features: [
+      {
+        id: 'reports',
+        stage: 'beta' as const,
+        name: { en: 'Usage reports', 'zh-CN': '使用报告' },
+        description: { en: 'Scheduled usage reports.', 'zh-CN': '定时使用报告。' },
+        navItems: ['usage-reports'],
+        consoleRoutes: ['/ext/usage/reports'],
+      },
+    ],
+  }
+  const extensionDefinitions = extensionFeatureDefinitions([extensionSource])
+  const featureId = extensionFeatureId('usage', 'reports')
+
+  function availability(overrides: Partial<OfExtensionAvailability> = {}) {
+    return [{ id: 'usage', status: 'healthy' as const, statusReason: null, ...overrides }]
+  }
+
+  it('namespaces manifest feature ids and defaults them off', () => {
+    expect(featureId).toBe('ext.usage.reports')
+    expect(extensionDefinitions.map((definition) => definition.id)).toEqual([featureId])
+    expect(extensionDefinitions[0]).toMatchObject({
+      stage: 'beta',
+      default: false,
+      scopes: ['instance'],
+      owns: { navItems: ['usage-reports'], consoleRoutes: ['/ext/usage/reports'] },
+    })
+    const states = resolveFeatureStates({
+      definitions: extensionDefinitions,
+      extensions: availability(),
+      cells: [capableCell],
+    })
+    expect(states[featureId]).toMatchObject({
+      status: 'off',
+      overridden: false,
+      default: false,
+      stage: 'beta',
+      extension: {
+        id: 'usage',
+        displayName: 'Usage Insights',
+        status: 'healthy',
+        statusReason: null,
+        name: { en: 'Usage reports', 'zh-CN': '使用报告' },
+      },
+    })
+  })
+
+  it('enables registered healthy and degraded extensions while surfacing the degraded reason', () => {
+    const healthy = resolveFeatureStates({
+      definitions: extensionDefinitions,
+      overrides: { [featureId]: true },
+      extensions: availability(),
+      cells: [capableCell],
+    })[featureId]!
+    expect(healthy).toMatchObject({ status: 'on', overridden: true })
+    expect(healthy.reason).toBeUndefined()
+
+    const degraded = resolveFeatureStates({
+      definitions: extensionDefinitions,
+      overrides: { [featureId]: true },
+      extensions: availability({ status: 'degraded', statusReason: 'one replica is behind' }),
+      cells: [capableCell],
+    })[featureId]!
+    expect(degraded).toMatchObject({
+      status: 'on',
+      extension: {
+        status: 'degraded',
+        statusReason: 'one replica is behind',
+      },
+    })
+  })
+
+  it('marks enabled features unavailable when the extension is offline, unhealthy or unregistered', () => {
+    for (const status of ['offline', 'unhealthy'] as const) {
+      const state = resolveFeatureStates({
+        definitions: extensionDefinitions,
+        overrides: { [featureId]: true },
+        extensions: availability({ status, statusReason: `${status} reason` }),
+        cells: [capableCell],
+      })[featureId]!
+      expect(state, status).toMatchObject({
+        status: 'unavailable',
+        reason: { code: 'extension_missing' },
+        extension: { status, statusReason: `${status} reason` },
+      })
+    }
+
+    const unregistered = resolveFeatureStates({
+      definitions: extensionDefinitions,
+      overrides: { [featureId]: true },
+      extensions: [],
+      cells: [capableCell],
+    })[featureId]!
+    expect(unregistered).toMatchObject({
+      status: 'unavailable',
+      reason: { code: 'extension_missing' },
+      extension: { status: 'unregistered', statusReason: null },
+    })
+  })
+
+  it('normalizes a source already carrying the full extension prefix', () => {
+    const definitions = extensionFeatureDefinitions([
+      {
+        ...extensionSource,
+        features: [{ ...extensionSource.features[0]!, id: featureId }],
+      },
+    ])
+    expect(definitions.map((definition) => definition.id)).toEqual([featureId])
+  })
+
+  it('keeps overrides for unknown extension features and restores them on reinstall', () => {
+    const overrides = { [featureId]: true, 'ext.removed.feature': true }
+    const beforeInstall = resolveFeatureStates({
+      definitions: OF_FEATURE_DEFINITIONS,
+      overrides,
+      extensions: availability(),
+      cells: [capableCell],
+    })
+    expect(beforeInstall[featureId]).toBeUndefined()
+    expect(beforeInstall['ext.removed.feature']).toBeUndefined()
+
+    const unregistered = resolveFeatureStates({
+      definitions: extensionDefinitions,
+      overrides,
+      extensions: [],
+      cells: [capableCell],
+    })
+    expect(unregistered[featureId]).toMatchObject({
+      status: 'unavailable',
+      overridden: true,
+      reason: { code: 'extension_missing' },
+    })
+
+    const reinstalled = resolveFeatureStates({
+      definitions: extensionDefinitions,
+      overrides,
+      extensions: availability(),
+      cells: [capableCell],
+    })
+    expect(reinstalled[featureId]).toMatchObject({ status: 'on', overridden: true })
+  })
+
+  it('rejects namespaces, stages and routes that would escape the extension contract', () => {
+    const base = extensionDefinitions[0]!
+    expect(() =>
+      validateFeatureDefinitions([
+        { ...base, id: 'apps', extension: { ...base.extension!, extensionId: 'usage' } },
+      ])
+    ).toThrow(/extension feature id must start with ext\.usage\./)
+    expect(() =>
+      validateFeatureDefinitions([
+        {
+          ...base,
+          id: 'ext.other.reports',
+          extension: { ...base.extension!, extensionId: 'usage' },
+        },
+      ])
+    ).toThrow(/extension feature id must start with ext\.usage\./)
+    expect(() =>
+      validateFeatureDefinitions([{ ...base, stage: 'stable', default: false }])
+    ).toThrow(/extension features must be beta or labs/)
+    expect(() => validateFeatureDefinitions([{ ...base, default: true }])).toThrow(
+      /beta and labs features cannot default to true/
+    )
+    expect(() =>
+      validateFeatureDefinitions([
+        {
+          ...base,
+          owns: { ...base.owns, consoleRoutes: ['/apps/escape'] },
+        },
+      ])
+    ).toThrow(/console route \/apps\/escape must live under \/ext\/usage\//)
   })
 })
