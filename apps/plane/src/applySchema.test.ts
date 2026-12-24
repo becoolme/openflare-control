@@ -1,4 +1,9 @@
+import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { applySchema } from './applySchema.js'
@@ -507,4 +512,200 @@ maybe('applySchema', () => {
       await pool.query('delete from plane_workers where id=$1', [liveWorkerId])
     }
   })
+
+  it('backfills cell enrollment times once on an existing install', async () => {
+    const suffix = Math.random().toString(16).slice(2, 10)
+    const tokenCell = `enroll-token-${suffix}`
+    const publicationCell = `enroll-publication-${suffix}`
+    const mixedCell = `enroll-mixed-${suffix}`
+    const bareCell = `enroll-bare-${suffix}`
+    const freshCell = `enroll-fresh-${suffix}`
+    const cells: string[] = [tokenCell, publicationCell, mixedCell, bareCell, freshCell]
+    const tokenAt = new Date('2024-01-02T03:04:05.000Z')
+    const publicationAt = new Date('2024-02-03T04:05:06.000Z')
+    const laterPublicationAt = new Date('2024-03-04T05:06:07.000Z')
+    const laterTokenAt = new Date('2024-04-05T06:07:08.000Z')
+    const insertPublication = (cell: string, revision: number, issuedAt: Date) =>
+      pool.query(
+        `insert into plane_publications
+           (cell_id, revision, envelope, payload_digest, envelope_digest, cause, issued_at, expires_at)
+         values ($1,$2,'{}'::jsonb,$3,$3,'BACKFILL',$4::timestamptz,$4::timestamptz + interval '1 hour')`,
+        [cell, revision, 'a'.repeat(64), issuedAt]
+      )
+    try {
+      await applySchema(pool)
+      // Simulate a database created before plane_cells.created_at existed.
+      await pool.query('alter table plane_cells drop column if exists created_at')
+      for (const cell of cells.slice(0, 4))
+        await pool.query('insert into plane_cells (cell_id, cluster_id) values ($1,$1)', [cell])
+      await pool.query(
+        `insert into plane_cell_tokens (cell_id, token_hash, created_at)
+         values ($1,$2,$3), ($4,$5,$6)`,
+        [tokenCell, `hash-${suffix}-1`, tokenAt, mixedCell, `hash-${suffix}-2`, laterTokenAt]
+      )
+      await insertPublication(tokenCell, 1, laterPublicationAt)
+      await insertPublication(publicationCell, 1, publicationAt)
+      await insertPublication(mixedCell, 1, publicationAt)
+
+      const dbTime = async () =>
+        new Date((await pool.query('select now() as at')).rows[0].at as Date)
+      const beforeBoot = await dbTime()
+      await applySchema(pool)
+      const afterBoot = await dbTime()
+
+      const rows = await pool.query(
+        'select cell_id, created_at from plane_cells where cell_id = any($1::text[])',
+        [[tokenCell, publicationCell, mixedCell, bareCell]]
+      )
+      const byCell = new Map(
+        rows.rows.map((row) => [String(row.cell_id), (row.created_at as Date).getTime()])
+      )
+      expect(byCell.get(tokenCell)).toBe(tokenAt.getTime())
+      expect(byCell.get(publicationCell)).toBe(publicationAt.getTime())
+      // The earliest available evidence wins over a later source.
+      expect(byCell.get(mixedCell)).toBe(publicationAt.getTime())
+      expect(byCell.get(bareCell)).toBeGreaterThanOrEqual(beforeBoot.getTime())
+      expect(byCell.get(bareCell)).toBeLessThanOrEqual(afterBoot.getTime())
+
+      const column = await pool.query(
+        `select is_nullable, column_default
+           from information_schema.columns
+          where table_name='plane_cells' and column_name='created_at'`
+      )
+      expect(column.rows[0]?.is_nullable).toBe('NO')
+      expect(column.rows[0]?.column_default).toContain('now()')
+
+      // A second boot keeps recorded enrollment times instead of re-stamping
+      // them, and new rows inherit the default.
+      const beforeSecondBoot = await dbTime()
+      await applySchema(pool)
+      const again = await pool.query(
+        'select cell_id, created_at from plane_cells where cell_id = any($1::text[])',
+        [[tokenCell, publicationCell, mixedCell, bareCell]]
+      )
+      const againByCell = new Map(
+        again.rows.map((row) => [String(row.cell_id), (row.created_at as Date).getTime()])
+      )
+      expect(againByCell.get(tokenCell)).toBe(tokenAt.getTime())
+      expect(againByCell.get(publicationCell)).toBe(publicationAt.getTime())
+      expect(againByCell.get(mixedCell)).toBe(publicationAt.getTime())
+      expect(againByCell.get(bareCell)).toBe(byCell.get(bareCell))
+
+      await pool.query('insert into plane_cells (cell_id, cluster_id) values ($1,$1)', [freshCell])
+      const afterFresh = await dbTime()
+      const fresh = await pool.query('select created_at from plane_cells where cell_id=$1', [
+        freshCell,
+      ])
+      const freshAt = (fresh.rows[0]?.created_at as Date).getTime()
+      expect(freshAt).toBeGreaterThanOrEqual(beforeSecondBoot.getTime())
+      expect(freshAt).toBeLessThanOrEqual(afterFresh.getTime())
+    } finally {
+      await pool.query('delete from plane_publications where cell_id = any($1::text[])', [cells])
+      await pool.query('delete from plane_cells where cell_id = any($1::text[])', [cells])
+      // Restore the column even if an assertion failed before applySchema ran.
+      await applySchema(pool).catch(() => undefined)
+    }
+  })
+
+  it('keeps the same installation id when the schema is applied twice', async () => {
+    await applySchema(pool)
+    const first = await pool.query('select id, created_at from plane_installation')
+    expect(first.rows).toHaveLength(1)
+    expect(first.rows[0]?.id).toMatch(/^inst_[0-9a-f-]{36}$/)
+
+    await applySchema(pool)
+    const second = await pool.query('select id, created_at from plane_installation')
+    expect(second.rows).toEqual(first.rows)
+  })
+
+  it('creates the identity row exactly once on upgrade from a release without the table', async () => {
+    // Simulate the upgrade: a pre-release database has no plane_installation
+    // at all, so boot must mint the row — and a second boot must not mint a
+    // second one or rewrite the first.
+    await pool.query('drop table if exists plane_installation')
+    try {
+      await applySchema(pool)
+      const created = await pool.query('select id, created_at from plane_installation')
+      expect(created.rows).toHaveLength(1)
+      expect(created.rows[0]?.id).toMatch(/^inst_[0-9a-f-]{36}$/)
+
+      await applySchema(pool)
+      const again = await pool.query('select id, created_at from plane_installation')
+      expect(again.rows).toEqual(created.rows)
+    } finally {
+      // Never leak a missing table into the shared test database.
+      await applySchema(pool).catch(() => undefined)
+    }
+  })
+
+  it('keeps the installation id across a pg_dump/pg_restore backup roundtrip', async () => {
+    // The host backup archives the whole database with pg_dump and restore.sh
+    // loads it with pg_restore into a fresh data directory; the first boot
+    // after that restore must find the archived row and leave it untouched.
+    await applySchema(pool)
+    const original = await pool.query('select id, created_at from plane_installation')
+    expect(original.rows).toHaveLength(1)
+
+    const execFileAsync = promisify(execFile)
+    const source = new URL(url as string)
+    const suffix = Math.random().toString(16).slice(2, 10)
+    const scratchDb = `inst_restore_${suffix}`
+    const workdir = await mkdtemp(join(tmpdir(), 'inst-restore-'))
+    const dumpFile = join(workdir, 'plane.pgdump')
+    const pgEnv = {
+      ...process.env,
+      PGPASSWORD: decodeURIComponent(source.password),
+    }
+    const host = source.hostname
+    const port = source.port || '5432'
+    const user = decodeURIComponent(source.username)
+    const database = source.pathname.replace(/^\//, '')
+    await pool.query(`create database "${scratchDb}"`)
+    const scratch = new Pool({
+      connectionString: `postgresql://${encodeURIComponent(user)}:${encodeURIComponent(
+        decodeURIComponent(source.password)
+      )}@${host}:${port}/${scratchDb}`,
+    })
+    try {
+      // The dump runs against a live database, exactly like the host backup.
+      await execFileAsync(
+        'pg_dump',
+        [
+          '--format=custom',
+          `--file=${dumpFile}`,
+          `--host=${host}`,
+          `--port=${port}`,
+          `--username=${user}`,
+          database,
+        ],
+        { env: pgEnv }
+      )
+      await execFileAsync(
+        'pg_restore',
+        [
+          `--dbname=${scratchDb}`,
+          `--host=${host}`,
+          `--port=${port}`,
+          `--username=${user}`,
+          '--no-owner',
+          dumpFile,
+        ],
+        { env: pgEnv }
+      )
+
+      const restored = await scratch.query('select id, created_at from plane_installation')
+      expect(restored.rows).toHaveLength(1)
+      expect(restored.rows[0]?.id).toBe(original.rows[0]?.id)
+
+      // Boot after the restore: the schema seed must not mint a new id.
+      await applySchema(scratch)
+      const afterBoot = await scratch.query('select id, created_at from plane_installation')
+      expect(afterBoot.rows).toHaveLength(1)
+      expect(afterBoot.rows[0]?.id).toBe(original.rows[0]?.id)
+    } finally {
+      await scratch.end().catch(() => undefined)
+      await pool.query(`drop database if exists "${scratchDb}"`).catch(() => undefined)
+      await rm(workdir, { recursive: true, force: true }).catch(() => undefined)
+    }
+  }, 120_000)
 })

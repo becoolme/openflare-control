@@ -31,6 +31,7 @@ import {
   type CreatePlaneCellPublicationInput,
 } from './planeCellPublication.js'
 import { buildPlaneCellView } from './planeCellView.js'
+import { appendPlaneEvent } from './planeEvents.js'
 import {
   planeCellHasStandaloneCapability,
   planeCellRecordContainerDeletionDelivery,
@@ -164,8 +165,13 @@ class PlaneCellTx {
         `select a.team_id, a.app_id, a.config
          from plane_flagship_apps a
         where a.team_id in (
-          select distinct team_id from plane_workers
+          select team_id from plane_workers
            where cluster_id=$1 and runtime='OF'
+          union
+          select w.team_id from plane_workers w
+            join plane_worker_moves m on m.worker_id=w.id
+           where m.target_cell_id=$1 and m.state in ('PENDING','TARGET_APPLIED')
+             and w.runtime='OF'
         )
         order by a.team_id, a.app_id`,
         [this.clusterId]
@@ -741,10 +747,27 @@ class PlaneCellTx {
   }
 
   async setCapabilities(caps: OfCellCapabilities): Promise<void> {
+    const [previous] = await this.rows(
+      `select capabilities is distinct from $2::jsonb as changed, capabilities
+         from plane_cells where cluster_id=$1`,
+      [this.clusterId, JSON.stringify(caps)]
+    )
     await this.client.query('update plane_cells set capabilities=$2 where cluster_id=$1', [
       this.clusterId,
       caps,
     ])
+    if (previous?.changed === true) {
+      await appendPlaneEvent(this.client, {
+        kind: 'cell.capabilities.changed',
+        resourceKind: 'cell',
+        resourceId: this.clusterId,
+        payload: {
+          cellId: this.clusterId,
+          capabilities: caps,
+          previousCapabilities: previous.capabilities ?? null,
+        },
+      })
+    }
   }
 
   async cellView(): Promise<readonly OfCellWorkerView[]> {

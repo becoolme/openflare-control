@@ -73,6 +73,7 @@ export default defineConfig({
           ],
         },
         { slug: 'reference/cli', label: 'CLI (of)' },
+        { slug: 'reference/ofctl', label: 'Operator CLI (ofctl)' },
         {
           label: 'Migrate',
           items: [{ slug: 'migrate/from-cloudflare-workers' }],

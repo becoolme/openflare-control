@@ -143,15 +143,22 @@ CLI and is not involved.
 ```sh
 # release bootstrap: resolves the tag, verifies ofctl's sha256, installs it
 # to /usr/local/bin/ofctl and runs `ofctl install`
-curl -fsSL https://github.com/becoolme/openflare-control/releases/latest/download/install | sh
+curl -fsSL https://github.com/becoolme/openflare-control/releases/latest/download/install | sudo -E sh
 
 # install directly from a verified release asset
-sudo ofctl install --non-interactive \
+sudo -E ofctl install --non-interactive \
   --release-tag vX.Y.Z --base-domain example.com --acme-email admin@example.com
 
 # replay the non-secret answers saved from an earlier install
-sudo ofctl install --non-interactive --config answers.env
+sudo -E ofctl install --non-interactive --config answers.env
 ```
+
+Run the bootstrap through `sudo -E`: the bootstrap must be root to write
+`/usr/local/bin/ofctl` and `ofctl install` requires root, and `-E` preserves
+exported variables such as the Cloudflare API tokens. The bootstrap installs
+`ofctl` to `/usr/local/bin/ofctl` by default; set
+`OPENFLARE_OFCTL_INSTALL_DIR` (exported so `sudo -E` keeps it) to install to
+another directory.
 
 The one-liner is trust-on-first-use (TOFU): the bootstrap script executes
 over TLS to GitHub before any signature check can run - the verification
@@ -175,7 +182,7 @@ cosign verify-blob --bundle install.sigstore.json \
   --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   install
-OPENFLARE_VERSION=$tag sh install
+OPENFLARE_VERSION=$tag sudo -E sh install
 ```
 
 The sha256 asset is a transport/TOFU integrity check (it proves the bytes
@@ -205,7 +212,7 @@ for the mirror/air-gap modes.
 | Command                                            | Behaviour                                                                                                                                                                                                                                                                                    |
 | -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ofctl install`                                    | The existing install flow. Interactive prompts by default, `--non-interactive` with flags/env, and `--config FILE` for non-secret answers. Secrets are refused in answer files and on argv.                                                                                                  |
-| `ofctl status [--json]`                            | Read-only release tag, service state/health, updater state and locally readable certificate expiry. Never takes the install lock.                                                                                                                                                            |
+| `ofctl status [--json]`                            | Read-only release tag, installation id, service state/health, updater state and locally readable certificate expiry. Never takes the install lock.                                                                                                                                           |
 | `ofctl doctor`                                     | The installer's read-only health report; exits 1 on FAIL.                                                                                                                                                                                                                                    |
 | `ofctl start / stop / restart [s]`                 | Compose with the installation's own config root, env file, profiles and overlay order, the same resolution the updater uses.                                                                                                                                                                 |
 | `ofctl logs [s] [-f] [--since T]`                  | The same resolution, read-only.                                                                                                                                                                                                                                                              |
@@ -1130,12 +1137,19 @@ runbook and the end-to-end upgrade drill.
 
 The console **Settings** page can check GHCR for a newer stable release and
 start a one-click upgrade when the optional `update` compose profile is
-enabled. New installations generate `OPENFLARE_UPDATER_TOKEN`; opt in by
-uncommenting `COMPOSE_PROFILES=update` in `.env` and running:
+enabled. New installations generate `OPENFLARE_UPDATER_TOKEN`; enable the
+updater through the supported reconfigure path instead of editing the env
+file by hand, which the next reconfigure would undo:
 
 ```sh
-docker compose -f docker-compose.all-in-one.yml up -d
+sudo ofctl upgrade --enable-updater        # enable, then start an upgrade job
+sudo ofctl install --reconfigure --enable-updater  # enable only
 ```
+
+`ofctl upgrade --enable-updater` reconfigures the installation with
+`--enable-updater` (which also reconciles the stack), then starts the
+updater's upgrade job for the newest eligible release. Use `--to TAG` to pin
+the target or `--dry-run` to inspect the planned actions.
 
 The update boundary is deliberate: the console never mounts
 `/var/run/docker.sock`. It proxies a fixed status/check/start/job API to the
@@ -1188,16 +1202,20 @@ The console Settings page labels each stage with its real service impact
 instead of hiding behind a single progress bar.
 
 If any post-checkout stage fails, the updater attempts **one automatic
-rollback**: it checks out the previous release tag, re-pins
-`OPENFLARE_IMAGE_TAG`, and reconciles back to the previous (still local,
-immutable) images. Rollback is symmetric because the git checkout restore
-covers compose file, config templates and image pin together. Two honest
-caveats:
+rollback**: it first compares the plane schema between the two releases and
+refuses — without changing the deployment further and pointing at the
+pre-upgrade backup — when the schema changed or cannot be compared; otherwise
+it checks out the previous release tag, re-pins `OPENFLARE_IMAGE_TAG`, and
+reconciles back to the previous (still local, immutable) images. Rollback is
+symmetric because the git checkout restore covers compose file, config
+templates and image pin together. Two honest caveats:
 
 - rollback of the plane relies on the project's additive-only schema
-  convention (old binary tolerates a newer, strictly additive schema). A
-  release that breaks this convention must say so in its release notes and
-  disable in-panel upgrades to it.
+  convention (old binary tolerates a newer, strictly additive schema).
+  Automatic rollback refuses when `apps/plane/src/schema.sql` differs between
+  the releases or when the comparison cannot be made, matching the
+  operator-triggered path; a release that breaks the convention must still
+  say so in its release notes and disable in-panel upgrades to it.
 - if the rollback itself fails, the job says so explicitly and the Postgres
   backup in the `updater-state` volume is the recovery point. A backup is a
   data recovery tool, not an availability mechanism: the correct posture is
@@ -1214,9 +1232,12 @@ same backfill by running:
 
 ```sh
 node scripts/all-in-one-setup.mjs --upgrade-env
-# then uncomment COMPOSE_PROFILES=update in .env
-docker compose -f docker-compose.all-in-one.yml up -d
 ```
+
+For an installer-managed installation, enable the updater through the
+supported reconfigure path (`sudo ofctl upgrade --enable-updater` or
+`sudo ofctl install --reconfigure --enable-updater`) so the generated env
+file and `COMPOSE_PROFILES` stay consistent.
 
 In-panel updates require a normal git checkout with no tracked local
 modifications and a stable `vX.Y.Z` deployment tag. Source builds, custom

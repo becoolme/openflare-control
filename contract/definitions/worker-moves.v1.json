@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 1,
+  "id": "worker-moves",
+  "version": 1,
+  "owner": "workers",
+  "inputCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability",
+      "io": "query",
+      "fields": ["target"],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production query schema workerTransferabilityQuery in apps/plane/src/admin/workerMoves.ts is shared by the handler and OpenAPI registry; apps/plane/src/workerMoves.e2e.test.ts exercises targetless and targeted reports, inactive/missing targets, target capability checks, name clashes and KV blockers. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move",
+      "io": "body",
+      "fields": ["dryRun", "moveId", "targetCellId"],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod schema workerMoveInput in apps/plane/src/admin/workerMoves.ts is shared by the handler and OpenAPI registry. apps/plane/src/workerMoves.e2e.test.ts covers dry-run planning with no writes, Idempotency-Key and client move-id reuse/conflict, make-before-break cutover, rejected/expired targets, unreachable sources, cron handoff, render inputs, placement history, meter attribution, audit details and API-key scopes; apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability",
+      "fields": ["blockers[].binding", "blockers[].code", "blockers[].detail", "transferable"],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production report mapping in apps/plane/src/workerMoves.ts (computeWorkerTransferability) and contract schema WorkerTransferabilityReport/WorkerMoveBlocker in apps/plane/src/openapi/workerMoveSchemas.ts; apps/plane/src/workerMoves.e2e.test.ts asserts empty transferable reports and structured blocker entries including KV_CELL_LOCAL with binding, name clash and target capability blockers."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move",
+      "fields": ["<root>"],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered WorkerMove and WorkerMoveDryRun response schemas in apps/plane/src/openapi/workerMoveSchemas.ts; apps/plane/src/workerMoves.e2e.test.ts asserts the dry-run plan shape, PENDING/DONE and FAILED status payloads and idempotency conflict error envelope."
+    },
+    {
+      "operation": "GET /api/v1/worker-moves/{moveId}",
+      "method": "GET",
+      "path": "/api/v1/worker-moves/{moveId}",
+      "fields": ["moveId", "reason", "sourceCellId", "state", "targetCellId"],
+      "owner": "workers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered WorkerMove response schema in apps/plane/src/openapi/workerMoveSchemas.ts; apps/plane/src/workerMoves.e2e.test.ts advances PENDING moves through APPLIED target publications, observes FAILED reasons for rejected/expired targets and DONE cutover, and replays finished moves idempotently."
+    }
+  ]
+}

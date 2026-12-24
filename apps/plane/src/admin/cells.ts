@@ -6,6 +6,8 @@ import { OfControlError } from 'openflare-control'
 import { collectRenderInputs } from '../renderInputs.js'
 import { deleteBatched, RETENTION_DELETE_BATCH_SIZE } from '../retentionBatch.js'
 import { validateCellEndpoints } from '../cellEndpoints.js'
+import { cellLiveness } from '../metrics/cellLiveness.js'
+import { appendPlaneEvent } from '../planeEvents.js'
 import {
   type AdminDeps,
   cellId,
@@ -14,6 +16,8 @@ import {
   readJson,
   requireMasterToken,
   rows,
+  s,
+  withTransaction,
 } from './context.js'
 
 export const CELL_DELETE_LOCK_TIMEOUT_MS = 5_000
@@ -53,10 +57,20 @@ export const cellEndpointsInput = z
 export const cellStatusInput = z.object({ status: z.enum(['ACTIVE', 'DRAINING']) }).strict()
 
 export function registerCells(app: Hono, deps: AdminDeps): void {
+  const livenessFields = (cell: string, now: number) => {
+    const liveness = cellLiveness(deps.metrics, cell, now, deps.alertConfig?.cellSilentPeriods)
+    return {
+      health: liveness.health,
+      lastHeartbeatAt:
+        liveness.lastHeartbeatMs === null ? null : new Date(liveness.lastHeartbeatMs).toISOString(),
+    }
+  }
+
   app.get('/api/v1/cells', async (c) => {
     const list = await rows(
       deps,
-      `select c.cell_id, c.cluster_id, c.revision, c.capabilities, c.status,
+      `select c.cell_id, c.cluster_id, c.revision, c.capabilities, c.status, c.created_at,
+              c.last_poll_at,
               e.endpoints, e.updated_at as endpoints_updated_at,
               (select count(*)::int from plane_workers w where w.cluster_id=c.cell_id) as workers,
               (select max(revision) from plane_publications p where p.cell_id=c.cell_id) as latest_revision
@@ -64,7 +78,12 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
          left join plane_cell_endpoints e on e.cell_id=c.cell_id
         order by c.cell_id`
     )
-    return c.json({ data: { cells: list.map(mapCell) } })
+    const now = Date.now()
+    return c.json({
+      data: {
+        cells: list.map((row) => ({ ...mapCell(row), ...livenessFields(s(row.cell_id), now) })),
+      },
+    })
   })
 
   app.post('/api/v1/cells', async (c) => {
@@ -147,11 +166,28 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
     const cell = c.req.param('cellId')
     parse(cellId, cell)
     const body = parse(cellStatusInput, await readJson(c))
-    const updated = await deps.pool.query('update plane_cells set status=$2 where cell_id=$1', [
-      cell,
-      body.status,
-    ])
-    if ((updated.rowCount ?? 0) === 0) {
+    const updated = await withTransaction(deps, async (db) => {
+      const [current] = await rows(
+        db,
+        'select status from plane_cells where cell_id=$1 for update',
+        [cell]
+      )
+      if (!current) return false
+      if (String(current.status) === body.status) return true
+      await db.query('update plane_cells set status=$2 where cell_id=$1', [cell, body.status])
+      await appendPlaneEvent(db, {
+        kind: 'cell.status.changed',
+        resourceKind: 'cell',
+        resourceId: cell,
+        payload: {
+          cellId: cell,
+          status: body.status,
+          previousStatus: String(current.status),
+        },
+      })
+      return true
+    })
+    if (!updated) {
       throw new OfControlError(404, 'Cell not found', 'OF_CELL_NOT_FOUND')
     }
     return c.json({ data: { cellId: cell, status: body.status } })
@@ -184,7 +220,11 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
       [cell]
     )
     return c.json({
-      data: { ...mapCell({ ...state, ...counts }), latestPublication: latest ?? null },
+      data: {
+        ...mapCell({ ...state, ...counts }),
+        ...livenessFields(cell, Date.now()),
+        latestPublication: latest ?? null,
+      },
     })
   })
 

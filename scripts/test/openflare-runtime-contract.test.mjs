@@ -6,7 +6,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  computeDesiredSourcePaths,
   parseRuntimeCapabilities,
+  readRuntimeLimits,
   parseRuntimeNumericConstants,
   validateHyperdrivePinnedTcpEgressSource,
   validateEdgeSecurityHostOperatorsSource,
@@ -17,6 +19,54 @@ import {
 } from '../lib/openflare-runtime-contract.mjs'
 
 describe('runtime contract source parser', () => {
+  it('reads the split compute_desired module without its tests', () => {
+    assert.deepEqual(computeDesiredSourcePaths([]), ['snapshot-protocol/src/compute_desired.rs'])
+    assert.deepEqual(
+      computeDesiredSourcePaths([
+        'snapshot-protocol/src/compute_desired/verify.rs',
+        'snapshot-protocol/src/compute_desired/bindings.rs',
+        'snapshot-protocol/src/compute_desired/tests.rs',
+        'snapshot-protocol/src/compute_desired/boundary_tests.rs',
+        'snapshot-protocol/src/compute_desired/tests/queues.rs',
+        'snapshot-protocol/src/compute_desired/README.md',
+      ]),
+      [
+        'snapshot-protocol/src/compute_desired.rs',
+        'snapshot-protocol/src/compute_desired/bindings.rs',
+        'snapshot-protocol/src/compute_desired/verify.rs',
+      ]
+    )
+
+    const upstream = mkdtempSync(join(tmpdir(), 'of-split-desired-'))
+    try {
+      mkdirSync(join(upstream, 'snapshot-protocol/src/compute_desired/tests'), { recursive: true })
+      writeFileSync(
+        join(upstream, 'snapshot-protocol/src/compute_desired.rs'),
+        'pub const MAX_ROOT: usize = 4;\nmod bindings;\n'
+      )
+      writeFileSync(
+        join(upstream, 'snapshot-protocol/src/compute_desired/bindings.rs'),
+        'pub const MAX_QUEUE_DELIVERY_DELAY_SECS: u32 = 86_400;\n'
+      )
+      writeFileSync(
+        join(upstream, 'snapshot-protocol/src/compute_desired/tests/queues.rs'),
+        'const MAX_ROOT: usize = 1;\n'
+      )
+      assert.deepEqual(
+        readRuntimeLimits(upstream, [
+          { name: 'MAX_ROOT', unit: 'count' },
+          { name: 'MAX_QUEUE_DELIVERY_DELAY_SECS', unit: 'seconds' },
+        ]),
+        [
+          { name: 'MAX_QUEUE_DELIVERY_DELAY_SECS', value: 86_400, unit: 'seconds' },
+          { name: 'MAX_ROOT', value: 4, unit: 'count' },
+        ]
+      )
+    } finally {
+      rmSync(upstream, { recursive: true, force: true })
+    }
+  })
+
   it('resolves numeric constants, references and private constants', () => {
     const constants = parseRuntimeNumericConstants(`
       pub const MAX_A: usize = 8 * 1024;

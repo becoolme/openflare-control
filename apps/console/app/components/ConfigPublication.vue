@@ -2,7 +2,7 @@
 import { useI18n } from '~/composables/useI18n'
 const props = defineProps<{ cell: string; revision: number | null }>()
 const status = ref('')
-const error = ref('')
+const error = ref<unknown>(null)
 const checking = ref(false)
 const refreshKey = ref(0)
 const { t } = useI18n()
@@ -13,26 +13,41 @@ const STATUS_KEYS: Record<string, string> = {
   REJECTED: 'configPublication.status.rejected',
   SUPERSEDED: 'configPublication.status.superseded',
 }
+/** Poll delays grow up to one minute so a slow publication keeps being
+ *  tracked instead of falling back to an unknown state after 30 seconds. */
+const POLL_DELAYS_MS = [2_000, 4_000, 8_000, 15_000, 30_000, 60_000]
 const stateText = computed(() => {
-  if (error.value) return error.value
+  if (error.value) return t('configPublication.statusUnavailable')
   if (checking.value) return t('configPublication.checking')
   if (!status.value) return t('configPublication.status.unknown')
   const key = STATUS_KEYS[status.value]
   return key ? t(key) : status.value.toLowerCase()
 })
+/** Terminal states stop the automatic poll and need no manual retry. */
+const TERMINAL_STATUSES = ['APPLIED', 'REJECTED', 'SUPERSEDED']
+const canCheckAgain = computed(
+  () => !!error.value || (!checking.value && !TERMINAL_STATUSES.includes(status.value))
+)
 watch(
   () => [props.cell, props.revision, refreshKey.value] as const,
   ([cell, revision], _, onCleanup) => {
     let stopped = false
-    let timer: ReturnType<typeof setTimeout>
+    let timer: ReturnType<typeof setTimeout> | undefined
     onCleanup(() => {
       stopped = true
-      clearTimeout(timer)
+      if (timer !== undefined) clearTimeout(timer)
     })
     status.value = ''
-    error.value = ''
+    error.value = null
     checking.value = revision !== null && !!cell
     if (revision === null || !cell) return
+    const schedule = (nextAttempt: number) => {
+      const delay = POLL_DELAYS_MS[Math.min(nextAttempt - 1, POLL_DELAYS_MS.length - 1)]!
+      timer = setTimeout(() => {
+        timer = undefined
+        void read(nextAttempt)
+      }, delay)
+    }
     async function read(attempt: number) {
       try {
         const { publication } = await consoleApi<{ publication: { ackStatus: string } }>(
@@ -40,13 +55,13 @@ watch(
         )
         if (stopped) return
         checking.value = false
+        error.value = null
         status.value = publication.ackStatus
-        if (['PENDING', 'PARTIAL'].includes(status.value) && attempt < 15)
-          timer = setTimeout(() => void read(attempt + 1), 2000)
+        if (['PENDING', 'PARTIAL'].includes(status.value)) schedule(attempt + 1)
       } catch (e) {
         if (!stopped) {
           checking.value = false
-          error.value = e instanceof Error ? e.message : t('configPublication.statusUnavailable')
+          error.value = e
         }
       }
     }
@@ -65,9 +80,10 @@ watch(
       <span class="cfgpub-txt">{{
         t('configPublication.revision', { revision, state: stateText })
       }}</span>
-      <div v-if="error || ['PENDING', 'PARTIAL'].includes(status)" class="pnl-acts">
+      <UiErrorInline v-if="error" :error="error" role="status" />
+      <div v-if="canCheckAgain" class="pnl-acts">
         <UiButton variant="secondary" size="sm" @click="refreshKey++"
-          ><UiIcon name="redo" :size="12" />{{ t('common.refresh') }}</UiButton
+          ><UiIcon name="redo" :size="12" />{{ t('configPublication.checkAgain') }}</UiButton
         >
       </div>
     </template>

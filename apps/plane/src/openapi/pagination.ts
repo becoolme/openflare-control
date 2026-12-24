@@ -149,6 +149,8 @@ add(SINGLE, [
   '/api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/previews/:previewId',
   '/api/v1/cells/:cellId/teams/:teamId/workers/:name/hostnames/:hostname/domain-connect',
   '/api/v1/cells/:cellId/teams/:teamId/workers/:name/limits',
+  '/api/v1/cells/:cellId/teams/:teamId/workers/:name/transferability',
+  '/api/v1/worker-moves/:moveId',
   '/api/v1/cells/:cellId/teams/:teamId/workers/:name/metrics',
   '/api/v1/cells/:cellId/teams/:teamId/workers/:name/usage/series',
   '/api/v1/cells/:cellId/teams/:teamId/workers/:name/version-previews/:previewId',
@@ -176,6 +178,7 @@ add(SINGLE, [
   '/api/v1/setup',
   '/api/v1/system/advisories',
   '/api/v1/system/features/:id/impact',
+  '/api/v1/system/installation',
   '/api/v1/system/extensions/:id/config/:key',
   '/api/v1/teams/:teamId/features/:id/impact',
   '/api/v1/system/settings',
@@ -273,6 +276,15 @@ add(COMPLETE_SNAPSHOT, [
 ])
 
 // ------------------------------------------------------------------ cursor
+add(
+  {
+    kind: 'cursor',
+    reason:
+      'Long-poll watch cursor: returns events after `since` and the next `cursor`; there is no final page.',
+  },
+  ['/api/v1/watch']
+)
+
 add(CURSOR, [
   '/api/v1/audit-events',
   '/api/v1/backups/volumes/:volumeId/history',
@@ -286,6 +298,7 @@ add(CURSOR, [
   '/api/v1/observability/invocations',
   '/api/v1/observability/logs',
   '/api/v1/observability/operations',
+  '/api/v1/system/extensions',
 ])
 
 // ------------------------------------------------------------------ page
@@ -364,6 +377,12 @@ capped(
   'truncated',
   'Newest-first staged restore history returns at most 100 rows; `truncated` is true when older rows exist.',
   ['/api/v1/backups/volumes/:volumeId/restores']
+)
+capped(
+  200,
+  'truncated',
+  'Newest-first extension credential inventory, revoked rows included, returns at most 200 rows; `truncated` is true when older credentials exist.',
+  ['/api/v1/system/extensions/:id/credentials']
 )
 capped(
   2000,

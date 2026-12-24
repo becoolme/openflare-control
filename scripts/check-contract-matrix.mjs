@@ -21,6 +21,7 @@ import {
 } from '../contract/lib/error-codes.mjs'
 import { checkBasisDocs } from './lib/basis-docs.mjs'
 import { requireRuntimeRoot } from './contract-runtime-root.mjs'
+import { computeDesiredSourcePaths } from './lib/openflare-runtime-contract.mjs'
 
 const root = process.cwd()
 const runtimeRoot = requireRuntimeRoot(root)
@@ -259,15 +260,27 @@ if (existsSync(runtimeRoot)) {
     } catch {
       pinAncestor = false
     }
-    const pinned = execFileSync(
-      'git',
-      ['show', `${pin}:snapshot-protocol/src/compute_desired.rs`],
-      {
+    const gitAtRuntime = (args) =>
+      execFileSync('git', args, {
         cwd: runtimeRoot,
         encoding: 'utf8',
         maxBuffer: 20 * 1024 * 1024,
-      }
-    )
+      })
+    // The runtime split compute_desired.rs into compute_desired/*.rs; the queue
+    // binding evidence now lives in a submodule, so read the whole module.
+    const submodules = gitAtRuntime([
+      'ls-tree',
+      '-r',
+      '--name-only',
+      pin,
+      '--',
+      'snapshot-protocol/src/compute_desired/',
+    ])
+      .split('\n')
+      .filter(Boolean)
+    const pinned = computeDesiredSourcePaths(submodules)
+      .map((file) => gitAtRuntime(['show', `${pin}:${file}`]))
+      .join('\n')
     if (!pinned.includes('pub const MAX_QUEUE_DELIVERY_DELAY_SECS: u32 = 86_400;')) {
       fail('pinned runtime snapshot protocol does not contain MAX_QUEUE_DELIVERY_DELAY_SECS=86_400')
     }

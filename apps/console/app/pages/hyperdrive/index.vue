@@ -16,7 +16,7 @@ definePageMeta({
   nav: 'Hyperdrive',
   crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'hyperdrive' }],
 })
-const { t } = useI18n()
+const { t, plural } = useI18n()
 const { activeCell, resolving: cellResolving } = useCellSelection()
 const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
 const action = useAction()
@@ -46,7 +46,7 @@ const createName = ref('')
 const createOrigin = ref('')
 const createUser = ref('')
 const createPassword = ref('')
-const createError = ref<string | null>(null)
+const createError = ref<unknown>(null)
 const createDirty = computed(
   () =>
     createOpen.value &&
@@ -138,7 +138,7 @@ async function submitCreate() {
     createUser.value = ''
     createPassword.value = ''
     await refresh()
-  } else createError.value = action.error.value ?? t('hyperdrive.error.createFailed')
+  } else createError.value = action.errorDetail?.value ?? action.error.value ?? t('hyperdrive.error.createFailed')
 }
 
 const rowMenu = reactive<{ open: boolean; x: number; y: number; item: HyperdriveRow | null }>({ open: false, x: 0, y: 0, item: null })
@@ -226,7 +226,7 @@ async function submitDelete() {
         <thead><tr><th>{{ t('hyperdrive.table.config') }}</th><th>{{ t('hyperdrive.table.origin') }}</th><th>{{ t('common.team') }}</th><th>{{ t('hyperdrive.table.credentials') }}</th><th>{{ t('hyperdrive.table.cache') }}</th><th></th></tr></thead>
         <tbody>
           <UiSkeletonRows v-if="cellResolving || (pending && !data)" :cols="8" />
-          <tr v-else-if="error"><td colspan="8" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton></td></tr>
+          <tr v-else-if="error"><td colspan="8" style="padding: 12px 14px"><UiErrorState :error="error" :retry="refresh" /></td></tr>
           <tr v-else-if="items.length === 0"><td colspan="8" class="muted" style="padding: 18px">{{ t('hyperdrive.empty') }}</td></tr>
           <UiNoMatchesRow v-else-if="filtered.length === 0" :colspan="8" @clear="query = ''" />
           <UiLinkRow v-for="h in filtered" :key="h.hyperdrive_id" :to="hyperdrivePath(h)" @contextmenu="openRowMenu($event, h)">
@@ -259,7 +259,7 @@ async function submitDelete() {
                 </span>
               </label>
             </div>
-            <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
+            <UiErrorInline v-if="createError" :error="createError" />
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" @click="createOpen = false">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ t('common.create') }}</UiButton>
@@ -270,7 +270,7 @@ async function submitDelete() {
       <template #title>{{ t('hyperdrive.deleteTitle', { name: rowMenu.item?.name ?? '' }) }}</template>
       <div class="dlg-body">
             <template v-if="deleteBound && deleteBound.length > 0">
-              <p class="muted" style="font-size: 13px; margin: 0">{{ t('hyperdrive.deleteBoundBody', { target: deleteBound.length === 1 ? t('hyperdrive.thisWorker') : t('hyperdrive.theseWorkers', { count: deleteBound.length }) }) }}</p>
+              <p class="muted" style="font-size: 13px; margin: 0">{{ t('hyperdrive.deleteBoundBody', { target: plural({ one: 'hyperdrive.thisWorker', other: 'hyperdrive.theseWorkers' }, deleteBound.length) }) }}</p>
               <ul style="margin: 0; padding-left: 18px; font-size: 13px; max-height: 180px; overflow-y: auto">
                 <li v-for="w in deleteBound" :key="w.workerId"><NuxtLink :to="workerPath(w)" class="mono">{{ w.name }}</NuxtLink> <span class="muted">· {{ w.active ? t('hyperdrive.activeVersion') : t('hyperdrive.olderVersion') }}</span></li>
               </ul>

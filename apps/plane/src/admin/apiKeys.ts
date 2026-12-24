@@ -5,7 +5,6 @@ import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import { type AdminDeps, parse, readJson, requireMasterToken, rows, type Row } from './context.js'
 import { auditHint } from '../audit.js'
-import { extensionConfigId } from './extensionConfigs.js'
 import { sqlFragment } from '../sqlFragment.js'
 
 declare module 'hono' {
@@ -21,7 +20,7 @@ declare module 'hono' {
       createdAt: unknown
       expiresAt: unknown
       lastUsedAt: unknown
-      /** Bound extension id; null for ordinary operator keys. */
+      /** Extension id when this row is an extension credential; operator keys carry null. */
       extensionId?: string | null
     }
   }
@@ -35,7 +34,10 @@ declare module 'hono' {
  * for operators who want a secondary full-access credential that is still
  * revocable and expirable. The one hard exclusion is key management itself:
  * these endpoints require the master token, so a leaked key — even a `*` key —
- * can never mint new credentials or extend its own life.
+ * can never mint new credentials or extend its own life. The same table also
+ * stores extension credentials: they use this scope matrix unchanged, are
+ * bound to one extension id for attribution, and are likewise excluded from
+ * credential administration and other master-only families.
  *
  * Asynchronous resource operations are the exception to method-based
  * classification: their HTTP submission is always POST, while the operation
@@ -76,6 +78,7 @@ export const API_KEY_RESOURCES = [
   'flagship',
   'system',
   'features',
+  'events',
 ] as const
 
 export const apiKeyScopeShape = z
@@ -336,6 +339,10 @@ const MASTER_ONLY_SEGMENTS: ReadonlySet<string> = new Set([
   'edge-security',
   'cloudflare-tokens',
   'secrets-store',
+  // Extension inventory and credential administration are owner surfaces.
+  // Extension credentials authenticate the internal registration channel
+  // instead; even a wildcard key must not administer other extensions.
+  'extensions',
 ])
 
 /** A parameter or wildcard position in a route template. Never compared
@@ -452,24 +459,15 @@ export function staticScopeRequirement(
   //   operations for API keys, even with `system:write`.
   // - `system/advisories*` are per-actor console acknowledgements already
   //   open through the member allow-list; operator keys stay out.
+  // - `system/installation` is owner/admin-only by contract: the handler
+  //   re-checks the master principal, and scoped keys stay out here too so
+  //   the published scope documentation never suggests otherwise.
   if (
     segments.length >= 4 &&
     segments[0] === 'api' &&
     segments[1] === 'v1' &&
     segments[2] === 'system' &&
-    (segments[3] === 'update' || segments[3] === 'advisories')
-  ) {
-    return none
-  }
-  // Extension configuration values are opaque secrets governed interactively
-  // by owner/admin principals. They are not a generic system-scope API-key
-  // operation even though they live under `/system`.
-  if (
-    segments.length >= 4 &&
-    segments[0] === 'api' &&
-    segments[1] === 'v1' &&
-    segments[2] === 'system' &&
-    segments[3] === 'extensions'
+    (segments[3] === 'update' || segments[3] === 'advisories' || segments[3] === 'installation')
   ) {
     return none
   }
@@ -503,6 +501,19 @@ export function staticScopeRequirement(
   const cellPath =
     segments.length >= 4 && segments[0] === 'api' && segments[1] === 'v1' && segments[2] === 'cells'
 
+  // Top-level worker move status route. Nested worker move/transferability
+  // routes derive their `workers` resource from their path segment; this
+  // top-level route shape does not contain that literal.
+  if (
+    segments.length === 4 &&
+    segments[0] === 'api' &&
+    segments[1] === 'v1' &&
+    segments[2] === 'worker-moves'
+  ) {
+    if (method === 'GET' || method === 'HEAD') return anyOf(['workers:read'])
+    return none
+  }
+
   // Read-only worker utilities carry no tenant state and follow the workers
   // resource: cron expression preview and the static compatibility policy.
   if (
@@ -525,6 +536,18 @@ export function staticScopeRequirement(
     segments[3] === 'host'
   ) {
     return anyOf(['observability:read'])
+  }
+
+  // Cursor watch log. The route name is `watch`, not the `events` resource
+  // segment, so the API-key resource is mapped explicitly.
+  if (
+    segments.length === 3 &&
+    segments[0] === 'api' &&
+    segments[1] === 'v1' &&
+    segments[2] === 'watch'
+  ) {
+    if (method === 'GET' || method === 'HEAD') return anyOf(['events:read'])
+    return none
   }
 
   // Plane-wide system administration: runtime settings inherit the `system`
@@ -809,7 +832,11 @@ export async function authorizeApiKey(c: Context, deps: AdminDeps, token: string
     [tokenHash(token)]
   )
   if (!key) throw new OfControlError(401, 'Invalid management token')
-  c.set('auditActor', { kind: 'api_key', id: String(key.id) })
+  const extensionId = key.extension_id == null ? null : String(key.extension_id)
+  c.set(
+    'auditActor',
+    extensionId ? { kind: 'extension', id: extensionId } : { kind: 'api_key', id: String(key.id) }
+  )
   const scopes = Array.isArray(key.scopes) ? (key.scopes as string[]) : []
   const url = new URL(c.req.url)
   const requirement = await scopeRequirement(c.req.method, url.pathname, routeShape(c), deps)
@@ -844,7 +871,7 @@ export async function authorizeApiKey(c: Context, deps: AdminDeps, token: string
     createdAt: key.created_at,
     expiresAt: key.expires_at,
     lastUsedAt: key.last_used_at,
-    extensionId: key.extension_id == null ? null : String(key.extension_id),
+    extensionId,
   })
 }
 
@@ -887,10 +914,6 @@ export const createApiKeyInput = z
     label: z.string().min(1).max(80),
     scopes: apiKeyScopeShape,
     expiresAt: z.string().datetime({ offset: true }).optional(),
-    /** Bind the key to one extension identity. Such keys are the credentials
-     * extensions use on plane-internal extension channels; their ordinary
-     * management API access remains governed by `scopes`. */
-    extensionId: extensionConfigId.optional(),
   })
   .strict()
 export const patchApiKeyInput = z
@@ -907,7 +930,6 @@ const mapKey = (r: Record<string, unknown>) => ({
   scopes: r.scopes,
   createdAt: r.created_at,
   expiresAt: r.expires_at,
-  extensionId: r.extension_id ?? null,
   revokedAt: r.revoked_at,
   lastUsedAt: r.last_used_at,
   // token plaintext never appears here — it is returned once at creation.
@@ -929,7 +951,10 @@ export function registerApiKeys(app: Hono, deps: AdminDeps): void {
   })
 
   app.get('/api/v1/api-keys', async (c) => {
-    const list = await rows(deps, 'select * from plane_api_keys order by created_at desc limit 200')
+    const list = await rows(
+      deps,
+      'select * from plane_api_keys where extension_id is null order by created_at desc limit 200'
+    )
     return c.json({ data: { keys: list.map(mapKey) } })
   })
 
@@ -946,7 +971,7 @@ export function registerApiKeys(app: Hono, deps: AdminDeps): void {
     const token = `ofk_${randomBytes(24).toString('hex')}`
     const session = c.get('consoleSession')
     await deps.pool.query(
-      'insert into plane_api_keys (id,label,token_hash,scopes,expires_at,created_by,extension_id) values ($1,$2,$3,$4,$5,$6,$7)',
+      'insert into plane_api_keys (id,label,token_hash,scopes,expires_at,created_by) values ($1,$2,$3,$4,$5,$6)',
       [
         id,
         body.label,
@@ -954,25 +979,23 @@ export function registerApiKeys(app: Hono, deps: AdminDeps): void {
         JSON.stringify(body.scopes),
         body.expiresAt ?? null,
         session?.kind === 'admin' ? session.login : null,
-        body.extensionId ?? null,
       ]
     )
     const [row] = await rows(deps, 'select * from plane_api_keys where id=$1', [id])
     auditHint(c, {
       resourceId: id,
-      details: {
-        label: body.label,
-        scopes: body.scopes,
-        expiresAt: body.expiresAt ?? null,
-        extensionId: body.extensionId ?? null,
-      },
+      details: { label: body.label, scopes: body.scopes, expiresAt: body.expiresAt ?? null },
     })
     return c.json({ data: { key: { ...mapKey(row!), token } } }, 201)
   })
 
   app.patch('/api/v1/api-keys/:id', async (c) => {
     const id = c.req.param('id')
-    const [existing] = await rows(deps, 'select id from plane_api_keys where id=$1', [id])
+    const [existing] = await rows(
+      deps,
+      'select id from plane_api_keys where id=$1 and extension_id is null',
+      [id]
+    )
     if (!existing) throw new OfControlError(404, 'API key not found', 'OF_API_KEY_NOT_FOUND')
     const body = parse(patchApiKeyInput, await readJson(c))
     const sets: string[] = []
@@ -1001,7 +1024,7 @@ export function registerApiKeys(app: Hono, deps: AdminDeps): void {
     // Revoke, never delete: the audit value of a leaked key's row surviving
     // outweighs the tidiness of removal.
     const result = await deps.pool.query(
-      'update plane_api_keys set revoked_at=now() where id=$1 and revoked_at is null',
+      'update plane_api_keys set revoked_at=now() where id=$1 and extension_id is null and revoked_at is null',
       [id]
     )
     if ((result.rowCount ?? 0) === 0) {

@@ -15,7 +15,7 @@
       "runtime": [
         {
           "variant": "Ai",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#AiBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#AiBinding"
         }
       ],
       "runtimeSchemas": [],
@@ -78,7 +78,7 @@
       "runtime": [
         {
           "variant": "AnalyticsEngine",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#AnalyticsEngineBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#AnalyticsEngineBinding"
         }
       ],
       "runtimeSchemas": [],
@@ -195,13 +195,7 @@
       "inventory": [],
       "conformance": [],
       "metrics": [],
-      "testDefinitions": [
-        {
-          "repo": "control",
-          "id": "extension-configs",
-          "source": "contract/definitions/extension-configs.v1.json"
-        }
-      ],
+      "testDefinitions": [],
       "bindingScenarios": [],
       "parserCases": [
         "derived.operation.PATCH_api_v1_api_keys_id.body.expiresAt.null",
@@ -223,14 +217,6 @@
         "derived.operation.POST_api_v1_api_keys.body.expiresAt.omit",
         "derived.operation.POST_api_v1_api_keys.body.expiresAt.pattern-negative",
         "derived.operation.POST_api_v1_api_keys.body.expiresAt.wrong-type",
-        "derived.operation.POST_api_v1_api_keys.body.extensionId.above-max-length",
-        "derived.operation.POST_api_v1_api_keys.body.extensionId.below-min-length",
-        "derived.operation.POST_api_v1_api_keys.body.extensionId.max-length",
-        "derived.operation.POST_api_v1_api_keys.body.extensionId.min-length",
-        "derived.operation.POST_api_v1_api_keys.body.extensionId.null",
-        "derived.operation.POST_api_v1_api_keys.body.extensionId.omit",
-        "derived.operation.POST_api_v1_api_keys.body.extensionId.pattern-negative",
-        "derived.operation.POST_api_v1_api_keys.body.extensionId.wrong-type",
         "derived.operation.POST_api_v1_api_keys.body.label.above-max-length",
         "derived.operation.POST_api_v1_api_keys.body.label.below-min-length",
         "derived.operation.POST_api_v1_api_keys.body.label.max-length",
@@ -283,7 +269,7 @@
       "runtime": [
         {
           "variant": "Assets",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#AssetsBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/worker_items.rs#AssetsBinding"
         }
       ],
       "runtimeSchemas": [],
@@ -922,7 +908,7 @@
       "runtime": [
         {
           "variant": "Browser",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#BrowserBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#BrowserBinding"
         }
       ],
       "runtimeSchemas": [],
@@ -1997,11 +1983,11 @@
       ],
       "runtimeSchemas": [
         "openflare:snapshot-protocol/src/compute_desired.rs#ContainerDeletionDesired",
-        "openflare:snapshot-protocol/src/compute_desired.rs#ContainerDesired",
+        "openflare:snapshot-protocol/src/compute_desired/worker_items.rs#ContainerDesired",
         "openflare:snapshot-protocol/src/compute_desired.rs#ContainerEnvDesired",
         "openflare:snapshot-protocol/src/compute_desired.rs#ContainerHealthCheckDesired",
-        "openflare:snapshot-protocol/src/compute_desired.rs#ContainerInstanceDesired",
-        "openflare:snapshot-protocol/src/compute_desired.rs#ContainerNamedImageDesired",
+        "openflare:snapshot-protocol/src/compute_desired/worker_items.rs#ContainerInstanceDesired",
+        "openflare:snapshot-protocol/src/compute_desired/worker_items.rs#ContainerNamedImageDesired",
         "openflare:snapshot-protocol/src/compute_desired.rs#ContainerPortDesired",
         "openflare:snapshot-protocol/src/compute_desired.rs#ContainerPublicTcpDesired",
         "openflare:snapshot-protocol/src/compute_desired.rs#ContainerRouteDesired",
@@ -3707,7 +3693,7 @@
       "bindings": [],
       "runtime": [],
       "runtimeSchemas": [
-        "openflare:snapshot-protocol/src/compute_desired.rs#CronDesired"
+        "openflare:snapshot-protocol/src/compute_desired/worker_items.rs#CronDesired"
       ],
       "inventory": [
         {
@@ -3904,7 +3890,7 @@
       "runtime": [
         {
           "variant": "D1",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#D1Binding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#D1Binding"
         }
       ],
       "runtimeSchemas": [],
@@ -4432,12 +4418,12 @@
       "runtime": [
         {
           "variant": "DurableObject",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#DoBindingDesired"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#DoBindingDesired"
         }
       ],
       "runtimeSchemas": [
         "openflare:snapshot-protocol/src/compute_desired.rs#DeletionDesired",
-        "openflare:snapshot-protocol/src/compute_desired.rs#DoClassDesired"
+        "openflare:snapshot-protocol/src/compute_desired/worker_items.rs#DoClassDesired"
       ],
       "inventory": [
         {
@@ -5103,6 +5089,48 @@
       "parserCases": []
     },
     {
+      "id": "events",
+      "owner": "events",
+      "api": [
+        {
+          "key": "GET /api/v1/watch",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        }
+      ],
+      "bindings": [],
+      "runtime": [],
+      "runtimeSchemas": [],
+      "inventory": [],
+      "conformance": [],
+      "metrics": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "watch-events",
+          "source": "contract/definitions/watch-events.v1.json"
+        }
+      ],
+      "bindingScenarios": [],
+      "parserCases": [
+        "derived.operation.GET_api_v1_watch.query.kinds.above-max-length",
+        "derived.operation.GET_api_v1_watch.query.kinds.below-min-length",
+        "derived.operation.GET_api_v1_watch.query.kinds.max-length",
+        "derived.operation.GET_api_v1_watch.query.kinds.min-length",
+        "derived.operation.GET_api_v1_watch.query.kinds.null",
+        "derived.operation.GET_api_v1_watch.query.kinds.omit",
+        "derived.operation.GET_api_v1_watch.query.kinds.wrong-type",
+        "derived.operation.GET_api_v1_watch.query.since.null",
+        "derived.operation.GET_api_v1_watch.query.since.omit",
+        "derived.operation.GET_api_v1_watch.query.since.pattern-negative",
+        "derived.operation.GET_api_v1_watch.query.since.wrong-type",
+        "derived.operation.GET_api_v1_watch.query.wait.null",
+        "derived.operation.GET_api_v1_watch.query.wait.omit",
+        "derived.operation.GET_api_v1_watch.query.wait.pattern-negative",
+        "derived.operation.GET_api_v1_watch.query.wait.wrong-type"
+      ]
+    },
+    {
       "id": "extension-configs",
       "owner": "extension-configs",
       "api": [
@@ -5120,6 +5148,11 @@
           "key": "DELETE /api/v1/system/extensions/{id}/config/{key}",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
+        },
+        {
+          "key": "GET /api/internal/extensions/config",
+          "schema": null,
+          "typed": false
         }
       ],
       "bindings": [],
@@ -5145,6 +5178,103 @@
         "derived.operation.PUT_api_v1_system_extensions_id_config_key.query.revision.omit",
         "derived.operation.PUT_api_v1_system_extensions_id_config_key.query.revision.pattern-negative",
         "derived.operation.PUT_api_v1_system_extensions_id_config_key.query.revision.wrong-type"
+      ]
+    },
+    {
+      "id": "extensions",
+      "owner": "extensions",
+      "api": [
+        {
+          "key": "DELETE /api/v1/system/extensions/{id}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "DELETE /api/v1/system/extensions/{id}/credentials/{credentialId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/internal/extensions/features",
+          "schema": null,
+          "typed": false
+        },
+        {
+          "key": "GET /api/v1/system/extensions",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/system/extensions/{id}/credentials",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/internal/extensions/heartbeat",
+          "schema": null,
+          "typed": false
+        },
+        {
+          "key": "POST /api/internal/extensions/register",
+          "schema": null,
+          "typed": false
+        },
+        {
+          "key": "POST /api/v1/system/extensions/{id}/credentials",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        }
+      ],
+      "bindings": [],
+      "runtime": [],
+      "runtimeSchemas": [],
+      "inventory": [],
+      "conformance": [],
+      "metrics": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "extension-configs",
+          "source": "contract/definitions/extension-configs.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "extensions",
+          "source": "contract/definitions/extensions.v1.json"
+        }
+      ],
+      "bindingScenarios": [],
+      "parserCases": [
+        "derived.operation.GET_api_v1_system_extensions.query.cursor.above-max-length",
+        "derived.operation.GET_api_v1_system_extensions.query.cursor.below-min-length",
+        "derived.operation.GET_api_v1_system_extensions.query.cursor.max-length",
+        "derived.operation.GET_api_v1_system_extensions.query.cursor.min-length",
+        "derived.operation.GET_api_v1_system_extensions.query.cursor.null",
+        "derived.operation.GET_api_v1_system_extensions.query.cursor.omit",
+        "derived.operation.GET_api_v1_system_extensions.query.cursor.pattern-negative",
+        "derived.operation.GET_api_v1_system_extensions.query.cursor.wrong-type",
+        "derived.operation.GET_api_v1_system_extensions.query.limit.above-max",
+        "derived.operation.GET_api_v1_system_extensions.query.limit.below-min",
+        "derived.operation.GET_api_v1_system_extensions.query.limit.max",
+        "derived.operation.GET_api_v1_system_extensions.query.limit.min",
+        "derived.operation.GET_api_v1_system_extensions.query.limit.null",
+        "derived.operation.GET_api_v1_system_extensions.query.limit.omit",
+        "derived.operation.GET_api_v1_system_extensions.query.limit.wrong-type",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.expiresAt.null",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.expiresAt.omit",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.expiresAt.pattern-negative",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.expiresAt.wrong-type",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.above-max-length",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.below-min-length",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.max-length",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.min-length",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.null",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.omit",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.wrong-type",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.scopes[].invalid-choice",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.scopes[].null",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.scopes[].omit",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.scopes[].wrong-type"
       ]
     },
     {
@@ -5244,7 +5374,7 @@
       "runtime": [
         {
           "variant": "Flagship",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#FlagshipBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#FlagshipBinding"
         }
       ],
       "runtimeSchemas": [
@@ -5943,7 +6073,7 @@
       "runtime": [
         {
           "variant": "Hyperdrive",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#HyperdriveBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#HyperdriveBinding"
         }
       ],
       "runtimeSchemas": [],
@@ -6098,7 +6228,7 @@
       "runtime": [
         {
           "variant": "Images",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#ImagesBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#ImagesBinding"
         }
       ],
       "runtimeSchemas": [],
@@ -6150,6 +6280,11 @@
       "owner": "installation",
       "api": [
         {
+          "key": "GET /api/v1/system/installation",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "POST /api/v1/system/update/channel",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -6181,6 +6316,11 @@
           "repo": "control",
           "id": "installation-update",
           "source": "contract/definitions/installation-update.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "installation",
+          "source": "contract/definitions/installation.v1.json"
         }
       ],
       "bindingScenarios": [],
@@ -6280,7 +6420,7 @@
       "runtime": [
         {
           "variant": "K2",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#K2Binding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#K2Binding"
         }
       ],
       "runtimeSchemas": [],
@@ -6453,7 +6593,7 @@
       "runtime": [
         {
           "variant": "Kv",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#KvBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#KvBinding"
         }
       ],
       "runtimeSchemas": [],
@@ -8341,6 +8481,13 @@
         "derived.operation.GET_api_v1_observability_invocations.query.limit.null",
         "derived.operation.GET_api_v1_observability_invocations.query.limit.omit",
         "derived.operation.GET_api_v1_observability_invocations.query.limit.wrong-type",
+        "derived.operation.GET_api_v1_observability_invocations.query.path.above-max-length",
+        "derived.operation.GET_api_v1_observability_invocations.query.path.below-min-length",
+        "derived.operation.GET_api_v1_observability_invocations.query.path.max-length",
+        "derived.operation.GET_api_v1_observability_invocations.query.path.min-length",
+        "derived.operation.GET_api_v1_observability_invocations.query.path.null",
+        "derived.operation.GET_api_v1_observability_invocations.query.path.omit",
+        "derived.operation.GET_api_v1_observability_invocations.query.path.wrong-type",
         "derived.operation.GET_api_v1_observability_invocations.query.q.above-max-length",
         "derived.operation.GET_api_v1_observability_invocations.query.q.max-length",
         "derived.operation.GET_api_v1_observability_invocations.query.q.null",
@@ -8431,6 +8578,13 @@
         "derived.operation.GET_api_v1_observability_logs.query.limit.null",
         "derived.operation.GET_api_v1_observability_logs.query.limit.omit",
         "derived.operation.GET_api_v1_observability_logs.query.limit.wrong-type",
+        "derived.operation.GET_api_v1_observability_logs.query.path.above-max-length",
+        "derived.operation.GET_api_v1_observability_logs.query.path.below-min-length",
+        "derived.operation.GET_api_v1_observability_logs.query.path.max-length",
+        "derived.operation.GET_api_v1_observability_logs.query.path.min-length",
+        "derived.operation.GET_api_v1_observability_logs.query.path.null",
+        "derived.operation.GET_api_v1_observability_logs.query.path.omit",
+        "derived.operation.GET_api_v1_observability_logs.query.path.wrong-type",
         "derived.operation.GET_api_v1_observability_logs.query.q.above-max-length",
         "derived.operation.GET_api_v1_observability_logs.query.q.max-length",
         "derived.operation.GET_api_v1_observability_logs.query.q.null",
@@ -8529,6 +8683,13 @@
         "derived.operation.GET_api_v1_observability_logs_stats.query.limit.null",
         "derived.operation.GET_api_v1_observability_logs_stats.query.limit.omit",
         "derived.operation.GET_api_v1_observability_logs_stats.query.limit.wrong-type",
+        "derived.operation.GET_api_v1_observability_logs_stats.query.path.above-max-length",
+        "derived.operation.GET_api_v1_observability_logs_stats.query.path.below-min-length",
+        "derived.operation.GET_api_v1_observability_logs_stats.query.path.max-length",
+        "derived.operation.GET_api_v1_observability_logs_stats.query.path.min-length",
+        "derived.operation.GET_api_v1_observability_logs_stats.query.path.null",
+        "derived.operation.GET_api_v1_observability_logs_stats.query.path.omit",
+        "derived.operation.GET_api_v1_observability_logs_stats.query.path.wrong-type",
         "derived.operation.GET_api_v1_observability_logs_stats.query.q.above-max-length",
         "derived.operation.GET_api_v1_observability_logs_stats.query.q.max-length",
         "derived.operation.GET_api_v1_observability_logs_stats.query.q.null",
@@ -8697,7 +8858,7 @@
       "runtime": [
         {
           "variant": "Pg",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#PgBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#PgBinding"
         }
       ],
       "runtimeSchemas": [],
@@ -8986,11 +9147,11 @@
       "runtime": [
         {
           "variant": "Queue",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#QueueBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#QueueBinding"
         }
       ],
       "runtimeSchemas": [
-        "openflare:snapshot-protocol/src/compute_desired.rs#QueueConsumerDesired"
+        "openflare:snapshot-protocol/src/compute_desired/worker_items.rs#QueueConsumerDesired"
       ],
       "inventory": [
         {
@@ -9441,7 +9602,7 @@
       "runtime": [
         {
           "variant": "R2",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#R2Binding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#R2Binding"
         }
       ],
       "runtimeSchemas": [],
@@ -9728,7 +9889,7 @@
       "runtime": [
         {
           "variant": "Ratelimit",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#RatelimitBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#RatelimitBinding"
         }
       ],
       "runtimeSchemas": [],
@@ -9941,7 +10102,7 @@
       "runtime": [
         {
           "variant": "Secret",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#SecretBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#SecretBinding"
         }
       ],
       "runtimeSchemas": [],
@@ -10039,7 +10200,7 @@
       "runtime": [
         {
           "variant": "SecretsStore",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#SecretsStoreBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#SecretsStoreBinding"
         }
       ],
       "runtimeSchemas": [],
@@ -10126,7 +10287,7 @@
       "runtime": [
         {
           "variant": "SendEmail",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#SendEmailBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#SendEmailBinding"
         }
       ],
       "runtimeSchemas": [],
@@ -10199,7 +10360,7 @@
       "runtime": [
         {
           "variant": "Service",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#ServiceBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#ServiceBinding"
         }
       ],
       "runtimeSchemas": [],
@@ -10370,7 +10531,7 @@
       "bindings": [],
       "runtime": [],
       "runtimeSchemas": [
-        "openflare:snapshot-protocol/src/compute_desired.rs#TailConsumerDesired"
+        "openflare:snapshot-protocol/src/compute_desired/worker_items.rs#TailConsumerDesired"
       ],
       "inventory": [
         {
@@ -10670,7 +10831,7 @@
       "runtime": [
         {
           "variant": "UnsafeEval",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#UnsafeEvalBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#UnsafeEvalBinding"
         }
       ],
       "runtimeSchemas": [],
@@ -11344,7 +11505,7 @@
       "runtime": [
         {
           "variant": "Var",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#VarBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#VarBinding"
         }
       ],
       "runtimeSchemas": [],
@@ -11454,7 +11615,7 @@
       "runtime": [
         {
           "variant": "Vectorize",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#VectorizeBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#VectorizeBinding"
         }
       ],
       "runtimeSchemas": [],
@@ -11568,7 +11729,7 @@
       "runtime": [
         {
           "variant": "VersionMetadata",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#VersionMetadataBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#VersionMetadataBinding"
         }
       ],
       "runtimeSchemas": [],
@@ -11602,7 +11763,7 @@
       "runtime": [
         {
           "variant": "WorkerLoader",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#WorkerLoaderBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#WorkerLoaderBinding"
         }
       ],
       "runtimeSchemas": [],
@@ -11739,6 +11900,11 @@
           "typed": true
         },
         {
+          "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/usage/series",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -11779,6 +11945,11 @@
           "typed": true
         },
         {
+          "key": "GET /api/v1/worker-moves/{moveId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "PATCH /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -11810,6 +11981,11 @@
         },
         {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/verify",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
         },
@@ -11858,7 +12034,7 @@
       "runtime": [
         {
           "variant": "Json",
-          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#JsonBinding"
+          "schema": "openflare:snapshot-protocol/src/compute_desired/bindings.rs#JsonBinding"
         }
       ],
       "runtimeSchemas": [
@@ -11867,9 +12043,9 @@
         "openflare:snapshot-protocol/src/compute_desired.rs#ObservabilityDesired",
         "openflare:snapshot-protocol/src/compute_desired.rs#TrafficAnalyticsDesired",
         "openflare:snapshot-protocol/src/compute_desired.rs#VersionDesired",
-        "openflare:snapshot-protocol/src/compute_desired.rs#BindingPermissions",
-        "openflare:snapshot-protocol/src/compute_desired.rs#RouteDesired",
-        "openflare:snapshot-protocol/src/compute_desired.rs#WorkerQuotas",
+        "openflare:snapshot-protocol/src/compute_desired/bindings.rs#BindingPermissions",
+        "openflare:snapshot-protocol/src/compute_desired/worker_items.rs#RouteDesired",
+        "openflare:snapshot-protocol/src/compute_desired/worker_items.rs#WorkerQuotas",
         "openflare:snapshot-protocol/src/traffic_split.rs#TrafficSplitDesired"
       ],
       "inventory": [
@@ -12158,6 +12334,11 @@
         },
         {
           "repo": "control",
+          "id": "worker-moves",
+          "source": "contract/definitions/worker-moves.v1.json"
+        },
+        {
+          "repo": "control",
           "id": "worker-traffic-splits",
           "source": "contract/definitions/worker-traffic-splits.v1.json"
         },
@@ -12259,6 +12440,10 @@
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_metrics.query.windowMs.null",
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_metrics.query.windowMs.omit",
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_metrics.query.windowMs.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_transferability.query.target.null",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_transferability.query.target.omit",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_transferability.query.target.pattern-negative",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_transferability.query.target.wrong-type",
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_usage_series.query.metric.invalid-choice",
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_usage_series.query.metric.null",
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_usage_series.query.metric.omit",
@@ -12906,6 +13091,17 @@
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_hostnames.body.hostname.null",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_hostnames.body.hostname.omit",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_hostnames.body.hostname.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.dryRun.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.dryRun.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.dryRun.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.moveId.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.moveId.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.moveId.pattern-negative",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.moveId.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.targetCellId.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.targetCellId.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.targetCellId.pattern-negative",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.targetCellId.wrong-type",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_template_deployment.body.attemptId.null",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_template_deployment.body.attemptId.omit",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_template_deployment.body.attemptId.pattern-negative",
@@ -13375,7 +13571,7 @@
       "bindings": [],
       "runtime": [],
       "runtimeSchemas": [
-        "openflare:snapshot-protocol/src/compute_desired.rs#WorkflowDesired"
+        "openflare:snapshot-protocol/src/compute_desired/worker_items.rs#WorkflowDesired"
       ],
       "inventory": [
         {

@@ -57,6 +57,7 @@ import {
 } from './retentionBatch.js'
 import { DO_PRE_DEPLOY_CONFIRMED_RESTORE_SQL } from './doPreDeploy.js'
 import { expireDoExportArtifacts } from './doExport.js'
+import { prunePlaneEvents } from './planeEvents.js'
 
 export {
   DEFAULT_RETENTION_BUDGET_MS,
@@ -274,6 +275,8 @@ export interface RetentionReport {
   buildStageLogsDeleted: number
   /** Expired never-authorized dynamic OAuth client registrations deleted. */
   oauthClientsDeleted: number
+  /** Watch events past the 24h/1M-row retention bound. */
+  eventsDeleted: number
 }
 
 /** An all-zero report. Callers that run a pass under the plane job runner
@@ -318,6 +321,7 @@ export function emptyRetentionReport(): RetentionReport {
     imageBuildsDeleted: 0,
     buildStageLogsDeleted: 0,
     oauthClientsDeleted: 0,
+    eventsDeleted: 0,
   }
 }
 
@@ -799,6 +803,7 @@ async function pruneRetentionPass(
       batched
     )
   )
+  const eventsDeleted = noteTruncated('plane_events', await prunePlaneEvents(pool, batched))
   // Finish indexing pre-upgrade publications before asset retention reads the
   // side table, so fewer rows take its envelope fallback.
   const assetBackfill = await backfillPublicationAssets(pool, {
@@ -911,6 +916,7 @@ async function pruneRetentionPass(
     imageBuildsDeleted: buildImages.imageBuildsDeleted,
     buildStageLogsDeleted: buildImages.buildStageLogsDeleted,
     oauthClientsDeleted,
+    eventsDeleted,
   }
 }
 

@@ -1152,16 +1152,6 @@
       "grandfathered": true
     },
     {
-      "code": "OF_EXTENSION_CREDENTIAL_REQUIRED",
-      "meaning": "The internal extension endpoint requires an API credential bound to an extension identity.",
-      "stability": "contract"
-    },
-    {
-      "code": "OF_EXTENSION_UNAUTHORIZED",
-      "meaning": "The bearer token is missing or is not a live extension credential.",
-      "stability": "contract"
-    },
-    {
       "code": "OF_EXISTING_TOKEN",
       "meaning": "",
       "stability": "undecided",
@@ -1174,28 +1164,28 @@
       "grandfathered": true
     },
     {
-      "code": "OF_EXTENSION_CONFIG_CONFLICT",
-      "meaning": "Extension configuration revision does not match the current database state; read the metadata again before retrying.",
+      "code": "OF_EXTENSION_API_UNSUPPORTED",
+      "meaning": "The extension declares an extensionApi major outside the range this control plane supports.",
       "stability": "contract"
     },
     {
-      "code": "OF_EXTENSION_CONFIG_FORBIDDEN",
-      "meaning": "An extension credential attempted to read configuration owned by another extension.",
+      "code": "OF_EXTENSION_CREDENTIAL_NOT_FOUND",
+      "meaning": "The named credential does not exist for the extension, or it is already revoked.",
       "stability": "contract"
     },
     {
-      "code": "OF_EXTENSION_CONFIG_MASTER_ONLY",
-      "meaning": "Extension configuration requires the master administrator credential or an owner/admin console session.",
+      "code": "OF_EXTENSION_MANIFEST_INVALID",
+      "meaning": "The extension manifest fails strict v1 validation or uses an id reserved by a core feature.",
       "stability": "contract"
     },
     {
-      "code": "OF_EXTENSION_CONFIG_NOT_FOUND",
-      "meaning": "The requested extension configuration key does not exist.",
+      "code": "OF_EXTENSION_MASTER_ONLY",
+      "meaning": "Extension inventory and credential administration require the master principal.",
       "stability": "contract"
     },
     {
-      "code": "OF_EXTENSION_CONFIG_UNAVAILABLE",
-      "meaning": "The stored extension configuration cannot be decrypted with the configured plane secrets key.",
+      "code": "OF_EXTENSION_NOT_FOUND",
+      "meaning": "The named extension is not registered.",
       "stability": "contract"
     },
     {
@@ -1799,6 +1789,11 @@
       "meaning": "",
       "stability": "undecided",
       "grandfathered": true
+    },
+    {
+      "code": "OF_INSTALLATION_ADMIN_ONLY",
+      "meaning": "Reading the installation identity requires a platform owner or administrator principal.",
+      "stability": "contract"
     },
     {
       "code": "OF_INVALID_REQUEST",
@@ -3164,6 +3159,11 @@
       "grandfathered": true
     },
     {
+      "code": "OF_WATCH_CURSOR_EXPIRED",
+      "meaning": "The watch cursor is older than the retained event range; relist and resume from the head cursor returned in the error.",
+      "stability": "contract"
+    },
+    {
       "code": "OF_WEBHOOK_RATE_LIMITED",
       "meaning": "",
       "stability": "undecided",
@@ -3193,6 +3193,26 @@
       "grandfathered": true
     },
     {
+      "code": "OF_WORKER_MOVE_BLOCKED",
+      "meaning": "A worker move was refused because the transferability report contains blockers; the error envelope carries the blockers array.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_WORKER_MOVE_IDEMPOTENCY_CONFLICT",
+      "meaning": "A client-supplied move id or Idempotency-Key was reused with a different worker, source cell, or target cell.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_WORKER_MOVE_NOT_FOUND",
+      "meaning": "No worker move exists for the requested move id.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_WORKER_MOVE_SIGNING_UNAVAILABLE",
+      "meaning": "A worker move requires a configured snapshot signing key to publish target or source desired state.",
+      "stability": "internal"
+    },
+    {
       "code": "OF_WORKER_NOT_FOUND",
       "meaning": "",
       "stability": "undecided",
@@ -3214,6 +3234,31 @@
       "meaning": "",
       "stability": "undecided",
       "grandfathered": true
+    },
+    {
+      "code": "OF_EXTENSION_CONFIG_CONFLICT",
+      "meaning": "Extension configuration revision does not match the current database state; read the metadata again before retrying.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_EXTENSION_CONFIG_FORBIDDEN",
+      "meaning": "An extension credential attempted to read configuration owned by another extension.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_EXTENSION_CONFIG_MASTER_ONLY",
+      "meaning": "Extension configuration requires the master administrator credential or an owner/admin console session.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_EXTENSION_CONFIG_NOT_FOUND",
+      "meaning": "The requested extension configuration key does not exist.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_EXTENSION_CONFIG_UNAVAILABLE",
+      "meaning": "The stored extension configuration cannot be decrypted with the configured plane secrets key.",
+      "stability": "contract"
     }
   ]
 }

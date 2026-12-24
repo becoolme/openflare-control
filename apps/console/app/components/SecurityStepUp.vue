@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 /**
  * Step-up policy (2FA step-up, #374): which management actions ask a console
  * session to confirm a second factor again, and how. Admin only; the plane
@@ -59,7 +60,7 @@ interface Draft {
 }
 
 const { principal, legacyBasicAuth, refresh: refreshAuth } = useConsoleAuth()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const categories = ref<CatalogCategory[]>([])
 const policy = ref<Policy | null>(null)
 const draft = reactive<Draft>({
@@ -281,7 +282,7 @@ onMounted(async () => {
   await refreshAuth()
   if (isAdmin.value) await loadInitial()
 })
-const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString(locale.value) : '—')
+const since = (iso: string | null) => (iso ? formatDate(iso) : '—')
 </script>
 
 <template>

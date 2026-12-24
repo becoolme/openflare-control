@@ -168,10 +168,10 @@ target tag, registry and configured CLI directory/name when they differ):
 ```sh
 docker run --rm --pull never --user 0:0 --entrypoint node \
   -v /usr/local/bin:/run/openflare-ofctl \
-  -e OPENFLARE_OFCTL_TARGET=v0.19.4 \
+  -e OPENFLARE_OFCTL_TARGET=v0.19.5 \
   -e OPENFLARE_OFCTL_MOUNT=/run/openflare-ofctl \
   -e OPENFLARE_OFCTL_DESTINATION=ofctl \
-  ghcr.io/becoolme/openflare-updater:v0.19.4 \
+  ghcr.io/becoolme/openflare-updater:v0.19.5 \
   /app/lib/ofctlRefreshHelper.mjs
 ```
 
@@ -738,13 +738,17 @@ The contract:
 If any post-checkout stage fails, the updater performs **one** best-effort
 automatic rollback:
 
-1. git checkout of the previous release tag (the rollback point captured in
+1. compare the plane schema between the previous release and the failed
+   target; a changed schema, or a failed comparison, refuses the rollback
+   with the same message the operator-triggered rollback uses and points at
+   the pre-upgrade backup;
+2. git checkout of the previous release tag (the rollback point captured in
    preflight — the **observed** running container version, not the env pin;
    upgrades refuse to start without one);
-2. external env re-pinned to the previous version, again atomically;
-3. a root one-shot restores the legacy config ownership/modes when needed,
+3. external env re-pinned to the previous version, again atomically;
+4. a root one-shot restores the legacy config ownership/modes when needed,
    then the previous release reconcile hook and requirements are validated;
-4. reconcile onto the previous images, which are immutable local tags and
+5. reconcile onto the previous images, which are immutable local tags and
    were never pruned.
 
 The job ends `FAILED` either way (the upgrade did fail), but its error text
@@ -752,6 +756,10 @@ and log state explicitly whether the rollback completed:
 
 - `rollback to vX.Y.Z requested` — services are back on the old release;
   verify health before resuming normal use;
+- `ROLLBACK REFUSED` — the plane schema changed or could not be compared, so
+  no rollback was attempted and the deployment remains at the failed target
+  state; restore the pre-upgrade backup only into a database of the matching
+  version and repair the deployment manually;
 - `ROLLBACK FAILED` — manual intervention required; the Postgres backup in
   the `updater-state` volume is the data recovery point.
 
@@ -759,9 +767,12 @@ and log state explicitly whether the rollback completed:
 
 - **Schema direction.** Plane schema changes are additive-only by project
   convention, which is what makes running the old binary on the
-  already-migrated database usually safe. A release that breaks this
-  convention must say so in its release notes — and in-panel upgrades to it
-  must not be offered.
+  already-migrated database often safe. Automatic and operator-triggered
+  rollback now refuse whenever `apps/plane/src/schema.sql` differs between
+  the two releases, or when the comparison cannot be made; the pre-upgrade
+  backup is the recovery point. A release that breaks the additive
+  convention must still say so in its release notes — and in-panel upgrades
+  to it must not be offered.
 - **Backup ≠ availability.** The pg_dump is a data recovery tool. It does
   not bring a crashed service back; only rollback or repair does.
 - **One attempt.** A rollback loop would be worse than a clear failure, so
@@ -932,7 +943,7 @@ normal in-panel update path:
 
 ```sh
 curl -fsSLO https://github.com/becoolme/openflare-control/releases/latest/download/install.sh
-bash install.sh --repair-updater
+sudo -E bash install.sh --repair-updater
 ```
 
 That download-then-run form is trust-on-first-use for `install.sh` itself
@@ -944,7 +955,7 @@ install.sh.sigstore.json --certificate-identity
 https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main
 --certificate-oidc-issuer https://token.actions.githubusercontent.com
 install.sh` with an independently obtained cosign, and only then run
-`bash install.sh --repair-updater`. See the verified bootstrap flow in
+`sudo -E bash install.sh --repair-updater`. See the verified bootstrap flow in
 [operations](operations.md#operator-cli-ofctl).
 
 The repair mode reads the existing external env, infers the Containers and
@@ -1065,16 +1076,18 @@ The updater refuses to start (with the reason shown in the UI) when:
 
 ## Operator runbook
 
-**Enable:** set `COMPOSE_PROFILES` to include `update` in
-`/var/lib/openflare/.env`, then:
+**Enable:** use the supported reconfigure path instead of editing the env file
+by hand (the installer treats `OPENFLARE_ENABLE_UPDATER` as the source of
+truth, so the next reconfigure would revert a manual `COMPOSE_PROFILES` edit):
 
 ```sh
-docker compose \
-  --project-directory /opt/openflare \
-  --env-file /var/lib/openflare/.env \
-  -f /opt/openflare/docker-compose.all-in-one.yml \
-  up -d
+sudo ofctl upgrade --enable-updater                # enable, then start an upgrade
+sudo ofctl install --reconfigure --enable-updater  # enable only
 ```
+
+`ofctl upgrade --enable-updater` also reconciles the stack; if `ofctl` is not
+installed on an older deployment, install the matching release's verified
+`ofctl` asset first (see [operations](operations.md#operator-cli-ofctl)).
 
 **Upgrade:** Console → Settings → Check for updates → review the included
 release entries when available → type the exact target version to confirm. The

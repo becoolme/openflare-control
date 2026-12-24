@@ -17,7 +17,7 @@ import { createServer, type IncomingMessage, type Server } from 'node:http'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { chromium, type Browser, type Page } from 'playwright'
-import { api, bootHarness, type Harness, signedInContext } from './harness.js'
+import { api, bootHarness, type Harness, ingestPodReport, signedInContext } from './harness.js'
 
 const run =
   !!process.env.DATABASE_URL && existsSync(join(process.cwd(), '.output/public/index.html'))
@@ -122,6 +122,7 @@ function startFakeUpdater() {
           incompleteVersion: null,
           checkedAt: state.checkedAt,
           support: { supported: true, reason: null },
+          edgeUpstreamHoldMs: 60000,
           edgeMode: { mode: state.edgeMode, baseDomain: 'edge.example.com', available: true },
           updateChannel: {
             channel: state.channel,
@@ -627,9 +628,12 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
 
   // ---------------------------------------------------------------- cells
   it('cells: endpoints save / cancel / clear, drain and activate with confirmation', async () => {
+    ingestPodReport(cell, Date.now(), [])
     const page = await openPage('/cells')
     const row = page.locator('tbody tr', { hasText: cell })
     await expect.poll(() => row.textContent()).toContain('not registered')
+    await expect.poll(() => row.textContent()).toContain('healthy')
+    expect(await row.textContent()).toContain('last report')
     const dialog = page.getByRole('dialog')
     const endpointsRow = async () =>
       (await h.pool.query('select endpoints from plane_cell_endpoints where cell_id=$1', [cell]))
@@ -645,11 +649,12 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     expect(await row.textContent()).toContain('10.8.0.12:8080')
     expect(await endpointsRow()).toEqual(['10.8.0.12:8080', '10.8.0.13:8080'])
 
-    // invalid input keeps the dialog open with the plane's error
+    // invalid input is rejected in the dialog before a mutation request
     await row.getByRole('button', { name: 'Endpoints' }).click()
     await dialog.locator('textarea').fill('http://bad/path')
     await dialog.getByRole('button', { name: 'Save' }).click()
-    await expect.poll(() => dialog.textContent()).toMatch(/Invalid endpoints/)
+    await expect.poll(() => dialog.textContent()).toContain('Line 1 is not a valid endpoint')
+    expect(await endpointsRow()).toEqual(['10.8.0.12:8080', '10.8.0.13:8080'])
 
     // cancel discards the edit
     await dialog.locator('textarea').fill('10.9.9.9:1')
@@ -676,7 +681,7 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     const cellStatus = async () =>
       (await h.pool.query('select status from plane_cells where cell_id=$1', [cell])).rows[0]
         ?.status
-    expect(await row.locator('.st').textContent()).toContain('active')
+    expect(await row.locator('td').nth(1).locator('.st').textContent()).toContain('active')
     await row.getByRole('button', { name: 'Drain' }).click()
     await expect.poll(() => confirm.textContent()).toContain(`Drain ${cell}?`)
     await confirm.getByRole('button', { name: 'Cancel' }).click()
@@ -687,7 +692,9 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     await expect.poll(() => confirm.textContent()).toContain('refuses')
     await confirm.getByRole('button', { name: 'Drain' }).click()
     await expect.poll(() => confirm.count()).toBe(0)
-    await expect.poll(() => row.locator('.st').textContent()).toContain('draining')
+    await expect
+      .poll(() => row.locator('td').nth(1).locator('.st').textContent())
+      .toContain('draining')
     expect(await cellStatus()).toBe('DRAINING')
 
     // ---- activate
@@ -695,7 +702,9 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     await expect.poll(() => confirm.textContent()).toContain(`Activate ${cell}?`)
     await confirm.getByRole('button', { name: 'Activate' }).click()
     await expect.poll(() => confirm.count()).toBe(0)
-    await expect.poll(() => row.locator('.st').textContent()).toContain('active')
+    await expect
+      .poll(() => row.locator('td').nth(1).locator('.st').textContent())
+      .toContain('active')
     expect(await cellStatus()).toBe('ACTIVE')
     await expect.poll(() => row.getByRole('button', { name: 'Drain' }).isVisible()).toBe(true)
     await page.context().close()
@@ -980,13 +989,19 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     // the shell polls the updater on mount: registry says v1.1.0 while the
     // deployment runs v1.0.0, so the Settings nav item carries the hint dot
     const page = await openPage('/workers')
-    const dot = page.locator('.upd-dot')
+    const dot = page.locator('nav.side button[data-k="Settings"] .upd-dot')
     await dot.waitFor()
     expect(await dot.getAttribute('aria-label')).toBe('Update available: v1.1.0')
     expect(await page.locator('nav.side button[data-k="Settings"] .upd-dot').count()).toBe(1)
-    // the dot sits on the Settings nav row, whose popover leads to the page
+    // the dot sits on the Settings nav row and on the General entry inside
+    // its popover, which leads to the page
     await page.locator('nav.side button[data-k="Settings"]').click()
-    await page.locator('nav.side .nv-pop a[data-k="General"]').click()
+    const general = page.locator('nav.side .nv-pop a[data-k="General"]')
+    expect(await general.locator('.upd-dot').count()).toBe(1)
+    expect(await general.locator('.upd-dot').getAttribute('aria-label')).toBe(
+      'Update available: v1.1.0'
+    )
+    await general.click()
     await expect.poll(() => new URL(page.url()).pathname).toBe('/settings')
     await page.context().close()
   }, 30_000)
@@ -1042,6 +1057,11 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
       await expect.poll(() => updater.state.channel).toBe('stable')
 
       // ---- upgrade confirmation: cancel, then exact-match gate
+      // Sticky error toasts (the harness plane has no runtime settings store,
+      // so /system/settings answers 503) sit bottom-centre, where the taller
+      // confirm dialog now puts its footer; clear them before the dialog opens.
+      for (const close of await page.locator('.toasts .toast.err .x').all()) await close.click()
+      await expect.poll(() => page.locator('.toasts .toast.err').count()).toBe(0)
       await page.getByRole('button', { name: 'Upgrade to v1.1.0' }).click()
       const dlg = page.getByRole('alertdialog', { name: 'Upgrade platform' })
       await expect.poll(() => dlg.textContent()).toContain('Upgrade platform to v1.1.0?')
@@ -1086,7 +1106,7 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
       // ---- job polling: running(runtime) with tenant-impact badge, then succeeded
       const jobCard = page.locator('.update-job')
       await expect.poll(() => jobCard.textContent(), { timeout: 15_000 }).toContain(jobId)
-      await expect.poll(() => jobCard.textContent(), { timeout: 10_000 }).toContain('RUNNING')
+      await expect.poll(() => jobCard.textContent(), { timeout: 10_000 }).toContain('Running')
       await jobCard.locator('.job-spin').first().waitFor({ state: 'visible', timeout: 10_000 })
       if (process.env.PU_SHOT)
         await page
@@ -1094,8 +1114,8 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
           .screenshot({ path: `${process.env.PU_SHOT}-running.png` })
       await expect
         .poll(() => jobCard.textContent(), { timeout: 15_000 })
-        .toMatch(/SUCCEEDED|tenant traffic interruption window/)
-      await expect.poll(() => jobCard.textContent(), { timeout: 15_000 }).toContain('SUCCEEDED')
+        .toMatch(/Succeeded|tenant traffic interruption window/)
+      await expect.poll(() => jobCard.textContent(), { timeout: 15_000 }).toContain('Succeeded')
       expect(await jobCard.locator('.job-spin').count()).toBe(0)
       expect(updater.state.job!.polls).toBeGreaterThanOrEqual(5)
       expect(await jobCard.textContent()).toContain('Upgraded to v1.1.0')
@@ -1177,9 +1197,9 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     await expect
       .poll(() => edge.textContent(), { timeout: 15_000 })
       .toContain('switching to dns-only')
-    await expect.poll(() => edge.textContent(), { timeout: 10_000 }).toContain('RUNNING')
+    await expect.poll(() => edge.textContent(), { timeout: 10_000 }).toContain('Running')
     await edge.locator('.job-spin').first().waitFor({ state: 'visible', timeout: 10_000 })
-    await expect.poll(() => edge.textContent(), { timeout: 15_000 }).toContain('SUCCEEDED')
+    await expect.poll(() => edge.textContent(), { timeout: 15_000 }).toContain('Succeeded')
     expect(await edge.locator('.job-spin').count()).toBe(0)
     expect(await edge.textContent()).toContain('edge mode is now dns-only')
     // the completion toast names the edge switch — a platform-upgrade toast

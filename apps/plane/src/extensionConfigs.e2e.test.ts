@@ -76,29 +76,13 @@ maybe('extension configuration e2e', () => {
   }
 
   async function createExtensionKey(extensionId: string): Promise<string> {
-    const res = await response('POST', '/api/v1/api-keys', {
+    const res = await response('POST', `/api/v1/system/extensions/${extensionId}/credentials`, {
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        label: `${extensionId} credential`,
-        scopes: ['system:read'],
-        extensionId,
-      }),
+      body: JSON.stringify({ label: `${extensionId} credential`, scopes: ['system:read'] }),
     })
     expect(res.status, JSON.stringify(res.body)).toBe(201)
-    const keyId = res.body.data.key.id as string
-    expect(res.body.data.key.extensionId).toBe(extensionId)
-    const listed = await response('GET', '/api/v1/api-keys')
-    expect(listed.status).toBe(200)
-    expect(
-      listed.body.data.keys.find((candidate: any) => candidate.id === keyId)?.extensionId
-    ).toBe(extensionId)
-    const patched = await response('PATCH', `/api/v1/api-keys/${keyId}`, {
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ label: `${extensionId} credential (renamed)` }),
-    })
-    expect(patched.status, JSON.stringify(patched.body)).toBe(200)
-    expect(patched.body.data.key.extensionId).toBe(extensionId)
-    return res.body.data.key.token as string
+    expect(res.body.data.credential.extensionId).toBe(extensionId)
+    return res.body.data.credential.token as string
   }
 
   async function putConfig(
@@ -373,7 +357,6 @@ maybe('extension configuration e2e', () => {
     })
     expect(created.status).toBe(201)
     const denied = await internalConfig(created.body.data.key.token)
-    expect(denied.status).toBe(403)
-    expect(denied.body.error.code).toBe('OF_EXTENSION_CREDENTIAL_REQUIRED')
+    expect(denied.status).toBe(401)
   })
 })

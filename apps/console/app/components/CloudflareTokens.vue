@@ -98,6 +98,9 @@ async function remove(id: string) {
             >{{ t('cf.audit') }}</NuxtLink
           >
           <template v-if="confirmId === item.id">
+            <p class="cf-warn cf-disconnect-warn" role="alert">
+              {{ t('cf.disconnectWarning', { name: item.name }) }}
+            </p>
             <UiButton
               type="button"
               size="sm"
@@ -175,6 +178,10 @@ async function remove(id: string) {
 }
 .cf-warn {
   color: var(--warn);
+}
+.cf-disconnect-warn {
+  flex-basis: 100%;
+  margin: 0;
 }
 p {
   margin: 0 0 6px;

@@ -206,6 +206,16 @@ describe('cell_silent', () => {
     ts,
     value: 1,
   })
+  const window = (cell: string, ts: number, windowMs: number): Point => ({
+    metric: 'report_window_ms',
+    kind: 'gauge',
+    labels: { cell },
+    ts,
+    value: windowMs,
+  })
+  const writeReport = (cell: string, ts: number, windowMs: number) => {
+    store.write('cell', [report(cell, ts), window(cell, ts, windowMs)])
+  }
 
   it('fires after 4 report periods of silence, only for registered cells', async () => {
     store.write('cell', [report('c1', NOW - 14 * MIN), report('c1', NOW - 12 * MIN)])
@@ -224,6 +234,14 @@ describe('cell_silent', () => {
   it('uses 60s as the period when there is only one sample', async () => {
     store.write('cell', [report('c1', NOW - 4 * MIN)])
     expect(await evaluate(NOW, ['c1'])).toHaveLength(1)
+  })
+
+  it('uses the report window as the period when ingest recorded one', async () => {
+    writeReport('c1', NOW - 100_000, 30_000)
+    writeReport('c2', NOW - 80_000, 30_000)
+    const events = await evaluate(NOW, ['c1', 'c2'])
+    expect(events.map((e) => e.subject)).toEqual(['cell:c1'])
+    expect(events[0]?.detail).toMatchObject({ periodMs: 30_000 })
   })
 })
 

@@ -394,7 +394,17 @@ describe('ResourceMetricHistory keyboard inspection', () => {
     keydown(plot.element, 'ArrowLeft')
     await nextTick()
     expect(w.get('.rh-tip').text()).toContain('30 B')
-    expect(live.text()).toContain('2026-01-01 00:02:00 UTC')
+    // Local wall-clock rendering in the active locale — the chart time-zone
+    // policy is local time, never UTC.
+    const expectedTime = new Intl.DateTimeFormat('en', {
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      second: '2-digit',
+    }).format(base + 2 * 60_000)
+    expect(live.text()).toContain(expectedTime)
     expect(live.text()).toContain('30 B')
     keydown(plot.element, 'ArrowLeft')
     await nextTick()
@@ -1000,7 +1010,7 @@ describe('command palette keyboard interaction', () => {
     cellRefs.cells.value = [{ cellId: 'cell-1', status: 'DRAINING' }]
     const draining = mount(TopBar, { attachTo: document.body, props: { crumbs: [] } })
     expect(draining.get('[data-test="cell-status"]').text()).toContain('draining')
-    expect(draining.get('[data-test="cell-status"]').classes()).toContain('err')
+    expect(draining.get('[data-test="cell-status"]').classes()).toContain('warn')
     draining.unmount()
 
     cellRefs.cells.value = [{ cellId: 'cell-1' }]

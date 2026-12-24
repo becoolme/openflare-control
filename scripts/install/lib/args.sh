@@ -171,8 +171,9 @@ backup, staged rollout, digest recording, and rollback semantics apply. There
 is no force-reinstall flag; disaster recovery means backing up first and then
 deliberately moving/removing the existing env file before a fresh install.
 
-Operator subcommands are forwarded to ofctl: status, start, stop, restart,
-logs, upgrade, rollback, uninstall, doctor and repair-updater.
+Operator subcommands are forwarded to ofctl: install, status, doctor, start,
+stop, restart, logs, upgrade, rollback, config, backup, restore,
+repair-updater and uninstall.
 USAGE
 }
 

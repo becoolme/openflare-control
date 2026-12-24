@@ -120,9 +120,21 @@
     "expect": "all-discovered-references-resolve"
   },
   {
+    "id": "resource.events.references",
+    "layer": "resource-catalog",
+    "resource": "events",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
     "id": "resource.extension-configs.references",
     "layer": "resource-catalog",
     "resource": "extension-configs",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.extensions.references",
+    "layer": "resource-catalog",
+    "resource": "extensions",
     "expect": "all-discovered-references-resolve"
   },
   {

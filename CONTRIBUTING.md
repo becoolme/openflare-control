@@ -43,6 +43,7 @@ Requirements for a change:
 - **Manifests.** Anything under `deploy/k8s` must render in template mode and
   must not contain real addresses, secrets or registry names:
   `pnpm run check:sanitized` fails on private host addresses, cell tokens,
-  private keys or product-brand references.
+  private keys or product-brand references in `deploy/`, and on internal
+  verification host names or agent working notes anywhere in the public tree.
 
 Security issues: see [SECURITY.md](SECURITY.md); do not open a public issue.

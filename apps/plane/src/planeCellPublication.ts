@@ -1,6 +1,7 @@
 import type { PoolClient } from 'pg'
 import { OfControlError, type OfStorePublication } from 'openflare-control'
 import { mapPublication, type Row } from './storeRows.js'
+import { appendPlaneEvent } from './planeEvents.js'
 
 interface AssetManifestPin {
   readonly teamId: string
@@ -180,6 +181,19 @@ export async function createPlaneCellPublication(
       [pub.id, manifestPins.map((pin) => pin.teamId), manifestPins.map((pin) => pin.digest)]
     )
   }
+  await appendPlaneEvent(client, {
+    kind: 'publication.created',
+    resourceKind: 'publication',
+    resourceId: `${pub.cellId}:${pub.revision}`,
+    payload: {
+      cellId: pub.cellId,
+      revision: pub.revision,
+      publicationId: pub.id,
+      cause: input.cause,
+      workerId: input.workerId ?? null,
+      versionId: input.versionId ?? null,
+    },
+  })
   return {
     id: pub.id,
     cellId: pub.cellId,

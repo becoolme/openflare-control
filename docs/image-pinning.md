@@ -309,10 +309,10 @@ for the refresh branch and pull request, and revokes it when the job ends.
 | `node:24-bookworm-slim`                   | `sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202` |
 | `node:26-bookworm-slim`                   | `sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214` |
 | `python:3.10-slim`                        | `sha256:6ff506466f8b1e981719b468cc0023b8ef000b983cdec0eafe119d01f379e31d` |
-| `python:3.11-slim`                        | `sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb74b9d3c5164cf017849cf` |
-| `python:3.12-slim`                        | `sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14` |
-| `python:3.13-slim`                        | `sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534` |
-| `python:3.14-slim`                        | `sha256:f184ac0582d6fbb935f7398493e0e2dc0a378afb0ee0ce9fe9cf42529e419f76` |
+| `python:3.11-slim`                        | `sha256:460ebf263e489b10d56154d7e3f4380623a3dbbb28c1c71d49a0a9766864801d` |
+| `python:3.12-slim`                        | `sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76` |
+| `python:3.13-slim`                        | `sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f` |
+| `python:3.14-slim`                        | `sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0` |
 | `python:3.9-slim`                         | `sha256:2d97f6910b16bd338d3060f261f53f144965f755599aab1acda1e13cf1731b1b` |
 
 ## Updating a third-party image pin
@@ -416,7 +416,7 @@ implemented end to end:
      ofctl
    ```
 
-   The documented one-liner `curl -fsSL .../releases/latest/download/install | sh`
+   The documented one-liner `curl -fsSL .../releases/latest/download/install | sudo -E sh`
    is trust-on-first-use for the bootstrap script itself: it executes over
    TLS before the checks above can run, because the verification logic is
    part of the payload being executed, and `latest` moves at publish time.
@@ -432,7 +432,7 @@ implemented end to end:
      --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main \
      --certificate-oidc-issuer https://token.actions.githubusercontent.com \
      install
-   OPENFLARE_VERSION=$tag sh install
+   OPENFLARE_VERSION=$tag sudo -E sh install
    ```
 
    The workflow signs only when dispatched from the default branch after
