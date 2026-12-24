@@ -213,7 +213,11 @@ Compose service name uppercased with dashes replaced by underscores (for
 example `OPENFLARE_OF_HOST_MEMORY`). Supply the override in the environment or
 a `--config FILE` answer file before install/reconfigure, or change it later
 with `ofctl config set KEY VALUE`; the installer persists it in `.env` and
-Compose recreates the affected service. The defaults are:
+Compose recreates the affected service. A CPU or memory value of `0` means no
+limit. `of-host` defaults to `0` for both: it runs every tenant Worker and
+Durable Object, so a container memory cap would OOM-kill all tenants at once
+while the host still has free memory. Set `OPENFLARE_OF_HOST_CPUS` and
+`OPENFLARE_OF_HOST_MEMORY` to cap it on a shared host. The defaults are:
 
 | Service | CPUs (`_CPUS`) | Memory (`_MEMORY`) | PIDs (`_PIDS_LIMIT`) |
 | --- | --- | --- | --- |
@@ -227,7 +231,7 @@ Compose recreates the affected service. The defaults are:
 | `storage-init` | `0.5` | `256M` | `128` |
 | `updater` | `1.0` | `512M` | `256` |
 | `cell-init` | `0.5` | `512M` | `256` |
-| `of-host` | `2.0` | `2G` | `1024` |
+| `of-host` | `0` (no limit) | `0` (no limit) | `1024` |
 | `cell-controller` | `1.0` | `512M` | `512` |
 | `plane-loopback` | `0.25` | `64M` | `64` |
 | `of-provider` | `1.0` | `512M` | `512` |

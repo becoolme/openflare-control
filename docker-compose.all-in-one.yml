@@ -816,9 +816,13 @@ services:
   of-host:
     deploy:
       resources:
+        # CPU and memory are unlimited by default ("0" means no limit):
+        # of-host runs every tenant Worker and Durable Object, so a container
+        # OOM kill takes all tenants down at once. Set
+        # OPENFLARE_OF_HOST_{CPUS,MEMORY} to cap it on shared hosts.
         limits:
-          cpus: '${OPENFLARE_OF_HOST_CPUS:-2.0}'
-          memory: '${OPENFLARE_OF_HOST_MEMORY:-2G}'
+          cpus: '${OPENFLARE_OF_HOST_CPUS:-0}'
+          memory: '${OPENFLARE_OF_HOST_MEMORY:-0}'
           pids: ${OPENFLARE_OF_HOST_PIDS_LIMIT:-1024}
     <<: *of-cell
     image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-host:${OPENFLARE_IMAGE_TAG:-v0.19.5}

@@ -2874,7 +2874,10 @@ test_env_rendering() {
   assert_content_line "$content" 'OPENFLARE_PLANE_PIDS_LIMIT=512' || return 1
   assert_content_line "$content" 'OPENFLARE_POSTGRES_CPUS=1.0' || return 1
   assert_content_line "$content" 'OPENFLARE_POSTGRES_MEMORY=1G' || return 1
-  assert_content_line "$content" 'OPENFLARE_OF_HOST_MEMORY=2G' || return 1
+  # of-host runs every tenant; its CPU and memory are unlimited by default.
+  assert_content_line "$content" 'OPENFLARE_OF_HOST_CPUS=0' || return 1
+  assert_content_line "$content" 'OPENFLARE_OF_HOST_MEMORY=0' || return 1
+  assert_content_line "$content" 'OPENFLARE_OF_HOST_PIDS_LIMIT=1024' || return 1
   assert_content_line "$content" 'OPENFLARE_OF_CONTAINER_AGENT_MEMORY=512M' || return 1
   assert_content_line "$content" "OPENFLARE_BACKUP_AGE_RECIPIENTS=''" || return 1
   assert_content_line "$content" 'OPENFLARE_BACKUP_ALLOW_PLAINTEXT=0' || return 1
@@ -2952,13 +2955,31 @@ test_env_rendering() {
   assert_content_line "$content" 'OPENFLARE_PLANE_MEMORY=2G' || return 1
   assert_content_line "$content" 'OPENFLARE_PLANE_PIDS_LIMIT=1024' || return 1
   OPENFLARE_PLANE_MEMORY=bad
-  expect_failure_with 'OPENFLARE_PLANE_MEMORY must be a Docker byte limit' render_env_content || return 1
+  expect_failure_with 'OPENFLARE_PLANE_MEMORY must be 0 (no limit) or a Docker byte limit' render_env_content || return 1
   OPENFLARE_PLANE_MEMORY=2G
   OPENFLARE_PLANE_PIDS_LIMIT=16
   expect_failure_with 'OPENFLARE_PLANE_PIDS_LIMIT must be between 32 and 65536' render_env_content || return 1
   OPENFLARE_PLANE_PIDS_LIMIT=1024
+  OPENFLARE_PLANE_CPUS=0.0
+  expect_failure_with 'OPENFLARE_PLANE_CPUS must be 0 (no limit) or a positive decimal' render_env_content || return 1
+  OPENFLARE_PLANE_MEMORY=0M
+  OPENFLARE_PLANE_CPUS=1.5
+  expect_failure_with 'OPENFLARE_PLANE_MEMORY must be 0 (no limit) or a Docker byte limit' render_env_content || return 1
+  # An explicit 0 lifts the CPU or memory limit on any service.
   OPENFLARE_PLANE_CPUS=0
-  expect_failure_with 'OPENFLARE_PLANE_CPUS must be a positive decimal' render_env_content || return 1
+  OPENFLARE_PLANE_MEMORY=0
+  content=$(render_env_content)
+  assert_content_line "$content" 'OPENFLARE_PLANE_CPUS=0' || return 1
+  assert_content_line "$content" 'OPENFLARE_PLANE_MEMORY=0' || return 1
+  # Operators on shared hosts can still cap of-host explicitly.
+  local saved_of_host_cpus=${OPENFLARE_OF_HOST_CPUS-} saved_of_host_memory=${OPENFLARE_OF_HOST_MEMORY-}
+  OPENFLARE_OF_HOST_CPUS=3.5
+  OPENFLARE_OF_HOST_MEMORY=6G
+  content=$(render_env_content)
+  assert_content_line "$content" 'OPENFLARE_OF_HOST_CPUS=3.5' || return 1
+  assert_content_line "$content" 'OPENFLARE_OF_HOST_MEMORY=6G' || return 1
+  OPENFLARE_OF_HOST_CPUS=$saved_of_host_cpus
+  OPENFLARE_OF_HOST_MEMORY=$saved_of_host_memory
   OPENFLARE_PLANE_CPUS=$saved_plane_cpus
   OPENFLARE_PLANE_MEMORY=$saved_plane_memory
   OPENFLARE_PLANE_PIDS_LIMIT=$saved_plane_pids

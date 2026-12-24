@@ -528,11 +528,11 @@
     },
     "OPENFLARE_OF_HOST_CPUS": {
       "source": "default",
-      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+      "reason": "Compose falls back to 0 (no limit), the same value a fresh install writes; absent keeps of-host uncapped."
     },
     "OPENFLARE_OF_HOST_MEMORY": {
       "source": "default",
-      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+      "reason": "Compose falls back to 0 (no limit), the same value a fresh install writes; absent keeps of-host uncapped."
     },
     "OPENFLARE_OF_HOST_PIDS_LIMIT": {
       "source": "default",

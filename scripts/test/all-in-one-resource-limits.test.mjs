@@ -184,20 +184,26 @@ test(
       return Number(match[1]) * multiplier
     }
     const gib = 1024 ** 3
+    // of-host runs every tenant Worker and Durable Object: Compose omits its
+    // zero CPU and memory defaults so a container OOM kill cannot take every
+    // tenant down while the host still has free memory.
+    const uncapped = new Set(['of-host'])
     for (const [name, service] of Object.entries(model.services)) {
       const limits = service.deploy?.resources?.limits
       assert.ok(limits, `${name} lost its resource limits in the rendered model`)
+      assert.ok(Number(limits.pids) >= 32, `${name} pids limit`)
+      if (uncapped.has(name)) continue
       assert.ok(Number(limits.cpus) > 0, `${name} cpus limit`)
       assert.ok(memoryBytes(limits.memory) > 0, `${name} memory limit`)
-      assert.ok(Number(limits.pids) >= 32, `${name} pids limit`)
     }
     assert.equal(Number(model.services.plane.deploy.resources.limits.cpus), 2.5)
     assert.equal(memoryBytes(model.services.plane.deploy.resources.limits.memory), 3 * gib)
     assert.equal(Number(model.services.plane.deploy.resources.limits.pids), 1024)
     assert.equal(Number(model.services.postgres.deploy.resources.limits.cpus), 1)
     assert.equal(memoryBytes(model.services.postgres.deploy.resources.limits.memory), gib)
-    assert.equal(Number(model.services['of-host'].deploy.resources.limits.cpus), 2)
-    assert.equal(memoryBytes(model.services['of-host'].deploy.resources.limits.memory), 2 * gib)
+    assert.equal(model.services['of-host'].deploy.resources.limits.cpus, undefined)
+    assert.equal(model.services['of-host'].deploy.resources.limits.memory, undefined)
+    assert.equal(Number(model.services['of-host'].deploy.resources.limits.pids), 1024)
     assert.equal(Number(model.services['git-runner'].deploy.resources.limits.pids), 256)
   }
 )

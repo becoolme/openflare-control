@@ -197,35 +197,40 @@ validate_service_limits_inputs_or_die() {
     memory=${!memory_var:-$default_memory}
     pids=${!pids_var:-$default_pids}
 
-    [[ $cpus =~ ^([1-9][0-9]*(\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)$ ]] || \
-      die_input 'E_RESOURCE_LIMIT_INPUT' "$cpus_var must be a positive decimal CPU count"
-    if [[ $cpus == *.* ]]; then
-      cpus_whole=${cpus%%.*}
-      cpus_fraction=${cpus#*.}
-    else
-      cpus_whole=$cpus
-      cpus_fraction=''
+    # "0" disables the CPU or memory limit; Compose omits a zero limit.
+    if [[ $cpus != 0 ]]; then
+      [[ $cpus =~ ^([1-9][0-9]*(\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)$ ]] || \
+        die_input 'E_RESOURCE_LIMIT_INPUT' "$cpus_var must be 0 (no limit) or a positive decimal CPU count"
+      if [[ $cpus == *.* ]]; then
+        cpus_whole=${cpus%%.*}
+        cpus_fraction=${cpus#*.}
+      else
+        cpus_whole=$cpus
+        cpus_fraction=''
+      fi
+      # A three-digit whole part is already above 64; reject before arithmetic
+      # so an absurd digit count cannot overflow the shell integer.
+      ((${#cpus_whole} <= 2)) || \
+        die_input 'E_RESOURCE_LIMIT_INPUT' "$cpus_var must be no greater than 64"
+      ((10#$cpus_whole < 64)) || \
+        { ((10#$cpus_whole == 64)) && [[ $cpus_fraction != *[1-9]* ]]; } || \
+        die_input 'E_RESOURCE_LIMIT_INPUT' "$cpus_var must be no greater than 64"
     fi
-    # A three-digit whole part is already above 64; reject before arithmetic
-    # so an absurd digit count cannot overflow the shell integer.
-    ((${#cpus_whole} <= 2)) || \
-      die_input 'E_RESOURCE_LIMIT_INPUT' "$cpus_var must be no greater than 64"
-    ((10#$cpus_whole < 64)) || \
-      { ((10#$cpus_whole == 64)) && [[ $cpus_fraction != *[1-9]* ]]; } || \
-      die_input 'E_RESOURCE_LIMIT_INPUT' "$cpus_var must be no greater than 64"
 
-    [[ $memory =~ ^[1-9][0-9]*[bkmgBKMG]$ ]] || \
-      die_input 'E_RESOURCE_LIMIT_INPUT' "$memory_var must be a Docker byte limit such as 512M or 1G"
-    memory_number=${memory%?}
-    memory_suffix=${memory: -1}
-    case $memory_suffix in
-      b|B) memory_max_bytes=$((64 * 1024 * 1024 * 1024)) ;;
-      k|K) memory_max_bytes=$((64 * 1024 * 1024)) ;;
-      m|M) memory_max_bytes=$((64 * 1024)) ;;
-      g|G) memory_max_bytes=64 ;;
-    esac
-    ((${#memory_number} <= 11)) && ((10#$memory_number <= memory_max_bytes)) || \
-      die_input 'E_RESOURCE_LIMIT_INPUT' "$memory_var must be no greater than 64G"
+    if [[ $memory != 0 ]]; then
+      [[ $memory =~ ^[1-9][0-9]*[bkmgBKMG]$ ]] || \
+        die_input 'E_RESOURCE_LIMIT_INPUT' "$memory_var must be 0 (no limit) or a Docker byte limit such as 512M or 1G"
+      memory_number=${memory%?}
+      memory_suffix=${memory: -1}
+      case $memory_suffix in
+        b|B) memory_max_bytes=$((64 * 1024 * 1024 * 1024)) ;;
+        k|K) memory_max_bytes=$((64 * 1024 * 1024)) ;;
+        m|M) memory_max_bytes=$((64 * 1024)) ;;
+        g|G) memory_max_bytes=64 ;;
+      esac
+      ((${#memory_number} <= 11)) && ((10#$memory_number <= memory_max_bytes)) || \
+        die_input 'E_RESOURCE_LIMIT_INPUT' "$memory_var must be no greater than 64G"
+    fi
 
     [[ $pids =~ ^[1-9][0-9]{0,4}$ ]] || \
       die_input 'E_RESOURCE_LIMIT_INPUT' "$pids_var must be a positive integer process limit"

@@ -106,7 +106,11 @@ Compose service name uppercased with dashes replaced by underscores. For
 example `OPENFLARE_PLANE_MEMORY=2G` raises the plane to 2 GiB and
 `OPENFLARE_OF_HOST_PIDS_LIMIT=1024` changes the runtime process limit. The
 defaults are deliberately conservative so one runaway service cannot starve
-the host:
+the host. A CPU or memory value of `0` means no limit; `of-host` defaults to
+`0` for both because it runs every tenant Worker and Durable Object, and a
+container memory cap would OOM-kill all tenants at once while the host still
+has free memory. Set `OPENFLARE_OF_HOST_MEMORY` (for example `6G`) to cap it
+on a shared host:
 
 | Service | CPUs | Memory | PIDs |
 | --- | --- | --- | --- |
@@ -120,7 +124,7 @@ the host:
 | `storage-init` | `0.5` | `256M` | `128` |
 | `updater` | `1.0` | `512M` | `256` |
 | `cell-init` | `0.5` | `512M` | `256` |
-| `of-host` | `2.0` | `2G` | `1024` |
+| `of-host` | `0` (no limit) | `0` (no limit) | `1024` |
 | `cell-controller` | `1.0` | `512M` | `512` |
 | `plane-loopback` | `0.25` | `64M` | `64` |
 | `of-provider` | `1.0` | `512M` | `512` |
