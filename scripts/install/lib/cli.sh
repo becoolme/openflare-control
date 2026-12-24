@@ -1090,22 +1090,6 @@ ofctl_cmd_ext_config() {
   esac
 }
 
-ofctl_cmd_ext() {
-  ofctl_parse_options "$@"
-  set -- "${OFCTL_ARGS[@]}"
-  (($#)) || die_usage 'E_CLI' 'ext requires a subcommand: config'
-  local subcommand=$1
-  shift
-  case $subcommand in
-    config)
-      ofctl_cmd_ext_config "$@"
-      ;;
-    *)
-      die_usage 'E_CLI' "unknown ext subcommand: $subcommand (use config)"
-      ;;
-  esac
-}
-
 # Copy the artifact out of the read-only plane mount and verify the bytes
 # against the digest the backup job recorded. The sidecar is regenerated from
 # the verified local file, never trusted from the same volume.
@@ -2331,13 +2315,19 @@ process.stdin.on("end", () => {
 ofctl_cmd_ext() {
   ofctl_parse_options "$@"
   set -- "${OFCTL_ARGS[@]}"
-  (($#)) || die_usage 'E_CLI' 'ext requires list, install, upgrade or remove'
+  (($#)) || die_usage 'E_CLI' 'ext requires list, install, upgrade, remove or config'
   local subcommand=$1
   shift
   case $subcommand in
+    config)
+      ofctl_cmd_ext_config "$@"
+      return
+      ;;
     list) ;;
     install|upgrade|remove) ;;
-    *) die_usage 'E_CLI' 'ext requires list, install, upgrade or remove' ;;
+    *)
+      die_usage 'E_CLI' "unknown ext subcommand: $subcommand (use list, install, upgrade, remove or config)"
+      ;;
   esac
 
   local id='' image='' scopes_csv='' registry_username='' registry_password_stdin=0 registry_server=''

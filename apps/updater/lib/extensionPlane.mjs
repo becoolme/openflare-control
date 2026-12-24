@@ -119,19 +119,30 @@ function extensionListFromBody(body) {
   return list
 }
 
+/** Label the updater gives every credential it mints, so a failed install can
+ *  find and revoke a credential whose create response it never received. */
+export function updaterCredentialLabel(id) {
+  return `updater:ext-${id}`
+}
+
+function planeErrorCode(error) {
+  return error instanceof ExtensionPlaneError ? (error.code ?? null) : null
+}
+
 /** Plane extension administration adapter. The route paths live in one place
- *  so the updater follows the plane's extension credential API contract. */
+ *  so the updater follows the plane's extension API contract
+ *  (apps/plane/src/admin/extensions.ts). */
 export function createPlaneExtensionAdmin({ request }) {
-  return {
+  const base = (id) => `/api/v1/system/extensions/${encodeURIComponent(id)}`
+  const admin = {
     async createCredential({ id, scopes }) {
-      const { body } = await request('POST', '/api/v1/system/extensions/credentials', {
-        extensionId: id,
+      const { body } = await request('POST', `${base(id)}/credentials`, {
+        label: updaterCredentialLabel(id),
         scopes,
       })
-      const credential = body?.data?.credential ?? body?.data?.key ?? body?.data
-      const token =
-        credential?.token ?? credential?.credential ?? credential?.key ?? credential?.secret
-      const credentialId = credential?.id ?? body?.data?.id ?? credential?.credentialId
+      const credential = body?.data?.credential
+      const token = credential?.token
+      const credentialId = credential?.id
       if (typeof token !== 'string' || token.length === 0) {
         throw new ExtensionPlaneError('plane returned no extension credential token')
       }
@@ -141,46 +152,98 @@ export function createPlaneExtensionAdmin({ request }) {
       return { token, credentialId }
     },
 
+    /** Revoke one credential. Only the plane's own "not found or already
+     *  revoked" answer is idempotent: any other 404 (a route that moved, a
+     *  proxy) is an error, so a live key is never reported as revoked. */
     async revokeCredential({ credentialId, id }) {
       try {
-        await request(
-          'DELETE',
-          `/api/v1/system/extensions/credentials/${encodeURIComponent(credentialId)}`,
-          { extensionId: id, credentialId }
-        )
+        await request('DELETE', `${base(id)}/credentials/${encodeURIComponent(credentialId)}`)
       } catch (error) {
-        if (error instanceof ExtensionPlaneError && error.status === 404) return false
+        if (planeErrorCode(error) === 'OF_EXTENSION_CREDENTIAL_NOT_FOUND') return false
         throw error
       }
       return true
     },
 
+    async listCredentials({ id }) {
+      const { body } = await request('GET', `${base(id)}/credentials`)
+      const list = body?.data?.credentials
+      if (!Array.isArray(list)) {
+        throw new ExtensionPlaneError('plane extension credential list response is malformed')
+      }
+      return list
+    },
+
+    /** Revoke every live credential this updater minted for `id`. Used when a
+     *  create call may have committed without the updater seeing its answer. */
+    async revokeUpdaterCredentials({ id }) {
+      const label = updaterCredentialLabel(id)
+      let revoked = 0
+      for (const credential of await admin.listCredentials({ id })) {
+        if (credential?.label !== label || credential?.revoked === true) continue
+        if (typeof credential.id !== 'string') continue
+        if (await admin.revokeCredential({ credentialId: credential.id, id })) revoked++
+      }
+      return revoked
+    },
+
+    /** Deregister the extension and revoke all of its credentials in one plane
+     *  transaction. Stored config values are kept. */
+    async deregister({ id }) {
+      try {
+        const { body } = await request('DELETE', base(id))
+        return body?.data ?? { deregistered: true }
+      } catch (error) {
+        if (planeErrorCode(error) === 'OF_EXTENSION_NOT_FOUND') {
+          return { deregistered: false, credentialsRevoked: 0 }
+        }
+        throw error
+      }
+    },
+
     async listExtensions() {
-      const { body } = await request('GET', '/api/v1/system/extensions')
-      return extensionListFromBody(body)
+      const all = []
+      let cursor = null
+      for (let page = 0; page < 100; page++) {
+        const query = `?limit=500${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`
+        const { body } = await request('GET', `/api/v1/system/extensions${query}`)
+        all.push(...extensionListFromBody(body))
+        cursor = body?.data?.hasMore ? body?.data?.nextCursor : null
+        if (typeof cursor !== 'string' || cursor.length === 0) break
+      }
+      return all
+    },
+
+    async getExtension({ id }) {
+      return (await admin.listExtensions()).find((entry) => entry?.id === id) ?? null
     },
   }
+  return admin
 }
 
+/** A registration is fresh when the plane saw the extension after `since`,
+ *  the plane's own `lastSeenAt` read once the previous container had stopped.
+ *  Both timestamps come from the plane's clock; `registeredAt` is not used
+ *  because the plane keeps it across re-registrations. */
 function registrationFresh(entry, since) {
   if (!since) return true
-  const timestamps = [
-    entry?.registeredAt ?? entry?.registered_at,
-    entry?.lastSeenAt ?? entry?.last_seen_at,
-  ]
-    .filter((value) => value !== null && value !== undefined && value !== '')
-    .map((value) => Date.parse(String(value)))
-    .filter((value) => Number.isFinite(value))
-  if (timestamps.length === 0) return true
+  const seen = Date.parse(String(entry?.lastSeenAt ?? ''))
   const floor = Date.parse(since)
   if (!Number.isFinite(floor)) return true
-  return timestamps.some((value) => value >= floor)
+  return Number.isFinite(seen) && seen > floor
 }
 
-/** Wait for the extension to show up healthy. For an upgrade, pass `since`
- *  (the timestamp taken immediately before recreating the service) so an old
- *  healthy registration for the same id cannot satisfy the wait before the
- *  replacement container has registered. */
+/** The plane's `lastSeenAt` for `id`, or null when it has never registered. */
+export async function planeLastSeen(planeAdmin, id) {
+  const entry = await planeAdmin.getExtension({ id })
+  const value = entry?.lastSeenAt
+  return typeof value === 'string' && value.length > 0 ? value : null
+}
+
+/** Wait for the extension to show up healthy. Pass `since`, the plane's
+ *  `lastSeenAt` for this id read after the previous container stopped (see
+ *  planeLastSeen), so an old registration cannot satisfy the wait before the
+ *  new container has talked to the plane. */
 export async function waitForExtensionRegistration({
   planeAdmin,
   id,
@@ -206,16 +269,13 @@ export async function waitForExtensionRegistration({
       await sleepImpl(pollIntervalMs)
       continue
     }
-    const entry = extensions.find((candidate) => {
-      const candidateId = candidate?.id ?? candidate?.extensionId
-      return candidateId === id
-    })
+    const entry = extensions.find((candidate) => candidate?.id === id)
     if (entry) {
       const status = String(entry.status ?? '').toLowerCase()
       if (status === 'healthy' && registrationFresh(entry, since)) return entry
       last = {
         status: status || 'unknown',
-        reason: entry.statusReason ?? entry.status_reason ?? null,
+        reason: entry.statusReason ?? null,
       }
     } else {
       last = null

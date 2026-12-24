@@ -34,6 +34,7 @@ import {
   createPlaneExtensionAdmin,
   createPlaneRequest,
   ExtensionPlaneError,
+  planeLastSeen,
   waitForExtensionRegistration,
 } from './extensionPlane.mjs'
 
@@ -92,7 +93,12 @@ function extensionPaths(configRoot, id) {
     dir,
     stateFile: join(dir, 'state.json'),
     overrideFile: join(dir, 'extension.yml'),
-    credentialFile: join(dir, 'credential'),
+    // The credential sits in its own 0700 directory so only root on the host
+    // can reach it, while the file itself is world-readable: Compose file
+    // secrets are bind mounts that keep host permissions, and an extension
+    // image may run as any non-root user.
+    secretDir: join(dir, 'secret'),
+    credentialFile: join(dir, 'secret', 'credential'),
   }
 }
 
@@ -415,6 +421,7 @@ export async function performExtensionInstall(job, store, options) {
   let step = 'preflight'
   let composeCtx = null
   let credential = null
+  let credentialRequested = false
   let credentialFileWritten = false
   let overrideWritten = false
   let stateWritten = false
@@ -463,12 +470,15 @@ export async function performExtensionInstall(job, store, options) {
 
     step = 'credential'
     await store.transition(job, 'RUNNING', step)
+    credentialRequested = true
     credential = await planeAdmin.createCredential({ id: input.id, scopes: input.scopes })
     if (typeof credential?.token !== 'string' || credential.token.length === 0) {
       throw new ExtensionPlaneError('plane returned no extension credential token')
     }
     credentialSecret = credential.token
-    await writeAtomic(paths.credentialFile, credential.token, 0o600)
+    await mkdir(paths.secretDir, { recursive: true, mode: 0o700 })
+    await chmod(paths.secretDir, 0o700)
+    await writeAtomic(paths.credentialFile, credential.token, 0o444)
     credentialFileWritten = true
     await safeLog(`credential: created scoped credential (${input.scopes.length} scope(s))`)
     const nowIso = now().toISOString()
@@ -545,14 +555,20 @@ export async function performExtensionInstall(job, store, options) {
       )
     }
     await rm(paths.overrideFile, { force: true }).catch(() => {})
-    let credentialRevoked = !credential
-    if (credential) {
+    let credentialRevoked = !credential && !credentialRequested
+    if (credential || credentialRequested) {
       try {
         const revoker = planeAdmin ?? defaultAdminFactory({ options, composeCtx, execTextImpl })
-        await revoker.revokeCredential({
-          credentialId: credential.credentialId,
-          id: input.id,
-        })
+        if (credential) {
+          await revoker.revokeCredential({
+            credentialId: credential.credentialId,
+            id: input.id,
+          })
+        }
+        // A create call that failed on our side (timeout, bad response) may
+        // still have committed on the plane: revoke anything this updater
+        // minted for the id.
+        await revoker.revokeUpdaterCredentials({ id: input.id })
         credentialRevoked = true
         await store.appendLog(job, 'rollback: revoked extension credential').catch(() => {})
       } catch (revokeError) {
@@ -563,10 +579,11 @@ export async function performExtensionInstall(job, store, options) {
         )
       }
     }
-    if (credentialFileWritten) await rm(paths.credentialFile, { force: true }).catch(() => {})
+    if (credentialFileWritten)
+      await rm(paths.secretDir, { recursive: true, force: true }).catch(() => {})
     if (credentialRevoked) {
       if (stateWritten && metadata) await rm(paths.stateFile, { force: true }).catch(() => {})
-    } else if (credential) {
+    } else {
       const cleanupMetadata =
         metadata ??
         metadataFor({
@@ -574,7 +591,7 @@ export async function performExtensionInstall(job, store, options) {
           image: input.image,
           scopes: input.scopes,
           env: input.env,
-          credentialId: credential.credentialId ?? null,
+          credentialId: credential?.credentialId ?? null,
           installedAt: now().toISOString(),
           updatedAt: now().toISOString(),
         })
@@ -694,7 +711,14 @@ export async function performExtensionUpgrade(job, store, options) {
 
     step = 'start'
     await store.transition(job, 'RUNNING', step)
-    const since = now().toISOString()
+    // Stop the old container first, then read the plane's lastSeenAt for the
+    // id: only a container started after this point can move it forward, so
+    // the old one cannot satisfy the registration wait. Both timestamps come
+    // from the plane's clock.
+    await composeCtx.run(paths.overrideFile, ['stop', service], {
+      timeoutMs: COMPOSE_TIMEOUT_MS,
+    })
+    const since = await planeLastSeen(planeAdmin, input.id)
     await composeCtx.run(paths.overrideFile, ['up', '-d', '--no-deps', '--wait', service], {
       timeoutMs: COMPOSE_TIMEOUT_MS,
     })
@@ -820,18 +844,18 @@ export async function performExtensionRemove(job, store, options) {
     await rm(paths.overrideFile, { force: true })
     await log(`stop: removed ${service} and its Compose override`)
 
-    step = 'credential'
+    step = 'deregister'
     await store.transition(job, 'RUNNING', step)
-    if (metadata?.credentialId) {
-      const planeAdmin = defaultAdminFactory({ options, composeCtx, execTextImpl })
-      await planeAdmin.revokeCredential({
-        credentialId: metadata.credentialId,
-        id: input.id,
-      })
-      await log('credential: revoked extension credential')
-    }
+    const planeAdmin = defaultAdminFactory({ options, composeCtx, execTextImpl })
+    const deregistered = await planeAdmin.deregister({ id: input.id })
+    await log(
+      `deregister: removed ${input.id} from the plane registry and revoked ${Number(
+        deregistered?.credentialsRevoked ?? 0
+      )} credential(s)`
+    )
 
-    await rm(paths.credentialFile, { force: true })
+    await rm(paths.secretDir, { recursive: true, force: true })
+    await rm(join(paths.dir, 'credential'), { force: true })
     await rm(paths.stateFile, { force: true })
     await authStore.delete(input.id).catch(() => {})
     if (input.purge) {

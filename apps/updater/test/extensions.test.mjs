@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -13,7 +13,11 @@ import {
   validateDigestPinnedImage,
 } from '../lib/extensionOverride.mjs'
 import { RegistryAuthStore } from '../lib/extensionRegistryAuth.mjs'
-import { createPlaneExtensionAdmin, waitForExtensionRegistration } from '../lib/extensionPlane.mjs'
+import {
+  createPlaneExtensionAdmin,
+  ExtensionPlaneError,
+  waitForExtensionRegistration,
+} from '../lib/extensionPlane.mjs'
 import { selectPullServices, selectUpdateServices } from '../lib/dockerCompose.mjs'
 import {
   listInstalledExtensions,
@@ -82,6 +86,9 @@ function fakeExec({ repoDir, failUp = false, failRegistration = false } = {}) {
         stderr: '',
       }
     }
+    if (command === 'docker' && args[0] === 'compose' && args.includes('stop')) {
+      return { stdout: '', stderr: '' }
+    }
     if (command === 'docker' && args[0] === 'compose' && args.includes('rm')) {
       return { stdout: '', stderr: '' }
     }
@@ -97,12 +104,27 @@ function fakeExec({ repoDir, failUp = false, failRegistration = false } = {}) {
   return { calls, execTextImpl }
 }
 
-function fakePlaneAdmin({ extensions = [], listError = null, revokeError = null } = {}) {
-  const state = { created: [], revoked: [], listCalls: 0 }
+function fakePlaneAdmin({
+  extensions = [],
+  listError = null,
+  revokeError = null,
+  deregisterError = null,
+  createError = null,
+} = {}) {
+  const state = { created: [], revoked: [], sweeps: [], deregistered: [], listCalls: 0 }
+  // Every read is one plane tick later, so a container that is "running"
+  // keeps moving lastSeenAt forward like a heartbeating extension would.
+  const snapshot = () => {
+    state.listCalls += 1
+    if (listError) throw listError
+    const seen = new Date(Date.UTC(2026, 0, 1) + state.listCalls * 1000).toISOString()
+    return extensions.map((entry) => ({ lastSeenAt: seen, ...entry }))
+  }
   return {
     state,
     admin: {
       async createCredential({ id, scopes }) {
+        if (createError) throw createError
         const credential = { token: `ofe_${id}_credential_secret`, credentialId: `cred-${id}` }
         state.created.push({ id, scopes, credential })
         return credential
@@ -112,10 +134,21 @@ function fakePlaneAdmin({ extensions = [], listError = null, revokeError = null 
         state.revoked.push({ credentialId, id })
         return true
       },
+      async revokeUpdaterCredentials({ id }) {
+        if (revokeError) throw revokeError
+        state.sweeps.push({ id })
+        return 0
+      },
+      async deregister({ id }) {
+        if (deregisterError) throw deregisterError
+        state.deregistered.push({ id })
+        return { deregistered: true, credentialsRevoked: 1 }
+      },
       async listExtensions() {
-        state.listCalls += 1
-        if (listError) throw listError
-        return extensions
+        return snapshot()
+      },
+      async getExtension({ id }) {
+        return snapshot().find((entry) => entry.id === id) ?? null
       },
     },
   }
@@ -233,7 +266,7 @@ test('generated override enforces the security envelope and digest-only image', 
     id: 'sample-ext',
     image: IMAGE_A,
     env: { HELLO: 'line\\nvalue "quoted"', ZED: 'last' },
-    credentialFile: '/var/lib/openflare/extensions/sample-ext/credential',
+    credentialFile: '/var/lib/openflare/extensions/sample-ext/secret/credential',
   })
   assert.match(yaml, /^services:\n {2}ext-sample-ext:/m)
   assert.match(yaml, new RegExp(`image: "${IMAGE_A.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`))
@@ -246,12 +279,28 @@ test('generated override enforces the security envelope and digest-only image', 
   assert.match(yaml, /pids_limit: 128/)
   assert.match(yaml, /networks:\n {6}- extensions/)
   assert.match(yaml, /networks:\n {2}extensions:\n {4}internal: true/)
-  assert.match(yaml, /extension_credential:\n {4}file: "\/var\/lib/)
+  assert.match(
+    yaml,
+    /secrets:\n {6}- source: ext_sample_ext_credential\n {8}target: extension_credential/
+  )
+  assert.match(yaml, /^ {2}ext_sample_ext_credential:\n {4}file: "\/var\/lib/m)
   assert.match(yaml, /OPENFLARE_EXTENSION_ID: "sample-ext"/)
   assert.match(yaml, /OPENFLARE_EXTENSION_CREDENTIAL_FILE: "\/run\/secrets\/extension_credential"/)
   assert.match(yaml, /HELLO: "line\\\\nvalue \\"quoted\\""/)
   assert.match(yaml, /ZED: "last"/)
   assert.ok(yaml.indexOf('HELLO') < yaml.indexOf('ZED'), 'env keys are deterministic')
+  const interpolated = renderExtensionOverride({
+    id: 'sample-ext',
+    image: IMAGE_A,
+    env: { LEAK: '${PLANE_ADMIN_TOKEN}', PRICE: 'a$b' },
+    credentialFile: '/var/lib/openflare/extensions/sample-ext/secret/credential',
+  })
+  assert.match(
+    interpolated,
+    /LEAK: "\$\$\{PLANE_ADMIN_TOKEN\}"/,
+    'compose must not interpolate env values'
+  )
+  assert.match(interpolated, /PRICE: "a\$\$b"/)
   assert.doesNotMatch(yaml, /privileged/)
   assert.doesNotMatch(yaml, /docker\.sock/)
   assert.doesNotMatch(yaml, /\/var\/run\/docker/)
@@ -345,7 +394,12 @@ test('install pulls, creates credential, writes guarded override, waits for heal
     assert.ok(override.includes(IMAGE_A))
     assert.doesNotMatch(override, /privileged|docker\.sock|volumes:/)
     assert.ok(override.includes('GREETING: "hello"'))
-    assert.equal(await readFile(join(dir, 'credential'), 'utf8'), 'ofe_sample_credential_secret')
+    assert.equal(
+      await readFile(join(dir, 'secret', 'credential'), 'utf8'),
+      'ofe_sample_credential_secret'
+    )
+    assert.equal((await stat(join(dir, 'secret'))).mode & 0o777, 0o700)
+    assert.equal((await stat(join(dir, 'secret', 'credential'))).mode & 0o777, 0o444)
     const metadata = JSON.parse(await readFile(join(dir, 'state.json'), 'utf8'))
     assert.equal(metadata.id, 'sample')
     assert.equal(metadata.image, IMAGE_A)
@@ -436,19 +490,49 @@ test('failed install rolls back the service, override, credential and stored reg
     assert.equal(JSON.stringify(finished).includes('ofe_broken_credential_secret'), false)
 
     assert.deepEqual(plane.state.revoked, [{ credentialId: 'cred-broken', id: 'broken' }])
+    assert.deepEqual(plane.state.sweeps, [{ id: 'broken' }], 'updater-minted keys are swept')
     assert.ok(
       fake.calls.some((call) => call.args?.includes('compose') && call.args?.includes('rm')),
       'the failed service is stopped and removed'
     )
     const dir = join(deployment.configRoot, 'extensions', 'broken')
     assert.equal(existsSync(join(dir, 'extension.yml')), false)
-    assert.equal(existsSync(join(dir, 'credential')), false)
+    assert.equal(existsSync(join(dir, 'secret')), false)
     assert.equal(existsSync(join(dir, 'state.json')), false)
     assert.equal(
       existsSync(join(deployment.stateDir, 'extensions', 'registry-auth', 'broken.json')),
       false
     )
     assert.deepEqual(await listInstalledExtensions({ configRoot: deployment.configRoot }), [])
+  } finally {
+    await rm(deployment.root, { recursive: true, force: true })
+  }
+})
+
+test('install whose credential create fails sweeps keys the plane may have committed', async () => {
+  const deployment = await makeDeployment()
+  try {
+    const { store, job } = await makeJob(deployment.stateDir, 'lost')
+    const plane = fakePlaneAdmin({ createError: new Error('plane request timed out') })
+    await performExtensionInstall(job, store, {
+      ...optionsFor(
+        deployment,
+        { id: 'lost', image: IMAGE_A, scopes: ['kv:read'], env: {} },
+        {
+          execTextImpl: fakeExec({ repoDir: deployment.repoDir }).execTextImpl,
+          planeAdmin: plane.admin,
+          registrationTimeoutMs: 50,
+          pollIntervalMs: 1,
+        }
+      ),
+    })
+    const finished = await store.get(job.id)
+    assert.equal(finished.status, 'FAILED')
+    assert.match(finished.error, /timed out/)
+    assert.doesNotMatch(finished.error, /rollback incomplete/)
+    assert.deepEqual(plane.state.revoked, [])
+    assert.deepEqual(plane.state.sweeps, [{ id: 'lost' }])
+    assert.equal(existsSync(join(deployment.configRoot, 'extensions', 'lost', 'state.json')), false)
   } finally {
     await rm(deployment.root, { recursive: true, force: true })
   }
@@ -481,10 +565,7 @@ test('install fails and rolls back when the extension never registers healthy', 
       existsSync(join(deployment.configRoot, 'extensions', 'silent', 'extension.yml')),
       false
     )
-    assert.equal(
-      existsSync(join(deployment.configRoot, 'extensions', 'silent', 'credential')),
-      false
-    )
+    assert.equal(existsSync(join(deployment.configRoot, 'extensions', 'silent', 'secret')), false)
   } finally {
     await rm(deployment.root, { recursive: true, force: true })
   }
@@ -583,7 +664,7 @@ test('upgrade replaces the digest, keeps config and env, and restores the old ov
   }
 })
 
-test('remove stops the service, revokes the key, keeps config unless purged', async () => {
+test('remove stops the service, deregisters the extension, keeps config unless purged', async () => {
   const deployment = await makeDeployment()
   try {
     const install = await makeJob(deployment.stateDir, 'sample')
@@ -617,10 +698,10 @@ test('remove stops the service, revokes the key, keeps config unless purged', as
       ),
     })
     assert.equal((await remove.store.get(remove.job.id)).status, 'SUCCEEDED')
-    assert.deepEqual(plane.state.revoked, [{ credentialId: 'cred-sample', id: 'sample' }])
+    assert.deepEqual(plane.state.deregistered, [{ id: 'sample' }])
     assert.ok(removeFake.calls.some((call) => call.args?.includes('rm')))
     assert.equal(existsSync(join(dir, 'extension.yml')), false)
-    assert.equal(existsSync(join(dir, 'credential')), false)
+    assert.equal(existsSync(join(dir, 'secret')), false)
     assert.equal(existsSync(join(dir, 'state.json')), false)
     assert.equal(await readFile(join(dir, 'config', 'kept.txt'), 'utf8'), 'keep me')
 
@@ -779,7 +860,7 @@ test('failed install with revoke failure keeps cleanup metadata and redacts the 
   }
 })
 
-test('failed credential revoke keeps metadata so remove can be retried', async () => {
+test('failed deregister keeps metadata so remove can be retried', async () => {
   const deployment = await makeDeployment()
   try {
     const install = await makeJob(deployment.stateDir, 'sample')
@@ -796,7 +877,9 @@ test('failed credential revoke keeps metadata so remove can be retried', async (
         }
       ),
     })
-    const failingPlane = fakePlaneAdmin({ revokeError: new Error('plane temporarily unavailable') })
+    const failingPlane = fakePlaneAdmin({
+      deregisterError: new Error('plane temporarily unavailable'),
+    })
     const remove = await makeJob(deployment.stateDir, 'sample')
     await performExtensionRemove(remove.job, remove.store, {
       ...optionsFor(
@@ -831,6 +914,14 @@ test('failed credential revoke keeps metadata so remove can be retried', async (
 
 test('plane extension admin calls the extension credential routes and parses results', async () => {
   const requests = []
+  const pages = {
+    '': {
+      extensions: [{ id: 'first', status: 'healthy' }],
+      hasMore: true,
+      nextCursor: 'c1',
+    },
+    c1: { extensions: [{ id: 'sample', status: 'healthy', lastSeenAt: 't1' }], hasMore: false },
+  }
   const admin = createPlaneExtensionAdmin({
     request: async (method, path, body) => {
       requests.push({ method, path, body })
@@ -840,23 +931,88 @@ test('plane extension admin calls the extension credential routes and parses res
           body: { data: { credential: { id: 'cred-1', token: 'ofe_secret' } } },
         }
       }
-      if (method === 'DELETE') return { status: 200, body: { data: { revoked: true } } }
-      return {
-        status: 200,
-        body: { data: { extensions: [{ id: 'sample', status: 'healthy' }] } },
+      if (method === 'DELETE' && path.endsWith('/cred-gone')) {
+        throw new ExtensionPlaneError('not found', {
+          status: 404,
+          code: 'OF_EXTENSION_CREDENTIAL_NOT_FOUND',
+        })
       }
+      if (method === 'DELETE' && path.endsWith('/cred-moved')) {
+        throw new ExtensionPlaneError('not found', { status: 404, code: 'OF_NOT_FOUND' })
+      }
+      if (method === 'DELETE' && path === '/api/v1/system/extensions/missing') {
+        throw new ExtensionPlaneError('not found', { status: 404, code: 'OF_EXTENSION_NOT_FOUND' })
+      }
+      if (method === 'DELETE' && path === '/api/v1/system/extensions/sample') {
+        return { status: 200, body: { data: { deregistered: true, credentialsRevoked: 2 } } }
+      }
+      if (method === 'DELETE') return { status: 200, body: { data: { revoked: true } } }
+      if (path === '/api/v1/system/extensions/sample/credentials') {
+        return {
+          status: 200,
+          body: {
+            data: {
+              credentials: [
+                { id: 'cred-a', label: 'updater:ext-sample', revoked: false },
+                { id: 'cred-b', label: 'updater:ext-sample', revoked: true },
+                { id: 'cred-c', label: 'operator key', revoked: false },
+              ],
+            },
+          },
+        }
+      }
+      const cursor = new URL(path, 'http://plane').searchParams.get('cursor') ?? ''
+      return { status: 200, body: { data: pages[cursor] } }
     },
   })
   assert.deepEqual(await admin.createCredential({ id: 'sample', scopes: ['kv:read'] }), {
     token: 'ofe_secret',
     credentialId: 'cred-1',
   })
+  assert.deepEqual(requests[0], {
+    method: 'POST',
+    path: '/api/v1/system/extensions/sample/credentials',
+    body: { label: 'updater:ext-sample', scopes: ['kv:read'] },
+  })
+
   assert.equal(await admin.revokeCredential({ credentialId: 'cred-1', id: 'sample' }), true)
-  assert.deepEqual(await admin.listExtensions(), [{ id: 'sample', status: 'healthy' }])
-  assert.equal(requests[0].path, '/api/v1/system/extensions/credentials')
-  assert.deepEqual(requests[0].body, { extensionId: 'sample', scopes: ['kv:read'] })
-  assert.equal(requests[1].path, '/api/v1/system/extensions/credentials/cred-1')
-  assert.equal(requests[2].path, '/api/v1/system/extensions')
+  assert.equal(requests.at(-1).path, '/api/v1/system/extensions/sample/credentials/cred-1')
+  assert.equal(await admin.revokeCredential({ credentialId: 'cred-gone', id: 'sample' }), false)
+  await assert.rejects(
+    admin.revokeCredential({ credentialId: 'cred-moved', id: 'sample' }),
+    /not found/,
+    'a 404 without the plane credential code is not treated as revoked'
+  )
+
+  requests.length = 0
+  assert.equal(await admin.revokeUpdaterCredentials({ id: 'sample' }), 1)
+  assert.deepEqual(
+    requests.filter((r) => r.method === 'DELETE').map((r) => r.path),
+    ['/api/v1/system/extensions/sample/credentials/cred-a'],
+    'only live keys the updater minted are swept'
+  )
+
+  assert.deepEqual(await admin.deregister({ id: 'sample' }), {
+    deregistered: true,
+    credentialsRevoked: 2,
+  })
+  assert.deepEqual(await admin.deregister({ id: 'missing' }), {
+    deregistered: false,
+    credentialsRevoked: 0,
+  })
+
+  requests.length = 0
+  assert.deepEqual(
+    (await admin.listExtensions()).map((e) => e.id),
+    ['first', 'sample'],
+    'every page is read'
+  )
+  assert.deepEqual(
+    requests.map((r) => r.path),
+    ['/api/v1/system/extensions?limit=500', '/api/v1/system/extensions?limit=500&cursor=c1']
+  )
+  assert.equal((await admin.getExtension({ id: 'sample' })).lastSeenAt, 't1')
+  assert.equal(await admin.getExtension({ id: 'nope' }), null)
 })
 
 test('registration wait ignores an old healthy row during upgrade and reports timeout status', async () => {
