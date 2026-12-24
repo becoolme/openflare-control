@@ -520,7 +520,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     const dialog = page.getByRole('dialog', { name: 'Deploy worker' })
     const editor = dialog.locator('textarea.mono:not(.inp)')
     await expect.poll(() => editor.inputValue()).toContain('"v1"')
-    const error = dialog.locator('p[style*="var(--err)"]')
+    const error = dialog.locator('[data-deploy-error]')
 
     // empty ES module source: the plane rejects it, the dialog stays open
     await editor.fill('')

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import { ConsoleApiError } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
 import {
@@ -11,7 +12,7 @@ import {
  *  version, the backing Durable Object class and the declaration history.
  *  Rendered by the worker's Containers tab. */
 const props = defineProps<{ cell: string; className: string; workerId: string }>()
-const { t } = useI18n()
+const { t, plural } = useI18n()
 
 interface Declaration {
   className: string
@@ -64,18 +65,19 @@ const detail = computed(() => data.value?.detail ?? null)
 const missing = computed(() => data.value?.missing === true)
 const c = computed(() => detail.value?.container ?? null)
 
-const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : '—')
+const when = (iso: string | null) => (iso ? formatDate(iso) : '—')
 const imageSummary = (d: Declaration | null) => {
   if (!d) return t('workerContainerClass.notDeclared')
   if (d.image) {
     const { name, digest } = splitContainerImage(d.image)
     return digest ? `${name} · sha256:${digest}…` : name
   }
-  return t(
-    d.namedImages.length === 1
-      ? 'workerContainerClass.namedImageCountOne'
-      : 'workerContainerClass.namedImageCount',
-    { count: d.namedImages.length }
+  return plural(
+    {
+      one: 'workerContainerClass.namedImageCountOne',
+      other: 'workerContainerClass.namedImageCount',
+    },
+    d.namedImages.length
   )
 }
 const instanceLabel = (instance: ContainerInstanceType | null) =>

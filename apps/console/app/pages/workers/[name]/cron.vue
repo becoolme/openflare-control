@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import { paramText } from '~/utils/routeParam'
 import { useI18n } from '~/composables/useI18n'
 /** Cron triggers of the active version. Run history lives in Logs (kind=cron);
@@ -8,7 +9,7 @@ definePageMeta({
   nav: 'Workers',
   crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: paramText(r.params.name), dynamic: true, to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'cron' }],
 })
-const { t } = useI18n()
+const { t, plural } = useI18n()
 const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))
 const { detail, refresh } = useWorkerDetail(name)
@@ -44,9 +45,9 @@ function logsLink(expression?: string) {
 const nextRun = ref<Record<string, string | null>>({})
 /* Per-expression preview failures, kept apart from a genuine "no upcoming
  * run" (null) so a failed lookup reads as unknown, not as no schedule. */
-const nextRunError = ref<Record<string, string>>({})
+const nextRunError = ref<Record<string, unknown>>({})
 const lastRun = ref<Record<string, LastRun>>({})
-const loadError = ref('')
+const loadError = ref<unknown>(null)
 /* Until a lookup answers, "never" and "—" would be claims we cannot make. */
 const nextRunPending = ref(false)
 const lastRunPending = ref(false)
@@ -57,14 +58,14 @@ async function loadNext(list: Trigger[]) {
   const seq = ++nextRunSeq
   nextRunPending.value = true
   const out: Record<string, string | null> = {}
-  const errors: Record<string, string> = {}
+  const errors: Record<string, unknown> = {}
   await Promise.all([...new Set(list.map((t) => t.expression))].map(async (expression) => {
     try {
       const { times } = await consoleApi<{ times: string[] }>('/api/v1/cron/preview?expression=' + encodeURIComponent(expression))
       out[expression] = times[0] ?? null
     } catch (e) {
       out[expression] = null
-      errors[expression] = e instanceof Error ? e.message : String(e)
+      errors[expression] = e
     }
   }))
   if (seq !== nextRunSeq) return
@@ -91,9 +92,9 @@ async function loadLast() {
       if (expression && !out[expression]) out[expression] = { at: r.tsMs, outcome: r.outcome }
     }
     lastRun.value = out
-    loadError.value = ''
+    loadError.value = null
   } catch (e) {
-    if (seq === lastRunSeq) loadError.value = e instanceof Error ? e.message : String(e)
+    if (seq === lastRunSeq) loadError.value = e
   } finally {
     if (seq === lastRunSeq) lastRunPending.value = false
   }
@@ -103,7 +104,7 @@ watch(triggers, (list) => void loadNext(list), { immediate: true })
 watch(() => [worker.value?.workerId, activeCell.value], () => void loadLast(), { immediate: true })
 onMounted(() => void refresh())
 
-const fmt = (v: string | number | null | undefined) => (v ? new Date(v).toLocaleString() : '—')
+const fmt = (v: string | number | null | undefined) => (v ? formatDate(v) : '—')
 
 /* ------------------------------------------------------------------ */
 /* Run now — manual trigger (test-scheduled).                          */
@@ -118,6 +119,7 @@ interface RunState {
   phase: 'queued' | 'done' | 'failed' | 'expired' | 'pending'
   tone: 'ok' | 'warn' | 'err' | 'info'
   message: string
+  error?: unknown
 }
 const runs = ref<Record<string, RunState>>({})
 const adhocExpression = ref('')
@@ -200,11 +202,7 @@ async function runNow(target: string, body: Record<string, unknown>) {
       })
     }
   } catch (e) {
-    setRun(target, {
-      phase: 'failed',
-      tone: 'err',
-      message: e instanceof Error ? e.message : String(e),
-    })
+    setRun(target, { phase: 'failed', tone: 'err', message: '', error: e })
   }
 }
 
@@ -224,7 +222,7 @@ async function runAdhoc() {
   <section class="card" style="padding: 0">
     <div class="card-h">
       <span class="sec-t">{{ t('worker.cron.title') }}</span>
-      <span v-if="activeVersion" class="mono dim" style="font-size: 12px">{{ t(triggers.length === 1 ? 'worker.cron.scheduleOne' : 'worker.cron.scheduleMany', { count: triggers.length }) }}</span>
+      <span v-if="activeVersion" class="mono dim" style="font-size: 12px">{{ plural('worker.cron.schedule', triggers.length) }}</span>
       <WorkerVersionContext
         :version-id="activeVersion?.versionId ?? null"
         :active-version-id="worker?.activeVersionId ?? null"
@@ -260,7 +258,7 @@ async function runAdhoc() {
             <td class="mono sm">{{ trig.scheduleId }}</td>
             <td class="mono sm">{{ trig.expression }}</td>
             <td class="mono sm">
-              <template v-if="nextRunError[trig.expression]"><span :title="nextRunError[trig.expression]">{{ t('worker.cron.nextRunUnknown') }}</span><UiButton variant="secondary" size="sm" style="margin-left: 8px" @click="loadNext(triggers)">{{ t('common.retry') }}</UiButton></template>
+              <UiErrorInline v-if="nextRunError[trig.expression]" :error="nextRunError[trig.expression]" :retry="() => loadNext(triggers)" />
               <UiSkeleton v-else-if="nextRunPending && !(trig.expression in nextRun)" width="120px" />
               <template v-else>{{ fmt(nextRun[trig.expression]) }}</template>
             </td>
@@ -289,7 +287,11 @@ async function runAdhoc() {
             <td colspan="5" class="sm">
               <span class="inline-row">
                 <UiBadge :tone="runs[trig.scheduleId]!.tone" dot>{{ t(`worker.cron.phase.${runs[trig.scheduleId]!.phase}`) }}</UiBadge>
-                <span class="muted">{{ runs[trig.scheduleId]!.message }}</span>
+                <UiErrorInline
+                  v-if="runs[trig.scheduleId]!.error"
+                  :error="runs[trig.scheduleId]!.error"
+                />
+                <span v-else class="muted">{{ runs[trig.scheduleId]!.message }}</span>
                 <NuxtLink v-if="runs[trig.scheduleId]!.phase === 'done'" :to="logsLink(trig.expression)" class="lnk">{{ t('worker.cron.viewInLogsLink') }}</NuxtLink>
               </span>
             </td>
@@ -313,11 +315,14 @@ async function runAdhoc() {
       </form>
       <div v-if="runs['adhoc']" class="sm inline-row cron-status-text" style="margin-top: 8px">
         <UiBadge :tone="runs['adhoc']!.tone" dot>{{ t(`worker.cron.phase.${runs['adhoc']!.phase}`) }}</UiBadge>
-        <span class="muted">{{ runs['adhoc']!.message }}</span>
+        <UiErrorInline v-if="runs['adhoc']!.error" :error="runs['adhoc']!.error" />
+        <span v-else class="muted">{{ runs['adhoc']!.message }}</span>
         <NuxtLink v-if="runs['adhoc']!.phase === 'done'" :to="logsLink()" class="lnk">{{ t('worker.cron.viewInLogsLink') }}</NuxtLink>
       </div>
     </div>
-    <div v-if="loadError" role="status" class="sm cron-status-text" style="padding: 8px 16px; color: var(--err)">{{ t('worker.cron.loadError', { error: loadError }) }}</div>
+    <div v-if="loadError" class="sm cron-status-text" style="padding: 8px 16px">
+      <UiErrorState :error="loadError" :retry="loadLast" />
+    </div>
   </section>
 </template>
 

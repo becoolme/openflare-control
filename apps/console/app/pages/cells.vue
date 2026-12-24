@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { useI18n } from '~/composables/useI18n'
 import { sameVersionValue } from '~/utils/versionDiff'
@@ -8,7 +9,7 @@ definePageMeta({
 })
 
 const action = useAction()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const { refresh: refreshCellSelection } = useCellSelection()
 
 const { data, pending, error, refresh } = useLazyAsyncData('cells', () =>
@@ -17,7 +18,7 @@ const { data, pending, error, refresh } = useLazyAsyncData('cells', () =>
 const cells = computed(() => data.value?.cells ?? [])
 
 const fmtDate = (iso: string | null | undefined) =>
-  iso ? new Date(iso).toLocaleString(locale.value) : '—'
+  iso ? formatDate(iso) : '—'
 
 /* ---------- endpoint editing ---------- */
 const endpointDialog = ref(false)

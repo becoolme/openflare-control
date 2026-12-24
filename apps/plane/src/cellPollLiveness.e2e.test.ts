@@ -2,6 +2,7 @@
  * Cell liveness: successful authenticated desired-state polls (200 and 304)
  * record last_poll_at, failed auth leaves it untouched, and the stored write
  * is throttled so a fast poll loop does not rewrite the cell row every call.
+ * A publish holding the cell row lock never delays the poll.
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
@@ -166,6 +167,34 @@ maybe('cell desired poll liveness (real Postgres)', () => {
     expect((await poll(cell)).status).toBe(200)
     const third = await cellRow(cell)
     expect(third.lastPollAt!.getTime()).toBeGreaterThan(stale.lastPollAt!.getTime())
+  })
+
+  it('serves the poll without waiting while a publish holds the cell row lock', async () => {
+    const cell = `poll-locked-${suffix}`
+    await provisionCell(cell)
+    // The first pull bootstraps the initial publication under the row lock.
+    expect((await poll(cell)).status).toBe(200)
+    await pool.query(
+      "update plane_cells set last_poll_at = now() - interval '10 seconds' where cell_id=$1",
+      [cell]
+    )
+    const stale = await cellRow(cell)
+
+    const holder = await pool.connect()
+    try {
+      await holder.query('begin')
+      await holder.query('select 1 from plane_cells where cluster_id=$1 for update', [cell])
+      const started = Date.now()
+      expect((await poll(cell)).status).toBe(200)
+      expect(Date.now() - started).toBeLessThan(2_000)
+    } finally {
+      await holder.query('rollback')
+      holder.release()
+    }
+    // The locked row was skipped, not waited on; the next poll records it.
+    expect((await cellRow(cell)).lastPollAt!.getTime()).toBe(stale.lastPollAt!.getTime())
+    expect((await poll(cell)).status).toBe(200)
+    expect((await cellRow(cell)).lastPollAt!.getTime()).toBeGreaterThan(stale.lastPollAt!.getTime())
   })
 
   it('returns lastPollAt to an API key with cells:read', async () => {

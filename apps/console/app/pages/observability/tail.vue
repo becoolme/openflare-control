@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatTime } from '~/utils/format'
 import { useI18n } from '~/composables/useI18n'
 
 interface TailRow {
@@ -15,7 +16,7 @@ definePageMeta({
   nav: 'Tail',
   crumbs: () => [{ label: 'observability' }, { label: 'live tail' }],
 })
-const { t } = useI18n()
+const { t, plural } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const { activeTeam } = useTeamSelection()
@@ -129,7 +130,7 @@ async function apply() {
 watch(params, () => { if (source) start() })
 onMounted(start)
 onBeforeUnmount(stop)
-const fmt = (ms:number)=>new Date(ms).toLocaleTimeString()
+const fmt = (ms:number)=>formatTime(ms)
 </script>
 
 <template>
@@ -149,7 +150,7 @@ const fmt = (ms:number)=>new Date(ms).toLocaleTimeString()
         <UiBadge :tone="connectionTone" data-testid="tail-connection-badge">{{ connectionLabel }}</UiBadge>
         <span class="sr-only" role="status" data-testid="tail-connection-status">{{ connectionAnnouncement }}</span>
         <span v-if="dropped" class="muted" style="font-size:12px">{{ t('tail.recordsDropped', { count: dropped }) }}</span>
-        <span v-if="pausedSkipped" class="muted" style="font-size:12px" data-testid="tail-paused-skipped">{{ t(pausedSkipped === 1 ? 'tail.recordsSkippedOne' : 'tail.recordsSkippedMany', { count: pausedSkipped }) }}</span>
+        <span v-if="pausedSkipped" class="muted" style="font-size:12px" data-testid="tail-paused-skipped">{{ plural('tail.recordsSkipped', pausedSkipped) }}</span>
         <span v-if="error" data-testid="tail-error" style="color:var(--err);font-size:12px">{{ error }}</span>
       </div>
       <div style="max-height:680px;overflow:auto"><table class="tbl" style="width:100%"><tbody>
