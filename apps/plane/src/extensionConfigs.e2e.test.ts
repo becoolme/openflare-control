@@ -25,6 +25,7 @@ const hasPostgresDumpTools = (() => {
     execFileSync('pg_restore', ['--version'], { stdio: 'ignore' })
     return true
   } catch {
+    // ignore: the probe only learns whether pg_dump/pg_restore exist; their absence skips the test
     return false
   }
 })()
