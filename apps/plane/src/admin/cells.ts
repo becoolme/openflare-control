@@ -8,9 +8,13 @@ import { deleteBatched, RETENTION_DELETE_BATCH_SIZE } from '../retentionBatch.js
 import { validateCellEndpoints } from '../cellEndpoints.js'
 import { cellLiveness } from '../metrics/cellLiveness.js'
 import { appendPlaneEvent } from '../planeEvents.js'
+import { recordAudit, resolveAuditActor } from '../audit.js'
+import { publishCellInTransaction } from '../publish.js'
+import { createPlaneCellTx } from '../planeCellTx.js'
 import {
   type AdminDeps,
   cellId,
+  iso,
   mapCell,
   parse,
   readJson,
@@ -56,6 +60,13 @@ export const cellEndpointsInput = z
 
 export const cellStatusInput = z.object({ status: z.enum(['ACTIVE', 'DRAINING']) }).strict()
 
+export const declareCellLostInput = z
+  .object({
+    expectLastPollBefore: z.string().datetime({ offset: true }),
+    reason: z.string().min(1).max(1024),
+  })
+  .strict()
+
 export function registerCells(app: Hono, deps: AdminDeps): void {
   const livenessFields = (cell: string, now: number) => {
     const liveness = cellLiveness(deps.metrics, cell, now, deps.alertConfig?.cellSilentPeriods)
@@ -70,7 +81,7 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
     const list = await rows(
       deps,
       `select c.cell_id, c.cluster_id, c.revision, c.capabilities, c.status, c.created_at,
-              c.last_poll_at,
+              c.last_poll_at, c.lost_reason, c.lost_declared_by, c.lost_declared_at,
               e.endpoints, e.updated_at as endpoints_updated_at,
               (select count(*)::int from plane_workers w where w.cluster_id=c.cell_id) as workers,
               (select max(revision) from plane_publications p where p.cell_id=c.cell_id) as latest_revision
@@ -173,24 +184,141 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
         [cell]
       )
       if (!current) return false
-      if (String(current.status) === body.status) return true
-      await db.query('update plane_cells set status=$2 where cell_id=$1', [cell, body.status])
+      const previousStatus = String(current.status)
+      let publicationRevision: number | null = null
+      if (previousStatus !== body.status) {
+        await db.query(
+          `update plane_cells
+              set status=$2,
+                  lost_reason=case when $2='ACTIVE' then null else lost_reason end,
+                  lost_declared_by=case when $2='ACTIVE' then null else lost_declared_by end,
+                  lost_declared_at=case when $2='ACTIVE' then null else lost_declared_at end
+            where cell_id=$1`,
+          [cell, body.status]
+        )
+        await appendPlaneEvent(db, {
+          kind: 'cell.status.changed',
+          resourceKind: 'cell',
+          resourceId: cell,
+          payload: {
+            cellId: cell,
+            status: body.status,
+            previousStatus,
+          },
+        })
+        // Leaving LOST must immediately republish the real projection. The
+        // newest envelope is otherwise the empty loss document even though
+        // the cell is accepted again.
+        if (previousStatus === 'LOST') {
+          if (!deps.signing) throw new OfControlError(501, 'Signing is not configured')
+          publicationRevision = await publishCellInTransaction(createPlaneCellTx(db, cell), {
+            cellId: cell,
+            signing: deps.signing,
+            cause: `CELL_STATUS_${body.status}`,
+          })
+        }
+      }
+      return { publicationRevision }
+    })
+    if (!updated) {
+      throw new OfControlError(404, 'Cell not found', 'OF_CELL_NOT_FOUND')
+    }
+    return c.json({
+      data: { cellId: cell, status: body.status, publicationRevision: updated.publicationRevision },
+    })
+  })
+
+  // Explicit disaster declaration. The freshness expectation is the operator's
+  // split-brain fence: a cell that authenticated after that instant may still
+  // be merely partitioned, so the declaration is refused. Once declared, the
+  // next desired document is an empty complete replacement; volumes on the
+  // cell are not tombstoned or purged by that document.
+  app.post('/api/v1/cells/:cellId/declare-lost', async (c) => {
+    const cell = c.req.param('cellId')
+    parse(cellId, cell)
+    const body = parse(declareCellLostInput, await readJson(c))
+    const expected = new Date(body.expectLastPollBefore)
+    const actor = resolveAuditActor(c)
+    const result = await withTransaction(deps, async (db) => {
+      const [current] = await rows(
+        db,
+        'select status, last_poll_at from plane_cells where cell_id=$1 for update',
+        [cell]
+      )
+      if (!current) return null
+      if (String(current.status) === 'LOST') {
+        const [existing] = await rows(
+          db,
+          'select lost_reason, lost_declared_by, lost_declared_at from plane_cells where cell_id=$1',
+          [cell]
+        )
+        return { alreadyLost: true, row: existing, publicationRevision: null }
+      }
+      const lastPollAt = current.last_poll_at instanceof Date ? current.last_poll_at : null
+      if (lastPollAt && lastPollAt.getTime() > expected.getTime()) {
+        throw new OfControlError(
+          409,
+          'Cell polled desired state after expectLastPollBefore; refuse to declare it lost',
+          'OF_CELL_LOST_FRESHNESS_MISMATCH'
+        )
+      }
+      const declaredBy = `${actor.kind}:${actor.id}`
+      await db.query(
+        `update plane_cells
+            set status='LOST', lost_reason=$2, lost_declared_by=$3, lost_declared_at=now()
+          where cell_id=$1`,
+        [cell, body.reason, declaredBy]
+      )
       await appendPlaneEvent(db, {
         kind: 'cell.status.changed',
         resourceKind: 'cell',
         resourceId: cell,
         payload: {
           cellId: cell,
-          status: body.status,
+          status: 'LOST',
           previousStatus: String(current.status),
+          reason: body.reason,
         },
       })
-      return true
+      if (!deps.signing) throw new OfControlError(501, 'Signing is not configured')
+      const publicationRevision = await publishCellInTransaction(createPlaneCellTx(db, cell), {
+        cellId: cell,
+        signing: deps.signing,
+        cause: 'CELL_DECLARE_LOST',
+      })
+      const [row] = await rows(
+        db,
+        'select lost_reason, lost_declared_by, lost_declared_at from plane_cells where cell_id=$1',
+        [cell]
+      )
+      await recordAudit(
+        c,
+        {
+          action: 'cell.declare_lost',
+          resourceKind: 'cell',
+          resourceId: cell,
+          details: {
+            reason: body.reason,
+            expectLastPollBefore: expected.toISOString(),
+            publicationRevision,
+          },
+        },
+        db
+      )
+      return { alreadyLost: false, row, publicationRevision }
     })
-    if (!updated) {
-      throw new OfControlError(404, 'Cell not found', 'OF_CELL_NOT_FOUND')
-    }
-    return c.json({ data: { cellId: cell, status: body.status } })
+    if (!result) throw new OfControlError(404, 'Cell not found', 'OF_CELL_NOT_FOUND')
+    const row = result.row ?? {}
+    return c.json({
+      data: {
+        cellId: cell,
+        status: 'LOST',
+        lostReason: row.lost_reason == null ? null : s(row.lost_reason),
+        lostDeclaredBy: row.lost_declared_by == null ? null : s(row.lost_declared_by),
+        lostDeclaredAt: iso(row.lost_declared_at),
+        publicationRevision: result.publicationRevision,
+      },
+    })
   })
 
   app.get('/api/v1/cells/:cellId', async (c) => {

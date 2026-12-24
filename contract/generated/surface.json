@@ -1432,6 +1432,10 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/cells/{cellId}/declare-lost"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/cells/{cellId}/hyperdrive"
     },
     {
@@ -1617,6 +1621,10 @@
     {
       "method": "POST",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restart"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere"
     },
     {
       "method": "POST",
@@ -10053,6 +10061,27 @@
           "defaulted": false
         },
         {
+          "path": "cells[].lostDeclaredAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "cells[].lostDeclaredBy",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "cells[].lostReason",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "cells[].publicationCount",
           "type": "number",
           "optional": true,
@@ -10079,12 +10108,14 @@
           "constraints": {
             "values": [
               "ACTIVE",
-              "DRAINING"
+              "DRAINING",
+              "LOST"
             ]
           },
           "values": [
             "ACTIVE",
-            "DRAINING"
+            "DRAINING",
+            "LOST"
           ]
         },
         {
@@ -21504,6 +21535,23 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "migration.originKind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "migration",
+              "lost-cell-restore"
+            ]
+          },
+          "values": [
+            "migration",
+            "lost-cell-restore"
+          ]
         },
         {
           "path": "migration.publicTcpPlan.ports[].allowCidrs[]",
@@ -48266,6 +48314,91 @@
       ]
     },
     {
+      "key": "POST /api/v1/cells/{cellId}/declare-lost",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "expectLastPollBefore",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "datetime",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          }
+        },
+        {
+          "path": "reason",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 1024
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "cellId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "lostDeclaredAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "lostDeclaredBy",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "lostReason",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "publicationRevision",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "status",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [
+              "LOST"
+            ]
+          },
+          "values": [
+            "LOST"
+          ]
+        }
+      ]
+    },
+    {
       "key": "POST /api/v1/cells/{cellId}/hyperdrive",
       "typed": true,
       "bodyFields": [
@@ -62933,6 +63066,23 @@
           "defaulted": false
         },
         {
+          "path": "migration.originKind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "migration",
+              "lost-cell-restore"
+            ]
+          },
+          "values": [
+            "migration",
+            "lost-cell-restore"
+          ]
+        },
+        {
           "path": "migration.publicTcpPlan.ports[].allowCidrs[]",
           "type": "string",
           "optional": false,
@@ -63316,6 +63466,23 @@
           "defaulted": false
         },
         {
+          "path": "migration.originKind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "migration",
+              "lost-cell-restore"
+            ]
+          },
+          "values": [
+            "migration",
+            "lost-cell-restore"
+          ]
+        },
+        {
           "path": "migration.publicTcpPlan.ports[].allowCidrs[]",
           "type": "string",
           "optional": false,
@@ -63682,6 +63849,23 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "migration.originKind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "migration",
+              "lost-cell-restore"
+            ]
+          },
+          "values": [
+            "migration",
+            "lost-cell-restore"
+          ]
         },
         {
           "path": "migration.publicTcpPlan.ports[].allowCidrs[]",
@@ -65342,6 +65526,449 @@
             "numberFormat": "safeint",
             "integer": true
           }
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "backupId",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^vbk_[0-9a-z]{1,64}$"
+          }
+        },
+        {
+          "path": "confirmDataLossSince",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "datetime",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          }
+        },
+        {
+          "path": "targetCellId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "migration.actorId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "migration.actorKind",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "migration.callerKey",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "migration.confirmationDigest",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "migration.containerId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "migration.containerName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "migration.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "migration.cutoverMode",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "manual",
+              "automatic"
+            ]
+          },
+          "values": [
+            "manual",
+            "automatic"
+          ]
+        },
+        {
+          "path": "migration.deploymentId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "migration.endpointDiffDigest",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "migration.environmentId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "migration.envSnapshotId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "migration.errorCode",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "migration.errorMessage",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "migration.imageDigest",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "migration.migrationId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "migration.originKind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "migration",
+              "lost-cell-restore"
+            ]
+          },
+          "values": [
+            "migration",
+            "lost-cell-restore"
+          ]
+        },
+        {
+          "path": "migration.publicTcpPlan.ports[].allowCidrs[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "migration.publicTcpPlan.ports[].portName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "migration.publicTcpPlan.ports[].sourceHostPort",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1024,
+            "minimumInclusive": true,
+            "maximum": 65535,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "migration.publicTcpPlan.ports[].targetHostPort",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1024,
+            "minimumInclusive": true,
+            "maximum": 65535,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "migration.publicTcpPlan.sourceAddress",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "migration.publicTcpPlan.targetAddress",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "migration.retryCount",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "migration.rollbackOriginState",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "planned",
+              "quiescing",
+              "moving-data",
+              "deploying",
+              "verifying",
+              "awaiting-cutover",
+              "cutover",
+              "done",
+              "rolling-back",
+              "rolled-back"
+            ]
+          },
+          "values": [
+            "planned",
+            "quiescing",
+            "moving-data",
+            "deploying",
+            "verifying",
+            "awaiting-cutover",
+            "cutover",
+            "done",
+            "rolling-back",
+            "rolled-back"
+          ]
+        },
+        {
+          "path": "migration.sourceCellId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "migration.sourceCleanupState",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "pending",
+              "retained",
+              "cleaned",
+              "skipped"
+            ]
+          },
+          "values": [
+            "pending",
+            "retained",
+            "cleaned",
+            "skipped"
+          ]
+        },
+        {
+          "path": "migration.sourceCommit",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "migration.sourceRetainUntil",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "migration.sourceRetentionHours",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 168,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "migration.specSha256",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "migration.state",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "planned",
+              "quiescing",
+              "moving-data",
+              "deploying",
+              "verifying",
+              "awaiting-cutover",
+              "cutover",
+              "done",
+              "rolling-back",
+              "rolled-back"
+            ]
+          },
+          "values": [
+            "planned",
+            "quiescing",
+            "moving-data",
+            "deploying",
+            "verifying",
+            "awaiting-cutover",
+            "cutover",
+            "done",
+            "rolling-back",
+            "rolled-back"
+          ]
+        },
+        {
+          "path": "migration.targetCellId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "migration.teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "migration.terminalAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "migration.updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "recoveryPoint",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].backupFinishedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].backupId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].volumeId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].volumeName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -85348,6 +85975,17 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "publicationRevision",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
         },
         {
           "path": "status",

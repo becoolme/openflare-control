@@ -261,6 +261,13 @@ export async function createVersionPreview(
       const cellRow = (
         await client.query('select status from plane_cells where cluster_id=$1', [input.cellId])
       ).rows[0] as SqlRow | undefined
+      if (text(cellRow?.status) === 'LOST') {
+        throw new OfControlError(
+          409,
+          'Cell is lost: new preview placement is refused until it is activated again',
+          'OF_CELL_LOST'
+        )
+      }
       if (text(cellRow?.status) === 'DRAINING') {
         throw new OfControlError(
           409,

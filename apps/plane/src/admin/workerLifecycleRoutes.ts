@@ -278,6 +278,13 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
         'OF_CELL_DRAINING'
       )
     }
+    if (cellRow && String(cellRow.status) === 'LOST') {
+      throw new OfControlError(
+        409,
+        'Cell is lost: new worker placement is refused until it is activated again',
+        'OF_CELL_LOST'
+      )
+    }
     // Validate before inserting the worker: a reserved label, an invalid base
     // domain, or a generated name that violates the single-label managed
     // invariant must not leave a worker row without its ingress hostname.

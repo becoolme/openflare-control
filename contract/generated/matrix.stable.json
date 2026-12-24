@@ -3073,6 +3073,17 @@
     {"adapter":"derivedOperationParser","base":{"name":"valid-name","teamId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"teamId","type":"string"},"expect":{"outcome":"reject","reason":"required-omitted"},"id":"derived.operation.POST_api_v1_cells_cellId_d1_databases.body.teamId.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/d1/databases","operationPart":"body","owner":"derived-zod-surface","path":"teamId","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"name":"valid-name","teamId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"teamId","type":"string"},"expect":{"outcome":"reject","reason":"pattern"},"id":"derived.operation.POST_api_v1_cells_cellId_d1_databases.body.teamId.pattern-negative","input":{"expectReject":true,"kind":"invalid","label":"pattern-negative","reason":"pattern","value":"not valid!"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/d1/databases","operationPart":"body","owner":"derived-zod-surface","path":"teamId","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"name":"valid-name","teamId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"teamId","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_cells_cellId_d1_databases.body.teamId.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/d1/databases","operationPart":"body","owner":"derived-zod-surface","path":"teamId","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"expectLastPollBefore":"2025-01-01T00:00:00Z","reason":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$","stringFormat":"datetime"},"defaulted":false,"nullable":false,"optional":false,"path":"expectLastPollBefore","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_cells_cellId_declare_lost.body.expectLastPollBefore.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/declare-lost","operationPart":"body","owner":"derived-zod-surface","path":"expectLastPollBefore","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"expectLastPollBefore":"2025-01-01T00:00:00Z","reason":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$","stringFormat":"datetime"},"defaulted":false,"nullable":false,"optional":false,"path":"expectLastPollBefore","type":"string"},"expect":{"outcome":"reject","reason":"required-omitted"},"id":"derived.operation.POST_api_v1_cells_cellId_declare_lost.body.expectLastPollBefore.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/declare-lost","operationPart":"body","owner":"derived-zod-surface","path":"expectLastPollBefore","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"expectLastPollBefore":"2025-01-01T00:00:00Z","reason":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$","stringFormat":"datetime"},"defaulted":false,"nullable":false,"optional":false,"path":"expectLastPollBefore","type":"string"},"expect":{"outcome":"reject","reason":"pattern"},"id":"derived.operation.POST_api_v1_cells_cellId_declare_lost.body.expectLastPollBefore.pattern-negative","input":{"expectReject":true,"kind":"invalid","label":"pattern-negative","reason":"pattern","value":"not valid!"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/declare-lost","operationPart":"body","owner":"derived-zod-surface","path":"expectLastPollBefore","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"expectLastPollBefore":"2025-01-01T00:00:00Z","reason":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$","stringFormat":"datetime"},"defaulted":false,"nullable":false,"optional":false,"path":"expectLastPollBefore","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_cells_cellId_declare_lost.body.expectLastPollBefore.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/declare-lost","operationPart":"body","owner":"derived-zod-surface","path":"expectLastPollBefore","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"expectLastPollBefore":"2025-01-01T00:00:00Z","reason":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":1024,"minLength":1},"defaulted":false,"nullable":false,"optional":false,"path":"reason","type":"string"},"expect":{"outcome":"reject","reason":"too-long"},"id":"derived.operation.POST_api_v1_cells_cellId_declare_lost.body.reason.above-max-length","input":{"expectReject":true,"kind":"invalid","label":"above-max-length","reason":"too-long","value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/declare-lost","operationPart":"body","owner":"derived-zod-surface","path":"reason","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"expectLastPollBefore":"2025-01-01T00:00:00Z","reason":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":1024,"minLength":1},"defaulted":false,"nullable":false,"optional":false,"path":"reason","type":"string"},"expect":{"outcome":"reject","reason":"too-short"},"id":"derived.operation.POST_api_v1_cells_cellId_declare_lost.body.reason.below-min-length","input":{"expectReject":true,"kind":"invalid","label":"below-min-length","reason":"too-short","value":""},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/declare-lost","operationPart":"body","owner":"derived-zod-surface","path":"reason","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"expectLastPollBefore":"2025-01-01T00:00:00Z","reason":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":1024,"minLength":1},"defaulted":false,"nullable":false,"optional":false,"path":"reason","type":"string"},"expect":{"outcome":"accept","presence":"value","value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"id":"derived.operation.POST_api_v1_cells_cellId_declare_lost.body.reason.max-length","input":{"kind":"valid","label":"max-length","value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/declare-lost","operationPart":"body","owner":"derived-zod-surface","path":"reason","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"expectLastPollBefore":"2025-01-01T00:00:00Z","reason":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":1024,"minLength":1},"defaulted":false,"nullable":false,"optional":false,"path":"reason","type":"string"},"expect":{"outcome":"accept","presence":"value","value":"a"},"id":"derived.operation.POST_api_v1_cells_cellId_declare_lost.body.reason.min-length","input":{"kind":"valid","label":"min-length","value":"a"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/declare-lost","operationPart":"body","owner":"derived-zod-surface","path":"reason","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"expectLastPollBefore":"2025-01-01T00:00:00Z","reason":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":1024,"minLength":1},"defaulted":false,"nullable":false,"optional":false,"path":"reason","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_cells_cellId_declare_lost.body.reason.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/declare-lost","operationPart":"body","owner":"derived-zod-surface","path":"reason","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"expectLastPollBefore":"2025-01-01T00:00:00Z","reason":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":1024,"minLength":1},"defaulted":false,"nullable":false,"optional":false,"path":"reason","type":"string"},"expect":{"outcome":"reject","reason":"required-omitted"},"id":"derived.operation.POST_api_v1_cells_cellId_declare_lost.body.reason.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/declare-lost","operationPart":"body","owner":"derived-zod-surface","path":"reason","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"expectLastPollBefore":"2025-01-01T00:00:00Z","reason":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":1024,"minLength":1},"defaulted":false,"nullable":false,"optional":false,"path":"reason","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_cells_cellId_declare_lost.body.reason.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/declare-lost","operationPart":"body","owner":"derived-zod-surface","path":"reason","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"caching":true,"credentials":{"password":"valid","user":"valid"},"name":"valid-name","origin":"valid","teamId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":true,"path":"caching","type":"boolean"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_cells_cellId_hyperdrive.body.caching.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/hyperdrive","operationPart":"body","owner":"derived-zod-surface","path":"caching","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"caching":true,"credentials":{"password":"valid","user":"valid"},"name":"valid-name","origin":"valid","teamId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":true,"path":"caching","type":"boolean"},"expect":{"outcome":"accept","presence":"absent"},"id":"derived.operation.POST_api_v1_cells_cellId_hyperdrive.body.caching.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/hyperdrive","operationPart":"body","owner":"derived-zod-surface","path":"caching","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"caching":true,"credentials":{"password":"valid","user":"valid"},"name":"valid-name","origin":"valid","teamId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":true,"path":"caching","type":"boolean"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_cells_cellId_hyperdrive.body.caching.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/hyperdrive","operationPart":"body","owner":"derived-zod-surface","path":"caching","status":"supported","surface":"zod-operation-body"},
@@ -3744,6 +3755,18 @@
     {"adapter":"derivedOperationParser","base":{"allowCidrs":["198.51.100.0/24"],"confirmOpenToInternet":true,"portName":"valid","showUnverifiedConnection":true},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":true,"path":"showUnverifiedConnection","type":"boolean"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_public_ports.body.showUnverifiedConnection.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports","operationPart":"body","owner":"derived-zod-surface","path":"showUnverifiedConnection","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"allowCidrs":["198.51.100.0/24"],"confirmOpenToInternet":true,"portName":"valid","showUnverifiedConnection":true},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":true,"path":"showUnverifiedConnection","type":"boolean"},"expect":{"outcome":"accept","presence":"absent"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_public_ports.body.showUnverifiedConnection.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports","operationPart":"body","owner":"derived-zod-surface","path":"showUnverifiedConnection","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"allowCidrs":["198.51.100.0/24"],"confirmOpenToInternet":true,"portName":"valid","showUnverifiedConnection":true},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":true,"path":"showUnverifiedConnection","type":"boolean"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_public_ports.body.showUnverifiedConnection.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports","operationPart":"body","owner":"derived-zod-surface","path":"showUnverifiedConnection","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"backupId":"valid","confirmDataLossSince":"2025-01-01T00:00:00Z","targetCellId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^vbk_[0-9a-z]{1,64}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":true,"path":"backupId","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.backupId.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere","operationPart":"body","owner":"derived-zod-surface","path":"backupId","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"backupId":"valid","confirmDataLossSince":"2025-01-01T00:00:00Z","targetCellId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^vbk_[0-9a-z]{1,64}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":true,"path":"backupId","type":"string"},"expect":{"outcome":"accept","presence":"absent"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.backupId.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere","operationPart":"body","owner":"derived-zod-surface","path":"backupId","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"backupId":"valid","confirmDataLossSince":"2025-01-01T00:00:00Z","targetCellId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^vbk_[0-9a-z]{1,64}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":true,"path":"backupId","type":"string"},"expect":{"outcome":"reject","reason":"pattern"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.backupId.pattern-negative","input":{"expectReject":true,"kind":"invalid","label":"pattern-negative","reason":"pattern","value":"not valid!"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere","operationPart":"body","owner":"derived-zod-surface","path":"backupId","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"backupId":"valid","confirmDataLossSince":"2025-01-01T00:00:00Z","targetCellId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^vbk_[0-9a-z]{1,64}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":true,"path":"backupId","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.backupId.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere","operationPart":"body","owner":"derived-zod-surface","path":"backupId","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"backupId":"valid","confirmDataLossSince":"2025-01-01T00:00:00Z","targetCellId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$","stringFormat":"datetime"},"defaulted":false,"nullable":false,"optional":false,"path":"confirmDataLossSince","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.confirmDataLossSince.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere","operationPart":"body","owner":"derived-zod-surface","path":"confirmDataLossSince","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"backupId":"valid","confirmDataLossSince":"2025-01-01T00:00:00Z","targetCellId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$","stringFormat":"datetime"},"defaulted":false,"nullable":false,"optional":false,"path":"confirmDataLossSince","type":"string"},"expect":{"outcome":"reject","reason":"required-omitted"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.confirmDataLossSince.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere","operationPart":"body","owner":"derived-zod-surface","path":"confirmDataLossSince","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"backupId":"valid","confirmDataLossSince":"2025-01-01T00:00:00Z","targetCellId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$","stringFormat":"datetime"},"defaulted":false,"nullable":false,"optional":false,"path":"confirmDataLossSince","type":"string"},"expect":{"outcome":"reject","reason":"pattern"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.confirmDataLossSince.pattern-negative","input":{"expectReject":true,"kind":"invalid","label":"pattern-negative","reason":"pattern","value":"not valid!"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere","operationPart":"body","owner":"derived-zod-surface","path":"confirmDataLossSince","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"backupId":"valid","confirmDataLossSince":"2025-01-01T00:00:00Z","targetCellId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$","stringFormat":"datetime"},"defaulted":false,"nullable":false,"optional":false,"path":"confirmDataLossSince","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.confirmDataLossSince.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere","operationPart":"body","owner":"derived-zod-surface","path":"confirmDataLossSince","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"backupId":"valid","confirmDataLossSince":"2025-01-01T00:00:00Z","targetCellId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"targetCellId","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.targetCellId.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere","operationPart":"body","owner":"derived-zod-surface","path":"targetCellId","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"backupId":"valid","confirmDataLossSince":"2025-01-01T00:00:00Z","targetCellId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"targetCellId","type":"string"},"expect":{"outcome":"reject","reason":"required-omitted"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.targetCellId.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere","operationPart":"body","owner":"derived-zod-surface","path":"targetCellId","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"backupId":"valid","confirmDataLossSince":"2025-01-01T00:00:00Z","targetCellId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"targetCellId","type":"string"},"expect":{"outcome":"reject","reason":"pattern"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.targetCellId.pattern-negative","input":{"expectReject":true,"kind":"invalid","label":"pattern-negative","reason":"pattern","value":"not valid!"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere","operationPart":"body","owner":"derived-zod-surface","path":"targetCellId","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"backupId":"valid","confirmDataLossSince":"2025-01-01T00:00:00Z","targetCellId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"targetCellId","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.targetCellId.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere","operationPart":"body","owner":"derived-zod-surface","path":"targetCellId","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"confirmation":{"activeDeploymentId":"valid","envDiff":{"addedSince":["valid"],"frozenWins":["valid"],"removedSince":["valid"]},"mode":"in-place"},"deploymentId":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":64,"minLength":1},"defaulted":false,"nullable":false,"optional":false,"path":"confirmation.activeDeploymentId","type":"string"},"expect":{"outcome":"reject","reason":"too-long"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.activeDeploymentId.above-max-length","input":{"expectReject":true,"kind":"invalid","label":"above-max-length","reason":"too-long","value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback","operationPart":"body","owner":"derived-zod-surface","path":"confirmation.activeDeploymentId","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"confirmation":{"activeDeploymentId":"valid","envDiff":{"addedSince":["valid"],"frozenWins":["valid"],"removedSince":["valid"]},"mode":"in-place"},"deploymentId":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":64,"minLength":1},"defaulted":false,"nullable":false,"optional":false,"path":"confirmation.activeDeploymentId","type":"string"},"expect":{"outcome":"reject","reason":"too-short"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.activeDeploymentId.below-min-length","input":{"expectReject":true,"kind":"invalid","label":"below-min-length","reason":"too-short","value":""},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback","operationPart":"body","owner":"derived-zod-surface","path":"confirmation.activeDeploymentId","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"confirmation":{"activeDeploymentId":"valid","envDiff":{"addedSince":["valid"],"frozenWins":["valid"],"removedSince":["valid"]},"mode":"in-place"},"deploymentId":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":64,"minLength":1},"defaulted":false,"nullable":false,"optional":false,"path":"confirmation.activeDeploymentId","type":"string"},"expect":{"outcome":"accept","presence":"value","value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.activeDeploymentId.max-length","input":{"kind":"valid","label":"max-length","value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback","operationPart":"body","owner":"derived-zod-surface","path":"confirmation.activeDeploymentId","status":"supported","surface":"zod-operation-body"},
@@ -8930,6 +8953,50 @@
       "version": 1
     },
     {
+      "file": "cell-loss.v1.json",
+      "id": "cell-loss",
+      "inputCoverage": [
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod schema declareCellLostInput in apps/plane/src/admin/cells.ts, imported by both the route and the OpenAPI registry. apps/plane/src/cellsLost.e2e.test.ts covers strict validation, the freshness fence, audit details, the empty desired publication and clearing the declaration by setting the cell ACTIVE.",
+          "fields": [
+            "expectLastPollBefore",
+            "reason"
+          ],
+          "io": "body",
+          "method": "POST",
+          "operation": "POST /api/v1/cells/{cellId}/declare-lost",
+          "owner": "cells",
+          "path": "/api/v1/cells/{cellId}/declare-lost"
+        }
+      ],
+      "owner": "cells",
+      "responseCoverage": [
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered declare-lost response schema in apps/plane/src/openapi/registry.ts. apps/plane/src/cellsLost.e2e.test.ts asserts the status, operator attribution, reason, publication revision and reads the same loss metadata back through the cell list and detail responses.",
+          "fields": [
+            "cellId",
+            "lostDeclaredAt",
+            "lostDeclaredBy",
+            "lostReason",
+            "publicationRevision",
+            "status"
+          ],
+          "method": "POST",
+          "operation": "POST /api/v1/cells/{cellId}/declare-lost",
+          "owner": "cells",
+          "path": "/api/v1/cells/{cellId}/declare-lost"
+        }
+      ],
+      "schemaVersion": 1,
+      "version": 1
+    },
+    {
       "file": "cell-protocol-typed.v1.json",
       "id": "cell-protocol-typed",
       "inputCoverage": [
@@ -9114,9 +9181,10 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production schema cellStatusInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; apps/plane/src/edgeMultiServer.e2e.test.ts exercises ACTIVE/DRAINING transitions and draining placement behavior.",
+          "evidence": "Production schema cellStatusInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; apps/plane/src/edgeMultiServer.e2e.test.ts exercises ACTIVE/DRAINING transitions and draining placement behavior, while apps/plane/src/cellsLost.e2e.test.ts asserts the publication revision returned when setting a lost cell ACTIVE again.",
           "fields": [
             "cellId",
+            "publicationRevision",
             "status"
           ],
           "method": "PUT",
@@ -10997,6 +11065,7 @@
             "migration.publicTcpPlan.ports[].allowCidrs[]",
             "migration.publicTcpPlan.sourceAddress",
             "migration.publicTcpPlan.targetAddress",
+            "migration.originKind",
             "migration.retryCount",
             "migration.rollbackOriginState",
             "migration.sourceCellId",
@@ -11047,6 +11116,7 @@
             "migration.publicTcpPlan.ports[].allowCidrs[]",
             "migration.publicTcpPlan.sourceAddress",
             "migration.publicTcpPlan.targetAddress",
+            "migration.originKind",
             "migration.retryCount",
             "migration.rollbackOriginState",
             "migration.sourceCellId",
@@ -11108,6 +11178,7 @@
             "migration.publicTcpPlan.ports[].allowCidrs[]",
             "migration.publicTcpPlan.sourceAddress",
             "migration.publicTcpPlan.targetAddress",
+            "migration.originKind",
             "migration.retryCount",
             "migration.rollbackOriginState",
             "migration.sourceCellId",
@@ -11157,6 +11228,7 @@
             "migration.publicTcpPlan.ports[].allowCidrs[]",
             "migration.publicTcpPlan.sourceAddress",
             "migration.publicTcpPlan.targetAddress",
+            "migration.originKind",
             "migration.retryCount",
             "migration.rollbackOriginState",
             "migration.sourceCellId",
@@ -11928,6 +12000,88 @@
           "deriveBranchFields": true,
           "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers",
           "part": "body"
+        }
+      ],
+      "schemaVersion": 1,
+      "version": 1
+    },
+    {
+      "file": "container-restore-elsewhere.v1.json",
+      "id": "container-restore-elsewhere",
+      "inputCoverage": [
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod schema restoreContainerElsewhereInput in apps/plane/src/admin/containerRestoreElsewhere.ts, imported by both the route and the OpenAPI registry. apps/plane/src/containerRestoreElsewhere.e2e.test.ts covers strict unknown-key refusal, target/source validation, backup selection, exact confirmDataLossSince matching, stale confirmation refusal and missing-completed-backup refusal.",
+          "fields": [
+            "backupId",
+            "confirmDataLossSince",
+            "targetCellId"
+          ],
+          "io": "body",
+          "method": "POST",
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere",
+          "owner": "containers",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere"
+        }
+      ],
+      "owner": "containers",
+      "responseCoverage": [
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered ContainerMigration response schema in apps/plane/src/openapi/registry.ts plus the operation-specific recoveryPoint and per-volume backup fields. apps/plane/src/containerRestoreElsewhere.e2e.test.ts reads back the seeded migration identity, originKind, moving-data state, automatic cutover confirmation and exact selected backup metadata.",
+          "fields": [
+            "migration.actorId",
+            "migration.actorKind",
+            "migration.callerKey",
+            "migration.confirmationDigest",
+            "migration.conflict",
+            "migration.containerId",
+            "migration.containerName",
+            "migration.createdAt",
+            "migration.cutoverMode",
+            "migration.deploymentId",
+            "migration.endpointDiffDigest",
+            "migration.envSnapshotId",
+            "migration.environmentId",
+            "migration.errorCode",
+            "migration.errorMessage",
+            "migration.imageDigest",
+            "migration.migrationId",
+            "migration.originKind",
+            "migration.publicTcpPlan",
+            "migration.publicTcpPlan.ports[].allowCidrs[]",
+            "migration.publicTcpPlan.ports[].portName",
+            "migration.publicTcpPlan.ports[].sourceHostPort",
+            "migration.publicTcpPlan.ports[].targetHostPort",
+            "migration.publicTcpPlan.sourceAddress",
+            "migration.publicTcpPlan.targetAddress",
+            "migration.retryCount",
+            "migration.rollbackOriginState",
+            "migration.sourceCellId",
+            "migration.sourceCleanupState",
+            "migration.sourceCommit",
+            "migration.sourceRetainUntil",
+            "migration.sourceRetentionHours",
+            "migration.specSha256",
+            "migration.state",
+            "migration.targetCellId",
+            "migration.teamId",
+            "migration.terminalAt",
+            "migration.updatedAt",
+            "recoveryPoint",
+            "volumes[].backupFinishedAt",
+            "volumes[].backupId",
+            "volumes[].volumeId",
+            "volumes[].volumeName"
+          ],
+          "method": "POST",
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere",
+          "owner": "containers",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere"
         }
       ],
       "schemaVersion": 1,
@@ -18497,6 +18651,9 @@
             "cells[].lastHeartbeatAt",
             "cells[].lastPollAt",
             "cells[].latestRevision",
+            "cells[].lostDeclaredAt",
+            "cells[].lostDeclaredBy",
+            "cells[].lostReason",
             "cells[].publicationCount",
             "cells[].revision",
             "cells[].status",
@@ -18531,6 +18688,9 @@
             "latestPublication.issued_at",
             "latestPublication.revision",
             "latestRevision",
+            "lostDeclaredAt",
+            "lostDeclaredBy",
+            "lostReason",
             "publicationCount",
             "revision",
             "status",

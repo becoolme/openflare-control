@@ -1,5 +1,10 @@
 import { assetDigest, assetManifestDocument } from '../../admin/assets.js'
-import { cellEndpointsInput, cellStatusInput, createCellInput } from '../../admin/cells.js'
+import {
+  cellEndpointsInput,
+  cellStatusInput,
+  createCellInput,
+  declareCellLostInput,
+} from '../../admin/cells.js'
 import { cloudflareDnsStatus } from '../../admin/cloudflareDns.js'
 import {
   addHostnameInput,
@@ -621,6 +626,27 @@ export const workersContracts: Record<string, OperationContract> = {
     response: z.looseObject({
       cellId: z.string(),
       status: z.enum(['ACTIVE', 'DRAINING']),
+      publicationRevision: z.number().int().nullable(),
+    }),
+  },
+  'POST /api/v1/cells/:cellId/declare-lost': {
+    summary: 'Declare a cell lost and publish an empty desired document',
+    description:
+      'Explicit disaster declaration. `expectLastPollBefore` is the split-brain fence: the request is ' +
+      'refused while the cell has authenticated a desired-state poll after that instant. On success ' +
+      'the cell becomes LOST, the operator principal and reason are recorded, and the same transaction ' +
+      'publishes an empty complete replacement desired document. The mutation fails closed when ' +
+      'publication signing is unavailable. A LOST cell receives no workloads or decrypted render-input ' +
+      'secrets. Setting the cell ACTIVE again clears the declaration, republishes its real projection ' +
+      'and restores render inputs.',
+    body: declareCellLostInput,
+    response: z.looseObject({
+      cellId: z.string(),
+      status: z.literal('LOST'),
+      lostReason: z.string().nullable(),
+      lostDeclaredBy: z.string().nullable(),
+      lostDeclaredAt: timestamp.nullable(),
+      publicationRevision: z.number().int().nullable(),
     }),
   },
   'POST /api/v1/cells/:cellId/publish': {

@@ -585,7 +585,16 @@ export async function writeAudit(
  * publication path re-checks (store.standaloneState), but tests and planes
  * without signing never publish, so the API enforces it directly. */
 async function assertCapability(db: Db, cell: string): Promise<void> {
-  const [row] = await rows(db, 'select capabilities from plane_cells where cluster_id=$1', [cell])
+  const [row] = await rows(db, 'select status, capabilities from plane_cells where cluster_id=$1', [
+    cell,
+  ])
+  if (row?.status === 'LOST') {
+    throw new OfControlError(
+      409,
+      'Cell is lost: container mutations and new placements are refused until it is activated again',
+      'OF_CELL_LOST'
+    )
+  }
   if ((row?.capabilities as OfCellCapabilities | null)?.standaloneContainers !== true)
     throw cellCapabilityMissingError(cell, ['standaloneContainers'], row?.capabilities)
 }

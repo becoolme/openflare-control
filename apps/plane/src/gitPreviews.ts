@@ -872,6 +872,9 @@ async function createAppPreviewResources(
   ).rows[0] as SqlRow | undefined
   const blocked = (reason: string) => ({ blocked: { status: 'BLOCKED' as const, reason } })
   if (!base) return blocked('Production app not found')
+  if (text(base.cell_status) === 'LOST') {
+    return blocked('Cell is lost; new preview placement is refused')
+  }
   if (text(base.cell_status) === 'DRAINING') {
     return blocked('Cell is draining; new preview placement is refused')
   }
@@ -1118,6 +1121,9 @@ async function createPreviewWorker(
     )
   ).rows[0] as SqlRow | undefined
   if (!base) return { status: 'BLOCKED', reason: 'Production Worker not found' }
+  if (text(base.cell_status) === 'LOST') {
+    return { status: 'BLOCKED', reason: 'Cell is lost; new preview placement is refused' }
+  }
   if (text(base.cell_status) === 'DRAINING') {
     return { status: 'BLOCKED', reason: 'Cell is draining; new preview placement is refused' }
   }

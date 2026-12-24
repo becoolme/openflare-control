@@ -142,6 +142,44 @@ describe('cells health and lifecycle display', () => {
   })
 })
 
+it('shows a lost cell distinctly and reactivates it rather than draining it', async () => {
+  cellsData.value = {
+    cells: [
+      {
+        ...cell(),
+        status: 'LOST',
+        lostReason: 'host destroyed',
+        lostDeclaredBy: 'admin:master',
+        lostDeclaredAt: '2026-12-02T03:04:05Z',
+      },
+    ],
+  }
+  api.mockResolvedValue({})
+  const wrapper = await mountCells()
+
+  const badge = wrapper.findAll('tbody .st')[0]!
+  expect(badge.text()).toContain('lost')
+  expect(badge.classes()).toContain('err')
+  expect(wrapper.text()).toContain('host destroyed')
+  expect(wrapper.text()).toContain('admin:master')
+
+  await wrapper
+    .findAll('button')
+    .find((button) => button.text() === 'Activate')!
+    .trigger('click')
+  await flushPromises()
+  expect(wrapper.text()).toContain('The cell accepts new Worker placement again.')
+  await wrapper
+    .findAll('.dlg-backdrop button')
+    .find((button) => button.text() === 'Activate')!
+    .trigger('click')
+  await flushPromises()
+  expect(api).toHaveBeenCalledWith('/api/v1/cells/cell-1/status', {
+    method: 'PUT',
+    body: JSON.stringify({ status: 'ACTIVE' }),
+  })
+})
+
 describe('cells endpoint clearing', () => {
   it('aborts instead of arming the second confirmation when the freshness refresh fails', async () => {
     refreshCells.mockImplementation(async () => {

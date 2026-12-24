@@ -30,19 +30,25 @@ const removeCellDocsUrl =
   'https://github.com/becoolme/openflare-control/blob/main/docs/cells.md#remove-a-cell'
 
 function lifecycleTone(cell: CellInfo) {
+  if (cell.status === 'LOST') return 'err'
   if (cell.status === 'DRAINING') return 'warn'
   if (cell.status === 'ACTIVE') return 'ok'
   return 'neu'
 }
 function lifecycleLabel(cell: CellInfo) {
+  if (cell.status === 'LOST') return t('cellsPage.status.lost')
   if (cell.status === 'DRAINING') return t('cellsPage.status.draining')
   if (cell.status === 'ACTIVE') return t('cellsPage.status.active')
   return t('cellsPage.status.unknown')
 }
 function lifecycleTitle(cell: CellInfo) {
+  if (cell.status === 'LOST') return t('cellsPage.lostTitle')
   if (cell.status === 'DRAINING') return t('cellsPage.drainingTitle')
   if (cell.status === 'ACTIVE') return t('cellsPage.activeTitle')
   return t('cellsPage.unknownStatusTitle')
+}
+function lifecycleActivation(cell: CellInfo) {
+  return cell.status === 'DRAINING' || cell.status === 'LOST'
 }
 function healthTone(cell: CellInfo) {
   if (cell.health === 'healthy') return 'ok'
@@ -203,7 +209,7 @@ function closeDrain() {
 async function submitToggleDrain() {
   const cell = drainTarget.value
   if (!cell) return
-  const next = cell.status === 'DRAINING' ? 'ACTIVE' : 'DRAINING'
+  const next = lifecycleActivation(cell) ? 'ACTIVE' : 'DRAINING'
   const done = await action.run(
     () =>
       consoleApi(`/api/v1/cells/${encodeURIComponent(cell.cellId)}/status`, {
@@ -272,6 +278,10 @@ async function submitToggleDrain() {
                 :title="lifecycleTitle(cell)"
                 ><i></i>{{ lifecycleLabel(cell) }}</span
               >
+              <div v-if="cell.status === 'LOST' && cell.lostReason" class="sm" style="max-width: 280px">{{ cell.lostReason }}</div>
+              <div v-if="cell.status === 'LOST' && cell.lostDeclaredAt" class="sm">
+                {{ t('cellsPage.lostDeclared', { time: fmtDate(cell.lostDeclaredAt), actor: cell.lostDeclaredBy ?? '—' }) }}
+              </div>
             </td>
             <td>
               <div>
@@ -296,7 +306,7 @@ async function submitToggleDrain() {
             <td><div class="tbl-acts">
               <UiButton variant="secondary" size="sm" @click="openEndpoints(cell)">{{ t('cellsPage.endpoints') }}</UiButton>
               <UiButton variant="secondary" size="sm" @click="askToggleDrain(cell)">{{
-                cell.status === 'DRAINING' ? t('cellsPage.activate') : t('cellsPage.drain')
+                lifecycleActivation(cell) ? t('cellsPage.activate') : t('cellsPage.drain')
               }}</UiButton>
             </div></td>
           </tr>
@@ -365,14 +375,14 @@ async function submitToggleDrain() {
     <UiDialog :open="drainDialog" width="420px" alert :static="action.pending.value" @close="closeDrain">
       <div class="dlg-h">
             {{
-              drainTarget?.status === 'DRAINING'
+              drainTarget && lifecycleActivation(drainTarget)
                 ? t('cellsPage.activateTitle', { cell: drainTarget?.cellId ?? '' })
                 : t('cellsPage.drainTitle', { cell: drainTarget?.cellId ?? '' })
             }}
           </div>
           <div class="dlg-body">
             <p class="muted" style="font-size: 13px; margin: 0">
-              <template v-if="drainTarget?.status === 'DRAINING'">
+              <template v-if="drainTarget && lifecycleActivation(drainTarget)">
                 {{ t('cellsPage.activateBody') }}
               </template>
               <template v-else>
@@ -386,7 +396,7 @@ async function submitToggleDrain() {
             <div class="dlg-acts">
               <UiButton variant="secondary" :disabled="action.pending.value" @click="closeDrain">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" :disabled="action.pending.value" @click="submitToggleDrain">
-                {{ drainTarget?.status === 'DRAINING' ? t('cellsPage.activate') : t('cellsPage.drain') }}
+                {{ drainTarget && lifecycleActivation(drainTarget) ? t('cellsPage.activate') : t('cellsPage.drain') }}
               </UiButton>
             </div>
           </div>

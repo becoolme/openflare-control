@@ -147,12 +147,12 @@
       "operation": "PUT /api/v1/cells/{cellId}/status",
       "method": "PUT",
       "path": "/api/v1/cells/{cellId}/status",
-      "fields": ["cellId", "status"],
+      "fields": ["cellId", "publicationRevision", "status"],
       "owner": "cells",
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Production schema cellStatusInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; apps/plane/src/edgeMultiServer.e2e.test.ts exercises ACTIVE/DRAINING transitions and draining placement behavior."
+      "evidence": "Production schema cellStatusInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; apps/plane/src/edgeMultiServer.e2e.test.ts exercises ACTIVE/DRAINING transitions and draining placement behavior, while apps/plane/src/cellsLost.e2e.test.ts asserts the publication revision returned when setting a lost cell ACTIVE again."
     },
     {
       "operation": "POST /api/v1/cells/{cellId}/token",

@@ -122,6 +122,13 @@ describe('retry affordances: app volumes forced failure', () => {
     vi.stubGlobal('consoleApi', api)
     vi.stubGlobal('useRoute', () => ({ params: { name: 'pg' }, query: {} }))
     vi.stubGlobal('useStandaloneContainer', () => ({ apiPath: ref('/apps/pg') }))
+    vi.stubGlobal('useCellSelection', () => ({ activeCell: ref('cell-1'), cells: ref([]) }))
+    vi.stubGlobal('useAction', () => ({
+      pending: ref(false),
+      error: ref(null),
+      errorDetail: ref(null),
+      run: vi.fn(),
+    }))
     const w = mount(VolumesPage, {
       global: { components: { UiButton, UiSkeleton } },
     })

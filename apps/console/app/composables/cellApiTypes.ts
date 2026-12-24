@@ -27,8 +27,12 @@ export interface CellInfo {
   lastHeartbeatAt: string | null
   workerCount?: number
   publicationCount?: number
-  /** Placement lifecycle; absent on old planes. DRAINING refuses new workers only. */
-  status?: 'ACTIVE' | 'DRAINING'
+  /** Placement lifecycle; LOST additionally means the desired document is empty. */
+  status?: 'ACTIVE' | 'DRAINING' | 'LOST'
+  /** LOST declaration metadata; ACTIVE clears it. */
+  lostReason?: string | null
+  lostDeclaredBy?: string | null
+  lostDeclaredAt?: string | null
   /** Edge `host:port` entries for cell ingress; null when not edge-registered. */
   endpoints?: string[] | null
   endpointsUpdatedAt?: string | null

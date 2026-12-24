@@ -1180,6 +1180,11 @@
           "typed": true
         },
         {
+          "key": "POST /api/v1/cells/{cellId}/declare-lost",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "POST /api/v1/cells/{cellId}/publish",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -1214,6 +1219,11 @@
       "conformance": [],
       "metrics": [],
       "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "cell-loss",
+          "source": "contract/definitions/cell-loss.v1.json"
+        },
         {
           "repo": "control",
           "id": "cell-protocol-typed",
@@ -1382,6 +1392,17 @@
         "derived.operation.POST_api_v1_cells.body.cellId.omit",
         "derived.operation.POST_api_v1_cells.body.cellId.pattern-negative",
         "derived.operation.POST_api_v1_cells.body.cellId.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_declare_lost.body.expectLastPollBefore.null",
+        "derived.operation.POST_api_v1_cells_cellId_declare_lost.body.expectLastPollBefore.omit",
+        "derived.operation.POST_api_v1_cells_cellId_declare_lost.body.expectLastPollBefore.pattern-negative",
+        "derived.operation.POST_api_v1_cells_cellId_declare_lost.body.expectLastPollBefore.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_declare_lost.body.reason.above-max-length",
+        "derived.operation.POST_api_v1_cells_cellId_declare_lost.body.reason.below-min-length",
+        "derived.operation.POST_api_v1_cells_cellId_declare_lost.body.reason.max-length",
+        "derived.operation.POST_api_v1_cells_cellId_declare_lost.body.reason.min-length",
+        "derived.operation.POST_api_v1_cells_cellId_declare_lost.body.reason.null",
+        "derived.operation.POST_api_v1_cells_cellId_declare_lost.body.reason.omit",
+        "derived.operation.POST_api_v1_cells_cellId_declare_lost.body.reason.wrong-type",
         "derived.operation.POST_api_v1_cells_cellId_publish.body.cause.above-max-length",
         "derived.operation.POST_api_v1_cells_cellId_publish.body.cause.below-min-length",
         "derived.operation.POST_api_v1_cells_cellId_publish.body.cause.max-length",
@@ -1914,6 +1935,11 @@
           "typed": true
         },
         {
+          "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}/reveal",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -2153,6 +2179,11 @@
           "repo": "control",
           "id": "container-public-tcp-typed",
           "source": "contract/definitions/container-public-tcp-typed.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "container-restore-elsewhere",
+          "source": "contract/definitions/container-restore-elsewhere.v1.json"
         },
         {
           "repo": "control",
@@ -3480,6 +3511,18 @@
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_public_ports.body.showUnverifiedConnection.null",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_public_ports.body.showUnverifiedConnection.omit",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_public_ports.body.showUnverifiedConnection.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.backupId.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.backupId.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.backupId.pattern-negative",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.backupId.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.confirmDataLossSince.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.confirmDataLossSince.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.confirmDataLossSince.pattern-negative",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.confirmDataLossSince.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.targetCellId.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.targetCellId.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.targetCellId.pattern-negative",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.targetCellId.wrong-type",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.activeDeploymentId.above-max-length",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.activeDeploymentId.below-min-length",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.activeDeploymentId.max-length",

@@ -9,6 +9,8 @@ import UiBanner from '~/components/ui/Banner.vue'
 import UiButton from '~/components/ui/Button.vue'
 import UiIcon from '~/components/ui/Icon.vue'
 import UiIconButton from '~/components/ui/IconButton.vue'
+import UiSkeleton from '~/components/ui/Skeleton.vue'
+import UiDialog from '~/components/ui/Dialog.vue'
 import { useAction } from '~/composables/useAction'
 import { translate, useI18n } from '~/composables/useI18n'
 import {
@@ -118,6 +120,13 @@ beforeEach(() => {
     useCopy: () => ({ copy: vi.fn() }),
     definePageMeta: () => undefined,
     useRoute: () => ({ params: {}, query: {} }),
+    useCellSelection: () => ({
+      activeCell: ref('cell-1'),
+      cells: ref([
+        { cellId: 'cell-1', clusterId: 'cell-1', status: 'ACTIVE' },
+        { cellId: 'cell-2', clusterId: 'cell-2', status: 'ACTIVE' },
+      ]),
+    }),
     useStandaloneContainer: () => ({
       apiPath: ref('/api/v1/cells/cell-1/teams/team-1/containers/db'),
     }),
@@ -141,7 +150,7 @@ afterEach(() => {
 const mountIt = (c: Parameters<typeof mount>[0]) =>
   mount(c, {
     global: {
-      components: { UiBanner, UiButton, UiIcon, UiIconButton, I18nText },
+      components: { UiBanner, UiButton, UiIcon, UiIconButton, I18nText, UiSkeleton, UiDialog },
       stubs: { teleport: true },
     },
   })

@@ -20,6 +20,7 @@ import {
   updatePublicPortInput,
 } from '../../admin/standaloneContainers.js'
 import { moveContainerInput } from '../../admin/containerMove.js'
+import { restoreContainerElsewhereInput } from '../../admin/containerRestoreElsewhere.js'
 import { createFromCatalogTemplateInput } from '../../appCatalog.js'
 import { containerExecInput } from '../../containerExec.js'
 import { rollbackContainerInput, rollbackRetentionInput } from '../../containerRollbackPlanner.js'
@@ -669,6 +670,33 @@ export const containersContracts: Record<string, OperationContract> = {
     response: z.looseObject({
       migration: ContainerMigration,
       resumed: z.boolean().optional(),
+    }),
+  },
+  [`POST ${C}/:name/restore-elsewhere`]: {
+    summary: 'Restore a volume-backed container from backups onto another cell',
+    description:
+      'Disaster recovery for a container whose source cell has explicitly been declared LOST. ' +
+      'The request selects the newest completed restorable backup of every frozen volume, or pins ' +
+      'the volume owning `backupId` to that backup while the other volumes use their newest completed ' +
+      'backups. `confirmDataLossSince` must equal the recovery point exactly; for multiple volumes ' +
+      'that point is the oldest selected backup finish time, the conservative point after which data ' +
+      'may be lost. The operation seeds the durable migration workflow at moving-data, restores every ' +
+      'volume through staged prepare/apply on the target, verifies the frozen deployment, and then ' +
+      'performs the same placement/publication cutover as a migration. The source volume is never ' +
+      'deleted; a stopped source shadow is retained indefinitely in case the lost cell returns.',
+    body: restoreContainerElsewhereInput,
+    status: 201,
+    response: z.looseObject({
+      migration: ContainerMigration,
+      recoveryPoint: timestamp,
+      volumes: z.array(
+        z.looseObject({
+          volumeId: z.string(),
+          volumeName: z.string(),
+          backupId: z.string(),
+          backupFinishedAt: timestamp,
+        })
+      ),
     }),
   },
   [`GET ${C}/:name/migrations/:migrationId`]: {

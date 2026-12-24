@@ -188,7 +188,7 @@ function dateValue(value: unknown): Date {
   return value instanceof Date ? value : new Date(String(value))
 }
 
-function recordFromRow(row: Row): ContainerMigrationRecord {
+export function recordFromRow(row: Row): ContainerMigrationRecord {
   return {
     migrationId: s(row.migration_id),
     containerId: s(row.container_id),
@@ -224,6 +224,8 @@ function recordFromRow(row: Row): ContainerMigrationRecord {
       row.rollback_origin_state == null
         ? null
         : (s(row.rollback_origin_state) as ContainerMigrationRecord['rollbackOriginState']),
+    originKind:
+      s(row.origin_kind ?? 'migration') === 'lost-cell-restore' ? 'lost-cell-restore' : 'migration',
     actorKind: s(row.actor_kind) as ContainerMigrationRecord['actorKind'],
     actorId: s(row.actor_id),
     createdAt: dateValue(row.created_at),
@@ -263,6 +265,7 @@ export function mapContainerMigration(record: ContainerMigrationRecord, containe
     conflict: record.conflict,
     retryCount: record.retryCount,
     rollbackOriginState: record.rollbackOriginState,
+    originKind: record.originKind,
     actorKind: record.actorKind,
     actorId: record.actorId,
     createdAt: iso(record.createdAt),
@@ -353,7 +356,7 @@ function createInputMatches(row: Row, body: CreateContainerMigrationInput): bool
 }
 
 /** Load and fully validate the active deployment a migration would freeze. */
-async function frozenActiveDeployment(
+export async function frozenActiveDeployment(
   deps: AdminDeps,
   container: Row
 ): Promise<{
@@ -440,7 +443,7 @@ interface TargetCell {
 /** Target-cell preflight: existence, ACTIVE placement status, the
  * capabilities the frozen spec and its public exposures need, and the edge
  * registry when verified hostnames must keep routing after the move. */
-async function checkTargetCell(
+export async function checkTargetCell(
   deps: AdminDeps,
   container: Row,
   targetCellId: string,
@@ -526,7 +529,7 @@ async function checkTargetCell(
  * the same allocation under the target cell lock and refuses to use this
  * confirmation when the mapping changed. Released rows still inside their
  * cooldown are busy here just as they are at cutover. */
-async function planMigrationPublicTcp(
+export async function planMigrationPublicTcp(
   deps: AdminDeps,
   input: {
     targetCellId: string
@@ -580,7 +583,7 @@ async function planMigrationPublicTcp(
   })
 }
 
-async function assertTargetNameFree(
+export async function assertTargetNameFree(
   deps: AdminDeps,
   container: Row,
   targetCellId: string

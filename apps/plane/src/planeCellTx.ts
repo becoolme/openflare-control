@@ -76,6 +76,17 @@ class PlaneCellTx {
     return res.rows as Row[]
   }
 
+  /** A LOST cell must receive an empty complete replacement document. Query
+   * the row at projection time rather than caching it at lock time: declare-
+   * lost and clearing the loss intentionally republish inside the same cell
+   * transaction that changed the status. */
+  private async cellIsLost(): Promise<boolean> {
+    const rows = await this.rows('select status from plane_cells where cluster_id=$1', [
+      this.clusterId,
+    ])
+    return rows[0]?.status === 'LOST'
+  }
+
   async lockCell(): Promise<boolean> {
     const rows = await this.rows('select 1 from plane_cells where cluster_id=$1 for update', [
       this.clusterId,
@@ -160,6 +171,7 @@ class PlaneCellTx {
   }
 
   async flagshipApps(): Promise<readonly { tenantId: string; appId: string; config: string }[]> {
+    if (await this.cellIsLost()) return []
     return (
       await this.rows(
         `select a.team_id, a.app_id, a.config
@@ -547,6 +559,7 @@ class PlaneCellTx {
   async pendingDoTombstones(
     now: Date
   ): Promise<readonly import('openflare-control').OfDoTombstoneView[]> {
+    if (await this.cellIsLost()) return []
     await this.client.query(
       'delete from plane_do_tombstones where cell_id=$1 and created_at < $2',
       [this.clusterId, new Date(now.getTime() - OF_DO_TOMBSTONE_RETENTION_MS)]
@@ -567,6 +580,9 @@ class PlaneCellTx {
     }))
   }
   async standaloneState(now: Date): Promise<OfStandaloneState> {
+    if (await this.cellIsLost()) {
+      return { networks: [], workerNetworks: {}, containers: [], containerDeletions: [] }
+    }
     return planeCellStandaloneState(this.client, this.clusterId, now)
   }
 
@@ -771,6 +787,7 @@ class PlaneCellTx {
   }
 
   async cellView(): Promise<readonly OfCellWorkerView[]> {
+    if (await this.cellIsLost()) return []
     return buildPlaneCellView(this.client, this.clusterId)
   }
 
