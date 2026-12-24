@@ -70,6 +70,19 @@ async function latestPublicationRevision(deps: AppDeps, cellId: string): Promise
   return revision === undefined ? null : String(revision)
 }
 
+/** Minimum interval between stored desired-poll timestamps for one cell. */
+export const CELL_POLL_RECORD_INTERVAL_MS = 5_000
+
+async function recordCellPoll(deps: AppDeps, cellId: string): Promise<void> {
+  await deps.pool.query(
+    `update plane_cells
+        set last_poll_at = now()
+      where cell_id = $1
+        and (last_poll_at is null or last_poll_at <= now() - $2::int * interval '1 millisecond')`,
+    [cellId, CELL_POLL_RECORD_INTERVAL_MS]
+  )
+}
+
 function parsePromotionResult(
   payload: unknown,
   result: unknown
@@ -196,6 +209,7 @@ export function registerInternalCellRoutes(
         if (latestRevision !== null) {
           const etag = desiredEntityTag(cellId, latestRevision)
           if (ifNoneMatchMatches(ifNoneMatch, etag)) {
+            await recordCellPoll(deps, cellId)
             return c.body(null, 304, { ETag: etag })
           }
         }
@@ -262,6 +276,7 @@ export function registerInternalCellRoutes(
           headers['x-of-fence-revision'] = String(attestation.revision)
         }
       }
+      await recordCellPoll(deps, cellId)
       return c.body(JSON.stringify(envelope), 200, headers)
     } catch (error) {
       return respondError(c, error)

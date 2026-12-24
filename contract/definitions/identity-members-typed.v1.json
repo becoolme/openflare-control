@@ -64,6 +64,17 @@
       "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/members.ts; apps/plane/src/authz.e2e.test.ts reads the stored role back from the grant response; apps/plane/src/openapi.unit.test.ts pins the generated document."
     },
     {
+      "operation": "GET /api/v1/identity",
+      "method": "GET",
+      "path": "/api/v1/identity",
+      "fields": ["extension.id"],
+      "owner": "extensions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "The identity handler in apps/plane/src/admin/members.ts returns the bound extension id for extension credentials; apps/plane/src/extensions.e2e.test.ts authenticates with an extension credential and asserts authType extension plus extension.id through real HTTP."
+    },
+    {
       "operation": "DELETE /api/v1/teams/{teamId}/members/{login}",
       "method": "DELETE",
       "path": "/api/v1/teams/{teamId}/members/{login}",

@@ -1,0 +1,492 @@
+import { randomBytes } from 'node:crypto'
+import type { Context, Hono } from 'hono'
+import { z } from 'zod'
+import { OF_FEATURE_DEFINITIONS, OfControlError } from 'openflare-control'
+import { auditHint, recordAudit } from '../audit.js'
+import {
+  type AdminDeps,
+  parse,
+  readJson,
+  requireMasterToken,
+  rows,
+  sha256,
+  withAdvisoryLocks,
+} from './context.js'
+import {
+  createApiKeyInput,
+  shouldTouchApiKeyLastUsed,
+  API_KEY_TOUCH_INTERVAL_MS,
+} from './apiKeys.js'
+
+/** The only extension protocol major this plane serves. The response detail
+ * is a range so future minors do not force extensions to guess versions. */
+export const EXTENSION_API_MIN_MAJOR = 1
+export const EXTENSION_API_MAX_MAJOR = 1
+export const EXTENSION_OFFLINE_AFTER_MS = 90_000
+
+const extensionIdSchema = z
+  .string()
+  .min(1)
+  .max(64)
+  .regex(/^[a-z0-9][a-z0-9-]*$/, 'extension id must be a lowercase slug')
+
+const extensionPathSchema = z
+  .string()
+  .min(1)
+  .max(200)
+  .regex(/^\/[A-Za-z0-9._~/-]*$/, 'path must be an absolute URL path')
+  .refine((value) => !value.includes('//') && !value.split('/').includes('..'), {
+    message: 'path must not contain empty or parent-directory segments',
+  })
+
+/** v1 manifest. The object is strict at every level: adding a field is a
+ * new extension manifest version, not something this plane silently drops. */
+export const extensionManifestInput = z
+  .object({
+    features: z
+      .array(
+        z
+          .object({
+            id: extensionIdSchema,
+            label: z.string().min(1).max(80).optional(),
+            description: z.string().min(1).max(500).optional(),
+          })
+          .strict()
+      )
+      .max(100)
+      .default([]),
+    navItems: z
+      .array(
+        z
+          .object({
+            id: extensionIdSchema,
+            label: z.string().min(1).max(80),
+            path: extensionPathSchema,
+            icon: z.string().min(1).max(80).optional(),
+          })
+          .strict()
+      )
+      .max(100)
+      .default([]),
+    ui: z
+      .object({
+        basePath: extensionPathSchema,
+      })
+      .strict()
+      .optional(),
+  })
+  .strict()
+
+export const extensionRegisterInput = z
+  .object({
+    id: extensionIdSchema,
+    displayName: z.string().min(1).max(120),
+    version: z.string().min(1).max(80),
+    extensionApi: z.number().int().min(0),
+    manifest: extensionManifestInput,
+  })
+  .strict()
+
+export const extensionHeartbeatInput = z
+  .object({
+    status: z.enum(['healthy', 'degraded', 'unhealthy', 'offline']),
+    statusReason: z.string().max(500).nullable().optional(),
+  })
+  .strict()
+
+export const extensionListQuery = z
+  .object({
+    limit: z.coerce.number().int().min(1).max(500).default(100),
+    cursor: extensionIdSchema.optional(),
+  })
+  .strict()
+
+export class ExtensionApiUnsupportedError extends OfControlError {
+  readonly responseFields = {
+    details: {
+      supportedRange: {
+        minMajor: EXTENSION_API_MIN_MAJOR,
+        maxMajor: EXTENSION_API_MAX_MAJOR,
+      },
+    },
+  }
+
+  constructor(extensionApi: number) {
+    super(
+      409,
+      `Extension API major ${extensionApi} is not supported by this plane`,
+      'OF_EXTENSION_API_UNSUPPORTED'
+    )
+  }
+}
+
+function coreFeatureSlugs(): Set<string> {
+  const slugs = new Set<string>()
+  for (const feature of OF_FEATURE_DEFINITIONS) {
+    slugs.add(feature.id.toLowerCase())
+    slugs.add(feature.id.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase())
+  }
+  return slugs
+}
+
+const CORE_FEATURE_SLUGS = coreFeatureSlugs()
+
+export function validateExtensionManifestIds(
+  extensionId: string,
+  manifest: z.infer<typeof extensionManifestInput>
+) {
+  const ids = [
+    { kind: 'extension', id: extensionId },
+    ...manifest.features.map((feature) => ({ kind: 'feature', id: feature.id })),
+    ...manifest.navItems.map((item) => ({ kind: 'nav item', id: item.id })),
+  ]
+  const collisions = ids.filter(({ id }) => CORE_FEATURE_SLUGS.has(id)).map(({ id }) => id)
+  if (collisions.length > 0) {
+    throw new OfControlError(
+      400,
+      `Extension manifest ids collide with core feature ids: ${[...new Set(collisions)].join(', ')}`,
+      'OF_EXTENSION_MANIFEST_INVALID'
+    )
+  }
+  // Feature and navigation ids are different namespaces: a feature commonly
+  // has a nav item of the same id. Duplicates matter only within one namespace.
+  for (const [kind, values] of [
+    ['feature', manifest.features.map((feature) => feature.id)],
+    ['nav item', manifest.navItems.map((item) => item.id)],
+  ] as const) {
+    const seen = new Set<string>()
+    for (const id of values) {
+      if (seen.has(id)) {
+        throw new OfControlError(
+          400,
+          `Extension manifest ${kind} id '${id}' is duplicated`,
+          'OF_EXTENSION_MANIFEST_INVALID'
+        )
+      }
+      seen.add(id)
+    }
+  }
+}
+
+function assertSupportedExtensionApi(extensionApi: number): void {
+  if (extensionApi < EXTENSION_API_MIN_MAJOR || extensionApi > EXTENSION_API_MAX_MAJOR) {
+    throw new ExtensionApiUnsupportedError(extensionApi)
+  }
+}
+
+async function installationId(deps: AdminDeps): Promise<string> {
+  const [row] = await rows(deps, 'select id from plane_installation limit 1')
+  if (!row) throw new Error('plane installation row is missing')
+  return String(row.id)
+}
+
+const mapExtension = (row: Record<string, unknown>) => ({
+  id: row.id,
+  displayName: row.display_name,
+  version: row.version,
+  extensionApi: Number(row.extension_api_version),
+  manifest: row.manifest,
+  status: row.offline === true ? 'offline' : row.status,
+  statusReason: row.status_reason,
+  registeredAt: row.registered_at,
+  lastSeenAt: row.last_seen_at,
+})
+
+const extensionLockKey = (extensionId: string) => `plane-extension:${extensionId}`
+
+const mapCredential = (row: Record<string, unknown>, token?: string) => ({
+  id: row.id,
+  extensionId: row.extension_id,
+  label: row.label,
+  scopes: row.scopes,
+  createdAt: row.created_at,
+  expiresAt: row.expires_at,
+  revokedAt: row.revoked_at,
+  lastUsedAt: row.last_used_at,
+  ...(token ? { token } : {}),
+})
+
+async function authenticateExtension(c: Context, deps: AdminDeps): Promise<string> {
+  const header = c.req.header('authorization') ?? ''
+  const token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
+  if (!/^ofk_[0-9a-f]{48}$/.test(token))
+    throw new OfControlError(401, 'Invalid extension credential')
+  const {
+    rows: [key],
+  } = await deps.pool.query(
+    `select id,label,scopes,created_at,expires_at,last_used_at,extension_id from plane_api_keys
+      where token_hash=$1 and revoked_at is null and (expires_at is null or expires_at>now())`,
+    [sha256(token)]
+  )
+  if (!key || key.extension_id == null) {
+    throw new OfControlError(401, 'Invalid extension credential')
+  }
+  const extensionId = String(key.extension_id)
+  c.set('auditActor', { kind: 'extension', id: extensionId })
+  if (shouldTouchApiKeyLastUsed(key.last_used_at)) {
+    deps.pool
+      .query(
+        `update plane_api_keys set last_used_at=now()
+          where id=$1 and (last_used_at is null or last_used_at < now() - make_interval(secs => $2::double precision))`,
+        [key.id, API_KEY_TOUCH_INTERVAL_MS / 1000]
+      )
+      .catch(() => {})
+  }
+  c.set('apiKey', {
+    id: String(key.id),
+    scopes: Array.isArray(key.scopes) ? (key.scopes as string[]) : [],
+    label: String(key.label),
+    createdAt: key.created_at,
+    expiresAt: key.expires_at,
+    lastUsedAt: key.last_used_at,
+    extensionId,
+  })
+  return extensionId
+}
+
+/**
+ * Plane extension registry and credentials.
+ *
+ * The public owner surface mints/revokes scoped `ofk_` credentials bound to
+ * one extension id. Only those bound credentials may use the internal
+ * registration channel. The same rows still pass through the ordinary API-key
+ * scope matrix on `/api/v1`, so an extension cannot escape the scopes chosen
+ * when its credential was minted; credential administration itself remains
+ * master-only through both the route gate and the scope matrix.
+ */
+export function registerExtensions(app: Hono, deps: AdminDeps): void {
+  app.use('/api/internal/extensions/*', async (c, next) => {
+    await authenticateExtension(c, deps)
+    await next()
+  })
+
+  app.post('/api/internal/extensions/register', async (c) => {
+    // 256 KiB fits a worst-case schema-valid manifest (100 features plus
+    // 100 nav items at their length caps, roughly 120 KiB) with headroom.
+    const body = parse(extensionRegisterInput, await readJson(c, 256 * 1024))
+    const credentialExtensionId = c.get('apiKey')?.extensionId
+    if (body.id !== credentialExtensionId) {
+      auditHint(c, { resourceId: body.id })
+      throw new OfControlError(403, 'Extension credential is bound to a different extension id')
+    }
+    assertSupportedExtensionApi(body.extensionApi)
+    validateExtensionManifestIds(body.id, body.manifest)
+    // Serialize the upsert with deregistration. Authentication can happen
+    // just before the owner revokes this credential, so re-check the same key
+    // while the extension lock is held: without that check a registration
+    // waiting behind deregistration could recreate the row after its key was
+    // revoked.
+    const row = await withAdvisoryLocks(deps, [extensionLockKey(body.id)], async (db) => {
+      const credentialId = c.get('apiKey')?.id
+      const valid = await db.query(
+        `select 1 from plane_api_keys
+          where id=$1 and extension_id=$2 and revoked_at is null
+            and (expires_at is null or expires_at>now())`,
+        [credentialId, body.id]
+      )
+      if ((valid.rowCount ?? 0) === 0) {
+        throw new OfControlError(401, 'Invalid extension credential')
+      }
+      const result = await db.query(
+        `insert into plane_extensions
+           (id, display_name, version, extension_api_version, manifest, status, status_reason, last_seen_at)
+         values ($1,$2,$3,$4,$5,'offline',null,now())
+         on conflict (id) do update set
+           display_name=excluded.display_name,
+           version=excluded.version,
+           extension_api_version=excluded.extension_api_version,
+           manifest=excluded.manifest,
+           last_seen_at=now()
+         returning *, false as offline`,
+        [body.id, body.displayName, body.version, body.extensionApi, JSON.stringify(body.manifest)]
+      )
+      return result.rows[0] as Record<string, unknown>
+    })
+    auditHint(c, {
+      resourceKind: 'extension',
+      resourceId: body.id,
+      details: {
+        displayName: body.displayName,
+        version: body.version,
+        extensionApi: body.extensionApi,
+      },
+    })
+    return c.json({
+      data: {
+        installationId: await installationId(deps),
+        extensionApi: body.extensionApi,
+        extension: mapExtension(row),
+      },
+    })
+  })
+
+  app.post('/api/internal/extensions/heartbeat', async (c) => {
+    const body = parse(extensionHeartbeatInput, await readJson(c, 8 * 1024))
+    const extensionId = c.get('apiKey')?.extensionId
+    if (!extensionId) throw new OfControlError(401, 'Invalid extension credential')
+    const result = await deps.pool.query(
+      `update plane_extensions
+          set status=$2, status_reason=$3, last_seen_at=now()
+        where id=$1
+        returning *, false as offline`,
+      [extensionId, body.status, body.statusReason ?? null]
+    )
+    if ((result.rowCount ?? 0) === 0) {
+      auditHint(c, { resourceId: extensionId })
+      throw new OfControlError(404, 'Extension is not registered', 'OF_EXTENSION_NOT_FOUND')
+    }
+    auditHint(c, { resourceKind: 'extension', resourceId: extensionId })
+    return c.json({ data: { extension: mapExtension(result.rows[0] as Record<string, unknown>) } })
+  })
+
+  // The inventory and credential lifecycle are installation governance. The
+  // master gate is independent of the API-key scope matrix, which also marks
+  // the literal `extensions` segment master-only.
+  app.use('/api/v1/system/extensions*', async (c, next) => {
+    requireMasterToken(
+      c,
+      deps,
+      'OF_EXTENSION_MASTER_ONLY',
+      'Extension management requires the master admin token'
+    )
+    await next()
+  })
+
+  app.get('/api/v1/system/extensions', async (c) => {
+    const query = parse(extensionListQuery, c.req.query())
+    const values: unknown[] = [EXTENSION_OFFLINE_AFTER_MS / 1000]
+    let where = ''
+    if (query.cursor) {
+      values.push(query.cursor)
+      where = `where id > $${values.length}`
+    }
+    values.push(query.limit + 1)
+    const list = await rows(
+      deps,
+      `select *,
+              (last_seen_at is null or last_seen_at < now() - make_interval(secs => $1::double precision)) as offline
+         from plane_extensions
+         ${where}
+        order by id asc
+        limit $${values.length}`,
+      values
+    )
+    const page = list.slice(0, query.limit)
+    const hasMore = list.length > query.limit
+    return c.json({
+      data: {
+        extensions: page.map(mapExtension),
+        hasMore,
+        nextCursor: hasMore ? page[page.length - 1]?.id : null,
+      },
+    })
+  })
+
+  app.post('/api/v1/system/extensions/:id/credentials', async (c) => {
+    const extensionId = parse(extensionIdSchema, c.req.param('id'))
+    const body = parse(createApiKeyInput, await readJson(c))
+    if (body.expiresAt !== undefined && Date.parse(body.expiresAt) <= Date.now()) {
+      throw new OfControlError(400, 'API key expiry must be in the future')
+    }
+    const credentialId = randomBytes(8).toString('hex')
+    const token = `ofk_${randomBytes(24).toString('hex')}`
+    const session = c.get('consoleSession')
+    // Credentials are provisioned before the extension's first registration,
+    // so no extension row can be required here. The advisory lock serializes
+    // minting with deregistration's revoke-every-credential transaction even
+    // while no row exists to lock.
+    const row = await withAdvisoryLocks(deps, [extensionLockKey(extensionId)], async (db) => {
+      const created = await db.query(
+        `insert into plane_api_keys
+           (id,label,token_hash,scopes,expires_at,created_by,extension_id)
+         values ($1,$2,$3,$4,$5,$6,$7)
+         returning *`,
+        [
+          credentialId,
+          body.label,
+          sha256(token),
+          JSON.stringify(body.scopes),
+          body.expiresAt ?? null,
+          session?.kind === 'admin' ? session.login : null,
+          extensionId,
+        ]
+      )
+      return created.rows[0] as Record<string, unknown>
+    })
+    auditHint(c, {
+      resourceKind: 'extension_credential',
+      resourceId: credentialId,
+      details: {
+        extensionId,
+        label: body.label,
+        scopes: body.scopes,
+        expiresAt: body.expiresAt ?? null,
+      },
+    })
+    return c.json({ data: { credential: mapCredential(row, token) } }, 201)
+  })
+
+  app.delete('/api/v1/system/extensions/:id/credentials/:credentialId', async (c) => {
+    const extensionId = parse(extensionIdSchema, c.req.param('id'))
+    const credentialId = c.req.param('credentialId')
+    const result = await deps.pool.query(
+      `update plane_api_keys set revoked_at=now()
+        where id=$1 and extension_id=$2 and revoked_at is null
+        returning id`,
+      [credentialId, extensionId]
+    )
+    if ((result.rowCount ?? 0) === 0) {
+      throw new OfControlError(
+        404,
+        'Extension credential not found or already revoked',
+        'OF_EXTENSION_CREDENTIAL_NOT_FOUND'
+      )
+    }
+    auditHint(c, {
+      resourceKind: 'extension_credential',
+      resourceId: credentialId,
+      details: { extensionId },
+    })
+    return c.json({ data: { revoked: true } })
+  })
+
+  app.delete('/api/v1/system/extensions/:id', async (c) => {
+    const extensionId = parse(extensionIdSchema, c.req.param('id'))
+    const credentialsRevoked = await withAdvisoryLocks(
+      deps,
+      [extensionLockKey(extensionId)],
+      async (db) => {
+        await db.query('begin')
+        try {
+          const deleted = await db.query('delete from plane_extensions where id=$1 returning id', [
+            extensionId,
+          ])
+          if ((deleted.rowCount ?? 0) === 0) {
+            throw new OfControlError(404, 'Extension not found', 'OF_EXTENSION_NOT_FOUND')
+          }
+          const revoked = await db.query(
+            'update plane_api_keys set revoked_at=now() where extension_id=$1 and revoked_at is null',
+            [extensionId]
+          )
+          const count = revoked.rowCount ?? 0
+          await recordAudit(
+            c,
+            {
+              action: 'extension.deregister',
+              resourceKind: 'extension',
+              resourceId: extensionId,
+              details: { credentialsRevoked: count },
+            },
+            db
+          )
+          await db.query('commit')
+          return count
+        } catch (error) {
+          await db.query('rollback').catch(() => {})
+          throw error
+        }
+      }
+    )
+    return c.json({ data: { deregistered: true, credentialsRevoked } })
+  })
+}

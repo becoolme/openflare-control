@@ -294,6 +294,7 @@ add(CURSOR, [
   '/api/v1/observability/invocations',
   '/api/v1/observability/logs',
   '/api/v1/observability/operations',
+  '/api/v1/system/extensions',
 ])
 
 // ------------------------------------------------------------------ page
