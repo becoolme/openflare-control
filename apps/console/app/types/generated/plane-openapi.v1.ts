@@ -415,6 +415,7 @@ export type Cell = {
   clusterId: string
   revision: number
   capabilities: Record<string, unknown> | null
+  lastPollAt: string | null
   status?: 'ACTIVE' | 'DRAINING'
   endpoints?: Array<string> | null
   endpointsUpdatedAt?: string | null
@@ -1421,6 +1422,33 @@ export type Error = {
   errorId: string
 }
 
+export type Extension = {
+  id: string
+  displayName: string
+  version: string
+  extensionApi: number
+  manifest: {
+    features: Array<{
+      id: string
+      label?: string
+      description?: string
+    }>
+    navItems: Array<{
+      id: string
+      label: string
+      path: string
+      icon?: string
+    }>
+    ui?: {
+      basePath: string
+    }
+  }
+  status: 'healthy' | 'degraded' | 'unhealthy' | 'offline'
+  statusReason: string | null
+  registeredAt: string | null
+  lastSeenAt: string | null
+}
+
 export type GitCommitStatus = {
   statusId: string
   externalId: string
@@ -1589,7 +1617,10 @@ export type Hyperdrive = {
 
 export type Identity = {
   login: string
-  authType: 'master' | 'member' | 'api-key' | 'member-key'
+  authType: 'master' | 'member' | 'api-key' | 'member-key' | 'extension'
+  extension?: {
+    id: string
+  }
   key?: {
     id: string
     label: string

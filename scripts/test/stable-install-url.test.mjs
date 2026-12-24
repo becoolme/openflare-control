@@ -22,15 +22,18 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 // not move the bootstrap to an rc installer bundle.
 const STABLE_INSTALL_URL =
   'https://github.com/becoolme/openflare-control/releases/latest/download/install'
-const ONE_LINER = `curl -fsSL ${STABLE_INSTALL_URL} | sh`
+const ONE_LINER = `curl -fsSL ${STABLE_INSTALL_URL} | sudo -E sh`
+const VERIFIED_RUN = 'OPENFLARE_VERSION=$tag sudo -E sh install'
 
 // Split so this test file does not itself trip the repository-wide scan.
 const PLACEHOLDER = ['<', 'stable-url', '>'].join('')
 
 const DOCUMENTED_SURFACES = [
   'README.md',
+  'README.zh-CN.md',
   'docs/operations.md',
   'docs/one-click-installation.zh-CN.md',
+  'docs-site/src/content/docs/docker/one-click-install.md',
   'scripts/install-bootstrap.sh',
   '.github/workflows/release-images.yml',
 ]
@@ -87,8 +90,8 @@ test('every documented surface labels the one-liner trust-on-first-use with a ve
       `${surface} must run cosign verify-blob over install.sigstore.json`
     )
     assert.ok(
-      source.includes('OPENFLARE_VERSION=$tag sh install'),
-      `${surface} must run the verified bootstrap pinned to the verified tag`
+      source.includes(VERIFIED_RUN),
+      `${surface} must run the verified bootstrap pinned to the verified tag under sudo -E`
     )
   }
 })

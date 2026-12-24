@@ -395,6 +395,31 @@
       "runtimeSchemas": []
     },
     {
+      "id": "events",
+      "owner": "events",
+      "api": ["GET /api/v1/watch"],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "extensions",
+      "owner": "extensions",
+      "api": [
+        "DELETE /api/v1/system/extensions/{id}",
+        "DELETE /api/v1/system/extensions/{id}/credentials/{credentialId}",
+        "GET /api/v1/system/extensions",
+        "POST /api/internal/extensions/heartbeat",
+        "POST /api/internal/extensions/register",
+        "POST /api/v1/system/extensions/{id}/credentials"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
       "id": "flagship",
       "owner": "flagship",
       "api": [
@@ -1195,6 +1220,7 @@
       "d1-sessions-typed": ["d1"],
       "domains-tls-typed": ["domains-tls"],
       "env-batch-writes": ["containers", "secrets", "vars"],
+      "extensions": ["extensions"],
       "extended-binding-smokes": [
         "analytics-engine",
         "flagship",
@@ -1302,7 +1328,8 @@
       "backup-destinations-typed": ["backups"],
       "registry-credentials-typed": ["registry-credentials"],
       "mtls-certificates-typed": ["mtls-certificates"],
-      "d1-data-operations-typed": ["d1"]
+      "d1-data-operations-typed": ["d1"],
+      "watch-events": ["events"]
     },
     "runtime": {
       "runtime.ack.tailConsumers": ["cells", "workers"],

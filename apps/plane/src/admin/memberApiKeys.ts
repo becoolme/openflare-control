@@ -109,6 +109,7 @@ const POLICY_LOCK_KEY = 'member-api-key-policy'
  * - `log-exports` read/write: team log export configuration and delivery state.
  * - `observability` read: logs, invocations, fields and tail (no member
  *   route writes observability settings).
+ * - `events` read: the cursor watch stream, filtered to the member's teams.
  *
  * The wildcard `*` is accepted separately and means every scope in this list.
  */
@@ -126,6 +127,7 @@ export const MEMBER_API_KEY_SCOPES = [
   'log-exports:read',
   'log-exports:write',
   'observability:read',
+  'events:read',
 ] as const
 
 const memberApiKeyScopeSet: ReadonlySet<string> = new Set(MEMBER_API_KEY_SCOPES)
