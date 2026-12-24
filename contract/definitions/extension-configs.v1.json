@@ -53,7 +53,10 @@
       },
       "source": "internal/extensionConfigRoutes.ts#registerInternalExtensionConfigRoutes",
       "input": [],
-      "evidence": ["apps/plane/src/extensionConfigs.e2e.test.ts"],
+      "evidence": [
+        "apps/plane/src/extensionConfigs.e2e.test.ts",
+        "apps/plane/src/extensionApiContract.e2e.test.ts"
+      ],
       "description": "Extension credential-scoped read of that extension's configuration values. The extension id comes from the bound credential; an optional extensionId query must name the same extension, and values are returned base64-encoded with their metadata."
     }
   ],

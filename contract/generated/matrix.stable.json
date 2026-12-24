@@ -15916,7 +15916,8 @@
           },
           "description": "Extension credential-scoped read of that extension's configuration values. The extension id comes from the bound credential; an optional extensionId query must name the same extension, and values are returned base64-encoded with their metadata.",
           "evidence": [
-            "apps/plane/src/extensionConfigs.e2e.test.ts"
+            "apps/plane/src/extensionConfigs.e2e.test.ts",
+            "apps/plane/src/extensionApiContract.e2e.test.ts"
           ],
           "id": "extension-configs.internal.get",
           "input": [],
@@ -15993,7 +15994,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production strict zod schemas extensionRegisterInput and extensionManifestInput in apps/plane/src/admin/extensions.ts; apps/plane/src/extensions.unit.test.ts and apps/plane/src/extensions.e2e.test.ts exercise localized names, beta/labs stages, console route scoping, nav references, unknown-field rejection, core-id collisions and unsupported extensionApi majors.",
+          "evidence": "Production strict zod schemas ofExtensionRegisterInput and ofExtensionManifestInput in packages/control/src/extensionApi.ts, imported by apps/plane/src/admin/extensions.ts and published to extensions as openflare-control/extension-api; apps/plane/src/extensions.unit.test.ts and apps/plane/src/extensions.e2e.test.ts exercise localized names, beta/labs stages, console route scoping, nav references, unknown-field rejection, core-id collisions and unsupported extensionApi majors.",
           "fields": [
             "displayName",
             "extensionApi",
@@ -16023,7 +16024,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production strict zod schema extensionHeartbeatInput in apps/plane/src/admin/extensions.ts; apps/plane/src/extensions.e2e.test.ts writes status and statusReason through real HTTP and reads them back.",
+          "evidence": "Production strict zod schema ofExtensionHeartbeatInput in packages/control/src/extensionApi.ts, imported by apps/plane/src/admin/extensions.ts; apps/plane/src/extensions.e2e.test.ts writes status and statusReason through real HTTP and reads them back.",
           "fields": [
             "status",
             "statusReason"
@@ -16073,7 +16074,8 @@
           },
           "description": "Extension credential-bound idempotent registration. Strict v1 manifest validation rejects unknown keys and collisions with core feature ids; unsupported extensionApi majors return 409 with the supported range.",
           "evidence": [
-            "apps/plane/src/extensions.e2e.test.ts"
+            "apps/plane/src/extensions.e2e.test.ts",
+            "apps/plane/src/extensionApiContract.e2e.test.ts"
           ],
           "id": "extensions.register",
           "input": [],
@@ -16088,7 +16090,8 @@
           },
           "description": "Extension health heartbeat. Updates status, statusReason and lastSeenAt for the credential-bound extension.",
           "evidence": [
-            "apps/plane/src/extensions.e2e.test.ts"
+            "apps/plane/src/extensions.e2e.test.ts",
+            "apps/plane/src/extensionApiContract.e2e.test.ts"
           ],
           "id": "extensions.heartbeat",
           "input": [],
@@ -16179,7 +16182,8 @@
           },
           "description": "Extension credential-scoped read of the effective state of features declared by that extension. The extension id comes from the bound credential; feature states include off, on, unavailable with reason, and the extension health status and status reason.",
           "evidence": [
-            "apps/plane/src/extensions.e2e.test.ts"
+            "apps/plane/src/extensions.e2e.test.ts",
+            "apps/plane/src/extensionApiContract.e2e.test.ts"
           ],
           "id": "extensions.features",
           "input": [],
@@ -30624,7 +30628,8 @@
       },
       "description": "Extension credential-scoped read of that extension's configuration values. The extension id comes from the bound credential; an optional extensionId query must name the same extension, and values are returned base64-encoded with their metadata.",
       "evidence": [
-        "apps/plane/src/extensionConfigs.e2e.test.ts"
+        "apps/plane/src/extensionConfigs.e2e.test.ts",
+        "apps/plane/src/extensionApiContract.e2e.test.ts"
       ],
       "id": "extension-configs.internal.get",
       "input": [],
@@ -30639,7 +30644,8 @@
       },
       "description": "Extension credential-bound idempotent registration. Strict v1 manifest validation rejects unknown keys and collisions with core feature ids; unsupported extensionApi majors return 409 with the supported range.",
       "evidence": [
-        "apps/plane/src/extensions.e2e.test.ts"
+        "apps/plane/src/extensions.e2e.test.ts",
+        "apps/plane/src/extensionApiContract.e2e.test.ts"
       ],
       "id": "extensions.register",
       "input": [],
@@ -30654,7 +30660,8 @@
       },
       "description": "Extension health heartbeat. Updates status, statusReason and lastSeenAt for the credential-bound extension.",
       "evidence": [
-        "apps/plane/src/extensions.e2e.test.ts"
+        "apps/plane/src/extensions.e2e.test.ts",
+        "apps/plane/src/extensionApiContract.e2e.test.ts"
       ],
       "id": "extensions.heartbeat",
       "input": [],
@@ -30745,7 +30752,8 @@
       },
       "description": "Extension credential-scoped read of the effective state of features declared by that extension. The extension id comes from the bound credential; feature states include off, on, unavailable with reason, and the extension health status and status reason.",
       "evidence": [
-        "apps/plane/src/extensions.e2e.test.ts"
+        "apps/plane/src/extensions.e2e.test.ts",
+        "apps/plane/src/extensionApiContract.e2e.test.ts"
       ],
       "id": "extensions.features",
       "input": [],
