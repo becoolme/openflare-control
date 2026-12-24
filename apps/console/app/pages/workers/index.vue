@@ -297,9 +297,11 @@ function templateUnavailable(template: WorkerTemplate): string | null {
   return templateMissing(template).length ? t('workers.templateUnavailable') : null
 }
 const unavailableTemplates = computed(() =>
-  templates.value
-    .map((template) => ({ template, missing: templateMissing(template) }))
-    .filter((entry) => entry.missing.length > 0)
+  noTeams.value
+    ? []
+    : templates.value
+        .map((template) => ({ template, missing: templateMissing(template) }))
+        .filter((entry) => entry.missing.length > 0)
 )
 
 const TEAM_ID_RE = /^[a-z0-9][a-z0-9-]{0,62}$/
