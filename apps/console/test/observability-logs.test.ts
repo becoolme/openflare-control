@@ -16,8 +16,11 @@ vi.stubGlobal('onBeforeUnmount', onBeforeUnmount)
 
 const api = vi.fn()
 const push = vi.fn()
+const toastOk = vi.fn()
+const toastErr = vi.fn()
 const route = reactive({ path: '/observability/logs', query: {}, fullPath: '/observability/logs' })
 vi.stubGlobal('consoleApi', api)
+vi.stubGlobal('useToasts', () => ({ ok: toastOk, err: toastErr }))
 vi.stubGlobal('useRoute', () => route)
 vi.stubGlobal('useRouter', () => ({
   push,
@@ -315,6 +318,7 @@ describe('observability logs URL state', () => {
   })
 
   it('localizes a request body copy failure in the active locale', async () => {
+    toastErr.mockReset()
     useI18n().setLocale('zh-CN')
     try {
       const drawer = await mountDrawer({
@@ -338,8 +342,10 @@ describe('observability logs URL state', () => {
         )!.trigger('click')
         await flush()
         expect(writeText).toHaveBeenCalled()
-        expect(drawer.text()).toContain(translate('zh-CN', 'logsExplorer.requestBody.copyFailed'))
-        expect(drawer.text()).not.toContain('Copy failed')
+        expect(toastErr).toHaveBeenCalledWith(translate('zh-CN', 'common.copyFailed'))
+        expect(String(toastErr.mock.calls[0]![0])).not.toContain('Copy failed')
+        expect(drawer.text()).toContain(translate('zh-CN', 'logsExplorer.requestBody.copyBody'))
+        expect(drawer.text()).not.toContain(translate('zh-CN', 'common.copied'))
       } finally {
         if (clipboard) Object.defineProperty(window.navigator, 'clipboard', clipboard)
         else Reflect.deleteProperty(window.navigator, 'clipboard')

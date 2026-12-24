@@ -42,7 +42,6 @@ type Gated =
 const { principal, legacyBasicAuth, enrollmentRequired, refresh: refreshAuth } = useConsoleAuth()
 const { t, locale } = useI18n()
 const { copy } = useCopy()
-const toasts = useToasts()
 const status = ref<MfaStatus | null>(null)
 const enrollment = ref<Enrollment | null>(null)
 const issued = ref<string[]>([])
@@ -310,12 +309,7 @@ function submitGated() {
 
 const codesText = () => issued.value.join('\n') + '\n'
 async function copyCodes() {
-  try {
-    await navigator.clipboard.writeText(codesText())
-    toasts.ok(t('twoFactor.codesCopied'))
-  } catch {
-    toasts.err(t('common.copyFailed'))
-  }
+  await copy(codesText(), { success: t('twoFactor.codesCopied') })
 }
 function downloadCodes() {
   const who = principal.value?.login ?? 'console'

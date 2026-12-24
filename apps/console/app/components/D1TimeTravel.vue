@@ -30,6 +30,7 @@ import {
 import { ConsoleApiError } from '~/composables/useConsoleApi'
 import I18nText from '~/components/I18nText.vue'
 import { useI18n } from '~/composables/useI18n'
+import { useCopy } from '~/composables/useCopy'
 
 const props = defineProps<{
   cell: string
@@ -37,6 +38,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ restored: [] }>()
 const { t, locale } = useI18n()
+const { copy } = useCopy()
 function modeLabel(mode: string): string {
   if (mode === 'dry run') return t('d1TimeTravel.modeDryRun')
   if (mode === 'restore') return t('d1TimeTravel.modeRestore')
@@ -198,14 +200,10 @@ async function readBookmark() {
 
 async function copyBookmark(text: string | null, what: 'bookmark' | 'undo') {
   if (!text) return
-  try {
-    await navigator.clipboard.writeText(text)
-    useToasts().ok(
-      what === 'undo' ? t('d1TimeTravel.undoBookmarkCopied') : t('d1TimeTravel.bookmarkCopied')
-    )
-  } catch {
-    useToasts().err(t('d1TimeTravel.copyFailed'))
-  }
+  await copy(text, {
+    success:
+      what === 'undo' ? t('d1TimeTravel.undoBookmarkCopied') : t('d1TimeTravel.bookmarkCopied'),
+  })
 }
 
 /* ---------- restore form ---------- */

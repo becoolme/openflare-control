@@ -1906,7 +1906,6 @@ export const en = {
     'the read op is still queued — no cell has executed it yet; retry in a moment',
   'd1TimeTravel.bookmarkCopied': 'bookmark copied',
   'd1TimeTravel.undoBookmarkCopied': 'undo bookmark copied',
-  'd1TimeTravel.copyFailed': 'copy failed — clipboard unavailable',
   'd1TimeTravel.invalidTime': 'not a valid date/time',
   'd1TimeTravel.futureTarget': 'the target is in the future — nothing is committed there yet',
   'd1TimeTravel.bookmarkTooLong': 'bookmarks are at most 512 characters',
@@ -2026,7 +2025,6 @@ export const en = {
     'Submission outcome unknown — press Insert again with the same rows to replay safely; {count} rows already committed.',
   'd1Insert.insertedOne': '{count} row inserted',
   'd1Insert.insertedMany': '{count} rows inserted',
-  'd1Insert.copyFailed': 'copy failed — clipboard unavailable (select the SQL manually below)',
   'd1Insert.sqlCopied': 'SQL copied',
   'd1Insert.enterRow': 'Enter at least one non-default row.',
   'd1Insert.pasteNoRows': 'the paste contains a header but no rows',
@@ -2509,8 +2507,6 @@ export const en = {
     'Scoped credentials for the management API — plural, labeled, expirable, revocable. Use them for CI, scripts and integrations instead of the master admin token. Keys are shown once at creation; only the hash is stored. Key management itself always requires the master token, so a leaked key can never mint new credentials. The {workersScope} and {containersScope} scopes also authorize the per-request deploy hooks ({deployHook}) shown on Worker and app settings pages.',
   'adminApiKeys.cloudflareDns': 'Cloudflare DNS',
   'adminApiKeys.copyNowTitle': 'Copy this key now — it will never be shown again',
-  'adminApiKeys.copyFailed':
-    'Copy failed — clipboard unavailable. Select the key and copy it manually.',
   'adminApiKeys.done': 'Done',
   'adminApiKeys.new': 'New API key',
   'adminApiKeys.expiresAtOptional': 'Expires at (optional)',
@@ -4197,8 +4193,6 @@ export const en = {
   'hyperdrive.detail.error.leftover':
     '{message} — the empty Worker {name} could not be removed; delete it from Workers.',
   'hyperdrive.detail.deleted': 'config {name} deleted',
-  'hyperdrive.detail.error.copyFailed':
-    'Could not copy to the clipboard{detail} — select the text and copy it manually.',
   'hyperdrive.detail.error.severalTeams':
     'Several teams have a config with this name — open it from the list.',
 
@@ -4364,7 +4358,6 @@ export const en = {
   'notifications.deleteConfirm':
     "Delete channel '{name}'? Pending deliveries are dropped. This cannot be undone.",
   'notifications.channelDeleted': '{name} deleted',
-  'notifications.copyFailed': 'copy failed — clipboard unavailable',
   'notifications.table.channel': 'Channel',
   'notifications.table.target': 'Target',
   'notifications.table.lastDelivery': 'Last delivery',
@@ -5115,7 +5108,6 @@ export const en = {
   'doAlarms.noMatch': 'No alarms match the filters.',
   'doAlarms.noPending': 'No pending alarms.',
   'doAlarms.copyClassKey': 'Copy class key {id}',
-  'doAlarms.copyFailed': 'Copy failed — clipboard unavailable. Select the id and copy it manually.',
   'doAlarms.unsafeClasses': 'Unsafe classes',
   'doAlarms.badgeUnknown': 'unknown',
   'doAlarms.badgeTruncated': 'truncated',
@@ -5123,8 +5115,6 @@ export const en = {
   'resourceHistory.noSamples': 'No samples in this period.',
   'resourceHistory.tryLongerPeriod': 'Try a longer period.',
   'resourceHistory.show7Days': 'Show 7 days',
-  'apiKeys.copyFailed':
-    'Copy failed — clipboard unavailable. Select the key above and copy it manually before hiding it.',
   'doList.statsUnavailable': 'stats unavailable',
   'metricAlerts.updatesUnavailable': 'updates unavailable — showing last known alerts',
   'r2PublicAccess.removeDomain': 'Remove {domain}',
@@ -6550,7 +6540,6 @@ export const en = {
   'chart.keyboardInstructions':
     'Use the arrow keys to inspect values; Home and End move to the ends.',
   'resourceHistory.refreshError': "Couldn't refresh history — showing the last loaded chart.",
-  'logsExplorer.requestBody.copyFailed': 'Copy failed — select the body and copy manually.',
   'backupSettings.scopeTitle': 'What a system backup contains',
   'backupSettings.scopeSubtitle':
     'Enough to rebuild the control plane on a new host with {restoreScript}.',

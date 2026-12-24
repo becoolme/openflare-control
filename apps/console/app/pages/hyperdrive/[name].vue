@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { useCopy } from '~/composables/useCopy'
 import { paramText } from '~/utils/routeParam'
 import { isValidWorkerName } from '~/utils/workerPath'
 import { ConsoleApiError } from '~/composables/useConsoleApi'
@@ -32,13 +33,13 @@ const router = useRouter()
 const hname = computed(() => String((route.params as { name?: string }).name))
 const { activeCell, resolving: cellResolving } = useCellSelection()
 const action = useAction()
+const { copy: copyToClipboard } = useCopy()
 
 const hd = ref<HyperdriveDetail | null>(null)
 const workers = ref<BoundWorker[] | null>(null)
 const workersError = ref('')
 const notFound = ref(false)
 const loadError = ref('')
-const { err: toastErr } = useToasts()
 let loadSeq = 0
 const base = () => `/api/v1/cells/${encodeURIComponent(activeCell.value)}/hyperdrive`
 
@@ -112,13 +113,9 @@ const codeSnippet = computed(() =>
 )
 const copied = ref('')
 async function copy(key: string, text: string) {
-  try {
-    await navigator.clipboard.writeText(text)
-    copied.value = key
-    setTimeout(() => { if (copied.value === key) copied.value = '' }, 1500)
-  } catch (e) {
-    toastErr(t('hyperdrive.detail.error.copyFailed', { detail: e instanceof Error && e.message ? `: ${e.message}` : '' }))
-  }
+  if (!(await copyToClipboard(text))) return
+  copied.value = key
+  setTimeout(() => { if (copied.value === key) copied.value = '' }, 1500)
 }
 
 /* connection */

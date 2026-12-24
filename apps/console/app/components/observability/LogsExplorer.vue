@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
+import { useCopy } from '~/composables/useCopy'
 import { logVolumeInterval, type LogVolumeWindow } from '~/utils/logVolume'
 import LogVolumeChart from './LogVolumeChart.vue'
 
@@ -62,6 +63,7 @@ type LogPageResult =
  *  Workers and Apps filters are then hidden and their URL values ignored. */
 const props = defineProps<{ lockedWorkerId?: string; title?: string }>()
 const { t, locale } = useI18n()
+const { copy } = useCopy()
 const route = useRoute()
 const router = useRouter()
 const { activeTeam } = useTeamSelection()
@@ -149,7 +151,6 @@ const drawer = ref<{ invocationId: string; logs: LogRow[] } | null>(null)
 const drawerPending = ref(false)
 const drawerError = ref('')
 const bodyCopied = ref(false)
-const bodyCopyError = ref(false)
 let bodyCopyTimer: ReturnType<typeof setTimeout> | undefined
 
 /* Sequence guards: a slow response for an older filter (or an older drawer
@@ -312,7 +313,6 @@ async function setView(value: string) {
 }
 async function loadInvocation(invocationId: string) {
   bodyCopied.value = false
-  bodyCopyError.value = false
   const seq = ++drawerSeq
   drawerError.value = ''
   drawer.value = { invocationId, logs: [] }
@@ -663,16 +663,10 @@ async function copyRequestBody() {
   const text = requestBodyView.value?.text
   if (!text) return
   bodyCopied.value = false
-  bodyCopyError.value = false
-  try {
-    await navigator.clipboard.writeText(text)
-    bodyCopied.value = true
-    if (bodyCopyTimer) clearTimeout(bodyCopyTimer)
-    bodyCopyTimer = setTimeout(() => (bodyCopied.value = false), 3000)
-  } catch {
-    bodyCopied.value = false
-    bodyCopyError.value = true
-  }
+  if (!(await copy(text))) return
+  bodyCopied.value = true
+  if (bodyCopyTimer) clearTimeout(bodyCopyTimer)
+  bodyCopyTimer = setTimeout(() => (bodyCopied.value = false), 3000)
 }
 
 function requestTarget(url: string | null) {
@@ -1185,12 +1179,9 @@ const timelineMetaOf = (row: LogRow) => {
                 {{ t('logsExplorer.requestBody.bytes', { count: requestBodyView.size }) }}</template
               >
             </span>
-            <span v-if="bodyCopyError" role="alert" style="color: var(--err); margin-left: auto">{{
-              t('logsExplorer.requestBody.copyFailed')
-            }}</span>
             <UiButton
               v-if="requestBodyView.state === 'captured'"
-              :style="bodyCopyError ? undefined : 'margin-left: auto'"
+              style="margin-left: auto"
               size="sm"
               variant="secondary"
               @click="copyRequestBody"

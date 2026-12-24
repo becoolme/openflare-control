@@ -1551,9 +1551,9 @@ describe('feedback wiring in larger pages (source assertions)', () => {
     expect(src).toContain('error: queueError')
   })
 
-  it('handles both KV clipboard writes with an error toast', () => {
+  it('routes both KV clipboard writes through useCopy', () => {
     const src = read('kv/[namespace].vue')
-    expect(src.match(/common\.copyFailed/g)).toHaveLength(2)
+    expect(src.match(/await copy\(/g)).toHaveLength(2)
   })
 
   it('does not render stale KV rows underneath a list load error', () => {

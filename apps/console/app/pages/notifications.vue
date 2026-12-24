@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { useCopy } from '~/composables/useCopy'
 /** Notification channels: signed webhooks, Slack, Discord, Gotify, Telegram, ntfy,
  *  Pushover, Lark, Mattermost and email, per team or
  *  installation-wide. Events fan out through the plane's outbox with retries;
@@ -11,6 +12,7 @@ definePageMeta({
 })
 
 const { t } = useI18n()
+const { copy } = useCopy()
 
 interface EventType {
   type: string
@@ -332,13 +334,12 @@ async function showDeliveries(channel: Channel) {
 const fmtDate = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : '—')
 const copied = ref(false)
 async function copySecret(secret: string) {
-  try {
-    await navigator.clipboard.writeText(secret)
-    copied.value = true
-    setTimeout(() => (copied.value = false), 1500)
-  } catch {
-    useToasts().err(t('notifications.copyFailed'))
+  if (!(await copy(secret))) {
+    copied.value = false
+    return
   }
+  copied.value = true
+  setTimeout(() => (copied.value = false), 1500)
 }
 </script>
 
