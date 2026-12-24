@@ -110,6 +110,9 @@ Commands:
   config set KEY VALUE            change one non-secret value through the
                                   installer's --reconfigure path, then reconcile
   config keys                     list the keys config set accepts
+  ext config set ID KEY --file PATH [--content-type TYPE]
+                                  store PATH as one opaque extension
+                                  configuration value (max 64 KiB)
   backup [--output DIR]           enqueue the existing backup-runner job and
                                   copy its verified artifact to DIR (default: .)
   restore --prepare ARCHIVE --sha256 HEX [--identity FILE] [--plan-out FILE]
@@ -844,6 +847,204 @@ ofctl_backup_cleanup_staging() {
     rm -f -- "$tmp" 2>/dev/null || true
   fi
   rmdir -- "$staging" 2>/dev/null || true
+}
+
+ofctl_extension_config_set_script() {
+  cat <<'JS'
+const { readFileSync } = require('node:fs')
+
+const MAX_BYTES = 64 * 1024
+
+async function readStdin() {
+  const chunks = []
+  let total = 0
+  for await (const chunk of process.stdin) {
+    total += chunk.length
+    if (total > MAX_BYTES) throw new Error('configuration files are limited to 64 KiB')
+    chunks.push(chunk)
+  }
+  return Buffer.concat(chunks)
+}
+
+async function main() {
+  const [extensionId, key, contentType] = process.argv.slice(1)
+  const tokenFile = process.env.PLANE_ADMIN_TOKEN_FILE || '/run/secrets/plane_admin_token'
+  const token = readFileSync(tokenFile, 'utf8').trim()
+  if (!token) throw new Error('plane admin token secret is empty')
+  const bytes = await readStdin()
+  const base = `/api/v1/system/extensions/${encodeURIComponent(extensionId)}/config/${encodeURIComponent(key)}`
+  const headers = { authorization: `Bearer ${token}` }
+  const request = (method, path, init = {}) =>
+    fetch(`http://127.0.0.1:8787${path}`, {
+      method,
+      headers,
+      ...init,
+      signal: AbortSignal.timeout(30000),
+    })
+
+  const current = await request('GET', base)
+  let revision = 0
+  if (current.status === 404) {
+    await current.body?.cancel()
+  } else if (!current.ok) {
+    process.stdout.write(await current.text())
+    process.exit(1)
+  } else {
+    const existing = await current.json()
+    revision = Number(existing?.data?.config?.revision)
+    if (!Number.isSafeInteger(revision) || revision < 1) {
+      throw new Error('the plane returned malformed extension configuration metadata')
+    }
+  }
+
+  const written = await request('PUT', `${base}?revision=${revision}`, {
+    headers: { ...headers, 'content-type': contentType || 'application/octet-stream' },
+    body: bytes,
+  })
+  if (!written.ok) {
+    process.stdout.write(await written.text())
+    process.exit(1)
+  }
+  const body = await written.json()
+  const config = body?.data?.config
+  if (!config || !Number.isSafeInteger(Number(config.revision))) {
+    throw new Error('the plane returned a malformed extension configuration write')
+  }
+  process.stdout.write(
+    JSON.stringify({
+      extensionId,
+      key,
+      revision: String(config.revision),
+      contentType: String(config.contentType),
+      sha256: String(config.sha256),
+      bytes: String(bytes.length),
+    }) + '\n'
+  )
+}
+
+main().catch((error) => {
+  console.error(error instanceof Error ? error.message : String(error))
+  process.exit(2)
+})
+JS
+}
+
+# Upload one operator-selected file through the plane's owner/admin extension
+# configuration API. The file is stdin to the in-container node process; shell
+# variables never carry the opaque bytes, so binary values survive exactly.
+ofctl_cmd_ext_config_set() {
+  local extension_id=$1 key=$2
+  shift 2
+  local file='' content_type='application/octet-stream'
+  while (($#)); do
+    case $1 in
+      --file)
+        shift
+        (($#)) || die_usage 'E_CLI' '--file requires a path'
+        file=$1
+        ;;
+      --file=*)
+        file=${1#*=}
+        ;;
+      --content-type)
+        shift
+        (($#)) || die_usage 'E_CLI' '--content-type requires a value'
+        content_type=$1
+        ;;
+      --content-type=*)
+        content_type=${1#*=}
+        ;;
+      *)
+        die_usage 'E_CLI' "unknown ext config set option: $1"
+        ;;
+    esac
+    shift
+  done
+  [[ $extension_id =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$ ]] || \
+    die_usage 'E_CLI' "invalid extension id: $extension_id"
+  [[ $key =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$ ]] || \
+    die_usage 'E_CLI' "invalid extension configuration key: $key"
+  [[ -n $file ]] || die_usage 'E_CLI' 'ext config set requires --file PATH'
+  [[ -f $file ]] || die_input 'E_EXTENSION_CONFIG_FILE' "configuration file does not exist: $file"
+  [[ -r $file ]] || die_input 'E_EXTENSION_CONFIG_FILE' "configuration file is not readable: $file"
+  [[ $content_type != *[$'\r\n']* ]] || \
+    die_usage 'E_CLI' '--content-type must not contain a newline'
+  local size
+  size=$(wc -c < "$file" 2>/dev/null | tr -d '[:space:]') || size=''
+  [[ $size =~ ^[0-9]+$ ]] || \
+    die_unavailable 'E_EXTENSION_CONFIG_FILE' "unable to size configuration file: $file"
+  if ((size > 65536)); then
+    die_input 'E_EXTENSION_CONFIG_FILE' 'configuration files are limited to 64 KiB'
+  fi
+
+  ofctl_init
+  ofctl_load_installation
+  ofctl_begin_mutation
+  if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+    log_info "dry-run: would store $file as extension configuration $extension_id/$key ($size bytes)"
+    return 0
+  fi
+  OFCTL_PLANE_CONTAINER=$(compose_container_for_service plane 2>/dev/null || true)
+  if [[ -z $OFCTL_PLANE_CONTAINER ]]; then
+    die_unavailable 'E_PLANE_API' \
+      'the plane service is not running, so extension configuration cannot be written; run: ofctl status'
+  fi
+
+  local script response rc=0 revision stored_type stored_sha256 stored_bytes
+  script=$(ofctl_extension_config_set_script)
+  response=$(installer_controlled_docker exec -i "$OFCTL_PLANE_CONTAINER" \
+    node -e "$script" "$extension_id" "$key" "$content_type" < "$file" 2>/dev/null) || rc=$?
+  if ((rc != 0)); then
+    ofctl_plane_api_failure_or_die 'the plane refused the extension configuration write' "$response" "$rc"
+  fi
+  revision=$(ofctl_json_string_field "$response" revision) || revision=''
+  stored_type=$(ofctl_json_string_field "$response" contentType) || stored_type=$content_type
+  stored_sha256=$(ofctl_json_string_field "$response" sha256) || stored_sha256=''
+  stored_bytes=$(ofctl_json_string_field "$response" bytes) || stored_bytes=''
+  if [[ ! $revision =~ ^[0-9]+$ || ! $stored_bytes =~ ^[0-9]+$ || ! $stored_sha256 =~ ^[0-9a-f]{64}$ ]]; then
+    die_unavailable 'E_PLANE_API' \
+      "the plane accepted the extension configuration write but returned malformed metadata: ${response:0:200}"
+  fi
+  if ((OFCTL_JSON == 1)); then
+    printf '{"extensionId":"%s","key":"%s","revision":%s,"contentType":"%s","sha256":"%s","bytes":%s}\n' \
+      "$(ofctl_json_escape "$extension_id")" "$(ofctl_json_escape "$key")" \
+      "$(ofctl_json_escape "$revision")" "$(ofctl_json_escape "$stored_type")" \
+      "$(ofctl_json_escape "$stored_sha256")" "$(ofctl_json_escape "$stored_bytes")"
+  else
+    printf 'extension config %s/%s stored at revision %s (%s bytes, sha256 %s)\n' \
+      "$extension_id" "$key" "$revision" "$stored_bytes" "$stored_sha256"
+  fi
+}
+
+ofctl_cmd_ext_config() {
+  (($#)) || die_usage 'E_CLI' 'ext config requires set'
+  local subcommand=$1
+  shift
+  case $subcommand in
+    set)
+      (($# >= 2)) || die_usage 'E_CLI' 'ext config set requires an extension id and key'
+      ofctl_cmd_ext_config_set "$@"
+      ;;
+    *)
+      die_usage 'E_CLI' "unknown ext config subcommand: $subcommand (use set)"
+      ;;
+  esac
+}
+
+ofctl_cmd_ext() {
+  ofctl_parse_options "$@"
+  set -- "${OFCTL_ARGS[@]}"
+  (($#)) || die_usage 'E_CLI' 'ext requires a subcommand: config'
+  local subcommand=$1
+  shift
+  case $subcommand in
+    config)
+      ofctl_cmd_ext_config "$@"
+      ;;
+    *)
+      die_usage 'E_CLI' "unknown ext subcommand: $subcommand (use config)"
+      ;;
+  esac
 }
 
 # Copy the artifact out of the read-only plane mount and verify the bytes
@@ -2115,6 +2316,9 @@ ofctl_main() {
     config)
       ofctl_cmd_config "$@"
       ;;
+    ext)
+      ofctl_cmd_ext "$@"
+      ;;
     backup)
       ofctl_cmd_backup "$@"
       ;;
@@ -2142,7 +2346,7 @@ ofctl_main() {
 installer_ofctl_subcommand() {
   case ${1:-} in
     install|status|start|stop|restart|logs|upgrade|uninstall|repair-updater|\
-    config|backup|restore|rollback)
+    config|backup|restore|rollback|ext)
       return 0
       ;;
     doctor)

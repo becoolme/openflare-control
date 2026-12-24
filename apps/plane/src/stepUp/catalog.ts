@@ -30,7 +30,7 @@ import {
   type StepUpRisk,
 } from './catalogCommon.js'
 import { DO_CLASS_DESTRUCTIVE_ENTRIES, DO_CLASS_WORKER_ENTRIES } from './catalogDurableObjects.js'
-import { EXTENSION_INSTALLATION_ENTRIES } from './catalogExtensions.js'
+import { EXTENSION_CONFIG_ENTRIES, EXTENSION_INSTALLATION_ENTRIES } from './catalogExtensions.js'
 
 export { STEP_UP_RISKS } from './catalogCommon.js'
 export type { StepUpRisk } from './catalogCommon.js'
@@ -447,6 +447,7 @@ const ENTRIES: Record<StepUpCategory, readonly StepUpCatalogEntry[]> = {
       'Set a secrets-store secret',
       [`PUT ${TEAM}/secrets-store/:storeId/:secretName`],
     ],
+    ...EXTENSION_CONFIG_ENTRIES,
     [
       'secrets_store.secret.delete',
       'medium',

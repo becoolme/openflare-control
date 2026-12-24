@@ -25,6 +25,8 @@ function consoleRoutes(namespace: string) {
     '/queues/[name]': '/queues/shop-queue',
     '/workflows/[name]': '/workflows/shop-flow',
     '/hyperdrive/[name]': '/hyperdrive/shop-pg',
+    // extension config renders its upload form for any well-formed id
+    '/extensions/[id]': '/extensions/ext-alpha',
     // public account pages: an unknown link renders their invalid state
     '/invite/[token]': '/invite/ofi_' + '0'.repeat(64),
     '/reset-password/[token]': '/reset-password/ofr_' + '0'.repeat(64),

@@ -950,6 +950,20 @@
       "runtimeSchemas": []
     },
     {
+      "id": "extension-configs",
+      "owner": "extension-configs",
+      "api": [
+        "GET /api/v1/system/extensions/{id}/config/{key}",
+        "PUT /api/v1/system/extensions/{id}/config/{key}",
+        "DELETE /api/v1/system/extensions/{id}/config/{key}",
+        "GET /api/internal/extensions/config"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
       "id": "runtime-settings",
       "owner": "runtime-settings",
       "api": ["GET /api/v1/system/settings", "PUT /api/v1/system/settings"],
@@ -1245,6 +1259,7 @@
         "workflows"
       ],
       "features": ["features"],
+      "extension-configs": ["extension-configs", "extensions"],
       "integrated-metrics": ["r2", "usage"],
       "r2-public-domains": ["r2"],
       "r2-s3-compatible-api": ["r2"],
