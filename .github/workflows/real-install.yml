@@ -1,7 +1,7 @@
 name: Real-machine installer verification
 
 # Manual, main-only, destructive-capable verification of the published operator
-# CLI on a real host (colo001 by default). This is deliberately
+# CLI on a dedicated verification host. This is deliberately
 # workflow_dispatch-only: it talks to a machine outside the GitHub runner, may
 # install Docker and may reconfigure an existing installation.
 #

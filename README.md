@@ -360,8 +360,9 @@ cell API is in [docs/api.md](docs/api.md).
   `PLANE_SECRETS_KEY`; rotating the signing key does not touch them.
 - Bundle bytes are served only for digests referenced by a retained
   publication (no existence oracle), and size-capped.
-- Deployment manifests contain no private addresses or credentials
-  (`pnpm run check:sanitized` enforces it).
+- Deployment manifests contain no private addresses or credentials, and no
+  internal hosts or agent working notes appear in the public tree
+  (`pnpm run check:sanitized` enforces both).
 
 The guarantees, explicit non-guarantees, trust boundaries and the test that
 supports each claim are in
@@ -392,7 +393,7 @@ pnpm lint && pnpm format:check && pnpm run typecheck
 pnpm run check:package                      # publint (exports/files)
 OPENFLARE_DIR=../openflare pnpm run check:openflare-contract  # checks the pinned runtime revision
 pnpm run check:package-consumption          # pack + install + import in an empty project
-pnpm run check:sanitized                    # no private refs in deploy/
+pnpm run check:sanitized                    # no private refs in public tree
 # real container + real Postgres (requires docker compose):
 PLANE_ADMIN_TOKEN=... PLANE_SIGNING_SECRET=... PLANE_SECRETS_KEY=... \
   CONSOLE_AUTH_PASSWORD=... pnpm test:e2e:docker
