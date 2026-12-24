@@ -6,6 +6,7 @@ import type {
 } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
 import { formatGitTimestamp, type GitInstallationValidationField } from '~/utils/gitDeploy'
+import { OPERATOR_DOCS } from '~/utils/operatorDocs'
 
 const { t } = useI18n()
 const props = defineProps<{
@@ -119,6 +120,13 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
       style="margin: 0; padding: 10px 16px 0; font-size: 12.5px"
     >
       {{ t('gitInstallations.preferAppHint') }}
+      <a
+        :href="OPERATOR_DOCS.githubInstallations"
+        target="_blank"
+        rel="noopener noreferrer"
+        data-test="git-installations-docs-link"
+        >{{ t('operatorSetup.docsLink') }}</a
+      >
     </p>
 
     <div

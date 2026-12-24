@@ -223,6 +223,9 @@ describe('GitInstallations', () => {
   it('renders installation, account, status, secret-reference and binding metadata', () => {
     const wrapper = mountManager()
     expect(wrapper.text()).toContain('Prefer the GitHub App flow above')
+    expect(wrapper.get('[data-test="git-installations-docs-link"]').attributes('href')).toBe(
+      'https://docs.openflare.app/guides/console-setup/#github-installations'
+    )
     expect(wrapper.text()).toContain('openflare-test')
     expect(wrapper.text()).toContain('12345')
     expect(wrapper.text()).toContain('777')
