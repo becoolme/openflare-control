@@ -859,7 +859,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     const confirm = page.getByRole('alertdialog')
     expect(await confirm.textContent()).toContain('Delete embeddings?')
     await confirm.getByRole('button', { name: 'Delete' }).click()
-    await expect.poll(() => card.getByRole('status').textContent(), T).toMatch(/^DONE · /)
+    await expect.poll(() => card.getByRole('status').textContent(), T).toMatch(/^Done · /)
     await expect.poll(() => card.textContent(), T).toContain('No resources.')
     const purge = await cell.waitFor((op) => op.kind === 'STORAGE_PURGE')
     expect(purge.payload).toMatchObject({
@@ -899,7 +899,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
 
     await rows.first().getByRole('button', { name: 'Delete' }).click()
     await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click()
-    await expect.poll(() => card.getByRole('status').textContent(), T).toMatch(/^DONE · /)
+    await expect.poll(() => card.getByRole('status').textContent(), T).toMatch(/^Done · /)
     await expect.poll(() => card.textContent(), T).toContain('No resources.')
     const drop = await cell.waitFor(
       (op) => op.kind === 'DROP' && op.resourceKey === stream!.stream_id

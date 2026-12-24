@@ -93,7 +93,7 @@ describe.skipIf(!run)('workers team selection browser e2e', () => {
     const emptyPage = await openPage('/workers', teamA, metricsCell)
     await expect
       .poll(() => emptyPage.locator('tbody').textContent())
-      .toContain(`Team ${teamA} has no workers`)
+      .toContain('Team First Team has no workers')
     await emptyPage.context().close()
 
     await ok('POST', `/api/v1/cells/${metricsCell}/workers`, { teamId: teamA, name: workerA })

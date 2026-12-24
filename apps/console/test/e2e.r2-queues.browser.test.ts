@@ -484,7 +484,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await confirm.getByRole('button', { name: 'Detach', exact: true }).click()
     await expect.poll(() => toast(page, 'Detach requested').isVisible(), T).toBe(true)
     const row = page.locator('tbody tr', { hasText: remoteName })
-    await expect.poll(() => row.textContent()).toContain('· detaching')
+    await expect.poll(() => row.textContent()).toContain('· Detaching')
     // The plane holds R2_PROXY_DETACH back from the cell for 35s (in-flight
     // grace window). Age the op instead of sleeping through it.
     await h.pool.query(

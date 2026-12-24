@@ -2359,7 +2359,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
     await review.waitFor()
     await review.click()
     const diff = page.getByRole('dialog', { name: 'Compare versions' })
-    await diff.getByRole('rowheader', { name: 'bundleSha256' }).waitFor()
+    await diff.locator('th[data-field-key="bundleSha256"]').waitFor()
     await diff.getByRole('button', { name: 'Close' }).click()
     await diff.waitFor({ state: 'detached' })
     await review.click()
