@@ -165,8 +165,13 @@ class PlaneCellTx {
         `select a.team_id, a.app_id, a.config
          from plane_flagship_apps a
         where a.team_id in (
-          select distinct team_id from plane_workers
+          select team_id from plane_workers
            where cluster_id=$1 and runtime='OF'
+          union
+          select w.team_id from plane_workers w
+            join plane_worker_moves m on m.worker_id=w.id
+           where m.target_cell_id=$1 and m.state in ('PENDING','TARGET_APPLIED')
+             and w.runtime='OF'
         )
         order by a.team_id, a.app_id`,
         [this.clusterId]

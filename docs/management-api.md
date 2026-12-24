@@ -829,6 +829,10 @@ The approval is only as live as the principal that granted it. A code approved t
 
 `GET /api/v1/audit-events` (master token only) lists audit events newest first, filtered by `since`, `until`, `team`, `action` (exact or `prefix.*`), `actor` (`kind:id`, kind, or id), `actorKind`, `resource` (`kind` or `kind:id`) and `outcome`, paginated with `limit` (max 1000) and `cursor` (`data.nextCursor`); `format=csv|json` streams an export of every match. `POST /api/v1/audit-events {action, outcome?, actorId?, sourceIp?, details?}` records console-side events (`console.*` / `update.*` only; master bearer token only — console sessions are refused). Every `/api/v1` response carries `x-request-id`. See [security/audit-log.md](security/audit-log.md).
 
+### Installation identity
+
+`GET /api/v1/system/installation` (platform owner/admin principals only; 403 `OF_INSTALLATION_ADMIN_ONLY`) returns the stable installation identity `{id, createdAt, version}`. The id is an `inst_`-prefixed random UUID minted once by the schema migration in the single-row `plane_installation` table; it never changes afterwards, a backup restore carries it forward, and a fresh install mints a new one. `version` is the running plane release, or null in source-tree development. Scoped API keys, member credentials and member sessions are refused, and console sessions answer the `installation.identity.read` step-up challenge for this sensitive read.
+
 ### Release advisories
 
 `GET /api/v1/system/advisories` evaluates the signed release-advisory feed against the installed version and optional image digests and returns `status: "ok" | "unavailable"`, the accepted feed metadata and affecting advisories. `POST`/`DELETE /api/v1/system/advisories/:id/dismiss` record or clear an acknowledgement for the acting administrator only. A stale, expired or invalid feed is neutral and never blocks other operations; see [security/release-advisories.md](security/release-advisories.md).
@@ -1038,6 +1042,86 @@ contain the same worker.
 call `POST /publish` for it to reach the cell. Only `status='ACTIVE'` workers
 are included in `compute.desired`; `SUSPENDED`/`DELETED` workers stop serving
 after the next publish.
+
+### Worker moves between cells
+
+A Worker's placement is normally fixed at creation, but a **stateless** Worker
+can be moved to another cell without recreating it or dropping its identity.
+Stateful cell-local resources block the move: KV, D1, R2, queues, Durable
+Objects, containers/volumes, Workflows, same-cell Service bindings, tail
+consumers and other cell-scoped bindings. The report is computed from the
+Worker's active version — including every member of a traffic split — and the
+target cell.
+
+| Method | Path                                                                                   | Purpose                                                                                                               |
+| ------ | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability?target={cellId}` | Report `{transferable, blockers:[{code,binding?,detail}]}`                                                            |
+| POST   | `/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move`                            | Start a move (`{targetCellId, dryRun?, moveId?}`); requires `Idempotency-Key: ...` or `moveId` for idempotent retries |
+| GET    | `/api/v1/worker-moves/{moveId}`                                                        | Read/advance move status `{moveId,state,sourceCellId,targetCellId,reason}`                                            |
+
+`GET .../transferability` accepts an optional `target`. Without it, only
+target-independent blockers are returned so the console and API clients can
+answer "can this Worker move at all?". Target blockers are `TARGET_NOT_ACTIVE`
+(missing or not ACTIVE), `TARGET_CAPABILITY_MISSING` (using the same required
+cell capabilities as version creation, including `cron`, `assets`, `jsonBindings`,
+`versionTrafficSplits` and container capabilities), `NAME_TAKEN`, and
+`TARGET_SAME_CELL`. Resource blockers include `KV_CELL_LOCAL`,
+`D1_CELL_LOCAL`, `R2_CELL_LOCAL`, `QUEUE_CELL_LOCAL`, `DO_CELL_LOCAL`,
+`CONTAINER_CELL_LOCAL`, `VOLUME_CELL_LOCAL`, `SERVICE_CELL_LOCAL`,
+`TAIL_CONSUMER_CELL_LOCAL`, `WORKFLOW_CELL_LOCAL`, `PG_CELL_LOCAL`,
+`HYPERDRIVE_CELL_LOCAL`, `VECTORIZE_CELL_LOCAL`, `ANALYTICS_ENGINE_CELL_LOCAL`,
+`K2_CELL_LOCAL` and `CROSS_WORKER_DEPENDENCY_CELL_LOCAL`. A Git repository
+binding or any Git deployment record (both are keyed to the Worker's cell)
+blocks with `GIT_BINDING_CELL_LOCAL`, and a live Git or version preview that
+uses the Worker as base or preview blocks with `PREVIEW_CELL_LOCAL`. Unknown binding types
+fail closed with `UNKNOWN_BINDING_CELL_LOCAL`; a Worker with no active version
+is blocked by `NO_ACTIVE_VERSION` (or `WORKER_NOT_ACTIVE` when suspended; a non-OF
+runtime is blocked by `WORKER_RUNTIME_UNSUPPORTED`), and
+a second concurrent move is blocked by `MOVE_IN_PROGRESS`.
+
+`POST .../move` runs the same transferability check in the same transaction as
+the move row and target desired-state publication. Any blocker returns `409
+OF_WORKER_MOVE_BLOCKED` with the full `blockers` array in the error envelope.
+`dryRun: true` returns `{dryRun:true, report, plannedPublications}` and writes
+nothing (also returning 409 when blocked). A successful move returns `200`
+with `{moveId,state,sourceCellId,targetCellId,reason}` where `state` starts
+`PENDING`. The move is idempotent: retrying the same `Idempotency-Key` header
+(or the same client-supplied body `moveId`) with the same source Worker and
+target returns the existing move, including after it is finished; reusing the
+id/key with different inputs answers `409 OF_WORKER_MOVE_IDEMPOTENCY_CONFLICT`.
+Unknown move ids answer `404 OF_WORKER_MOVE_NOT_FOUND`.
+
+Cutover is **make-before-break**:
+
+1. `PENDING`: the target cell's signed desired state carries the Worker with
+   its hostnames, bindings, assets, versions, vars and secrets; its render
+   inputs include the Worker's secret values. During this overlap the target
+   runs the Worker with **cron triggers suppressed** (`crons: []`) — cron
+   ownership moves at step 3. The source keeps serving traffic and crons.
+2. The target cell acknowledges that publication as `APPLIED` (`TARGET_APPLIED`);
+   if it rejects, the publication expires, or the Worker is no longer
+   transferable, the move ends `FAILED` with `reason` and routing never leaves
+   the source. The same transaction publishes a target cleanup revision (cause
+   `WORKER_MOVE_ABORT:{moveId}`) that drops the overlap replica from the target.
+3. `DONE`: the plane atomically moves `plane_workers.cluster_id` (which also
+   updates the edge route index, placement history and Worker tokens/deploy
+   hooks), publishes source removal, and publishes a target revision with
+   cron triggers enabled. If the source is unreachable, the move still completes
+   and its removal publication takes effect when the source next polls.
+   Concurrent edits while the move is pending trigger a fresh target
+   publication and re-wait for `APPLIED` before cutover.
+
+After cutover the old cell path `/api/v1/cells/{sourceCellId}/...` answers `404`
+(the Worker moved); clients should follow `GET /api/v1/worker-moves/{moveId}`
+and use the target cell path. The move is audited as `worker.move` with
+`sourceCellId`, `targetCellId` and the transferability `report` in the details;
+meter usage after cutover is attributed to the target through
+`plane_worker_placements`.
+
+API-key scopes use the existing `workers` resource: reading the report or move
+status needs `workers:read`; starting a move needs `workers:write` (there is no
+per-cell scope, so the same scope covers source and target cell operations).
+Stateful Workers remain refused with blockers and are out of scope.
 
 ### Cron triggers: manual "Run now" (test-scheduled)
 

@@ -924,6 +924,16 @@ export const platformContracts: Record<string, OperationContract> = {
     },
   },
   // --------------------------------------------------------- system reads
+  'GET /api/v1/system/installation': {
+    summary: 'Read the stable installation identity',
+    description:
+      'Owner or admin only (403 `OF_INSTALLATION_ADMIN_ONLY`). The installation id is minted once by the schema migration, survives backup restore, and never changes afterwards. `version` is the running plane release, or null in source-tree development.',
+    response: z.looseObject({
+      id: z.string(),
+      createdAt: timestamp,
+      version: z.string().nullable(),
+    }),
+  },
   'GET /api/v1/system/advisories': {
     summary: 'Read operator advisories for the installed revision',
     description:

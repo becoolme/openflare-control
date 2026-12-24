@@ -384,12 +384,28 @@ ofctl_cmd_status() {
   ofctl_init
   installation_load_or_die
   OFCTL_UPDATER_CONTAINER=$(compose_container_for_service updater 2>/dev/null || true)
+  OFCTL_PLANE_CONTAINER=$(compose_container_for_service plane 2>/dev/null || true)
 
   local rows='' updater_state='' now='' host not_after expires_in
   local -a cert_hosts=() cert_values=()
   rows=$(ofctl_collect_services || true)
   updater_state=$(ofctl_updater_status_text)
   now=$(date -u +%s 2>/dev/null || printf '')
+
+  # The stable installation id lives in the plane database, so it is only
+  # readable while the plane container answers. Status is read-only and must
+  # still work when the plane is down, so a failed lookup degrades the field
+  # instead of failing the command.
+  local installation_id='' installation_created='' installation_version='' plane_response plane_rc=0
+  if [[ -n $OFCTL_PLANE_CONTAINER ]]; then
+    plane_response=$(ofctl_plane_request GET /api/v1/system/installation) || plane_rc=$?
+    if ((plane_rc == 0)); then
+      installation_id=$(ofctl_json_string_field "$plane_response" id) || installation_id=''
+      installation_created=$(ofctl_json_string_field "$plane_response" createdAt) || installation_created=''
+      installation_version=$(ofctl_json_string_field "$plane_response" version) || installation_version=''
+      [[ $installation_id == inst_* ]] || installation_id=''
+    fi
+  fi
 
   while IFS= read -r host; do
     [[ -n $host ]] || continue
@@ -417,9 +433,18 @@ ofctl_cmd_status() {
         "$([[ -n $health ]] && printf '"%s"' "$(ofctl_json_escape "$health")" || printf 'null')" \
         "$(ofctl_json_escape "$status")"
     done <<<"$rows"
-    printf '],"updater":{"enabled":%s,"state":"%s"},"certificates":[' \
+    printf '],"updater":{"enabled":%s,"state":"%s"},' \
       "$(installation_truthy "$INSTALLATION_ENABLE_UPDATER" && printf true || printf false)" \
       "$(ofctl_json_escape "$updater_state")"
+    if [[ -n $installation_id ]]; then
+      printf '"installation":{"id":"%s","createdAt":%s,"version":%s},' \
+        "$(ofctl_json_escape "$installation_id")" \
+        "$([[ -n $installation_created ]] && printf '"%s"' "$(ofctl_json_escape "$installation_created")" || printf 'null')" \
+        "$([[ -n $installation_version ]] && printf '"%s"' "$(ofctl_json_escape "$installation_version")" || printf 'null')"
+    else
+      printf '"installation":null,'
+    fi
+    printf '"certificates":['
     local index=0
     for index in "${!cert_hosts[@]}"; do
       if ((index > 0)); then printf ','; fi
@@ -440,6 +465,11 @@ ofctl_cmd_status() {
   printf 'release: %s\n' "$INSTALLATION_STORED_VERSION"
   printf 'install dir: %s\n' "$INSTALLATION_INSTALL_DIR"
   printf 'env file: %s\n' "$INSTALLATION_ENV_FILE"
+  if [[ -n $installation_id ]]; then
+    printf 'installation: %s\n' "$installation_id"
+  else
+    printf 'installation: (unavailable)\n'
+  fi
   printf 'updater: %s\n' "$updater_state"
   printf 'services:\n'
   if [[ -z $rows ]]; then

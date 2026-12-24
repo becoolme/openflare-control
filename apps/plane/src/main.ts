@@ -52,7 +52,7 @@ import { mcpConfigFromEnv } from './mcp/config.js'
 import { applySchema } from './applySchema.js'
 import { rotateRouteIndexEpoch } from './edgeRouteIndex.js'
 import { importLegacyGitHubApp } from './githubAppImport.js'
-import { AdvisoryService, advisoryConfigFromEnv } from './advisories.js'
+import { AdvisoryService, advisoryConfigFromEnv, installedVersionFromEnv } from './advisories.js'
 import { attachPoolErrorHandler, dbPoolConfigFromEnv, dbPoolOptions } from './dbPool.js'
 import { envSecret, requireEnvSecret } from './envSecret.js'
 import { warnIfGitRunnerAdminFallbackActive } from './gitRunnerAuth.js'
@@ -861,6 +861,7 @@ const app = createApp({
   },
   mcp: mcpConfigFromEnv(),
   advisories,
+  installationVersion: installedVersionFromEnv(),
 })
 
 const sweepR2PublicDomains = async (): Promise<void> => {
@@ -1347,6 +1348,7 @@ const jobSweepMs = Number(process.env.PLANE_JOB_SWEEP_MS ?? DEFAULT_JOB_SWEEP_MS
 const jobSweeper = startJobSweeper({
   pool,
   imageBuildsEnabled: imageBuilds.enabled,
+  workerMoveSigning: signing,
   metrics,
   composeDeployRecovery: () => reconcileInterruptedComposeDeploys({ pool, signing, metrics }),
   intervalMs: Number.isFinite(jobSweepMs) && jobSweepMs > 0 ? jobSweepMs : 0,

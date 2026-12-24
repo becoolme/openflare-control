@@ -1262,6 +1262,10 @@
     {"adapter":"derivedOperationParser","base":{"windowMs":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":32},"defaulted":false,"nullable":false,"optional":true,"path":"windowMs","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_metrics.query.windowMs.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/metrics","operationPart":"query","owner":"derived-zod-surface","path":"windowMs","status":"supported","surface":"zod-operation-query"},
     {"adapter":"derivedOperationParser","base":{"windowMs":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":32},"defaulted":false,"nullable":false,"optional":true,"path":"windowMs","type":"string"},"expect":{"outcome":"accept","presence":"absent"},"id":"derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_metrics.query.windowMs.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/metrics","operationPart":"query","owner":"derived-zod-surface","path":"windowMs","status":"supported","surface":"zod-operation-query"},
     {"adapter":"derivedOperationParser","base":{"windowMs":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":32},"defaulted":false,"nullable":false,"optional":true,"path":"windowMs","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_metrics.query.windowMs.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/metrics","operationPart":"query","owner":"derived-zod-surface","path":"windowMs","status":"supported","surface":"zod-operation-query"},
+    {"adapter":"derivedOperationParser","base":{"target":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":true,"path":"target","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_transferability.query.target.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability","operationPart":"query","owner":"derived-zod-surface","path":"target","status":"supported","surface":"zod-operation-query"},
+    {"adapter":"derivedOperationParser","base":{"target":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":true,"path":"target","type":"string"},"expect":{"outcome":"accept","presence":"absent"},"id":"derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_transferability.query.target.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability","operationPart":"query","owner":"derived-zod-surface","path":"target","status":"supported","surface":"zod-operation-query"},
+    {"adapter":"derivedOperationParser","base":{"target":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":true,"path":"target","type":"string"},"expect":{"outcome":"reject","reason":"pattern"},"id":"derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_transferability.query.target.pattern-negative","input":{"expectReject":true,"kind":"invalid","label":"pattern-negative","reason":"pattern","value":"not valid!"},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability","operationPart":"query","owner":"derived-zod-surface","path":"target","status":"supported","surface":"zod-operation-query"},
+    {"adapter":"derivedOperationParser","base":{"target":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":true,"path":"target","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_transferability.query.target.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability","operationPart":"query","owner":"derived-zod-surface","path":"target","status":"supported","surface":"zod-operation-query"},
     {"adapter":"derivedOperationParser","base":{"metric":"traffic","windowMs":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"values":["traffic","latency"]},"defaulted":false,"nullable":false,"optional":true,"path":"metric","type":"enum","values":["traffic","latency"]},"expect":{"outcome":"reject","reason":"invalid-choice"},"id":"derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_usage_series.query.metric.invalid-choice","input":{"expectReject":true,"kind":"invalid","label":"invalid-choice","reason":"invalid-choice","value":"__invalid__"},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/usage/series","operationPart":"query","owner":"derived-zod-surface","path":"metric","status":"supported","surface":"zod-operation-query"},
     {"adapter":"derivedOperationParser","base":{"metric":"traffic","windowMs":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"values":["traffic","latency"]},"defaulted":false,"nullable":false,"optional":true,"path":"metric","type":"enum","values":["traffic","latency"]},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_usage_series.query.metric.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/usage/series","operationPart":"query","owner":"derived-zod-surface","path":"metric","status":"supported","surface":"zod-operation-query"},
     {"adapter":"derivedOperationParser","base":{"metric":"traffic","windowMs":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"values":["traffic","latency"]},"defaulted":false,"nullable":false,"optional":true,"path":"metric","type":"enum","values":["traffic","latency"]},"expect":{"outcome":"accept","presence":"absent"},"id":"derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_usage_series.query.metric.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/usage/series","operationPart":"query","owner":"derived-zod-surface","path":"metric","status":"supported","surface":"zod-operation-query"},
@@ -5286,6 +5290,17 @@
     {"adapter":"derivedOperationParser","base":{"activate":true,"baseVersionId":"valid","jsonVars":{}},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:custom":true},"defaulted":false,"nullable":false,"optional":false,"path":"jsonVars","type":"custom"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_json_vars.body.jsonVars.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/json-vars","operationPart":"body","owner":"derived-zod-surface","path":"jsonVars","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"activate":true,"baseVersionId":"valid","jsonVars":{}},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:custom":true},"defaulted":false,"nullable":false,"optional":false,"path":"jsonVars","type":"custom"},"expect":{"outcome":"reject","reason":"required-omitted"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_json_vars.body.jsonVars.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/json-vars","operationPart":"body","owner":"derived-zod-surface","path":"jsonVars","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"activate":true,"baseVersionId":"valid","jsonVars":{}},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"check:custom":true},"defaulted":false,"nullable":false,"optional":false,"path":"jsonVars","type":"custom"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_json_vars.body.jsonVars.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/json-vars","operationPart":"body","owner":"derived-zod-surface","path":"jsonVars","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"dryRun":true,"moveId":"valid","targetCellId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":true,"path":"dryRun","type":"boolean"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.dryRun.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move","operationPart":"body","owner":"derived-zod-surface","path":"dryRun","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"dryRun":true,"moveId":"valid","targetCellId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":true,"path":"dryRun","type":"boolean"},"expect":{"outcome":"accept","presence":"absent"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.dryRun.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move","operationPart":"body","owner":"derived-zod-surface","path":"dryRun","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"dryRun":true,"moveId":"valid","targetCellId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":true,"path":"dryRun","type":"boolean"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.dryRun.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move","operationPart":"body","owner":"derived-zod-surface","path":"dryRun","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"dryRun":true,"moveId":"valid","targetCellId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":true,"path":"moveId","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.moveId.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move","operationPart":"body","owner":"derived-zod-surface","path":"moveId","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"dryRun":true,"moveId":"valid","targetCellId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":true,"path":"moveId","type":"string"},"expect":{"outcome":"accept","presence":"absent"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.moveId.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move","operationPart":"body","owner":"derived-zod-surface","path":"moveId","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"dryRun":true,"moveId":"valid","targetCellId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":true,"path":"moveId","type":"string"},"expect":{"outcome":"reject","reason":"pattern"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.moveId.pattern-negative","input":{"expectReject":true,"kind":"invalid","label":"pattern-negative","reason":"pattern","value":"not valid!"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move","operationPart":"body","owner":"derived-zod-surface","path":"moveId","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"dryRun":true,"moveId":"valid","targetCellId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":true,"path":"moveId","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.moveId.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move","operationPart":"body","owner":"derived-zod-surface","path":"moveId","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"dryRun":true,"moveId":"valid","targetCellId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"targetCellId","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.targetCellId.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move","operationPart":"body","owner":"derived-zod-surface","path":"targetCellId","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"dryRun":true,"moveId":"valid","targetCellId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"targetCellId","type":"string"},"expect":{"outcome":"reject","reason":"required-omitted"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.targetCellId.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move","operationPart":"body","owner":"derived-zod-surface","path":"targetCellId","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"dryRun":true,"moveId":"valid","targetCellId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"targetCellId","type":"string"},"expect":{"outcome":"reject","reason":"pattern"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.targetCellId.pattern-negative","input":{"expectReject":true,"kind":"invalid","label":"pattern-negative","reason":"pattern","value":"not valid!"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move","operationPart":"body","owner":"derived-zod-surface","path":"targetCellId","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"dryRun":true,"moveId":"valid","targetCellId":"valid-name"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^[a-z0-9][a-z0-9-]{0,62}$","stringFormat":"regex"},"defaulted":false,"nullable":false,"optional":false,"path":"targetCellId","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.targetCellId.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move","operationPart":"body","owner":"derived-zod-surface","path":"targetCellId","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"attemptId":"00000000-0000-0000-0000-000000000000"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$","stringFormat":"uuid"},"defaulted":false,"nullable":false,"optional":false,"path":"attemptId","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_template_deployment.body.attemptId.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/template-deployment","operationPart":"body","owner":"derived-zod-surface","path":"attemptId","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"attemptId":"00000000-0000-0000-0000-000000000000"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$","stringFormat":"uuid"},"defaulted":false,"nullable":false,"optional":false,"path":"attemptId","type":"string"},"expect":{"outcome":"reject","reason":"required-omitted"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_template_deployment.body.attemptId.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/template-deployment","operationPart":"body","owner":"derived-zod-surface","path":"attemptId","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"attemptId":"00000000-0000-0000-0000-000000000000"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$","stringFormat":"uuid"},"defaulted":false,"nullable":false,"optional":false,"path":"attemptId","type":"string"},"expect":{"outcome":"reject","reason":"pattern"},"id":"derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_template_deployment.body.attemptId.pattern-negative","input":{"expectReject":true,"kind":"invalid","label":"pattern-negative","reason":"pattern","value":"not valid!"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/template-deployment","operationPart":"body","owner":"derived-zod-surface","path":"attemptId","status":"supported","surface":"zod-operation-body"},
@@ -17289,6 +17304,47 @@
       "version": 1
     },
     {
+      "file": "installation.v1.json",
+      "id": "installation",
+      "operations": [
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "description": "Stable control-plane installation identity. The id is minted once by the schema migration, survives backup restore, and never changes afterwards. Only platform owner/admin principals and the master credential may read it; scoped API keys, member credentials and member sessions are refused.",
+          "evidence": [
+            "apps/plane/src/installation.e2e.test.ts"
+          ],
+          "id": "installation.identity.get",
+          "input": [],
+          "method": "GET",
+          "owner": "installation",
+          "path": "/api/v1/system/installation",
+          "source": "admin/installation.ts#registerInstallation"
+        }
+      ],
+      "owner": "installation",
+      "responseCoverage": [
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/installation.e2e.test.ts asserts the exact id, creation timestamp and injected version over real HTTP; apps/plane/src/applySchema.test.ts covers one-time generation and backup/restore survival.",
+          "fields": [
+            "createdAt",
+            "id",
+            "version"
+          ],
+          "method": "GET",
+          "operation": "installation.identity.get",
+          "owner": "installation",
+          "path": "/api/v1/system/installation"
+        }
+      ],
+      "schemaVersion": 1,
+      "version": 1
+    },
+    {
       "file": "integrated-metrics.v1.json",
       "id": "integrated-metrics",
       "owner": "metrics",
@@ -29138,6 +29194,93 @@
       "version": 1
     },
     {
+      "file": "worker-moves.v1.json",
+      "id": "worker-moves",
+      "inputCoverage": [
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production query schema workerTransferabilityQuery in apps/plane/src/admin/workerMoves.ts is shared by the handler and OpenAPI registry; apps/plane/src/workerMoves.e2e.test.ts exercises targetless and targeted reports, inactive/missing targets, target capability checks, name clashes and KV blockers. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document.",
+          "fields": [
+            "target"
+          ],
+          "io": "query",
+          "method": "GET",
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability",
+          "owner": "workers",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod schema workerMoveInput in apps/plane/src/admin/workerMoves.ts is shared by the handler and OpenAPI registry. apps/plane/src/workerMoves.e2e.test.ts covers dry-run planning with no writes, Idempotency-Key and client move-id reuse/conflict, make-before-break cutover, rejected/expired targets, unreachable sources, cron handoff, render inputs, placement history, meter attribution, audit details and API-key scopes; apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document.",
+          "fields": [
+            "dryRun",
+            "moveId",
+            "targetCellId"
+          ],
+          "io": "body",
+          "method": "POST",
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move",
+          "owner": "workers",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move"
+        }
+      ],
+      "owner": "workers",
+      "responseCoverage": [
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production report mapping in apps/plane/src/workerMoves.ts (computeWorkerTransferability) and contract schema WorkerTransferabilityReport/WorkerMoveBlocker in apps/plane/src/openapi/workerMoveSchemas.ts; apps/plane/src/workerMoves.e2e.test.ts asserts empty transferable reports and structured blocker entries including KV_CELL_LOCAL with binding, name clash and target capability blockers.",
+          "fields": [
+            "blockers[].binding",
+            "blockers[].code",
+            "blockers[].detail",
+            "transferable"
+          ],
+          "method": "GET",
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability",
+          "owner": "workers",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered WorkerMove and WorkerMoveDryRun response schemas in apps/plane/src/openapi/workerMoveSchemas.ts; apps/plane/src/workerMoves.e2e.test.ts asserts the dry-run plan shape, PENDING/DONE and FAILED status payloads and idempotency conflict error envelope.",
+          "fields": [
+            "<root>"
+          ],
+          "method": "POST",
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move",
+          "owner": "workers",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered WorkerMove response schema in apps/plane/src/openapi/workerMoveSchemas.ts; apps/plane/src/workerMoves.e2e.test.ts advances PENDING moves through APPLIED target publications, observes FAILED reasons for rejected/expired targets and DONE cutover, and replays finished moves idempotently.",
+          "fields": [
+            "moveId",
+            "reason",
+            "sourceCellId",
+            "state",
+            "targetCellId"
+          ],
+          "method": "GET",
+          "operation": "GET /api/v1/worker-moves/{moveId}",
+          "owner": "workers",
+          "path": "/api/v1/worker-moves/{moveId}"
+        }
+      ],
+      "schemaVersion": 1,
+      "version": 1
+    },
+    {
       "file": "worker-traffic-splits.v1.json",
       "id": "worker-traffic-splits",
       "inputCoverage": [
@@ -30239,6 +30382,21 @@
       "owner": "installation",
       "path": "/api/v1/system/update/scale-zero",
       "source": "admin/installationUpdate.ts#registerInstallationUpdate"
+    },
+    {
+      "basis": {
+        "kind": "status-quo"
+      },
+      "description": "Stable control-plane installation identity. The id is minted once by the schema migration, survives backup restore, and never changes afterwards. Only platform owner/admin principals and the master credential may read it; scoped API keys, member credentials and member sessions are refused.",
+      "evidence": [
+        "apps/plane/src/installation.e2e.test.ts"
+      ],
+      "id": "installation.identity.get",
+      "input": [],
+      "method": "GET",
+      "owner": "installation",
+      "path": "/api/v1/system/installation",
+      "source": "admin/installation.ts#registerInstallation"
     },
     {
       "basis": {

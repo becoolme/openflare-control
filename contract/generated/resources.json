@@ -6220,6 +6220,11 @@
       "owner": "installation",
       "api": [
         {
+          "key": "GET /api/v1/system/installation",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "POST /api/v1/system/update/channel",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -6251,6 +6256,11 @@
           "repo": "control",
           "id": "installation-update",
           "source": "contract/definitions/installation-update.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "installation",
+          "source": "contract/definitions/installation.v1.json"
         }
       ],
       "bindingScenarios": [],
@@ -11809,6 +11819,11 @@
           "typed": true
         },
         {
+          "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/usage/series",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -11849,6 +11864,11 @@
           "typed": true
         },
         {
+          "key": "GET /api/v1/worker-moves/{moveId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "PATCH /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -11880,6 +11900,11 @@
         },
         {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/verify",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
         },
@@ -12228,6 +12253,11 @@
         },
         {
           "repo": "control",
+          "id": "worker-moves",
+          "source": "contract/definitions/worker-moves.v1.json"
+        },
+        {
+          "repo": "control",
           "id": "worker-traffic-splits",
           "source": "contract/definitions/worker-traffic-splits.v1.json"
         },
@@ -12329,6 +12359,10 @@
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_metrics.query.windowMs.null",
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_metrics.query.windowMs.omit",
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_metrics.query.windowMs.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_transferability.query.target.null",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_transferability.query.target.omit",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_transferability.query.target.pattern-negative",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_transferability.query.target.wrong-type",
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_usage_series.query.metric.invalid-choice",
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_usage_series.query.metric.null",
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_usage_series.query.metric.omit",
@@ -12976,6 +13010,17 @@
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_hostnames.body.hostname.null",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_hostnames.body.hostname.omit",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_hostnames.body.hostname.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.dryRun.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.dryRun.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.dryRun.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.moveId.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.moveId.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.moveId.pattern-negative",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.moveId.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.targetCellId.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.targetCellId.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.targetCellId.pattern-negative",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.targetCellId.wrong-type",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_template_deployment.body.attemptId.null",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_template_deployment.body.attemptId.omit",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_template_deployment.body.attemptId.pattern-negative",
