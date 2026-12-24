@@ -146,7 +146,7 @@ describe('editable lists use stable row keys', () => {
     expect(src('app/components/EdgeSecurity.vue')).toContain(':key="rowKey(group)"')
     expect(src('app/components/EdgeSecurity.vue')).toContain(':key="rowKey(m)"')
     expect(src('app/components/GitBuildVariables.vue')).toContain(':key="rowKey(v)"')
-    expect(src('app/components/WorkerVersionSettings.vue')).toContain(':key="flagKey(flag)"')
+    expect(src('app/components/WorkerVersionSettings.vue')).toContain(':key="flagKey(flag, index)"')
     const appNew = src('app/pages/apps/new.vue')
     expect(appNew).toContain(':key="rowKey(d)"')
     expect(appNew).toContain(':key="rowKey(e)"')
@@ -361,7 +361,7 @@ describe('viewer links carry their target in the URL', () => {
     })
     await flushPromises()
     expect(waitForOp.mock.calls.some((call) => call[1] === 'get-op')).toBe(true)
-    expect(wrapper.get('a[row-link], .kv-key-cell a').attributes('href')).toBe('/kv/ns-1?key=alpha')
+    expect(wrapper.get('.kv-key-cell a').attributes('href')).toBe('/kv/ns-1?key=alpha')
     expect(wrapper.get('[role="dialog"]').text()).toContain('hello')
     await wrapper
       .findAll('button')

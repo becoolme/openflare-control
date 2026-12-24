@@ -667,8 +667,10 @@ function onObjectViewerClick(event: MouseEvent, key: string) {
   void viewObject(key)
 }
 function openObjectViewer(key: string) {
-  if (viewerObjectKey.value !== key) void router.push(objectViewerLocation(key))
+  // Start the request before the URL update so the route watcher sees the
+  // open viewer and skips a duplicate fetch.
   void viewObject(key)
+  if (viewerObjectKey.value !== key) void router.push(objectViewerLocation(key))
 }
 watch(
   [activeCell, bucket, viewerObjectKey],
