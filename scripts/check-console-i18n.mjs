@@ -777,7 +777,7 @@ function main() {
       })
       for (const finding of show.slice(0, 20)) console.error(`  ${formatFinding(rel, finding)}`)
     }
-    console.error('Move the copy into both locale catalogs or add an adjacent i18n-ignore reason.')
+    console.error('Move the copy into the locale catalogs or add an adjacent i18n-ignore reason.')
   }
   if (comparison.reduced.length || comparison.stale.length) {
     console.error('The console i18n baseline is stale after reductions:')
