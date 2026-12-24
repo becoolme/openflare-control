@@ -34,6 +34,7 @@ export interface Crumb {
  */
 export const CRUMB_LABEL_KEYS: Record<string, string> = {
   security: 'crumbs.security',
+  'edge rules': 'crumbs.edgeRules',
   Services: 'apps.catalog.stack.servicesTitle',
   alarms: 'crumbs.alarms',
   alerts: 'crumbs.alerts',
@@ -99,7 +100,7 @@ export function crumbDisplayLabel(crumb: Crumb, translate: (key: string) => stri
 export const NAV_GROUPS: readonly NavGroup[] = [
   {
     items: [
-      { key: 'Security', label: 'Security', to: '/security' },
+      { key: 'EdgeRules', label: 'Edge rules', to: '/security' },
       { key: 'Projects', label: 'Projects', to: '/projects', feature: 'apps' },
     ],
   },
@@ -154,6 +155,56 @@ export const NAV_FOOTER: readonly NavItem[] = [
   { key: 'Notifications', label: 'Notifications', to: '/notifications' },
   { key: 'Alerts', label: 'Alerts', to: '/alerts' },
   { key: 'Settings', label: 'Settings', to: '/settings' },
+]
+
+export type SettingsTab = 'account' | 'team' | 'platform' | 'integrations'
+
+function firstQueryValue(value: unknown): string | null {
+  if (typeof value === 'string') return value
+  if (Array.isArray(value) && typeof value[0] === 'string') return value[0]
+  return null
+}
+
+function normalizeSettingsTab(value: string | null): SettingsTab | null {
+  switch (value) {
+    case 'account':
+      return 'account'
+    case 'team':
+      return 'team'
+    case 'platform':
+      return 'platform'
+    case 'integrations':
+      return 'integrations'
+    default:
+      return null
+  }
+}
+
+export function settingsTabFromLocation(query: Record<string, unknown>, hash: string): SettingsTab {
+  const explicit = normalizeSettingsTab(firstQueryValue(query.tab))
+  if (explicit) return explicit
+  if (typeof query.githubApp === 'string') return 'integrations'
+  if (hash === '#github' || hash === '#git-connections') return 'integrations'
+  if (hash === '#security') return 'account'
+  return 'account'
+}
+
+export function settingsNavKey(tab: SettingsTab): NavKey {
+  return (
+    {
+      account: 'SettingsAccount',
+      team: 'SettingsTeam',
+      platform: 'SettingsPlatform',
+      integrations: 'SettingsIntegrations',
+    } as const
+  )[tab]
+}
+
+export const NAV_SETTINGS_SECTIONS: readonly NavItem[] = [
+  { key: 'SettingsAccount', label: 'Account', to: '/settings?tab=account' },
+  { key: 'SettingsTeam', label: 'Team', to: '/settings?tab=team' },
+  { key: 'SettingsPlatform', label: 'Platform', to: '/settings?tab=platform' },
+  { key: 'SettingsIntegrations', label: 'Integrations', to: '/settings?tab=integrations' },
 ]
 
 /** Second level under Settings: listed beneath it while Settings or one of

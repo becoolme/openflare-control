@@ -11,7 +11,7 @@ import {
   watchEffect,
 } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import SettingsPage from '~/pages/settings.vue'
+import SettingsPlatform from '~/components/SettingsPlatform.vue'
 import { useAction } from '~/composables/useAction'
 
 const mocks = vi.hoisted(() => ({
@@ -98,7 +98,7 @@ const updateState = {
 const ButtonStub = { template: '<button v-bind="$attrs"><slot /></button>' }
 
 function mountPage() {
-  return mount(defineComponent({ setup: () => () => h(SettingsPage) }), {
+  return mount(defineComponent({ setup: () => () => h(SettingsPlatform) }), {
     global: {
       components: {
         UiButton: ButtonStub,
@@ -106,7 +106,6 @@ function mountPage() {
         UiBanner: { template: '<div><slot /></div>' },
         UiIcon: { template: '<i />' },
         UiSkeleton: { template: '<div>Loading…</div>' },
-        TeamMembers: { template: '<section data-stub-members />' },
       },
       stubs: { teleport: true },
     },
@@ -199,14 +198,13 @@ describe('platform update UX', () => {
     )
   })
 
-  it('puts the update card first and moves Check for updates into it', async () => {
+  it('keeps Check for updates inside the leading platform update card', async () => {
     const page = mountPage()
     await flushPromises()
 
     const card = page.get('[data-platform-update]')
     expect(card.get('[data-check-updates]').text()).toContain('Check for updates')
-    const html = page.html()
-    expect(html.indexOf('data-platform-update')).toBeLessThan(html.indexOf('data-stub-members'))
+    expect(page.get('.settings-platform').element.firstElementChild).toBe(card.element)
     expect(
       page.findAll('button').filter((button) => button.text().includes('Check for updates'))
     ).toHaveLength(1)

@@ -12,6 +12,7 @@ import {
   NAV_FOOTER,
   NAV_GROUPS,
   NAV_SETTINGS,
+  NAV_SETTINGS_SECTIONS,
   crumbDisplayLabel,
   crumbLabelKey,
 } from '~/utils/nav'
@@ -137,7 +138,12 @@ describe('console locale catalogs', () => {
   })
 
   it('resolves every navigation label and group heading', () => {
-    const items = [...NAV_GROUPS.flatMap((group) => group.items), ...NAV_FOOTER, ...NAV_SETTINGS]
+    const items = [
+      ...NAV_GROUPS.flatMap((group) => group.items),
+      ...NAV_FOOTER,
+      ...NAV_SETTINGS_SECTIONS,
+      ...NAV_SETTINGS,
+    ]
     for (const locale of ['en', 'zh-CN', 'zh-TW'] as const) {
       for (const item of items) {
         expect(translate(locale, navKey(item.key)), navKey(item.key)).not.toBe(navKey(item.key))
@@ -146,7 +152,6 @@ describe('console locale catalogs', () => {
         if (group.headingKey)
           expect(translate(locale, group.headingKey), group.headingKey).not.toBe(group.headingKey)
       }
-      expect(translate(locale, 'nav.general')).not.toBe('nav.general')
     }
   })
 })

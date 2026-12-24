@@ -101,7 +101,9 @@ describe.skipIf(!run)('console step-up browser e2e', { timeout: 120_000 }, () =>
       await panel.getByRole('button', { name: 'I saved them' }).click()
       expect(await authenticator.credentials()).toHaveLength(1)
 
-      // The admin can see the policy; ask on every request for two actions.
+      // The admin can see the policy on the Platform tab; ask on every
+      // request for two actions.
+      await page.getByRole('link', { name: 'Platform', exact: true }).click()
       await expect.poll(() => page.locator('[data-test="security-step-up"]').count()).toBe(1)
       await h.pool.query(
         `insert into plane_step_up_policy (id, actions)

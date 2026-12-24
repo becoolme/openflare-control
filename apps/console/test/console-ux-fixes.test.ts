@@ -256,6 +256,25 @@ describe('UiMenuItem without a route', () => {
 })
 
 describe('one-time secrets survive collapsing their panel', () => {
+  it('TeamMembers loads its lazy data when rendered already open', async () => {
+    api.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/teams') return { teams: [{ teamId: 'team-1' }] }
+      if (path === '/api/v1/members') return { members: [] }
+      throw new Error('unexpected ' + path)
+    })
+    const wrapper = mount(TeamMembers, {
+      attrs: { open: '' },
+      global: { components: { UiButton, UiBadge, UiIcon } },
+    })
+    expect(wrapper.find('[data-stub="UiSkeleton"]').exists()).toBe(true)
+    await flushPromises()
+
+    expect(wrapper.find('[data-stub="UiSkeleton"]').exists()).toBe(false)
+    expect((wrapper.get('details').element as HTMLDetailsElement).open).toBe(true)
+    expect(api.mock.calls.map(([path]) => path)).toEqual(['/api/v1/teams', '/api/v1/members'])
+    expect(wrapper.text()).toContain('team-1')
+  })
+
   it('TeamMembers keeps a newly issued credential until Done is clicked', async () => {
     api.mockImplementation(async (path: string, options?: { method?: string }) => {
       if (path === '/api/v1/teams') return { teams: [{ teamId: 'team-1' }] }

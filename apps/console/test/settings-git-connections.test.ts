@@ -11,7 +11,7 @@ import {
   watchEffect,
 } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import SettingsPage from '~/pages/settings.vue'
+import SettingsIntegrations from '~/components/SettingsIntegrations.vue'
 import GitConnections from '~/components/GitConnections.vue'
 import GitInstallations from '~/components/GitInstallations.vue'
 import { useAction } from '~/composables/useAction'
@@ -96,7 +96,7 @@ function status() {
 }
 
 function mountPage(attach = false) {
-  return mount(defineComponent({ setup: () => () => h(SettingsPage) }), {
+  return mount(defineComponent({ setup: () => () => h(SettingsIntegrations) }), {
     ...(attach ? { attachTo: document.body } : {}),
     global: {
       components: {

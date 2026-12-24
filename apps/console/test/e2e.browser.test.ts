@@ -1158,10 +1158,9 @@ maybe('console browser e2e (real chromium clicks)', () => {
         },
       ])
     }
-    const admin = await openPage('/settings')
+    const admin = await openPage('/settings?tab=team')
     let ctx: import('playwright').BrowserContext | undefined
     try {
-      await admin.locator('summary', { hasText: 'Team members' }).click()
       await admin.getByLabel('Member login').fill(login)
       await admin.getByLabel('Membership team').selectOption(team)
       await admin.getByRole('button', { name: 'Create member' }).click()
