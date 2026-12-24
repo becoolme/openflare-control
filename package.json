@@ -55,7 +55,9 @@
     "test:contract-bindings": "node scripts/e2e-binding-smoke-matrix.mjs",
     "test:contract-metrics": "node scripts/contract-matrix-metrics.mjs",
     "check:console-i18n": "node scripts/check-console-i18n.mjs",
-    "update:console-i18n": "node scripts/check-console-i18n.mjs --write"
+    "update:console-i18n": "node scripts/check-console-i18n.mjs --write",
+    "check:console-ux": "node scripts/check-console-ux.mjs",
+    "update:console-ux": "node scripts/check-console-ux.mjs --write"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -80,6 +82,7 @@
   "lint-staged": {
     "*.{js,mjs,cjs,ts,mts,cts}": "eslint --fix --no-warn-ignored",
     "apps/console/app/**/*.vue": "node scripts/check-console-i18n.mjs",
+    "apps/console/app/**/*.{vue,ts}": "node scripts/check-console-ux.mjs",
     "*": "prettier --write --ignore-unknown"
   },
   "pnpm": {

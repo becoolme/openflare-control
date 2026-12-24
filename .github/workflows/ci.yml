@@ -181,6 +181,7 @@ jobs:
       - run: pnpm format:check
       - run: python3 scripts/check-no-cjk.py
       - run: pnpm check:console-i18n
+      - run: pnpm check:console-ux
       - run: pnpm check:catch-audit
       - run: pnpm check:file-size
       - run: pnpm check:audit-surface-gaps
