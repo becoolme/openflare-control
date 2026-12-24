@@ -115,23 +115,38 @@ function renderCompose(envFile, profiles = []) {
   return { model: parseYaml(result.stdout) }
 }
 
-test('every compose service declares overridable resource limits', () => {
+test('every compose service declares overridable resource limits matching the installer defaults', () => {
   const files = [composeFile, containersComposeFile, standaloneComposeFile]
+  const argsSh = readFileSync(join(root, 'scripts/install/lib/args.sh'), 'utf8')
+  const installerDefaults = new Map(
+    [...argsSh.matchAll(/^ {2}'([A-Z0-9_]+)\|([^|']+)\|([^|']+)\|([^']+)'$/gm)].map((match) => [
+      match[1],
+      { cpus: match[2], memory: match[3], pids: match[4] },
+    ])
+  )
+  assert.ok(installerDefaults.size >= 29, 'expected the installer limit table')
   const seen = new Set()
   const check = (file, name, service) => {
     const limits = service.deploy?.resources?.limits
     assert.ok(limits, `${file}: ${name} is missing deploy.resources.limits`)
     const envPrefix = `OPENFLARE_${name.toUpperCase().replaceAll('-', '_')}`
+    const defaults = installerDefaults.get(name.toUpperCase().replaceAll('-', '_'))
+    assert.ok(defaults, `${file}: ${name} has no installer limit defaults`)
     for (const [field, suffix] of [
       ['cpus', 'CPUS'],
       ['memory', 'MEMORY'],
       ['pids', 'PIDS_LIMIT'],
     ]) {
       const value = String(limits[field] ?? '')
-      assert.match(
-        value,
-        new RegExp(`^\\$\\{${envPrefix}_${suffix}:-[^}]+\\}$`),
+      const match = new RegExp(`^\\$\\{${envPrefix}_${suffix}:-([^}]+)\\}$`).exec(value)
+      assert.ok(
+        match,
         `${file}: ${name}.deploy.resources.limits.${field} must be overridable via ${envPrefix}_${suffix}`
+      )
+      assert.equal(
+        match[1],
+        defaults[field],
+        `${file}: ${name} ${field} default drifted from scripts/install/lib/args.sh`
       )
     }
   }
@@ -143,7 +158,11 @@ test('every compose service declares overridable resource limits', () => {
       check(file, name, service)
     }
   }
-  assert.ok(seen.size >= 24, 'expected every base and overlay service to be checked')
+  assert.equal(
+    seen.size,
+    installerDefaults.size,
+    'every installer limit default must name a service in the compose files'
+  )
 })
 
 test(
