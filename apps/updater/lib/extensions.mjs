@@ -554,7 +554,7 @@ export async function performExtensionInstall(job, store, options) {
         )}`
       )
     }
-    await rm(paths.overrideFile, { force: true }).catch(() => {})
+    if (overrideWritten) await rm(paths.overrideFile, { force: true }).catch(() => {})
     let credentialRevoked = !credential && !credentialRequested
     if (credential || credentialRequested) {
       try {
@@ -626,7 +626,15 @@ export async function performExtensionUpgrade(job, store, options) {
   const paths = extensionPaths(configRoot, input.id)
   const service = serviceNameForExtension(input.id)
   const authStore = options.registryAuthStore ?? new RegistryAuthStore(stateDir)
-  const redact = createRedactor(envFile, [])
+  const baseRedact = createRedactor(envFile, [input.registryAuth?.password])
+  // Registry passwords loaded from the encrypted store are only known after
+  // preflight, so they are added here once read.
+  const registrySecrets = []
+  const redact = (line) => {
+    let out = baseRedact(line)
+    for (const secret of registrySecrets) out = out.split(secret).join('[redacted]')
+    return out
+  }
   let step = 'preflight'
   let composeCtx = null
   let previousOverride = null
@@ -667,6 +675,7 @@ export async function performExtensionUpgrade(job, store, options) {
     if (input.registryAuth) {
       registryAuth = normalizeRegistryAuthForImage(input.registryAuth, input.image)
       previousAuth = await authStore.get(input.id).catch(() => null)
+      if (previousAuth?.password) registrySecrets.push(previousAuth.password)
       step = 'registry-auth'
       await store.transition(job, 'RUNNING', step)
       await authStore.set(input.id, registryAuth)
@@ -675,6 +684,7 @@ export async function performExtensionUpgrade(job, store, options) {
     } else {
       registryAuth = await authStore.get(input.id)
       if (registryAuth) {
+        if (registryAuth.password) registrySecrets.push(registryAuth.password)
         registryAuth = normalizeRegistryAuthForImage(registryAuth, input.image)
       }
     }

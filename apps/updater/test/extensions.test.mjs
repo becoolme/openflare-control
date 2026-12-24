@@ -11,6 +11,7 @@ import {
   normalizeExtensionUpgradeInput,
   renderExtensionOverride,
   validateDigestPinnedImage,
+  registryServerForImage,
 } from '../lib/extensionOverride.mjs'
 import { RegistryAuthStore } from '../lib/extensionRegistryAuth.mjs'
 import {
@@ -316,6 +317,52 @@ test('generated override enforces the security envelope and digest-only image', 
         credentialFile: '/tmp/credential',
       }),
     /digest/
+  )
+})
+
+test('registry auth key follows Docker CLI registry resolution', () => {
+  const hub = 'https://index.docker.io/v1/'
+  assert.equal(
+    registryServerForImage(
+      'acme/ext@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+    ),
+    hub
+  )
+  assert.equal(
+    registryServerForImage(
+      'redis.v2@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+    ),
+    hub
+  )
+  assert.equal(
+    registryServerForImage(
+      'docker.io/acme/ext@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+    ),
+    hub
+  )
+  assert.equal(
+    registryServerForImage(
+      'index.docker.io/acme/ext@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+    ),
+    hub
+  )
+  assert.equal(
+    registryServerForImage(
+      'registry-1.docker.io/acme/ext@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+    ),
+    hub
+  )
+  assert.equal(
+    registryServerForImage(
+      'ghcr.io/acme/ext@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+    ),
+    'ghcr.io'
+  )
+  assert.equal(
+    registryServerForImage(
+      'localhost:5000/ext@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+    ),
+    'localhost:5000'
   )
 })
 

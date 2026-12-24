@@ -178,12 +178,20 @@ export function validateRegistryAuth(value) {
 /** Docker config auth keys identify the registry host. A bare Docker Hub
  *  image uses the legacy v1 index key; an explicit registry host is used as
  *  written (without a scheme). An operator-supplied server wins. */
+const DOCKER_HUB_AUTH_KEY = 'https://index.docker.io/v1/'
+const DOCKER_HUB_HOSTS = new Set(['docker.io', 'index.docker.io', 'registry-1.docker.io'])
+
 export function registryServerForImage(image) {
   const name = image.slice(0, image.indexOf('@'))
-  const first = name.split('/')[0]
-  const explicit = first.includes('.') || first.includes(':') || first === 'localhost'
-  if (!explicit) return 'https://index.docker.io/v1/'
-  if (name.split('/').length === 1) return first
+  const parts = name.split('/')
+  const first = parts[0]
+  // Like the Docker CLI, the first component names a registry only when more
+  // components follow and it looks like a host.
+  const explicit =
+    parts.length > 1 && (first.includes('.') || first.includes(':') || first === 'localhost')
+  // Docker Hub credentials live under the legacy index key whichever alias the
+  // image reference uses.
+  if (!explicit || DOCKER_HUB_HOSTS.has(first)) return DOCKER_HUB_AUTH_KEY
   return first
 }
 
