@@ -24,6 +24,7 @@ export interface ContainerMigrationRecord {
   imageDigest: string
   specSha256: string
   envSnapshotId: string | null
+  recipientPublicKey: string | null
   sourceCommit: string | null
   callerKey: string
   publicTcpPlan: ContainerMigrationJsonObject
@@ -139,6 +140,9 @@ export type ContainerMigrationStepResult =
   | {
       status: 'DONE'
       output?: ContainerMigrationJsonObject
+      /** Target-cell age recipient discovered by the prepare step; persisted
+       * with the DONE transition so backups/restores use it. */
+      recipientPublicKey?: string
       cellOpId?: string
       publicationCellId?: string
       publicationRevision?: number
@@ -500,6 +504,9 @@ function cleanResult(result: ContainerMigrationStepResult): ContainerMigrationSt
     return {
       ...result,
       output: cleanObject(result.output),
+      ...(result.recipientPublicKey === undefined
+        ? {}
+        : { recipientPublicKey: result.recipientPublicKey }),
     }
   }
   if (result.status === 'PENDING') {
@@ -734,6 +741,7 @@ async function settleExecution(
   const transitioned = {
     ...migration,
     state: target,
+    recipientPublicKey: result.recipientPublicKey ?? migration.recipientPublicKey,
     errorCode: null,
     errorMessage: null,
     conflict: null,

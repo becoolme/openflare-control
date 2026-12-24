@@ -5,6 +5,7 @@ import { settingGroups } from './settingGroups.js'
 import { logStoreConfigFromEnv } from './logstore/config.js'
 import { DEFAULT_JOB_SWEEP_MS, startJobSweeper } from './jobSweeper.js'
 import { createPostgresContainerMigrationStore } from './containerMigrationStore.js'
+import { createContainerMigrationPrepareExecutors } from './containerMigrationPrepare.js'
 import { createContainerMigrationTargetExecutors } from './containerMigrationTarget.js'
 import { createContainerMigrationCutoverExecutors } from './containerMigrationCutover.js'
 import { createContainerMigrationQuiesceExecutors } from './containerMigrationQuiesce.js'
@@ -1249,11 +1250,10 @@ if (heartbeatMs > 0) {
   beat.unref()
 }
 
-// Container migration source quiesce, target-volume probe and staged data
-// move, target deployment/verification, placement cutover and pre-cutover
-// rollback. Only states with real executors are scanned; earlier states must
-// be composed by their own implementation slices rather than advanced by a
-// no-op. The job runner's
+// Container migration target preparation, source quiesce, target-volume probe
+// and staged data move, target deployment/verification, placement cutover and
+// pre-cutover rollback. Only states with real executors are scanned; a no-op
+// executor never advances a migration. The job runner's
 // single-flight and leader lock keep one scan at a time here and across
 // replicas; the per-migration advisory and row locks remain the correctness
 // fence inside the scan.
@@ -1273,6 +1273,7 @@ if (containerMigrationReconcileMs > 0) {
     backupAgeRecipients,
   }
   const migrationExecutors = {
+    ...createContainerMigrationPrepareExecutors(migrationExecutorDeps),
     ...createContainerMigrationQuiesceExecutors(migrationExecutorDeps),
     ...createContainerMigrationDataMoveExecutors(migrationExecutorDeps),
     ...createContainerMigrationTargetExecutors(migrationExecutorDeps),

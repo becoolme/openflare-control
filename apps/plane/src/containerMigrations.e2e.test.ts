@@ -1,12 +1,12 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- JSON assertions in this e2e test */
 /**
- * Cross-cell container migration management API: fail-closed creation,
+ * Cross-cell container migration management API: planned-row creation,
  * rollback-planner preflight (target image and source in-place restore),
- * target-cell capability preflight, idempotent resume of already-existing
- * rows by caller key, scoped reads, pre-cutover rollback requests and
- * endpoint-diff-bound cutover confirmation. Step execution itself is covered
- * by the driver tests; here the state is advanced with guarded SQL updates
- * where a test needs a later state.
+ * target-cell capability preflight, idempotent caller-key resume, scoped
+ * reads, pre-cutover rollback requests and endpoint-diff-bound cutover
+ * confirmation. Step execution itself is covered by the executor tests; here
+ * the state is advanced with guarded SQL updates where a test needs a later
+ * state.
  */
 import { readFile } from 'node:fs/promises'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -214,9 +214,8 @@ maybe('container migration management API e2e', () => {
     return call('POST', `${fixture.path}/migrations`, { targetCellId, callerKey })
   }
 
-  /** Migrations created before creation was fail-closed remain readable and
-   * rollbackable. Seed those legacy rows through the store rather than the
-   * public route, which must now refuse before persisting a new active row. */
+  /** Seed a migration row directly when a test only needs a later-state
+   * fixture and is not exercising the creation route. */
   async function seedMigration(
     fixture: Fixture,
     targetCellId: string,
@@ -332,8 +331,8 @@ maybe('container migration management API e2e', () => {
         [cell, JSON.stringify(['192.0.2.99:443'])]
       )
     // One enabled destination so volume fixtures pass the readiness gate's
-    // destination check (and reach the fail-closed 501) unless a test points
-    // a volume policy at the disabled destination instead.
+    // destination check unless a test points a volume policy at the disabled
+    // destination instead.
     await pool.query(
       `insert into plane_backup_destinations
          (id, name, endpoint, bucket, access_key, secret_key, region, enabled)
@@ -372,7 +371,7 @@ maybe('container migration management API e2e', () => {
     await pool.end()
   })
 
-  it('refuses an otherwise valid creation before freezing or persisting a migration', async () => {
+  it('creates a planned migration, resumes it by caller key and freezes container mutations', async () => {
     for (const body of [
       { targetCellId: target, callerKey: 'create-manual' },
       {
@@ -384,23 +383,34 @@ maybe('container migration management API e2e', () => {
     ]) {
       const fixture = await makeContainer()
       const created = await call('POST', `${fixture.path}/migrations`, body)
-      expect(created.status, JSON.stringify(created.body)).toBe(501)
-      expect(created.body.error.code).toBe('OF_CONTAINER_MIGRATION_UNAVAILABLE')
-      expect(created.body.error.message).toContain('target preparation')
-      expect(created.body.error.message).toContain('no migration was created')
+      expect(created.status, JSON.stringify(created.body)).toBe(201)
+      expect(created.body.data.migration).toMatchObject({
+        containerId: fixture.containerId,
+        targetCellId: target,
+        state: 'planned',
+        cutoverMode: body.cutoverMode ?? 'manual',
+        sourceRetentionHours: body.sourceRetentionHours ?? 24,
+      })
+      if (body.cutoverMode === 'automatic') {
+        expect(created.body.data.migration.confirmationDigest).toBe(
+          created.body.data.migration.endpointDiffDigest
+        )
+      }
       const retried = await call('POST', `${fixture.path}/migrations`, body)
-      expect(retried.status, JSON.stringify(retried.body)).toBe(501)
-      expect(retried.body.error.code).toBe('OF_CONTAINER_MIGRATION_UNAVAILABLE')
+      expect(retried.status, JSON.stringify(retried.body)).toBe(200)
+      expect(retried.body.data).toMatchObject({
+        resumed: true,
+        migration: { migrationId: created.body.data.migration.migrationId },
+      })
       const count = await pool.query(
         'select count(*)::int as n from plane_container_migrations where container_id=$1',
         [fixture.containerId]
       )
-      expect(count.rows[0].n).toBe(0)
+      expect(count.rows[0].n).toBe(1)
 
-      // Refusal happens before the mutation freeze: ordinary container writes
-      // still reach their normal validation rather than the migration fence.
       const patch = await call('PATCH', fixture.path, { stopTimeoutSecs: 30 })
-      expect(patch.status, JSON.stringify(patch.body)).toBe(200)
+      expect(patch.status, JSON.stringify(patch.body)).toBe(409)
+      expect(patch.body.error.code).toBe('OF_CONTAINER_MIGRATION_ACTIVE_EXISTS')
     }
   })
 
@@ -584,8 +594,8 @@ maybe('container migration management API e2e', () => {
     expect(tcpRes.body.error.cellId).toBe(noTcp)
     const httpFixture = await makeContainer()
     const httpRes = await createMigration(httpFixture, noTcp, 't-http-ok')
-    expect(httpRes.status).toBe(501)
-    expect(httpRes.body.error.code).toBe('OF_CONTAINER_MIGRATION_UNAVAILABLE')
+    expect(httpRes.status, JSON.stringify(httpRes.body)).toBe(201)
+    expect(httpRes.body.data.migration.state).toBe('planned')
 
     const pubFixture = await makeContainer({ tcp: true, publicPort: true })
     const pubRes = await createMigration(pubFixture, noPublic, 't-nopub')
@@ -619,13 +629,13 @@ maybe('container migration management API e2e', () => {
 
     const noVolume = await makeContainer({ sourceCell: noArchive })
     const noVolumeRes = await createMigration(noVolume, target, 't-noarchive-no-volume')
-    expect(noVolumeRes.status, JSON.stringify(noVolumeRes.body)).toBe(501)
-    expect(noVolumeRes.body.error.code).toBe('OF_CONTAINER_MIGRATION_UNAVAILABLE')
+    expect(noVolumeRes.status, JSON.stringify(noVolumeRes.body)).toBe(201)
+    expect(noVolumeRes.body.data.migration.state).toBe('planned')
 
     const capable = await makeContainer({ volume: true })
     const accepted = await createMigration(capable, target, 't-stopped-archive-capable')
-    expect(accepted.status, JSON.stringify(accepted.body)).toBe(501)
-    expect(accepted.body.error.code).toBe('OF_CONTAINER_MIGRATION_UNAVAILABLE')
+    expect(accepted.status, JSON.stringify(accepted.body)).toBe(201)
+    expect(accepted.body.data.migration.state).toBe('planned')
   })
 
   it('refuses volume migration creation when the target lacks the restore capability', async () => {
@@ -649,8 +659,8 @@ maybe('container migration management API e2e', () => {
     // The no-volume path is unaffected by the missing restore capability.
     const noVolume = await makeContainer()
     const noVolumeRes = await createMigration(noVolume, noRestore, 't-norestore-no-volume')
-    expect(noVolumeRes.status, JSON.stringify(noVolumeRes.body)).toBe(501)
-    expect(noVolumeRes.body.error.code).toBe('OF_CONTAINER_MIGRATION_UNAVAILABLE')
+    expect(noVolumeRes.status, JSON.stringify(noVolumeRes.body)).toBe(201)
+    expect(noVolumeRes.body.data.migration.state).toBe('planned')
   })
 
   it('refuses volume migration creation without an enabled backup destination', async () => {
@@ -679,8 +689,8 @@ maybe('container migration management API e2e', () => {
 
     // With the policy gone the enabled destination resolves again.
     const accepted = await createMigration(volumeFixture, target, 't-bad-destination')
-    expect(accepted.status, JSON.stringify(accepted.body)).toBe(501)
-    expect(accepted.body.error.code).toBe('OF_CONTAINER_MIGRATION_UNAVAILABLE')
+    expect(accepted.status, JSON.stringify(accepted.body)).toBe(201)
+    expect(accepted.body.data.migration.state).toBe('planned')
   })
 
   it('refuses volume migration creation without backup encryption configuration', async () => {
@@ -731,7 +741,7 @@ maybe('container migration management API e2e', () => {
       headers: { authorization: `Bearer ${ADMIN}`, 'content-type': 'application/json' },
       body: JSON.stringify({ targetCellId: target, callerKey: 't-noencrypt-no-volume' }),
     })
-    expect(res.status).toBe(501)
+    expect(res.status).toBe(201)
   })
 
   it('refuses volume migration creation when the source lacks the volume-backup capability', async () => {
@@ -789,8 +799,8 @@ maybe('container migration management API e2e', () => {
       [edgeTarget, JSON.stringify(['192.0.2.51:443'])]
     )
     const accepted = await createMigration(edgeFixture, edgeTarget, 't-edge')
-    expect(accepted.status).toBe(501)
-    expect(accepted.body.error.code).toBe('OF_CONTAINER_MIGRATION_UNAVAILABLE')
+    expect(accepted.status, JSON.stringify(accepted.body)).toBe(201)
+    expect(accepted.body.data.migration.state).toBe('planned')
 
     const clashFixture = await makeContainer()
     await pool.query(
@@ -832,8 +842,8 @@ maybe('container migration management API e2e', () => {
 
     await pool.query('delete from plane_workers where id=$1', [worker])
     const accepted = await createMigration(fixture, target, 't-consumer')
-    expect(accepted.status).toBe(501)
-    expect(accepted.body.error.code).toBe('OF_CONTAINER_MIGRATION_UNAVAILABLE')
+    expect(accepted.status, JSON.stringify(accepted.body)).toBe(201)
+    expect(accepted.body.data.migration.state).toBe('planned')
   })
 
   it('resumes a legacy automatic migration only when the caller-key inputs match', async () => {
@@ -908,10 +918,9 @@ maybe('container migration management API e2e', () => {
       ...body,
       acknowledgeEndpointChange: true,
     })
-    expect(acknowledged.status, JSON.stringify(acknowledged.body)).toBe(501)
-    expect(acknowledged.body.error.code).toBe('OF_CONTAINER_MIGRATION_UNAVAILABLE')
+    expect(acknowledged.status, JSON.stringify(acknowledged.body)).toBe(201)
 
-    const seeded = await seedMigration(fixture, sameTarget, 'same-address-confirm')
+    const seeded = acknowledged.body.data.migration
     await advanceTo(fixture, seeded.migrationId, [
       'quiescing',
       'moving-data',
@@ -1020,13 +1029,13 @@ maybe('container migration management API e2e', () => {
       ...body,
       acknowledgeEndpointChange: true,
     })
-    expect(accepted.status, JSON.stringify(accepted.body)).toBe(501)
-    expect(accepted.body.error.code).toBe('OF_CONTAINER_MIGRATION_UNAVAILABLE')
+    expect(accepted.status, JSON.stringify(accepted.body)).toBe(201)
+    expect(accepted.body.data.migration.state).toBe('planned')
     const afterAcknowledgement = await pool.query(
       'select count(*)::int as n from plane_container_migrations where container_id=$1',
       [fixture.containerId]
     )
-    expect(afterAcknowledgement.rows[0].n).toBe(0)
+    expect(afterAcknowledgement.rows[0].n).toBe(1)
   })
 
   it('requests rollback once, scopes reads to the container, and rejects repeats', async () => {
