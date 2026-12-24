@@ -841,23 +841,47 @@ export function resolveTeamFeatureStates(
   input: ResolveOfTeamFeaturesInput
 ): Record<string, OfFeatureState> {
   const instanceStates = resolveFeatureStates(input)
-  const states: Record<string, OfFeatureState> = {}
-  for (const definition of input.definitions) {
-    if (!definition.scopes.includes('team')) continue
+  const byId = new Map(input.definitions.map((definition) => [definition.id, definition]))
+  const teamStates = new Map<string, OfFeatureState>()
+
+  const resolveOne = (definition: OfFeatureDefinition): OfFeatureState => {
     const instance = instanceStates[definition.id]!
+    if (!definition.scopes.includes('team')) return instance
+
+    const memo = teamStates.get(definition.id)
+    if (memo) return memo
+
     const override = ownEntry(input.teamOverrides, definition.id)
     const overridden = typeof override === 'boolean'
-    if (instance.status !== 'on') {
-      states[definition.id] = { ...instance, overridden }
-      continue
+    const finish = (state: OfFeatureState): OfFeatureState => {
+      teamStates.set(definition.id, state)
+      return state
     }
+
+    if (instance.status !== 'on') return finish({ ...instance, overridden })
+
     const enabled = overridden ? override : definition.default
-    states[definition.id] = {
-      status: enabled ? 'on' : 'off',
-      overridden,
-      default: definition.default,
-      stage: definition.stage,
+    const base = { overridden, default: definition.default, stage: definition.stage }
+    if (!enabled) return finish({ ...base, status: 'off' })
+
+    const blockedDependencies = definition.dependsOn.filter((dependency) => {
+      const dependencyDefinition = byId.get(dependency)!
+      return resolveOne(dependencyDefinition).status !== 'on'
+    })
+    if (blockedDependencies.length > 0) {
+      return finish({
+        ...base,
+        status: 'unavailable',
+        reason: { code: 'dependency_off', featureIds: blockedDependencies },
+      })
     }
+
+    return finish({ ...base, status: 'on' })
+  }
+
+  const states: Record<string, OfFeatureState> = {}
+  for (const definition of input.definitions) {
+    if (definition.scopes.includes('team')) states[definition.id] = resolveOne(definition)
   }
   return states
 }

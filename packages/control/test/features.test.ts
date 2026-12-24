@@ -533,6 +533,71 @@ describe('team feature resolution', () => {
         .betaFeature
     ).toMatchObject({ status: 'on', overridden: true })
   })
+
+  it('blocks a team feature when a team-scoped dependency is off for that team', () => {
+    const dependency = definition({ id: 'dependency', scopes: ['instance', 'team'] })
+    const target = definition({
+      id: 'target',
+      scopes: ['instance', 'team'],
+      dependsOn: ['dependency'],
+    })
+    const states = resolveTeamFeatureStates({
+      definitions: [target, dependency],
+      cells: [capableCell],
+      teamOverrides: { dependency: false },
+    })
+    expect(states.dependency).toMatchObject({ status: 'off', overridden: true })
+    expect(states.target).toEqual({
+      status: 'unavailable',
+      reason: { code: 'dependency_off', featureIds: ['dependency'] },
+      overridden: false,
+      default: true,
+      stage: 'stable',
+    })
+  })
+
+  it('propagates team dependency blocks through transitive chains in dependency order', () => {
+    const root = definition({ id: 'root', scopes: ['instance', 'team'] })
+    const middle = definition({
+      id: 'middle',
+      scopes: ['instance', 'team'],
+      dependsOn: ['root'],
+    })
+    const leaf = definition({
+      id: 'leaf',
+      scopes: ['instance', 'team'],
+      dependsOn: ['middle'],
+    })
+    const states = resolveTeamFeatureStates({
+      definitions: [leaf, middle, root],
+      cells: [capableCell],
+      teamOverrides: { root: false },
+    })
+    expect(states.middle).toMatchObject({
+      status: 'unavailable',
+      reason: { code: 'dependency_off', featureIds: ['root'] },
+    })
+    expect(states.leaf).toMatchObject({
+      status: 'unavailable',
+      reason: { code: 'dependency_off', featureIds: ['middle'] },
+    })
+  })
+
+  it('does not let team rows weaken an instance-only dependency', () => {
+    const dependency = definition({ id: 'dependency' })
+    const target = definition({
+      id: 'target',
+      scopes: ['instance', 'team'],
+      dependsOn: ['dependency'],
+    })
+    const states = resolveTeamFeatureStates({
+      definitions: [target, dependency],
+      cells: [capableCell],
+      teamOverrides: { dependency: false },
+    })
+    expect(states.target).toMatchObject({ status: 'on' })
+    expect(states.dependency).toBeUndefined()
+  })
 })
 
 describe('feature definition validation', () => {
