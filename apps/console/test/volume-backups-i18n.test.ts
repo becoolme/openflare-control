@@ -152,10 +152,11 @@ describe('volume backups localization', () => {
       translate('zh-CN', key, params)
     expect(policySummary(null, zh)).toBe(translate('zh-CN', 'volumeBackups.policy.none'))
     expect(policySummary(policy, zh)).toBe(
-      translate('zh-CN', 'volumeBackups.policy.interval', { hours: 6 }) +
-        ' · ' +
-        translate('zh-CN', 'volumeBackups.policy.keepDays', { count: 7, days: 30 }) +
-        translate('zh-CN', 'volumeBackups.policy.stopsContainer')
+      translate('zh-CN', 'volumeBackups.policy.summaryStops', {
+        cadence: translate('zh-CN', 'volumeBackups.policy.interval', { hours: 6 }),
+        keep: translate('zh-CN', 'volumeBackups.policy.keepDays', { count: 7, days: 30 }),
+        stops: translate('zh-CN', 'volumeBackups.policy.stopsContainer'),
+      })
     )
     expect(policySummary(null, zh)).not.toBe('No policy')
     const ok = { encryption: true, destinations: [{ id: 'd', name: 'r2' }] }
@@ -211,10 +212,11 @@ describe('volume backups localization', () => {
     )
     expect(w.get('thead').text()).toContain(translate('zh-CN', 'volumeBackups.col.container'))
     expect(w.get('[data-volume="vol_pg"] [data-policy]').text()).toBe(
-      translate('zh-CN', 'volumeBackups.policy.interval', { hours: 6 }) +
-        ' · ' +
-        translate('zh-CN', 'volumeBackups.policy.keepDays', { count: 7, days: 30 }) +
-        translate('zh-CN', 'volumeBackups.policy.stopsContainer')
+      translate('zh-CN', 'volumeBackups.policy.summaryStops', {
+        cadence: translate('zh-CN', 'volumeBackups.policy.interval', { hours: 6 }),
+        keep: translate('zh-CN', 'volumeBackups.policy.keepDays', { count: 7, days: 30 }),
+        stops: translate('zh-CN', 'volumeBackups.policy.stopsContainer'),
+      })
     )
     expect(w.get('[data-not-ready="encryption"]').text()).toContain(
       translate('zh-CN', 'volumeBackups.notReady.encryption', {

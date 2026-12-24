@@ -86,7 +86,7 @@ export interface QueueSendBodyErrorMessages {
   tooLarge: string
   base64Only: string
   invalidBase64: string
-  invalidJsonPrefix: string
+  invalidJson: (error: string) => string
 }
 
 /** Inline validation for the send dialog; '' means valid. */
@@ -108,7 +108,7 @@ export function sendBodyError(
     try {
       JSON.parse(body)
     } catch (e) {
-      return messages.invalidJsonPrefix + (e instanceof Error ? e.message : String(e))
+      return messages.invalidJson(e instanceof Error ? e.message : String(e))
     }
   }
   return ''

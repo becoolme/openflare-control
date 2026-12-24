@@ -593,7 +593,7 @@ describe('WorkerHostnames TLS lifecycle rendering', () => {
         },
       ],
     })
-    expect(w.text()).toContain('5\u5206\u949f\u524d')
+    expect(w.text()).toContain('5 \u5206\u949f\u524d')
     expect(w.text()).toContain('8\u5206\u949f\u540e\u91cd\u8bd5')
     expect(w.text()).not.toContain('5m ago')
     expect(w.text()).not.toContain('retry in 8m')
@@ -614,7 +614,7 @@ describe('WorkerHostnames TLS lifecycle rendering', () => {
         ],
       })
       expect(w.text()).toContain('\u6b63\u5728\u7b49\u5f85 DNS')
-      expect(w.text()).toContain('5\u5206\u949f\u524d')
+      expect(w.text()).toContain('5 \u5206\u949f\u524d')
       expect(w.text()).not.toContain('Waiting for DNS')
       expect(w.text()).not.toContain('5m ago')
     } finally {

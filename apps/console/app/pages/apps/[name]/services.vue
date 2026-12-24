@@ -3,12 +3,12 @@ import { useI18n } from '~/composables/useI18n'
 import { primaryFirst } from '~/utils/appStacks'
 import { paramText } from '~/utils/routeParam'
 import {
-  containerStatusTone,
   isStandaloneRow,
   normalizeStandaloneRow,
   standalonePath,
   type ContainerListRow,
 } from '~/utils/standaloneContainers'
+import { statusLabel } from '~/utils/statusLabel'
 
 definePageMeta({
   nav: 'Apps',
@@ -83,8 +83,8 @@ const { data, pending, error, refresh } = useLazyAsyncData(
             >
           </td>
           <td
-            ><UiBadge :tone="containerStatusTone(service.status)" dot>{{
-              service.status
+            ><UiBadge :tone="statusLabel('app', service.status).tone" dot>{{
+              statusLabel('app', service.status).label
             }}</UiBadge></td
           >
           <td>

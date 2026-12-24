@@ -309,6 +309,7 @@ const ACTION_OVERRIDES: Record<string, string> = {
   'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/versions/:versionId/activate':
     'worker.activate',
   'POST /api/v1/cells/:cellId/workers': 'worker.create',
+  'PATCH /api/v1/workers/:workerId/labels': 'worker.labels.updated',
   'GET /api/v1/backups/:id/download': 'backup.download',
   'PUT /api/v1/system/settings': 'system.settings.update',
   'PUT /api/v1/backups/settings': 'backup.settings.set',

@@ -172,7 +172,23 @@ function cloudMetadataIp(address: string): boolean {
   if (version === 4) return literal === '169.254.169.254' || literal === '100.100.100.200'
   if (version !== 6) return false
   const hextets = ipv6Hextets(literal)
-  return hextets !== null && hextets.every((part, index) => part === AWS_IMDS_V6[index])
+  if (!hextets) return false
+  const mapped = ipv4FromMappedHextets(hextets)
+  if (mapped) return cloudMetadataIp(mapped)
+  return hextets.every((part, index) => part === AWS_IMDS_V6[index])
+}
+
+function ipv4MappedHextets(hextets: readonly number[]): boolean {
+  return (
+    hextets.length === 8 && hextets.slice(0, 5).every((part) => part === 0) && hextets[5] === 0xffff
+  )
+}
+
+function ipv4FromMappedHextets(hextets: readonly number[]): string | null {
+  if (!ipv4MappedHextets(hextets)) return null
+  const high = hextets[6] ?? 0
+  const low = hextets[7] ?? 0
+  return [high >> 8, high & 0xff, low >> 8, low & 0xff].join('.')
 }
 
 /** RFC 1918, shared address space 100.64.0.0/10 (CGNAT, mesh VPNs) and IPv6
@@ -194,6 +210,35 @@ export function privateNetworkIp(address: string): boolean {
     return hextets !== null && ((hextets[0] ?? 0) & 0xfe00) === 0xfc00
   }
   return false
+}
+
+/** Internal-network-only destinations for console extensions. Unlike the
+ *  `private-network` egress policy, globally routable addresses are not
+ *  allowed. Loopback is included because extensions commonly run beside the
+ *  console in a development or single-host deployment; link-local, multicast,
+ *  unspecified and cloud metadata addresses remain blocked. */
+export function internalNetworkOnlyIp(address: string): boolean {
+  if (cloudMetadataIp(address)) return false
+  if (privateNetworkIp(address)) return true
+  const literal = unbracketIpLiteral(address)
+  const version = isIP(literal)
+  if (version === 4) return literal.startsWith('127.')
+  if (version !== 6) return false
+  const hextets = ipv6Hextets(literal)
+  if (!hextets) return false
+  const mapped = ipv4FromMappedHextets(hextets)
+  if (mapped) return internalNetworkOnlyIp(mapped)
+  return hextets.every((part, index) => part === (index === 7 ? 1 : 0))
+}
+
+/** Synchronous host check for an extension UI base URL. DNS names are not
+ *  resolved here; connect-time lookup must apply `internalNetworkOnlyIp` to
+ *  every answer. Metadata names and malformed IP literals fail closed. */
+export function blockedInternalNetworkHost(hostname: string): boolean {
+  const host = normalizeHostname(hostname)
+  if (!host || CLOUD_METADATA_HOSTNAMES.has(host)) return true
+  if (isIP(host)) return !internalNetworkOnlyIp(host)
+  return host.includes(':') || host.includes('%')
 }
 
 /** Address guard of the `private-network` policy: globally routable or a

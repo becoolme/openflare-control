@@ -84,7 +84,7 @@ describe('ux feedback: components', () => {
   it('reports hidden files excluded from an asset directory', () => {
     const s = src('app/components/WorkerAssetDirectory.vue')
     expect(s).toContain('excludedPaths')
-    expect(s).toContain('workerAssets.excludedMany')
+    expect(s).toContain('workerAssets.excluded')
     expect(s).toContain('.well-known')
   })
 
@@ -109,11 +109,14 @@ describe('ux feedback: components', () => {
     expect(s).toContain("loadingMore ? t('common.loading') : t('ops.loadOlder')")
   })
 
-  it('resets copy-body state per invocation and reports clipboard failure', () => {
+  it('resets copy-body state per invocation and reports clipboard failure through useCopy', () => {
     const s = src('app/components/observability/LogsExplorer.vue')
     expect(s).toMatch(/async function loadInvocation[\s\S]{0,300}bodyCopied\.value = false/)
-    expect(s).toContain("t('logsExplorer.requestBody.copyFailed')")
-    expect(src('app/locales/en.ts')).toContain('Copy failed — select the body and copy manually.')
+    expect(s).toContain("import { useCopy } from '~/composables/useCopy'")
+    expect(s).toContain('const { copy } = useCopy()')
+    expect(s).toContain('await copy(text)')
+    expect(s).not.toContain('navigator.clipboard')
+    expect(src('app/composables/useCopy.ts')).toContain("t('common.copyFailed')")
     expect(s).toContain('setTimeout(() => (bodyCopied.value = false), 3000)')
   })
 
@@ -122,25 +125,28 @@ describe('ux feedback: components', () => {
     expect(s).toContain('paletteLoading')
     expect(s).toContain('paletteError')
     expect(s).toContain("t('topbar.loadingWorkers')")
-    expect(s).toContain("t('topbar.workersLoadFailed')")
-    expect(en['topbar.loadingWorkers']).toBe('Loading workers…')
+    expect(s).toContain('UiErrorInline')
+    expect(en['topbar.loadingWorkers']).toBe('Loading Workers…')
     expect(en['topbar.workersLoadFailed']).toContain(
-      "Couldn't load workers — pages are still available"
+      "Couldn't load Workers — pages are still available"
     )
   })
 
   it('shows the generated SQL when clipboard copy fails', () => {
     const s = src('app/components/D1InsertPanel.vue')
     expect(s).toContain('manualSql')
-    expect(s).toContain("t('d1Insert.copyFailed')")
+    expect(s).toContain("import { useCopy } from '~/composables/useCopy'")
     expect(s).toContain("t('d1Insert.manualSqlLabel')")
     expect(s).toContain('readonly')
+    expect(s).toContain("await copy(sql, { success: t('d1Insert.sqlCopied') })")
+    expect(s).not.toContain('navigator.clipboard')
   })
 
-  it('reports clipboard failure on alarm copy buttons', () => {
+  it('reports clipboard failure on alarm copy buttons through useCopy', () => {
     const s = src('app/components/DoAlarmsView.vue')
-    expect(s).toContain("useToasts().err(t('doAlarms.copyFailed'))")
-    expect(src('app/locales/en.ts')).toContain('Select the id and copy it manually')
+    expect(s).toContain("import { useCopy } from '~/composables/useCopy'")
+    expect(s).toContain('copyToClipboard(text)')
+    expect(s).not.toContain('navigator.clipboard')
   })
 
   it('makes the installation dialog static while a save is pending', () => {
@@ -155,10 +161,12 @@ describe('ux feedback: components', () => {
     expect(s).toContain('@change="saved = false"')
   })
 
-  it('reports copy-token failure and offers reload after an initial load failure', () => {
+  it('routes copy-token through useCopy and offers reload after an initial load failure', () => {
     const s = src('app/components/SecurityApiKeys.vue')
-    expect(s).toContain("t('apiKeys.copyFailed')")
-    expect(src('app/locales/en.ts')).toContain('Select the key above and copy it manually')
+    expect(s).toContain("import { useCopy } from '~/composables/useCopy'")
+    expect(s).toContain("await copy(createdToken.value, { success: t('apiKeys.copied') })")
+    expect(s).not.toContain('navigator.clipboard')
+    expect(src('app/composables/useCopy.ts')).toContain("t('common.copyFailed')")
     expect(s).toContain('async function loadAll()')
     expect(s).toContain('initialLoadFailed')
     expect(s).toContain('@click="loadAll"')
@@ -213,8 +221,11 @@ describe('ux feedback: pages', () => {
 
   it('reports a failed one-time key copy instead of claiming success', () => {
     const s = src('app/pages/api-keys.vue')
-    expect(s).toContain("t('adminApiKeys.copyFailed')")
-    expect(s).toMatch(/catch \{[\s\S]{0,300}copied\.value = false/)
+    expect(s).toContain("import { useCopy } from '~/composables/useCopy'")
+    expect(s).toMatch(
+      /if \(!\(await copy\(createdToken\.value\)\)\) \{[\s\S]{0,100}copied\.value = false/
+    )
+    expect(src('app/composables/useCopy.ts')).toContain("t('common.copyFailed')")
   })
 
   it('blocks app-settings save while the volume count is unknown', () => {
@@ -259,7 +270,8 @@ describe('ux feedback: pages', () => {
   it('puts a Retry button next to the apps list error', () => {
     const s = src('app/pages/apps/index.vue')
     expect(s).toContain('{ data, pending, error, refresh }')
-    expect(s).toContain('@click="refresh()">{{ t(\'common.retry\') }}</UiButton>')
+    expect(s).toContain('state="error"')
+    expect(s).toContain('@retry="refresh()"')
   })
 
   it('surfaces a team-list failure next to the registry team selector', () => {
@@ -273,7 +285,7 @@ describe('ux feedback: pages', () => {
     const s = src('app/pages/audit.vue')
     expect(s).toContain('const exportError = ref')
     expect(s).toContain('const exportPending = ref(false)')
-    expect(s).toContain('exportError.value = e instanceof Error')
+    expect(s).toContain('exportError.value = e')
     expect(s).toContain(':disabled="exportPending"')
     expect(s).not.toContain(
       "async function exportAudit(format: 'csv' | 'json') {\n  error.value = null"
@@ -290,7 +302,7 @@ describe('ux feedback: pages', () => {
       s.indexOf('async function refreshRuns'),
       s.indexOf('[activeCell, activeTeam],')
     )
-    expect(refreshRuns).toContain('runsError.value = e instanceof Error')
+    expect(refreshRuns).toContain('runsError.value = e')
     expect(refreshRuns).not.toContain('browserRuns.value = []')
   })
 
@@ -329,10 +341,12 @@ describe('ux feedback: pages', () => {
     expect(src('app/locales/en.ts')).toContain("'stats unavailable'")
   })
 
-  it('reports clipboard failure on Durable Object copy buttons', () => {
+  it('reports clipboard failure on Durable Object copy buttons through useCopy', () => {
     const s = src('app/pages/durable-objects/[class].vue')
-    expect(s).toContain('useToasts().err')
-    expect(s).toContain('Select the text and copy it manually')
+    expect(s).toContain("import { useCopy } from '~/composables/useCopy'")
+    expect(s).toContain('copyToClipboard(text)')
+    expect(s).not.toContain('navigator.clipboard')
+    expect(s).not.toContain('Select the text and copy it manually')
   })
 })
 

@@ -106,7 +106,7 @@ describe('worker variables page runtime and build variable guidance', () => {
 
     expect(apiGitBindingMock).toHaveBeenCalledWith('cell-1', 'team-1', 'worker-a')
     expect(wrapper.text()).toContain('Runtime variables')
-    expect(wrapper.text()).toContain('Available to the worker as env at runtime.')
+    expect(wrapper.text()).toContain('Available to the Worker as env at runtime.')
     expect(wrapper.text()).toContain(
       'The next CLI deploy replaces plain variables with the vars in the project config (keep_vars is ignored); secrets are kept.'
     )

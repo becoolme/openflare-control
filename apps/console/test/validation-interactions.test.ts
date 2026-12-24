@@ -399,13 +399,12 @@ describe('validation interaction regressions', () => {
       },
     })
 
-    await wrapper
-      .findAll('nav button')
-      .find((button) => button.text() === 'Secrets Store')!
-      .trigger('click')
-    await nextTick()
-    await wrapper
-      .findAll('header button')
+    const secretsSection = () =>
+      wrapper
+        .findAll('section.binding-section')
+        .find((candidate) => candidate.get('h2').text() === 'Secrets Store')!
+    await secretsSection()
+      .findAll('button')
       .find((button) => button.text() === 'Add')!
       .trigger('click')
     await nextTick()

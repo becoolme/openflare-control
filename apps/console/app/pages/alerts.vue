@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 /** User-defined metric alert rules plus the firing/resolved alert state.
  *  Team rules (container/tenant buckets) are written by team deployers;
  *  platform-global rules need the master admin token. Rules evaluate on the
@@ -42,7 +43,7 @@ onMounted(() => {
 })
 
 const action = useAction()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const translate = t
 const removingRule = ref<AlertRule | null>(null)
 const {
@@ -82,12 +83,13 @@ async function refresh() {
 const teamName = (id: string | null) =>
   id === null ? t('alerts.platform') : (teams.value.find((t) => t.teamId === id)?.name || id)
 const ruleById = computed(() => new Map(rules.value.map((r) => [`user:${r.ruleId}`, r])))
-const ruleLabel = (a: MetricAlert) => alertRuleLabel(a, ruleById.value.get(a.rule)?.name)
+const ruleLabel = (a: MetricAlert) =>
+  alertRuleLabel(a, ruleById.value.get(a.rule)?.name, translate)
 
 /* ---------- create/edit form ---------- */
 const showForm = ref(false)
 const submitted = ref(false)
-const submitError = ref<string | null>(null)
+const submitError = ref<unknown>(null)
 /* True only while this form's own submit is in flight. The shared action
  * runner's pending also covers row toggle/delete, which must not spin or
  * relabel the submit button. */
@@ -315,7 +317,7 @@ async function runSubmit() {
       { success: t('alerts.toast.updated', { name }) }
     )
     if (updated === undefined) {
-      submitError.value = action.error.value
+      submitError.value = action.errorDetail?.value ?? action.error.value
       return
     }
   } else {
@@ -342,7 +344,7 @@ async function runSubmit() {
       { success: t('alerts.toast.created', { name }) }
     )
     if (created === undefined) {
-      submitError.value = action.error.value
+      submitError.value = action.errorDetail?.value ?? action.error.value
       return
     }
   }
@@ -418,9 +420,8 @@ const matchText = (rule: AlertRule) =>
       </div>
     </div>
 
-    <div v-if="teamsError" role="alert" data-test="alert-team-scope-error" class="card" style="padding: 12px 16px; color: var(--err); font-size: 13px">
-      {{ t('alerts.teamScopesFailed', { error: String(teamsError) }) }}
-      <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="teamsPending" @click="refreshTeams()">{{ t('common.retry') }}</UiButton>
+    <div v-if="teamsError" data-test="alert-team-scope-error" class="card" style="padding: 12px 16px">
+      <UiErrorState :error="teamsError" :retry="refreshTeams" :title="t('alerts.teamScopesFailed')" />
     </div>
 
     <section class="card pnl-alerts" style="padding: 0">
@@ -435,7 +436,9 @@ const matchText = (rule: AlertRule) =>
         <tbody>
           <UiSkeletonRows v-if="alertsPending && !alertData" :cols="5" />
           <tr v-else-if="alertsError">
-            <td colspan="5" role="alert" style="padding: 18px; color: var(--err)">{{ alertsError.message }}</td>
+            <td colspan="5" style="padding: 12px 14px">
+              <UiErrorState :error="alertsError" :retry="refreshAlerts" />
+            </td>
           </tr>
           <tr v-else-if="alerts.length === 0">
             <td colspan="5" class="muted" style="padding: 18px">{{ t('alerts.emptyAlerts') }}</td>
@@ -447,8 +450,8 @@ const matchText = (rule: AlertRule) =>
               <div v-if="a.teamId" class="al-sub">{{ teamName(a.teamId) }}</div>
             </td>
             <td class="sm mono subj">{{ a.subject }}</td>
-            <td class="sm mono" style="white-space: nowrap">{{ alertValue(a) || '—' }}</td>
-            <td class="al-sub" style="white-space: nowrap" :title="new Date(a.startedAt).toLocaleString(locale)">{{ sinceLabel(a.startedAt) }}</td>
+            <td class="sm mono" style="white-space: nowrap">{{ alertValue(a, translate) || '—' }}</td>
+            <td class="al-sub" style="white-space: nowrap" :title="formatDate(a.startedAt)">{{ sinceLabel(a.startedAt, Date.now(), translate) }}</td>
           </tr>
         </tbody>
       </table>
@@ -605,7 +608,7 @@ const matchText = (rule: AlertRule) =>
           <li v-for="e in formErrors" :key="e">{{ e }}</li>
         </ul>
         <div class="pnl-form-acts span-all">
-          <span v-if="submitError" role="alert">{{ submitError }}</span>
+          <UiErrorInline v-if="submitError" :error="submitError" />
           <UiButton size="sm" :disabled="action.pending.value" @click="closeForm">{{ t('common.cancel') }}</UiButton>
           <UiButton variant="primary" size="sm" type="submit" :disabled="action.pending.value" :loading="submitting">{{ submitting ? (editingRule ? t('common.saving') : t('common.creating')) : editingRule ? t('alerts.saveChanges') : t('alerts.createRule') }}</UiButton>
         </div>
@@ -623,7 +626,9 @@ const matchText = (rule: AlertRule) =>
         <tbody>
           <UiSkeletonRows v-if="rulesPending && !ruleData" :cols="6" />
           <tr v-else-if="rulesError">
-            <td colspan="6" role="alert" style="padding: 18px; color: var(--err)">{{ rulesError.message }}</td>
+            <td colspan="6" style="padding: 12px 14px">
+              <UiErrorState :error="rulesError" :retry="refreshRules" />
+            </td>
           </tr>
           <tr v-else-if="rules.length === 0">
             <td colspan="6" class="muted" style="padding: 18px">{{ t('alerts.emptyRules') }}</td>
@@ -656,9 +661,7 @@ const matchText = (rule: AlertRule) =>
     >
       <div v-if="removingRule" class="dlg-body">
         <p class="muted" style="font-size: 13px; margin: 0">{{ t('alerts.deleteBody') }}</p>
-        <p v-if="action.error.value" role="alert" style="color: var(--err); font-size: 12.5px; margin: 0">
-          {{ action.error.value }}
-        </p>
+        <UiErrorInline v-if="action.error.value" :error="action.errorDetail?.value ?? action.error.value" />
         <div class="dlg-acts">
           <UiButton
             variant="secondary"
@@ -667,8 +670,7 @@ const matchText = (rule: AlertRule) =>
             >{{ t('common.cancel') }}</UiButton
           >
           <UiButton
-            variant="primary"
-            style="background: var(--err)"
+            variant="danger"
             :disabled="action.pending.value"
             @click="confirmRemoveRule"
             >{{ action.pending.value ? t('common.deleting') : t('alerts.deleteAction') }}</UiButton

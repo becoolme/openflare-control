@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { paramText } from '~/utils/routeParam'
+import { paramText, queryText } from '~/utils/routeParam'
 
 describe('paramText', () => {
   it('hands route params through exactly as the router decoded them', () => {
@@ -20,6 +20,18 @@ describe('paramText', () => {
     // sequence must not be corrupted either.
     expect(paramText('50%off')).toBe('50%off')
     expect(paramText('a%20b')).toBe('a%20b')
+  })
+})
+
+describe('queryText', () => {
+  it('reads a non-empty query string and ignores repeated or empty values', () => {
+    expect(queryText('alpha')).toBe('alpha')
+    expect(queryText(['first', 'second'])).toBe('first')
+    expect(queryText('')).toBeNull()
+    expect(queryText(undefined)).toBeNull()
+    expect(queryText(null)).toBeNull()
+    expect(queryText([])).toBeNull()
+    expect(queryText(['', 'second'])).toBeNull()
   })
 })
 
@@ -61,6 +73,17 @@ describe('page crumbs', () => {
         const objectText = source.slice(match.index, match.index + 180)
         if (!objectText.includes('dynamic: true')) offenders.push(file)
       }
+    }
+    expect(offenders).toEqual([])
+  })
+
+  it('keeps the app name in every app-detail child crumb trail', () => {
+    const detailDir = join(pagesDir, 'apps', '[name]')
+    const offenders: string[] = []
+    for (const file of vueFiles(detailDir)) {
+      if (file.endsWith(join('[name]', 'index.vue'))) continue
+      const source = readFileSync(file, 'utf8')
+      if (!source.includes('paramText(r.params.name)')) offenders.push(file)
     }
     expect(offenders).toEqual([])
   })

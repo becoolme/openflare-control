@@ -13,6 +13,7 @@ describe('repeated row-menu buttons name their row', () => {
     ['app/pages/r2/index.vue', 'b.bucket_name'],
     ['app/pages/workflows/index.vue', 'w.name'],
     ['app/pages/hyperdrive/index.vue', 'h.name'],
+    ['app/pages/users.vue', 'user.login'],
     ['app/pages/workers/index.vue', 'w.name'],
   ]
   for (const [file, nameExpr] of cases) {

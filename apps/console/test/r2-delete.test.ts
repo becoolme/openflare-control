@@ -100,7 +100,7 @@ describe('runR2DeleteBatches', () => {
     expect(accounting.errorMessage).toBe('request failed')
     expect(r2DeleteNeedsRecovery(accounting)).toBe(true)
     const summary = r2DeleteAccountingSummary(accounting)
-    expect(summary).toBe('1000 of 2500 confirmed deleted; 1000 outcome unknown; 500 not submitted')
+    expect(summary).toBe('1000 of 2500 confirmed deleted, 1000 outcome unknown, 500 not submitted')
     // The unknown batch may well be deleted — the summary must not claim the
     // rest survived.
     expect(summary).not.toContain('were not deleted')
@@ -121,7 +121,7 @@ describe('runR2DeleteBatches', () => {
     expect(accounting.notSubmitted).toEqual([])
     expect(r2DeleteNeedsRecovery(accounting)).toBe(false)
     expect(r2DeleteAccountingSummary(accounting)).toBe(
-      '1000 of 1001 confirmed deleted; 1 refused before acceptance'
+      '1000 of 1001 confirmed deleted, 1 refused before acceptance'
     )
     expect(accounting.errorMessage).toBe('forbidden')
   })
@@ -135,7 +135,7 @@ describe('runR2DeleteBatches', () => {
     expect(accounting.unknownOpId).toBe('op-42')
     expect(accounting.notSubmitted).toEqual(all.slice(2))
     expect(r2DeleteAccountingSummary(accounting)).toBe(
-      '0 of 3 confirmed deleted; 2 outcome unknown (op op-42); 1 not submitted'
+      '0 of 3 confirmed deleted, 2 outcome unknown (op op-42), 1 not submitted'
     )
   })
 
@@ -151,7 +151,7 @@ describe('runR2DeleteBatches', () => {
     expect(accounting.pendingOp).toMatchObject({ status: 'PENDING', id: 'op-2' })
     expect(r2DeleteNeedsRecovery(accounting)).toBe(true)
     expect(r2DeleteAccountingSummary(accounting)).toBe(
-      '1000 of 1001 confirmed deleted; 1 submitted, still pending (op op-2)'
+      '1000 of 1001 confirmed deleted, 1 submitted, still pending (op op-2)'
     )
   })
 
@@ -167,7 +167,7 @@ describe('runR2DeleteBatches', () => {
     expect(accounting.failedOp).toMatchObject({ status: 'FAILED', error: 'cell exploded' })
     expect(r2DeleteNeedsRecovery(accounting)).toBe(false)
     expect(r2DeleteAccountingSummary(accounting)).toBe(
-      '2 of 3 confirmed deleted; 1 failed: cell exploded'
+      '2 of 3 confirmed deleted, 1 failed: cell exploded'
     )
   })
 

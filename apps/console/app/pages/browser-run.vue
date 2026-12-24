@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import I18nText from '~/components/I18nText.vue'
 import { useI18n } from '~/composables/useI18n'
 import {
   focusFirstInvalidControl,
@@ -29,7 +30,7 @@ const browserWorkers = computed(() => overview.value?.workers ?? [])
 /* The attach picker needs every worker, while the overview intentionally
  * lists only workers already carrying a browser binding. */
 const allWorkers = ref<WorkerInfo[]>([])
-const workersError = ref<string | null>(null)
+const workersError = ref<unknown>(null)
 const workersPending = ref(false)
 async function loadAllWorkers(cell: string) {
   allWorkers.value = []
@@ -50,7 +51,7 @@ async function loadAllWorkers(cell: string) {
   } catch (e) {
     if (cell !== activeCell.value) return
     allWorkers.value = []
-    workersError.value = e instanceof Error ? e.message : String(e)
+    workersError.value = e
   } finally {
     if (cell === activeCell.value) workersPending.value = false
   }
@@ -71,7 +72,7 @@ const filteredWorkers = computed(() => {
 
 const selectedWorker = ref('')
 const bindingName = ref('BROWSER')
-const formError = ref<string | null>(null)
+const formError = ref<unknown>(null)
 const fieldErrors = reactive({ worker: '', bindingName: '' })
 const attachForm = ref<HTMLFormElement | null>(null)
 const bindingNameRe = /^[A-Za-z_$][A-Za-z0-9_$]*$/
@@ -119,7 +120,7 @@ async function submitAttach() {
     ['worker', ['worker']],
   ] as const)
   if (field && isFieldValidationStatus(detail?.status)) fieldErrors[field] = message
-  else formError.value = message
+  else formError.value = action.errorDetail.value ?? message
   await focusFirstInvalidControl(attachForm.value)
 }
 
@@ -145,7 +146,7 @@ async function removeBinding(worker: BrowserRunWorkerInfo) {
  * page supplies the overview-derived capability/provisioning signals and
  * refreshes overview + runs when the component reports mutations. */
 const browserRuns = ref<BrowserRunListItem[]>([])
-const runsError = ref<string | null>(null)
+const runsError = ref<unknown>(null)
 const runsPending = ref(false)
 let runsSeq = 0
 async function refreshRuns() {
@@ -162,7 +163,7 @@ async function refreshRuns() {
   } catch (e) {
     if (cell !== activeCell.value || team !== activeTeam.value) return
     // Keep previously loaded runs; only record that this refresh failed.
-    runsError.value = e instanceof Error ? e.message : String(e)
+    runsError.value = e
   } finally {
     if (seq === runsSeq) runsPending.value = false
   }
@@ -237,9 +238,11 @@ const restSnippet = `# OpenFlare control-plane binding record
           t('nav.BrowserRun')
         }}</h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
-          {{ t('browserRun.subtitleBefore') }}
-          <span class="mono" style="color: var(--t2)">BROWSER</span>
-          {{ t('browserRun.subtitleAfter') }}
+          <I18nText keypath="browserRun.subtitle">
+            <template #binding
+              ><span class="mono" style="color: var(--t2)">BROWSER</span></template
+            >
+          </I18nText>
         </p>
       </div>
       <UiButton variant="secondary" :disabled="pending" @click="refresh"
@@ -262,9 +265,9 @@ const restSnippet = `# OpenFlare control-plane binding record
       <div>
         <div style="font-weight: 600">{{ t('browserRun.capabilityMissingTitle') }}</div>
         <div class="muted" style="font-size: 12.5px; margin-top: 3px">
-          {{ t('browserRun.capabilityMissingBefore') }}
-          <span class="mono">capabilities.browser=true</span
-          >{{ t('browserRun.capabilityMissingAfter') }}
+          <I18nText keypath="browserRun.capabilityMissing">
+            <template #capability><span class="mono">capabilities.browser=true</span></template>
+          </I18nText>
         </div>
       </div>
     </div>
@@ -351,9 +354,8 @@ const restSnippet = `# OpenFlare control-plane binding record
         <tbody>
           <UiSkeletonRows v-if="runsPending && !browserRuns.length" :cols="5" :rows="3" />
           <tr v-else-if="runsError"
-            ><td colspan="5" role="alert" style="padding: 16px; color: var(--err)"
-              >{{ t('browserRun.runs.loadFailed', { error: runsError }) }}
-              <UiButton size="sm" @click="refreshRuns">{{ t('common.retry') }}</UiButton></td
+            ><td colspan="5" style="padding: 12px 14px"
+              ><UiErrorState :error="runsError" :retry="refreshRuns" /></td
             ></tr
           >
           <tr v-else-if="browserRuns.length === 0"
@@ -480,21 +482,12 @@ const restSnippet = `# OpenFlare control-plane binding record
             }}
           </UiButton>
         </div>
-        <p
-          v-if="workersError"
-          role="alert"
-          style="grid-column: 1 / -1; color: var(--err); font-size: 12.5px; margin: 0"
-          >{{ t('browserRun.attach.workersLoadFailed', { error: workersError }) }}
-          <UiButton size="sm" @click="loadAllWorkers(activeCell)">{{
-            t('common.retry')
-          }}</UiButton></p
-        >
-        <p
-          v-if="formError"
-          role="alert"
-          style="grid-column: 1 / -1; color: var(--err); font-size: 12.5px; margin: 0"
-          >{{ formError }}</p
-        >
+        <div v-if="workersError" style="grid-column: 1 / -1">
+          <UiErrorInline :error="workersError" :retry="() => loadAllWorkers(activeCell)" />
+        </div>
+        <div v-if="formError" style="grid-column: 1 / -1">
+          <UiErrorInline :error="formError" />
+        </div>
       </form>
     </section>
 
@@ -549,7 +542,9 @@ const restSnippet = `# OpenFlare control-plane binding record
         <tbody>
           <UiSkeletonRows v-if="loading" :cols="5" :label="t('browserRun.loading')" />
           <tr v-else-if="error"
-            ><td colspan="5" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr
+            ><td colspan="5" style="padding: 12px 14px"
+              ><UiErrorState :error="error" :retry="refresh" /></td
+            ></tr
           >
           <tr v-else-if="browserWorkers.length === 0"
             ><td colspan="5" class="muted" style="padding: 18px">{{
@@ -664,9 +659,13 @@ const restSnippet = `# OpenFlare control-plane binding record
       }}</template>
       <div class="dlg-body">
         <p class="muted" style="font-size: 13px; margin: 0">
-          {{ t('browserRun.remove.bodyBefore') }}
-          <span class="mono">{{ removeTarget?.bindings.map((b) => b.name).join(', ') }}</span>
-          {{ t('browserRun.remove.bodyAfter') }}
+          <I18nText keypath="browserRun.remove.body">
+            <template #bindings
+              ><span class="mono">{{
+                removeTarget?.bindings.map((b) => b.name).join(', ')
+              }}</span></template
+            >
+          </I18nText>
         </p>
         <div class="dlg-acts">
           <UiButton
@@ -676,8 +675,7 @@ const restSnippet = `# OpenFlare control-plane binding record
             >{{ t('common.cancel') }}</UiButton
           >
           <UiButton
-            variant="primary"
-            style="background: var(--err)"
+            variant="danger"
             :disabled="action.pending.value"
             @click="removeBinding(removeTarget!)"
             >{{

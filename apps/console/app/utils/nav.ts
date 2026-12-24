@@ -2,14 +2,22 @@ import type { OfFeatureId } from 'openflare-control/features'
 import type { RouteLocationRaw } from 'vue-router'
 import type { NavIconKey } from './localIcons'
 
-export type NavKey = NavIconKey
+export type NavKey = NavIconKey | `Extension:${string}`
 
 export interface NavItem {
   key: NavKey
   label: string
+  /** Dynamic entries carry a display string rather than a locale key. */
+  literalLabel?: boolean
+  /** Dynamic entries use a fixed icon independent of their unique key. */
+  icon?: NavIconKey
   count?: number
   /** Undefined when the design has no page for this section yet. */
   to?: RouteLocationRaw
+  /** Hard browser navigation instead of client-side routing. Required for
+   *  destinations the console server proxies outside the SPA (extension UIs):
+   *  a client-side route would never reach the proxy. */
+  hardNav?: boolean
   /** Optional installation feature owning this entry. Absent means core
    *  navigation; capability prerequisites stay in the feature registry. */
   feature?: OfFeatureId
@@ -18,7 +26,8 @@ export interface NavItem {
 export interface NavGroup {
   heading?: string
   /** Catalog key for the translated group heading. */
-  headingKey?: 'nav.group.compute' | 'nav.group.storage' | 'nav.group.observability'
+  headingKey?:
+    'nav.group.compute' | 'nav.group.storage' | 'nav.group.observability' | 'nav.group.extensions'
   items: NavItem[]
 }
 
@@ -58,6 +67,7 @@ export const CRUMB_LABEL_KEYS: Record<string, string> = {
   features: 'crumbs.features',
   files: 'crumbs.files',
   hosts: 'crumbs.hosts',
+  'host metrics': 'crumbs.hostMetrics',
   hyperdrive: 'crumbs.hyperdrive',
   kit: 'crumbs.kit',
   kv: 'crumbs.kv',
@@ -69,12 +79,14 @@ export const CRUMB_LABEL_KEYS: Record<string, string> = {
   notifications: 'crumbs.notifications',
   observability: 'crumbs.observability',
   operations: 'crumbs.operations',
+  'resource operations': 'crumbs.resourceOperations',
   projects: 'crumbs.projects',
   queues: 'crumbs.queues',
   r2: 'crumbs.r2',
   'registry credentials': 'crumbs.registryCredentials',
   settings: 'crumbs.settings',
   storage: 'crumbs.storage',
+  usage: 'crumbs.usage',
   users: 'crumbs.users',
   variables: 'crumbs.variables',
   volumes: 'crumbs.volumes',
@@ -96,6 +108,7 @@ export function crumbDisplayLabel(crumb: Crumb, translate: (key: string) => stri
 /** Side navigation. Every entry links to a real page — an entry whose
  *  page does not exist yet does not exist here either. Counts are loaded
  *  live by the SideNav component, not hardcoded here. */
+// i18n-ignore: stable metadata only; navigation rendering uses nav.* catalog keys
 export const NAV_GROUPS: readonly NavGroup[] = [
   {
     items: [
@@ -118,9 +131,9 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     headingKey: 'nav.group.observability',
     items: [
       { key: 'Logs', label: 'Logs', to: '/observability/logs' },
-      { key: 'Operations', label: 'Operations', to: '/observability/operations' },
+      { key: 'Operations', label: 'Resource operations', to: '/observability/operations' },
       { key: 'Tail', label: 'Live tail', to: '/observability/tail' },
-      { key: 'Metrics', label: 'Metrics', to: '/observability/metrics' },
+      { key: 'Metrics', label: 'Usage & metering', to: '/observability/metrics' },
       {
         key: 'Analytics',
         label: 'Analytics Engine',
@@ -158,10 +171,11 @@ export const NAV_FOOTER: readonly NavItem[] = [
 
 /** Second level under Settings: listed beneath it while Settings or one of
  *  these pages is open, folded away otherwise. */
+// i18n-ignore: stable metadata only; navigation rendering uses nav.* catalog keys
 export const NAV_SETTINGS: readonly NavItem[] = [
   { key: 'Users', label: 'Users', to: '/users' },
   { key: 'Cells', label: 'Cells', to: '/cells' },
-  { key: 'Hosts', label: 'Hosts', to: '/hosts' },
+  { key: 'Hosts', label: 'Host metrics', to: '/hosts' },
   { key: 'Backups', label: 'Backups', to: '/backups' },
   { key: 'Features', label: 'Features', to: '/settings/features' },
   { key: 'API Keys', label: 'API Keys', to: '/api-keys' },

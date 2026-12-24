@@ -1,10 +1,14 @@
 <script setup lang="ts">
+import { formatBytes } from '~/utils/format'
+import OperatorSetup from '~/components/OperatorSetup.vue'
 import { nextTick, useTemplateRef } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { sameVersionValue } from '~/utils/versionDiff'
+import { createRowKeyer } from '~/utils/rowKeys'
 import { isMissingCellCapability } from '~/composables/useStandaloneContainer'
+import { OPERATOR_DOCS } from '~/utils/operatorDocs'
 import { retryKeepingFocus } from '~/utils/retryFocus'
 import type { BuildContextFileInput, DataTransferItemLike } from '~/utils/buildContext'
 import {
@@ -63,7 +67,8 @@ definePageMeta({
 const route = useRoute()
 const router = useRouter()
 const { activeCell, resolving: cellResolving } = useCellSelection()
-const { t, t: tr } = useI18n()
+const { t, t: tr, plural } = useI18n()
+const rowKey = createRowKeyer()
 
 /* ---------- source ----------
  * The chooser comes first. GitHub is recommended only when the plane reports
@@ -579,7 +584,7 @@ const catalogOptionalDiagnostics = computed(() =>
   (selectedCatalogTemplate.value?.diagnostics ?? []).filter((reason) => reason.optional === true)
 )
 function catalogServiceCountLabel(count: number): string {
-  return tr(count === 1 ? 'appsNew.catalogServiceOne' : 'appsNew.catalogServiceMany', { count })
+  return plural('appsNew.catalogService', count)
 }
 function envNameAria(secret: boolean, index: number): string {
   return tr(secret ? 'appsNew.secretNameAria' : 'appsNew.variableNameAria', { index })
@@ -777,8 +782,14 @@ const activeErrors = computed(() =>
 
 /* ---------- field-level validation ---------- */
 const createForm = useTemplateRef<HTMLFormElement>('createForm')
-function shown(error: string): string {
-  return submitted.value ? error : ''
+const validationTouched = reactive<Record<string, boolean>>({})
+function shown(error: string, validationKey: string): string {
+  return submitted.value || validationTouched[validationKey] ? error : ''
+}
+function markValidationTouched(event: FocusEvent) {
+  const control = event.target instanceof HTMLElement ? event.target : null
+  const validationKey = control?.dataset.validate
+  if (validationKey) validationTouched[validationKey] = true
 }
 function dnsNameError(value: string): string {
   if (!DNS_LABEL.test(value)) return tr('appsNew.validation.dnsLabel')
@@ -1003,15 +1014,15 @@ async function focusFirstInvalid() {
         tr('appsNew.checkingBuildAvailability')
       }}</p>
       <UiBanner v-else tone="warn" icon="warn" role="status" data-upload-disabled>
-        <I18nText
-          keypath="appsNew.uploadBuildsDisabled"
-          :params="{ flag: 'OF_IMAGE_BUILDS_DISABLED', command: uploadCommand }"
-        >
-          <template #flag><span class="mono">OF_IMAGE_BUILDS_DISABLED</span></template>
-          <template #command
-            ><span class="mono" data-upload-command>{{ uploadCommand }}</span></template
-          >
-        </I18nText>
+        <OperatorSetup :docs="OPERATOR_DOCS.imageBuilds">
+          <p class="muted" style="margin: 0; font-size: 12.5px">
+            {{ tr('operatorSetup.imageBuildsFlag') }}
+          </p>
+          <p class="muted" style="margin: 4px 0 0; font-size: 12.5px">
+            {{ tr('common.operatorEnableCommand') }}
+            <span class="mono">install.sh --reconfigure --enable-builds</span>
+          </p>
+        </OperatorSetup>
       </UiBanner>
       <div style="display: flex; justify-content: flex-start">
         <UiButton
@@ -1063,21 +1074,18 @@ async function focusFirstInvalid() {
         tr('appsNew.checkingBuildAvailability')
       }}</p>
       <UiBanner v-else tone="warn" icon="warn" role="status" data-git-build-disabled>
-        <I18nText keypath="appsNew.buildsDisabled" :params="{ flag: 'OF_IMAGE_BUILDS_DISABLED' }">
-          <template #flag><span class="mono">OF_IMAGE_BUILDS_DISABLED</span></template>
-        </I18nText>
-        {{ tr('appsNew.githubBuildsDisabled') }}
-        <div style="margin-top: 8px; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center">
-          <span>{{ tr('appsNew.operatorEnableBuilds') }}</span>
-          <span class="mono" data-enable-builds-command>install.sh --reconfigure --enable-builds</span>
-          <a
-            href="https://docs.openflare.app/guides/containers/"
-            target="_blank"
-            rel="noopener noreferrer"
-            data-builds-docs-link
-            >{{ tr('appsNew.buildsDocsLink') }}</a
-          >
-        </div>
+        <OperatorSetup :docs="OPERATOR_DOCS.imageBuilds">
+          <p class="muted" style="margin: 0; font-size: 12.5px">
+            {{ tr('appsNew.githubBuildsDisabled') }}
+          </p>
+          <p class="muted" style="margin: 4px 0 0; font-size: 12.5px">
+            {{ tr('operatorSetup.imageBuildsFlag') }}
+          </p>
+          <p class="muted" style="margin: 4px 0 0; font-size: 12.5px">
+            {{ tr('common.operatorEnableCommand') }}
+            <span class="mono" data-enable-builds-command>install.sh --reconfigure --enable-builds</span>
+          </p>
+        </OperatorSetup>
       </UiBanner>
       <div style="display: flex; justify-content: flex-start">
         <UiButton variant="secondary" type="button" :to="NEW_APP_PAGE" :disabled="gitImportBusy">{{
@@ -1167,29 +1175,23 @@ async function focusFirstInvalid() {
           @items="droppedItems"
           @files="pickedFiles"
         />
-        <div class="nc-cmd">
-          <code class="mono" data-upload-command>{{ uploadCommand }}</code>
-          <UiButton
-            variant="secondary"
-            size="sm"
-            type="button"
-            :disabled="!buildsEnabled"
-            @click="copy(uploadCommand)"
-            >{{ tr('common.copy') }}</UiButton
-          >
-        </div>
         <p v-if="buildSettingsErrorMessage" class="csf-hint">
           {{ tr('appsNew.uploadsClosedUntilKnown') }}
         </p>
         <p v-else-if="!buildsKnown" class="csf-hint" role="status" aria-busy="true" data-upload-checking>{{
           tr('appsNew.checkingBuildAvailability')
         }}</p>
-        <p v-else-if="!buildsEnabled" class="csf-hint" data-upload-disabled>
-          <I18nText keypath="appsNew.buildsDisabled" :params="{ flag: 'OF_IMAGE_BUILDS_DISABLED' }">
-            <template #flag><span class="mono">OF_IMAGE_BUILDS_DISABLED</span></template>
-          </I18nText>
-          {{ tr('appsNew.uploadDisabledCommandReference') }}
-        </p>
+        <div v-else-if="!buildsEnabled" class="csf-hint" data-upload-disabled>
+          <OperatorSetup :docs="OPERATOR_DOCS.imageBuilds">
+            <p class="muted" style="margin: 0; font-size: 12.5px">
+              {{ tr('operatorSetup.imageBuildsFlag') }}
+            </p>
+            <p class="muted" style="margin: 4px 0 0; font-size: 12.5px">
+              {{ tr('common.operatorEnableCommand') }}
+              <span class="mono">install.sh --reconfigure --enable-builds</span>
+            </p>
+          </OperatorSetup>
+        </div>
         <p v-else class="csf-hint">
           <I18nText
             keypath="appsNew.uploadRunsAgainst"
@@ -1338,6 +1340,7 @@ async function focusFirstInvalid() {
       ref="createForm"
       style="display: flex; flex-direction: column; gap: 14px"
       novalidate
+      @focusout="markValidationTouched"
       @submit.prevent="submit"
     >
       <UiSegmented
@@ -1377,17 +1380,18 @@ async function focusFirstInvalid() {
               :aria-label="tr('common.name')"
               autofocus
               spellcheck="false"
-              :aria-invalid="!!shown(dnsNameError(draft.name))"
+              data-validate="custom-name"
+              :aria-invalid="!!shown(dnsNameError(draft.name), 'custom-name')"
               :aria-describedby="
-                shown(dnsNameError(draft.name)) ? 'app-custom-name-error' : undefined
+                shown(dnsNameError(draft.name), 'custom-name') ? 'app-custom-name-error' : undefined
               "
             />
             <span
-              v-if="shown(dnsNameError(draft.name))"
+              v-if="shown(dnsNameError(draft.name), 'custom-name')"
               id="app-custom-name-error"
               class="csf-error"
               role="alert"
-              >{{ shown(dnsNameError(draft.name)) }}</span
+              >{{ shown(dnsNameError(draft.name), 'custom-name') }}</span
             >
             <span class="csf-hint">{{ tr('appsNew.nameHint') }}</span>
           </label>
@@ -1431,15 +1435,16 @@ async function focusFirstInvalid() {
               class="inp mono"
               placeholder="my-app"
               :aria-label="tr('appsNew.projectName')"
-              :aria-invalid="!!shown(projectError)"
-              :aria-describedby="shown(projectError) ? 'app-project-error' : undefined"
+              data-validate="project"
+              :aria-invalid="!!shown(projectError, 'project')"
+              :aria-describedby="shown(projectError, 'project') ? 'app-project-error' : undefined"
             />
             <span
-              v-if="shown(projectError)"
+              v-if="shown(projectError, 'project')"
               id="app-project-error"
               class="csf-error"
               role="alert"
-              >{{ shown(projectError) }}</span
+              >{{ shown(projectError, 'project') }}</span
             >
           </label>
           <label v-if="projectMode !== 'auto'" class="csf-f"
@@ -1457,15 +1462,16 @@ async function focusFirstInvalid() {
               class="inp mono"
               placeholder="production"
               :aria-label="tr('appsNew.environment')"
-              :aria-invalid="!!shown(environmentError)"
-              :aria-describedby="shown(environmentError) ? 'app-environment-error' : undefined"
+              data-validate="environment"
+              :aria-invalid="!!shown(environmentError, 'environment')"
+              :aria-describedby="shown(environmentError, 'environment') ? 'app-environment-error' : undefined"
             />
             <span
-              v-if="shown(environmentError)"
+              v-if="shown(environmentError, 'environment')"
               id="app-environment-error"
               class="csf-error"
               role="alert"
-              >{{ shown(environmentError) }}</span
+              >{{ shown(environmentError, 'environment') }}</span
             >
           </label>
         </div>
@@ -1568,17 +1574,18 @@ async function focusFirstInvalid() {
                 :placeholder="selectedTemplate.id"
                 :aria-label="tr('appsNew.templateAppNameAria')"
                 spellcheck="false"
-                :aria-invalid="!!shown(dnsNameError(tdraft.name))"
+                data-validate="template-name"
+                :aria-invalid="!!shown(dnsNameError(tdraft.name), 'template-name')"
                 :aria-describedby="
-                  shown(dnsNameError(tdraft.name)) ? 'app-template-name-error' : undefined
+                  shown(dnsNameError(tdraft.name), 'template-name') ? 'app-template-name-error' : undefined
                 "
               />
               <span
-                v-if="shown(dnsNameError(tdraft.name))"
+                v-if="shown(dnsNameError(tdraft.name), 'template-name')"
                 id="app-template-name-error"
                 class="csf-error"
                 role="alert"
-                >{{ shown(dnsNameError(tdraft.name)) }}</span
+                >{{ shown(dnsNameError(tdraft.name), 'template-name') }}</span
               >
               <span class="csf-hint">
                 <I18nText
@@ -1601,7 +1608,9 @@ async function focusFirstInvalid() {
               ><span class="csf-l">{{ tr('common.version') }}</span>
               <UiSelect v-model="tdraft.major" :aria-label="tr('common.version')">
                 <option v-for="v in selectedTemplate.versions" :key="v.major" :value="v.major"
-                  >{{ v.major }}{{ v.default ? tr('appsNew.defaultSuffix') : '' }}</option
+                  >{{
+                    v.default ? tr('appsNew.versionDefault', { version: v.major }) : v.major
+                  }}</option
                 >
               </UiSelect>
             </label>
@@ -1628,17 +1637,18 @@ async function focusFirstInvalid() {
                 class="inp mono"
                 :aria-label="tr('appsNew.database')"
                 spellcheck="false"
-                :aria-invalid="!!shown(templateDatabaseError)"
+                data-validate="template-database"
+                :aria-invalid="!!shown(templateDatabaseError, 'template-database')"
                 :aria-describedby="
-                  shown(templateDatabaseError) ? 'app-template-database-error' : undefined
+                  shown(templateDatabaseError, 'template-database') ? 'app-template-database-error' : undefined
                 "
               />
               <span
-                v-if="shown(templateDatabaseError)"
+                v-if="shown(templateDatabaseError, 'template-database')"
                 id="app-template-database-error"
                 class="csf-error"
                 role="alert"
-                >{{ shown(templateDatabaseError) }}</span
+                >{{ shown(templateDatabaseError, 'template-database') }}</span
               >
             </label>
             <label
@@ -1664,17 +1674,18 @@ async function focusFirstInvalid() {
                 min="1"
                 max="100"
                 :aria-label="tr('appsNew.volumeSizeAria')"
-                :aria-invalid="!!shown(templateVolumeError)"
+                data-validate="template-volume"
+                :aria-invalid="!!shown(templateVolumeError, 'template-volume')"
                 :aria-describedby="
-                  shown(templateVolumeError) ? 'app-template-volume-error' : undefined
+                  shown(templateVolumeError, 'template-volume') ? 'app-template-volume-error' : undefined
                 "
               />
               <span
-                v-if="shown(templateVolumeError)"
+                v-if="shown(templateVolumeError, 'template-volume')"
                 id="app-template-volume-error"
                 class="csf-error"
                 role="alert"
-                >{{ shown(templateVolumeError) }}</span
+                >{{ shown(templateVolumeError, 'template-volume') }}</span
               >
             </label>
           </div>
@@ -1930,17 +1941,18 @@ async function focusFirstInvalid() {
                     :placeholder="selectedCatalogTemplate.id"
                     :aria-label="tr('appsNew.catalogAppNameAria')"
                     spellcheck="false"
-                    :aria-invalid="!!shown(dnsNameError(ddraft.name))"
+                    data-validate="catalog-name"
+                    :aria-invalid="!!shown(dnsNameError(ddraft.name), 'catalog-name')"
                     :aria-describedby="
-                      shown(dnsNameError(ddraft.name)) ? 'app-catalog-name-error' : undefined
+                      shown(dnsNameError(ddraft.name), 'catalog-name') ? 'app-catalog-name-error' : undefined
                     "
                   />
                   <span
-                    v-if="shown(dnsNameError(ddraft.name))"
+                    v-if="shown(dnsNameError(ddraft.name), 'catalog-name')"
                     id="app-catalog-name-error"
                     class="csf-error"
                     role="alert"
-                    >{{ shown(dnsNameError(ddraft.name)) }}</span
+                    >{{ shown(dnsNameError(ddraft.name), 'catalog-name') }}</span
                   >
                   <span v-if="catalogStack" class="csf-hint" data-catalog-container-names>{{
                     tr('apps.catalog.stack.containerNames', {
@@ -1969,7 +1981,9 @@ async function focusFirstInvalid() {
                   >
                     <option value="template">{{ tr('appsNew.templateDefault') }}</option>
                     <option v-for="preset in INSTANCE_PRESETS" :key="preset.id" :value="preset.id"
-                      >{{ preset.label }} · {{ preset.instance.memoryMib }} MiB</option
+                      >{{ preset.label }} · {{
+                        formatBytes(preset.instance.memoryMib * 1024 * 1024)
+                      }}</option
                     >
                   </UiSelect>
                   <span v-if="catalogStack" class="csf-hint" data-catalog-instance-hint>{{
@@ -2023,19 +2037,20 @@ async function focusFirstInvalid() {
                           placeholder="app.example.com"
                           :aria-label="tr('appsNew.hostnameForAria', { port: request.portName })"
                           spellcheck="false"
-                          :aria-invalid="!!shown(catalogDomainError(request.draftKey))"
+                          :data-validate="`catalog-domain-${catalogDomId(request.draftKey)}`"
+                          :aria-invalid="!!shown(catalogDomainError(request.draftKey), `catalog-domain-${catalogDomId(request.draftKey)}`)"
                           :aria-describedby="
-                            shown(catalogDomainError(request.draftKey))
+                            shown(catalogDomainError(request.draftKey), `catalog-domain-${catalogDomId(request.draftKey)}`)
                               ? `catalog-domain-${catalogDomId(request.draftKey)}-error`
                               : undefined
                           "
                         />
                         <span
-                          v-if="shown(catalogDomainError(request.draftKey))"
+                          v-if="shown(catalogDomainError(request.draftKey), `catalog-domain-${catalogDomId(request.draftKey)}`)"
                           :id="`catalog-domain-${catalogDomId(request.draftKey)}-error`"
                           class="csf-error"
                           role="alert"
-                          >{{ shown(catalogDomainError(request.draftKey)) }}</span
+                          >{{ shown(catalogDomainError(request.draftKey), `catalog-domain-${catalogDomId(request.draftKey)}`) }}</span
                         >
                         <span class="csf-hint">{{
                           tr('appsNew.routesToPort', {
@@ -2106,19 +2121,20 @@ async function focusFirstInvalid() {
                             })
                           "
                           spellcheck="false"
-                          :aria-invalid="!!shown(catalogDomainError(request.draftKey))"
+                          :data-validate="`catalog-domain-${catalogDomId(request.draftKey)}`"
+                          :aria-invalid="!!shown(catalogDomainError(request.draftKey), `catalog-domain-${catalogDomId(request.draftKey)}`)"
                           :aria-describedby="
-                            shown(catalogDomainError(request.draftKey))
+                            shown(catalogDomainError(request.draftKey), `catalog-domain-${catalogDomId(request.draftKey)}`)
                               ? `catalog-domain-${catalogDomId(request.draftKey)}-error`
                               : undefined
                           "
                         />
                         <span
-                          v-if="shown(catalogDomainError(request.draftKey))"
+                          v-if="shown(catalogDomainError(request.draftKey), `catalog-domain-${catalogDomId(request.draftKey)}`)"
                           :id="`catalog-domain-${catalogDomId(request.draftKey)}-error`"
                           class="csf-error"
                           role="alert"
-                          >{{ shown(catalogDomainError(request.draftKey)) }}</span
+                          >{{ shown(catalogDomainError(request.draftKey), `catalog-domain-${catalogDomId(request.draftKey)}`) }}</span
                         >
                         <span class="csf-hint">{{
                           tr('appsNew.routesToPort', {
@@ -2158,19 +2174,20 @@ async function focusFirstInvalid() {
                         min="1"
                         max="100"
                         :aria-label="tr('appsNew.catalogVolumeSizeAria', { name: volume.name })"
-                        :aria-invalid="!!shown(catalogVolumeError(group, volume.name))"
+                        :data-validate="`catalog-volume-${catalogDomId(group.key, volume.name)}`"
+                        :aria-invalid="!!shown(catalogVolumeError(group, volume.name), `catalog-volume-${catalogDomId(group.key, volume.name)}`)"
                         :aria-describedby="
-                          shown(catalogVolumeError(group, volume.name))
+                          shown(catalogVolumeError(group, volume.name), `catalog-volume-${catalogDomId(group.key, volume.name)}`)
                             ? `catalog-volume-${catalogDomId(group.key, volume.name)}-error`
                             : undefined
                         "
                       />
                       <span
-                        v-if="shown(catalogVolumeError(group, volume.name))"
+                        v-if="shown(catalogVolumeError(group, volume.name), `catalog-volume-${catalogDomId(group.key, volume.name)}`)"
                         :id="`catalog-volume-${catalogDomId(group.key, volume.name)}-error`"
                         class="csf-error"
                         role="alert"
-                        >{{ shown(catalogVolumeError(group, volume.name)) }}</span
+                        >{{ shown(catalogVolumeError(group, volume.name), `catalog-volume-${catalogDomId(group.key, volume.name)}`) }}</span
                       >
                     </label>
                   </div>
@@ -2229,19 +2246,20 @@ async function focusFirstInvalid() {
                         :disabled="!setting.editable"
                         :readonly="!setting.editable"
                         :aria-label="tr('appsNew.settingAria', { key: setting.key })"
-                        :aria-invalid="!!shown(catalogSettingError(group, setting.key))"
+                        :data-validate="`catalog-setting-${catalogDomId(group.key, setting.key)}`"
+                        :aria-invalid="!!shown(catalogSettingError(group, setting.key), `catalog-setting-${catalogDomId(group.key, setting.key)}`)"
                         :aria-describedby="
-                          shown(catalogSettingError(group, setting.key))
+                          shown(catalogSettingError(group, setting.key), `catalog-setting-${catalogDomId(group.key, setting.key)}`)
                             ? `catalog-setting-${catalogDomId(group.key, setting.key)}-error`
                             : undefined
                         "
                       />
                       <span
-                        v-if="shown(catalogSettingError(group, setting.key))"
+                        v-if="shown(catalogSettingError(group, setting.key), `catalog-setting-${catalogDomId(group.key, setting.key)}`)"
                         :id="`catalog-setting-${catalogDomId(group.key, setting.key)}-error`"
                         class="csf-error"
                         role="alert"
-                        >{{ shown(catalogSettingError(group, setting.key)) }}</span
+                        >{{ shown(catalogSettingError(group, setting.key), `catalog-setting-${catalogDomId(group.key, setting.key)}`) }}</span
                       >
                     </label>
                   </div>
@@ -2304,7 +2322,7 @@ async function focusFirstInvalid() {
             <p v-if="submitted && !draft.domains.length" class="csf-error" role="alert">
               {{ tr('appsNew.addDomainOrPick') }}
             </p>
-            <div v-for="(d, i) in draft.domains" :key="i" class="csf-row">
+            <div v-for="(d, i) in draft.domains" :key="rowKey(d)" class="csf-row">
               <label class="csf-f"
                 >{{ tr('appsNew.hostname')
                 }}<input
@@ -2312,17 +2330,18 @@ async function focusFirstInvalid() {
                   class="inp mono"
                   placeholder="api.example.com"
                   :aria-label="tr('appsNew.domainAria', { index: i + 1 })"
-                  :aria-invalid="!!shown(customDomainError(i))"
+                  :data-validate="`custom-domain-${rowKey(d)}`"
+                  :aria-invalid="!!shown(customDomainError(i), `custom-domain-${rowKey(d)}`)"
                   :aria-describedby="
-                    shown(customDomainError(i)) ? `custom-domain-${i}-error` : undefined
+                    shown(customDomainError(i), `custom-domain-${rowKey(d)}`) ? `custom-domain-${rowKey(d)}-error` : undefined
                   "
                 />
                 <span
-                  v-if="shown(customDomainError(i))"
-                  :id="`custom-domain-${i}-error`"
+                  v-if="shown(customDomainError(i), `custom-domain-${rowKey(d)}`)"
+                  :id="`custom-domain-${rowKey(d)}-error`"
                   class="csf-error"
                   role="alert"
-                  >{{ shown(customDomainError(i)) }}</span
+                  >{{ shown(customDomainError(i), `custom-domain-${rowKey(d)}`) }}</span
                 >
               </label>
               <label class="csf-f"
@@ -2330,9 +2349,10 @@ async function focusFirstInvalid() {
                 <UiSelect
                   v-model="d.portName"
                   :aria-label="tr('appsNew.domainPortAria', { index: i + 1 })"
-                  :aria-invalid="!!shown(customDomainPortError(i))"
+                  :data-validate="`custom-domain-${rowKey(d)}-port`"
+                  :aria-invalid="!!shown(customDomainPortError(i), `custom-domain-${rowKey(d)}-port`)"
                   :aria-describedby="
-                    shown(customDomainPortError(i)) ? `custom-domain-${i}-port-error` : undefined
+                    shown(customDomainPortError(i), `custom-domain-${rowKey(d)}-port`) ? `custom-domain-${rowKey(d)}-port-error` : undefined
                   "
                 >
                   <option v-for="p in draft.ports" :key="p.name" :value="p.name">{{
@@ -2340,11 +2360,11 @@ async function focusFirstInvalid() {
                   }}</option>
                 </UiSelect>
                 <span
-                  v-if="shown(customDomainPortError(i))"
-                  :id="`custom-domain-${i}-port-error`"
+                  v-if="shown(customDomainPortError(i), `custom-domain-${rowKey(d)}-port`)"
+                  :id="`custom-domain-${rowKey(d)}-port-error`"
                   class="csf-error"
                   role="alert"
-                  >{{ shown(customDomainPortError(i)) }}</span
+                  >{{ shown(customDomainPortError(i), `custom-domain-${rowKey(d)}-port`) }}</span
                 >
               </label>
               <UiButton
@@ -2374,7 +2394,7 @@ async function focusFirstInvalid() {
           </p>
           <div
             v-for="(e, i) in draft.env"
-            :key="i"
+            :key="rowKey(e)"
             class="csf-row"
             :data-env-row="e.secret ? 'secret' : 'var'"
           >
@@ -2385,15 +2405,16 @@ async function focusFirstInvalid() {
                 class="inp mono"
                 placeholder="KEY"
                 :aria-label="envNameAria(e.secret, i + 1)"
-                :aria-invalid="!!shown(envNameError(i))"
-                :aria-describedby="shown(envNameError(i)) ? `env-${i}-name-error` : undefined"
+                :data-validate="`env-${rowKey(e)}-name`"
+                :aria-invalid="!!shown(envNameError(i), `env-${rowKey(e)}-name`)"
+                :aria-describedby="shown(envNameError(i), `env-${rowKey(e)}-name`) ? `env-${rowKey(e)}-name-error` : undefined"
               />
               <span
-                v-if="shown(envNameError(i))"
-                :id="`env-${i}-name-error`"
+                v-if="shown(envNameError(i), `env-${rowKey(e)}-name`)"
+                :id="`env-${rowKey(e)}-name-error`"
                 class="csf-error"
                 role="alert"
-                >{{ shown(envNameError(i)) }}</span
+                >{{ shown(envNameError(i), `env-${rowKey(e)}-name`) }}</span
               >
             </label>
             <label class="csf-f"
@@ -2404,15 +2425,16 @@ async function focusFirstInvalid() {
                 :type="e.secret ? 'password' : 'text'"
                 autocomplete="off"
                 :aria-label="envValueAria(e.secret, i + 1)"
-                :aria-invalid="!!shown(envValueError(i))"
-                :aria-describedby="shown(envValueError(i)) ? `env-${i}-value-error` : undefined"
+                :data-validate="`env-${rowKey(e)}-value`"
+                :aria-invalid="!!shown(envValueError(i), `env-${rowKey(e)}-value`)"
+                :aria-describedby="shown(envValueError(i), `env-${rowKey(e)}-value`) ? `env-${rowKey(e)}-value-error` : undefined"
               />
               <span
-                v-if="shown(envValueError(i))"
-                :id="`env-${i}-value-error`"
+                v-if="shown(envValueError(i), `env-${rowKey(e)}-value`)"
+                :id="`env-${rowKey(e)}-value-error`"
                 class="csf-error"
                 role="alert"
-                >{{ shown(envValueError(i)) }}</span
+                >{{ shown(envValueError(i), `env-${rowKey(e)}-value`) }}</span
               >
             </label>
             <label v-if="e.secret" class="csf-check" style="padding-bottom: 8px"
@@ -2446,22 +2468,23 @@ async function focusFirstInvalid() {
               tr('appsNew.volumesRetainedHint')
             }}</span></div
           >
-          <div v-for="(v, i) in draft.volumes" :key="i" class="csf-row" data-volume-row>
+          <div v-for="(v, i) in draft.volumes" :key="rowKey(v)" class="csf-row" data-volume-row>
             <label class="csf-f"
               >{{ tr('common.name')
               }}<input
                 v-model="v.name"
                 class="inp mono"
                 :aria-label="tr('appsNew.volumeNameAria', { index: i + 1 })"
-                :aria-invalid="!!shown(volumeNameError(i))"
-                :aria-describedby="shown(volumeNameError(i)) ? `volume-${i}-name-error` : undefined"
+                :data-validate="`volume-${rowKey(v)}-name`"
+                :aria-invalid="!!shown(volumeNameError(i), `volume-${rowKey(v)}-name`)"
+                :aria-describedby="shown(volumeNameError(i), `volume-${rowKey(v)}-name`) ? `volume-${rowKey(v)}-name-error` : undefined"
               />
               <span
-                v-if="shown(volumeNameError(i))"
-                :id="`volume-${i}-name-error`"
+                v-if="shown(volumeNameError(i), `volume-${rowKey(v)}-name`)"
+                :id="`volume-${rowKey(v)}-name-error`"
                 class="csf-error"
                 role="alert"
-                >{{ shown(volumeNameError(i)) }}</span
+                >{{ shown(volumeNameError(i), `volume-${rowKey(v)}-name`) }}</span
               >
             </label>
             <label class="csf-f"
@@ -2470,17 +2493,18 @@ async function focusFirstInvalid() {
                 v-model="v.mountPath"
                 class="inp mono"
                 :aria-label="tr('appsNew.volumeMountPathAria', { index: i + 1 })"
-                :aria-invalid="!!shown(volumeMountError(i))"
+                :data-validate="`volume-${rowKey(v)}-mount`"
+                :aria-invalid="!!shown(volumeMountError(i), `volume-${rowKey(v)}-mount`)"
                 :aria-describedby="
-                  shown(volumeMountError(i)) ? `volume-${i}-mount-error` : undefined
+                  shown(volumeMountError(i), `volume-${rowKey(v)}-mount`) ? `volume-${rowKey(v)}-mount-error` : undefined
                 "
               />
               <span
-                v-if="shown(volumeMountError(i))"
-                :id="`volume-${i}-mount-error`"
+                v-if="shown(volumeMountError(i), `volume-${rowKey(v)}-mount`)"
+                :id="`volume-${rowKey(v)}-mount-error`"
                 class="csf-error"
                 role="alert"
-                >{{ shown(volumeMountError(i)) }}</span
+                >{{ shown(volumeMountError(i), `volume-${rowKey(v)}-mount`) }}</span
               >
             </label>
             <label class="csf-f" style="max-width: 110px"
@@ -2491,15 +2515,16 @@ async function focusFirstInvalid() {
                 type="number"
                 min="1"
                 :aria-label="tr('appsNew.volumeSizeIndexAria', { index: i + 1 })"
-                :aria-invalid="!!shown(volumeSizeError(i))"
-                :aria-describedby="shown(volumeSizeError(i)) ? `volume-${i}-size-error` : undefined"
+                :data-validate="`volume-${rowKey(v)}-size`"
+                :aria-invalid="!!shown(volumeSizeError(i), `volume-${rowKey(v)}-size`)"
+                :aria-describedby="shown(volumeSizeError(i), `volume-${rowKey(v)}-size`) ? `volume-${rowKey(v)}-size-error` : undefined"
               />
               <span
-                v-if="shown(volumeSizeError(i))"
-                :id="`volume-${i}-size-error`"
+                v-if="shown(volumeSizeError(i), `volume-${rowKey(v)}-size`)"
+                :id="`volume-${rowKey(v)}-size-error`"
                 class="csf-error"
                 role="alert"
-                >{{ shown(volumeSizeError(i)) }}</span
+                >{{ shown(volumeSizeError(i), `volume-${rowKey(v)}-size`) }}</span
               >
             </label>
             <label class="csf-check" style="padding-bottom: 8px"
@@ -2533,8 +2558,8 @@ async function focusFirstInvalid() {
         serverError
       }}</p>
       <div style="display: flex; gap: 8px; justify-content: flex-end; align-items: center">
-        <span v-if="!activeCell || !team" class="muted" role="status">{{
-          tr('appsNew.selectCellTeamFirst')
+        <span v-if="!activeCell || !team" id="app-create-disabled-reason" class="muted" role="status">{{
+          scopeResolving ? tr('appsNew.resolvingCellTeam') : tr('appsNew.selectCellTeamFirst')
         }}</span>
         <UiButton
           variant="secondary"
@@ -2547,6 +2572,7 @@ async function focusFirstInvalid() {
           variant="primary"
           type="submit"
           :disabled="action.pending.value || !activeCell || !team"
+          :aria-describedby="!activeCell || !team ? 'app-create-disabled-reason' : undefined"
           >{{ action.pending.value ? tr('common.creating') : tr('appsNew.createApp') }}</UiButton
         >
       </div>
@@ -2566,8 +2592,7 @@ async function focusFirstInvalid() {
             t('common.cancel')
           }}</UiButton>
           <UiButton
-            variant="primary"
-            style="background: var(--err)"
+            variant="danger"
             @click="answerDiscardUpload(true)"
             >{{ t('apps.discardUploadAction') }}</UiButton
           >
@@ -2632,30 +2657,11 @@ async function focusFirstInvalid() {
 .nc-src:focus-visible {
   border-color: var(--accent);
 }
-.nc-upload {
-  grid-column: 1 / -1;
-}
-.nc-upload-top,
-.nc-cmd {
+.nc-upload-top {
   display: flex;
   align-items: center;
-  gap: 8px;
-}
-.nc-upload-top {
   flex-wrap: wrap;
-}
-.nc-cmd {
-  justify-content: space-between;
-  background: var(--bg);
-  border: 1px solid var(--b1);
-  border-radius: 6px;
-  padding: 8px 10px;
-}
-.nc-cmd code {
-  flex: 1;
-  min-width: 0;
-  white-space: pre-wrap;
-  word-break: break-all;
+  gap: 8px;
 }
 .nc-tpl-grid {
   display: grid;

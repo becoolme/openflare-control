@@ -88,8 +88,14 @@
         "cells[].cellOps",
         "cells[].clusterId",
         "cells[].d1Ops",
+        "cells[].doPlacementStore.fingerprint",
+        "cells[].doPlacementStore.snapshotsEnabled",
+        "cells[].doPlacementStore.walEnabled",
         "cells[].endpointsUpdatedAt",
         "cells[].endpoints[]",
+        "cells[].enrolledAt",
+        "cells[].health",
+        "cells[].lastHeartbeatAt",
         "cells[].lastPollAt",
         "cells[].lastUpgrade.createdAt",
         "cells[].lastUpgrade.error",
@@ -115,7 +121,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Production response mapping in apps/plane/src/admin; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+      "evidence": "Production response mapping in apps/plane/src/admin; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/cellPollLiveness.e2e.test.ts reads back the polling and periodic-report liveness fields, and apps/plane/src/edgeMultiServer.e2e.test.ts reads back the Durable Object placement-store descriptor. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
     },
     {
       "operation": "GET /api/v1/cells/{cellId}",
@@ -127,8 +133,14 @@
         "cellOps",
         "clusterId",
         "d1Ops",
+        "doPlacementStore.fingerprint",
+        "doPlacementStore.snapshotsEnabled",
+        "doPlacementStore.walEnabled",
         "endpointsUpdatedAt",
         "endpoints[]",
+        "enrolledAt",
+        "health",
+        "lastHeartbeatAt",
         "lastPollAt",
         "lastUpgrade.createdAt",
         "lastUpgrade.error",
@@ -157,7 +169,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Production response mapping in apps/plane/src/admin; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+      "evidence": "Production response mapping in apps/plane/src/admin; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/cellPollLiveness.e2e.test.ts reads back the polling and periodic-report liveness fields, and apps/plane/src/edgeMultiServer.e2e.test.ts reads back the Durable Object placement-store descriptor. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
     },
     {
       "operation": "GET /api/v1/cells/{cellId}/cell-ops",

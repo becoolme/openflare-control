@@ -2,24 +2,50 @@
 import { computed, nextTick, onBeforeUnmount, ref, resolveComponent, watch } from 'vue'
 import { useI18n } from '~/composables/useI18n'
 import { NAV_FOOTER, NAV_GROUPS, NAV_SETTINGS, type NavItem, type NavKey } from '../../utils/nav'
+import type { NavIconKey } from '../../utils/localIcons'
 import UiNavIcon from '../ui/NavIcon.vue'
 
 const NuxtLink = resolveComponent('NuxtLink')
 const { t } = useI18n()
 const label = (item: NavItem) =>
-  t(`nav.${item.key.replace(/\s+(\w)/g, (_match, letter: string) => letter.toUpperCase())}`)
+  item.literalLabel
+    ? item.label
+    : t(`nav.${item.key.replace(/\s+(\w)/g, (_match, letter: string) => letter.toUpperCase())}`)
+const iconName = (item: NavItem): NavIconKey => {
+  if (item.icon) return item.icon
+  return item.key.startsWith('Extension:') ? 'Extension' : (item.key as NavIconKey)
+}
 
 const props = defineProps<{ active?: NavKey }>()
 const features = useFeatures()
+const extensions = useExtensions()
 const auth = useConsoleAuth()
 void features.resolve()
 void auth.refresh()
+// Ask for extension entries only once the feature is known to be on: while it
+// is off the nav endpoint answers OF_FEATURE_DISABLED.
+watch(
+  () => features.on('extensions'),
+  (on) => {
+    if (on) void extensions.resolve()
+  },
+  { immediate: true }
+)
 const enabled = (item: NavItem) => !item.feature || features.on(item.feature)
-const groups = computed(() =>
-  NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter(enabled) })).filter(
+const groups = computed(() => {
+  const staticGroups = NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter(enabled) })).filter(
     (group) => group.items.length > 0
   )
-)
+  if (!extensions.items.value.length) return staticGroups
+  return [
+    ...staticGroups,
+    {
+      heading: 'Extensions',
+      headingKey: 'nav.group.extensions' as const,
+      items: extensions.items.value,
+    },
+  ]
+})
 const footer = NAV_FOOTER.filter((item) => item.key !== 'Settings')
 const settingsItem = NAV_FOOTER.find((item) => item.key === 'Settings')!
 const adminSettings = computed(() =>
@@ -72,16 +98,16 @@ useUpdatePolling()
         {{ group.headingKey ? t(group.headingKey) : group.heading }}
       </div>
       <component
-        :is="item.to ? NuxtLink : 'a'"
+        :is="item.to && !item.hardNav ? NuxtLink : 'a'"
         v-for="item in group.items"
         :key="item.key"
-        :to="item.to"
-        :href="item.to ? undefined : '#'"
+        :to="item.to && !item.hardNav ? item.to : undefined"
+        :href="item.hardNav && item.to ? String(item.to) : item.to ? undefined : '#'"
         class="nv"
         :class="{ on: item.key === active }"
         :aria-current="item.key === active ? 'page' : undefined"
         :data-k="item.key"
-        ><UiNavIcon :name="item.key" /><span>{{ label(item) }}</span
+        ><UiNavIcon :name="iconName(item)" /><span>{{ label(item) }}</span
         ><span v-if="item.count !== undefined" class="cnt">{{ item.count }}</span></component
       >
     </template>
@@ -96,7 +122,7 @@ useUpdatePolling()
       :class="{ on: item.key === active }"
       :aria-current="item.key === active ? 'page' : undefined"
       :data-k="item.key"
-      ><UiNavIcon :name="item.key" /><span>{{ label(item) }}</span></component
+      ><UiNavIcon :name="iconName(item)" /><span>{{ label(item) }}</span></component
     >
     <div ref="wrap" class="nv-set">
       <div
@@ -135,7 +161,7 @@ useUpdatePolling()
         :data-k="settingsItem.key"
         @click="menuOpen = !menuOpen"
       >
-        <UiNavIcon :name="settingsItem.key" /><span>{{ label(settingsItem) }}</span
+        <UiNavIcon :name="iconName(settingsItem)" /><span>{{ label(settingsItem) }}</span
         ><span
           v-if="updateLatest"
           class="upd-dot"

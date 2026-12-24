@@ -14,6 +14,10 @@
     "./features": {
       "types": "./dist/features.d.ts",
       "default": "./dist/features.js"
+    },
+    "./extension-api": {
+      "types": "./dist/extensionApi.d.ts",
+      "default": "./dist/extensionApi.js"
     }
   },
   "files": [

@@ -79,6 +79,17 @@ OFCTL_CONFIG_SETTABLE_KEYS=(
   OPENFLARE_SCALE_TO_ZERO
   OPENFLARE_SCALE_TO_ZERO_IDLE_MS
 )
+# Service resource limits share the same per-service override table as the
+# installer and Compose file, so a tuning change can go through config set.
+for _limit_entry in "${INSTALLER_SERVICE_LIMITS[@]}"; do
+  _limit_service=${_limit_entry%%|*}
+  OFCTL_CONFIG_SETTABLE_KEYS+=(
+    "OPENFLARE_${_limit_service}_CPUS"
+    "OPENFLARE_${_limit_service}_MEMORY"
+    "OPENFLARE_${_limit_service}_PIDS_LIMIT"
+  )
+done
+unset _limit_entry _limit_service
 
 ofctl_usage() {
   cat <<'USAGE'
@@ -105,11 +116,23 @@ Commands:
   rollback [--to TAG]             start the updater's rollback job to the
                                   previous release of the latest succeeded
                                   update and stream it
+  ext list [--json]               list installed extensions
+  ext install ID IMAGE --scope S [--env K=V]... [--registry-username U
+                                  --registry-password-stdin [--registry-server H]]
+                                  install a digest-pinned extension as a Compose service
+  ext upgrade ID IMAGE [--registry-username U --registry-password-stdin
+                                  [--registry-server H]]
+                                  upgrade an installed extension to a new digest
+  ext remove ID [--purge]         stop and remove an extension, revoke its
+                                  credential and keep its config unless --purge
   repair-updater                  repair only the updater container
   config get KEY                  print one non-secret configuration value
   config set KEY VALUE            change one non-secret value through the
                                   installer's --reconfigure path, then reconcile
   config keys                     list the keys config set accepts
+  ext config set ID KEY --file PATH [--content-type TYPE]
+                                  store PATH as one opaque extension
+                                  configuration value (max 64 KiB)
   backup [--output DIR]           enqueue the existing backup-runner job and
                                   copy its verified artifact to DIR (default: .)
   restore --prepare ARCHIVE --sha256 HEX [--identity FILE] [--plan-out FILE]
@@ -137,8 +160,8 @@ Common options:
   --help                          show this help
 
 `ofctl` refuses to manage an installation pinned to a different release,
-except for `upgrade`, `rollback`, `doctor` and `status`. Every mutating command
-takes the installer lock and honours the updater-exclusion check.
+except for `upgrade`, `rollback`, `ext`, `doctor` and `status`. Every mutating
+command takes the installer lock and honours the updater-exclusion check.
 USAGE
 }
 
@@ -377,6 +400,27 @@ ofctl_certificate_hosts() {
   done
 }
 
+# True when at least one usable public age or SSH recipient is configured.
+# Mirrors the updater/backup-runner parser closely enough for status: a blank,
+# comment-only or malformed value means pre-upgrade Postgres dumps are
+# plaintext (or the updater refuses the upgrade) and backup-runner fails
+# closed unless plaintext was explicitly accepted.
+ofctl_backup_recipients_configured() {
+  local raw=${1:-} entry
+  local -a entries=()
+  IFS=',' read -r -a entries <<<"$raw"
+  for entry in "${entries[@]}"; do
+    entry=${entry#"${entry%%[![:space:]]*}"}
+    entry=${entry%"${entry##*[![:space:]]}"}
+    [[ -n $entry && $entry != '#'* ]] || continue
+    if [[ $entry =~ ^age1[0-9a-z]{58,}$ ]] || \
+       [[ $entry =~ ^ssh-(ed25519|rsa)[[:space:]]+[A-Za-z0-9+/]+={0,2}([[:space:]].*)?$ ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 ofctl_cmd_status() {
   ofctl_parse_options "$@"
   set -- "${OFCTL_ARGS[@]}"
@@ -384,12 +428,38 @@ ofctl_cmd_status() {
   ofctl_init
   installation_load_or_die
   OFCTL_UPDATER_CONTAINER=$(compose_container_for_service updater 2>/dev/null || true)
+  OFCTL_PLANE_CONTAINER=$(compose_container_for_service plane 2>/dev/null || true)
 
   local rows='' updater_state='' now='' host not_after expires_in
+  local backup_recipients='' backup_warning='' backups_encrypted=true
   local -a cert_hosts=() cert_values=()
   rows=$(ofctl_collect_services || true)
   updater_state=$(ofctl_updater_status_text)
+  backup_recipients=$(installation_env_value OPENFLARE_BACKUP_AGE_RECIPIENTS '')
+  if ! ofctl_backup_recipients_configured "$backup_recipients"; then
+    backups_encrypted=false
+    local backup_recipient_problem='OPENFLARE_BACKUP_AGE_RECIPIENTS is not set'
+    if [[ -n ${backup_recipients//[[:space:]]/} ]]; then
+      backup_recipient_problem='OPENFLARE_BACKUP_AGE_RECIPIENTS has no valid public age or SSH recipient'
+    fi
+    backup_warning="$backup_recipient_problem: pre-upgrade Postgres dumps are written in plaintext and backup-runner refuses unencrypted system backups unless OPENFLARE_BACKUP_ALLOW_PLAINTEXT=1. Configure a public age recipient with: ofctl config set OPENFLARE_BACKUP_AGE_RECIPIENTS age1..."
+  fi
   now=$(date -u +%s 2>/dev/null || printf '')
+
+  # The stable installation id lives in the plane database, so it is only
+  # readable while the plane container answers. Status is read-only and must
+  # still work when the plane is down, so a failed lookup degrades the field
+  # instead of failing the command.
+  local installation_id='' installation_created='' installation_version='' plane_response plane_rc=0
+  if [[ -n $OFCTL_PLANE_CONTAINER ]]; then
+    plane_response=$(ofctl_plane_request GET /api/v1/system/installation) || plane_rc=$?
+    if ((plane_rc == 0)); then
+      installation_id=$(ofctl_json_string_field "$plane_response" id) || installation_id=''
+      installation_created=$(ofctl_json_string_field "$plane_response" createdAt) || installation_created=''
+      installation_version=$(ofctl_json_string_field "$plane_response" version) || installation_version=''
+      [[ $installation_id == inst_* ]] || installation_id=''
+    fi
+  fi
 
   while IFS= read -r host; do
     [[ -n $host ]] || continue
@@ -417,9 +487,20 @@ ofctl_cmd_status() {
         "$([[ -n $health ]] && printf '"%s"' "$(ofctl_json_escape "$health")" || printf 'null')" \
         "$(ofctl_json_escape "$status")"
     done <<<"$rows"
-    printf '],"updater":{"enabled":%s,"state":"%s"},"certificates":[' \
+    printf '],"updater":{"enabled":%s,"state":"%s"},"backups":{"encrypted":%s,"warning":%s},' \
       "$(installation_truthy "$INSTALLATION_ENABLE_UPDATER" && printf true || printf false)" \
-      "$(ofctl_json_escape "$updater_state")"
+      "$(ofctl_json_escape "$updater_state")" \
+      "$([[ $backups_encrypted == true ]] && printf true || printf false)" \
+      "$([[ -n $backup_warning ]] && printf '"%s"' "$(ofctl_json_escape "$backup_warning")" || printf 'null')"
+    if [[ -n $installation_id ]]; then
+      printf '"installation":{"id":"%s","createdAt":%s,"version":%s},' \
+        "$(ofctl_json_escape "$installation_id")" \
+        "$([[ -n $installation_created ]] && printf '"%s"' "$(ofctl_json_escape "$installation_created")" || printf 'null')" \
+        "$([[ -n $installation_version ]] && printf '"%s"' "$(ofctl_json_escape "$installation_version")" || printf 'null')"
+    else
+      printf '"installation":null,'
+    fi
+    printf '"certificates":['
     local index=0
     for index in "${!cert_hosts[@]}"; do
       if ((index > 0)); then printf ','; fi
@@ -440,7 +521,18 @@ ofctl_cmd_status() {
   printf 'release: %s\n' "$INSTALLATION_STORED_VERSION"
   printf 'install dir: %s\n' "$INSTALLATION_INSTALL_DIR"
   printf 'env file: %s\n' "$INSTALLATION_ENV_FILE"
+  if [[ -n $installation_id ]]; then
+    printf 'installation: %s\n' "$installation_id"
+  else
+    printf 'installation: (unavailable)\n'
+  fi
   printf 'updater: %s\n' "$updater_state"
+  if [[ $backups_encrypted == true ]]; then
+    printf 'backups: encrypted\n'
+  else
+    printf 'backups: WARNING - unencrypted\n'
+    printf '  %s\n' "$backup_warning"
+  fi
   printf 'services:\n'
   if [[ -z $rows ]]; then
     printf '  (none)\n'
@@ -814,6 +906,188 @@ ofctl_backup_cleanup_staging() {
     rm -f -- "$tmp" 2>/dev/null || true
   fi
   rmdir -- "$staging" 2>/dev/null || true
+}
+
+ofctl_extension_config_set_script() {
+  cat <<'JS'
+const { readFileSync } = require('node:fs')
+
+const MAX_BYTES = 64 * 1024
+
+async function readStdin() {
+  const chunks = []
+  let total = 0
+  for await (const chunk of process.stdin) {
+    total += chunk.length
+    if (total > MAX_BYTES) throw new Error('configuration files are limited to 64 KiB')
+    chunks.push(chunk)
+  }
+  return Buffer.concat(chunks)
+}
+
+async function main() {
+  const [extensionId, key, contentType] = process.argv.slice(1)
+  const tokenFile = process.env.PLANE_ADMIN_TOKEN_FILE || '/run/secrets/plane_admin_token'
+  const token = readFileSync(tokenFile, 'utf8').trim()
+  if (!token) throw new Error('plane admin token secret is empty')
+  const bytes = await readStdin()
+  const base = `/api/v1/system/extensions/${encodeURIComponent(extensionId)}/config/${encodeURIComponent(key)}`
+  const headers = { authorization: `Bearer ${token}` }
+  const request = (method, path, init = {}) =>
+    fetch(`http://127.0.0.1:8787${path}`, {
+      method,
+      headers,
+      ...init,
+      signal: AbortSignal.timeout(30000),
+    })
+
+  const current = await request('GET', base)
+  let revision = 0
+  if (current.status === 404) {
+    await current.body?.cancel()
+  } else if (!current.ok) {
+    process.stdout.write(await current.text())
+    process.exit(1)
+  } else {
+    const existing = await current.json()
+    revision = Number(existing?.data?.config?.revision)
+    if (!Number.isSafeInteger(revision) || revision < 1) {
+      throw new Error('the plane returned malformed extension configuration metadata')
+    }
+  }
+
+  const written = await request('PUT', `${base}?revision=${revision}`, {
+    headers: { ...headers, 'content-type': contentType || 'application/octet-stream' },
+    body: bytes,
+  })
+  if (!written.ok) {
+    process.stdout.write(await written.text())
+    process.exit(1)
+  }
+  const body = await written.json()
+  const config = body?.data?.config
+  if (!config || !Number.isSafeInteger(Number(config.revision))) {
+    throw new Error('the plane returned a malformed extension configuration write')
+  }
+  process.stdout.write(
+    JSON.stringify({
+      extensionId,
+      key,
+      revision: String(config.revision),
+      contentType: String(config.contentType),
+      sha256: String(config.sha256),
+      bytes: String(bytes.length),
+    }) + '\n'
+  )
+}
+
+main().catch((error) => {
+  console.error(error instanceof Error ? error.message : String(error))
+  process.exit(2)
+})
+JS
+}
+
+# Upload one operator-selected file through the plane's owner/admin extension
+# configuration API. The file is stdin to the in-container node process; shell
+# variables never carry the opaque bytes, so binary values survive exactly.
+ofctl_cmd_ext_config_set() {
+  local extension_id=$1 key=$2
+  shift 2
+  local file='' content_type='application/octet-stream'
+  while (($#)); do
+    case $1 in
+      --file)
+        shift
+        (($#)) || die_usage 'E_CLI' '--file requires a path'
+        file=$1
+        ;;
+      --file=*)
+        file=${1#*=}
+        ;;
+      --content-type)
+        shift
+        (($#)) || die_usage 'E_CLI' '--content-type requires a value'
+        content_type=$1
+        ;;
+      --content-type=*)
+        content_type=${1#*=}
+        ;;
+      *)
+        die_usage 'E_CLI' "unknown ext config set option: $1"
+        ;;
+    esac
+    shift
+  done
+  [[ $extension_id =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$ ]] || \
+    die_usage 'E_CLI' "invalid extension id: $extension_id"
+  [[ $key =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$ ]] || \
+    die_usage 'E_CLI' "invalid extension configuration key: $key"
+  [[ -n $file ]] || die_usage 'E_CLI' 'ext config set requires --file PATH'
+  [[ -f $file ]] || die_input 'E_EXTENSION_CONFIG_FILE' "configuration file does not exist: $file"
+  [[ -r $file ]] || die_input 'E_EXTENSION_CONFIG_FILE' "configuration file is not readable: $file"
+  [[ $content_type != *[$'\r\n']* ]] || \
+    die_usage 'E_CLI' '--content-type must not contain a newline'
+  local size
+  size=$(wc -c < "$file" 2>/dev/null | tr -d '[:space:]') || size=''
+  [[ $size =~ ^[0-9]+$ ]] || \
+    die_unavailable 'E_EXTENSION_CONFIG_FILE' "unable to size configuration file: $file"
+  if ((size > 65536)); then
+    die_input 'E_EXTENSION_CONFIG_FILE' 'configuration files are limited to 64 KiB'
+  fi
+
+  ofctl_init
+  ofctl_load_installation
+  ofctl_begin_mutation
+  if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+    log_info "dry-run: would store $file as extension configuration $extension_id/$key ($size bytes)"
+    return 0
+  fi
+  OFCTL_PLANE_CONTAINER=$(compose_container_for_service plane 2>/dev/null || true)
+  if [[ -z $OFCTL_PLANE_CONTAINER ]]; then
+    die_unavailable 'E_PLANE_API' \
+      'the plane service is not running, so extension configuration cannot be written; run: ofctl status'
+  fi
+
+  local script response rc=0 revision stored_type stored_sha256 stored_bytes
+  script=$(ofctl_extension_config_set_script)
+  response=$(installer_controlled_docker exec -i "$OFCTL_PLANE_CONTAINER" \
+    node -e "$script" "$extension_id" "$key" "$content_type" < "$file" 2>/dev/null) || rc=$?
+  if ((rc != 0)); then
+    ofctl_plane_api_failure_or_die 'the plane refused the extension configuration write' "$response" "$rc"
+  fi
+  revision=$(ofctl_json_string_field "$response" revision) || revision=''
+  stored_type=$(ofctl_json_string_field "$response" contentType) || stored_type=$content_type
+  stored_sha256=$(ofctl_json_string_field "$response" sha256) || stored_sha256=''
+  stored_bytes=$(ofctl_json_string_field "$response" bytes) || stored_bytes=''
+  if [[ ! $revision =~ ^[0-9]+$ || ! $stored_bytes =~ ^[0-9]+$ || ! $stored_sha256 =~ ^[0-9a-f]{64}$ ]]; then
+    die_unavailable 'E_PLANE_API' \
+      "the plane accepted the extension configuration write but returned malformed metadata: ${response:0:200}"
+  fi
+  if ((OFCTL_JSON == 1)); then
+    printf '{"extensionId":"%s","key":"%s","revision":%s,"contentType":"%s","sha256":"%s","bytes":%s}\n' \
+      "$(ofctl_json_escape "$extension_id")" "$(ofctl_json_escape "$key")" \
+      "$(ofctl_json_escape "$revision")" "$(ofctl_json_escape "$stored_type")" \
+      "$(ofctl_json_escape "$stored_sha256")" "$(ofctl_json_escape "$stored_bytes")"
+  else
+    printf 'extension config %s/%s stored at revision %s (%s bytes, sha256 %s)\n' \
+      "$extension_id" "$key" "$revision" "$stored_bytes" "$stored_sha256"
+  fi
+}
+
+ofctl_cmd_ext_config() {
+  (($#)) || die_usage 'E_CLI' 'ext config requires set'
+  local subcommand=$1
+  shift
+  case $subcommand in
+    set)
+      (($# >= 2)) || die_usage 'E_CLI' 'ext config set requires an extension id and key'
+      ofctl_cmd_ext_config_set "$@"
+      ;;
+    *)
+      die_usage 'E_CLI' "unknown ext config subcommand: $subcommand (use set)"
+      ;;
+  esac
 }
 
 # Copy the artifact out of the read-only plane mount and verify the bytes
@@ -1446,10 +1720,11 @@ ofctl_updater_request_script() {
 const { readFileSync } = require('node:fs')
 
 async function main() {
-  const [method, path, body] = process.argv.slice(1)
+  const [method, path, bodyMode] = process.argv.slice(1)
   const tokenFile = process.env.OPENFLARE_UPDATER_TOKEN_FILE || '/run/secrets/openflare_updater_token'
   const token = readFileSync(tokenFile, 'utf8').trim()
   if (!token) throw new Error('updater token secret is empty')
+  const body = bodyMode === 'stdin' ? readFileSync(0, 'utf8') : ''
   const headers = { authorization: `Bearer ${token}` }
   // Bound every request: an updater whose event loop accepts the connection
   // but never answers must fail the call (and with it the upgrade/rollback
@@ -1477,8 +1752,15 @@ JS
 ofctl_updater_request() {
   local method=$1 path=$2 body=${3:-} script out rc=0
   script=$(ofctl_updater_request_script)
-  out=$(installer_controlled_docker exec "$OFCTL_UPDATER_CONTAINER" \
-    node -e "$script" "$method" "$path" "$body" 2>/dev/null) || rc=$?
+  # Request bodies can carry credentials (registry auth, environment values).
+  # Pipe them through stdin so they never appear in host or container argv.
+  if [[ -n $body ]]; then
+    out=$(printf '%s' "$body" | installer_controlled_docker exec -i "$OFCTL_UPDATER_CONTAINER" \
+      node -e "$script" "$method" "$path" stdin 2>/dev/null) || rc=$?
+  else
+    out=$(installer_controlled_docker exec "$OFCTL_UPDATER_CONTAINER" \
+      node -e "$script" "$method" "$path" '' 2>/dev/null) || rc=$?
+  fi
   printf '%s' "$out"
   return "$rc"
 }
@@ -1695,6 +1977,9 @@ ofctl_updater_stream_job_or_die() {
   if [[ $action == rollback ]]; then
     failure_code=E_ROLLBACK_FAILED
     timeout_code=E_ROLLBACK_TIMEOUT
+  elif [[ $action == extension* ]]; then
+    failure_code=E_EXTENSION_FAILED
+    timeout_code=E_EXTENSION_TIMEOUT
   fi
   while :; do
     rc=0
@@ -1916,6 +2201,296 @@ ofctl_cmd_rollback() {
   ofctl_updater_stream_job_or_die "$job_id" "$target" rollback
 }
 
+# --------------------------------------------------------------- extensions
+
+ofctl_ext_scopes_json() {
+  local raw=$1 out='' seen='' part
+  local -a parts=()
+  IFS=',' read -r -a parts <<<"$raw"
+  for part in "${parts[@]}"; do
+    part=${part//[[:space:]]/}
+    [[ -n $part ]] || die_input 'E_EXTENSION_INPUT' 'extension scopes must not be empty'
+    [[ $part == '*' || $part =~ ^[a-z0-9][a-z0-9-]*:(read|write)$ ]] || \
+      die_input 'E_EXTENSION_INPUT' "invalid extension scope: $part (use * or <resource>:read / <resource>:write)"
+    [[ ",$seen," == *",$part,"* ]] && continue
+    seen+="${seen:+,}$part"
+    if [[ -n $out ]]; then out+=','; fi
+    out+="\"$(ofctl_json_escape "$part")\""
+  done
+  [[ -n $out ]] || die_input 'E_EXTENSION_INPUT' 'at least one --scope is required'
+  printf '[%s]' "$out"
+}
+
+ofctl_ext_env_json() {
+  local pair key value out='' first=1
+  local -a pairs=("$@")
+  for pair in "${pairs[@]}"; do
+    [[ $pair == *=* ]] || die_input 'E_EXTENSION_INPUT' "--env requires KEY=VALUE: $pair"
+    key=${pair%%=*}
+    value=${pair#*=}
+    [[ $key =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || \
+      die_input 'E_EXTENSION_INPUT' "invalid --env variable name: $key"
+    case $key in
+      OPENFLARE_EXTENSION_ID|OPENFLARE_EXTENSION_CREDENTIAL_FILE|PLANE_URL)
+        die_input 'E_EXTENSION_INPUT' "environment variable $key is reserved for the updater"
+        ;;
+    esac
+    if ((first == 0)); then out+=','; fi
+    first=0
+    out+="\"$key\":\"$(ofctl_json_escape "$value")\""
+  done
+  printf '{%s}' "$out"
+}
+
+ofctl_ext_registry_auth_json() {
+  local username=$1 password=$2 server=${3:-}
+  [[ -n $username || -n $password || -n $server ]] || return 0
+  [[ -n $username ]] || die_input 'E_EXTENSION_INPUT' '--registry-password-stdin requires --registry-username'
+  [[ -n $password ]] || die_input 'E_EXTENSION_INPUT' '--registry-username requires --registry-password-stdin'
+  [[ $username != *$'\n'* && $username != *$'\r'* ]] || \
+    die_input 'E_EXTENSION_INPUT' 'registry username must be single-line'
+  local json
+  json=",\"registryAuth\":{\"username\":\"$(ofctl_json_escape "$username")\",\"password\":\"$(ofctl_json_escape "$password")\""
+  if [[ -n $server ]]; then
+    [[ $server =~ ^[A-Za-z0-9][A-Za-z0-9._:/-]*$ && $server != *..* ]] || \
+      die_input 'E_EXTENSION_INPUT' "invalid --registry-server: $server"
+    json+=",\"server\":\"$(ofctl_json_escape "$server")\""
+  fi
+  json+='}'
+  printf '%s' "$json"
+}
+
+ofctl_ext_read_registry_password_or_die() {
+  local password=''
+  IFS= read -r password || password=''
+  password=${password%$'\r'}
+  [[ -n $password ]] || die_input 'E_EXTENSION_INPUT' 'registry password on stdin is empty'
+  printf '%s' "$password"
+}
+
+ofctl_updater_start_extension_job_or_die() {
+  local action=$1 body=$2 context=$3 response rc=0 job_id
+  response=$(ofctl_updater_request POST "/v1/extensions/$action" "$body") || rc=$?
+  if ((rc != 0)); then
+    ofctl_updater_api_failure_or_die "$context" "$response" "$rc"
+  fi
+  job_id=$(ofctl_json_string_field "$response" id) || job_id=''
+  if [[ -z $job_id ]]; then
+    die_unavailable 'E_UPDATER_API' \
+      "the updater accepted the extension $action job but returned no job id: ${response:0:200}"
+  fi
+  printf '%s' "$job_id"
+}
+
+ofctl_ext_print_list() {
+  local response=$1
+  if ((OFCTL_JSON == 1)); then
+    printf '%s\n' "$response"
+    return 0
+  fi
+  if command_exists node; then
+    if printf '%s' "$response" | node -e '
+let raw = ""
+process.stdin.on("data", (chunk) => { raw += chunk })
+process.stdin.on("end", () => {
+  const doc = JSON.parse(raw)
+  const list = doc?.data?.extensions ?? doc?.extensions
+  if (!Array.isArray(list)) process.exit(2)
+  if (list.length === 0) {
+    process.stdout.write("(none)\n")
+    return
+  }
+  for (const ext of list) {
+    const scopes = Array.isArray(ext.scopes) ? ext.scopes.join(",") : ""
+    process.stdout.write(`${ext.id}\t${ext.image}\t${scopes}\n`)
+  }
+})'; then
+      return 0
+    fi
+    die_unavailable 'E_UPDATER_API' "the updater returned an unreadable extension list: ${response:0:200}"
+  fi
+  printf '%s\n' "$response"
+}
+
+ofctl_cmd_ext() {
+  ofctl_parse_options "$@"
+  set -- "${OFCTL_ARGS[@]}"
+  (($#)) || die_usage 'E_CLI' 'ext requires list, install, upgrade, remove or config'
+  local subcommand=$1
+  shift
+  case $subcommand in
+    config)
+      ofctl_cmd_ext_config "$@"
+      return
+      ;;
+    list) ;;
+    install|upgrade|remove) ;;
+    *)
+      die_usage 'E_CLI' "unknown ext subcommand: $subcommand (use list, install, upgrade, remove or config)"
+      ;;
+  esac
+
+  local id='' image='' scopes_csv='' registry_username='' registry_password_stdin=0 registry_server=''
+  local purge=0
+  local -a env_pairs=()
+  while (($#)); do
+    case $1 in
+      --scope)
+        [[ $subcommand == install ]] || die_usage 'E_CLI' '--scope belongs to ext install'
+        shift
+        (($#)) || die_usage 'E_CLI' '--scope requires a value'
+        if [[ -n $scopes_csv ]]; then scopes_csv+=",$1"; else scopes_csv=$1; fi
+        ;;
+      --scope=*)
+        [[ $subcommand == install ]] || die_usage 'E_CLI' '--scope belongs to ext install'
+        if [[ -n $scopes_csv ]]; then scopes_csv+=",${1#*=}"; else scopes_csv=${1#*=}; fi
+        ;;
+      --env)
+        [[ $subcommand == install ]] || die_usage 'E_CLI' '--env belongs to ext install'
+        shift
+        (($#)) || die_usage 'E_CLI' '--env requires KEY=VALUE'
+        env_pairs+=("$1")
+        ;;
+      --env=*)
+        [[ $subcommand == install ]] || die_usage 'E_CLI' '--env belongs to ext install'
+        env_pairs+=("${1#*=}")
+        ;;
+      --registry-username)
+        shift
+        (($#)) || die_usage 'E_CLI' '--registry-username requires a value'
+        registry_username=$1
+        ;;
+      --registry-username=*)
+        registry_username=${1#*=}
+        ;;
+      --registry-password-stdin)
+        registry_password_stdin=1
+        ;;
+      --registry-server)
+        shift
+        (($#)) || die_usage 'E_CLI' '--registry-server requires a value'
+        registry_server=$1
+        ;;
+      --registry-server=*)
+        registry_server=${1#*=}
+        ;;
+      --purge)
+        [[ $subcommand == remove ]] || die_usage 'E_CLI' '--purge belongs to ext remove'
+        purge=1
+        ;;
+      -*)
+        die_usage 'E_CLI' "unknown option: $1"
+        ;;
+      *)
+        if [[ -z $id ]]; then
+          id=$1
+        elif [[ -z $image ]]; then
+          image=$1
+        else
+          die_usage 'E_CLI' "unexpected positional argument: $1"
+        fi
+        ;;
+    esac
+    shift
+  done
+
+  if [[ $subcommand == list ]]; then
+    [[ -z $id && -z $image && -z $registry_username && $registry_password_stdin == 0 && -z $registry_server ]] || \
+      die_usage 'E_CLI' 'ext list takes no positional arguments'
+    ofctl_init
+    installation_load_or_die
+    if ! installation_updater_enabled; then
+      die_input 'E_UPDATER_DISABLED' \
+        'this installation does not have the updater enabled; enable it with: ofctl install --reconfigure --enable-updater'
+    fi
+    ofctl_updater_require_container_or_die
+    local response rc=0
+    response=$(ofctl_updater_request GET /v1/extensions) || rc=$?
+    if ((rc != 0)); then
+      ofctl_updater_api_failure_or_die 'unable to list extensions' "$response" "$rc"
+    fi
+    ofctl_ext_print_list "$response"
+    return 0
+  fi
+
+  [[ -n $id ]] || die_usage 'E_CLI' "ext $subcommand requires an extension id"
+  if [[ $subcommand == install || $subcommand == upgrade ]]; then
+    [[ -n $image ]] || die_usage 'E_CLI' "ext $subcommand requires an extension id and digest-pinned image"
+  else
+    [[ -z $image ]] || die_usage 'E_CLI' 'ext remove takes only an extension id'
+  fi
+  if [[ $subcommand == install ]]; then
+    [[ -n $scopes_csv ]] || die_input 'E_EXTENSION_INPUT' 'ext install requires at least one --scope'
+  fi
+  if [[ $subcommand == remove && ( -n $registry_username || $registry_password_stdin == 1 || -n $registry_server ) ]]; then
+    die_usage 'E_CLI' 'registry options belong to ext install and ext upgrade'
+  fi
+  if [[ -n $registry_server && $registry_password_stdin == 0 ]]; then
+    die_input 'E_EXTENSION_INPUT' '--registry-server requires --registry-username and --registry-password-stdin'
+  fi
+  if [[ $registry_password_stdin == 1 && -z $registry_username ]]; then
+    die_input 'E_EXTENSION_INPUT' '--registry-password-stdin requires --registry-username'
+  fi
+  if [[ -n $registry_username && $registry_password_stdin == 0 ]]; then
+    die_input 'E_EXTENSION_INPUT' '--registry-username requires --registry-password-stdin'
+  fi
+  # Validate input before touching the installation lock or the updater.
+  if [[ $subcommand == install ]]; then
+    ofctl_ext_scopes_json "$scopes_csv" >/dev/null
+    if ((${#env_pairs[@]})); then
+      ofctl_ext_env_json "${env_pairs[@]}" >/dev/null
+    fi
+  fi
+
+  ofctl_init
+  installation_load_or_die
+  installer_acquire_install_lock
+  installation_load_or_die
+  installation_resolve_overlays_or_die
+  installation_compose_argv
+  if ! installation_updater_enabled; then
+    die_input 'E_UPDATER_DISABLED' \
+      'this installation does not have the updater enabled; enable it with: ofctl install --reconfigure --enable-updater'
+  fi
+  if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+    log_info "dry-run: would start the updater extension $subcommand job for $id and stream it to completion"
+    return 0
+  fi
+  ofctl_begin_cross_release_mutation
+  ofctl_updater_require_container_or_die
+
+  local registry_password='' body
+  if ((registry_password_stdin == 1)); then
+    registry_password=$(ofctl_ext_read_registry_password_or_die)
+  fi
+  case $subcommand in
+    install)
+      local env_json='{}'
+      if ((${#env_pairs[@]})); then
+        env_json=$(ofctl_ext_env_json "${env_pairs[@]}")
+      fi
+      body="{\"id\":\"$(ofctl_json_escape "$id")\",\"image\":\"$(ofctl_json_escape "$image")\",\"scopes\":$(ofctl_ext_scopes_json "$scopes_csv"),\"env\":$env_json"
+      body+="$(ofctl_ext_registry_auth_json "$registry_username" "$registry_password" "$registry_server")}"
+      ;;
+    upgrade)
+      body="{\"id\":\"$(ofctl_json_escape "$id")\",\"image\":\"$(ofctl_json_escape "$image")\""
+      body+="$(ofctl_ext_registry_auth_json "$registry_username" "$registry_password" "$registry_server")}"
+      ;;
+    remove)
+      if ((purge == 1)); then
+        body="{\"id\":\"$(ofctl_json_escape "$id")\",\"purge\":true}"
+      else
+        body="{\"id\":\"$(ofctl_json_escape "$id")\"}"
+      fi
+      ;;
+  esac
+
+  local job_id
+  job_id=$(ofctl_updater_start_extension_job_or_die "$subcommand" "$body" \
+    "updater refused the extension $subcommand for $id") || exit $?
+  ofctl_updater_stream_job_or_die "$job_id" "$id" "extension $subcommand"
+}
+
 # --------------------------------------------------------------- uninstall
 
 ofctl_confirm_purge_or_die() {
@@ -2085,6 +2660,9 @@ ofctl_main() {
     config)
       ofctl_cmd_config "$@"
       ;;
+    ext)
+      ofctl_cmd_ext "$@"
+      ;;
     backup)
       ofctl_cmd_backup "$@"
       ;;
@@ -2096,6 +2674,9 @@ ofctl_main() {
       ;;
     rollback)
       ofctl_cmd_rollback "$@"
+      ;;
+    ext)
+      ofctl_cmd_ext "$@"
       ;;
     uninstall)
       ofctl_cmd_uninstall "$@"
@@ -2112,7 +2693,7 @@ ofctl_main() {
 installer_ofctl_subcommand() {
   case ${1:-} in
     install|status|start|stop|restart|logs|upgrade|uninstall|repair-updater|\
-    config|backup|restore|rollback)
+    config|backup|restore|rollback|ext)
       return 0
       ;;
     doctor)

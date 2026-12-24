@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import { formatDate, formatNumber } from '~/utils/format'
+import I18nText from '~/components/I18nText.vue'
+import ConfirmDeleteDialog from '~/components/ConfirmDeleteDialog.vue'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { usePendingPurges } from '~/composables/usePendingPurges'
 import { useI18n } from '~/composables/useI18n'
-import { paramText } from '~/utils/routeParam'
+import { paramText, queryText } from '~/utils/routeParam'
 import {
   encodeObject,
   decodeObject,
@@ -14,6 +17,7 @@ import {
   r2PrefixCrumbs,
   r2PrefixFromRoute,
   r2PrefixLocation,
+  r2ObjectViewerLocation,
   r2Previewable,
   r2RelativeName,
   r2SafeDownloadContentType,
@@ -26,6 +30,7 @@ import {
   runR2DeleteBatches,
 } from '~/utils/r2Delete'
 import { relativeAge } from '~/utils/hostnames'
+import { statusLabel } from '~/utils/statusLabel'
 import { OpOutcomeUnknownError } from '~/composables/useConsoleApi'
 import type { OpInfo, R2BucketInfo } from '~/composables/useConsoleApi'
 import type { RowMenuAction } from '~/components/RowMenu.vue'
@@ -41,7 +46,7 @@ definePageMeta({
     { label: paramText(r.params.bucket), dynamic: true },
   ],
 })
-const { t } = useI18n()
+const { t, plural, locale } = useI18n()
 const route = useRoute()
 const bucket = computed(() => String((route.params as { bucket?: string }).bucket))
 /** Folder prefix. Keys may hold empty segments (`a//b`, a leading `/`) that
@@ -87,11 +92,8 @@ async function loadBucketInfo() {
 watch([activeCell, bucket], () => void loadBucketInfo(), { immediate: true })
 const backendBadge = computed(() => {
   const state = bucketInfo.value?.backend ? bucketInfo.value.backend_state : null
-  if (state === 'pending') return { tone: 'warn' as const, label: t('r2Objects.backendPending') }
-  if (state === 'failed') return { tone: 'err' as const, label: t('r2Objects.backendFailed') }
-  if (state === 'detaching')
-    return { tone: 'warn' as const, label: t('r2Objects.backendDetaching') }
-  return null
+  if (!state || state === 'ready') return null
+  return statusLabel('r2Backend', state)
 })
 
 function errorMessage(e: unknown): string {
@@ -588,24 +590,21 @@ async function submitUpload() {
   if (written.length) {
     statsChangedAt.value = Date.now()
     toasts.ok(
-      t(written.length === 1 ? 'r2Objects.objectWrittenOne' : 'r2Objects.objectWrittenMany', {
+      plural('r2Objects.objectWritten', written.length, {
         key: written[0] ?? '',
-        count: written.length,
       })
     )
   }
   if (pending.length)
     toasts.ok(
-      t(pending.length === 1 ? 'r2Objects.uploadPendingOne' : 'r2Objects.uploadPendingMany', {
+      plural('r2Objects.uploadPending', pending.length, {
         key: pending[0] ?? '',
-        count: pending.length,
       })
     )
   if (unknown.length)
     toasts.err(
-      t(unknown.length === 1 ? 'r2Objects.uploadUnknownOne' : 'r2Objects.uploadUnknownMany', {
+      plural('r2Objects.uploadUnknown', unknown.length, {
         key: unknown[0] ?? '',
-        count: unknown.length,
       })
     )
   const hasPending = uploadItems.value.some((i) => i.status === 'pending')
@@ -626,6 +625,7 @@ interface Viewing {
   blob?: Blob
 }
 const viewing = ref<Viewing | null>(null)
+const viewerObjectKey = computed(() => queryText(route.query.key))
 watch(viewing, (_, prev) => {
   if (prev?.imageUrl && prev.imageUrl !== viewing.value?.imageUrl)
     URL.revokeObjectURL(prev.imageUrl)
@@ -644,10 +644,55 @@ const viewHttpMeta = computed(() =>
     ([k, v]) => k !== 'contentType' && v !== undefined && v !== null && v !== ''
   )
 )
+function objectViewerLocation(key: string) {
+  return r2ObjectViewerLocation(bucket.value, prefixPath.value, key)
+}
+function clearViewerQuery() {
+  if (!Object.hasOwn(route.query, 'key')) return
+  const { key: _key, ...query } = route.query
+  if (typeof router.replace === 'function') void router.replace({ path: route.path, query })
+}
 function closeViewer() {
   viewSeq++
   viewing.value = null
+  clearViewerQuery()
 }
+function onObjectViewerClick(event: MouseEvent, key: string) {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+    return
+  // Start immediately; the link still updates the URL for reload and sharing,
+  // and the route watcher skips the duplicate request.
+  void viewObject(key)
+}
+function openObjectViewer(key: string) {
+  // Start the request before the URL update so the route watcher sees the
+  // open viewer and skips a duplicate fetch.
+  void viewObject(key)
+  if (viewerObjectKey.value !== key) void router.push(objectViewerLocation(key))
+}
+watch(
+  [activeCell, bucket, viewerObjectKey],
+  ([cell, currentBucket, key], previous) => {
+    const hadCell = Boolean(previous?.[0]) && Boolean(previous?.[1])
+    const contextChanged =
+      Boolean(previous) &&
+      hadCell &&
+      (previous[0] !== cell || previous[1] !== currentBucket)
+    if (contextChanged) {
+      if (viewing.value) closeViewer()
+      else clearViewerQuery()
+      return
+    }
+    if (!key) {
+      if (viewing.value) closeViewer()
+      return
+    }
+    if (!cell) return
+    if (viewing.value?.key === key) return
+    void viewObject(key)
+  },
+  { immediate: true }
+)
 async function viewObject(key: string) {
   const seq = ++viewSeq
   const cell = activeCell.value
@@ -810,6 +855,18 @@ interface DeleteRequest {
   error?: string
 }
 const confirmDelete = ref<DeleteRequest | null>(null)
+const deleteFolderKeypath = computed(() => {
+  const req = confirmDelete.value
+  if (!req?.keys.length) return 'r2Objects.delete.folderNone'
+  if (req.capped) {
+    return req.keys.length === 1
+      ? 'r2Objects.delete.folderFirstOne'
+      : 'r2Objects.delete.folderFirstMany'
+  }
+  return req.keys.length === 1
+    ? 'r2Objects.delete.folderCountOne'
+    : 'r2Objects.delete.folderCountMany'
+})
 /** Typed folder confirmation, reset whenever a confirmation is armed or
  *  invalidated so a previous typing can never arm a new folder delete. */
 const folderDeleteTyped = ref('')
@@ -1101,17 +1158,13 @@ async function submitDelete() {
   }
   if (allConfirmed) {
     toasts.ok(
-      t(keys.length === 1 ? 'r2Objects.objectDeletedOne' : 'r2Objects.objectDeletedMany', {
+      plural('r2Objects.objectDeleted', keys.length, {
         key: keys[0] ?? '',
-        count: keys.length,
       })
     )
     return
   }
-  const summary = r2DeleteAccountingSummary(accounting, t)
-  const errorSuffix = accounting.errorMessage
-    ? t('r2Objects.deleteResult.errorSuffix', { error: accounting.errorMessage })
-    : ''
+  const summary = r2DeleteAccountingSummary(accounting, t, locale.value)
   if (r2DeleteNeedsRecovery(accounting)) {
     storeDeleteRecovery({
       cell,
@@ -1132,7 +1185,14 @@ async function submitDelete() {
   if (accounting.unknown.length) {
     // The batch may have been accepted (e.g. its 202 was lost on the way
     // back): say exactly that — never that the objects survived.
-    toasts.err(t('r2Objects.deleteResult.unknown', { summary, error: errorSuffix }))
+    toasts.err(
+      accounting.errorMessage
+        ? t('r2Objects.deleteResult.unknownWithError', {
+            summary,
+            error: accounting.errorMessage,
+          })
+        : t('r2Objects.deleteResult.unknown', { summary })
+    )
     await load()
     return
   }
@@ -1155,7 +1215,14 @@ async function submitDelete() {
     await load()
     return
   }
-  toasts.err(t('r2Objects.deleteResult.rejected', { summary, error: errorSuffix }))
+  toasts.err(
+    accounting.errorMessage
+      ? t('r2Objects.deleteResult.rejectedWithError', {
+          summary,
+          error: accounting.errorMessage,
+        })
+      : t('r2Objects.deleteResult.rejected', { summary })
+  )
   await load()
 }
 const deleteTitle = computed(() => {
@@ -1165,9 +1232,10 @@ const deleteTitle = computed(() => {
     return t('r2Objects.deleteFolderTitle', {
       folder: r2RelativeName(req.folder, prefixPath.value),
     })
-  return t(req.keys.length === 1 ? 'r2Objects.deleteObjectTitle' : 'r2Objects.deleteObjectsTitle', {
-    count: req.keys.length,
-  })
+  return plural(
+    { one: 'r2Objects.deleteObjectTitle', other: 'r2Objects.deleteObjectsTitle' },
+    req.keys.length
+  )
 })
 /** The destructive action is named on the button, not a bare "Delete":
  *  a folder delete wipes every key under the prefix. Single-object deletes
@@ -1238,7 +1306,7 @@ function pickRowAction(key: string) {
     return
   }
   if (!row) return
-  if (key === 'view') void viewObject(row.key)
+  if (key === 'view') openObjectViewer(row.key)
   else if (key === 'download') void downloadKey(row)
   else if (key === 'copy') void copy(row.key)
   else if (key === 'copy-public' && publicDomains.value[0])
@@ -1249,7 +1317,6 @@ function pickRowAction(key: string) {
 /* ---------- bucket-level public access + lifecycle ---------- */
 const publicAccessOpen = ref(false)
 const confirmBucketDelete = ref(false)
-const bucketDeleteTyped = ref('')
 const bucketIsRemote = computed(() => !!bucketInfo.value?.backend)
 const bucketDeleteLabel = computed(() =>
   bucketIsRemote.value ? t('r2Objects.detachBucket') : t('r2Objects.deleteBucket')
@@ -1259,11 +1326,9 @@ function syncBucketInfo(updated: R2BucketInfo) {
 }
 const purges = usePendingPurges('r2')
 function openBucketDelete() {
-  bucketDeleteTyped.value = ''
   confirmBucketDelete.value = true
 }
 async function submitBucketDelete() {
-  if (bucketDeleteTyped.value !== bucket.value) return
   const remote = bucketIsRemote.value
   const done = await bucketAction.run(() => apiDeleteR2(activeCell.value, bucket.value), {
     success: (result) =>
@@ -1479,8 +1544,12 @@ const publicObjectLinks = computed(() => {
                   @change="toggleSelected(o.key, ($event.target as HTMLInputElement).checked)"
               /></td>
               <td class="r2o-key"
-                ><a href="#" class="row-link" :title="o.key" @click.prevent="viewObject(o.key)"
-                  ><UiIcon name="file" :size="14" />{{ r2RelativeName(o.key, prefixPath) }}</a
+                ><NuxtLink
+                  class="row-link"
+                  :to="objectViewerLocation(o.key)"
+                  :title="o.key"
+                  @click="onObjectViewerClick($event, o.key)"
+                  ><UiIcon name="file" :size="14" />{{ r2RelativeName(o.key, prefixPath) }}</NuxtLink
                 ></td
               >
               <td class="num dim" style="text-align: right"
@@ -1491,7 +1560,7 @@ const publicObjectLinks = computed(() => {
                 ><time
                   v-if="o.uploaded"
                   :datetime="o.uploaded"
-                  :title="new Date(o.uploaded).toLocaleString()"
+                  :title="formatDate(o.uploaded)"
                   >{{ relativeAge(o.uploaded) }}</time
                 ><span v-else>—</span></td
               >
@@ -1556,10 +1625,11 @@ const publicObjectLinks = computed(() => {
             t('r2Objects.upload.trimmedHint')
           }}</span>
         </label>
-        <p v-else class="dlg-hint" style="margin: 0"
-          >{{ t('r2Objects.upload.multiBefore') }} <span class="mono">/{{ prefixPath }}</span>
-          {{ t('r2Objects.upload.multiAfter') }}</p
-        >
+        <p v-else class="dlg-hint" style="margin: 0">
+          <I18nText keypath="r2Objects.upload.multi">
+            <template #prefix><span class="mono">/{{ prefixPath }}</span></template>
+          </I18nText>
+        </p>
         <label>
           {{ t('r2Objects.upload.files') }}
           <div
@@ -1732,7 +1802,7 @@ const publicObjectLinks = computed(() => {
           >
           <template v-if="viewing.meta?.uploaded"
             ><dt>{{ t('r2Objects.viewer.uploaded') }}</dt
-            ><dd>{{ new Date(viewing.meta.uploaded).toLocaleString() }}</dd></template
+            ><dd>{{ formatDate(viewing.meta.uploaded) }}</dd></template
           >
           <template v-for="[k, v] in viewHttpMeta" :key="'h:' + k"
             ><dt>{{ k }}</dt
@@ -1764,12 +1834,13 @@ const publicObjectLinks = computed(() => {
     <UiDialog :open="confirmDelete" width="420px" alert @close="closeDelete">
       <template #title>{{ deleteTitle }}</template>
       <div v-if="confirmDelete" class="dlg-body">
-        <p v-if="confirmDelete.counting" class="muted" style="font-size: 13px; margin: 0"
-          >{{ t('r2Objects.delete.countingBefore') }}
-          <span class="mono">{{ confirmDelete.folder }}</span>{{
-            t('r2Objects.delete.countingAfter')
-          }}</p
-        >
+        <p v-if="confirmDelete.counting" class="muted" style="font-size: 13px; margin: 0">
+          <I18nText keypath="r2Objects.delete.counting">
+            <template #folder
+              ><span class="mono">{{ confirmDelete.folder }}</span></template
+            >
+          </I18nText>
+        </p>
         <p
           v-else-if="confirmDelete.error"
           role="alert"
@@ -1778,25 +1849,56 @@ const publicObjectLinks = computed(() => {
         >
         <template v-else-if="confirmDelete.folder">
           <p class="muted" style="font-size: 13px; margin: 0">
-            {{
-              confirmDelete.keys.length
-                ? t(
-                    confirmDelete.capped
-                      ? confirmDelete.keys.length === 1
-                        ? 'r2Objects.delete.folderFirstOne'
-                        : 'r2Objects.delete.folderFirstMany'
-                      : confirmDelete.keys.length === 1
-                        ? 'r2Objects.delete.folderCountOne'
-                        : 'r2Objects.delete.folderCountMany',
-                    { count: confirmDelete.keys.length }
-                  )
-                : t('r2Objects.delete.folderNoneBefore')
-            }}
-            <span class="mono" style="word-break: break-all">{{ confirmDelete.folder }}</span>{{
-              confirmDelete.keys.length
-                ? t('r2Objects.delete.folderAfter')
-                : t('r2Objects.delete.folderNoneAfter')
-            }}
+            <I18nText
+              v-if="deleteFolderKeypath === 'r2Objects.delete.folderFirstOne'" keypath="r2Objects.delete.folderFirstOne"
+              :params="{ count: formatNumber(confirmDelete.keys.length) }"
+            >
+              <template #folder
+                ><span class="mono" style="word-break: break-all">{{
+                  confirmDelete.folder
+                }}</span></template
+              >
+            </I18nText>
+            <I18nText
+              v-else-if="deleteFolderKeypath === 'r2Objects.delete.folderFirstMany'" keypath="r2Objects.delete.folderFirstMany"
+              :params="{ count: formatNumber(confirmDelete.keys.length) }"
+            >
+              <template #folder
+                ><span class="mono" style="word-break: break-all">{{
+                  confirmDelete.folder
+                }}</span></template
+              >
+            </I18nText>
+            <I18nText
+              v-else-if="deleteFolderKeypath === 'r2Objects.delete.folderCountOne'" keypath="r2Objects.delete.folderCountOne"
+              :params="{ count: formatNumber(confirmDelete.keys.length) }"
+            >
+              <template #folder
+                ><span class="mono" style="word-break: break-all">{{
+                  confirmDelete.folder
+                }}</span></template
+              >
+            </I18nText>
+            <I18nText
+              v-else-if="deleteFolderKeypath === 'r2Objects.delete.folderCountMany'" keypath="r2Objects.delete.folderCountMany"
+              :params="{ count: formatNumber(confirmDelete.keys.length) }"
+            >
+              <template #folder
+                ><span class="mono" style="word-break: break-all">{{
+                  confirmDelete.folder
+                }}</span></template
+              >
+            </I18nText>
+            <I18nText
+              v-else keypath="r2Objects.delete.folderNone"
+              :params="{ count: formatNumber(confirmDelete.keys.length) }"
+            >
+              <template #folder
+                ><span class="mono" style="word-break: break-all">{{
+                  confirmDelete.folder
+                }}</span></template
+              >
+            </I18nText>
           </p>
           <p v-if="confirmDelete.capped" class="dlg-hint" style="margin: 0">{{
             t('r2Objects.delete.folderCappedHint')
@@ -1805,9 +1907,11 @@ const publicObjectLinks = computed(() => {
             t('r2Objects.delete.permanentHint')
           }}</p>
           <label v-if="confirmDelete.keys.length">
-            {{ t('r2Objects.delete.typeFolderBefore') }}
-            <span class="mono">{{ confirmDelete.folder }}</span>
-            {{ t('r2Objects.delete.typeFolderAfter') }}
+            <I18nText keypath="r2Objects.delete.typeFolder">
+              <template #folder
+                ><span class="mono">{{ confirmDelete.folder }}</span></template
+              >
+            </I18nText>
             <input
               v-model="folderDeleteTyped"
               class="inp mono"
@@ -1835,17 +1939,18 @@ const publicObjectLinks = computed(() => {
           class="dlg-hint"
           style="margin: 0"
         >{{
-          t(
-            confirmDelete.keys.length === 1
-              ? 'r2Objects.delete.permanentHintOne'
-              : 'r2Objects.delete.permanentHint'
+          plural(
+            {
+              one: 'r2Objects.delete.permanentHintOne',
+              other: 'r2Objects.delete.permanentHint',
+            },
+            confirmDelete.keys.length
           )
         }}</p>
         <div class="dlg-acts">
           <UiButton variant="secondary" @click="closeDelete">{{ t('common.cancel') }}</UiButton>
           <UiButton
-            variant="primary"
-            style="background: var(--err)"
+            variant="danger"
             :disabled="
               deleteAction.pending.value ||
               !!confirmDelete.counting ||
@@ -1869,40 +1974,19 @@ const publicObjectLinks = computed(() => {
     />
 
     <!-- bucket delete confirm -->
-    <UiDialog :open="confirmBucketDelete" width="420px" alert @close="confirmBucketDelete = false">
-      <template #title>{{
-        t(bucketIsRemote ? 'r2.detachTitle' : 'r2.deleteTitle', { name: bucket })
-      }}</template>
-      <form class="dlg-body" @submit.prevent="submitBucketDelete">
-        <p class="muted" style="font-size: 13px; margin: 0">{{
-          bucketIsRemote ? t('r2.detachBody') : t('r2Objects.deleteBucketBody')
-        }}</p>
-        <label>
-          {{ t('r2Objects.typeBucketBefore') }} <span class="mono">{{ bucket }}</span>
-          {{ t('r2Objects.typeBucketAfter') }}
-          <input
-            v-model="bucketDeleteTyped"
-            class="inp mono"
-            autocomplete="off"
-            spellcheck="false"
-            :aria-label="t('r2Objects.bucketNameAria')"
-          />
-        </label>
-        <div class="dlg-acts">
-          <UiButton variant="secondary" type="button" @click="confirmBucketDelete = false">{{
-            t('common.cancel')
-          }}</UiButton>
-          <UiButton
-            variant="primary"
-            type="submit"
-            style="background: var(--err)"
-            :disabled="bucketAction.pending.value || bucketDeleteTyped !== bucket"
-            :loading="bucketAction.pending.value"
-            >{{ bucketDeleteLabel }}</UiButton
-          >
-        </div>
-      </form>
-    </UiDialog>
+    <ConfirmDeleteDialog
+      :open="confirmBucketDelete"
+      :name="bucket"
+      :title="t(bucketIsRemote ? 'r2.detachTitle' : 'r2.deleteTitle', { name: bucket })"
+      :body="bucketIsRemote ? t('r2.detachBody') : t('r2Objects.deleteBucketBody')"
+      :confirm-label="bucketDeleteLabel"
+      :pending="bucketAction.pending.value"
+      :error="bucketAction.error.value"
+      :input-aria-label="t('r2Objects.bucketNameAria')"
+      width="420px"
+      @close="confirmBucketDelete = false"
+      @confirm="submitBucketDelete"
+    />
   </div>
 </template>
 

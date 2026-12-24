@@ -207,6 +207,35 @@ const publicTcpCapabilitySchema = z
   .strip()
   .refine((v) => v.portRange[0] <= v.portRange[1], { message: 'portRange start > end' })
 
+/** Non-boolean `storageDomain` capability: an opaque fingerprint of the shared
+ * object store + Kvrocks a cell runs against (becoolme/openflare#1383). Two
+ * cells reporting the same value share storage, so stateful workers can move
+ * between them. Absent ⇒ the cell uses local storage and shares no domain.
+ * Lowercase hex, 16–64 chars (a full or truncated sha256); no credentials. */
+const storageDomainCapabilitySchema = z.string().regex(/^[0-9a-f]{16,64}$/)
+
+/** Non-boolean `doPlacementStore` capability: an opaque fingerprint of the
+ * object store a cell uses as its Durable Object placement authority, plus the
+ * durability mechanisms it runs there. The fingerprint is derived from
+ * non-secret store coordinates (bucket/prefix for object stores), never from
+ * credentials. Equal non-null fingerprints mean two cells can fence and take
+ * over each other's placement leases. Absent ⇒ local placement, which no
+ * other cell can take over. Unknown nested fields are stripped for forward
+ * compatibility while the three contract fields stay strictly typed. */
+export interface OfDoPlacementStoreCapability {
+  readonly fingerprint: string
+  readonly snapshotsEnabled: boolean
+  readonly walEnabled: boolean
+}
+
+const doPlacementStoreCapabilitySchema = z
+  .object({
+    fingerprint: z.string().regex(/^[0-9a-f]{16,64}$/),
+    snapshotsEnabled: z.boolean(),
+    walEnabled: z.boolean(),
+  })
+  .strip()
+
 export type OfCellCapabilityKey = (typeof OF_CELL_CAPABILITY_KEYS)[number]
 
 /** Release-tag vocabulary shared with the updater: stable `vMAJOR.MINOR.PATCH`
@@ -227,7 +256,30 @@ export type OfCellCapabilities = Record<'cron' | 'assets', boolean> &
     /** Release train the cell node runs, as reported by the node updater or
      * the cell's ACK. Used for skew visibility and placement gating. */
     readonly trainVersion?: string
+    readonly storageDomain?: string
+    readonly doPlacementStore?: OfDoPlacementStoreCapability
   }
+
+/** The storage-domain fingerprint a cell reports, or null (local storage /
+ * malformed). Equal non-null values mean the two cells share storage. */
+export function storageDomainOf(raw: unknown): string | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const parsed = storageDomainCapabilitySchema.safeParse(
+    (raw as Record<string, unknown>).storageDomain
+  )
+  return parsed.success ? parsed.data : null
+}
+
+/** The Durable Object placement-store descriptor a cell reports, or null
+ * (local placement / malformed). Equal non-null fingerprints identify cells
+ * that share the same placement authority. */
+export function doPlacementStoreOf(raw: unknown): OfDoPlacementStoreCapability | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const parsed = doPlacementStoreCapabilitySchema.safeParse(
+    (raw as Record<string, unknown>).doPlacementStore
+  )
+  return parsed.success ? parsed.data : null
+}
 
 /** The public TCP pool a cell reports, or null (unsupported / malformed). */
 export function publicTcpCapabilityOf(raw: unknown): OfPublicTcpCapability | null {
@@ -253,6 +305,10 @@ export function normalizeOfCellCapabilities(raw: unknown): OfCellCapabilities | 
   const publicTcp = publicTcpCapabilityOf(obj)
   if (publicTcp) out.standaloneContainersPublicTcp = publicTcp
   if (isOfCellTrainVersion(obj.trainVersion)) out.trainVersion = obj.trainVersion
+  const storageDomain = storageDomainOf(obj)
+  if (storageDomain) out.storageDomain = storageDomain
+  const doPlacementStore = doPlacementStoreOf(obj)
+  if (doPlacementStore) out.doPlacementStore = doPlacementStore
   return out as OfCellCapabilities
 }
 
@@ -273,6 +329,8 @@ export const ofCellCapabilitiesSchema = z
   .extend({
     standaloneContainersPublicTcp: publicTcpCapabilitySchema.optional(),
     trainVersion: z.string().regex(OF_CELL_TRAIN_VERSION_PATTERN).optional(),
+    storageDomain: storageDomainCapabilitySchema.optional(),
+    doPlacementStore: doPlacementStoreCapabilitySchema.optional(),
   })
   .strip()
 

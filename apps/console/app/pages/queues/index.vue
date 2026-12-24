@@ -1,5 +1,9 @@
 <script setup lang="ts">
+import { formatDuration } from '~/utils/format'
+import ConfirmDeleteDialog from '~/components/ConfirmDeleteDialog.vue'
 import { useI18n } from '~/composables/useI18n'
+import { workerPath } from '~/utils/workerPath'
+import type { ConfirmDeleteReference } from '~/utils/confirmDelete'
 import { useResourceListFilter } from '~/composables/useResourceListFilter'
 import { intInRange } from '~/utils/queueMessage'
 
@@ -22,6 +26,63 @@ const { data, pending, error, refresh } = useLazyAsyncData(
   { watch: [activeCell] }
 )
 const items = computed(() => data.value?.queues ?? [])
+type QueueListRow = QueueInfo & { http_dead_letter_queue_id?: string | null }
+interface QueueWorkerReference {
+  workerId: string
+  teamId: string
+  name: string
+}
+interface QueueConsumerReference extends QueueWorkerReference {
+  deadLetterQueueId: string | null
+}
+type QueueDeleteStats = QueueStatsInfo & {
+  producerWorkers?: (QueueWorkerReference & { bindings: string[] })[]
+  consumerWorkers?: QueueConsumerReference[]
+}
+const deleteReferences = ref<ConfirmDeleteReference[] | null>(null)
+const deleteReferencesError = ref('')
+async function loadDeleteReferences(queue: QueueListRow) {
+  const cell = activeCell.value
+  deleteReferences.value = null
+  deleteReferencesError.value = ''
+  try {
+    const stats = await consoleApi<QueueDeleteStats>(
+      `/api/v1/cells/${encodeURIComponent(cell)}/queues/${encodeURIComponent(queue.queue_id)}/stats`
+    )
+    if (rowMenu.item !== queue || cell !== activeCell.value) return
+    const refs: ConfirmDeleteReference[] = []
+    for (const worker of stats.producerWorkers ?? []) {
+      refs.push({
+        key: `producer:${worker.workerId}`,
+        label: worker.name,
+        to: workerPath(worker),
+        detail: [t('confirmDelete.referenceProducer'), ...worker.bindings.map((name) => `env.${name}`)].join(' · '),
+      })
+    }
+    for (const worker of stats.consumerWorkers ?? []) {
+      refs.push({
+        key: `consumer:${worker.workerId}`,
+        label: worker.name,
+        to: workerPath(worker),
+        detail: t('confirmDelete.referenceConsumer'),
+      })
+    }
+    for (const other of items.value as QueueListRow[]) {
+      if (other.http_dead_letter_queue_id === queue.queue_id) {
+        refs.push({
+          key: `queue:${other.queue_id}`,
+          label: other.name,
+          to: `/queues/${encodeURIComponent(other.name)}?id=${encodeURIComponent(other.queue_id)}`,
+          detail: t('confirmDelete.referenceDeadLetter'),
+        })
+      }
+    }
+    deleteReferences.value = refs
+  } catch (error) {
+    if (rowMenu.item === queue && cell === activeCell.value)
+      deleteReferencesError.value = error instanceof Error ? error.message : String(error)
+  }
+}
 
 const query = useResourceListFilter('queues', activeCell)
 const filtered = computed(() => {
@@ -37,12 +98,12 @@ const createRetentionValid = computed(
   () => createRetention.value === '' || intInRange(createRetention.value, 60, 1_209_600)
 )
 
-const createError = ref<string | null>(null)
+const createError = ref<unknown>(null)
 async function submitCreate() {
   createError.value = null
   const name = createName.value.trim()
   if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(name)) {
-    createError.value = 'Lowercase letters, digits and dashes.'
+    createError.value = t('queues.nameHint')
     return
   }
   if (!createRetentionValid.value) {
@@ -55,7 +116,7 @@ async function submitCreate() {
       apiCreateQueue(activeCell.value, activeTeam.value, name, {
         ...(retention === '' ? {} : { messageRetentionPeriodSeconds: retention }),
       }),
-    { success: `queue created` }
+    { success: t('queues.created') }
   )
   if (done !== undefined) {
     createOpen.value = false
@@ -63,7 +124,7 @@ async function submitCreate() {
     createRetention.value = ''
 
     await refresh()
-  } else createError.value = action.error.value ?? t('queues.createFailed')
+  } else createError.value = action.errorDetail?.value ?? action.error.value ?? t('queues.createFailed')
 }
 
 const rowMenu = reactive<{ open: boolean; x: number; y: number; item: QueueInfo | null }>({ open: false, x: 0, y: 0, item: null })
@@ -75,10 +136,10 @@ function openRowMenu(event: MouseEvent, it: QueueInfo) {
   rowMenu.item = it
   rowMenu.open = true
 }
-const rowActions = [
-  { key: 'open', label: 'Open', icon: 'chev' },
-  { key: 'delete', label: 'Delete', icon: 'trash', danger: true },
-]
+const rowActions = computed(() => [
+  { key: 'open', label: t('queues.open'), icon: 'chev' },
+  { key: 'delete', label: t('common.delete'), icon: 'trash', danger: true },
+])
 const router = useRouter()
 const confirmDelete = ref(false)
 function pickRowAction(key: string) {
@@ -86,12 +147,15 @@ function pickRowAction(key: string) {
   rowMenu.open = false
   if (!it) return
   if (key === 'open') void router.push(`/queues/${encodeURIComponent(it.name)}?id=${encodeURIComponent(it.queue_id)}`)
-  if (key === 'delete') confirmDelete.value = true
+  if (key === 'delete') {
+    confirmDelete.value = true
+    void loadDeleteReferences(it as QueueListRow)
+  }
 }
 async function submitDelete() {
   const it = rowMenu.item
   if (!it) return
-  const done = await action.run(() => apiDeleteQueue(activeCell.value, rowMenu.item!.queue_id), { success: `queue deleted` })
+  const done = await action.run(() => apiDeleteQueue(activeCell.value, rowMenu.item!.queue_id), { success: t('queues.deleted') })
   if (done !== undefined) {
     confirmDelete.value = false
     await refresh()
@@ -116,19 +180,19 @@ async function submitDelete() {
           <input v-model="query" type="search" :placeholder="t('queues.filterPlaceholder')" :aria-label="t('queues.filterAria')" style="background: none; border: none; outline: none; color: inherit; font: inherit; width: 100%; padding: 7px 0" />
         </div>
         <div style="flex: 1"></div>
-        <span v-if="data && !cellResolving" class="muted" style="font-size: 12.5px">{{ filtered.length }} of {{ items.length }}</span>
+        <span v-if="data && !cellResolving" class="muted" style="font-size: 12.5px">{{ t('queues.filteredCount', { filtered: filtered.length, total: items.length }) }}</span>
       </div>
       <table class="tbl">
         <thead><tr><th>{{ t('queues.table.queue') }}</th><th>{{ t('common.team') }}</th><th>{{ t('queues.table.delay') }}</th><th></th></tr></thead>
         <tbody>
           <UiSkeletonRows v-if="cellResolving || (pending && !data)" :cols="4" />
-          <tr v-else-if="error"><td colspan="4" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton></td></tr>
-          <tr v-else-if="items.length === 0"><td colspan="4" class="muted" style="padding: 18px">{{ t('queues.empty') }}</td></tr>
-          <UiNoMatchesRow v-else-if="filtered.length === 0" :colspan="4" @clear="query = ''" />
-          <UiLinkRow v-for="q in filtered" :key="q.queue_id" :to="`/queues/${encodeURIComponent(q.name)}?id=${encodeURIComponent(q.queue_id)}`" @contextmenu="openRowMenu($event, q)">
+          <UiListState v-else-if="error" state="error" :colspan="4" :error="error" @retry="refresh()" />
+          <UiListState v-else-if="items.length === 0" state="empty" :colspan="4" :message="t('queues.empty')" />
+          <UiListState v-else-if="filtered.length === 0" state="nomatch" :colspan="4" @clear="query = ''" />
+          <UiLinkRow v-for="q in (error ? [] : filtered)" :key="q.queue_id" :to="`/queues/${encodeURIComponent(q.name)}?id=${encodeURIComponent(q.queue_id)}`" @contextmenu="openRowMenu($event, q)">
             <td><div class="nm"><NuxtLink :to="`/queues/${encodeURIComponent(q.name)}?id=${encodeURIComponent(q.queue_id)}`">{{ q.name }}</NuxtLink></div><div class="sm">{{ q.queue_id }}</div></td>
             <td><span class="wk">{{ q.team_id }}</span></td>
-            <td class="num">{{ q.delivery_delay_seconds ?? 0 }}s</td>
+            <td class="num">{{ formatDuration((q.delivery_delay_seconds ?? 0) * 1000) }}</td>
             <td style="text-align: right"><UiIconButton icon="more" :size="15" :label="t('common.moreActionsFor', { name: q.name })" @click.stop="openRowMenu($event, q)" /></td>
           </UiLinkRow>
         </tbody>
@@ -153,22 +217,25 @@ async function submitDelete() {
             /></label>
             <p class="muted" style="font-size: 12px; margin: 0">{{ t('queues.retentionHint') }}</p>
             <p v-if="!createRetentionValid" class="q-err" style="font-size: 12.5px; margin: 0">{{ t('queues.retentionRange') }}</p>
-            <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
+            <UiErrorInline v-if="createError" :error="createError" />
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" @click="createOpen = false">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ t('common.create') }}</UiButton>
             </div>
           </form>
     </UiDialog>
-    <UiDialog :open="confirmDelete" width="400px" alert @close="confirmDelete = false">
-      <template #title>{{ t('queues.deleteTitle', { name: rowMenu.item?.name ?? '' }) }}</template>
-      <div class="dlg-body">
-            <p class="muted" style="font-size: 13px; margin: 0">{{ t('queues.deleteBody') }}</p>
-            <div class="dlg-acts">
-              <UiButton variant="secondary" @click="confirmDelete = false">{{ t('common.cancel') }}</UiButton>
-              <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">{{ t('common.delete') }}</UiButton>
-            </div>
-          </div>
-    </UiDialog>
+    <ConfirmDeleteDialog
+      :open="confirmDelete"
+      :name="rowMenu.item?.name ?? ''"
+      :title="t('queues.deleteTitle', { name: rowMenu.item?.name ?? '' })"
+      :body="t('queueDetail.deleteBody')"
+      :pending="action.pending.value"
+      :error="action.error.value"
+      :references="deleteReferences"
+      :references-error="deleteReferencesError"
+      width="400px"
+      @close="confirmDelete = false"
+      @confirm="submitDelete"
+    />
     <RowMenu v-if="rowMenu.open" :actions="rowActions" :x="rowMenu.x" :y="rowMenu.y" @pick="pickRowAction" @close="rowMenu.open = false" />
   </div></template>

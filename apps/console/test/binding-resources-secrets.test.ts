@@ -81,6 +81,10 @@ function serveSecrets() {
     if (path === SECRETS_BASE)
       return { secrets: [{ store_id: 'store-1', secret_name: 'API_TOKEN', workers: [] }] }
     if (path === SECRET_PATH + '/references') return { etag: fakeEtag, workers: [] }
+    if (path === '/api/v1/cells/cell-1/vectorize/indexes?teamId=team-1') return { indexes: [] }
+    if (path === '/api/v1/cells/cell-1/k2/streams?teamId=team-1') return { streams: [] }
+    if (path === '/api/v1/cells/cell-1/teams/team-1/flagship/apps') return { apps: [] }
+    if (path === '/api/v1/teams/team-1/mtls-certificates') return { certificates: [] }
     throw new Error('unexpected ' + path + ' ' + (call.method ?? 'GET'))
   })
 }
@@ -99,14 +103,25 @@ function mountPage() {
   })
 }
 
+function section(wrapper: ReturnType<typeof mountPage>, product: string) {
+  return wrapper
+    .findAll('section.binding-section')
+    .find((candidate) => candidate.get('h2').text() === product)!
+}
+
 function button(wrapper: ReturnType<typeof mountPage>, text: string) {
   return wrapper.findAll('button').find((b) => b.text().includes(text))!
 }
 
+function sectionButton(wrapper: ReturnType<typeof mountPage>, product: string, text: string) {
+  return section(wrapper, product)
+    .findAll('button')
+    .find((b) => b.text().includes(text))!
+}
+
 async function openSecrets(wrapper: ReturnType<typeof mountPage>) {
-  await button(wrapper, 'Secrets Store').trigger('click')
   await flushPromises()
-  expect(wrapper.text()).toContain('API_TOKEN')
+  expect(section(wrapper, 'Secrets Store').text()).toContain('API_TOKEN')
 }
 
 beforeEach(() => {
@@ -187,7 +202,7 @@ describe('binding-resources Secrets Store 412 recovery', () => {
     await button(wrapper, 'Rotate').trigger('click')
     await flushPromises()
     await wrapper.get('#binding-secret-value').setValue('changed')
-    await button(wrapper, 'Vectorize').trigger('click')
+    await sectionButton(wrapper, 'Vectorize', 'Add').trigger('click')
     await flushPromises()
     expect(discardDialog().exists()).toBe(true)
     expect(wrapper.text()).toContain('Discard unsaved changes?')
@@ -214,12 +229,13 @@ describe('binding-resources Secrets Store 412 recovery', () => {
     await button(wrapper, 'Rotate').trigger('click')
     await flushPromises()
     await wrapper.get('#binding-secret-value').setValue('changed-again')
-    await button(wrapper, 'Vectorize').trigger('click')
+    await sectionButton(wrapper, 'Vectorize', 'Add').trigger('click')
     await flushPromises()
     await discardButton('Discard').trigger('click')
     await flushPromises()
-    expect(wrapper.find('.resource-form').exists()).toBe(false)
-    expect(wrapper.get('section h2').text()).toBe('Vectorize')
+    expect(wrapper.find('.resource-form').exists()).toBe(true)
+    expect(wrapper.text()).toContain('Dimensions')
+    expect(wrapper.text()).toContain('Vectorize')
   })
 
   it('delete: refreshes the etag after 412 and deletes on re-confirm', async () => {
@@ -250,14 +266,17 @@ describe('binding-resources Secrets Store 412 recovery', () => {
         .findAll('button')
         .filter((b) => b.text() === 'Delete')
         .pop()!
-    await dialogDelete().trigger('click')
+    expect(dialogDelete().attributes('disabled')).toBeDefined()
+    await wrapper.get('input[aria-label="Confirm API_TOKEN"]').setValue('API_TOKEN')
+    expect(dialogDelete().attributes('disabled')).toBeUndefined()
+    await wrapper.get('form.confirm-delete').trigger('submit')
     await flushPromises()
 
     const conflict = wrapper.get('[data-test="secret-conflict"]')
     expect(conflict.text()).toContain('Secret changed. Reload before deleting.')
     expect(conflict.text()).toContain('latest version has been loaded')
 
-    await dialogDelete().trigger('click')
+    await wrapper.get('form.confirm-delete').trigger('submit')
     await flushPromises()
     expect(deletes).toBe(2)
     expect(wrapper.find('[data-test="secret-conflict"]').exists()).toBe(false)
@@ -271,6 +290,9 @@ describe('binding-resources mTLS certificates', () => {
     const calls: Call[] = []
     api.mockImplementation(async (path: string, call: Call = {}) => {
       if (path === vectorizeBase) return { indexes: [] }
+      if (path === '/api/v1/cells/cell-1/k2/streams?teamId=team-1') return { streams: [] }
+      if (path === '/api/v1/cells/cell-1/teams/team-1/secrets-store') return { secrets: [] }
+      if (path === '/api/v1/cells/cell-1/teams/team-1/flagship/apps') return { apps: [] }
       if (path === mtlsBase && !call.method) {
         return {
           certificates: [
@@ -293,14 +315,12 @@ describe('binding-resources mTLS certificates', () => {
 
     const wrapper = mountPage()
     await flushPromises()
-    await button(wrapper, 'mTLS').trigger('click')
-    await flushPromises()
-    expect(wrapper.text()).toContain('payments-client')
-    expect(wrapper.text()).toContain('active')
-    expect(wrapper.text()).toContain('expires')
-    expect(wrapper.text()).toContain('revision 3')
+    expect(section(wrapper, 'mTLS').text()).toContain('payments-client')
+    expect(section(wrapper, 'mTLS').text()).toContain('active')
+    expect(section(wrapper, 'mTLS').text()).toContain('expires')
+    expect(section(wrapper, 'mTLS').text()).toContain('revision 3')
 
-    await button(wrapper, 'Add').trigger('click')
+    await sectionButton(wrapper, 'mTLS', 'Add').trigger('click')
     await flushPromises()
     await wrapper.get('form input').setValue('enterprise-client')
     const areas = wrapper.findAll('textarea')

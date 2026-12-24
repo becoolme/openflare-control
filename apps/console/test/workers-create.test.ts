@@ -8,6 +8,7 @@ import { useAction } from '~/composables/useAction'
 import { useI18n } from '~/composables/useI18n'
 
 const apiCreateWorker = vi.fn()
+const apiGitInstallations = vi.fn()
 
 const DialogStub = defineComponent({
   props: { open: { type: Boolean, default: false } },
@@ -48,6 +49,10 @@ function workersPageFiles(dir: string): string[] {
 beforeEach(() => {
   useI18n().setLocale('en')
   apiCreateWorker.mockReset()
+  apiGitInstallations.mockReset()
+  apiGitInstallations.mockResolvedValue({
+    installations: [{ installationId: 'ins_1', accountLogin: 'octo', status: 'ACTIVE' }],
+  })
   const activeCell = ref('cell-1')
   const activeTeam = ref('team-1')
   const overlayState = reactive<Record<string, boolean>>({})
@@ -94,6 +99,7 @@ beforeEach(() => {
     }),
     consoleApi: vi.fn(async () => ({ workers: [] })),
     apiCreateWorker,
+    apiGitInstallations,
     apiDeployTemplate: vi.fn(),
     formatCount: (value: number | undefined) => String(value ?? 0),
     formatSampleInterval: (value: number | undefined) => `${value ?? 0}ms`,
@@ -137,7 +143,7 @@ describe('worker create with blocked session storage', () => {
 
     const createButton = wrapper
       .findAll('button')
-      .find((button) => button.text().includes('Create worker'))
+      .find((button) => button.text().includes('Create Worker'))
     expect(createButton).toBeDefined()
     await createButton!.trigger('click')
     await flushPromises()
@@ -175,5 +181,77 @@ describe('worker create with blocked session storage', () => {
     for (const file of files) {
       expect(readFileSync(file, 'utf8'), file).not.toMatch(/\bsessionStorage\s*\./)
     }
+  })
+
+  it('explains that the Git submit stays disabled until a repository is selected', async () => {
+    const wrapper = mount(WorkersPage, {
+      global: {
+        stubs: {
+          UiDialog: DialogStub,
+          UiButton: ButtonStub,
+        },
+      },
+    })
+    await flushPromises()
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text().includes('Create Worker'))!
+      .trigger('click')
+    await flushPromises()
+
+    await wrapper.get('form select').setValue('git')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Select a repository and branch.')
+    const submit = wrapper
+      .findAll('button')
+      .find((button) => button.text().includes('Create and queue'))
+    expect(submit?.attributes('disabled')).toBeDefined()
+  })
+
+  it('shows the worker name format error on blur before the first submit', async () => {
+    const wrapper = mount(WorkersPage, {
+      global: {
+        stubs: {
+          UiDialog: DialogStub,
+          UiButton: ButtonStub,
+        },
+      },
+    })
+    await flushPromises()
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text().includes('Create Worker'))!
+      .trigger('click')
+    await flushPromises()
+
+    const input = wrapper.get('#worker-create-name')
+    await input.setValue('Bad_Name')
+    expect(wrapper.find('#worker-create-name-error').exists()).toBe(false)
+    await input.trigger('blur')
+    expect(wrapper.get('#worker-create-name-error').text()).toContain('Invalid Worker name')
+    expect(apiCreateWorker).not.toHaveBeenCalled()
+  })
+
+  it('does not flag an untouched empty name on blur', async () => {
+    const wrapper = mount(WorkersPage, {
+      global: {
+        stubs: {
+          UiDialog: DialogStub,
+          UiButton: ButtonStub,
+        },
+      },
+    })
+    await flushPromises()
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text().includes('Create Worker'))!
+      .trigger('click')
+    await flushPromises()
+
+    // Leaving the empty field (for example to pick a source) must not insert
+    // an error above the rest of the form and shift what is being clicked.
+    await wrapper.get('#worker-create-name').trigger('blur')
+    expect(wrapper.find('#worker-create-name-error').exists()).toBe(false)
   })
 })

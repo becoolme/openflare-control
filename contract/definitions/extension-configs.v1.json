@@ -1,0 +1,154 @@
+{
+  "schemaVersion": 1,
+  "id": "extension-configs",
+  "version": 1,
+  "owner": "extension-configs",
+  "operations": [
+    {
+      "id": "extension-configs.metadata.get",
+      "method": "GET",
+      "path": "/api/v1/system/extensions/{id}/config/{key}",
+      "owner": "extension-configs",
+      "basis": {
+        "kind": "reviewed-product-contract"
+      },
+      "source": "admin/extensionConfigs.ts#registerExtensionConfigs",
+      "input": [],
+      "evidence": ["apps/plane/src/extensionConfigs.e2e.test.ts"],
+      "description": "Owner/admin metadata read for one opaque extension configuration value. The product API deliberately never returns the value bytes."
+    },
+    {
+      "id": "extension-configs.value.put",
+      "method": "PUT",
+      "path": "/api/v1/system/extensions/{id}/config/{key}",
+      "owner": "extension-configs",
+      "basis": {
+        "kind": "reviewed-product-contract"
+      },
+      "source": "admin/extensionConfigs.ts#registerExtensionConfigs",
+      "input": [],
+      "evidence": ["apps/plane/src/extensionConfigs.e2e.test.ts"],
+      "description": "Owner/admin replacement of at most 64 KiB of opaque bytes. The raw request body is the exact value, its Content-Type is metadata, and revision zero means create-only."
+    },
+    {
+      "id": "extension-configs.value.delete",
+      "method": "DELETE",
+      "path": "/api/v1/system/extensions/{id}/config/{key}",
+      "owner": "extension-configs",
+      "basis": {
+        "kind": "reviewed-product-contract"
+      },
+      "source": "admin/extensionConfigs.ts#registerExtensionConfigs",
+      "input": [],
+      "evidence": ["apps/plane/src/extensionConfigs.e2e.test.ts"],
+      "description": "Owner/admin compare-and-swap deletion of one opaque extension configuration value."
+    },
+    {
+      "id": "extension-configs.internal.get",
+      "method": "GET",
+      "path": "/api/internal/extensions/config",
+      "owner": "extension-configs",
+      "basis": {
+        "kind": "reviewed-product-contract"
+      },
+      "source": "internal/extensionConfigRoutes.ts#registerInternalExtensionConfigRoutes",
+      "input": [],
+      "evidence": [
+        "apps/plane/src/extensionConfigs.e2e.test.ts",
+        "apps/plane/src/extensionApiContract.e2e.test.ts"
+      ],
+      "description": "Extension credential-scoped read of that extension's configuration values. The extension id comes from the bound credential; an optional extensionId query must name the same extension, and values are returned base64-encoded with their metadata."
+    }
+  ],
+  "inputCoverage": [
+    {
+      "operation": "extension-configs.value.put",
+      "method": "PUT",
+      "path": "/api/v1/system/extensions/{id}/config/{key}",
+      "owner": "extension-configs",
+      "basis": {
+        "kind": "reviewed-product-contract"
+      },
+      "io": "query",
+      "fields": ["revision"],
+      "evidence": "apps/plane/src/extensionConfigs.e2e.test.ts proves create-only revision zero, stale-write conflict, successful compare-and-swap replacement and the exact 64 KiB boundary through real HTTP against Postgres."
+    },
+    {
+      "operation": "extension-configs.value.delete",
+      "method": "DELETE",
+      "path": "/api/v1/system/extensions/{id}/config/{key}",
+      "owner": "extension-configs",
+      "basis": {
+        "kind": "reviewed-product-contract"
+      },
+      "io": "query",
+      "fields": ["revision"],
+      "evidence": "apps/plane/src/extensionConfigs.e2e.test.ts proves a stale delete is refused with 409 and the matching revision deletes the row through real HTTP against Postgres."
+    },
+    {
+      "operation": "extension-configs.internal.get",
+      "method": "GET",
+      "path": "/api/internal/extensions/config",
+      "owner": "extension-configs",
+      "basis": {
+        "kind": "reviewed-product-contract"
+      },
+      "io": "query",
+      "fields": ["extensionId"],
+      "evidence": "apps/plane/src/extensionConfigs.e2e.test.ts proves a credential naming another extension in extensionId is refused with 403 and the owning credential reads its own values."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "extension-configs.metadata.get",
+      "method": "GET",
+      "path": "/api/v1/system/extensions/{id}/config/{key}",
+      "owner": "extension-configs",
+      "basis": {
+        "kind": "reviewed-product-contract"
+      },
+      "fields": [
+        "config.contentType",
+        "config.extensionId",
+        "config.key",
+        "config.revision",
+        "config.sizeBytes",
+        "config.sha256",
+        "config.updatedAt",
+        "config.updatedBy"
+      ],
+      "evidence": "apps/plane/src/extensionConfigs.e2e.test.ts reads back every metadata field through the real route and asserts that neither plaintext nor a value field appears in the product API response."
+    },
+    {
+      "operation": "extension-configs.value.put",
+      "method": "PUT",
+      "path": "/api/v1/system/extensions/{id}/config/{key}",
+      "owner": "extension-configs",
+      "basis": {
+        "kind": "reviewed-product-contract"
+      },
+      "fields": [
+        "config.contentType",
+        "config.extensionId",
+        "config.key",
+        "config.revision",
+        "config.sizeBytes",
+        "config.sha256",
+        "config.updatedAt",
+        "config.updatedBy"
+      ],
+      "evidence": "apps/plane/src/extensionConfigs.e2e.test.ts writes binary bytes through the real route, reads back every metadata field and verifies the sealed database bytes decrypt exactly to the uploaded value only on the owning extension's internal channel."
+    },
+    {
+      "operation": "extension-configs.value.delete",
+      "method": "DELETE",
+      "path": "/api/v1/system/extensions/{id}/config/{key}",
+      "owner": "extension-configs",
+      "basis": {
+        "kind": "reviewed-product-contract"
+      },
+      "fields": ["deleted"],
+      "evidence": "apps/plane/src/extensionConfigs.e2e.test.ts asserts the deleted response and verifies that subsequent metadata and owning-extension reads no longer contain the key."
+    }
+  ]
+}

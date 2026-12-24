@@ -12,6 +12,7 @@ import UiBadge from '~/components/ui/Badge.vue'
 import UiButton from '~/components/ui/Button.vue'
 import UiIcon from '~/components/ui/Icon.vue'
 import { ConsoleApiError } from '~/composables/useConsoleApi'
+import { passkeySetupLine } from '~/utils/passkeys'
 
 /* Nuxt auto-imports used bare by these components, wired to the real Vue
  * implementations; the plane edge (`consoleApi`) is mocked per test. */
@@ -31,8 +32,8 @@ vi.mock('~/utils/passkeys', () => ({
   PasskeyRequestError: class PasskeyRequestError extends Error {},
   passkeyErrorMessage: (e: unknown) => (e instanceof Error ? e.message : String(e)),
   passkeyProof: vi.fn(),
-  passkeySetupLine: () => null,
-  passkeySupport: () => ({ ok: true }),
+  passkeySetupLine: vi.fn(() => null),
+  passkeySupport: vi.fn(() => ({ ok: true })),
 }))
 
 const principal = ref<{ kind: string; login: string } | null>({ kind: 'admin', login: 'admin' })
@@ -194,7 +195,7 @@ describe('responsive layouts stack on narrow viewports', () => {
     expect(read.cronPage).toContain('class="sm inline-row cron-status-text"')
     expect(read.cronPage).toContain('class="sm cron-status-text"')
     expect(read.cronPage).toMatch(
-      /\.cron-adhoc-hint,\s*\.cron-status-text \{\s*white-space: normal;\s*overflow-wrap: anywhere;/
+      /\.cron-adhoc-hint,\s*\.cron-adhoc-confirm,\s*\.cron-status-text \{\s*white-space: normal;\s*overflow-wrap: anywhere;/
     )
     expect(read.cronPage).toContain('class="cron-table-wrap"')
     expect(read.cronPage).toMatch(/\.cron-table-wrap \{\s*overflow-x: auto;/)
@@ -490,6 +491,54 @@ describe('SecurityTwoFactor gated form focus', () => {
     expect(wrapper.find('[data-test="mfa-gated"]').exists()).toBe(true)
     const code = wrapper.get('input[name="mfa-gated-code"]').element
     expect(document.activeElement).toBe(code)
+  })
+})
+
+describe('SecurityTwoFactor passkey setup', () => {
+  const mfaStatus = {
+    totp: { enrolled: false, confirmedAt: null, pendingExpiresAt: null },
+    passkeys: { available: false, unavailableReason: 'not_configured', max: 20, items: [] },
+    recoveryCodes: { remaining: 0 },
+  }
+
+  it('shows members a plain message and lets admins expand the origin line', async () => {
+    vi.mocked(passkeySetupLine).mockReturnValue('CONSOLE_PUBLIC_ORIGIN=https://console.example.com')
+    try {
+      api.mockResolvedValue(mfaStatus)
+      principal.value = { kind: 'member', login: 'alice' }
+      const member = mount(SecurityTwoFactor, {
+        global: { components: { UiButton, UiBadge, UiIcon } },
+      })
+      await flushPromises()
+      await nextTick()
+      const memberNotice = member.get('[data-test="passkey-unavailable"]')
+      expect(memberNotice.text()).toContain(
+        'Passkeys are not enabled on this installation. Ask your administrator.'
+      )
+      expect(memberNotice.get('[data-operator-docs-link]').attributes('href')).toBe(
+        'https://docs.openflare.app/guides/console-setup/#passkeys'
+      )
+      expect(memberNotice.find('[data-test="passkey-setup-line"]').exists()).toBe(false)
+      expect(memberNotice.text()).not.toContain('CONSOLE_PUBLIC_ORIGIN')
+      member.unmount()
+
+      principal.value = { kind: 'admin', login: 'admin' }
+      const admin = mount(SecurityTwoFactor, {
+        global: { components: { UiButton, UiBadge, UiIcon } },
+      })
+      await flushPromises()
+      await nextTick()
+      const adminNotice = admin.get('[data-test="passkey-unavailable"]')
+      expect(adminNotice.get('[data-operator-admin-details]').text()).toContain(
+        'CONSOLE_PUBLIC_ORIGIN=https://console.example.com'
+      )
+      expect(adminNotice.get('[data-test="passkey-setup-line"]').text()).toBe(
+        'CONSOLE_PUBLIC_ORIGIN=https://console.example.com'
+      )
+    } finally {
+      vi.mocked(passkeySetupLine).mockReturnValue(null)
+      principal.value = { kind: 'admin', login: 'admin' }
+    }
   })
 })
 

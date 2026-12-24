@@ -12,6 +12,7 @@ describe('analytics engine page', () => {
   const capabilityPending = ref(false)
   const capabilityError = ref<string | null>(null)
   const capabilityValue = ref<Record<string, unknown> | null>({ analyticsEngine: true })
+  const principal = ref<{ kind: 'admin' | 'member'; login: string } | null>(null)
   const refreshCapabilities = vi.fn()
   let declared: { dataset: string; workers: string[] }[] = []
   let declaredFailure: Error | null = null
@@ -23,6 +24,7 @@ describe('analytics engine page', () => {
     capabilityPending.value = false
     capabilityError.value = null
     capabilityValue.value = { analyticsEngine: true }
+    principal.value = null
     refreshCapabilities.mockReset()
     vi.useFakeTimers()
     api.mockReset()
@@ -63,6 +65,7 @@ describe('analytics engine page', () => {
           : api(url, init),
       useCellSelection: () => ({ activeCell }),
       useTeamSelection: () => ({ activeTeam }),
+      useConsoleAuth: () => ({ principal, legacyBasicAuth: ref(false) }),
       useCellCapabilities: () => ({
         caps: capabilityValue,
         pending: capabilityPending,
@@ -108,6 +111,31 @@ describe('analytics engine page', () => {
     expect(page.find('[data-testid="ae-capabilities-loading"]').exists()).toBe(true)
     expect(page.text()).not.toContain('Analytics Engine is not enabled')
     expect(page.find('[data-testid="ae-run"]').exists()).toBe(false)
+  })
+
+  it('shows members a plain message when the cell does not report the capability', async () => {
+    capabilityValue.value = {}
+    principal.value = { kind: 'member', login: 'alice' }
+    const page = mountPage()
+    await flushPromises()
+    const notice = page.get('[data-ae-not-enabled]')
+    expect(notice.text()).toContain(
+      'This feature is not enabled on this installation. Ask your administrator.'
+    )
+    expect(notice.text()).not.toContain('analyticsEngine=true')
+    expect(notice.get('[data-operator-docs-link]').attributes('href')).toBe(
+      'https://docs.openflare.app/guides/console-setup/#analytics-engine'
+    )
+    expect(notice.find('[data-operator-admin-details]').exists()).toBe(false)
+  })
+
+  it('lets an administrator expand the required cell capability', async () => {
+    capabilityValue.value = {}
+    principal.value = { kind: 'admin', login: 'admin' }
+    const page = mountPage()
+    await flushPromises()
+    const notice = page.get('[data-ae-not-enabled]')
+    expect(notice.get('[data-operator-admin-details]').text()).toContain('analyticsEngine=true')
   })
 
   it('shows a capability fetch failure with retry and recovers', async () => {

@@ -161,7 +161,7 @@ describe.skipIf(!run)('console browser e2e: drop-to-deploy', () => {
     await page.locator('[data-upload-submit]').click()
     const result = page.locator('[data-upload-result]')
     await result.waitFor({ timeout: 30_000 })
-    await expect.poll(() => result.locator('[data-upload-status]').innerText(), T).toBe('BUILDING')
+    await expect.poll(() => result.locator('[data-upload-status]').innerText(), T).toBe('Building')
     expect(await result.innerText()).toContain(name)
   }
 

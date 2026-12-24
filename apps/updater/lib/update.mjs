@@ -71,9 +71,11 @@ import { selfRefreshMarkerName } from './selfRefresh.mjs'
 import { isVersionInChannel, versionTrack } from './semver.mjs'
 import { detectConfiguredVersion } from './version.mjs'
 import {
+  automaticRollbackSchemaGate,
   planeSchemaChangedBetweenReleases,
   previousDigestEvidence,
   recordedPreviousVersion,
+  releaseShipsStorageInit,
   schemaMigrationRefusalMessage,
 } from './rollback.mjs'
 
@@ -313,19 +315,6 @@ function validateDeclaredLocations({ envText, envFile, configRoot }) {
         `config root mismatch: updater uses ${configRoot}, but ${envFile} declares OPENFLARE_CONFIG_ROOT=${declaredConfigRoot}; reconcile the installation before updating`
       )
     }
-  }
-}
-
-const STORAGE_INIT_RELATIVE_PATH = join('deploy', 'docker', 'all-in-one', 'storage-init.mjs')
-
-/** Whether the checked-out release ships storage-init (#2000), whose reconcile
- *  hook accepts the state-group config modes. */
-async function releaseShipsStorageInit(repo) {
-  try {
-    return (await lstat(join(repo, STORAGE_INIT_RELATIVE_PATH))).isFile()
-  } catch (error) {
-    if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return false
-    throw error
   }
 }
 
@@ -1054,6 +1043,12 @@ export async function performUpdate(job, store, config) {
   let profiles = []
   let overlays = []
   let composeEnvHostRepo = repoDir
+  const git = (args) =>
+    execTextImpl(
+      'git',
+      ['-c', `safe.directory=${composeEnvHostRepo}`, '-C', composeEnvHostRepo, ...args],
+      { timeoutMs: GIT_OPERATION_TIMEOUT_MS }
+    )
   let previousVersion = null
   let checkoutDone = false
   let updateServices = []
@@ -1066,6 +1061,7 @@ export async function performUpdate(job, store, config) {
   let expectedOfctlSha256 = null
   let backupAgeRecipients
   let pgDumpTimeoutMs
+  let backupFile = null
   let dockerSocketGid
   const digestEvidence = {}
 
@@ -1281,10 +1277,6 @@ export async function performUpdate(job, store, config) {
     // checkout may be owned by another host uid. Git >=2.35 refuses such
     // "dubious ownership" repositories outright; scoping safe.directory to
     // this one path per invocation avoids a global container config mutation.
-    const git = (args) =>
-      execTextImpl('git', ['-c', `safe.directory=${repo}`, '-C', repo, ...args], {
-        timeoutMs: GIT_OPERATION_TIMEOUT_MS,
-      })
     const inside = await git(['rev-parse', '--is-inside-work-tree'])
     if (inside.stdout.trim() !== 'true') {
       throw new UpdateFailed(step, 'deployment directory is not a git checkout')
@@ -1623,10 +1615,7 @@ export async function performUpdate(job, store, config) {
     // streams straight into age, so plaintext never lands on the volume.
     const backupEncrypted = backupAgeRecipients.length > 0
     const pgDumpArgv = composeArgv(['exec', '-T', 'postgres', 'pg_dump', '-U', 'of', 'of_plane'])
-    const backupFile = join(
-      store.backupsDir,
-      `${job.id}-postgres.sql${backupEncrypted ? '.age' : ''}`
-    )
+    backupFile = join(store.backupsDir, `${job.id}-postgres.sql${backupEncrypted ? '.age' : ''}`)
     let dumpBytes
     const dumpStartedAt = Date.now()
     if (backupEncrypted) {
@@ -1642,7 +1631,7 @@ export async function performUpdate(job, store, config) {
       dumpBytes = result?.bytes ?? 0
     } else {
       await log(
-        `backup: WARNING ${AGE_RECIPIENTS_ENV} is not set; writing an unencrypted (0600) dump to updater volume (${backupFile})`
+        `backup: WARNING ${AGE_RECIPIENTS_ENV} is not set; writing an unencrypted (0600) plaintext Postgres dump to updater volume (${backupFile}). Configure a public age recipient with 'ofctl config set ${AGE_RECIPIENTS_ENV} age1...' (or 'ofctl install --reconfigure --backup-age-recipients age1...') so pre-upgrade dumps and system backups are encrypted`
       )
       await execToFileImpl('docker', pgDumpArgv, backupFile, {
         env: composeEnv,
@@ -2097,70 +2086,80 @@ export async function performUpdate(job, store, config) {
     // configuration lives outside the checkout, so the checked-out release's
     // reconcile hook is run again before reconciling containers; this is why
     // that hook must be idempotent and must never rotate secrets. One attempt
-    // only — a rollback loop would be worse than a clear failure. Caveat:
-    // plane schema changes are additive-only by project convention, which is
-    // what makes running the old plane binary on the already-migrated database
-    // usually safe; a release breaking that convention must be called out in
-    // its release notes.
+    // only — a rollback loop would be worse than a clear failure. The plane
+    // schema gate matches the operator-triggered path and fails closed.
     let rollbackNote = 'no rollback needed (nothing was modified yet)'
     if (checkoutDone && previousVersion && compose) {
-      step = 'rollback'
-      await store.transition(job, 'RUNNING', step).catch((transitionError) => {
-        console.error(
-          '[openflare-updater] rollback transition persistence failed (non-fatal):',
-          transitionError instanceof Error ? transitionError.message : transitionError
-        )
+      const schemaGate = await automaticRollbackSchemaGate({
+        git,
+        fromVersion: target,
+        toVersion: previousVersion,
+        jobId: job.id,
+        backupFile,
       })
-      try {
-        const rollback = await restoreRelease({
-          store,
-          job,
-          execTextImpl,
-          compose,
-          composeEnv,
-          hostname,
-          hostRepo: composeEnvHostRepo,
-          envFile,
-          configRoot,
-          previousVersion,
-          updateServices,
-          targetServices,
-          previousDigests: digestEvidence.previous,
-          activeProfiles: profiles,
-          verifyTimeoutMs,
-          pollIntervalMs,
-          planeStabilityWindowMs,
-          sleepImpl,
-        })
-        digestEvidence.rollback = {
-          version: previousVersion,
-          sourceFile: digestEvidence.previous?.file,
-          canonicalRecordRestored: true,
-          restoredAt: new Date().toISOString(),
-        }
-        rollbackState = {
-          targetVersion: previousVersion,
-          verified: true,
-          verifiedServices: rollback.verifiedServices,
-          oneShotServices: rollback.oneShotServices,
-          digestRecordRestored: true,
-          completedAt: new Date().toISOString(),
-        }
-        await persistJobEvidence()
-        rollbackNote = `rollback to ${previousVersion} verified healthy; image digest evidence restored`
-        await store.appendLog(job, `rollback: ${rollbackNote}`)
-      } catch (rollbackError) {
-        const rollbackMessage =
-          rollbackError instanceof Error ? rollbackError.message : String(rollbackError)
-        rollbackState = {
-          targetVersion: previousVersion,
-          verified: false,
-          error: rollbackMessage,
-          failedAt: new Date().toISOString(),
-        }
-        await persistJobEvidence().catch(() => {})
-        rollbackNote = `ROLLBACK FAILED — rollback verification did not complete (${rollbackMessage}); manual intervention required; Postgres backup is in the updater-state volume`
+      if (schemaGate.refused) {
+        rollbackNote = `ROLLBACK REFUSED — ${schemaGate.message}`
         await store.appendLog(job, `rollback: ${rollbackNote}`).catch(() => {})
+      } else {
+        await store.appendLog(job, schemaGate.logLine).catch(() => {})
+        step = 'rollback'
+        await store.transition(job, 'RUNNING', step).catch((transitionError) => {
+          console.error(
+            '[openflare-updater] rollback transition persistence failed (non-fatal):',
+            transitionError instanceof Error ? transitionError.message : transitionError
+          )
+        })
+        try {
+          const rollback = await restoreRelease({
+            store,
+            job,
+            execTextImpl,
+            compose,
+            composeEnv,
+            hostname,
+            hostRepo: composeEnvHostRepo,
+            envFile,
+            configRoot,
+            previousVersion,
+            updateServices,
+            targetServices,
+            previousDigests: digestEvidence.previous,
+            activeProfiles: profiles,
+            verifyTimeoutMs,
+            pollIntervalMs,
+            planeStabilityWindowMs,
+            sleepImpl,
+          })
+          digestEvidence.rollback = {
+            version: previousVersion,
+            sourceFile: digestEvidence.previous?.file,
+            canonicalRecordRestored: true,
+            restoredAt: new Date().toISOString(),
+          }
+          rollbackState = {
+            targetVersion: previousVersion,
+            verified: true,
+            verifiedServices: rollback.verifiedServices,
+            oneShotServices: rollback.oneShotServices,
+            digestRecordRestored: true,
+            completedAt: new Date().toISOString(),
+          }
+          await persistJobEvidence()
+          rollbackNote = `rollback to ${previousVersion} verified healthy; image digest evidence restored`
+          await store.appendLog(job, `rollback: ${rollbackNote}`)
+        } catch (rollbackError) {
+          const rollbackMessage =
+            rollbackError instanceof Error ? rollbackError.message : String(rollbackError)
+          rollbackState = {
+            targetVersion: previousVersion,
+            verified: false,
+            error: rollbackMessage,
+            failedAt: new Date().toISOString(),
+          }
+          await persistJobEvidence().catch(() => {})
+          rollbackNote = `ROLLBACK FAILED — rollback verification did not complete (${rollbackMessage}); manual intervention required; Postgres backup is in the updater-state volume`
+          await store.appendLog(job, `rollback: ${rollbackNote}`).catch(() => {})
+        }
       }
     }
     await store

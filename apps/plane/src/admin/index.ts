@@ -69,12 +69,15 @@ import { registerTrafficRoutes } from '../traffic/routes.js'
 import { registerTeamUsage } from './teamUsage.js'
 import { registerTeams } from './teams.js'
 import { registerWorkers } from './workers.js'
+import { registerWorkerMoves } from './workerMoves.js'
 import { registerGitDeployments } from './gitDeployments.js'
 import { registerVersionPreviews } from './versionPreviews.js'
 import { registerGitHubApps } from './githubApps.js'
 import { registerGitDetectionPreview } from './gitDetectionPreview.js'
 import { registerEdge } from './edge.js'
 import { registerBackups } from './backups.js'
+import { registerExtensionConfigs } from './extensionConfigs.js'
+import { registerInternalExtensionConfigRoutes } from '../internal/extensionConfigRoutes.js'
 import { registerVolumeBackups } from './volumeBackups.js'
 import { registerNotifications } from './notifications.js'
 import { registerLogExports } from './logExports.js'
@@ -93,6 +96,7 @@ import { registerStepUp } from './stepUp.js'
 import { stepUpMiddleware } from '../stepUp/enforce.js'
 import { featureMiddleware, featureRouteVisible, featureVisibilityKey } from '../featureGates.js'
 import { registerSystemAdvisories } from './systemAdvisories.js'
+import { registerInstallation } from './installation.js'
 import { registerWatch } from './watch.js'
 import { registerInstallationUpdate } from './installationUpdate.js'
 import {
@@ -260,6 +264,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerTeams(app, normalizedDeps)
   registerTeamUsage(app, normalizedDeps)
   registerWorkers(app, normalizedDeps)
+  registerWorkerMoves(app, normalizedDeps)
   registerBindingSizes(app, normalizedDeps)
   registerBrowserRun(app, normalizedDeps)
   registerCronRun(app, normalizedDeps)
@@ -310,6 +315,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerRuntimeSettings(app, normalizedDeps)
   registerVolumeBackups(app, normalizedDeps)
   registerBackups(app, normalizedDeps)
+  registerExtensionConfigs(app, normalizedDeps)
   registerApiKeys(app, normalizedDeps)
   registerMemberApiKeys(app, normalizedDeps)
   registerCliAuth(app, normalizedDeps)
@@ -318,9 +324,13 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerAudit(app, normalizedDeps)
   registerStepUp(app, normalizedDeps)
   registerSystemAdvisories(app, normalizedDeps)
+  registerInstallation(app, normalizedDeps)
   registerWatch(app, normalizedDeps)
   registerInstallationUpdate(app)
   registerExtensions(app, normalizedDeps)
+  // After registerExtensions: its /api/internal/extensions/* middleware is the
+  // extension authentication these routes rely on.
+  registerInternalExtensionConfigRoutes(app, normalizedDeps)
   // Machine-readable description of this surface, behind the same /api/v1
   // auth as everything it describes (any master, API-key or member
   // credential may read it). Built lazily from the final route table.

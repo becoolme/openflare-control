@@ -18,6 +18,7 @@ import R2PublicAccessDialog from '~/components/R2PublicAccessDialog.vue'
 import ResourceMetricHistory from '~/components/ResourceMetricHistory.vue'
 import RowMenu from '~/components/RowMenu.vue'
 import TopBar from '~/components/shell/TopBar.vue'
+import UiButton from '~/components/ui/Button.vue'
 import UiDialog from '~/components/ui/Dialog.vue'
 import UiIconButton from '~/components/ui/IconButton.vue'
 import TailPage from '~/pages/observability/tail.vue'
@@ -394,7 +395,17 @@ describe('ResourceMetricHistory keyboard inspection', () => {
     keydown(plot.element, 'ArrowLeft')
     await nextTick()
     expect(w.get('.rh-tip').text()).toContain('30 B')
-    expect(live.text()).toContain('2026-01-01 00:02:00 UTC')
+    // Local wall-clock rendering in the active locale — the chart time-zone
+    // policy is local time, never UTC.
+    const expectedTime = new Intl.DateTimeFormat('en', {
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      second: '2-digit',
+    }).format(base + 2 * 60_000)
+    expect(live.text()).toContain(expectedTime)
     expect(live.text()).toContain('30 B')
     keydown(plot.element, 'ArrowLeft')
     await nextTick()
@@ -563,6 +574,38 @@ describe('ContainerSpecForm custom instance preset', () => {
     await current().trigger('click')
     expect(spec.value.instancePreset).toBe('custom')
     expect(current().attributes('aria-checked')).toBe('true')
+    w.unmount()
+  })
+})
+
+describe('ContainerSpecForm validation rows', () => {
+  it('keeps blur validation attached to a port row when an earlier row is removed', async () => {
+    stubVueAutoImports()
+    const spec = ref(emptySpecDraft())
+    const Host = defineComponent({
+      setup: () => () => h(ContainerSpecForm, { modelValue: spec.value, teamId: null }),
+    })
+    const w = mount(Host, { global: { components: { UiButton } } })
+    await w
+      .findAll('button')
+      .find((button) => button.text().includes('Add port'))!
+      .trigger('click')
+    await flushPromises()
+
+    let rows = w.findAll('[data-port-row]')
+    expect(rows).toHaveLength(2)
+    const secondName = rows[1]!.findAll('input')[0]!
+    await secondName.setValue('BAD NAME')
+    await secondName.trigger('focusout')
+    await flushPromises()
+    expect(rows[1]!.text()).toContain('Port name must be a lowercase DNS label')
+
+    await rows[0]!.find('button').trigger('click')
+    await flushPromises()
+    rows = w.findAll('[data-port-row]')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.text()).toContain('Port name must be a lowercase DNS label')
+    expect(rows[0]!.findAll('input')[0]!.attributes('aria-invalid')).toBe('true')
     w.unmount()
   })
 })
@@ -1000,7 +1043,7 @@ describe('command palette keyboard interaction', () => {
     cellRefs.cells.value = [{ cellId: 'cell-1', status: 'DRAINING' }]
     const draining = mount(TopBar, { attachTo: document.body, props: { crumbs: [] } })
     expect(draining.get('[data-test="cell-status"]').text()).toContain('draining')
-    expect(draining.get('[data-test="cell-status"]').classes()).toContain('err')
+    expect(draining.get('[data-test="cell-status"]').classes()).toContain('warn')
     draining.unmount()
 
     cellRefs.cells.value = [{ cellId: 'cell-1' }]

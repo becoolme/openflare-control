@@ -3,7 +3,8 @@ create table if not exists plane_cells (
   cell_id text primary key,
   cluster_id text not null unique,
   revision bigint not null default 0 check (revision >= 0),
-  capabilities jsonb
+  capabilities jsonb,
+  created_at timestamptz not null default now()
 );
 
 -- Per-cell pull credentials. The plaintext token is returned exactly once by
@@ -92,6 +93,10 @@ create table if not exists plane_installation (
   id text primary key check (id ~ '^inst_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'),
   created_at timestamptz not null default now()
 );
+-- The constant-expression unique index enforces the singleton without a
+-- discriminator column in the wire-visible table shape.
+create unique index if not exists plane_installation_singleton
+  on plane_installation ((true));
 -- The advisory lock serializes concurrent first boots: a bare
 -- `where not exists` insert can produce two different ids when two plane
 -- instances race against a fresh database (the generated ids never conflict,
@@ -670,6 +675,10 @@ alter table plane_workers add column if not exists vars_revision bigint not null
 -- the snapshot renders. Write-side validation lives in the activation
 -- transaction (sum/unique/membership), atomically with publication.
 alter table plane_workers add column if not exists traffic_split jsonb;
+-- Operator-defined labels on a Worker. Plane-only metadata: never included in
+-- cell snapshots or routing. Validation lives in workerLabels.ts; the default
+-- backfills existing rows on upgrade.
+alter table plane_workers add column if not exists labels jsonb not null default '{}'::jsonb;
 -- The legacy plane_workers_project_environment index is dropped by the
 -- projects block below (names are now unique per environment); never recreate it.
 alter table plane_workers alter column compatibility_date set default '2025-01-01';
@@ -779,6 +788,25 @@ alter table plane_publications add column if not exists scoped_worker_env boolea
 -- plane_publication_assets. Rows written before that side table existed start
 -- false, are extracted once by the post-commit backfill, then never expanded again.
 alter table plane_publications add column if not exists assets_indexed boolean not null default false;
+-- Enrollment time was added after cells already existed. Add it nullable first
+-- so existing rows can be backfilled from evidence instead of the ADD COLUMN
+-- default, then enforce the same shape a fresh install gets.
+alter table plane_cells add column if not exists created_at timestamptz;
+-- Approximate enrollment time for cells that predate this column: the earliest
+-- of the first cell token and the first publication, or now() when no evidence
+-- remains. Only null rows are touched, so re-applying the schema preserves
+-- recorded enrollment times.
+update plane_cells c
+   set created_at = coalesce(
+         least(
+           (select min(t.created_at) from plane_cell_tokens t where t.cell_id = c.cell_id),
+           (select min(p.issued_at) from plane_publications p where p.cell_id = c.cell_id)
+         ),
+         now()
+       )
+ where c.created_at is null;
+alter table plane_cells alter column created_at set default now();
+alter table plane_cells alter column created_at set not null;
 create index if not exists plane_publications_legacy_env on plane_publications (cell_id,revision) where not scoped_worker_env;
 create index if not exists plane_publications_applied on plane_publications (cell_id,revision desc) where ack_status='APPLIED';
 create index if not exists plane_publications_cell_rev on plane_publications (cell_id, revision desc);
@@ -2337,6 +2365,40 @@ $$;
 drop trigger if exists plane_worker_placements_immutable on plane_worker_placements;
 create trigger plane_worker_placements_immutable before update or delete on plane_worker_placements
   for each row execute function plane_worker_placements_guard();
+
+-- Worker moves between cells. The move row is the make-before-break
+-- ledger: while it is PENDING the target cell's desired projection includes
+-- the worker (with cron triggers suppressed), and only after the target
+-- acknowledges that revision as APPLIED does cutover change plane_workers
+-- placement and the edge route index. The target re-publishes with cron
+-- triggers enabled and the source drops the worker from desired state.
+-- History rows survive the worker row like placement history.
+create table if not exists plane_worker_moves (
+  move_id text primary key,
+  worker_id text not null,
+  team_id text not null,
+  worker_name text not null,
+  source_cell_id text not null,
+  target_cell_id text not null,
+  state text not null default 'PENDING'
+    check (state in ('PENDING','TARGET_APPLIED','DONE','FAILED')),
+  reason text,
+  idempotency_key text,
+  target_publication_revision bigint,
+  source_publication_revision bigint,
+  actor_kind text,
+  actor_id text,
+  report jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  finished_at timestamptz
+);
+create unique index if not exists plane_worker_moves_one_active
+  on plane_worker_moves (worker_id) where state in ('PENDING','TARGET_APPLIED');
+create unique index if not exists plane_worker_moves_worker_idempotency
+  on plane_worker_moves (worker_id, idempotency_key) where idempotency_key is not null;
+create index if not exists plane_worker_moves_active
+  on plane_worker_moves (state, created_at) where state in ('PENDING','TARGET_APPLIED');
 
 create table if not exists plane_cell_resources (
   cell_id text primary key,
@@ -5807,6 +5869,24 @@ create table if not exists plane_runtime_settings (
   payload text not null
 );
 
+-- Opaque per-extension configuration values. `value` is the ASCII enc:v2
+-- envelope stored in bytea so arbitrary plaintext bytes survive without a
+-- UTF-8 round trip; the secret cipher additionally binds the ciphertext to
+-- the composite (extension_id, key) row coordinates. Values are write-only
+-- over the product API: reads expose metadata, never this column.
+create table if not exists plane_extension_configs (
+  extension_id text not null,
+  key text not null,
+  value bytea not null check (substring(value from 1 for 7) = 'enc:v2:'::bytea),
+  size_bytes integer not null check (size_bytes >= 0 and size_bytes <= 65536),
+  sha256 text not null check (sha256 ~ '^[0-9a-f]{64}$'),
+  content_type text not null,
+  revision integer not null check (revision > 0),
+  updated_by text not null,
+  updated_at timestamptz not null default now(),
+  primary key (extension_id, key)
+);
+
 -- Persisted operator overrides for the control-plane feature registry. The
 -- composite scope key carries installation-wide and team-scoped rows without
 -- migrating rows or relaxing the primary key.
@@ -5969,7 +6049,7 @@ update plane_deploy_hooks h
 -- plane_container_deployments, plane_container_env_snapshots,
 -- plane_container_migrations, plane_publications, plane_secrets_store,
 -- plane_hyperdrives, plane_pg_tenants, plane_registry_credentials and
--- plane_cells (delete). The pull path compares the watermark against its
+-- plane_worker_moves, plane_cells (delete). The pull path compares the watermark against its
 -- in-memory snapshot and recomputes on mismatch, so a new or direct SQL write
 -- path cannot silently serve stale decrypted secrets. The version comes from
 -- a global sequence so deleting and recreating a cell or its dirty row can
@@ -5995,6 +6075,21 @@ begin
   insert into plane_render_inputs_dirty (cell_id, version)
   values (p_cell, nextval('plane_render_inputs_version_seq'))
   on conflict (cell_id) do update set version = excluded.version;
+end
+$$;
+
+create or replace function plane_render_inputs_worker_moves_touch() returns trigger
+language plpgsql as $$
+begin
+  if tg_op in ('UPDATE','DELETE') then
+    perform plane_render_inputs_mark(old.source_cell_id);
+    perform plane_render_inputs_mark(old.target_cell_id);
+  end if;
+  if tg_op in ('INSERT','UPDATE') then
+    perform plane_render_inputs_mark(new.source_cell_id);
+    perform plane_render_inputs_mark(new.target_cell_id);
+  end if;
+  return null;
 end
 $$;
 
@@ -6395,6 +6490,9 @@ begin
 end
 $$;
 
+drop trigger if exists plane_render_inputs_worker_moves on plane_worker_moves;
+create trigger plane_render_inputs_worker_moves after insert or update or delete on plane_worker_moves
+  for each row execute function plane_render_inputs_worker_moves_touch();
 drop trigger if exists plane_render_inputs_workers on plane_workers;
 create trigger plane_render_inputs_workers after insert or update or delete on plane_workers
   for each row execute function plane_render_inputs_cluster_touch();

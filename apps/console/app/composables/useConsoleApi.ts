@@ -34,32 +34,7 @@ import type {
   AppGitSourceInstallation,
   AppGitSourceJobInfo,
 } from '~/utils/appGitSource'
-
-export interface CellPublicTcpCapability {
-  address: string
-  portRange: [number, number]
-}
-
-export interface CellInfo {
-  cellId: string
-  clusterId: string
-  revision: number
-  /** Mostly boolean feature bits; public TCP is the one structured capability. */
-  capabilities: Record<string, boolean | CellPublicTcpCapability> | null
-  /** Last successful authenticated desired-state poll by the cell controller;
-   *  null before the first poll. */
-  lastPollAt: string | null
-  workerCount?: number
-  publicationCount?: number
-  /** Placement lifecycle: ACTIVE accepts new workers, DRAINING refuses them
-   *  (existing workers keep publishing). Absent on servers predating the
-   *  multi-server milestone. */
-  status?: 'ACTIVE' | 'DRAINING'
-  /** Edge-registry entries (`host:port`) the cell-router uses to reach this
-   *  cell's of-host ingress; null when the cell is not wired into the edge. */
-  endpoints?: string[] | null
-  endpointsUpdatedAt?: string | null
-}
+import type { CellInfo } from './cellApiTypes'
 
 export type WorkerInfo = import('~/types/worker').WorkerInfo
 
@@ -1774,7 +1749,7 @@ export interface WorkerDetail {
 interface WorkerDetailState {
   detail: WorkerDetail | null
   pending: boolean
-  error: string | null
+  error: unknown
   notFound: boolean
   /** Generation within this cell/worker scope; stale same-scope reads never commit. */
   seq: number
@@ -1860,7 +1835,7 @@ export function useWorkerDetail(name: Ref<string>) {
       commit({
         detail: null,
         notFound: e instanceof ConsoleApiError && e.status === 404,
-        error: e instanceof Error ? e.message : String(e),
+        error: e,
         pending: false,
       })
     }

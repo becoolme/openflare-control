@@ -384,7 +384,7 @@ function usedLabels(c: RegistryCredential): string[] {
         <tbody>
           <UiSkeletonRows v-if="(pending && !data) || (!team && teamResolving)" :cols="6" :label="t('registryCredentials.loading')" />
           <tr v-else-if="error"
-            ><td colspan="6" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton></td></tr
+            ><td colspan="6" style="padding: 12px 14px"><UiErrorState :error="error" :retry="refresh" /></td></tr
           >
           <tr v-else-if="credentials.length === 0"
             ><td colspan="6" class="muted" style="padding: 18px"
@@ -501,8 +501,7 @@ function usedLabels(c: RegistryCredential): string[] {
             >{{ t('common.cancel') }}</UiButton
           >
           <UiButton
-            variant="primary"
-            style="background: var(--err)"
+            variant="danger"
             :disabled="action.pending.value"
             @click="confirmRemoveCredential"
             >{{

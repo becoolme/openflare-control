@@ -49,7 +49,6 @@ import type {
 import type {
   AppPreviewSettingsInfo,
   BindingInfo,
-  CellInfo,
   ContainerBuildEnvironmentInfo,
   D1DatabaseInfo,
   GitConnectionInfo,
@@ -66,6 +65,7 @@ import type {
   VersionPreviewInfo,
   WorkerInfo,
 } from '~/composables/useConsoleApi'
+import type { CellInfo } from '~/composables/cellApiTypes'
 import type { QueueInfo } from '~/composables/queueApiTypes'
 import type { WorkflowInfo } from '~/composables/workflowApiTypes'
 
@@ -87,8 +87,9 @@ export type ConsoleOpenApiContract = {
   }
   /**
    * The Console narrows `capabilities` to boolean feature bits plus the
-   * structured public TCP pool, while the published fleet response keeps an
-   * open capability record. The Console type is the subset.
+   * structured public TCP pool and Durable Object placement store, while the
+   * published fleet response keeps an open capability record. The Console
+   * type is the subset.
    */
   Cell: {
     consoleType: 'CellInfo'

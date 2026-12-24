@@ -25,6 +25,8 @@ import UiIcon from '~/components/ui/Icon.vue'
 import UiIconButton from '~/components/ui/IconButton.vue'
 import I18nText from '~/components/I18nText.vue'
 import UiSkeletonRows from '~/components/ui/SkeletonRows.vue'
+import UiErrorState from '~/components/ui/ErrorState.vue'
+import UiErrorInline from '~/components/ui/ErrorInline.vue'
 import { useAction } from '~/composables/useAction'
 import {
   backupFailure,
@@ -371,7 +373,15 @@ afterEach(() => vi.unstubAllGlobals())
 const mountIt = (c: Parameters<typeof mount>[0]) =>
   mount(c, {
     global: {
-      components: { UiBanner, UiButton, UiIcon, UiIconButton, I18nText },
+      components: {
+        UiBanner,
+        UiButton,
+        UiErrorState,
+        UiErrorInline,
+        UiIcon,
+        UiIconButton,
+        I18nText,
+      },
       stubs: { teleport: true },
     },
   })
@@ -419,7 +429,15 @@ describe('Backups → Apps', () => {
     api.mockReturnValue(new Promise(() => {}))
     const w = mount(VolumeBackups, {
       global: {
-        components: { UiBanner, UiButton, UiIcon, UiIconButton, UiSkeletonRows },
+        components: {
+          UiBanner,
+          UiButton,
+          UiErrorState,
+          UiErrorInline,
+          UiIcon,
+          UiIconButton,
+          UiSkeletonRows,
+        },
         stubs: { teleport: true },
       },
     })
@@ -1110,7 +1128,7 @@ describe('backups page tabs', () => {
   const page = () =>
     mount(BackupsPage, {
       global: {
-        components: { UiBanner, UiButton, UiIcon, UiIconButton },
+        components: { UiBanner, UiButton, UiErrorState, UiErrorInline, UiIcon, UiIconButton },
         stubs: {
           teleport: true,
           VolumeBackups: defineComponent({ setup: () => () => h('div', { 'data-apps-tab': '' }) }),
@@ -1250,7 +1268,6 @@ describe('backups page tabs', () => {
     const w = page()
     await flushPromises()
 
-    expect(w.text()).toContain('Offsite destinations could not be loaded')
     expect(w.text()).toContain('destination service unavailable')
     expect(w.text()).not.toContain('No offsite destinations')
 
@@ -1427,6 +1444,7 @@ describe('container volumes page', () => {
     expect(rows[0]!.get('[data-backup-last]').text()).toContain('done')
     expect(rows[1]!.get('[data-backup-policy]').text()).toBe('—')
     expect(rows[1]!.get('[data-backup-last]').text()).toBe('never')
+    expect(w.text()).toContain('read-only; volumes are declared when creating the app')
     expect(w.get('[data-backups-link]').attributes('href')).toBe('/backups?tab=apps')
   })
 })

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import I18nText from '~/components/I18nText.vue'
 /**
  * Browser Run control-plane Quick Actions. Execution is truthful end-to-end:
  * the plane enqueues BROWSER_RUN, the cell-controller enters tenant ingress,
@@ -249,8 +250,9 @@ const quickResultLang = computed(() =>
       class="muted"
       style="padding: 12px 16px; font-size: 12.5px"
     >
-      {{ t('browserRun.quick.unsupportedBefore') }} <span class="mono">browserRun</span>
-      {{ t('browserRun.quick.unsupportedAfter') }}
+      <I18nText keypath="browserRun.quick.unsupported">
+        <template #binding><span class="mono">browserRun</span></template>
+      </I18nText>
     </div>
 
     <div
@@ -326,9 +328,11 @@ const quickResultLang = computed(() =>
         ></textarea>
       </label>
       <div class="muted" style="grid-column: 1 / -1; font-size: 12.5px">
-        {{ t('browserRun.quick.provisionedBefore') }} <span class="mono">{{ team }}</span>{{
-          t('browserRun.quick.provisionedAfter')
-        }}
+        <I18nText keypath="browserRun.quick.provisioned" :params="{ team }">
+          <template #team
+            ><span class="mono">{{ team }}</span></template
+          >
+        </I18nText>
       </div>
     </form>
 

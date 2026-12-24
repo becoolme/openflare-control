@@ -1,6 +1,9 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { statusLabel } from '~/utils/statusLabel'
+import { useCopy } from '~/composables/useCopy'
 /** Notification channels: signed webhooks, Slack, Discord, Gotify, Telegram, ntfy,
  *  Pushover, Lark, Mattermost and email, per team or
  *  installation-wide. Events fan out through the plane's outbox with retries;
@@ -11,6 +14,7 @@ definePageMeta({
 })
 
 const { t } = useI18n()
+const { copy } = useCopy()
 
 interface EventType {
   type: string
@@ -329,16 +333,15 @@ async function showDeliveries(channel: Channel) {
   openDeliveries.value = channel.id
 }
 
-const fmtDate = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : '—')
+const fmtDate = (iso: string | null) => (iso ? formatDate(iso) : '—')
 const copied = ref(false)
 async function copySecret(secret: string) {
-  try {
-    await navigator.clipboard.writeText(secret)
-    copied.value = true
-    setTimeout(() => (copied.value = false), 1500)
-  } catch {
-    useToasts().err(t('notifications.copyFailed'))
+  if (!(await copy(secret))) {
+    copied.value = false
+    return
   }
+  copied.value = true
+  setTimeout(() => (copied.value = false), 1500)
 }
 </script>
 
@@ -399,7 +402,11 @@ async function copySecret(secret: string) {
             <option value="pushover">Pushover</option>
             <option value="lark">Lark</option>
             <option value="mattermost">Mattermost</option>
-            <option value="email" :disabled="!smtpConfigured">{{ t('notifications.email') }}{{ !catalog || smtpConfigured ? '' : t('notifications.emailNotConfiguredSuffix') }}</option>
+            <option value="email" :disabled="!smtpConfigured">{{
+              !catalog || smtpConfigured
+                ? t('notifications.email')
+                : t('notifications.emailNotConfigured')
+            }}</option>
           </UiSelect>
         </label>
         <label class="control-field">{{ t('common.name') }}<input v-model="name" required maxlength="80" class="inp" placeholder="ops-alerts"></label>
@@ -447,7 +454,13 @@ async function copySecret(secret: string) {
             <tr>
               <td>
                 <div class="nm" style="font-weight: 500">{{ channel.name }}</div>
-                <div class="sm mono">{{ channel.kind }}{{ channel.enabled ? '' : t('notifications.disabledSuffix') }}</div>
+                <div class="sm">{{
+                  channel.enabled
+                    ? statusLabel('notificationKind', channel.kind).label
+                    : t('notifications.channelDisabled', {
+                        channel: statusLabel('notificationKind', channel.kind).label,
+                      })
+                }}</div>
               </td>
               <td class="sm mono" style="max-width: 260px; word-break: break-all">
                 {{ channel.kind === 'email' ? (channel.recipients ?? []).join(', ') : channel.url }}
@@ -455,7 +468,9 @@ async function copySecret(secret: string) {
               <td class="sm mono" style="max-width: 260px">{{ channel.events.join(' ') || '—' }}</td>
               <td class="sm">
                 <template v-if="channel.lastDelivery">
-                  <span :style="{ color: channel.lastDelivery.status === 'failed' ? 'var(--err)' : undefined }">{{ channel.lastDelivery.status }}</span>
+                  <UiBadge :tone="statusLabel('notificationDelivery', channel.lastDelivery.status).tone" dot>{{
+                    statusLabel('notificationDelivery', channel.lastDelivery.status).label
+                  }}</UiBadge>
                   · {{ fmtDate(channel.lastDelivery.at) }}
                   <div v-if="channel.lastDelivery.error" class="muted" style="font-size: 12px">{{ channel.lastDelivery.error }}</div>
                 </template>
@@ -479,7 +494,11 @@ async function copySecret(secret: string) {
                     <tr v-if="deliveries.length === 0"><td colspan="5" class="muted">{{ t('notifications.noDeliveries') }}</td></tr>
                     <tr v-for="d in deliveries" :key="d.id">
                       <td class="sm mono">{{ d.eventType }}</td>
-                      <td class="sm">{{ d.status }}</td>
+                      <td class="sm">
+                        <UiBadge :tone="statusLabel('notificationDelivery', d.status).tone" dot>{{
+                          statusLabel('notificationDelivery', d.status).label
+                        }}</UiBadge>
+                      </td>
                       <td class="sm">{{ d.attempts }} / {{ d.maxAttempts }}</td>
                       <td class="sm">{{ d.lastError ?? (d.lastStatusCode ? `HTTP ${d.lastStatusCode}` : '—') }}</td>
                       <td class="sm">{{ fmtDate(d.createdAt) }}</td>
@@ -512,8 +531,7 @@ async function copySecret(secret: string) {
             >{{ t('common.cancel') }}</UiButton
           >
           <UiButton
-            variant="primary"
-            style="background: var(--err)"
+            variant="danger"
             :disabled="channelConfirmPending"
             @click="confirmChannelAction"
             >{{ channelConfirmCopy.confirm }}</UiButton

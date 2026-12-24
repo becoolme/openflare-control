@@ -104,7 +104,7 @@ describe('EnvVarsSecrets worker variable guidance', () => {
         vars: [],
         secretKeys: [],
         title: 'Runtime variables',
-        varsHint: 'Available to the worker as env at runtime.',
+        varsHint: 'Available to the Worker as env at runtime.',
         varsNotice:
           'The next CLI deploy replaces plain variables with the vars in the project config (keep_vars is ignored); secrets are kept.',
       },
@@ -112,7 +112,7 @@ describe('EnvVarsSecrets worker variable guidance', () => {
     })
 
     expect(wrapper.text()).toContain('Runtime variables')
-    expect(wrapper.text()).toContain('Available to the worker as env at runtime.')
+    expect(wrapper.text()).toContain('Available to the Worker as env at runtime.')
     expect(wrapper.get('.vars-notice').text()).toContain(
       'The next CLI deploy replaces plain variables with the vars in the project config (keep_vars is ignored); secrets are kept.'
     )

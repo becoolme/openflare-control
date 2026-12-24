@@ -3,6 +3,7 @@ import { paramText } from '~/utils/routeParam'
 import { workerContainersPath } from '~/utils/containers'
 import { bindingSizeLabel, bindingSizeTitle, type BindingSizeInfo } from '~/utils/bindingSize'
 import { useI18n } from '~/composables/useI18n'
+import { statusLabel } from '~/utils/statusLabel'
 
 /** Bindings tab: the active version's resource bindings, linked to each
  * resource's detail page where one exists. */
@@ -21,10 +22,14 @@ const worker = computed(() => detail.value?.worker ?? null)
 
 /* bindings of the active version — falling back to the newest version when
  * nothing is active yet. */
+const versions = computed(() => detail.value?.versions ?? [])
 const bindingVersion = computed(() => {
-  const versions = detail.value?.versions ?? []
-  return versions.find((v) => v.versionId === worker.value?.activeVersionId) ?? versions[0] ?? null
+  return versions.value.find((v) => v.versionId === worker.value?.activeVersionId) ?? versions.value[0] ?? null
 })
+const editBindingsTo = computed(() => ({
+  path: route.path,
+  query: { ...route.query, configure: 'bindings' },
+}))
 const bindings = computed<BindingInfo[]>(() => bindingVersion.value?.bindings ?? [])
 const containerClassNames = computed(() => {
   const declared = bindingVersion.value?.containers
@@ -144,18 +149,38 @@ function resourceLabel(b: BindingInfo): string {
   return b.resourceId
 }
 const permissions = (b: BindingInfo) =>
-  [b.permissionRead !== false ? 'r' : null, b.permissionWrite !== false ? 'w' : null]
-    .filter(Boolean)
-    .join('')
+  statusLabel(
+    'permission',
+    [b.permissionRead !== false ? 'r' : null, b.permissionWrite !== false ? 'w' : null]
+      .filter(Boolean)
+      .join('') || 'none'
+  )
 </script>
 
 <template>
   <UiSkeletonPage v-if="pending && !detail"/>
   <div v-else style="display: flex; flex-direction: column; gap: 16px">
     <section class="card" style="padding: 16px">
-      <div class="ch-h"><span class="t">{{ t('worker.tab.bindings') }}</span><span class="muted" style="font-size: 12.5px">{{ t('worker.bindings.onActiveVersion', { count: bindings.length }) }}</span></div>
+      <div class="ch-h bindings-head">
+        <div class="bindings-title">
+          <span class="t">{{ t('worker.tab.bindings') }}</span>
+          <span v-if="bindingVersion" class="muted" style="font-size: 12.5px">{{ t('worker.bindings.onShownVersion', { count: bindings.length }) }}</span>
+        </div>
+        <div class="bindings-actions">
+          <WorkerVersionContext
+            :version-id="bindingVersion?.versionId ?? null"
+            :active-version-id="worker?.activeVersionId ?? null"
+            :has-saved-version="versions.length > 0"
+            save-effect="optional"
+          />
+          <UiButton variant="secondary" size="sm" :to="editBindingsTo">{{ t('worker.bindings.edit') }}</UiButton>
+        </div>
+      </div>
       <div v-if="lookupsFailed && bindings.length" role="alert" style="color: var(--err); font-size: 12.5px; margin-bottom: 8px">{{ t('worker.bindings.lookupsFailed') }}<UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="retryLookups">{{ t('common.retry') }}</UiButton></div>
-      <div v-if="bindings.length === 0" class="muted" style="font-size: 12.5px">{{ t('worker.bindings.empty') }}</div>
+      <div v-if="bindings.length === 0" class="muted bindings-empty">
+        <span>{{ bindingVersion ? t('worker.bindings.empty') : t('worker.bindings.emptyNoVersion') }}</span>
+        <UiButton variant="secondary" size="sm" :to="editBindingsTo">{{ t('worker.bindings.edit') }}</UiButton>
+      </div>
       <table v-else class="tbl" style="margin-top: 8px">
         <thead><tr><th>{{ t('common.name') }}</th><th>{{ t('worker.bindings.type') }}</th><th>{{ t('worker.bindings.resource') }}</th><th>{{ t('worker.bindings.size') }}</th><th>{{ t('worker.bindings.perms') }}</th></tr></thead>
         <tbody>
@@ -165,7 +190,7 @@ const permissions = (b: BindingInfo) =>
             <td>
               <NuxtLink v-if="linkFor(b)" :to="linkFor(b)!" class="bind-res">{{ resourceLabel(b) }}</NuxtLink>
               <span v-else-if="listStateFor(b) === 'loading'" class="muted inline-row" style="font-size: 12.5px">{{ resourceLabel(b) }} <UiSkeleton width="60px" /></span>
-              <span v-else-if="listStateFor(b) === 'unavailable'" class="muted" style="font-size: 12.5px" :title="listErrorMessageFor(b)">{{ resourceLabel(b) }} — unavailable</span>
+              <span v-else-if="listStateFor(b) === 'unavailable'" class="muted" style="font-size: 12.5px" :title="listErrorMessageFor(b)">{{ resourceLabel(b) }} — {{ t('common.unavailable') }}</span>
               <span v-else class="mono" style="font-size: 12.5px">{{ resourceLabel(b) }}</span>
             </td>
             <td>
@@ -174,7 +199,7 @@ const permissions = (b: BindingInfo) =>
               <span v-else-if="sizesError" class="muted" style="font-size: 12.5px" :title="sizesError.message">{{ t('common.unavailable') }}</span>
               <span v-else class="muted" style="font-size: 12.5px">—</span>
             </td>
-            <td><span class="muted mono" style="font-size: 12px">{{ permissions(b) }}</span></td>
+            <td><UiBadge :tone="permissions(b).tone">{{ permissions(b).label }}</UiBadge></td>
           </tr>
         </tbody>
       </table>
@@ -183,6 +208,27 @@ const permissions = (b: BindingInfo) =>
 </template>
 
 <style scoped>
+.bindings-head {
+  flex-wrap: wrap;
+}
+.bindings-title,
+.bindings-actions,
+.bindings-empty {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.bindings-title {
+  min-width: 0;
+}
+.bindings-actions {
+  justify-content: flex-end;
+  margin-left: auto;
+}
+.bindings-empty {
+  font-size: 12.5px;
+}
 .bind-res {
   color: var(--t1);
   font-size: 13px;

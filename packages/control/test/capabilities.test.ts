@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
   missingCapabilities,
+  normalizeOfCellCapabilities,
   ofCellCapabilitiesSchema,
   requiredCapabilities,
+  doPlacementStoreOf,
+  storageDomainOf,
   OF_CELL_CAPABILITY_KEYS,
   type OfCapabilityNeeds,
 } from '../src/index.js'
@@ -191,5 +194,111 @@ describe('capability requirements', () => {
       missingCapabilities(required, { containers: true, containerRegistryCredentials: true })
     ).toEqual([])
     expect(requiredCapabilities(needs({ containerRegistryCredentialsDeclared: false }))).toEqual([])
+  })
+})
+
+describe('storageDomain capability', () => {
+  const domain = 'a'.repeat(64)
+
+  it('keeps a well-formed fingerprint on the ACK', () => {
+    const parsed = ofCellCapabilitiesSchema.parse({
+      cron: true,
+      assets: true,
+      storageDomain: domain,
+    })
+    expect(parsed.storageDomain).toBe(domain)
+    expect(storageDomainOf(parsed)).toBe(domain)
+  })
+
+  it('accepts an ACK without it (local storage)', () => {
+    const parsed = ofCellCapabilitiesSchema.parse({ cron: true, assets: true })
+    expect(parsed).not.toHaveProperty('storageDomain')
+    expect(storageDomainOf(parsed)).toBeNull()
+  })
+
+  it('rejects a malformed fingerprint like any other known field', () => {
+    for (const bad of [
+      '',
+      'ABCDEF0123456789',
+      'a'.repeat(15),
+      'a'.repeat(65),
+      'zz'.repeat(10),
+      1,
+    ]) {
+      expect(
+        ofCellCapabilitiesSchema.safeParse({ cron: true, assets: true, storageDomain: bad })
+          .success,
+        String(bad)
+      ).toBe(false)
+    }
+  })
+
+  it('survives normalisation of a stored capability object', () => {
+    expect(normalizeOfCellCapabilities({ cron: true, storageDomain: domain })?.storageDomain).toBe(
+      domain
+    )
+    expect(
+      normalizeOfCellCapabilities({ cron: true, storageDomain: 'not-hex' })
+    ).not.toHaveProperty('storageDomain')
+    expect(storageDomainOf({ storageDomain: null })).toBeNull()
+    expect(storageDomainOf(null)).toBeNull()
+  })
+})
+
+describe('doPlacementStore capability', () => {
+  const store = {
+    fingerprint: 'b'.repeat(64),
+    snapshotsEnabled: true,
+    walEnabled: false,
+  }
+
+  it('keeps a well-formed placement-store descriptor on the ACK', () => {
+    const parsed = ofCellCapabilitiesSchema.parse({
+      cron: true,
+      assets: true,
+      doPlacementStore: { ...store, someFutureField: 'ignored' },
+    })
+    expect(parsed.doPlacementStore).toEqual(store)
+    expect(doPlacementStoreOf(parsed)).toEqual(store)
+  })
+
+  it('accepts an ACK without it (local placement)', () => {
+    const parsed = ofCellCapabilitiesSchema.parse({ cron: true, assets: true })
+    expect(parsed).not.toHaveProperty('doPlacementStore')
+    expect(doPlacementStoreOf(parsed)).toBeNull()
+  })
+
+  it('rejects malformed descriptors like any other known field', () => {
+    for (const bad of [
+      {},
+      { ...store, fingerprint: '' },
+      { ...store, fingerprint: 'ABCDEF0123456789' },
+      { ...store, fingerprint: 'b'.repeat(15) },
+      { ...store, fingerprint: 'b'.repeat(65) },
+      { ...store, fingerprint: 'zz'.repeat(10) },
+      { ...store, snapshotsEnabled: 'yes' },
+      { ...store, walEnabled: 0 },
+      'not-an-object',
+    ]) {
+      expect(
+        ofCellCapabilitiesSchema.safeParse({ cron: true, assets: true, doPlacementStore: bad })
+          .success,
+        JSON.stringify(bad)
+      ).toBe(false)
+    }
+  })
+
+  it('survives normalisation of a stored capability object', () => {
+    expect(
+      normalizeOfCellCapabilities({ cron: true, doPlacementStore: store })?.doPlacementStore
+    ).toEqual(store)
+    expect(
+      normalizeOfCellCapabilities({
+        cron: true,
+        doPlacementStore: { ...store, fingerprint: 'not-hex' },
+      })
+    ).not.toHaveProperty('doPlacementStore')
+    expect(doPlacementStoreOf({ doPlacementStore: null })).toBeNull()
+    expect(doPlacementStoreOf(null)).toBeNull()
   })
 })

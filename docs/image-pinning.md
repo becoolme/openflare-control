@@ -309,10 +309,10 @@ for the refresh branch and pull request, and revokes it when the job ends.
 | `node:24-bookworm-slim`                   | `sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202` |
 | `node:26-bookworm-slim`                   | `sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214` |
 | `python:3.10-slim`                        | `sha256:6ff506466f8b1e981719b468cc0023b8ef000b983cdec0eafe119d01f379e31d` |
-| `python:3.11-slim`                        | `sha256:d53230baf257e695b3d3096b8bfe47bb24ebde171eb74b9d3c5164cf017849cf` |
-| `python:3.12-slim`                        | `sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14` |
-| `python:3.13-slim`                        | `sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534` |
-| `python:3.14-slim`                        | `sha256:f184ac0582d6fbb935f7398493e0e2dc0a378afb0ee0ce9fe9cf42529e419f76` |
+| `python:3.11-slim`                        | `sha256:460ebf263e489b10d56154d7e3f4380623a3dbbb28c1c71d49a0a9766864801d` |
+| `python:3.12-slim`                        | `sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76` |
+| `python:3.13-slim`                        | `sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f` |
+| `python:3.14-slim`                        | `sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0` |
 | `python:3.9-slim`                         | `sha256:2d97f6910b16bd338d3060f261f53f144965f755599aab1acda1e13cf1731b1b` |
 
 ## Updating a third-party image pin
@@ -362,6 +362,28 @@ artifact.
 The digest evidence URL remains the canonical GitHub release asset. This is
 intentional: a registry mirror must not become the authority for what the
 release means.
+
+## Worker nodes
+
+`scripts/install-node.sh` applies the same evidence to the cell stack of a
+worker node. Before pulling, it resolves the release tag (`OPENFLARE_IMAGE_TAG`
+from the environment, then the node's persisted `.env`, then the checkout's
+compose default), downloads and sigstore-verifies that release's
+`image-digests.txt` through `scripts/install/node-release-digests.sh` (which
+sources the installer's own `core.sh`, `sigstore.sh` and `compose.sh`), checks
+that its `# tag:` header names the requested release, and writes the node's
+compose project with `openflare-<name>:<tag>@sha256:<digest>` references for
+`openflare-host`, `openflare-cell-controller`, `openflare-provider` and
+`openflare-sql` (`scripts/install-node-pin-images.mjs`). A missing, unsigned,
+mismatched or incomplete record stops the install before the node is touched;
+no first-party image is ever pulled by tag alone. The registry prefix stays
+`${OPENFLARE_REGISTRY:-ghcr.io/becoolme}`, so a mirror that copies manifests
+unchanged keeps working. A node install runs from an arbitrary checkout, so
+the evidence is not bound to the checkout commit there; the image digests are
+what the node consumes. Upgrading a node means re-running the installer with
+the new tag. The verifier knobs and the
+`OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS=1` escape hatch below apply unchanged
+(the hatch skips the signature check, never the digest pin).
 
 ## Signature verification
 

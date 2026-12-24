@@ -14,6 +14,7 @@ export interface WorkerInfo {
   compatibilityDate: string
   statusReason: string | null
   deployedAt: string | null
+  labels?: Record<string, string>
   /** Gradual deployment: weighted versions sharing traffic; null/absent in
    *  the single-active-version model. */
   trafficSplit?: { versionId: string; percentage: number }[] | null

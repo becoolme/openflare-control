@@ -13,6 +13,7 @@ import { cellCapabilityMissingError } from '../capabilityMissing.js'
 import { evaluateCellVersionGate, planeReleaseVersion } from '../cellVersionGate.js'
 import { deleteBatched, RETENTION_DELETE_BATCH_SIZE } from '../retentionBatch.js'
 import { validateCellEndpoints } from '../cellEndpoints.js'
+import { cellLiveness } from '../metrics/cellLiveness.js'
 import { appendPlaneEvent } from '../planeEvents.js'
 import {
   type AdminDeps,
@@ -26,6 +27,7 @@ import {
   readJson,
   requireMasterToken,
   rows,
+  s,
   withTransaction,
 } from './context.js'
 
@@ -125,10 +127,20 @@ function decorateCell(
 }
 
 export function registerCells(app: Hono, deps: AdminDeps): void {
+  const livenessFields = (cell: string, now: number) => {
+    const liveness = cellLiveness(deps.metrics, cell, now, deps.alertConfig?.cellSilentPeriods)
+    return {
+      health: liveness.health,
+      lastHeartbeatAt:
+        liveness.lastHeartbeatMs === null ? null : new Date(liveness.lastHeartbeatMs).toISOString(),
+    }
+  }
+
   app.get('/api/v1/cells', async (c) => {
     const list = await rows(
       deps,
-      `select c.cell_id, c.cluster_id, c.revision, c.capabilities, c.status, c.last_poll_at,
+      `select c.cell_id, c.cluster_id, c.revision, c.capabilities, c.status, c.created_at,
+              c.last_poll_at,
               e.endpoints, e.updated_at as endpoints_updated_at,
               (select count(*)::int from plane_workers w where w.cluster_id=c.cell_id) as workers,
               (select max(revision) from plane_publications p where p.cell_id=c.cell_id) as latest_revision
@@ -141,12 +153,14 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
       deps,
       list.map((row) => String(row.cell_id))
     )
+    const now = Date.now()
     return c.json({
       data: {
         planeVersion,
-        cells: list.map((row) =>
-          decorateCell(mapCell(row), upgrades.get(String(row.cell_id)) ?? null, planeVersion)
-        ),
+        cells: list.map((row) => ({
+          ...decorateCell(mapCell(row), upgrades.get(String(row.cell_id)) ?? null, planeVersion),
+          ...livenessFields(s(row.cell_id), now),
+        })),
       },
     })
   })
@@ -290,6 +304,7 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
     return c.json({
       data: {
         ...decorateCell(mappedCell, upgrades.get(cell) ?? null, planeVersion),
+        ...livenessFields(cell, Date.now()),
         latestPublication: latest ?? null,
       },
     })
