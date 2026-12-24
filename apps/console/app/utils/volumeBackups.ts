@@ -1,3 +1,5 @@
+import { translate } from '~/composables/useI18n'
+
 // Container volume backups (Backups → Apps): wire types from
 // /api/v1/backups/volumes* and pure helpers the page and tests share.
 
@@ -96,44 +98,32 @@ const pad = (n: number) => String(n).padStart(2, '0')
 
 export type MessageTranslator = (key: string, params?: Record<string, string | number>) => string
 
+const english: MessageTranslator = (key, params) => translate('en', key, params)
+
 /** One-line policy summary for the table: "every 6h · keep 7 / 30d". */
 export function policySummary(policy: VolumeBackupPolicy | null, t?: MessageTranslator): string {
-  if (!policy) return t ? t('volumeBackups.policy.none') : 'No policy'
-  if (!policy.enabled) return t ? t('volumeBackups.policy.disabled') : 'Disabled'
+  const tr = t ?? english
+  if (!policy) return tr('volumeBackups.policy.none')
+  if (!policy.enabled) return tr('volumeBackups.policy.disabled')
   const cadence =
     policy.dailyAtUtc != null
-      ? t
-        ? t('volumeBackups.policy.daily', { time: `${pad(policy.dailyAtUtc)}:00` })
-        : `daily ${pad(policy.dailyAtUtc)}:00 UTC`
-      : t
-        ? t('volumeBackups.policy.interval', { hours: policy.intervalHours ?? '' })
-        : `every ${policy.intervalHours}h`
+      ? tr('volumeBackups.policy.daily', { time: `${pad(policy.dailyAtUtc)}:00` })
+      : tr('volumeBackups.policy.interval', { hours: policy.intervalHours ?? '' })
   const keep =
     policy.retentionDays > 0
-      ? t
-        ? t('volumeBackups.policy.keepDays', {
-            count: policy.retentionCount,
-            days: policy.retentionDays,
-          })
-        : `keep ${policy.retentionCount} / ${policy.retentionDays}d`
-      : t
-        ? t('volumeBackups.policy.keep', { count: policy.retentionCount })
-        : `keep ${policy.retentionCount}`
+      ? tr('volumeBackups.policy.keepDays', {
+          count: policy.retentionCount,
+          days: policy.retentionDays,
+        })
+      : tr('volumeBackups.policy.keep', { count: policy.retentionCount })
   const gate = policy.beforeDeploy
-    ? t
-      ? t(
-          policy.beforeDeployMode === 'image-major'
-            ? 'volumeBackups.policy.summary.beforeMajor'
-            : 'volumeBackups.policy.summary.beforeDeploy'
-        )
-      : `backup before ${policy.beforeDeployMode === 'image-major' ? 'major upgrades' : 'deploys'}`
+    ? tr(
+        policy.beforeDeployMode === 'image-major'
+          ? 'volumeBackups.policy.summary.beforeMajor'
+          : 'volumeBackups.policy.summary.beforeDeploy'
+      )
     : ''
-  const stops = policy.stopContainer
-    ? t
-      ? t('volumeBackups.policy.stopsContainer')
-      : 'stops container'
-    : ''
-  if (!t) return [cadence, keep, stops, gate].filter(Boolean).join(' · ')
+  const stops = policy.stopContainer ? tr('volumeBackups.policy.stopsContainer') : ''
   const key =
     stops && gate
       ? 'volumeBackups.policy.summaryStopsGate'
@@ -142,7 +132,7 @@ export function policySummary(policy: VolumeBackupPolicy | null, t?: MessageTran
         : gate
           ? 'volumeBackups.policy.summaryGate'
           : 'volumeBackups.policy.summaryBase'
-  return t(key, { cadence, keep, stops, gate })
+  return tr(key, { cadence, keep, stops, gate })
 }
 
 /** Why a volume cannot be backed up right now, or null when it can. */
@@ -151,13 +141,12 @@ export function unavailableReason(
   readiness: VolumeBackupReadiness | null,
   t?: MessageTranslator
 ): string | null {
-  if (v.deleted) return t ? t('volumeBackups.unavailable.deleted') : 'Volume deleted'
-  if (!v.capability)
-    return t ? t('volumeBackups.unavailable.capability') : 'Cell does not support volume backups'
-  if (readiness && !readiness.encryption)
-    return t ? t('volumeBackups.unavailable.encryption') : 'No age recipients configured'
+  const tr = t ?? english
+  if (v.deleted) return tr('volumeBackups.unavailable.deleted')
+  if (!v.capability) return tr('volumeBackups.unavailable.capability')
+  if (readiness && !readiness.encryption) return tr('volumeBackups.unavailable.encryption')
   if (readiness && readiness.destinations.length === 0)
-    return t ? t('volumeBackups.unavailable.destination') : 'No S3 destination'
+    return tr('volumeBackups.unavailable.destination')
   return null
 }
 
@@ -221,53 +210,32 @@ export function policyPayload(
 ): ValidationResult<Record<string, unknown>, PolicyFieldErrorKey> {
   const errors: string[] = []
   const fieldErrors: FieldErrors<PolicyFieldErrorKey> = {}
-  const text = (key: string, fallback: string) => (t ? t(key) : fallback)
-  if (volumeIds.length === 0)
-    errors.push(text('volumeBackups.error.selectVolume', 'Select at least one volume.'))
+  const text = (key: string) => (t ?? english)(key)
+  if (volumeIds.length === 0) errors.push(text('volumeBackups.error.selectVolume'))
   if (
     form.cadence === 'interval' &&
     !(int(form.intervalHours) && form.intervalHours >= 1 && form.intervalHours <= 720)
   ) {
-    fieldError(
-      fieldErrors,
-      errors,
-      'intervalHours',
-      text('volumeBackups.error.intervalHours', 'Interval must be 1–720 hours.')
-    )
+    fieldError(fieldErrors, errors, 'intervalHours', text('volumeBackups.error.intervalHours'))
   }
   if (
     form.cadence === 'daily' &&
     !(int(form.dailyAtUtc) && form.dailyAtUtc >= 0 && form.dailyAtUtc <= 23)
   ) {
-    fieldError(
-      fieldErrors,
-      errors,
-      'dailyAtUtc',
-      text('volumeBackups.error.dailyHour', 'Daily hour must be 0–23 (UTC).')
-    )
+    fieldError(fieldErrors, errors, 'dailyAtUtc', text('volumeBackups.error.dailyHour'))
   }
   if (!(int(form.retentionCount) && form.retentionCount >= 1 && form.retentionCount <= 1000)) {
-    fieldError(
-      fieldErrors,
-      errors,
-      'retentionCount',
-      text('volumeBackups.error.retentionCount', 'Keep count must be 1–1000.')
-    )
+    fieldError(fieldErrors, errors, 'retentionCount', text('volumeBackups.error.retentionCount'))
   }
   if (!(int(form.retentionDays) && form.retentionDays >= 0 && form.retentionDays <= 3650)) {
-    fieldError(
-      fieldErrors,
-      errors,
-      'retentionDays',
-      text('volumeBackups.error.retentionDays', 'Keep days must be 0–3650 (0 = no age limit).')
-    )
+    fieldError(fieldErrors, errors, 'retentionDays', text('volumeBackups.error.retentionDays'))
   }
   if (form.beforeDeployMode !== 'always' && form.beforeDeployMode !== 'image-major') {
     fieldError(
       fieldErrors,
       errors,
       'beforeDeployMode',
-      text('volumeBackups.error.beforeDeployMode', 'Choose when a backup runs before a deploy.')
+      text('volumeBackups.error.beforeDeployMode')
     )
   }
   if (errors.length) return { body: null, errors, fieldErrors }
@@ -439,7 +407,7 @@ export function settingsPayload(
 ): ValidationResult<Record<string, number | null>, SettingsFieldErrorKey> {
   const errors: string[] = []
   const fieldErrors: FieldErrors<SettingsFieldErrorKey> = {}
-  const text = (key: string, fallback: string) => (t ? t(key) : fallback)
+  const text = (key: string) => (t ?? english)(key)
   const check = (
     field: SettingsFieldErrorKey,
     v: Blankable,
@@ -458,24 +426,21 @@ export function settingsPayload(
       form.scheduleHours,
       0,
       720,
-      text(
-        'backupSettings.error.scheduleHours',
-        'Interval must be 0–720 hours (0 turns scheduled backups off).'
-      )
+      text('backupSettings.error.scheduleHours')
     ),
     retentionCount: check(
       'retentionCount',
       form.retentionCount,
       1,
       1000,
-      text('backupSettings.error.retentionCount', 'Keep count must be 1–1000.')
+      text('backupSettings.error.retentionCount')
     ),
     retentionDays: check(
       'retentionDays',
       form.retentionDays,
       0,
       3650,
-      text('backupSettings.error.retentionDays', 'Keep days must be 0–3650 (0 = no age limit).')
+      text('backupSettings.error.retentionDays')
     ),
   }
   return errors.length ? { body: null, errors, fieldErrors } : { body, errors: [], fieldErrors: {} }

@@ -209,7 +209,7 @@ async function submitDeploy(deploy: boolean) {
   const r = await action.run(
     async () => {
       const assetConfig = await assetDirectory.value?.prepare()
-      if (generation !== editorGeneration || !deployOpen.value) throw new Error('Deployment canceled')
+      if (generation !== editorGeneration || !deployOpen.value) throw new Error(t('workerSettings.deploymentCanceled'))
       return apiDeploySource(cell, w.teamId, w.name, {
         compatibilityDate: currentConfig.value.compatibilityDate as string | undefined,
         ...configEdits.value,

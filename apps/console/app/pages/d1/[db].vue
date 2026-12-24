@@ -26,6 +26,7 @@ import {
   type D1Statement,
 } from '~/utils/d1'
 import { d1HistoryKey, legacyD1HistoryKey } from '~/utils/d1History'
+import { createRowKeyer } from '~/utils/rowKeys'
 import { inspectD1SqlSafety, type D1DestructiveKind } from '~/utils/d1SqlSafety'
 import { parseTimeTravelOutcome } from '~/utils/d1TimeTravel'
 
@@ -37,6 +38,7 @@ definePageMeta({
 })
 const { t, plural } = useI18n()
 const { copy } = useCopy()
+const rowKey = createRowKeyer()
 const route = useRoute()
 const dbName = computed(() => String((route.params as { db?: string }).db))
 const { activeCell, resolving: cellResolving } = useCellSelection()
@@ -869,13 +871,13 @@ watch(activeCell, () => {
             ></span
           >
           <div style="flex: 1"></div>
-          <a class="lnk" v-if="lastRawResult" href="#" style="font-size: 12px" @click.prevent="openRawResult">{{ t('d1db.rawJson') }}</a>
+          <button type="button" class="lnk" v-if="lastRawResult" style="font-size: 12px" @click="openRawResult">{{ t('d1db.rawJson') }}</button>
           <UiButton variant="secondary" size="sm" :aria-expanded="historyOpen" @click="historyOpen = !historyOpen">{{ t('d1db.history') }}<span class="dim" style="margin-left: 4px">{{ history.length }}</span></UiButton>
         </div>
         <div v-if="historyOpen" class="d1-hist" role="list" :aria-label="t('d1db.queryHistory')">
           <div v-if="history.length === 0" class="muted" style="padding: 10px; font-size: 12.5px">{{ t('d1db.noQueries') }}</div>
           <button v-for="(h, i) in history" :key="i" type="button" role="listitem" class="mono d1-hist-i" :title="h" @click="pickHistory(h)">{{ h }}</button>
-          <div v-if="history.length" style="padding: 6px 10px; text-align: right"><a class="lnk" href="#" style="font-size: 12px" @click.prevent="clearHistory">{{ t('d1db.clearHistory') }}</a></div>
+          <div v-if="history.length" style="padding: 6px 10px; text-align: right"><button type="button" class="lnk" style="font-size: 12px" @click="clearHistory">{{ t('d1db.clearHistory') }}</button></div>
         </div>
         <div v-if="submittedNotice" role="status" style="font-size: 12.5px; color: var(--t2)">{{ submittedNotice }}</div>
         <UiErrorInline v-if="queryError" :error="queryError" />
@@ -1034,7 +1036,7 @@ watch(activeCell, () => {
         <div class="dlg-field">
           {{ t('d1db.columns') }}
           <div style="color: var(--t3); font-size: 11.5px; display: grid; grid-template-columns: minmax(0, 1fr) 110px 52px 64px 28px; gap: 6px"><span>{{ t('d1db.column') }}</span><span>{{ t('d1db.type') }}</span><span>{{ t('d1db.pk') }}</span><span>{{ t('d1db.notNull') }}</span><span></span></div>
-          <div v-for="(col, i) in createCols" :key="i" style="display: grid; grid-template-columns: minmax(0, 1fr) 110px 52px 64px 28px; gap: 6px; align-items: center">
+          <div v-for="(col, i) in createCols" :key="rowKey(col)" style="display: grid; grid-template-columns: minmax(0, 1fr) 110px 52px 64px 28px; gap: 6px; align-items: center">
             <input v-model="col.name" class="inp mono" placeholder="name" :aria-label="t('d1db.columnNameAria', { index: i + 1 })" />
             <UiSelect v-model="col.type" class="mono" :aria-label="t('d1db.columnTypeAria', { index: i + 1 })">
               <option>INTEGER</option><option>TEXT</option><option>REAL</option><option>BLOB</option>

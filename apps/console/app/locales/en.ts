@@ -1599,6 +1599,8 @@ export const en = {
   'kv.open': 'Open namespace',
   'kv.delete': 'Delete namespace',
 
+  'kv.filteredCount': '{filtered} of {total}',
+
   'r2.title': 'R2 buckets',
   'r2.subtitle': 'S3-compatible object storage bound with [[r2_buckets]].',
   'r2.create': 'Create bucket',
@@ -1664,6 +1666,11 @@ export const en = {
   'queues.nameHint': 'Lowercase letters, digits and dashes.',
   'queues.createFailed': 'Create failed — the name may already exist in this team.',
   'queues.deleteTitle': 'Delete {name}?',
+
+  'queues.created': 'queue created',
+  'queues.deleted': 'queue deleted',
+  'queues.open': 'Open',
+  'queues.filteredCount': '{filtered} of {total}',
 
   'doUsage.title': 'Durable Object usage',
   'doUsage.aria.metrics': 'Durable Object usage metrics',
@@ -2309,6 +2316,39 @@ export const en = {
   'runtimeSettings.discard': 'Discard',
   'runtimeSettings.save': 'Save',
   'runtimeSettings.saved': 'Settings saved',
+  'runtimeSettings.range': 'Allowed range: {min}–{max}{unit}',
+  'runtimeSettings.help.smtp.enabled':
+    'Send alert and notification email through this SMTP server.',
+  'runtimeSettings.help.smtp.host':
+    'SMTP server hostname. Use a host reachable from the control plane.',
+  'runtimeSettings.help.smtp.port': 'SMTP server port. Common values are 25, 465, and 587.',
+  'runtimeSettings.help.smtp.from': 'Envelope and header sender shown in outgoing mail.',
+  'runtimeSettings.help.smtp.user':
+    'SMTP authentication username. Leave blank for unauthenticated relays.',
+  'runtimeSettings.help.smtp.pass':
+    'SMTP authentication password. Leave blank when no password is needed or to keep the saved password.',
+  'runtimeSettings.help.smtp.secure': 'Use implicit TLS from the initial connection.',
+  'runtimeSettings.help.smtp.requireTls':
+    'Require STARTTLS before authenticating when implicit TLS is off.',
+  'runtimeSettings.help.privacy.clientIpMode':
+    'Choose whether request logs keep full client addresses, truncated addresses, or none.',
+  'runtimeSettings.help.privacy.requestBodyMode':
+    'Choose whether request logs may include request bodies.',
+  'runtimeSettings.help.alerts.ratio':
+    'Alert when usage stays above this fraction for the configured duration.',
+  'runtimeSettings.help.alerts.duration':
+    'How long the threshold must be exceeded before the alert fires.',
+  'runtimeSettings.help.alerts.cellSilentPeriods':
+    'Alert after this many consecutive missed cell reports.',
+  'runtimeSettings.help.alerts.certExpiry': 'Warn this many days before a certificate expires.',
+  'runtimeSettings.help.retention.time': 'How long this data is kept before cleanup deletes it.',
+  'runtimeSettings.help.retention.count':
+    'How many recent entries are kept before cleanup deletes older ones.',
+  'runtimeSettings.help.metrics.retention':
+    'How long this metrics resolution is kept before cleanup deletes it.',
+  'runtimeSettings.help.sessions.idle': 'End a console session after this much inactivity.',
+  'runtimeSettings.help.sessions.absolute':
+    'End a console session after this much total time, even while active.',
 
   'r2PublicAccess.title': 'Public access',
   'r2PublicAccess.enabled': 'Public access enabled',
@@ -3494,6 +3534,8 @@ export const en = {
   'hosts.disk': 'disk',
   'hosts.diskPerMount': 'Disk (per mount)',
 
+  'hosts.cpu': 'CPU',
+
   'doList.eyebrow': 'Storage & Databases',
   'doList.title': 'Durable Objects',
   'doList.subtitle': 'Declare and migrate classes in Worker settings.',
@@ -3784,6 +3826,8 @@ export const en = {
   'worker.cron.phase.expired': 'expired',
   'worker.cron.phase.pending': 'pending',
 
+  'worker.cron.run.outcome.ok': 'ok',
+
   'worker.domains.invalidHostname': 'Enter a valid hostname like api.example.com',
   'worker.domains.attached': 'hostname {hostname} attached',
   'worker.domains.challengeRenewed': 'challenge renewed for {hostname}',
@@ -4058,6 +4102,10 @@ export const en = {
   'appBuildDetection.effectivePort': 'port {port}',
   'appBuildDetection.overrideApplied': 'override applied at build',
   'appBuildDetection.evidence': 'Evidence',
+  'appDetail.group.overview': 'Overview',
+  'appDetail.group.deploy': 'Deploy',
+  'appDetail.group.configure': 'Configure',
+  'appDetail.group.observe': 'Observe',
   'appDetail.tab.overview': 'Overview',
   'appDetail.tab.deployments': 'Deployments',
   'appDetail.tab.variables': 'Variables',
@@ -4705,7 +4753,7 @@ export const en = {
   'appsNew.checkingBuildAvailability': 'Checking image build availability…',
   'appsNew.githubBuildsDisabled': 'GitHub imports are unavailable until image builds are enabled.',
   'appsNew.uploadDropHint':
-    'Drop a project folder, a {zip} or a {tarGz}: the console packs the build context, uploads it with progress and shows the build logs. Larger projects can use the CLI command below.',
+    'Drop a project folder, a {zip} or a {tarGz}: the console packs the build context, uploads it with progress and shows the build logs.',
   'appsNew.uploadsClosedUntilKnown': 'Uploads stay closed until availability is known.',
   'appsNew.uploadRunsAgainst': 'Runs against cell {cell} and team {team}.',
   'appsNew.openUploadPanel': 'Open the upload panel',
@@ -4765,12 +4813,12 @@ export const en = {
   'appsNew.catalogStatusFilterAria': 'Catalog status filter',
   'appsNew.allTemplates': 'All templates',
   'appsNew.status.deployable': 'Deployable',
-  'appsNew.statusFilter.compatibleCurrent': 'Compatible current',
-  'appsNew.status.cellGap': 'Cell gap',
-  'appsNew.status.platformGap': 'Platform gap',
-  'appsNew.status.networkUnsupported': 'Network unsupported',
-  'appsNew.status.hostAccessRequired': 'Host access required',
-  'appsNew.status.invalidUpstream': 'Invalid upstream',
+  'appsNew.statusFilter.compatibleCurrent': 'Compatible with this platform',
+  'appsNew.status.cellGap': 'Not supported on this cell',
+  'appsNew.status.platformGap': 'Not available on this platform',
+  'appsNew.status.networkUnsupported': 'Networking not supported',
+  'appsNew.status.hostAccessRequired': 'Requires host access',
+  'appsNew.status.invalidUpstream': 'Invalid catalog entry',
   'appsNew.loadingCatalog': 'Loading catalog…',
   'appsNew.catalogUnsupported': 'This plane does not serve an application catalog.',
   'appsNew.catalogUnavailable': 'The app catalog is unavailable.',
@@ -4863,6 +4911,7 @@ export const en = {
   'appsNew.volumeReadOnlyAria': 'Volume {index} read-only',
   'appsNew.addVolume': 'Add volume',
   'appsNew.selectCellTeamFirst': 'Select a cell and team first, then create the app.',
+  'appsNew.resolvingCellTeam': 'Checking the selected cell and team…',
   'appsNew.createApp': 'Create app',
   'appsNew.requestFailed': 'request failed',
   'appsNew.chooseTemplate': 'Choose a template.',
@@ -4988,6 +5037,31 @@ export const en = {
   'workerVersionDiff.change': 'Change',
   'workerVersionDiff.summary': 'Summary',
   'workerVersionDiff.rawValues': '{label}: raw values',
+  'deployments.rolloutFailure.superseded.title': 'Superseded',
+  'deployments.rolloutFailure.superseded.detail':
+    'A newer publication replaced this revision before it was applied.',
+  'deployments.rolloutFailure.superseded.next':
+    'No action is needed; the newer revision is the current rollout.',
+  'deployments.rolloutFailure.rejected.title': 'Rollout rejected',
+  'deployments.rolloutFailure.rejected.detail': 'The cell rejected this revision.',
+  'deployments.rolloutFailure.rejected.next':
+    'Review the cell-reported error, then redeploy or activate the previous version.',
+  'deployments.rolloutFailure.partial.title': 'Rollout partially applied',
+  'deployments.rolloutFailure.partial.detail':
+    'Some tenants applied the revision and some did not.',
+  'deployments.rolloutFailure.partial.next': 'Check the failed tenant detail before retrying.',
+  'deployments.rolloutFailure.pending.title': 'Rollout pending',
+  'deployments.rolloutFailure.pending.detail':
+    'The cell has not pulled or acknowledged this publication yet.',
+  'deployments.rolloutFailure.pending.next':
+    'Wait for the cell to pull and apply the snapshot; check the cell logs if it stays pending.',
+  'deployments.rolloutFailure.expired.title': 'Rollout expired',
+  'deployments.rolloutFailure.expired.detail':
+    'The cell did not acknowledge this publication before it expired.',
+  'deployments.rolloutFailure.expired.next':
+    'Check the cell connection and logs, then retry the deployment or activation.',
+  'deployments.rolloutFailure.notApplied': 'The cell has not applied this revision yet.',
+  'deployments.rolloutFailure.noReason': 'The cell reported a rollout failure without a reason.',
   'versionDiff.none': 'none',
   'versionDiff.yes': 'yes',
   'versionDiff.no': 'no',
@@ -6784,6 +6858,7 @@ export const en = {
   'extensionConfig.failed': 'Configuration upload failed (status {status}).',
   'appVolumes.title': 'Volumes',
   'appVolumes.retainedHint': 'kept when the app is deleted unless you purge them',
+  'appVolumes.readOnlyHint': 'read-only; volumes are declared when creating the app',
   'appVolumes.manageBackups': 'Manage backups →',
   'appVolumes.col.name': 'Name',
   'appVolumes.col.mountPath': 'Mount path',
@@ -6945,6 +7020,8 @@ export const en = {
     'Stable discovery returns to strict {version} releases only. A deployment currently pinned to an rc build becomes a manual-update deployment rather than being crossed back automatically.',
   'settings.edgeBody':
     'The wildcard DNS record for {wildcard} is rewritten at Cloudflare automatically, and the edge re-renders its client-IP trust chain to match. Tenant traffic sees a brief interruption while the runtime restarts.',
+  'settings.edgeTlsModeFull': 'Full',
+  'settings.edgeTlsModeFullStrict': 'Full (strict)',
   'settings.edgePreflight':
     "Required preflight: the zone's SSL/TLS encryption mode at Cloudflare must be {mode} or {strict}. On Flexible, Cloudflare connects to this host over plain HTTP and the edge's HTTPS redirect loops forever — all hostnames break. Check SSL/TLS → Overview in the Cloudflare dashboard before confirming.",
   'settings.scaleBody':

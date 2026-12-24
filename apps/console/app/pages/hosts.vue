@@ -61,7 +61,7 @@ const of = (metric: string): MetricSeries[] =>
 const lines = (metric: string, label: (s: MetricSeries) => string) =>
   of(metric).map((s) => ({ label: label(s), points: s.points }))
 
-const cpu = computed(() => lines('cpu_usage_ratio', () => 'CPU'))
+const cpu = computed(() => lines('cpu_usage_ratio', () => t('hosts.cpu')))
 const memory = computed(() => lines('mem_used_ratio', () => t('hosts.memory')))
 const disk = computed(() => lines('disk_used_ratio', (s) => s.labels.mount ?? t('hosts.disk')))
 const percent = (v: number) => `${(v * 100).toFixed(1)}%`
@@ -118,7 +118,7 @@ const percent = (v: number) => `${(v * 100).toFixed(1)}%`
         {{ t('hosts.lastKnown') }}
       </p>
       <div class="mc-grid-wrap">
-      <MetricChart data-chart="cpu" title="CPU" :series="cpu" :max="1" :format="percent" />
+      <MetricChart data-chart="cpu" :title="t('hosts.cpu')" :series="cpu" :max="1" :format="percent" />
       <MetricChart data-chart="memory" :title="t('hosts.memory')" :series="memory" :max="1" :format="percent" />
       <MetricChart
         data-chart="disk"

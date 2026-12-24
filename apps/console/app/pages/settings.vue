@@ -552,7 +552,7 @@ const gitInstallationFormDisplayError = computed(
   () => gitInstallationFormActionError.value?.message ?? null
 )
 
-const currentVersion = computed(() => status.value?.currentVersion ?? 'unknown')
+const currentVersion = computed(() => status.value?.currentVersion ?? t('settings.unknownWord'))
 const latestVersion = computed(() => status.value?.latestVersion ?? null)
 const updateAvailable = computed(() => Boolean(status.value?.updateAvailable))
 const upgradeAdvisories = computed(() => {
@@ -1975,8 +1975,12 @@ onBeforeUnmount(() => {
             "
           >
             <I18nText keypath="settings.edgePreflight">
-              <template #mode><strong>Full</strong></template>
-              <template #strict><strong>Full (strict)</strong></template>
+              <template #mode
+                ><strong>{{ t('settings.edgeTlsModeFull') }}</strong></template
+              >
+              <template #strict
+                ><strong>{{ t('settings.edgeTlsModeFullStrict') }}</strong></template
+              >
             </I18nText>
           </p>
           <label>

@@ -110,6 +110,7 @@ const UNTRANSLATED_ALLOWED = new Set<string>([
   'edge.ip',
   'edge.asn',
   'edge.agent',
+  'hosts.cpu',
   'topbar.kind.worker',
   'topbar.pages.workers',
   'topbar.pages.durableObjects',

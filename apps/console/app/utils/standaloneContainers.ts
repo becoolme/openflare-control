@@ -4,6 +4,7 @@
  * Pure — no Nuxt auto-imports — so the wizard, Settings tab and unit tests
  * share one implementation.
  */
+import { translate } from '~/composables/useI18n'
 import type { AppStack } from './appStacks'
 import type { ContainerInstanceType } from './containers'
 import type {
@@ -384,9 +385,11 @@ export type ContainerMessageTranslator = (
   params?: Record<string, string | number>
 ) => string
 
-/** Machine-readable validation failure with the historical English message as
- *  a fallback. Console pages can translate `code` and `params`; existing
- *  callers that are not localized yet keep using `message`. */
+const english: ContainerMessageTranslator = (key, params) => translate('en', key, params)
+
+/** Machine-readable validation failure. `message` is the English catalog text
+ *  for callers that predate localization; localized callers should prefer
+ *  `containerValidationMessage`. */
 export interface ContainerValidationError {
   code: string
   message: string
@@ -396,51 +399,46 @@ export interface ContainerValidationError {
 
 function validationError(
   code: string,
-  message: string,
   params?: Record<string, string | number>,
   cause?: ContainerValidationError
 ): ContainerValidationError {
-  return { code, message, ...(params ? { params } : {}), ...(cause ? { cause } : {}) }
+  const messageParams: Record<string, string | number> = { ...(params ?? {}) }
+  if (cause) messageParams.error = containerValidationMessage(cause, english)
+  return {
+    code,
+    message: english(`appsNew.validation.${code}`, messageParams),
+    ...(params ? { params } : {}),
+    ...(cause ? { cause } : {}),
+  }
 }
 
 /** Localized text of a validation error (`appsNew.validation.<code>`), with
- *  the English message when no translator is given or the key is missing. */
+ *  the English catalog when no translator is given. A missing key remains
+ *  visible as the key instead of silently falling back to inline copy. */
 export function containerValidationMessage(
   error: ContainerValidationError,
   t?: ContainerMessageTranslator
 ): string {
-  if (!t) return error.message
+  const tr = t ?? english
   const params: Record<string, string | number> = { ...(error.params ?? {}) }
-  if (error.cause) params.error = containerValidationMessage(error.cause, t)
-  const key = `appsNew.validation.${error.code}`
-  const message = t(key, params)
-  return message === key ? error.message : message
+  if (error.cause) params.error = containerValidationMessage(error.cause, tr)
+  return tr(`appsNew.validation.${error.code}`, params)
 }
 
 /** Returns a validation error, or null when `path` is an acceptable mount point.
  *  Mirrors the plane's `validContainerMountPath`: 2–256 characters of ASCII
  *  letters, digits and `._-/`, normalized, and not under a pseudo-filesystem. */
 export function mountPathErrorDetail(path: string): ContainerValidationError | null {
-  if (!path.startsWith('/'))
-    return validationError('mountPathAbsolute', 'Mount path must be absolute.')
-  if (path === '/')
-    return validationError('mountPathRoot', 'Mount path cannot be the root directory.')
-  if (path.length > 256)
-    return validationError('mountPathTooLong', 'Mount path must be at most 256 characters.')
-  if (!/^[A-Za-z0-9._\-/]+$/.test(path))
-    return validationError(
-      'mountPathCharacters',
-      'Mount path may only contain ASCII letters, digits, ".", "_", "-" and "/".'
-    )
+  if (!path.startsWith('/')) return validationError('mountPathAbsolute')
+  if (path === '/') return validationError('mountPathRoot')
+  if (path.length > 256) return validationError('mountPathTooLong')
+  if (!/^[A-Za-z0-9._\-/]+$/.test(path)) return validationError('mountPathCharacters')
   const segments = path.slice(1).split('/')
   if (path.endsWith('/') || segments.some((s) => s === '' || s === '.' || s === '..'))
-    return validationError(
-      'mountPathNormalized',
-      'Mount path must be normalized (no trailing slash, "." or "..").'
-    )
+    return validationError('mountPathNormalized')
   for (const root of FORBIDDEN_MOUNT_ROOTS)
     if (path === root || path.startsWith(`${root}/`))
-      return validationError('mountPathForbiddenRoot', `Mount path cannot be under ${root}.`, {
+      return validationError('mountPathForbiddenRoot', {
         root,
       })
   return null
@@ -458,7 +456,7 @@ export function volumeSizeErrorDetail(
   sizeGb: number | null | undefined
 ): ContainerValidationError | null {
   return !Number.isInteger(sizeGb) || sizeGb! < 1 || sizeGb! > 100
-    ? validationError('volumeSize', 'Enter a whole number from 1 to 100 GB.')
+    ? validationError('volumeSize')
     : null
 }
 
@@ -591,98 +589,54 @@ export function specErrorDetails(
   volumeCount: number
 ): ContainerValidationError[] {
   const errors: ContainerValidationError[] = []
-  if (!d.image.trim()) errors.push(validationError('imageRequired', 'Image is required.'))
-  else if (/\s/.test(d.image.trim()))
-    errors.push(validationError('imageNoSpaces', 'Image reference cannot contain spaces.'))
-  if (d.ports.length < 1) errors.push(validationError('portsRequired', 'Expose at least one port.'))
-  if (d.ports.length > 16) errors.push(validationError('portsMax', 'At most 16 ports.'))
+  if (!d.image.trim()) errors.push(validationError('imageRequired'))
+  else if (/\s/.test(d.image.trim())) errors.push(validationError('imageNoSpaces'))
+  if (d.ports.length < 1) errors.push(validationError('portsRequired'))
+  if (d.ports.length > 16) errors.push(validationError('portsMax'))
   const names = new Set<string>()
   for (const p of d.ports) {
     if (!DNS_LABEL.test(p.name))
       errors.push(
-        validationError('portNameDns', `Port name "${p.name}" must be a lowercase DNS label.`, {
+        validationError('portNameDns', {
           name: p.name,
         })
       )
     if (names.has(p.name))
       errors.push(
-        validationError('portNameDuplicate', `Port name "${p.name}" is used twice.`, {
+        validationError('portNameDuplicate', {
           name: p.name,
         })
       )
     names.add(p.name)
     if (!Number.isInteger(p.containerPort) || p.containerPort! < 1 || p.containerPort! > 65535)
-      errors.push(
-        validationError(
-          'portNumberRange',
-          `Port "${p.name}" needs a container port between 1 and 65535.`,
-          { name: p.name }
-        )
-      )
+      errors.push(validationError('portNumberRange', { name: p.name }))
   }
   const tcp = d.ports.filter((p) => p.protocol === 'tcp')
-  if (hcOnTcpHttp(d))
-    errors.push(
-      validationError('httpHealthCheckTcpPort', 'An HTTP health check cannot target a TCP port.')
-    )
-  if (tcp.length > 4) errors.push(validationError('tcpPortsMax', 'At most 4 TCP ports.'))
+  if (hcOnTcpHttp(d)) errors.push(validationError('httpHealthCheckTcpPort'))
+  if (tcp.length > 4) errors.push(validationError('tcpPortsMax'))
   if (!Number.isInteger(d.replicas) || d.replicas < 1 || d.replicas > 8)
-    errors.push(validationError('replicasRange', 'Replicas must be between 1 and 8.'))
+    errors.push(validationError('replicasRange'))
   if (
     d.stopTimeoutSecs !== null &&
     (!Number.isInteger(d.stopTimeoutSecs) || d.stopTimeoutSecs < 1 || d.stopTimeoutSecs > 3600)
   )
-    errors.push(
-      validationError(
-        'stopTimeoutRange',
-        'Stop timeout must be between 1 and 3600 seconds, or blank for the cell default.'
-      )
-    )
-  if (volumeCount > 0 && d.replicas !== 1)
-    errors.push(
-      validationError('volumeOneReplica', 'A container with volumes runs exactly one replica.')
-    )
+    errors.push(validationError('stopTimeoutRange'))
+  if (volumeCount > 0 && d.replicas !== 1) errors.push(validationError('volumeOneReplica'))
   if (d.instancePreset !== 'custom' && !INSTANCE_PRESETS.some((p) => p.id === d.instancePreset))
-    errors.push(validationError('instancePresetRequired', 'Choose an instance size.'))
+    errors.push(validationError('instancePresetRequired'))
   const hc = d.healthCheck
   if (hc.enabled) {
-    if (!names.has(hc.portName))
-      errors.push(
-        validationError(
-          'healthCheckPortExposed',
-          'Health check must target one of the exposed ports.'
-        )
-      )
+    if (!names.has(hc.portName)) errors.push(validationError('healthCheckPortExposed'))
     if (hc.kind === 'http' && !hc.path.startsWith('/'))
-      errors.push(validationError('healthCheckPathSlash', 'Health check path must start with "/".'))
+      errors.push(validationError('healthCheckPathSlash'))
     if (!Number.isInteger(hc.intervalSecs) || hc.intervalSecs < 1)
-      errors.push(
-        validationError(
-          'healthCheckIntervalPositive',
-          'Health check interval must be a positive integer.'
-        )
-      )
+      errors.push(validationError('healthCheckIntervalPositive'))
     if (!Number.isInteger(hc.timeoutSecs) || hc.timeoutSecs < 1)
-      errors.push(
-        validationError(
-          'healthCheckTimeoutPositive',
-          'Health check timeout must be a positive integer.'
-        )
-      )
+      errors.push(validationError('healthCheckTimeoutPositive'))
     if (!Number.isInteger(hc.retries) || hc.retries < 1)
-      errors.push(
-        validationError(
-          'healthCheckRetriesPositive',
-          'Health check retries must be a positive integer.'
-        )
-      )
+      errors.push(validationError('healthCheckRetriesPositive'))
     if (!Number.isInteger(hc.startPeriodSecs) || hc.startPeriodSecs < 0)
-      errors.push(
-        validationError(
-          'healthCheckStartPeriodNegative',
-          'Health check start period cannot be negative.'
-        )
-      )
+      errors.push(validationError('healthCheckStartPeriodNegative'))
   }
   return errors
 }
@@ -712,94 +666,65 @@ export function isReservedAppName(name: string): boolean {
   return RESERVED_APP_NAMES.includes(name)
 }
 function reservedAppNameErrorDetail(name: string): ContainerValidationError {
-  return validationError(
-    'reservedName',
-    `"${name}" is reserved by the console; pick another name.`,
-    { name }
-  )
+  return validationError('reservedName', { name })
 }
 
 export function createErrorDetails(d: CreateDraft): ContainerValidationError[] {
   const errors: ContainerValidationError[] = []
-  if (!DNS_LABEL.test(d.name))
-    errors.push(
-      validationError(
-        'dnsLabel',
-        'Name must be a lowercase DNS label (a–z, 0–9, "-", at most 63 characters).'
-      )
-    )
+  if (!DNS_LABEL.test(d.name)) errors.push(validationError('dnsLabel'))
   else if (isReservedAppName(d.name)) errors.push(reservedAppNameErrorDetail(d.name))
-  if (d.project && !DNS_LABEL.test(d.project))
-    errors.push(validationError('projectDnsLabel', 'Project name must be a lowercase DNS label.'))
+  if (d.project && !DNS_LABEL.test(d.project)) errors.push(validationError('projectDnsLabel'))
   if (d.environment && !DNS_LABEL.test(d.environment))
-    errors.push(
-      validationError('environmentDnsLabel', 'Environment name must be a lowercase DNS label.')
-    )
+    errors.push(validationError('environmentDnsLabel'))
   errors.push(...specErrorDetails(d, d.volumes.length))
   const portNames = new Set(d.ports.map((p) => p.name))
   if (d.domainMode === 'custom') {
-    if (!d.domains.length)
-      errors.push(validationError('domainRequired', 'Add a domain or pick another domain option.'))
+    if (!d.domains.length) errors.push(validationError('domainRequired'))
     const seen = new Set<string>()
     for (const dom of d.domains) {
       const host = dom.hostname.trim().toLowerCase()
       if (!/^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(host))
         errors.push(
-          validationError('invalidHostname', `"${dom.hostname}" is not a valid hostname.`, {
+          validationError('invalidHostname', {
             hostname: dom.hostname,
           })
         )
-      if (seen.has(host))
-        errors.push(
-          validationError('domainDuplicateDetailed', `Domain ${host} is listed twice.`, { host })
-        )
+      if (seen.has(host)) errors.push(validationError('domainDuplicateDetailed', { host }))
       seen.add(host)
       if (!portNames.has(dom.portName))
         errors.push(
-          validationError('domainExposedPort', `Domain ${host} must route to an exposed port.`, {
+          validationError('domainExposedPort', {
             host,
           })
         )
       else if (d.ports.find((p) => p.name === dom.portName)?.protocol === 'tcp')
-        errors.push(
-          validationError('domainHttpPort', `Domain ${host} must route to an HTTP port.`, { host })
-        )
+        errors.push(validationError('domainHttpPort', { host }))
     }
   }
   const envNames = new Set<string>()
   for (const e of d.env) {
-    if (!ENV_KEY.test(e.name))
-      errors.push(
-        validationError(
-          'envVariableName',
-          `Variable "${e.name}" must start with a letter or underscore; letters, digits, underscores.`,
-          { name: e.name }
-        )
-      )
+    if (!ENV_KEY.test(e.name)) errors.push(validationError('envVariableName', { name: e.name }))
     if (envNames.has(e.name))
       errors.push(
-        validationError('envVariableDuplicate', `Variable ${e.name} is defined twice.`, {
+        validationError('envVariableDuplicate', {
           name: e.name,
         })
       )
     envNames.add(e.name)
-    if (e.secret && !e.value)
-      errors.push(
-        validationError('secretMissingValue', `Secret ${e.name} has no value.`, { name: e.name })
-      )
+    if (e.secret && !e.value) errors.push(validationError('secretMissingValue', { name: e.name }))
   }
   const volNames = new Set<string>()
   const mounts = new Set<string>()
   for (const v of d.volumes) {
     if (!DNS_LABEL.test(v.name))
       errors.push(
-        validationError('volumeNameDns', `Volume name "${v.name}" must be a lowercase DNS label.`, {
+        validationError('volumeNameDns', {
           name: v.name,
         })
       )
     if (volNames.has(v.name))
       errors.push(
-        validationError('volumeDuplicateNamed', `Volume ${v.name} is defined twice.`, {
+        validationError('volumeDuplicateNamed', {
           name: v.name,
         })
       )
@@ -809,7 +734,6 @@ export function createErrorDetails(d: CreateDraft): ContainerValidationError[] {
       errors.push(
         validationError(
           'volumeMountPath',
-          `${v.name || 'Volume'}: ${mountErr.message}`,
           {
             name: v.name || 'Volume',
           },
@@ -818,7 +742,7 @@ export function createErrorDetails(d: CreateDraft): ContainerValidationError[] {
       )
     if (mounts.has(v.mountPath))
       errors.push(
-        validationError('volumeMountDuplicate', `Two volumes mount at ${v.mountPath}.`, {
+        validationError('volumeMountDuplicate', {
           mountPath: v.mountPath,
         })
       )
@@ -828,7 +752,6 @@ export function createErrorDetails(d: CreateDraft): ContainerValidationError[] {
       errors.push(
         validationError(
           'volumeSizeNamed',
-          `Volume ${v.name}: ${sizeErr.message}`,
           {
             name: v.name,
           },
@@ -1090,6 +1013,7 @@ export const IMAGE_BUILD_SETTINGS_PATH = '/api/v1/image-builds/settings'
 /** CLI command shown on New app. `of apps deploy` packs `path`, uploads it,
  *  builds and deploys against the selected cell and team. */
 export function appUploadCommand(cell: string, teamId: string, path = '.'): string {
+  // i18n-ignore: copyable CLI command, not prose
   const parts = ['of apps deploy']
   if (cell) parts.push('--cell', cell)
   if (teamId) parts.push('--team', teamId)
@@ -1207,31 +1131,17 @@ const PG_DATABASE = /^[a-z_][a-z0-9_]{0,62}$/
 
 export function templateErrorDetails(d: TemplateDraft): ContainerValidationError[] {
   const errors: ContainerValidationError[] = []
-  if (!DNS_LABEL.test(d.name))
-    errors.push(
-      validationError(
-        'dnsLabel',
-        'Name must be a lowercase DNS label (a–z, 0–9, "-", at most 63 characters).'
-      )
-    )
+  if (!DNS_LABEL.test(d.name)) errors.push(validationError('dnsLabel'))
   else if (isReservedAppName(d.name)) errors.push(reservedAppNameErrorDetail(d.name))
-  if (d.project && !DNS_LABEL.test(d.project))
-    errors.push(validationError('projectDnsLabel', 'Project name must be a lowercase DNS label.'))
+  if (d.project && !DNS_LABEL.test(d.project)) errors.push(validationError('projectDnsLabel'))
   if (d.environment && !DNS_LABEL.test(d.environment))
-    errors.push(
-      validationError('environmentDnsLabel', 'Environment name must be a lowercase DNS label.')
-    )
-  if (!d.major) errors.push(validationError('majorRequired', 'Choose a version.'))
+    errors.push(validationError('environmentDnsLabel'))
+  if (!d.major) errors.push(validationError('majorRequired'))
   if (d.templateId !== 'redis' && !PG_DATABASE.test(d.database))
-    errors.push(
-      validationError(
-        'databaseName',
-        'Database name must start with a letter or "_"; lowercase letters, digits, "_".'
-      )
-    )
+    errors.push(validationError('databaseName'))
   const needsVolume = d.templateId !== 'redis' || d.persistence
   if (needsVolume && (!Number.isInteger(d.volumeGb) || d.volumeGb < 1 || d.volumeGb > 100))
-    errors.push(validationError('templateVolumeSize', 'Volume size must be between 1 and 100 GB.'))
+    errors.push(validationError('templateVolumeSize'))
   return errors
 }
 
@@ -1493,46 +1403,25 @@ export function catalogDraftErrorDetails(
 ): ContainerValidationError[] {
   const errors: ContainerValidationError[] = []
   if (!detail) {
-    errors.push(validationError('catalogTemplateRequired', 'Choose a catalog template.'))
+    errors.push(validationError('catalogTemplateRequired'))
     return errors
   }
   const groups = catalogRecipeGroups(detail)
   if (!detail.available || !groups.length)
-    errors.push(
-      validationError(
-        'catalogTemplateUnavailable',
-        'This template cannot be deployed on this cell.'
-      )
-    )
-  if (!DNS_LABEL.test(d.name))
-    errors.push(
-      validationError(
-        'dnsLabel',
-        'Name must be a lowercase DNS label (a–z, 0–9, "-", at most 63 characters).'
-      )
-    )
+    errors.push(validationError('catalogTemplateUnavailable'))
+  if (!DNS_LABEL.test(d.name)) errors.push(validationError('dnsLabel'))
   else if (isReservedAppName(d.name)) errors.push(reservedAppNameErrorDetail(d.name))
   else if (catalogIsStack(detail)) {
     for (const container of catalogContainerNames(d.name, detail))
       if (container.length > 63)
-        errors.push(
-          validationError(
-            'serviceContainerNameTooLong',
-            `Service container name ${container} is longer than 63 characters.`,
-            { container }
-          )
-        )
+        errors.push(validationError('serviceContainerNameTooLong', { container }))
   }
-  if (d.project && !DNS_LABEL.test(d.project))
-    errors.push(validationError('projectDnsLabel', 'Project name must be a lowercase DNS label.'))
+  if (d.project && !DNS_LABEL.test(d.project)) errors.push(validationError('projectDnsLabel'))
   if (d.environment && !DNS_LABEL.test(d.environment))
-    errors.push(
-      validationError('environmentDnsLabel', 'Environment name must be a lowercase DNS label.')
-    )
+    errors.push(validationError('environmentDnsLabel'))
   for (const group of groups) {
     const values = group.key ? (d.services[group.key]?.values ?? {}) : d.settings
     const sizes = group.key ? (d.services[group.key]?.volumes ?? {}) : d.volumes
-    const scope = group.key ? `${group.key}: ` : ''
     for (const setting of group.recipe.settings) {
       if (
         setting.required &&
@@ -1542,21 +1431,16 @@ export function catalogDraftErrorDetails(
       )
         if (group.key)
           errors.push(
-            validationError(
-              'catalogServiceSettingRequired',
-              `${scope}Setting ${setting.key} is required.`,
-              { key: setting.key, service: group.key }
-            )
+            validationError('catalogServiceSettingRequired', {
+              key: setting.key,
+              service: group.key,
+            })
           )
         else
           errors.push(
-            validationError(
-              'catalogSettingRequired',
-              `${scope}Setting ${setting.key} is required.`,
-              {
-                key: setting.key,
-              }
-            )
+            validationError('catalogSettingRequired', {
+              key: setting.key,
+            })
           )
     }
     for (const volume of group.recipe.volumes) {
@@ -1564,20 +1448,9 @@ export function catalogDraftErrorDetails(
       if (typeof size !== 'number' || !Number.isInteger(size) || size < 1 || size > 100)
         if (group.key)
           errors.push(
-            validationError(
-              'catalogServiceVolumeSize',
-              `${scope}Volume ${volume.name} size must be between 1 and 100 GB.`,
-              { name: volume.name, service: group.key }
-            )
+            validationError('catalogServiceVolumeSize', { name: volume.name, service: group.key })
           )
-        else
-          errors.push(
-            validationError(
-              'catalogVolumeSizeRange',
-              `${scope}Volume ${volume.name} size must be between 1 and 100 GB.`,
-              { name: volume.name }
-            )
-          )
+        else errors.push(validationError('catalogVolumeSizeRange', { name: volume.name }))
     }
   }
   if (d.domainMode === 'custom') {
@@ -1586,17 +1459,8 @@ export function catalogDraftErrorDetails(
       const raw = d.domains[request.draftKey] ?? ''
       const host = raw.trim().toLowerCase()
       if (!validHostnameText(host))
-        errors.push(
-          validationError(
-            'catalogDomainInvalid',
-            `Domain for port ${request.portName} must be a valid hostname.`,
-            { port: request.portName }
-          )
-        )
-      if (seen.has(host))
-        errors.push(
-          validationError('domainDuplicateDetailed', `Domain ${host} is listed twice.`, { host })
-        )
+        errors.push(validationError('catalogDomainInvalid', { port: request.portName }))
+      if (seen.has(host)) errors.push(validationError('domainDuplicateDetailed', { host }))
       seen.add(host)
     }
   }
@@ -1697,16 +1561,15 @@ export function splitCidrs(text: string): string[] {
 
 /** Light client-side check; the plane does the authoritative parse. */
 export function cidrError(cidr: string, t?: ContainerMessageTranslator): string | null {
-  const msg = (key: string, fallback: string) => (t ? t(key, { cidr }) : fallback)
+  const msg = (key: string) => (t ?? english)(key, { cidr })
   const [addr, bits, extra] = cidr.split('/')
-  if (extra !== undefined || !addr) return msg('containerCidr.notCidr', `"${cidr}" is not a CIDR.`)
+  if (extra !== undefined || !addr) return msg('containerCidr.notCidr')
   const v4 = IPV4.test(addr)
   const v6 = !v4 && addr.includes(':') && /^[0-9a-fA-F:.]+$/.test(addr)
-  if (!v4 && !v6) return msg('containerCidr.notAddress', `"${cidr}" is not an IP address or CIDR.`)
+  if (!v4 && !v6) return msg('containerCidr.notAddress')
   if (bits !== undefined) {
     const n = Number(bits)
-    if (!/^\d{1,3}$/.test(bits) || n > (v4 ? 32 : 128))
-      return msg('containerCidr.invalidPrefix', `"${cidr}" has an invalid prefix length.`)
+    if (!/^\d{1,3}$/.test(bits) || n > (v4 ? 32 : 128)) return msg('containerCidr.invalidPrefix')
   }
   return null
 }

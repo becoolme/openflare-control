@@ -44,6 +44,7 @@ let buildSettingsError: string | null = null
 // `/apps/new` opens the image form only once a source is chosen.
 let routeQuery: Record<string, string> = {}
 let principalKind: 'admin' | 'member' | null = 'admin'
+let initialActiveTeam: string | null = 'team-1'
 
 const container = {
   name: 'api',
@@ -71,6 +72,7 @@ beforeEach(() => {
   buildSettingsError = null
   routeQuery = { team: 'team-1', source: 'image' }
   principalKind = 'admin'
+  initialActiveTeam = 'team-1'
   for (const [name, value] of Object.entries({
     computed,
     ref,
@@ -95,7 +97,7 @@ beforeEach(() => {
       signOut: vi.fn(),
     }),
     useTeamSelection: () => ({
-      activeTeam: ref('team-1'),
+      activeTeam: ref(initialActiveTeam),
       teams: ref([{ teamId: 'team-1', name: 'Team 1' }]),
       refresh: vi.fn(),
     }),
@@ -232,18 +234,23 @@ describe('new app source chooser', () => {
     expect(w.get('[data-upload-card]').text()).toContain(translate('zh-CN', 'appsNew.uploadTitle'))
   })
 
-  it('shows the upload card with the selected cell, team and CLI fallback', async () => {
+  it('keeps the upload card concise and shows the CLI fallback inside the upload flow', async () => {
     routeQuery = { team: 'team-1' }
     const w = mountPage(NewContainerPage)
     await flushPromises()
     const card = w.get('[data-upload-card]')
     expect(card.attributes('data-builds')).toBe('enabled')
     expect(card.text()).toContain('Upload a project')
-    expect(card.get('[data-upload-command]').text()).toBe(
+    expect(card.find('[data-upload-command]').exists()).toBe(false)
+    expect(card.find('[data-upload-drop]').exists()).toBe(true)
+    await card.get('[data-upload-open-panel]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-source-chooser]').exists()).toBe(false)
+    expect(w.get('[data-upload-cli-fallback] [data-upload-command]').text()).toBe(
       'of apps deploy --cell cell-1 --team team-1 .'
     )
-    expect(card.text()).toContain('team-1')
-    expect(card.find('[data-upload-drop]').exists()).toBe(true)
+    await w.get('[data-upload-copy-cli]').trigger('click')
+    expect(copy).toHaveBeenCalledWith('of apps deploy --cell cell-1 --team team-1 .')
   })
 
   it('shows the disabled build state when the plane has image builds off', async () => {
@@ -254,7 +261,7 @@ describe('new app source chooser', () => {
     const card = w.get('[data-upload-card]')
     expect(card.attributes('data-builds')).toBe('disabled')
     expect(card.get('[data-upload-disabled]').text()).toContain('OF_IMAGE_BUILDS_DISABLED')
-    expect(card.get('[data-upload-command]').text()).toContain('of apps deploy')
+    expect(card.find('[data-upload-command]').exists()).toBe(false)
   })
 
   it('shows an image-build settings failure with retry instead of the disabled state', async () => {
@@ -423,6 +430,18 @@ describe('new standalone container wizard', () => {
       expect.anything(),
       expect.objectContaining({ method: 'POST' })
     )
+  })
+
+  it('explains why Create app is disabled while no team is selected', async () => {
+    initialActiveTeam = null
+    routeQuery = { source: 'image' }
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+
+    expect(w.get('#app-create-disabled-reason').text()).toContain('Select a cell and team first')
+    const submit = w.findAll('button').find((button) => button.text().includes('Create app'))!
+    expect(submit.attributes('disabled')).toBeDefined()
+    expect(submit.attributes('aria-describedby')).toBe('app-create-disabled-reason')
   })
 
   it('warns when the cell does not support apps', async () => {
@@ -655,7 +674,10 @@ describe('new app from the application catalog', () => {
     await flushPromises()
     expect(w.find('[data-app-catalog]').exists()).toBe(true)
     expect(w.findAll('[data-catalog-template]')).toHaveLength(2)
-    expect(w.get('[data-catalog-template="acme-stack"]').text()).toContain('Platform gap')
+    expect(w.get('[data-catalog-template="acme-stack"]').text()).toContain(
+      'Not available on this platform'
+    )
+    expect(w.get('[data-catalog-template="acme-stack"]').text()).not.toContain('Platform gap')
 
     await w.get('[data-catalog-template="acme-stack"]').trigger('click')
     await flushPromises()
