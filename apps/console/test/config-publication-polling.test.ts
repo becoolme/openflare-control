@@ -99,4 +99,19 @@ describe('ConfigPublication polling', () => {
     expect(wrapper.text()).toContain('applied')
     expect(wrapper.text()).not.toContain('status unavailable')
   })
+
+  it('offers Check again for a status the console does not recognize and hides it for terminal states', async () => {
+    api.mockResolvedValueOnce({ publication: { ackStatus: 'ACKED' } })
+    const wrapper = mountPublication()
+    await flushPromises()
+    expect(wrapper.text()).toContain('acked')
+    const again = wrapper.findAll('button').find((button) => button.text() === 'Check again')
+    expect(again).toBeDefined()
+
+    api.mockResolvedValueOnce({ publication: { ackStatus: 'REJECTED' } })
+    await again!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('rejected')
+    expect(wrapper.findAll('button').some((button) => button.text() === 'Check again')).toBe(false)
+  })
 })

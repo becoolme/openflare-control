@@ -1212,6 +1212,12 @@ describe('observability logs structured filters', () => {
     expect(target.query.path).toBe('/checkout')
     expect(target.query.level).toBe('error')
     expect(target.query.status).toBe('5xx')
+
+    await wrapper.get('input[aria-label="Path"]').setValue('')
+    await wrapper.get('form').trigger('submit.prevent')
+    await flush()
+    const cleared = push.mock.calls.at(-1)?.[0] as { query: Record<string, unknown> }
+    expect(cleared.query.path).toBeUndefined()
   })
 
   it('localizes the level options instead of showing raw protocol values', async () => {

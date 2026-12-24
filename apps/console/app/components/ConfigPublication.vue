@@ -23,6 +23,11 @@ const stateText = computed(() => {
   const key = STATUS_KEYS[status.value]
   return key ? t(key) : status.value.toLowerCase()
 })
+/** Terminal states stop the automatic poll and need no manual retry. */
+const TERMINAL_STATUSES = ['APPLIED', 'REJECTED', 'SUPERSEDED']
+const canCheckAgain = computed(
+  () => error.value !== '' || (!checking.value && !TERMINAL_STATUSES.includes(status.value))
+)
 watch(
   () => [props.cell, props.revision, refreshKey.value] as const,
   ([cell, revision], _, onCleanup) => {
@@ -75,7 +80,7 @@ watch(
       <span class="cfgpub-txt">{{
         t('configPublication.revision', { revision, state: stateText })
       }}</span>
-      <div v-if="error || ['PENDING', 'PARTIAL'].includes(status)" class="pnl-acts">
+      <div v-if="canCheckAgain" class="pnl-acts">
         <UiButton variant="secondary" size="sm" @click="refreshKey++"
           ><UiIcon name="redo" :size="12" />{{ t('configPublication.checkAgain') }}</UiButton
         >
