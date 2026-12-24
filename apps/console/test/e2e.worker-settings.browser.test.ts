@@ -108,7 +108,7 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
 
   async function openDeploy(page: Page): Promise<Locator> {
     await page.getByRole('button', { name: 'Deploy', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: 'Deploy worker' })
+    const dialog = page.getByRole('dialog', { name: 'Deploy Worker' })
     await dialog.locator('summary', { hasText: 'Version settings' }).waitFor()
     return dialog
   }

@@ -137,7 +137,7 @@ describe('worker create with blocked session storage', () => {
 
     const createButton = wrapper
       .findAll('button')
-      .find((button) => button.text().includes('Create worker'))
+      .find((button) => button.text().includes('Create Worker'))
     expect(createButton).toBeDefined()
     await createButton!.trigger('click')
     await flushPromises()

@@ -58,7 +58,7 @@ describe.skipIf(!run)('workers team selection browser e2e', () => {
     const page = await openPage('/workers')
     await page.locator('[data-test="create-first-team"]').waitFor()
     await page.locator('[data-test="workers-no-team"]').waitFor()
-    expect(await page.getByRole('button', { name: 'Create worker', exact: true }).count()).toBe(0)
+    expect(await page.getByRole('button', { name: 'Create Worker', exact: true }).count()).toBe(0)
 
     await page.locator('[data-test="create-first-team"]').click()
     const teamDialog = page.getByRole('dialog', { name: 'Create team' })
@@ -71,8 +71,8 @@ describe.skipIf(!run)('workers team selection browser e2e', () => {
     await teamDialog.waitFor({ state: 'detached', timeout: 20_000 })
     await expect.poll(() => page.getByLabel('Team').inputValue()).toBe(teamA)
 
-    await page.getByRole('button', { name: 'Create worker', exact: true }).click()
-    const workerDialog = page.getByRole('dialog', { name: 'Create worker' })
+    await page.getByRole('button', { name: 'Create Worker', exact: true }).click()
+    const workerDialog = page.getByRole('dialog', { name: 'Create Worker' })
     await expect.poll(() => workerDialog.textContent()).toContain(`team ${teamA}`)
     expect(await workerDialog.textContent()).not.toContain('in team  on cell')
     await workerDialog.getByPlaceholder('my-worker').fill(firstWorker)

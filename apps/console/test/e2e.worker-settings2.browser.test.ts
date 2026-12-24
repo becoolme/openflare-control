@@ -402,7 +402,7 @@ describe.skipIf(!run)('worker settings components, part 2 (real chromium)', () =
         await card.getByLabel('Project').evaluate((el) => (el as HTMLSelectElement).value)
       ).toBe('shop')
       await card.getByRole('button', { name: 'Unlink Worker' }).click()
-      await card.getByText('Unlink this worker from shop/staging?').waitFor()
+      await card.getByText('Unlink this Worker from shop/staging?').waitFor()
       expect((await ok('GET', wpath(here) + '/environment')).project).toBe('shop')
       await card.getByRole('button', { name: 'Confirm unlink' }).click()
       await card.getByRole('button', { name: 'Assign environment' }).waitFor()
@@ -440,7 +440,7 @@ describe.skipIf(!run)('worker settings components, part 2 (real chromium)', () =
     const page = await openPage(`/workers/${name}?team=${team}`)
     try {
       await page.getByRole('button', { name: 'Deploy', exact: true }).click()
-      const dialog = page.getByRole('dialog', { name: 'Deploy worker' })
+      const dialog = page.getByRole('dialog', { name: 'Deploy Worker' })
       await dialog.locator('summary', { hasText: 'Version settings' }).click()
       await dialog.locator('summary', { hasText: 'Queue consumers · 2' }).click()
       const box = dialog.locator('fieldset.consumer-fields')

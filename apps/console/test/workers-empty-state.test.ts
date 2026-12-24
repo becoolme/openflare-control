@@ -120,27 +120,27 @@ async function mountWorkersPage() {
 describe('workers empty state across cells', () => {
   it('mentions work on other cells when the active cell is empty', async () => {
     const wrapper = await mountWorkersPage()
-    expect(wrapper.text()).toContain('Team team-1 has no workers on cell-1 — create one above.')
-    expect(wrapper.get('[data-test="other-cells-hint"]').text()).toBe('14 workers on other cells.')
+    expect(wrapper.text()).toContain('Team team-1 has no Workers on cell-1 — create one above.')
+    expect(wrapper.get('[data-test="other-cells-hint"]').text()).toBe('14 Workers on other cells.')
   })
 
   it('counts only other cells and uses the singular form for one worker', async () => {
     cells.value = [cell('cell-1', 3), cell('local', 1)]
     const wrapper = await mountWorkersPage()
-    expect(wrapper.get('[data-test="other-cells-hint"]').text()).toBe('1 worker on other cells.')
+    expect(wrapper.get('[data-test="other-cells-hint"]').text()).toBe('1 Worker on other cells.')
   })
 
   it('keeps the plain empty state when no other cell has workers', async () => {
     cells.value = [cell('cell-1', 0), cell('local', 0)]
     const wrapper = await mountWorkersPage()
-    expect(wrapper.text()).toContain('Team team-1 has no workers on cell-1 — create one above.')
+    expect(wrapper.text()).toContain('Team team-1 has no Workers on cell-1 — create one above.')
     expect(wrapper.find('[data-test="other-cells-hint"]').exists()).toBe(false)
   })
 
   it('does not claim other cells have work before any cell is selected', async () => {
     activeCell.value = ''
     const wrapper = await mountWorkersPage()
-    expect(wrapper.text()).toContain('Team team-1 has no workers on no cell selected')
+    expect(wrapper.text()).toContain('Team team-1 has no Workers on no cell selected')
     expect(wrapper.find('[data-test="other-cells-hint"]').exists()).toBe(false)
   })
 

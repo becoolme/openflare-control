@@ -1360,8 +1360,8 @@ describe('worker detail load error', () => {
     const alert = wrapper.find('[role="alert"]')
     expect(alert.exists()).toBe(true)
     expect(alert.text()).toContain('detail down')
-    expect(wrapper.text()).toContain('Could not load this worker.')
-    expect(wrapper.text()).toContain('Back to workers')
+    expect(wrapper.text()).toContain('Could not load this Worker.')
+    expect(wrapper.text()).toContain('Back to Workers')
     const before = refreshMock.mock.calls.length
     await buttonWith(wrapper, 'Retry')!.trigger('click')
     expect(refreshMock.mock.calls.length).toBeGreaterThan(before)

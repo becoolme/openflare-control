@@ -42,7 +42,7 @@ describe('worker observability settings', () => {
     await toggle.setValue(true)
     await flush()
 
-    expect(wrapper.text()).toContain('Enable request body capture for this worker?')
+    expect(wrapper.text()).toContain('Enable request body capture for this Worker?')
     expect(wrapper.text()).toContain('14 days')
     expect(wrapper.emitted('change')).toBeUndefined()
 
@@ -65,13 +65,13 @@ describe('worker observability settings', () => {
     await flush()
     await wrapper.find('input[aria-label="Request body capture"]').setValue(true)
     await flush()
-    expect(wrapper.text()).toContain('Enable request body capture for this worker?')
+    expect(wrapper.text()).toContain('Enable request body capture for this Worker?')
 
     const cancel = wrapper.findAll('button').find((button) => button.text() === 'Cancel')
     await cancel!.trigger('click')
     await flush()
 
-    expect(wrapper.text()).not.toContain('Enable request body capture for this worker?')
+    expect(wrapper.text()).not.toContain('Enable request body capture for this Worker?')
     expect(wrapper.emitted('change')).toBeUndefined()
   })
 

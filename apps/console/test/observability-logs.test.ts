@@ -353,7 +353,7 @@ describe('observability logs URL state', () => {
     const cases = [
       [
         { captured: false, reason: 'disabled' },
-        'Request body capture is disabled for this worker.',
+        'Request body capture is disabled for this Worker.',
       ],
       [
         { captured: false, reason: 'too_large', size: 99999 },
