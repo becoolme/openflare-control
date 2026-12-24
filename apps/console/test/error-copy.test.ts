@@ -15,6 +15,8 @@ import UiButtonReal from '~/components/ui/Button.vue'
 import UiIcon from '~/components/ui/Icon.vue'
 import UiIconButton from '~/components/ui/IconButton.vue'
 import UiSelectReal from '~/components/ui/Select.vue'
+import UiErrorState from '~/components/ui/ErrorState.vue'
+import UiErrorInline from '~/components/ui/ErrorInline.vue'
 
 enableAutoUnmount(afterEach)
 afterEach(() => {
@@ -216,6 +218,8 @@ describe('error-copy: hosts page metrics failure', () => {
         components: {
           UiButton: ButtonStub,
           UiSelect: UiSelectReal,
+          UiErrorState,
+          UiErrorInline,
           MetricChart: {
             props: ['title'],
             template: '<div class="metric-chart">{{ title }}</div>',
@@ -228,7 +232,7 @@ describe('error-copy: hosts page metrics failure', () => {
     await flushPromises()
     expect(wrapper.findAll('.metric-chart')).toHaveLength(3)
 
-    await wrapper.get('select[aria-label="Node"]').setValue('node-b')
+    await wrapper.get('select[aria-label="Host"]').setValue('node-b')
     await flushPromises()
 
     expect(wrapper.text()).toContain('Could not refresh host metrics')
@@ -288,7 +292,10 @@ describe('error-copy: KV create failure', () => {
   })
   it('echoes the real server reason in the create dialog', async () => {
     const wrapper = mount(KvPage, {
-      global: { components: { UiButton: ButtonStub }, stubs: { teleport: true } },
+      global: {
+        components: { UiButton: ButtonStub, UiErrorState, UiErrorInline },
+        stubs: { teleport: true },
+      },
     })
     await wrapper
       .findAll('button')
@@ -326,7 +333,7 @@ describe('error-copy: app detail load failure', () => {
       path: '/apps/pg',
     }))
     const wrapper = mount(AppDetailPage, {
-      global: { components: { UiButton: ButtonStub } },
+      global: { components: { UiButton: ButtonStub, UiErrorState, UiErrorInline } },
     })
     expect(wrapper.text()).toContain('Could not load this app.')
     expect(wrapper.text()).toContain('cell gateway timeout')

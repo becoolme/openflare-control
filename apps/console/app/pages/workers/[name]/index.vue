@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatTime } from '~/utils/format'
 import { paramText } from '~/utils/routeParam'
 import { isRoutedHostname } from '~/utils/hostnames'
 import { workerPath } from "~/utils/workerPath"
@@ -65,7 +66,7 @@ const metricsLoading = computed(() => metricsPending.value && !workerMetrics.val
 const metricsFreshness = computed(() => {
   const m = workerMetrics.value
   if (!m?.sampledAt) return null
-  const time = new Date(m.sampledAt).toLocaleTimeString()
+  const time = formatTime(m.sampledAt)
   return m.sampleIntervalMs
     ? t('workers.foot.asOfEvery', { time, interval: formatSampleInterval(m.sampleIntervalMs) })
     : t('workers.foot.asOf', { time })
@@ -114,6 +115,8 @@ const errRate = computed(() => {
         </div>
       </section>
     </div>
+
+    <WorkerLabels :worker="worker" @saved="refresh" />
 
     <section class="card" style="padding: 16px">
       <div class="ch-h"><span class="t">{{ t('overview.githubDeployment') }}</span><NuxtLink :to="workerPath(worker, '/settings')" class="muted" style="font-size: 12.5px">{{ t('overview.manage') }}</NuxtLink></div>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import type { MetricAlert } from '../composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
 import { useVisiblePolling } from '../composables/useVisiblePolling'
@@ -12,7 +13,7 @@ import { alertRuleLabel, alertValue, sinceLabel } from '../utils/metricAlerts'
  * showing keeps those alerts and flags the list as stale instead of making
  * it look as if the alerts had resolved.
  */
-const { t } = useI18n()
+const { t, plural } = useI18n()
 const POLL_MS = 60_000
 const alerts = ref<MetricAlert[]>([])
 const open = ref(false)
@@ -60,11 +61,7 @@ const summary = (a: MetricAlert) => `${ruleLabel(a)} · ${a.subject}`
         @click="open = !open"
       >
         <UiIcon name="warn" :size="15" class="mab-ic" />
-        <b class="mab-count">{{
-          alerts.length === 1
-            ? t('metricAlerts.firingOne', { count: alerts.length })
-            : t('metricAlerts.firingMany', { count: alerts.length })
-        }}</b>
+        <b class="mab-count">{{ plural('metricAlerts.firing', alerts.length) }}</b>
         <span class="mab-first">{{ summary(alerts[0]!) }}</span>
         <UiIcon name="chev" :size="14" class="mab-chev" :class="{ up: open }" />
       </button>
@@ -80,7 +77,7 @@ const summary = (a: MetricAlert) => `${ruleLabel(a)} · ${a.subject}`
         <span class="mab-rule">{{ ruleLabel(a) }}</span>
         <span class="mono mab-subj">{{ a.subject }}</span>
         <span v-if="valueLabel(a)" class="mono mab-meta">{{ valueLabel(a) }}</span>
-        <span class="mab-meta" :title="new Date(a.startedAt).toLocaleString()">{{
+        <span class="mab-meta" :title="formatDate(a.startedAt)">{{
           t('metricAlerts.since', { time: startedLabel(a) })
         }}</span>
       </li>

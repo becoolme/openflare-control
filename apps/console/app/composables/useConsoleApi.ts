@@ -46,17 +46,16 @@ export interface CellInfo {
   revision: number
   /** Mostly boolean feature bits; public TCP is the one structured capability. */
   capabilities: Record<string, boolean | CellPublicTcpCapability> | null
-  /** Last successful authenticated desired-state poll by the cell controller;
-   *  null before the first poll. */
+  /** Last successful authenticated desired-state poll; null before the first. */
   lastPollAt: string | null
+  /** Report liveness; lastHeartbeatAt is the newest report sample time or null. */
+  health: 'healthy' | 'stale' | 'silent'
+  lastHeartbeatAt: string | null
   workerCount?: number
   publicationCount?: number
-  /** Placement lifecycle: ACTIVE accepts new workers, DRAINING refuses them
-   *  (existing workers keep publishing). Absent on servers predating the
-   *  multi-server milestone. */
+  /** Placement lifecycle; absent on old planes. DRAINING refuses new workers only. */
   status?: 'ACTIVE' | 'DRAINING'
-  /** Edge-registry entries (`host:port`) the cell-router uses to reach this
-   *  cell's of-host ingress; null when the cell is not wired into the edge. */
+  /** Edge `host:port` entries for cell ingress; null when not edge-registered. */
   endpoints?: string[] | null
   endpointsUpdatedAt?: string | null
 }
@@ -904,6 +903,8 @@ export interface UpdateStatus {
   incompleteVersion: string | null
   checkedAt: string | null
   support: { supported: boolean; reason: string | null }
+  /** How long cell-router holds tenant requests during the runtime restart. */
+  edgeUpstreamHoldMs?: number
   edgeMode?: { mode: string | null; baseDomain: string | null; available: boolean } | null
   scaleZero?: {
     enabled: boolean | null
@@ -1772,7 +1773,7 @@ export interface WorkerDetail {
 interface WorkerDetailState {
   detail: WorkerDetail | null
   pending: boolean
-  error: string | null
+  error: unknown
   notFound: boolean
   /** Generation within this cell/worker scope; stale same-scope reads never commit. */
   seq: number
@@ -1858,7 +1859,7 @@ export function useWorkerDetail(name: Ref<string>) {
       commit({
         detail: null,
         notFound: e instanceof ConsoleApiError && e.status === 404,
-        error: e instanceof Error ? e.message : String(e),
+        error: e,
         pending: false,
       })
     }

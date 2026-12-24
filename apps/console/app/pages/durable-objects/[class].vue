@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import { useI18n } from '~/composables/useI18n'
+import { useCopy } from '~/composables/useCopy'
 import { useVisiblePolling } from '~/composables/useVisiblePolling'
 import { paramText } from '~/utils/routeParam'
 import { workerPath } from '~/utils/workerPath'
@@ -34,7 +36,8 @@ type ClassMeta = {
   transferFromWorkerId: string | null
 }
 
-const { t } = useI18n()
+const { t, plural } = useI18n()
+const { copy: copyToClipboard } = useCopy()
 const route = useRoute()
 const { activeCell, resolving: cellResolving } = useCellSelection()
 const { caps: cellCapabilities, resolving: cellCapabilitiesResolving } = useCellCapabilities()
@@ -163,7 +166,7 @@ onBeforeUnmount(() => {
 
 const sampledAt = computed(() => instances.value?.sampledAt ?? stats.value?.sampledAt ?? null)
 const sampled = computed(() =>
-  sampledAt.value ? new Date(sampledAt.value).toLocaleString() : t('doClass.waiting')
+  sampledAt.value ? formatDate(sampledAt.value) : t('doClass.waiting')
 )
 const instanceCount = computed(
   () =>
@@ -207,16 +210,12 @@ function relativeText(value: RelativeTimePart) {
 
 const copied = ref('')
 async function copy(text: string) {
-  try {
-    await navigator.clipboard.writeText(text)
-    copied.value = text
-    setTimeout(() => copied.value === text && (copied.value = ''), 1500)
-  } catch {
+  if (!(await copyToClipboard(text))) {
     copied.value = ''
-    useToasts().err(
-      'Copy failed — clipboard unavailable. Select the text and copy it manually.'
-    )
+    return
   }
+  copied.value = text
+  setTimeout(() => copied.value === text && (copied.value = ''), 1500)
 }
 </script>
 
@@ -242,7 +241,10 @@ async function copy(text: string) {
           {{ t('doClass.subtitleBefore') }}
           <span class="mono">localDisk</span> {{ t('doClass.subtitleAfter') }}
           <span v-if="stats">{{
-            t('doClass.workersBindings', { workers: stats.workers, bindings: stats.bindings })
+            t('doClass.workersBindings', {
+              workers: plural('doClass.workerCount', stats.workers),
+              bindings: plural('doClass.bindingCount', stats.bindings),
+            })
           }}</span>
         </p>
       </div>
@@ -543,7 +545,7 @@ async function copy(text: string) {
         }}</p>
         <ul v-else class="do-alarm-list">
           <li v-for="a in classAlarms" :key="a.objectId">
-            <span class="mono" :title="new Date(a.atMs).toLocaleString()">{{
+            <span class="mono" :title="formatDate(a.atMs)">{{
               relativeText(relativeTimeParts(a.atMs, now))
             }}</span>
             <span class="mono dim"

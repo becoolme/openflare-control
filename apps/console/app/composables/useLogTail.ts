@@ -1,3 +1,4 @@
+import { formatDate } from '../utils/format'
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
 import { consoleApi } from '~/composables/useConsoleApi'
 
@@ -219,7 +220,7 @@ export function compareId(a: string, b: string) {
 
 /** Formats a log timestamp for the table in the browser's locale. */
 export function formatLogTime(ms: number) {
-  return new Date(ms).toLocaleString()
+  return formatDate(ms)
 }
 
 /** Badge tone for a log level; undefined means the neutral style. */

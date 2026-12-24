@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import { useI18n } from '~/composables/useI18n'
 
 interface WriterState {
@@ -29,18 +30,18 @@ const props = withDefaults(
     activeCell: string
     databases: Database[] | undefined
     databasesPending?: boolean
-    databasesError?: string | null
+    databasesError?: unknown
     detail: WriterDetail | null
     pending: boolean
-    error: string | null
+    error: unknown
   }>(),
-  { databasesPending: false, databasesError: null }
+  { databasesPending: false }
 )
 const selected = defineModel<string>('selected', { required: true })
 const emit = defineEmits<{ refresh: []; refreshDatabases: [] }>()
 
-const { t, locale } = useI18n()
-const fmt = (v: string | null) => (v ? new Date(v).toLocaleString(locale.value) : '—')
+const { t } = useI18n()
+const fmt = (v: string | null) => (v ? formatDate(v) : '—')
 </script>
 
 <template>
@@ -67,29 +68,13 @@ const fmt = (v: string | null) => (v ? new Date(v).toLocaleString(locale.value) 
       </div>
     </div>
 
-    <div
-      v-if="props.databasesError"
-      class="card"
-      role="alert"
-      style="
-        padding: 14px 18px;
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        flex-wrap: wrap;
-        color: var(--err);
-      "
-    >
-      <span>{{ t('d1Writer.databasesLoadFailed', { error: props.databasesError }) }}</span>
-      <UiButton
-        size="sm"
-        variant="secondary"
-        :disabled="props.databasesPending"
-        @click="emit('refreshDatabases')"
-        >{{ t('d1Writer.retry') }}</UiButton
-      >
+    <div v-if="props.databasesError" class="card" style="padding: 14px 18px">
+      <UiErrorState
+        :error="props.databasesError"
+        :retry="props.databasesPending ? undefined : () => emit('refreshDatabases')"
+      />
     </div>
-    <UiError v-if="props.error" :message="props.error" />
+    <UiErrorState v-if="props.error" :error="props.error" :retry="() => emit('refresh')" />
     <div v-else-if="!props.activeCell" class="card" style="padding: 18px">
       {{ t('d1Writer.selectCell') }}
     </div>

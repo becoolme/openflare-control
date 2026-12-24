@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { useCopy } from '~/composables/useCopy'
 /** Real queue detail: live stats from the queue data plane, the Workers
  *  that produce to / consume from it, editable delivery delay, publish and
  *  HTTP pull consumer operations. */
 import { ConsoleApiError, OpOutcomeUnknownError } from '~/composables/useConsoleApi'
-import { formatSampleInterval } from '~/utils/format'
+import { formatBytes, formatSampleInterval, formatTime } from '~/utils/format'
 import { paramText } from '~/utils/routeParam'
 import {
   QUEUE_MESSAGE_MAX_BYTES,
@@ -26,7 +27,7 @@ definePageMeta({
     { label: paramText(r.params.name), dynamic: true },
   ],
 })
-const { t, locale } = useI18n()
+const { t, locale, plural } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const qname = computed(() => String((route.params as { name?: string }).name))
@@ -34,6 +35,7 @@ const { activeCell } = useCellSelection()
 const { has: cellHasCapability, resolving: capsResolving } = useCellCapabilities()
 const action = useAction()
 const toasts = useToasts()
+const { copy } = useCopy()
 
 /* The list endpoint also returns the resolved DLQ id; the shared type
  * predates it. Stats carry the Worker lists next to the counts. */
@@ -137,11 +139,11 @@ const sampledLabel = computed(() => {
     return s?.sampleIntervalMs
       ? t('queueDetail.sample.notReportedEvery', { interval: formatSampleInterval(s.sampleIntervalMs) })
       : t('queueDetail.sample.live')
-  const parts = [t('queueDetail.sample.sampledAt', { time: new Date(s.sampledAt).toLocaleTimeString() })]
+  const parts = [t('queueDetail.sample.sampledAt', { time: formatTime(s.sampledAt) })]
   if (s.sampleIntervalMs)
     parts.push(t('queueDetail.sample.every', { interval: formatSampleInterval(s.sampleIntervalMs) }))
   if (s.nextExpectedSampleAt)
-    parts.push(t('queueDetail.sample.nextAt', { time: new Date(s.nextExpectedSampleAt).toLocaleTimeString() }))
+    parts.push(t('queueDetail.sample.nextAt', { time: formatTime(s.nextExpectedSampleAt) }))
   return parts.join(' · ')
 })
 
@@ -577,9 +579,7 @@ function tick() {
   const expired = pulled.value.filter((m) => m.expiresAt <= now.value)
   if (!expired.length) return
   pulled.value = pulled.value.filter((m) => m.expiresAt > now.value)
-  expiredNote.value = t(expired.length === 1 ? 'queueDetail.pull.leaseExpiredOne' : 'queueDetail.pull.leaseExpiredMany', {
-    count: expired.length,
-  })
+  expiredNote.value = plural('queueDetail.pull.leaseExpired', expired.length)
 }
 function leaseLeft(m: PulledMessage) {
   return Math.max(0, Math.ceil((m.expiresAt - now.value) / 1000))
@@ -638,7 +638,10 @@ async function settle(messages: PulledMessage[], retry: boolean) {
   if (!messages.length || (retry && !retryValid.value)) return
   const leases = new Set(messages.map((m) => m.lease_id))
   const n = messages.length
-  const noun = n === 1 ? t('queueDetail.pull.messageNoun') : t('queueDetail.pull.messagesNoun', { count: n })
+  const noun = plural(
+    { one: 'queueDetail.pull.messageNoun', other: 'queueDetail.pull.messagesNoun' },
+    n
+  )
   const outcome = await action.run(
     () =>
       queueOperation(
@@ -699,12 +702,7 @@ function bodyView(m: PulledMessage) {
   return view
 }
 async function copyBody(m: PulledMessage) {
-  try {
-    await navigator.clipboard.writeText(m.body)
-    toasts.ok(t('queueDetail.messageBodyCopied'))
-  } catch {
-    toasts.err(t('common.copyFailed'))
-  }
+  await copy(m.body, { success: t('queueDetail.messageBodyCopied') })
 }
 
 watch(
@@ -1256,7 +1254,7 @@ watch(
             </label>
             <p class="q-hint"
               ><span :class="{ 'q-err': sendWireBytes > QUEUE_MESSAGE_MAX_BYTES }"
-                >{{ sendBytes.toLocaleString() }} B</span
+                >{{ formatBytes(sendBytes) }}</span
               >
               {{ t('queueDetail.send.limit') }}<template v-if="sendContentType === 'bytes'">
                 ·

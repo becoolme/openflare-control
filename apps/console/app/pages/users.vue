@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 /** Console users and the one-time links that let them in. Open invites are
  *  listed for management, but a newly minted invite or reset URL exists only
  *  in this page's memory until the operator copies or dismisses it. */
@@ -49,9 +50,9 @@ const loading = ref(true)
 const users = ref<ConsoleUser[]>([])
 const invites = ref<InviteInfo[]>([])
 const teams = ref<TeamInfo[]>([])
-const usersError = ref<string | null>(null)
-const invitesError = ref<string | null>(null)
-const teamsError = ref<string | null>(null)
+const usersError = ref<unknown>(null)
+const invitesError = ref<unknown>(null)
+const teamsError = ref<unknown>(null)
 
 const createAction = useAction()
 const revokeAction = useAction()
@@ -85,17 +86,13 @@ watch(
   }
 )
 
-function errorText(error: unknown) {
-  return error instanceof Error ? error.message : String(error)
-}
-
 async function loadUsers() {
   try {
     const result = await consoleApi<{ users: ConsoleUser[] }>('/api/v1/users')
     users.value = result.users
     usersError.value = null
   } catch (error) {
-    usersError.value = errorText(error)
+    usersError.value = error
   }
 }
 
@@ -105,7 +102,7 @@ async function loadInvites() {
     invites.value = result.invites
     invitesError.value = null
   } catch (error) {
-    invitesError.value = errorText(error)
+    invitesError.value = error
   }
 }
 
@@ -115,7 +112,7 @@ async function loadTeams() {
     teams.value = result.teams
     teamsError.value = null
   } catch (error) {
-    teamsError.value = errorText(error)
+    teamsError.value = error
   }
 }
 
@@ -129,7 +126,7 @@ onMounted(async () => {
 })
 
 function fmtDate(value: string | null) {
-  return value ? new Date(value).toLocaleString() : '—'
+  return value ? formatDate(value) : '—'
 }
 
 function openInviteDialog() {
@@ -246,10 +243,8 @@ function inviteRoleLabel(invite: InviteInfo) {
         <div class="users-section-head">
           <h3>{{ t('users.accountsTitle') }}</h3>
         </div>
-        <p v-if="usersError" class="users-error" role="alert">{{ usersError }}</p>
-        <p v-if="resetAction.error.value" class="users-error" role="alert">
-          {{ resetAction.error.value }}
-        </p>
+        <UiErrorState v-if="usersError" :error="usersError" :retry="loadUsers" />
+        <UiErrorInline v-if="resetAction.error.value" :error="resetAction.errorDetail.value ?? resetAction.error.value" />
         <div v-if="!usersError" class="tbl-wrap">
           <table class="tbl">
             <thead>
@@ -299,11 +294,9 @@ function inviteRoleLabel(invite: InviteInfo) {
           <h3>{{ t('users.invites.openTitle') }}</h3>
           <span class="muted">{{ t('users.invites.count', { count: openInvites.length }) }}</span>
         </div>
-        <p v-if="invitesError" class="users-error" role="alert">{{ invitesError }}</p>
-        <p v-if="teamsError" class="users-error" role="alert">{{ teamsError }}</p>
-        <p v-if="revokeAction.error.value" class="users-error" role="alert">
-          {{ revokeAction.error.value }}
-        </p>
+        <UiErrorState v-if="invitesError" :error="invitesError" :retry="loadInvites" />
+        <UiErrorState v-if="teamsError" :error="teamsError" :retry="loadTeams" />
+        <UiErrorInline v-if="revokeAction.error.value" :error="revokeAction.errorDetail.value ?? revokeAction.error.value" />
         <div v-if="!invitesError" class="tbl-wrap">
           <table class="tbl">
             <thead>
@@ -407,9 +400,7 @@ function inviteRoleLabel(invite: InviteInfo) {
           >
         </template>
         <p class="muted">{{ t('users.invites.expiryNote') }}</p>
-        <p v-if="createAction.error.value" role="alert" class="users-error">
-          {{ createAction.error.value }}
-        </p>
+        <UiErrorInline v-if="createAction.error.value" :error="createAction.errorDetail.value ?? createAction.error.value" />
         <div class="dlg-acts">
           <UiButton type="button" @click="inviteDialogOpen = false">{{
             t('common.cancel')

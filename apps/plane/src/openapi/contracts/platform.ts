@@ -41,6 +41,7 @@ import {
 import { alertRuleInput, alertRulePatch } from '../../metrics/userRules.js'
 import { settingsInput, settingsResponse } from '../../runtimeSettings.js'
 import { watchQuery } from '../../admin/watch.js'
+import { workerLabelFilterQuery } from '../../workerLabels.js'
 import {
   featureImpactResult,
   featureList,
@@ -116,10 +117,19 @@ export const platformContracts: Record<string, OperationContract> = {
   'DELETE /api/v1/system/extensions/:id': {
     summary: 'Deregister an extension',
     description:
-      'Master-only. Removes the registration and revokes every credential bound to the extension in one transaction.',
+      'Master-only. Removes the registration and revokes every credential bound to the extension in one transaction. Credentials can exist before the first registration, so they are revoked even when no registration exists; `deregistered` is then `false`. Answers 404 `OF_EXTENSION_NOT_FOUND` only when there was neither a registration nor a live credential.',
     response: z.looseObject({
-      deregistered: z.literal(true),
+      deregistered: z.boolean(),
       credentialsRevoked: z.number().int(),
+    }),
+  },
+  'GET /api/v1/system/extensions/:id/credentials': {
+    summary: 'List extension credentials',
+    description:
+      'Master-only inventory of the credentials bound to the path extension, newest first, including revoked ones. Returns metadata only; plaintext tokens and token hashes are never returned. An extension id that has not registered yet still lists its credentials. At most 200 rows; `truncated` is true when older credentials exist.',
+    response: z.looseObject({
+      credentials: z.array(ExtensionCredential),
+      truncated: z.boolean(),
     }),
   },
   'POST /api/v1/system/extensions/:id/credentials': {
@@ -656,7 +666,9 @@ export const platformContracts: Record<string, OperationContract> = {
     summary: 'List the Workers and teams a member credential may see',
     description:
       'The first-union read a member credential performs after enrollment: every ACTIVE ' +
-      'Worker it may manage and every team it belongs to.',
+      'Worker it may manage and every team it belongs to. Repeated `label=key=value` ' +
+      'queries filter the Workers and combine with AND.',
+    query: workerLabelFilterQuery,
     response: z.looseObject({
       workers: z.array(
         z.looseObject({
@@ -665,6 +677,7 @@ export const platformContracts: Record<string, OperationContract> = {
           cellId: z.string(),
           teamId: z.string(),
           role: z.string(),
+          labels: z.record(z.string(), z.string()),
         })
       ),
       teams: z.array(
@@ -915,6 +928,16 @@ export const platformContracts: Record<string, OperationContract> = {
     },
   },
   // --------------------------------------------------------- system reads
+  'GET /api/v1/system/installation': {
+    summary: 'Read the stable installation identity',
+    description:
+      'Owner or admin only (403 `OF_INSTALLATION_ADMIN_ONLY`). The installation id is minted once by the schema migration, survives backup restore, and never changes afterwards. `version` is the running plane release, or null in source-tree development.',
+    response: z.looseObject({
+      id: z.string(),
+      createdAt: timestamp,
+      version: z.string().nullable(),
+    }),
+  },
   'GET /api/v1/system/advisories': {
     summary: 'Read operator advisories for the installed revision',
     description:

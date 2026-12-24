@@ -60,6 +60,9 @@ export const Worker = named(
     compatibilityDate: z.string(),
     statusReason: z.string().nullable(),
     deployedAt: timestamp,
+    labels: z
+      .record(z.string(), z.string())
+      .describe('Operator-defined metadata attached to this Worker; never sent to cells.'),
     pendingTemplate: WorkerPendingTemplate.optional(),
   })
 )

@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import { confirmDirtyDiscard, dirtyGuardActive, useDirtyGuard } from '~/composables/useDirtyGuard'
 import { useI18n } from '~/composables/useI18n'
+import { useCopy } from '~/composables/useCopy'
 import {
   focusFirstInvalidControl,
   isFieldValidationStatus,
@@ -12,7 +14,8 @@ definePageMeta({
   crumbs: () => [{ label: 'api keys' }],
 })
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
+const { copy } = useCopy()
 
 interface ApiKey {
   id: string
@@ -155,15 +158,12 @@ async function revokeKey(key: ApiKey) {
 }
 
 const fmtDate = (iso: string | null) =>
-  iso ? new Date(iso).toLocaleString(locale.value) : '—'
+  iso ? formatDate(iso) : '—'
 const copied = ref(false)
 async function copyToken() {
   if (!createdToken.value) return
-  try {
-    await navigator.clipboard.writeText(createdToken.value)
-  } catch {
+  if (!(await copy(createdToken.value))) {
     copied.value = false
-    useToasts().err(t('adminApiKeys.copyFailed'))
     return
   }
   copied.value = true

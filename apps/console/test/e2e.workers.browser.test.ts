@@ -7,7 +7,7 @@
  */
 import { existsSync } from 'node:fs'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { chromium, type Browser, type Locator, type Page } from 'playwright'
+import { chromium, type Browser, type Page } from 'playwright'
 import { api, bootHarness, type Harness, signedInContext } from './harness.js'
 import { startFakeCell, type FakeCell } from './fakeCell.js'
 
@@ -493,7 +493,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
       .toEqual(['main.js · esModule', 'lib/util.js · esModule'])
     expect(await moduleSelect.inputValue()).toBe('main.js')
 
-    await dialog.getByRole('button', { name: 'Deploy', exact: true }).click()
+    await dialog.getByRole('button', { name: 'Save and deploy', exact: true }).click()
     await dialog.waitFor({ state: 'detached', timeout: 15_000 })
     const after = (await activeVersion(name)).worker.activeVersionId!
     expect(after).not.toBe(before)
@@ -520,11 +520,11 @@ describe.skipIf(!run)('workers browser e2e', () => {
     const dialog = page.getByRole('dialog', { name: 'Deploy worker' })
     const editor = dialog.locator('textarea.mono:not(.inp)')
     await expect.poll(() => editor.inputValue()).toContain('"v1"')
-    const error = dialog.locator('p[style*="var(--err)"]')
+    const error = dialog.locator('[data-deploy-error]')
 
     // empty ES module source: the plane rejects it, the dialog stays open
     await editor.fill('')
-    await dialog.getByRole('button', { name: 'Deploy', exact: true }).click()
+    await dialog.getByRole('button', { name: 'Save and deploy', exact: true }).click()
     await expect
       .poll(async () => ((await error.textContent().catch(() => '')) ?? '').length)
       .toBeGreaterThan(0)
@@ -539,7 +539,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await expect
       .poll(() => dialog.getByLabel('Module', { exact: true }).inputValue())
       .toBe('empty.js')
-    await dialog.getByRole('button', { name: 'Deploy', exact: true }).click()
+    await dialog.getByRole('button', { name: 'Save and deploy', exact: true }).click()
     await expect
       .poll(async () => ((await error.textContent().catch(() => '')) ?? '').length)
       .toBeGreaterThan(0)
@@ -549,6 +549,10 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await mods.getByRole('alert').filter({ hasText: 'Enter a relative module path' }).waitFor()
 
     // Cancel with edited source asks in an alert dialog before discarding.
+    // Dismiss the persistent error toasts first so they do not cover the
+    // dialog footer in the browser viewport.
+    while ((await page.getByRole('button', { name: 'Dismiss', exact: true }).count()) > 0)
+      await page.getByRole('button', { name: 'Dismiss', exact: true }).first().click()
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
     let discard = page.getByRole('alertdialog')
     await expect
@@ -592,92 +596,33 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await dialog
       .getByText('This cell supports saving JSON variables as a candidate only.')
       .waitFor()
-    expect(await dialog.getByRole('button', { name: 'Deploy', exact: true }).isDisabled()).toBe(
-      true
-    )
-    await dialog.getByLabel('Activate on save').uncheck()
+    expect(
+      await dialog.getByRole('button', { name: 'Save and deploy', exact: true }).isDisabled()
+    ).toBe(true)
     const save = dialog.getByRole('button', { name: 'Save version', exact: true })
     expect(await save.isDisabled()).toBe(false)
-    await dialog.getByLabel('Activate on save').check()
-    expect(await dialog.getByRole('button', { name: 'Deploy', exact: true }).isDisabled()).toBe(
-      true
-    )
+    expect(
+      await dialog.getByText(/Save version keeps the current active version live/).count()
+    ).toBe(1)
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
     await dialog.waitFor({ state: 'detached' })
     await page.context().close()
   }, 60_000)
 
-  it('detail: More menu is keyboard-operable and dismissible', async () => {
-    const page = await openPage(`/workers/${main}?team=${team}`)
-    await page.getByRole('heading', { name: main, level: 1 }).waitFor()
-    const more = page.getByRole('button', { name: 'More', exact: true })
-    const menu = page.getByRole('menu')
-    const item = menu.getByRole('menuitem', { name: 'Delete worker' })
-    const focused = (locator: Locator) => locator.evaluate((el) => el === document.activeElement)
-
-    expect(await more.getAttribute('aria-haspopup')).toBe('menu')
-    expect(await more.getAttribute('aria-expanded')).toBe('false')
-    await more.focus()
-    await page.keyboard.press('Enter')
-    await item.waitFor()
-    expect(await more.getAttribute('aria-expanded')).toBe('true')
-    expect(await more.getAttribute('aria-controls')).toBe('worker-header-menu')
-    expect(await menu.getAttribute('id')).toBe('worker-header-menu')
-    await expect.poll(() => focused(item)).toBe(true)
-    expect(await page.getByRole('alertdialog').count()).toBe(0)
-
-    await page.keyboard.press('Escape')
-    await expect.poll(() => menu.count()).toBe(0)
-    expect(await more.getAttribute('aria-expanded')).toBe('false')
-    expect(await focused(more)).toBe(true)
-
-    await page.getByRole('button', { name: 'Deploy', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: 'Deploy worker' })
-    await dialog.waitFor()
-    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
-    await dialog.waitFor({ state: 'detached' })
-
-    await more.focus()
-    await page.keyboard.press('Enter')
-    await item.waitFor()
-    await expect.poll(() => focused(item)).toBe(true)
-    await page.keyboard.press('Tab')
-    await expect.poll(() => menu.count()).toBe(0)
-    expect(await focused(page.getByRole('link', { name: 'Overview', exact: true }))).toBe(true)
-
-    await more.focus()
-    await page.keyboard.press('Enter')
-    await item.waitFor()
-    await expect.poll(() => focused(item)).toBe(true)
-    await page.keyboard.press('Enter')
-    const confirm = page.getByRole('alertdialog', { name: `Delete ${main}?` })
-    await confirm.waitFor()
-    expect(await menu.count()).toBe(0)
-    await confirm.getByRole('button', { name: 'Cancel', exact: true }).click()
-    await confirm.waitFor({ state: 'detached' })
-    expect(await focused(more)).toBe(true)
-
-    await more.click()
-    await item.waitFor()
-    await page.mouse.click(8, 8)
-    await expect.poll(() => menu.count()).toBe(0)
-    await page.context().close()
-  }, 60_000)
-
-  it('detail: More → Delete worker redirects to the list and removes the worker', async () => {
+  it('detail: delete opens the confirm dialog and removes the worker', async () => {
     const name = 'doomed'
     await createWorker(name)
     const page = await openPage(`/workers/${name}?team=${team}`)
-    await page.getByRole('button', { name: 'More', exact: true }).click()
-    await page.getByRole('menuitem', { name: 'Delete worker' }).click()
+    expect(await page.getByRole('button', { name: 'More', exact: true }).count()).toBe(0)
+    const directDelete = page.getByRole('button', { name: 'Delete worker', exact: true })
+    await directDelete.click()
     const confirm = page.getByRole('alertdialog', { name: `Delete ${name}?` })
     await confirm.getByText(`Delete ${name}?`).waitFor()
-    // cancel first: nothing happens
+    // cancel first: nothing happens and focus returns to the trigger
     await confirm.getByRole('button', { name: 'Cancel' }).click()
     await confirm.waitFor({ state: 'detached' })
     expect((await detail(name)).status).toBe(200)
-    await page.getByRole('button', { name: 'More', exact: true }).click()
-    await page.getByRole('menuitem', { name: 'Delete worker' }).click()
+    await directDelete.click()
     await confirm.getByRole('button', { name: 'Delete worker' }).click()
     await page.waitForURL((u) => u.pathname === '/workers')
     await expect.poll(async () => (await detail(name)).status).toBe(404)
@@ -709,6 +654,45 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await git.getByText('Not configured').waitFor()
     await git.getByRole('link', { name: 'manage →' }).click()
     await page.waitForURL(`**/workers/${main}/settings?team=${team}`)
+    await page.context().close()
+  }, 60_000)
+
+  it('overview: shows and edits Worker labels', async () => {
+    const name = 'label-w'
+    await createWorker(name)
+    const page = await openPage(`/workers/${name}?team=${team}`)
+    const section = page.locator('[data-test="worker-labels"]')
+    await section.getByText('No labels on this Worker yet.').waitFor()
+
+    await section.getByRole('button', { name: 'Edit', exact: true }).click()
+    await section.getByRole('button', { name: 'Add label', exact: true }).click()
+    await section.getByLabel('Label key').fill('env')
+    await section.getByLabel('Label value').fill('prod')
+    const saved = page.waitForResponse(
+      (r) => r.url().includes('/labels') && r.request().method() === 'PATCH',
+      { timeout: 15_000 }
+    )
+    await section.getByRole('button', { name: 'Save', exact: true }).click()
+    expect((await saved).status()).toBe(200)
+    await section.getByText('env=prod', { exact: true }).waitFor()
+    const afterSet = await detail(name)
+    expect(
+      (afterSet.body.data as { worker: { labels: Record<string, string> } }).worker.labels
+    ).toEqual({ env: 'prod' })
+
+    await section.getByRole('button', { name: 'Edit', exact: true }).click()
+    await section.getByRole('button', { name: 'Remove label', exact: true }).click()
+    const removed = page.waitForResponse(
+      (r) => r.url().includes('/labels') && r.request().method() === 'PATCH',
+      { timeout: 15_000 }
+    )
+    await section.getByRole('button', { name: 'Save', exact: true }).click()
+    expect((await removed).status()).toBe(200)
+    await section.getByText('No labels on this Worker yet.').waitFor()
+    const afterRemove = await detail(name)
+    expect(
+      (afterRemove.body.data as { worker: { labels: Record<string, string> } }).worker.labels
+    ).toEqual({})
     await page.context().close()
   }, 60_000)
 
@@ -800,6 +784,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     const bannerBox = page.getByRole('status', { name: 'Rollout status' })
     const banner = bannerBox.getByText(/^Rollout rejected/)
     await banner.waitFor()
+    await page.getByText('Live on all cells').first().waitFor()
     // the banner states the cell's reason exactly once, plus the tenant's own
     // error and what to do next (the inline history may repeat the reason)
     expect(await bannerBox.getByText('tenant boot failed', { exact: true }).count()).toBe(1)
@@ -856,6 +841,36 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await diff.getByText('No configuration or bundle changes').waitFor()
     await to.selectOption(v2)
     await expect.poll(fieldRows).toContain('bundleSha256')
+    await diff.getByRole('button', { name: 'Close', exact: true }).click()
+    await diff.waitFor({ state: 'detached' })
+
+    // direct rollback action on an inactive row names both versions before posting
+    expect(
+      await page
+        .locator('tr', { hasText: v3 })
+        .getByRole('button', { name: 'Roll back to this version', exact: true })
+        .count()
+    ).toBe(0)
+    const inactiveRow = page.locator('tr', { hasText: v1 })
+    await inactiveRow
+      .getByRole('button', { name: 'Roll back to this version', exact: true })
+      .click()
+    const rollback = page.getByRole('alertdialog', { name: `Roll back to version ${v1}?` })
+    await rollback.waitFor()
+    expect(await rollback.textContent()).toContain(`currently-serving version ${v3}`)
+    expect(await rollback.textContent()).toContain(v1)
+    await rollback.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await rollback.waitFor({ state: 'detached' })
+    expect((await activeVersion(name, depCell)).worker.activeVersionId).toBe(v3)
+
+    await inactiveRow
+      .getByRole('button', { name: 'Roll back to this version', exact: true })
+      .click()
+    await rollback.waitFor()
+    await rollback.getByRole('button', { name: 'Roll back', exact: true }).click()
+    await expect
+      .poll(async () => (await activeVersion(name, depCell)).worker.activeVersionId)
+      .toBe(v1)
     await page.context().close()
   }, 120_000)
 
@@ -893,6 +908,12 @@ describe.skipIf(!run)('workers browser e2e', () => {
       [cell]
     )
     await page.getByRole('button', { name: 'Save & deploy' }).click()
+    const review = page.getByRole('dialog', { name: 'Review changes before deploying' })
+    await review.waitFor()
+    await review.getByText('export default "edited"').waitFor()
+    await review.getByText('export default "hello"').waitFor()
+    await review.getByRole('button', { name: 'Save version only' }).waitFor()
+    await review.getByRole('button', { name: 'Save & deploy', exact: true }).click()
     await page.getByText('deployed — waiting for the edge').waitFor()
     await expect
       .poll(async () => (await activeVersion(name)).worker.activeVersionId)
@@ -922,6 +943,29 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await page.context().close()
   }, 60_000)
 
+  it('files: Save version only saves a new version without changing the active one', async () => {
+    const name = 'files-w3'
+    await createWorker(name)
+    await deploy(name, src('one'))
+    const before = (await activeVersion(name)).worker.activeVersionId
+    const page = await openPage(`/workers/${name}/files?team=${team}`)
+    try {
+      await expect.poll(() => page.locator('.cm-content').textContent()).toContain('one')
+      await page.locator('.cm-content').click()
+      await page.keyboard.press('ControlOrMeta+a')
+      await page.keyboard.type('export default{fetch(){return new Response("staged")}}')
+      await page.getByRole('button', { name: 'Save & deploy' }).click()
+      const review = page.getByRole('dialog', { name: 'Review changes before deploying' })
+      await review.waitFor()
+      await review.getByRole('button', { name: 'Save version only' }).click()
+      await page.getByText('Version saved without deploying').waitFor()
+      await expect.poll(async () => (await activeVersion(name)).versions.length).toBeGreaterThan(1)
+      expect((await activeVersion(name)).worker.activeVersionId).toBe(before)
+    } finally {
+      await page.context().close()
+    }
+  }, 60_000)
+
   // Regression: [name].vue keys <NuxtPage> on detail.versions.length; the Files
   // tab must be exempt, or the version created by "Save & deploy" remounts it
   // and wipes the "rolling out to the edge…" / "live · rev N" status.
@@ -942,6 +986,9 @@ describe.skipIf(!run)('workers browser e2e', () => {
       await page.keyboard.press('ControlOrMeta+a')
       await page.keyboard.type('export default{fetch(){return new Response("b")}}')
       await page.getByRole('button', { name: 'Save & deploy' }).click()
+      const review = page.getByRole('dialog', { name: 'Review changes before deploying' })
+      await review.waitFor()
+      await review.getByRole('button', { name: 'Save & deploy', exact: true }).click()
       await page.getByText('deployed — waiting for the edge').waitFor()
       await page.getByText('rolling out to the edge…').waitFor({ timeout: 5_000 })
       await h.pool.query(`update plane_publications set ack_status='APPLIED' where cell_id=$1`, [
@@ -1303,7 +1350,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
       ],
     })
     const page = await openPage(`/workers/${name}/bindings?team=${team}`)
-    await page.getByText('5 on the active version').waitFor()
+    await page.getByText('5 on this version').waitFor()
     const targets: [string, string, RegExp][] = [
       ['KV', kv.namespace.namespaceId, new RegExp(`/kv/${kv.namespace.namespaceId}$`)],
       ['BUCKET', 'bind-bucket', /\/r2\/bind-bucket\/objects$/],
@@ -1317,7 +1364,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
       await page.waitForURL((u) => dest.test(u.pathname))
       await page.getByRole('main').first().waitFor()
       await page.goBack({ waitUntil: 'domcontentloaded' })
-      await page.getByText('5 on the active version').waitFor()
+      await page.getByText('5 on this version').waitFor()
     }
     await page.context().close()
   }, 90_000)
@@ -1430,7 +1477,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     )
 
     const page = await openPage(`/workers/${name}/bindings?team=${team}`)
-    await page.getByText('6 on the active version').waitFor()
+    await page.getByText('6 on this version').waitFor()
     const row = (binding: string) =>
       page.getByRole('row').filter({ has: page.getByText(binding, { exact: true }) })
     const size = async (binding: string, label: string, title: string) => {

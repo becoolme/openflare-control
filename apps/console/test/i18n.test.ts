@@ -20,6 +20,7 @@ import {
   detectLocale,
   resolveLocale,
   translate,
+  translatePlural,
   useI18n,
 } from '~/composables/useI18n'
 
@@ -38,6 +39,22 @@ describe('console locale catalogs', () => {
   it('keeps en, zh-CN and zh-TW on exactly the same keys', () => {
     expect(Object.keys(zhCN).sort()).toEqual(Object.keys(en).sort())
     expect(Object.keys(zhTW).sort()).toEqual(Object.keys(en).sort())
+  })
+
+  it('keeps console glossary terms consistent across catalogs', () => {
+    expect(en['edge.rate']).not.toMatch(/\bnode\b/i)
+    expect(zhCN['edge.rate']).not.toContain('\u8282\u70b9')
+    expect(zhTW['edge.rate']).not.toContain('\u7bc0\u9ede')
+    expect(zhCN['nav.Operations']).toBe('\u8fd0\u7ef4')
+    expect(zhTW['nav.Operations']).toBe('\u7dad\u904b')
+    expect(zhCN['nav.Tail']).toBe('\u5b9e\u65f6\u65e5\u5fd7')
+    expect(zhTW['nav.Tail']).toBe('\u5373\u6642\u65e5\u8a8c')
+    expect(en['signIn.login']).toBe('Login name')
+    expect(zhCN['signIn.login']).toBe('\u767b\u5f55\u540d')
+    expect(zhTW['signIn.login']).toBe('\u767b\u5165\u540d\u7a31')
+    expect(zhCN['audit.action']).toBe('\u52a8\u4f5c')
+    expect(zhTW['audit.action']).toBe('\u52d5\u4f5c')
+    expect(en['hosts.node']).toBe('Host')
   })
 
   it('has no empty messages', () => {
@@ -287,7 +304,7 @@ describe('translate and useI18n', () => {
       'settings.scaleDialogHeadingEnable',
       'signIn.passkey.wrongOrigin',
       'worker.analytics.topPaths',
-      'worker.bindings.onActiveVersion',
+      'worker.bindings.onShownVersion',
       'worker.containers.noContainersTitle',
       'worker.cron.run.stillQueued',
       'worker.domains.attached',
@@ -512,5 +529,51 @@ describe('localized page sources', () => {
       expect(en, key).toHaveProperty(key)
       expect(zhCN, key).toHaveProperty(key)
     }
+  })
+})
+
+describe('translatePlural', () => {
+  it('selects the en singular for one and the plural for other counts', () => {
+    expect(translatePlural('en', 'd1db.summary.row', 1)).toBe('1 row')
+    expect(translatePlural('en', 'd1db.summary.row', 2)).toBe('2 rows')
+    expect(translatePlural('en', 'd1db.summary.row', 0)).toBe('0 rows')
+  })
+
+  it('zh-CN has no singular category, so even one takes the other form', () => {
+    expect(translatePlural('zh-CN', 'd1db.summary.row', 1)).toBe(
+      translate('zh-CN', 'd1db.summary.rowMany', { count: '1' })
+    )
+    expect(translatePlural('zh-CN', 'd1db.summary.row', 5)).toBe(
+      translate('zh-CN', 'd1db.summary.rowMany', { count: '5' })
+    )
+  })
+
+  it('resolves legacy One/Many suffixes and dotted one/other keys', () => {
+    expect(translatePlural('en', 'd1Insert.inserted', 1)).toBe('1 row inserted')
+    expect(translatePlural('en', 'd1Insert.inserted', 3)).toBe('3 rows inserted')
+    expect(translatePlural('en', 'sessions.signedOutOthers', 1)).toBe(
+      translate('en', 'sessions.signedOutOthers.one', { count: '1' })
+    )
+  })
+
+  it('falls back to the bare stem when only the plural pair uses it', () => {
+    // doList.footerCountOne / doList.footerCount have no shared Many key:
+    // the bare stem is the plural form.
+    expect(translatePlural('en', 'doList.footerCount', 2)).toBe(
+      translate('en', 'doList.footerCount', { count: '2' })
+    )
+  })
+
+  it('supports explicit irregular forms and locale-formatted counts', () => {
+    expect(
+      translatePlural('en', { one: 'ops.target.tableOne', other: 'ops.target.tables' }, 1)
+    ).toBe(translate('en', 'ops.target.tableOne', { count: '1' }))
+    expect(translatePlural('en', 'kvDetail.count.written', 12345)).toContain('12,345')
+  })
+
+  it('lets params override the interpolated count', () => {
+    expect(translatePlural('en', 'd1db.errorsCount', 12_345, { count: '12.3K' })).toBe(
+      '12.3K errors'
+    )
   })
 })

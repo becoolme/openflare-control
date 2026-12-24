@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import WorkerVersionPreview from '~/components/WorkerVersionPreview.vue'
 import UiButton from '~/components/ui/Button.vue'
 import UiDialog from '~/components/ui/Dialog.vue'
+import UiErrorState from '~/components/ui/ErrorState.vue'
+import UiErrorInline from '~/components/ui/ErrorInline.vue'
 
 const api = vi.hoisted(() => vi.fn())
 const copy = vi.hoisted(() => vi.fn())
@@ -33,7 +35,7 @@ function mountDialog(versionId: string | null = 'v2') {
   return mount(WorkerVersionPreview, {
     props: { cell: 'local', team: 'team', worker: 'shop', versionId },
     global: {
-      components: { UiButton, UiDialog },
+      components: { UiButton, UiDialog, UiErrorState, UiErrorInline },
       stubs: { teleport: true },
     },
   })

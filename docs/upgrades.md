@@ -738,13 +738,17 @@ The contract:
 If any post-checkout stage fails, the updater performs **one** best-effort
 automatic rollback:
 
-1. git checkout of the previous release tag (the rollback point captured in
+1. compare the plane schema between the previous release and the failed
+   target; a changed schema, or a failed comparison, refuses the rollback
+   with the same message the operator-triggered rollback uses and points at
+   the pre-upgrade backup;
+2. git checkout of the previous release tag (the rollback point captured in
    preflight — the **observed** running container version, not the env pin;
    upgrades refuse to start without one);
-2. external env re-pinned to the previous version, again atomically;
-3. a root one-shot restores the legacy config ownership/modes when needed,
+3. external env re-pinned to the previous version, again atomically;
+4. a root one-shot restores the legacy config ownership/modes when needed,
    then the previous release reconcile hook and requirements are validated;
-4. reconcile onto the previous images, which are immutable local tags and
+5. reconcile onto the previous images, which are immutable local tags and
    were never pruned.
 
 The job ends `FAILED` either way (the upgrade did fail), but its error text
@@ -752,6 +756,10 @@ and log state explicitly whether the rollback completed:
 
 - `rollback to vX.Y.Z requested` — services are back on the old release;
   verify health before resuming normal use;
+- `ROLLBACK REFUSED` — the plane schema changed or could not be compared, so
+  no rollback was attempted and the deployment remains at the failed target
+  state; restore the pre-upgrade backup only into a database of the matching
+  version and repair the deployment manually;
 - `ROLLBACK FAILED` — manual intervention required; the Postgres backup in
   the `updater-state` volume is the data recovery point.
 
@@ -759,9 +767,12 @@ and log state explicitly whether the rollback completed:
 
 - **Schema direction.** Plane schema changes are additive-only by project
   convention, which is what makes running the old binary on the
-  already-migrated database usually safe. A release that breaks this
-  convention must say so in its release notes — and in-panel upgrades to it
-  must not be offered.
+  already-migrated database often safe. Automatic and operator-triggered
+  rollback now refuse whenever `apps/plane/src/schema.sql` differs between
+  the two releases, or when the comparison cannot be made; the pre-upgrade
+  backup is the recovery point. A release that breaks the additive
+  convention must still say so in its release notes — and in-panel upgrades
+  to it must not be offered.
 - **Backup ≠ availability.** The pg_dump is a data recovery tool. It does
   not bring a crashed service back; only rollback or repair does.
 - **One attempt.** A rollback loop would be worse than a clear failure, so

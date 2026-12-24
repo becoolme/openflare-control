@@ -221,20 +221,31 @@ describe('DeployHookCard', () => {
       ],
     })
     useI18n().setLocale('zh-CN')
-    const dateFormat = vi.spyOn(Date.prototype, 'toLocaleString')
-    try {
-      mountCard({
-        kind: 'container',
-        cell: 'local',
-        teamId: 'team-1',
-        name: 'web',
-        environment: 'production',
-      })
-      await flushPromises()
-      expect(dateFormat.mock.calls.some((args) => args[0] === 'zh-CN')).toBe(true)
-    } finally {
-      dateFormat.mockRestore()
+    const wrapper = mountCard({
+      kind: 'container',
+      cell: 'local',
+      teamId: 'team-1',
+      name: 'web',
+      environment: 'production',
+    })
+    await flushPromises()
+    const options: Intl.DateTimeFormatOptions = {
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      second: '2-digit',
     }
+    const zhTime = new Intl.DateTimeFormat('zh-CN', options).format(
+      new Date('2026-12-16T00:00:00Z')
+    )
+    // zh-CN renders the date year-first with a 24-hour clock, so this catches
+    // a formatter that ignores the active locale.
+    expect(zhTime).not.toBe(
+      new Intl.DateTimeFormat('en', options).format(new Date('2026-12-16T00:00:00Z'))
+    )
+    expect(wrapper.text()).toContain(zhTime)
   })
 
   it('copies a curl with a placeholder credential, never a real key', async () => {

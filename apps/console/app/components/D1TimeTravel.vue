@@ -30,13 +30,15 @@ import {
 import { ConsoleApiError } from '~/composables/useConsoleApi'
 import I18nText from '~/components/I18nText.vue'
 import { useI18n } from '~/composables/useI18n'
+import { useCopy } from '~/composables/useCopy'
 
 const props = defineProps<{
   cell: string
   db: { database_id: string; team_id: string; cluster_id: string; name: string }
 }>()
 const emit = defineEmits<{ restored: [] }>()
-const { t, locale } = useI18n()
+const { t, locale, plural } = useI18n()
+const { copy } = useCopy()
 function modeLabel(mode: string): string {
   if (mode === 'dry run') return t('d1TimeTravel.modeDryRun')
   if (mode === 'restore') return t('d1TimeTravel.modeRestore')
@@ -198,14 +200,10 @@ async function readBookmark() {
 
 async function copyBookmark(text: string | null, what: 'bookmark' | 'undo') {
   if (!text) return
-  try {
-    await navigator.clipboard.writeText(text)
-    useToasts().ok(
-      what === 'undo' ? t('d1TimeTravel.undoBookmarkCopied') : t('d1TimeTravel.bookmarkCopied')
-    )
-  } catch {
-    useToasts().err(t('d1TimeTravel.copyFailed'))
-  }
+  await copy(text, {
+    success:
+      what === 'undo' ? t('d1TimeTravel.undoBookmarkCopied') : t('d1TimeTravel.bookmarkCopied'),
+  })
 }
 
 /* ---------- restore form ---------- */
@@ -353,7 +351,7 @@ async function submitRestore() {
 <template>
   <div class="tt">
     <UiBanner v-if="gated" tone="warn" icon="warn" role="status" data-test="tt-gate">
-      {{ t(pendingOps.length === 1 ? 'd1TimeTravel.gateOne' : 'd1TimeTravel.gateMany') }}
+      {{ plural('d1TimeTravel.gate', pendingOps.length) }}
       <span v-for="(op, i) in pendingOps.slice(0, 4)" :key="op.id" class="mono"
         >{{ i ? ', ' : '' }}{{ op.kind.toLowerCase().replace('_', ' ') }}</span
       ><template v-if="pendingOps.some((op) => op.kind === 'MIGRATIONS_APPLY')">
@@ -510,12 +508,7 @@ async function submitRestore() {
             }}</UiKeyValueRow>
             <UiKeyValueRow :label="t('d1TimeTravel.wouldDiscard')" value-class="mono">
               <template v-if="discarded > 0">{{
-                t(
-                  discarded === 1
-                    ? 'd1TimeTravel.commitsAfterOne'
-                    : 'd1TimeTravel.commitsAfterMany',
-                  { count: discarded }
-                )
+                plural('d1TimeTravel.commitsAfter', discarded)
               }}</template>
               <template v-else>{{ t('d1TimeTravel.discardNothing') }}</template>
             </UiKeyValueRow>
@@ -700,12 +693,7 @@ async function submitRestore() {
               :params="{
                 discard:
                   discarded > 0
-                    ? t(
-                        discarded === 1
-                          ? 'd1TimeTravel.confirmDiscardOne'
-                          : 'd1TimeTravel.confirmDiscardMany',
-                        { count: discarded }
-                      )
+                    ? plural('d1TimeTravel.confirmDiscard', discarded)
                     : t('d1TimeTravel.confirmDiscardNone'),
               }"
               ><template #time

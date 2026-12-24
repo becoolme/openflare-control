@@ -10548,6 +10548,81 @@ test_ofctl_status_json_and_shim() {
     test_fail 'status leaked a secret value'
     return 1
   fi
+
+  # The plane answers the installation identity read: the id lands in the
+  # JSON and human output. The exec mock answers for any node script run
+  # inside the plane container.
+  local with_id
+  with_id=$(
+    installer_controlled_docker() {
+      case $1 in
+        ps)
+          if printf '%s\n' "$@" | grep -q 'com.docker.compose.service=updater'; then
+            return 0
+          fi
+          printf 'plane|ctr-plane|running|Up 1 minute (healthy)\n'
+          ;;
+        exec)
+          printf '%s' '{"data":{"id":"inst_00000000-1111-4222-8333-444444444444","createdAt":"2026-01-02T03:04:05.000Z","version":"v1.2.3"}}'
+          ;;
+        *) return 0 ;;
+      esac
+    }
+    ofctl_certificate_not_after() { printf 'Jan  1 00:00:00 2030 GMT'; }
+    installer_main status --json --config-root "$ofctl_test_root/config" --env-file "$ofctl_test_root/config/.env"
+  )
+  if [[ $with_id != *'"installation":{"id":"inst_00000000-1111-4222-8333-444444444444","createdAt":"2026-01-02T03:04:05.000Z","version":"v1.2.3"}'* ]]; then
+    test_fail "status JSON does not carry the installation identity: $with_id"
+    return 1
+  fi
+  local human
+  human=$(
+    installer_controlled_docker() {
+      case $1 in
+        ps)
+          if printf '%s\n' "$@" | grep -q 'com.docker.compose.service=updater'; then
+            return 0
+          fi
+          printf 'plane|ctr-plane|running|Up 1 minute (healthy)\n'
+          ;;
+        exec)
+          printf '%s' '{"data":{"id":"inst_00000000-1111-4222-8333-444444444444","createdAt":"2026-01-02T03:04:05.000Z","version":"v1.2.3"}}'
+          ;;
+        *) return 0 ;;
+      esac
+    }
+    ofctl_certificate_not_after() { printf 'Jan  1 00:00:00 2030 GMT'; }
+    installer_main status --config-root "$ofctl_test_root/config" --env-file "$ofctl_test_root/config/.env"
+  )
+  if [[ $human != *'installation: inst_00000000-1111-4222-8333-444444444444'* ]]; then
+    test_fail "human status does not print the installation id: $human"
+    return 1
+  fi
+
+  # A plane that does not answer (stopped container, failing exec) must not
+  # fail the read-only status command: the field degrades to null.
+  local degraded
+  degraded=$(
+    installer_controlled_docker() {
+      case $1 in
+        ps)
+          if printf '%s\n' "$@" | grep -q 'com.docker.compose.service=updater'; then
+            return 0
+          fi
+          printf 'plane|ctr-plane|running|Up 1 minute (healthy)\n'
+          ;;
+        exec) return 1 ;;
+        *) return 0 ;;
+      esac
+    }
+    ofctl_certificate_not_after() { printf 'Jan  1 00:00:00 2030 GMT'; }
+    installer_main status --json --config-root "$ofctl_test_root/config" --env-file "$ofctl_test_root/config/.env"
+  )
+  if [[ $degraded != *'"installation":null'* ]]; then
+    test_fail "status JSON does not degrade the installation field: $degraded"
+    return 1
+  fi
+
   local text_out
   text_out=$(
     installer_controlled_docker() {

@@ -8693,6 +8693,21 @@
           "description": "Master-principal extension credential creation. The one-time plaintext key is bound to the extension id and carries the resource scopes selected at creation."
         },
         {
+          "id": "extensions.credentials.list",
+          "method": "GET",
+          "path": "/api/v1/system/extensions/{id}/credentials",
+          "source": "admin/extensions.ts#registerExtensions",
+          "input": [],
+          "owner": "extensions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/extensions.e2e.test.ts"
+          ],
+          "description": "Master-principal inventory of the credentials bound to one extension id, newest first and revoked rows included, capped at 200 rows with a truncation flag. Returns metadata only, never the plaintext token or its hash; an id that never registered still lists its credentials."
+        },
+        {
           "id": "extensions.credentials.revoke",
           "method": "DELETE",
           "path": "/api/v1/system/extensions/{id}/credentials/{credentialId}",
@@ -8720,7 +8735,22 @@
           "evidence": [
             "apps/plane/src/extensions.e2e.test.ts"
           ],
-          "description": "Master-principal extension deregistration. Deletes the registry row and revokes all credentials bound to that extension."
+          "description": "Master-principal extension deregistration. Deletes the registry row when one exists and always revokes every live credential bound to that extension id, including credentials minted before any registration; answers 404 only when there was neither a registration nor a live credential."
+        },
+        {
+          "id": "extensions.features",
+          "method": "GET",
+          "path": "/api/internal/extensions/features",
+          "source": "admin/extensions.ts#registerExtensions",
+          "input": [],
+          "owner": "extensions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/extensions.e2e.test.ts"
+          ],
+          "description": "Extension credential-scoped read of the effective state of features declared by that extension. The extension id comes from the bound credential; feature states include off, on, unavailable with reason, and the extension health status and status reason."
         }
       ],
       "inputCoverage": [
@@ -8733,9 +8763,14 @@
             "displayName",
             "extensionApi",
             "id",
+            "manifest.features[].consoleRoutes[]",
             "manifest.features[].description",
+            "manifest.features[].description.*",
             "manifest.features[].id",
-            "manifest.features[].label",
+            "manifest.features[].name",
+            "manifest.features[].name.*",
+            "manifest.features[].navItems[]",
+            "manifest.features[].stage",
             "manifest.navItems[].icon",
             "manifest.navItems[].id",
             "manifest.navItems[].label",
@@ -8747,7 +8782,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production strict zod schemas extensionRegisterInput and extensionManifestInput in apps/plane/src/admin/extensions.ts; apps/plane/src/extensions.e2e.test.ts exercises valid input, unknown-field rejection, core-id collisions and unsupported extensionApi majors."
+          "evidence": "Production strict zod schemas extensionRegisterInput and extensionManifestInput in apps/plane/src/admin/extensions.ts; apps/plane/src/extensions.unit.test.ts and apps/plane/src/extensions.e2e.test.ts exercise localized names, beta/labs stages, console route scoping, nav references, unknown-field rejection, core-id collisions and unsupported extensionApi majors."
         },
         {
           "operation": "extensions.heartbeat",
@@ -8806,9 +8841,14 @@
             "extension.extensionApi",
             "extension.id",
             "extension.lastSeenAt",
+            "extension.manifest.features[].consoleRoutes[]",
             "extension.manifest.features[].description",
+            "extension.manifest.features[].description.*",
             "extension.manifest.features[].id",
-            "extension.manifest.features[].label",
+            "extension.manifest.features[].name",
+            "extension.manifest.features[].name.*",
+            "extension.manifest.features[].navItems[]",
+            "extension.manifest.features[].stage",
             "extension.manifest.navItems[].icon",
             "extension.manifest.navItems[].id",
             "extension.manifest.navItems[].label",
@@ -8836,9 +8876,14 @@
             "extension.extensionApi",
             "extension.id",
             "extension.lastSeenAt",
+            "extension.manifest.features[].consoleRoutes[]",
             "extension.manifest.features[].description",
+            "extension.manifest.features[].description.*",
             "extension.manifest.features[].id",
-            "extension.manifest.features[].label",
+            "extension.manifest.features[].name",
+            "extension.manifest.features[].name.*",
+            "extension.manifest.features[].navItems[]",
+            "extension.manifest.features[].stage",
             "extension.manifest.navItems[].icon",
             "extension.manifest.navItems[].id",
             "extension.manifest.navItems[].label",
@@ -8864,9 +8909,14 @@
             "extensions[].extensionApi",
             "extensions[].id",
             "extensions[].lastSeenAt",
+            "extensions[].manifest.features[].consoleRoutes[]",
             "extensions[].manifest.features[].description",
+            "extensions[].manifest.features[].description.*",
             "extensions[].manifest.features[].id",
-            "extensions[].manifest.features[].label",
+            "extensions[].manifest.features[].name",
+            "extensions[].manifest.features[].name.*",
+            "extensions[].manifest.features[].navItems[]",
+            "extensions[].manifest.features[].stage",
             "extensions[].manifest.navItems[].icon",
             "extensions[].manifest.navItems[].id",
             "extensions[].manifest.navItems[].label",
@@ -8896,6 +8946,7 @@
             "credential.id",
             "credential.label",
             "credential.lastUsedAt",
+            "credential.revoked",
             "credential.revokedAt",
             "credential.scopes[]",
             "credential.token"
@@ -8905,6 +8956,28 @@
             "kind": "status-quo"
           },
           "evidence": "The typed OpenAPI contract in apps/plane/src/openapi/contracts/platform.ts uses the ExtensionCredential schema from apps/plane/src/openapi/schemas.ts and matches mapCredential in apps/plane/src/admin/extensions.ts; apps/plane/src/extensions.e2e.test.ts uses the returned plaintext token for registration, heartbeat and scope-denial probes."
+        },
+        {
+          "operation": "extensions.credentials.list",
+          "method": "GET",
+          "path": "/api/v1/system/extensions/{id}/credentials",
+          "fields": [
+            "credentials[].createdAt",
+            "credentials[].expiresAt",
+            "credentials[].extensionId",
+            "credentials[].id",
+            "credentials[].label",
+            "credentials[].lastUsedAt",
+            "credentials[].revoked",
+            "credentials[].revokedAt",
+            "credentials[].scopes[]",
+            "truncated"
+          ],
+          "owner": "extensions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The typed OpenAPI contract in apps/plane/src/openapi/contracts/platform.ts uses the ExtensionCredential schema and matches mapCredential in apps/plane/src/admin/extensions.ts; apps/plane/src/extensions.e2e.test.ts asserts the exact key set, revoked state, lastUsedAt after use, the absence of token material and refusal for non-master callers."
         },
         {
           "operation": "extensions.credentials.revoke",
@@ -8931,7 +9004,33 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "The deregister handler and OpenAPI contract return the acknowledgement and count of credentials revoked in the same transaction; apps/plane/src/extensions.e2e.test.ts verifies subsequent credential authentication fails."
+          "evidence": "The deregister handler and OpenAPI contract return whether a registration was removed and the count of credentials revoked in the same transaction; apps/plane/src/extensions.e2e.test.ts verifies subsequent credential authentication fails, including for an id that never registered."
+        },
+        {
+          "operation": "extensions.features",
+          "method": "GET",
+          "path": "/api/internal/extensions/features",
+          "fields": [
+            "<root>",
+            "features[].default",
+            "features[].extension.description",
+            "features[].extension.displayName",
+            "features[].extension.id",
+            "features[].extension.name",
+            "features[].extension.status",
+            "features[].extension.statusReason",
+            "features[].id",
+            "features[].overridden",
+            "features[].reason.code",
+            "features[].revision",
+            "features[].stage",
+            "features[].status"
+          ],
+          "owner": "extensions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The features handler in apps/plane/src/admin/extensions.ts returns FeatureFlags.extensionView(extensionId) filtered to ext.<extensionId>.*; apps/plane/src/extensions.e2e.test.ts reads healthy, degraded and unhealthy states through real extension HTTP credentials."
         }
       ],
       "file": "extensions.v1.json"
@@ -9076,17 +9175,23 @@
           },
           "fields": [
             "<root>",
+            "features[].default",
+            "features[].extension.description.*",
+            "features[].extension.displayName",
+            "features[].extension.id",
+            "features[].extension.name.*",
+            "features[].extension.status",
+            "features[].extension.statusReason",
             "features[].id",
-            "features[].status",
+            "features[].overridden",
+            "features[].reason.cells[]",
+            "features[].reason.check",
             "features[].reason.code",
             "features[].reason.featureIds[]",
-            "features[].reason.check",
             "features[].reason.missingKeys[]",
-            "features[].reason.cells[]",
-            "features[].overridden",
-            "features[].default",
+            "features[].revision",
             "features[].stage",
-            "features[].revision"
+            "features[].status"
           ],
           "evidence": "apps/plane/src/featureFlags.e2e.test.ts"
         },
@@ -9099,29 +9204,35 @@
             "kind": "status-quo"
           },
           "fields": [
+            "feature.default",
+            "feature.extension.description.*",
+            "feature.extension.displayName",
+            "feature.extension.id",
+            "feature.extension.name.*",
+            "feature.extension.status",
+            "feature.extension.statusReason",
             "feature.id",
-            "feature.status",
+            "feature.overridden",
+            "feature.reason.cells[]",
+            "feature.reason.check",
             "feature.reason.code",
             "feature.reason.featureIds[]",
-            "feature.reason.check",
             "feature.reason.missingKeys[]",
-            "feature.reason.cells[]",
-            "feature.overridden",
-            "feature.default",
-            "feature.stage",
             "feature.revision",
-            "impact.message",
-            "impact.counts.existingApps",
-            "impact.counts.activeBuilds",
+            "feature.stage",
+            "feature.status",
             "impact.counts.activeBindings",
-            "impact.counts.livePreviews",
-            "impact.counts.registeredClients",
-            "impact.counts.existingQueues",
-            "impact.counts.existingHyperdrives",
-            "impact.counts.existingWorkflows",
+            "impact.counts.activeBuilds",
+            "impact.counts.existingApps",
+            "impact.counts.existingD1Databases",
             "impact.counts.existingDurableObjectClasses",
+            "impact.counts.existingHyperdrives",
+            "impact.counts.existingQueues",
+            "impact.counts.existingWorkflows",
+            "impact.counts.livePreviews",
             "impact.counts.publicR2Buckets",
-            "impact.counts.existingD1Databases"
+            "impact.counts.registeredClients",
+            "impact.message"
           ],
           "evidence": "apps/plane/src/featureFlags.e2e.test.ts"
         },
@@ -9134,29 +9245,35 @@
             "kind": "status-quo"
           },
           "fields": [
+            "feature.default",
+            "feature.extension.description.*",
+            "feature.extension.displayName",
+            "feature.extension.id",
+            "feature.extension.name.*",
+            "feature.extension.status",
+            "feature.extension.statusReason",
             "feature.id",
-            "feature.status",
+            "feature.overridden",
+            "feature.reason.cells[]",
+            "feature.reason.check",
             "feature.reason.code",
             "feature.reason.featureIds[]",
-            "feature.reason.check",
             "feature.reason.missingKeys[]",
-            "feature.reason.cells[]",
-            "feature.overridden",
-            "feature.default",
-            "feature.stage",
             "feature.revision",
-            "impact.message",
-            "impact.counts.existingApps",
-            "impact.counts.activeBuilds",
+            "feature.stage",
+            "feature.status",
             "impact.counts.activeBindings",
-            "impact.counts.livePreviews",
-            "impact.counts.registeredClients",
-            "impact.counts.existingQueues",
-            "impact.counts.existingHyperdrives",
-            "impact.counts.existingWorkflows",
+            "impact.counts.activeBuilds",
+            "impact.counts.existingApps",
+            "impact.counts.existingD1Databases",
             "impact.counts.existingDurableObjectClasses",
+            "impact.counts.existingHyperdrives",
+            "impact.counts.existingQueues",
+            "impact.counts.existingWorkflows",
+            "impact.counts.livePreviews",
             "impact.counts.publicR2Buckets",
-            "impact.counts.existingD1Databases"
+            "impact.counts.registeredClients",
+            "impact.message"
           ],
           "evidence": "apps/plane/src/featureFlags.e2e.test.ts"
         },
@@ -10116,6 +10233,47 @@
     },
     {
       "schemaVersion": 1,
+      "id": "installation",
+      "version": 1,
+      "owner": "installation",
+      "operations": [
+        {
+          "id": "installation.identity.get",
+          "method": "GET",
+          "path": "/api/v1/system/installation",
+          "source": "admin/installation.ts#registerInstallation",
+          "input": [],
+          "owner": "installation",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/installation.e2e.test.ts"
+          ],
+          "description": "Stable control-plane installation identity. The id is minted once by the schema migration, survives backup restore, and never changes afterwards. Only platform owner/admin principals and the master credential may read it; scoped API keys, member credentials and member sessions are refused."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "installation.identity.get",
+          "method": "GET",
+          "path": "/api/v1/system/installation",
+          "fields": [
+            "createdAt",
+            "id",
+            "version"
+          ],
+          "owner": "installation",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/installation.e2e.test.ts asserts the exact id, creation timestamp and injected version over real HTTP; apps/plane/src/applySchema.test.ts covers one-time generation and backup/restore survival."
+        }
+      ],
+      "file": "installation.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "integrated-metrics",
       "version": 1,
       "owner": "metrics",
@@ -10927,6 +11085,9 @@
             "cells[].d1Ops",
             "cells[].endpointsUpdatedAt",
             "cells[].endpoints[]",
+            "cells[].enrolledAt",
+            "cells[].health",
+            "cells[].lastHeartbeatAt",
             "cells[].lastPollAt",
             "cells[].latestRevision",
             "cells[].publicationCount",
@@ -10938,7 +11099,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production response mapping in apps/plane/src/admin; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+          "evidence": "Production response mapping in apps/plane/src/admin; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/cellPollLiveness.e2e.test.ts reads back the polling and periodic-report liveness fields. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
         },
         {
           "operation": "GET /api/v1/cells/{cellId}",
@@ -10951,6 +11112,9 @@
             "d1Ops",
             "endpointsUpdatedAt",
             "endpoints[]",
+            "enrolledAt",
+            "health",
+            "lastHeartbeatAt",
             "lastPollAt",
             "latestPublication.ack_status",
             "latestPublication.expires_at",
@@ -10966,7 +11130,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production response mapping in apps/plane/src/admin; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+          "evidence": "Production response mapping in apps/plane/src/admin; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/cellPollLiveness.e2e.test.ts reads back the polling and periodic-report liveness fields. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
         },
         {
           "operation": "GET /api/v1/cells/{cellId}/cell-ops",
@@ -16186,6 +16350,7 @@
             "kind",
             "level",
             "limit",
+            "path",
             "q",
             "since",
             "status",
@@ -16218,6 +16383,7 @@
             "kind",
             "level",
             "limit",
+            "path",
             "q",
             "since",
             "status",
@@ -16267,6 +16433,7 @@
             "kind",
             "level",
             "limit",
+            "path",
             "q",
             "since",
             "status",
@@ -21965,6 +22132,246 @@
     },
     {
       "schemaVersion": 1,
+      "id": "worker-labels",
+      "version": 1,
+      "owner": "workers",
+      "inputCoverage": [
+        {
+          "operation": "PATCH /api/v1/workers/{workerId}/labels",
+          "method": "PATCH",
+          "path": "/api/v1/workers/{workerId}/labels",
+          "io": "body",
+          "fields": [
+            "remove[]",
+            "set.*"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod schema workerLabelsPatchInput in apps/plane/src/admin/workerLifecycleRoutes.ts is shared by the handler and OpenAPI registry; apps/plane/src/workerLabels.test.ts pins key/value validation and apps/plane/src/workerLabels.e2e.test.ts exercises set/remove idempotency, invalid keys and values, the 32-label limit, the reserved openflare.app/ prefix and scope enforcement through the real HTTP route."
+        },
+        {
+          "operation": "GET /api/v1/cells/{cellId}/workers",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/workers",
+          "io": "query",
+          "fields": [
+            "label[]"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "workerListQuery in apps/plane/src/admin/workerLifecycleRoutes.ts extends the repeatable label filter schema from apps/plane/src/workerLabels.ts; apps/plane/src/workerLabels.e2e.test.ts filters the list by one and two labels and rejects an invalid filter key."
+        },
+        {
+          "operation": "GET /api/v1/identity/workers",
+          "method": "GET",
+          "path": "/api/v1/identity/workers",
+          "io": "query",
+          "fields": [
+            "label[]"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "workerLabelFilterQuery in apps/plane/src/workerLabels.ts is shared by the identity/workers handler in apps/plane/src/admin/members.ts and the OpenAPI contract; apps/plane/src/workerLabels.e2e.test.ts reads the member identity list filtered by label and asserts the labels map on the returned Worker."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "PATCH /api/v1/workers/{workerId}/labels",
+          "method": "PATCH",
+          "path": "/api/v1/workers/{workerId}/labels",
+          "fields": [
+            "labels.*",
+            "worker.activeVersionId",
+            "worker.clusterId",
+            "worker.compatibilityDate",
+            "worker.deployedAt",
+            "worker.entrypoint",
+            "worker.environmentName",
+            "worker.labels.*",
+            "worker.name",
+            "worker.pendingTemplate.attemptId",
+            "worker.pendingTemplate.deploy.body.attemptId",
+            "worker.pendingTemplate.deploy.method",
+            "worker.pendingTemplate.deploy.path",
+            "worker.pendingTemplate.name",
+            "worker.projectName",
+            "worker.runtime",
+            "worker.status",
+            "worker.statusReason",
+            "worker.teamId",
+            "worker.trafficSplit[].percentage",
+            "worker.trafficSplit[].versionId",
+            "worker.workerId"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The label route in apps/plane/src/admin/workerLifecycleRoutes.ts returns the updated Worker through the shared mapWorker projection plus the flat labels map; apps/plane/src/workerLabels.e2e.test.ts asserts both response shapes, before/after audit details and the 400 messages."
+        },
+        {
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+          "fields": [
+            "worker.labels.*"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "mapWorker in apps/plane/src/admin/context.ts maps the stored labels object; apps/plane/src/workerLabels.e2e.test.ts reads labels back from the Worker detail before and after a cell move."
+        },
+        {
+          "operation": "GET /api/v1/cells/{cellId}/workers",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/workers",
+          "fields": [
+            "workers[].labels.*"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The Worker list in apps/plane/src/admin/workerLifecycleRoutes.ts maps every row through mapWorker; apps/plane/src/workerLabels.e2e.test.ts asserts labels on filtered list rows and after a cell move."
+        },
+        {
+          "operation": "PATCH /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+          "method": "PATCH",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+          "fields": [
+            "worker.labels.*"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The settings patch response projects the mutated row through mapWorker in apps/plane/src/admin/context.ts; labels stay untouched by settings patches."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/workers",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/workers",
+          "fields": [
+            "worker.labels.*"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The create response projects the new row through mapWorker in apps/plane/src/admin/context.ts; the database default supplies an empty labels object, asserted by apps/plane/src/workerLabels.e2e.test.ts."
+        },
+        {
+          "operation": "GET /api/v1/identity/workers",
+          "method": "GET",
+          "path": "/api/v1/identity/workers",
+          "fields": [
+            "workers[].labels.*"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The identity/workers query in apps/plane/src/admin/members.ts returns each Worker's stored labels through parseWorkerLabels; apps/plane/src/workerLabels.e2e.test.ts asserts the labels map in the member identity response."
+        }
+      ],
+      "file": "worker-labels.v1.json"
+    },
+    {
+      "schemaVersion": 1,
+      "id": "worker-moves",
+      "version": 1,
+      "owner": "workers",
+      "inputCoverage": [
+        {
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability",
+          "io": "query",
+          "fields": [
+            "target"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production query schema workerTransferabilityQuery in apps/plane/src/admin/workerMoves.ts is shared by the handler and OpenAPI registry; apps/plane/src/workerMoves.e2e.test.ts exercises targetless and targeted reports, inactive/missing targets, target capability checks, name clashes and KV blockers. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move",
+          "io": "body",
+          "fields": [
+            "dryRun",
+            "moveId",
+            "targetCellId"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod schema workerMoveInput in apps/plane/src/admin/workerMoves.ts is shared by the handler and OpenAPI registry. apps/plane/src/workerMoves.e2e.test.ts covers dry-run planning with no writes, Idempotency-Key and client move-id reuse/conflict, make-before-break cutover, rejected/expired targets, unreachable sources, cron handoff, render inputs, placement history, meter attribution, audit details and API-key scopes; apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability",
+          "fields": [
+            "blockers[].binding",
+            "blockers[].code",
+            "blockers[].detail",
+            "transferable"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production report mapping in apps/plane/src/workerMoves.ts (computeWorkerTransferability) and contract schema WorkerTransferabilityReport/WorkerMoveBlocker in apps/plane/src/openapi/workerMoveSchemas.ts; apps/plane/src/workerMoves.e2e.test.ts asserts empty transferable reports and structured blocker entries including KV_CELL_LOCAL with binding, name clash and target capability blockers."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move",
+          "fields": [
+            "<root>"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered WorkerMove and WorkerMoveDryRun response schemas in apps/plane/src/openapi/workerMoveSchemas.ts; apps/plane/src/workerMoves.e2e.test.ts asserts the dry-run plan shape, PENDING/DONE and FAILED status payloads and idempotency conflict error envelope."
+        },
+        {
+          "operation": "GET /api/v1/worker-moves/{moveId}",
+          "method": "GET",
+          "path": "/api/v1/worker-moves/{moveId}",
+          "fields": [
+            "moveId",
+            "reason",
+            "sourceCellId",
+            "state",
+            "targetCellId"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered WorkerMove response schema in apps/plane/src/openapi/workerMoveSchemas.ts; apps/plane/src/workerMoves.e2e.test.ts advances PENDING moves through APPLIED target publications, observes FAILED reasons for rejected/expired targets and DONE cutover, and replays finished moves idempotently."
+        }
+      ],
+      "file": "worker-moves.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "worker-traffic-splits",
       "version": 1,
       "owner": "workers",
@@ -22551,6 +22958,21 @@
       "description": "Master-principal extension credential creation. The one-time plaintext key is bound to the extension id and carries the resource scopes selected at creation."
     },
     {
+      "id": "extensions.credentials.list",
+      "method": "GET",
+      "path": "/api/v1/system/extensions/{id}/credentials",
+      "source": "admin/extensions.ts#registerExtensions",
+      "input": [],
+      "owner": "extensions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/extensions.e2e.test.ts"
+      ],
+      "description": "Master-principal inventory of the credentials bound to one extension id, newest first and revoked rows included, capped at 200 rows with a truncation flag. Returns metadata only, never the plaintext token or its hash; an id that never registered still lists its credentials."
+    },
+    {
       "id": "extensions.credentials.revoke",
       "method": "DELETE",
       "path": "/api/v1/system/extensions/{id}/credentials/{credentialId}",
@@ -22578,7 +23000,22 @@
       "evidence": [
         "apps/plane/src/extensions.e2e.test.ts"
       ],
-      "description": "Master-principal extension deregistration. Deletes the registry row and revokes all credentials bound to that extension."
+      "description": "Master-principal extension deregistration. Deletes the registry row when one exists and always revokes every live credential bound to that extension id, including credentials minted before any registration; answers 404 only when there was neither a registration nor a live credential."
+    },
+    {
+      "id": "extensions.features",
+      "method": "GET",
+      "path": "/api/internal/extensions/features",
+      "source": "admin/extensions.ts#registerExtensions",
+      "input": [],
+      "owner": "extensions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/extensions.e2e.test.ts"
+      ],
+      "description": "Extension credential-scoped read of the effective state of features declared by that extension. The extension id comes from the bound credential; feature states include off, on, unavailable with reason, and the extension health status and status reason."
     },
     {
       "id": "system.features.get",
@@ -22733,6 +23170,21 @@
         "apps/console/test/e2e.backend.test.ts"
       ],
       "description": "Step-up hook for the console's in-panel updater proxy. The console calls it with the admin session before asking the privileged updater sidecar to enable or disable tenant scale-to-zero. The step-up middleware resolves installation.scale_zero.set and refuses with 403 OF_STEP_UP_REQUIRED unless the session proved a second factor within the grace window or presents a single-use token bound to this session, action and path."
+    },
+    {
+      "id": "installation.identity.get",
+      "method": "GET",
+      "path": "/api/v1/system/installation",
+      "source": "admin/installation.ts#registerInstallation",
+      "input": [],
+      "owner": "installation",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/installation.e2e.test.ts"
+      ],
+      "description": "Stable control-plane installation identity. The id is minted once by the schema migration, survives backup restore, and never changes afterwards. Only platform owner/admin principals and the master credential may read it; scoped API keys, member credentials and member sessions are refused."
     },
     {
       "id": "member-api-keys.self.list",
@@ -83712,6 +84164,164 @@
       "status": "supported"
     },
     {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_transferability.query.target.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability",
+      "operationPart": "query",
+      "path": "target",
+      "derivedField": {
+        "path": "target",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "target": "valid-name"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_transferability.query.target.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability",
+      "operationPart": "query",
+      "path": "target",
+      "derivedField": {
+        "path": "target",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "target": "valid-name"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_transferability.query.target.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability",
+      "operationPart": "query",
+      "path": "target",
+      "derivedField": {
+        "path": "target",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "target": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_transferability.query.target.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability",
+      "operationPart": "query",
+      "path": "target",
+      "derivedField": {
+        "path": "target",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "target": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
       "id": "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_usage_series.query.metric.invalid-choice",
       "kind": "derived-parser-input",
       "layer": "structure",
@@ -85238,6 +85848,120 @@
       "status": "supported"
     },
     {
+      "id": "derived.operation.GET_api_v1_cells_cellId_workers.query.label[].null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/workers",
+      "operationPart": "query",
+      "path": "label[]",
+      "derivedField": {
+        "path": "label[]",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "label": [
+          "valid"
+        ],
+        "teamId": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_workers.query.label[].omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/workers",
+      "operationPart": "query",
+      "path": "label[]",
+      "derivedField": {
+        "path": "label[]",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "label": [
+          "valid"
+        ],
+        "teamId": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_workers.query.label[].wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/workers",
+      "operationPart": "query",
+      "path": "label[]",
+      "derivedField": {
+        "path": "label[]",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "label": [
+          "valid"
+        ],
+        "teamId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
       "id": "derived.operation.GET_api_v1_cells_cellId_workers.query.teamId.null",
       "kind": "derived-parser-input",
       "layer": "structure",
@@ -85254,6 +85978,9 @@
         "defaulted": false
       },
       "base": {
+        "label": [
+          "valid"
+        ],
         "teamId": "valid"
       },
       "input": {
@@ -85288,6 +86015,9 @@
         "defaulted": false
       },
       "base": {
+        "label": [
+          "valid"
+        ],
         "teamId": "valid"
       },
       "input": {
@@ -85322,6 +86052,9 @@
         "defaulted": false
       },
       "base": {
+        "label": [
+          "valid"
+        ],
         "teamId": "valid"
       },
       "input": {
@@ -87617,6 +88350,117 @@
       "status": "supported"
     },
     {
+      "id": "derived.operation.GET_api_v1_identity_workers.query.label[].null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/identity/workers",
+      "operationPart": "query",
+      "path": "label[]",
+      "derivedField": {
+        "path": "label[]",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "label": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_identity_workers.query.label[].omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/identity/workers",
+      "operationPart": "query",
+      "path": "label[]",
+      "derivedField": {
+        "path": "label[]",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "label": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_identity_workers.query.label[].wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/identity/workers",
+      "operationPart": "query",
+      "path": "label[]",
+      "derivedField": {
+        "path": "label[]",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "label": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
       "id": "derived.operation.GET_api_v1_member_api_keys.query.login.null",
       "kind": "derived-parser-input",
       "layer": "structure",
@@ -89445,6 +90289,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -89500,6 +90345,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -89555,6 +90401,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -89609,6 +90456,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -89663,6 +90511,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -89715,6 +90564,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -89767,6 +90617,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -89822,6 +90673,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -89877,6 +90729,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -89932,6 +90785,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -89986,6 +90840,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -90040,6 +90895,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -90092,6 +90948,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -90144,6 +91001,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -90199,6 +91057,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -90254,6 +91113,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -90309,6 +91169,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -90363,6 +91224,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -90417,6 +91279,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -90469,6 +91332,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -90521,6 +91385,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -90576,6 +91441,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -90631,6 +91497,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -90686,6 +91553,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -90740,6 +91608,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -90794,6 +91663,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -90846,6 +91716,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -90898,6 +91769,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -90953,6 +91825,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -91008,6 +91881,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -91063,6 +91937,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -91117,6 +91992,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -91171,6 +92047,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -91223,6 +92100,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -91275,6 +92153,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -91326,6 +92205,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -91374,6 +92254,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -91422,6 +92303,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -91477,6 +92359,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -91532,6 +92415,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -91587,6 +92471,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -91641,6 +92526,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -91695,6 +92581,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -91747,6 +92634,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -91799,6 +92687,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -91854,6 +92743,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -91909,6 +92799,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -91964,6 +92855,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -92018,6 +92910,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -92072,6 +92965,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -92124,6 +93018,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -92176,6 +93071,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -92237,6 +93133,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -92298,6 +93195,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -92359,6 +93257,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -92419,6 +93318,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -92479,6 +93379,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -92537,6 +93438,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -92596,6 +93498,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -92607,6 +93510,390 @@
         "kind": "invalid",
         "label": "wrong-type",
         "value": "not-a-number",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_invocations.query.path.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/invocations",
+      "operationPart": "query",
+      "path": "path",
+      "derivedField": {
+        "path": "path",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "base": {
+        "after": "valid",
+        "before": "valid",
+        "clientIp": "valid",
+        "country": "valid",
+        "cursor": "valid",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "path": "valid",
+        "q": "valid",
+        "since": 1,
+        "status": "valid",
+        "trigger": "valid",
+        "until": 1,
+        "version": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_invocations.query.path.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/invocations",
+      "operationPart": "query",
+      "path": "path",
+      "derivedField": {
+        "path": "path",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "base": {
+        "after": "valid",
+        "before": "valid",
+        "clientIp": "valid",
+        "country": "valid",
+        "cursor": "valid",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "path": "valid",
+        "q": "valid",
+        "since": 1,
+        "status": "valid",
+        "trigger": "valid",
+        "until": 1,
+        "version": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_invocations.query.path.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/invocations",
+      "operationPart": "query",
+      "path": "path",
+      "derivedField": {
+        "path": "path",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "base": {
+        "after": "valid",
+        "before": "valid",
+        "clientIp": "valid",
+        "country": "valid",
+        "cursor": "valid",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "path": "valid",
+        "q": "valid",
+        "since": 1,
+        "status": "valid",
+        "trigger": "valid",
+        "until": 1,
+        "version": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_invocations.query.path.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/invocations",
+      "operationPart": "query",
+      "path": "path",
+      "derivedField": {
+        "path": "path",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "base": {
+        "after": "valid",
+        "before": "valid",
+        "clientIp": "valid",
+        "country": "valid",
+        "cursor": "valid",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "path": "valid",
+        "q": "valid",
+        "since": 1,
+        "status": "valid",
+        "trigger": "valid",
+        "until": 1,
+        "version": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_invocations.query.path.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/invocations",
+      "operationPart": "query",
+      "path": "path",
+      "derivedField": {
+        "path": "path",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "base": {
+        "after": "valid",
+        "before": "valid",
+        "clientIp": "valid",
+        "country": "valid",
+        "cursor": "valid",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "path": "valid",
+        "q": "valid",
+        "since": 1,
+        "status": "valid",
+        "trigger": "valid",
+        "until": 1,
+        "version": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_invocations.query.path.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/invocations",
+      "operationPart": "query",
+      "path": "path",
+      "derivedField": {
+        "path": "path",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "base": {
+        "after": "valid",
+        "before": "valid",
+        "clientIp": "valid",
+        "country": "valid",
+        "cursor": "valid",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "path": "valid",
+        "q": "valid",
+        "since": 1,
+        "status": "valid",
+        "trigger": "valid",
+        "until": 1,
+        "version": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_invocations.query.path.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/invocations",
+      "operationPart": "query",
+      "path": "path",
+      "derivedField": {
+        "path": "path",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "base": {
+        "after": "valid",
+        "before": "valid",
+        "clientIp": "valid",
+        "country": "valid",
+        "cursor": "valid",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "path": "valid",
+        "q": "valid",
+        "since": 1,
+        "status": "valid",
+        "trigger": "valid",
+        "until": 1,
+        "version": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
         "expectReject": true,
         "reason": "wrong-type"
       },
@@ -92650,6 +93937,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -92704,6 +93992,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -92757,6 +94046,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -92808,6 +94098,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -92859,6 +94150,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -92913,6 +94205,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -92964,6 +94257,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -93015,6 +94309,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -93070,6 +94365,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -93125,6 +94421,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -93180,6 +94477,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -93234,6 +94532,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -93288,6 +94587,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -93340,6 +94640,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -93392,6 +94693,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -93447,6 +94749,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -93502,6 +94805,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -93557,6 +94861,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -93611,6 +94916,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -93665,6 +94971,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -93717,6 +95024,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -93769,6 +95077,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -93823,6 +95132,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -93874,6 +95184,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -93925,6 +95236,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -93980,6 +95292,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -94035,6 +95348,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -94090,6 +95404,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -94144,6 +95459,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -94198,6 +95514,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -94250,6 +95567,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -94302,6 +95620,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -94358,6 +95677,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -94414,6 +95734,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -94470,6 +95791,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -94525,6 +95847,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -94580,6 +95903,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -94633,6 +95957,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -94686,6 +96011,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -94742,6 +96068,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -94798,6 +96125,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -94854,6 +96182,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -94909,6 +96238,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -94964,6 +96294,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -95017,6 +96348,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -95070,6 +96402,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -95126,6 +96459,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -95182,6 +96516,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -95238,6 +96573,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -95293,6 +96629,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -95348,6 +96685,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -95401,6 +96739,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -95454,6 +96793,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -95510,6 +96850,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -95566,6 +96907,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -95622,6 +96964,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -95677,6 +97020,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -95732,6 +97076,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -95785,6 +97130,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -95838,6 +97184,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -95895,6 +97242,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -95952,6 +97300,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -96009,6 +97358,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -96065,6 +97415,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -96121,6 +97472,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -96175,6 +97527,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -96230,6 +97583,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -96282,6 +97636,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -96331,6 +97686,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -96380,6 +97736,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -96442,6 +97799,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -96504,6 +97862,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -96566,6 +97925,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -96627,6 +97987,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -96688,6 +98049,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -96747,6 +98109,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -96807,6 +98170,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -96863,6 +98227,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -96919,6 +98284,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -96975,6 +98341,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -97030,6 +98397,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -97085,6 +98453,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -97138,6 +98507,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -97191,6 +98561,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -97247,6 +98618,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -97303,6 +98675,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -97359,6 +98732,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -97414,6 +98788,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -97469,6 +98844,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -97522,6 +98898,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -97575,6 +98952,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -97637,6 +99015,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -97699,6 +99078,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -97761,6 +99141,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -97822,6 +99203,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -97883,6 +99265,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -97942,6 +99325,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -98002,6 +99386,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -98013,6 +99398,397 @@
         "kind": "invalid",
         "label": "wrong-type",
         "value": "not-a-number",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_logs_stats.query.path.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/logs/stats",
+      "operationPart": "query",
+      "path": "path",
+      "derivedField": {
+        "path": "path",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "base": {
+        "after": "valid",
+        "before": "valid",
+        "clientIp": "valid",
+        "country": "valid",
+        "groupBy": "valid",
+        "includeInternal": "true",
+        "interval": 1000,
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "path": "valid",
+        "q": "valid",
+        "since": 1,
+        "status": "valid",
+        "trigger": "valid",
+        "until": 1,
+        "version": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_logs_stats.query.path.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/logs/stats",
+      "operationPart": "query",
+      "path": "path",
+      "derivedField": {
+        "path": "path",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "base": {
+        "after": "valid",
+        "before": "valid",
+        "clientIp": "valid",
+        "country": "valid",
+        "groupBy": "valid",
+        "includeInternal": "true",
+        "interval": 1000,
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "path": "valid",
+        "q": "valid",
+        "since": 1,
+        "status": "valid",
+        "trigger": "valid",
+        "until": 1,
+        "version": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_logs_stats.query.path.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/logs/stats",
+      "operationPart": "query",
+      "path": "path",
+      "derivedField": {
+        "path": "path",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "base": {
+        "after": "valid",
+        "before": "valid",
+        "clientIp": "valid",
+        "country": "valid",
+        "groupBy": "valid",
+        "includeInternal": "true",
+        "interval": 1000,
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "path": "valid",
+        "q": "valid",
+        "since": 1,
+        "status": "valid",
+        "trigger": "valid",
+        "until": 1,
+        "version": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_logs_stats.query.path.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/logs/stats",
+      "operationPart": "query",
+      "path": "path",
+      "derivedField": {
+        "path": "path",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "base": {
+        "after": "valid",
+        "before": "valid",
+        "clientIp": "valid",
+        "country": "valid",
+        "groupBy": "valid",
+        "includeInternal": "true",
+        "interval": 1000,
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "path": "valid",
+        "q": "valid",
+        "since": 1,
+        "status": "valid",
+        "trigger": "valid",
+        "until": 1,
+        "version": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_logs_stats.query.path.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/logs/stats",
+      "operationPart": "query",
+      "path": "path",
+      "derivedField": {
+        "path": "path",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "base": {
+        "after": "valid",
+        "before": "valid",
+        "clientIp": "valid",
+        "country": "valid",
+        "groupBy": "valid",
+        "includeInternal": "true",
+        "interval": 1000,
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "path": "valid",
+        "q": "valid",
+        "since": 1,
+        "status": "valid",
+        "trigger": "valid",
+        "until": 1,
+        "version": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_logs_stats.query.path.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/logs/stats",
+      "operationPart": "query",
+      "path": "path",
+      "derivedField": {
+        "path": "path",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "base": {
+        "after": "valid",
+        "before": "valid",
+        "clientIp": "valid",
+        "country": "valid",
+        "groupBy": "valid",
+        "includeInternal": "true",
+        "interval": 1000,
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "path": "valid",
+        "q": "valid",
+        "since": 1,
+        "status": "valid",
+        "trigger": "valid",
+        "until": 1,
+        "version": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_logs_stats.query.path.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/logs/stats",
+      "operationPart": "query",
+      "path": "path",
+      "derivedField": {
+        "path": "path",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "base": {
+        "after": "valid",
+        "before": "valid",
+        "clientIp": "valid",
+        "country": "valid",
+        "groupBy": "valid",
+        "includeInternal": "true",
+        "interval": 1000,
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "path": "valid",
+        "q": "valid",
+        "since": 1,
+        "status": "valid",
+        "trigger": "valid",
+        "until": 1,
+        "version": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
         "expectReject": true,
         "reason": "wrong-type"
       },
@@ -98057,6 +99833,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -98112,6 +99889,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -98166,6 +99944,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -98218,6 +99997,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -98270,6 +100050,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -98325,6 +100106,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -98377,6 +100159,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -98429,6 +100212,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -98485,6 +100269,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -98541,6 +100326,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -98597,6 +100383,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -98652,6 +100439,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -98707,6 +100495,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -98760,6 +100549,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -98813,6 +100603,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -98869,6 +100660,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -98925,6 +100717,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -98981,6 +100774,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -99036,6 +100830,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -99091,6 +100886,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -99144,6 +100940,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -99197,6 +100994,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -99252,6 +101050,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -99304,6 +101103,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -99356,6 +101156,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -99412,6 +101213,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -99468,6 +101270,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -99524,6 +101327,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -99579,6 +101383,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -99634,6 +101439,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -99687,6 +101493,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -99740,6 +101547,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -99794,6 +101602,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -99848,6 +101657,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -99902,6 +101712,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -99955,6 +101766,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -100008,6 +101820,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -100059,6 +101872,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -100110,6 +101924,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -100164,6 +101979,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -100218,6 +102034,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -100272,6 +102089,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -100325,6 +102143,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -100378,6 +102197,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -100429,6 +102249,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -100480,6 +102301,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -100534,6 +102356,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -100588,6 +102411,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -100642,6 +102466,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -100695,6 +102520,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -100748,6 +102574,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -100799,6 +102626,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -100850,6 +102678,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -100904,6 +102733,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -100958,6 +102788,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -101012,6 +102843,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -101065,6 +102897,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -101118,6 +102951,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -101169,6 +103003,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -101220,6 +103055,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -101270,6 +103106,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -101317,6 +103154,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -101364,6 +103202,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -101418,6 +103257,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -101472,6 +103312,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -101526,6 +103367,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -101579,6 +103421,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -101632,6 +103475,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -101683,6 +103527,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -101734,6 +103579,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -101788,6 +103634,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -101842,6 +103689,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -101896,6 +103744,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -101949,6 +103798,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -102002,6 +103852,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -102053,6 +103904,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -102104,6 +103956,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -102164,6 +104017,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -102224,6 +104078,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -102284,6 +104139,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -102343,6 +104199,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -102402,6 +104259,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -102459,6 +104317,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -102517,6 +104376,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -102528,6 +104388,383 @@
         "kind": "invalid",
         "label": "wrong-type",
         "value": "not-a-number",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_logs.query.path.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/logs",
+      "operationPart": "query",
+      "path": "path",
+      "derivedField": {
+        "path": "path",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "base": {
+        "after": "valid",
+        "before": "valid",
+        "clientIp": "valid",
+        "country": "valid",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "path": "valid",
+        "q": "valid",
+        "since": 1,
+        "status": "valid",
+        "trigger": "valid",
+        "until": 1,
+        "version": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_logs.query.path.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/logs",
+      "operationPart": "query",
+      "path": "path",
+      "derivedField": {
+        "path": "path",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "base": {
+        "after": "valid",
+        "before": "valid",
+        "clientIp": "valid",
+        "country": "valid",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "path": "valid",
+        "q": "valid",
+        "since": 1,
+        "status": "valid",
+        "trigger": "valid",
+        "until": 1,
+        "version": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_logs.query.path.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/logs",
+      "operationPart": "query",
+      "path": "path",
+      "derivedField": {
+        "path": "path",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "base": {
+        "after": "valid",
+        "before": "valid",
+        "clientIp": "valid",
+        "country": "valid",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "path": "valid",
+        "q": "valid",
+        "since": 1,
+        "status": "valid",
+        "trigger": "valid",
+        "until": 1,
+        "version": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_logs.query.path.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/logs",
+      "operationPart": "query",
+      "path": "path",
+      "derivedField": {
+        "path": "path",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "base": {
+        "after": "valid",
+        "before": "valid",
+        "clientIp": "valid",
+        "country": "valid",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "path": "valid",
+        "q": "valid",
+        "since": 1,
+        "status": "valid",
+        "trigger": "valid",
+        "until": 1,
+        "version": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_logs.query.path.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/logs",
+      "operationPart": "query",
+      "path": "path",
+      "derivedField": {
+        "path": "path",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "base": {
+        "after": "valid",
+        "before": "valid",
+        "clientIp": "valid",
+        "country": "valid",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "path": "valid",
+        "q": "valid",
+        "since": 1,
+        "status": "valid",
+        "trigger": "valid",
+        "until": 1,
+        "version": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_logs.query.path.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/logs",
+      "operationPart": "query",
+      "path": "path",
+      "derivedField": {
+        "path": "path",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "base": {
+        "after": "valid",
+        "before": "valid",
+        "clientIp": "valid",
+        "country": "valid",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "path": "valid",
+        "q": "valid",
+        "since": 1,
+        "status": "valid",
+        "trigger": "valid",
+        "until": 1,
+        "version": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_observability_logs.query.path.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/observability/logs",
+      "operationPart": "query",
+      "path": "path",
+      "derivedField": {
+        "path": "path",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "base": {
+        "after": "valid",
+        "before": "valid",
+        "clientIp": "valid",
+        "country": "valid",
+        "includeInternal": "true",
+        "kind": "valid",
+        "level": "valid",
+        "limit": 1,
+        "path": "valid",
+        "q": "valid",
+        "since": 1,
+        "status": "valid",
+        "trigger": "valid",
+        "until": 1,
+        "version": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
         "expectReject": true,
         "reason": "wrong-type"
       },
@@ -102570,6 +104807,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -102623,6 +104861,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -102675,6 +104914,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -102725,6 +104965,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -102775,6 +105016,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -102828,6 +105070,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -102878,6 +105121,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -102928,6 +105172,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -102982,6 +105227,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -103036,6 +105282,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -103090,6 +105337,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -103143,6 +105391,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -103196,6 +105445,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -103247,6 +105497,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -103298,6 +105549,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -103352,6 +105604,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -103406,6 +105659,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -103460,6 +105714,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -103513,6 +105768,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -103566,6 +105822,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -103617,6 +105874,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -103668,6 +105926,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -103721,6 +105980,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -103771,6 +106031,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -103821,6 +106082,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -103875,6 +106137,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -103929,6 +106192,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -103983,6 +106247,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -104036,6 +106301,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -104089,6 +106355,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -104140,6 +106407,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -104191,6 +106459,7 @@
         "kind": "valid",
         "level": "valid",
         "limit": 1,
+        "path": "valid",
         "q": "valid",
         "since": 1,
         "status": "valid",
@@ -139989,6 +142258,246 @@
         "displayName": "valid",
         "email": "user@example.test",
         "role": "owner"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_workers_workerId_labels.body.remove[].null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/workers/{workerId}/labels",
+      "operationPart": "body",
+      "path": "remove[]",
+      "derivedField": {
+        "path": "remove[]",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "remove": [
+          "valid"
+        ],
+        "set": {
+          "contractkey": "valid"
+        }
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_workers_workerId_labels.body.remove[].omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/workers/{workerId}/labels",
+      "operationPart": "body",
+      "path": "remove[]",
+      "derivedField": {
+        "path": "remove[]",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "remove": [
+          "valid"
+        ],
+        "set": {
+          "contractkey": "valid"
+        }
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_workers_workerId_labels.body.remove[].wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/workers/{workerId}/labels",
+      "operationPart": "body",
+      "path": "remove[]",
+      "derivedField": {
+        "path": "remove[]",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "remove": [
+          "valid"
+        ],
+        "set": {
+          "contractkey": "valid"
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_workers_workerId_labels.body.set.*.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/workers/{workerId}/labels",
+      "operationPart": "body",
+      "path": "set.*",
+      "derivedField": {
+        "path": "set.*",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "remove": [
+          "valid"
+        ],
+        "set": {
+          "contractkey": "valid"
+        }
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_workers_workerId_labels.body.set.*.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/workers/{workerId}/labels",
+      "operationPart": "body",
+      "path": "set.*",
+      "derivedField": {
+        "path": "set.*",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "remove": [
+          "valid"
+        ],
+        "set": {
+          "contractkey": "valid"
+        }
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_workers_workerId_labels.body.set.*.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/workers/{workerId}/labels",
+      "operationPart": "body",
+      "path": "set.*",
+      "derivedField": {
+        "path": "set.*",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "remove": [
+          "valid"
+        ],
+        "set": {
+          "contractkey": "valid"
+        }
       },
       "input": {
         "kind": "invalid",
@@ -414149,6 +416658,449 @@
         "activate": true,
         "baseVersionId": "valid",
         "jsonVars": {}
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.dryRun.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move",
+      "operationPart": "body",
+      "path": "dryRun",
+      "derivedField": {
+        "path": "dryRun",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "dryRun": true,
+        "moveId": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.dryRun.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move",
+      "operationPart": "body",
+      "path": "dryRun",
+      "derivedField": {
+        "path": "dryRun",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "dryRun": true,
+        "moveId": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.dryRun.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move",
+      "operationPart": "body",
+      "path": "dryRun",
+      "derivedField": {
+        "path": "dryRun",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "dryRun": true,
+        "moveId": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.moveId.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move",
+      "operationPart": "body",
+      "path": "moveId",
+      "derivedField": {
+        "path": "moveId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+        }
+      },
+      "base": {
+        "dryRun": true,
+        "moveId": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.moveId.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move",
+      "operationPart": "body",
+      "path": "moveId",
+      "derivedField": {
+        "path": "moveId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+        }
+      },
+      "base": {
+        "dryRun": true,
+        "moveId": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.moveId.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move",
+      "operationPart": "body",
+      "path": "moveId",
+      "derivedField": {
+        "path": "moveId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+        }
+      },
+      "base": {
+        "dryRun": true,
+        "moveId": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.moveId.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move",
+      "operationPart": "body",
+      "path": "moveId",
+      "derivedField": {
+        "path": "moveId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+        }
+      },
+      "base": {
+        "dryRun": true,
+        "moveId": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.targetCellId.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move",
+      "operationPart": "body",
+      "path": "targetCellId",
+      "derivedField": {
+        "path": "targetCellId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "dryRun": true,
+        "moveId": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.targetCellId.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move",
+      "operationPart": "body",
+      "path": "targetCellId",
+      "derivedField": {
+        "path": "targetCellId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "dryRun": true,
+        "moveId": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.targetCellId.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move",
+      "operationPart": "body",
+      "path": "targetCellId",
+      "derivedField": {
+        "path": "targetCellId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "dryRun": true,
+        "moveId": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_move.body.targetCellId.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move",
+      "operationPart": "body",
+      "path": "targetCellId",
+      "derivedField": {
+        "path": "targetCellId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "dryRun": true,
+        "moveId": "valid",
+        "targetCellId": "valid-name"
       },
       "input": {
         "kind": "invalid",

@@ -5,6 +5,7 @@
  *  and SQLite errors stay inline so the entered values survive a failure. */
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { useI18n } from '~/composables/useI18n'
+import { useCopy } from '~/composables/useCopy'
 import { sameVersionValue } from '~/utils/versionDiff'
 import { followD1Op, newD1SubmissionKey, opFailure, runD1Query } from '../utils/d1'
 import type { D1OpResult } from '../utils/d1'
@@ -44,7 +45,8 @@ const props = defineProps<{
   canWrite?: boolean
 }>()
 const emit = defineEmits<{ inserted: [rows: number]; viewRows: [] }>()
-const { t } = useI18n()
+const { t, plural } = useI18n()
+const { copy } = useCopy()
 
 const guard = computed(() =>
   insertGuardReason(
@@ -210,9 +212,7 @@ type InsertStatements = ReturnType<typeof buildInsertStatements>
 
 function failInsert(op: D1OpResult, committed: number) {
   formError.value = `${opFailure(op, t)} ${
-    committed
-      ? t(committed === 1 ? 'd1Insert.partialOne' : 'd1Insert.partialMany', { count: committed })
-      : t('d1Insert.noneCommitted')
+    committed ? plural('d1Insert.partial', committed) : t('d1Insert.noneCommitted')
   }`
   if (committed) emit('inserted', committed)
 }
@@ -289,11 +289,7 @@ async function runStatements(
       // so instead of claiming nothing was committed.
       busy.value = false
       formError.value = `${opFailure(op, t)} ${
-        committed
-          ? t(committed === 1 ? 'd1Insert.unknownOutcomeOne' : 'd1Insert.unknownOutcomeMany', {
-              count: committed,
-            })
-          : t('d1Insert.unknownOutcome')
+        committed ? plural('d1Insert.unknownOutcome', committed) : t('d1Insert.unknownOutcome')
       }`
       if (committed) emit('inserted', committed)
       return
@@ -309,9 +305,7 @@ async function runStatements(
   busy.value = false
   insertKeys.value = []
   insertKeyPrints.value = []
-  success.value = t(committed === 1 ? 'd1Insert.insertedOne' : 'd1Insert.insertedMany', {
-    count: committed,
-  })
+  success.value = plural('d1Insert.inserted', committed)
   emit('inserted', committed)
   single.value = clearInsertValues(single.value)
   grid.value = grid.value.map(clearInsertValues)
@@ -372,7 +366,6 @@ function removeGridRow(index: number) {
 
 /* ---------- copy as SQL ---------- */
 const manualSql = ref('')
-const clipboardError = () => t('d1Insert.copyFailed')
 async function copySql() {
   formError.value = null
   manualSql.value = ''
@@ -384,15 +377,10 @@ async function copySql() {
   const valid = mode.value === 'single' ? validateSingle() : validateGrid()
   if (!valid) return
   const sql = copyRowsAsSql(props.table, props.columns, rows, t)
-  try {
-    await navigator.clipboard.writeText(sql)
-    useToasts().ok(t('d1Insert.sqlCopied'))
-  } catch {
-    // Any writeText rejection (denied, unavailable, plain HTTP) is a
-    // clipboard failure: show the exact SQL so it can be copied manually.
-    manualSql.value = sql
-    formError.value = clipboardError()
-  }
+  if (await copy(sql, { success: t('d1Insert.sqlCopied') })) return
+  // Any writeText rejection (denied, unavailable, plain HTTP) is toasted by
+  // useCopy; show the exact SQL so it can still be copied manually.
+  manualSql.value = sql
 }
 
 /* ---------- paste CSV / JSON ---------- */
@@ -675,11 +663,7 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
           :loading="busy"
           :disabled="activeCount === 0"
           @click="submitGrid"
-          >{{
-            t(activeCount === 1 ? 'd1Insert.insertRowsOne' : 'd1Insert.insertRowsMany', {
-              count: activeCount,
-            })
-          }}</UiButton
+          >{{ plural('d1Insert.insertRows', activeCount) }}</UiButton
         >
         <span class="muted d1i-note">{{ t('d1Insert.multiNote') }}</span>
       </div>
@@ -707,11 +691,7 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
         <div v-if="pasteError" class="d1i-err" role="alert">{{ pasteError }}</div>
         <div v-if="pasteRows" class="d1i-preview" :aria-label="t('d1Insert.previewAria')">
           <div class="d1i-preview-h">
-            {{
-              t(pasteRows.length === 1 ? 'd1Insert.previewOne' : 'd1Insert.previewMany', {
-                count: pasteRows.length,
-              })
-            }}
+            {{ plural('d1Insert.preview', pasteRows.length) }}
           </div>
           <div class="d1i-scroll">
             <table class="tbl">
@@ -740,9 +720,7 @@ const pasteCell = (row: InsertField[], column: D1Column) => {
             t('d1Insert.cancel')
           }}</UiButton>
           <UiButton variant="primary" :disabled="!pasteRows" @click="applyPaste">{{
-            t(pasteRows?.length === 1 ? 'd1Insert.useRowsOne' : 'd1Insert.useRowsMany', {
-              count: pasteRows?.length ?? 0,
-            })
+            plural('d1Insert.useRows', pasteRows?.length ?? 0)
           }}</UiButton>
         </div>
       </div>

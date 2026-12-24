@@ -6,7 +6,7 @@
 import { useI18n } from '~/composables/useI18n'
 const props = defineProps<{ configured?: Record<string, unknown> | null }>()
 const emit = defineEmits<{ change: [Record<string, unknown>]; validity: [boolean] }>()
-const { t } = useI18n()
+const { t, plural } = useI18n()
 
 const initial = props.configured ?? {}
 const draft = reactive({
@@ -43,9 +43,11 @@ const retentionText = computed(() => {
   if (logRetentionDays.value === null) return t('workerObservability.retentionGeneric')
   if (logRetentionDays.value === 0) return t('workerObservability.retentionIndefinite')
   const days = logRetentionDays.value
-  return t(days === 1 ? 'workerObservability.retentionDay' : 'workerObservability.retentionDays', {
+  return plural(
+    { one: 'workerObservability.retentionDay', other: 'workerObservability.retentionDays' },
     days,
-  })
+    { days }
+  )
 })
 
 const pendingEnable = ref(false)

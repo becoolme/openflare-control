@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import {
   ConsoleApiError,
   apiCreateGitConnection,
@@ -15,6 +16,7 @@ import {
   apiUpdateCheck,
   apiUpdateJob,
   apiUpdateStatus,
+  type AdvisorySeverity,
   type GitConnectionInfo,
   type GitHubAppInfo,
   type GitInstallationInfo,
@@ -29,6 +31,13 @@ import { sameVersionValue } from '~/utils/versionDiff'
 import type { ActionErrorInfo } from '~/composables/useAction'
 import { focusControlById, isFieldValidationStatus, serverErrorField } from '~/utils/formValidation'
 import { safeHttpUrl } from '~/utils/safeHttpUrl'
+import {
+  UPDATE_CHECK_FAILURE_THRESHOLD,
+  updateCheckFailureKind,
+  updateCheckFailureMessageKey,
+  updateStatusErrorMessage,
+  type UpdateCheckFailureKind,
+} from '~/utils/updateCheckFailure'
 import {
   type GitConnectionDraft,
   type GitInstallationDraft,
@@ -49,7 +58,7 @@ definePageMeta({
 })
 
 const status = ref<UpdateStatus | null>(null)
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const job = ref<UpdateJob | null>(null)
@@ -59,7 +68,6 @@ const statusLoading = computed(() => loading.value && !status.value)
 const checking = ref(false)
 const starting = ref(false)
 const loadError = ref<string | null>(null)
-const checkError = ref<string | null>(null)
 const pollError = ref<string | null>(null)
 const confirmOpen = ref(false)
 const successOpen = ref(false)
@@ -68,6 +76,26 @@ const upgradeError = ref<string | null>(null)
 const toasts = useToasts()
 const { updaterConfigured, refresh: refreshAuth } = useConsoleAuth()
 const { data: advisoryFeed, active: activeAdvisories, refresh: refreshAdvisories } = useAdvisories()
+const updateAvailability = useUpdateAvailable()
+
+/* Shell polling owns the shared check-failure state; pages that run against a
+ * partial test double without it keep an equivalent local counter. */
+const hasSharedCheckState =
+  typeof updateAvailability.noteSuccess === 'function' &&
+  typeof updateAvailability.noteFailure === 'function' &&
+  updateAvailability.lastCheckFailed !== undefined
+const checkFailureKind = ref<UpdateCheckFailureKind | null>(null)
+const checkFailureCount = ref(0)
+const lastCheckFailed = computed(() =>
+  hasSharedCheckState
+    ? updateAvailability.lastCheckFailed?.value === true
+    : checkFailureCount.value >= UPDATE_CHECK_FAILURE_THRESHOLD
+)
+const visibleCheckFailureKind = computed<UpdateCheckFailureKind | null>(() =>
+  hasSharedCheckState
+    ? (updateAvailability.failureKind?.value ?? null)
+    : checkFailureKind.value
+)
 
 /* GitHub App installations are control-plane-global. Management stays here;
  * worker settings links to this card when repository binding has nothing to select. */
@@ -555,6 +583,7 @@ const showFinishedJob = computed(() => {
 const statusTone = computed(() => {
   if (jobActive.value) return 'info' as const
   if (job.value?.status === 'FAILED' || job.value?.status === 'INTERRUPTED') return 'err' as const
+  if (lastCheckFailed.value) return 'warn' as const
   if (updateAvailable.value || !supported.value) return 'warn' as const
   return 'ok' as const
 })
@@ -564,8 +593,40 @@ const statusText = computed(() => {
   if (job.value?.status === 'FAILED') return t('settings.state.lastFailed')
   if (job.value?.status === 'INTERRUPTED') return t('settings.state.lastInterrupted')
   if (updateAvailable.value) return t('settings.state.available')
+  if (lastCheckFailed.value) return t('settings.state.lastCheckFailed')
   if (!supported.value) return t('settings.state.manual')
   return t('settings.state.upToDate')
+})
+
+const JOB_STATUS_KEYS: Record<UpdateJob['status'], string> = {
+  QUEUED: 'settings.jobStatus.queued',
+  RUNNING: 'settings.jobStatus.running',
+  SUCCEEDED: 'settings.jobStatus.succeeded',
+  FAILED: 'settings.jobStatus.failed',
+  INTERRUPTED: 'settings.jobStatus.interrupted',
+}
+function jobStatusLabel(status: UpdateJob['status']): string {
+  const key = JOB_STATUS_KEYS[status]
+  return key ? t(key) : status
+}
+
+const ADVISORY_SEVERITY_KEYS: Record<AdvisorySeverity, string> = {
+  info: 'advisory.severity.info',
+  low: 'advisory.severity.low',
+  medium: 'advisory.severity.medium',
+  high: 'advisory.severity.high',
+  critical: 'advisory.severity.critical',
+}
+function advisorySeverityLabel(severity: AdvisorySeverity): string {
+  return severity in ADVISORY_SEVERITY_KEYS ? t(ADVISORY_SEVERITY_KEYS[severity]) : severity
+}
+
+const DEFAULT_EDGE_HOLD_SECONDS = 60
+const tenantHoldSeconds = computed(() => {
+  const configured = status.value?.edgeUpstreamHoldMs
+  if (typeof configured !== 'number' || !Number.isFinite(configured) || configured < 0)
+    return DEFAULT_EDGE_HOLD_SECONDS
+  return configured === 0 ? 0 : Math.max(1, Math.round(configured / 1000))
 })
 
 const STEP_ORDER = [
@@ -808,7 +869,7 @@ async function refreshStatus() {
       maybeCelebrateUpdate(summary)
     }
   } catch (error) {
-    loadError.value = error instanceof Error ? error.message : String(error)
+    loadError.value = updateStatusErrorMessage(error, t)
   } finally {
     loading.value = false
   }
@@ -817,14 +878,24 @@ async function refreshStatus() {
 async function checkUpdates(silent = false) {
   if (checking.value) return
   checking.value = true
-  checkError.value = null
+  checkFailureKind.value = null
   try {
     await apiUpdateCheck()
     await refreshStatus()
+    if (!hasSharedCheckState) {
+      checkFailureKind.value = null
+      checkFailureCount.value = 0
+    }
+    updateAvailability.noteSuccess?.()
     if (!silent) toasts.ok(t('settings.releaseCheckComplete'))
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    checkError.value = message
+    const kind = updateCheckFailureKind(error)
+    if (!hasSharedCheckState) {
+      checkFailureKind.value = kind
+      checkFailureCount.value += 1
+    }
+    updateAvailability.noteFailure?.(kind)
+    const message = t(updateCheckFailureMessageKey(kind))
     if (!silent) toasts.err(message)
   } finally {
     checking.value = false
@@ -998,7 +1069,7 @@ onMounted(async () => {
   } else {
     await refreshStatus()
   }
-  useUpdateAvailable().latest.value = status.value?.updateAvailable
+  updateAvailability.latest.value = status.value?.updateAvailable
     ? status.value.latestVersion
     : null
   // Backend check on page entry, but do not toast interrupt the operator if
@@ -1027,16 +1098,8 @@ onBeforeUnmount(() => {
           {{ t('settings.subtitle') }}
         </p>
       </div>
-      <UiButton variant="secondary" :disabled="checking || loading" @click="checkUpdates()">
-        <UiIcon name="redo" />{{ checking ? t('common.checking') : t('settings.checkUpdates') }}
-      </UiButton>
     </div>
 
-    <TeamMembers />
-    <SecurityTwoFactor />
-    <SecurityStepUp />
-    <SecuritySessions />
-    <RuntimeSettings />
     <UiBanner v-if="loadError" tone="err" icon="warn">{{ loadError }}</UiBanner>
     <UiBanner v-else-if="status && !status.support.supported" tone="warn" icon="lock">
       {{ status.support.reason }}
@@ -1044,71 +1107,37 @@ onBeforeUnmount(() => {
     <UiBanner v-else-if="updaterConfigured === false" tone="warn" icon="lock">
       {{ t('settings.updaterUnavailable') }}
     </UiBanner>
-    <UiBanner v-else-if="checkError" tone="warn" icon="warn">{{ checkError }}</UiBanner>
+    <UiBanner
+      v-else-if="visibleCheckFailureKind"
+      tone="warn"
+      icon="warn"
+      data-update-check-failed
+    >
+      {{ t(updateCheckFailureMessageKey(visibleCheckFailureKind)) }}
+    </UiBanner>
     <UiBanner v-else-if="status?.incompleteVersion" tone="info" icon="info">
       {{ t('settings.incompleteVersion', { version: status.incompleteVersion }) }}
     </UiBanner>
 
-    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
-      <UiMetricCard :label="t('settings.metric.currentRelease')">
-        <template #value
-          ><UiSkeleton v-if="statusLoading" width="72px" height="22px" /><span
-            v-else
-            class="mono"
-            >{{ currentVersion }}</span
-          ></template
-        >
-        <UiMetricFoot>{{
-          statusLoading
-            ? t('common.loading')
-            : (status?.currentVersionSource ?? t('common.unavailable'))
-        }}</UiMetricFoot>
-      </UiMetricCard>
-      <UiMetricCard :label="t('settings.metric.latestStable')">
-        <template #value
-          ><UiSkeleton v-if="statusLoading" width="72px" height="22px" /><span
-            v-else
-            class="mono"
-            >{{ latestVersion ?? '—' }}</span
-          ></template
-        >
-        <UiMetricFoot>{{
-          statusLoading
-            ? t('common.loading')
-            : status?.checkedAt
-              ? new Date(status.checkedAt).toLocaleString(locale)
-              : t('settings.notChecked')
-        }}</UiMetricFoot>
-      </UiMetricCard>
-      <UiMetricCard :label="t('settings.metric.updateState')">
-        <template #value>
-          <UiSkeleton v-if="statusLoading" width="72px" height="22px" />
-          <span v-else style="display: inline-flex; align-items: center; gap: 7px">
-            <UiBadge :tone="statusTone" dot>{{ statusText }}</UiBadge>
-            <UiIcon v-if="jobActive" name="spin" :size="12" class="job-spin" />
-          </span>
-        </template>
-        <UiMetricFoot>{{ t('settings.singleTrain') }}</UiMetricFoot>
-      </UiMetricCard>
-      <UiMetricCard :label="t('settings.metric.registry')">
-        <template #value
-          ><UiSkeleton v-if="statusLoading" width="72px" height="22px" /><span
-            v-else
-            class="mono"
-            style="font-size: 13px"
-            >{{ status?.registry ?? '—' }}</span
-          ></template
-        >
-        <UiMetricFoot>{{
-          statusLoading ? t('common.loading') : (status?.mode ?? t('settings.updaterUnavailable'))
-        }}</UiMetricFoot>
-      </UiMetricCard>
-    </div>
-
     <section class="card pu" data-platform-update>
       <div class="ch-h">
-        <span class="t">{{ t('settings.platformUpdate') }}</span>
-        <span class="muted" style="font-size: 12.5px">{{ t('settings.platformUpdateHint') }}</span>
+        <div style="min-width: 0">
+          <span class="t">{{ t('settings.platformUpdate') }}</span>
+          <span class="muted" style="font-size: 12.5px">{{
+            t('settings.platformUpdateHint')
+          }}</span>
+        </div>
+        <UiButton
+          variant="secondary"
+          size="sm"
+          :disabled="checking || loading"
+          data-check-updates
+          @click="checkUpdates()"
+        >
+          <UiIcon name="redo" :size="12" />{{
+            checking ? t('common.checking') : t('settings.checkUpdates')
+          }}
+        </UiButton>
       </div>
 
       <!-- One state at a time: what is happening now, and the one action it needs. -->
@@ -1118,7 +1147,7 @@ onBeforeUnmount(() => {
           <div class="pu-title">
             <UiIcon name="spin" :size="13" class="job-spin" />
             {{ t('settings.updateInProgress', { version: platformJob.targetVersion }) }}
-            <UiBadge :tone="statusTone" dot>{{ platformJob.status }}</UiBadge>
+            <UiBadge :tone="statusTone" dot>{{ jobStatusLabel(platformJob.status) }}</UiBadge>
           </div>
           <span class="muted pu-pct">{{ progress }}%</span>
         </div>
@@ -1145,7 +1174,7 @@ onBeforeUnmount(() => {
         <div class="pu-head">
           <div class="pu-title">
             <UiBadge :tone="platformJob.status === 'SUCCEEDED' ? 'ok' : 'err'" dot>{{
-              platformJob.status
+              jobStatusLabel(platformJob.status)
             }}</UiBadge>
             <template v-if="platformJob.status === 'SUCCEEDED'"
               >{{ t('settings.upgradedTo', { version: platformJob.targetVersion }) }}</template
@@ -1188,17 +1217,25 @@ onBeforeUnmount(() => {
           <UiIcon name="arrup" />{{ t('settings.upgradeTo', { version: latestVersion }) }}
         </UiButton>
       </div>
-      <div v-else-if="!statusLoading && !jobActive && !showFinishedJob" class="pu-head" data-pu-state="current">
+      <div
+        v-else-if="!statusLoading && !jobActive && !showFinishedJob"
+        class="pu-head"
+        data-pu-state="current"
+      >
         <div class="pu-title">
-          <UiBadge :tone="supported ? 'ok' : 'warn'" dot>{{
-            supported ? t('settings.state.upToDate') : t('settings.state.manual')
+          <UiBadge :tone="lastCheckFailed ? 'warn' : supported ? 'ok' : 'warn'" dot>{{
+            lastCheckFailed
+              ? t('settings.state.lastCheckFailed')
+              : supported
+                ? t('settings.state.upToDate')
+                : t('settings.state.manual')
           }}</UiBadge>
-          <span>{{ t('settings.noUpdate') }}</span>
+          <span>{{ lastCheckFailed ? t('settings.lastCheckFailedBody') : t('settings.noUpdate') }}</span>
         </div>
         <span class="muted pu-sub">{{
           status?.checkedAt
             ? t('settings.checkedAt', {
-                time: new Date(status.checkedAt).toLocaleString(locale),
+                time: formatDate(status.checkedAt),
               })
             : t('settings.notChecked')
         }}</span>
@@ -1216,7 +1253,7 @@ onBeforeUnmount(() => {
             "
             dot
           >
-            {{ advisory.severity }}
+            {{ advisorySeverityLabel(advisory.severity) }}
           </UiBadge>
           <div class="upgrade-advisory-body">
             <b>{{ advisory.title }}</b>
@@ -1278,6 +1315,70 @@ onBeforeUnmount(() => {
         </UiButton>
       </div>
     </section>
+
+    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
+      <UiMetricCard :label="t('settings.metric.currentRelease')">
+        <template #value
+          ><UiSkeleton v-if="statusLoading" width="72px" height="22px" /><span
+            v-else
+            class="mono"
+            >{{ currentVersion }}</span
+          ></template
+        >
+        <UiMetricFoot>{{
+          statusLoading
+            ? t('common.loading')
+            : (status?.currentVersionSource ?? t('common.unavailable'))
+        }}</UiMetricFoot>
+      </UiMetricCard>
+      <UiMetricCard :label="t('settings.metric.latestStable')">
+        <template #value
+          ><UiSkeleton v-if="statusLoading" width="72px" height="22px" /><span
+            v-else
+            class="mono"
+            >{{ latestVersion ?? '—' }}</span
+          ></template
+        >
+        <UiMetricFoot>{{
+          statusLoading
+            ? t('common.loading')
+            : status?.checkedAt
+              ? formatDate(status.checkedAt)
+              : t('settings.notChecked')
+        }}</UiMetricFoot>
+      </UiMetricCard>
+      <UiMetricCard :label="t('settings.metric.updateState')">
+        <template #value>
+          <UiSkeleton v-if="statusLoading" width="72px" height="22px" />
+          <span v-else style="display: inline-flex; align-items: center; gap: 7px">
+            <UiBadge :tone="statusTone" dot>{{ statusText }}</UiBadge>
+            <UiIcon v-if="jobActive" name="spin" :size="12" class="job-spin" />
+          </span>
+        </template>
+        <UiMetricFoot>{{ t('settings.singleTrain') }}</UiMetricFoot>
+      </UiMetricCard>
+      <UiMetricCard :label="t('settings.metric.registry')">
+        <template #value
+          ><UiSkeleton v-if="statusLoading" width="72px" height="22px" /><span
+            v-else
+            class="mono"
+            style="font-size: 13px"
+            >{{ status?.registry ?? '—' }}</span
+          ></template
+        >
+        <UiMetricFoot>{{
+          statusLoading ? t('common.loading') : (status?.mode ?? t('common.unavailable'))
+        }}</UiMetricFoot>
+      </UiMetricCard>
+    </div>
+
+
+    <InstallationAbout />
+    <TeamMembers />
+    <SecurityTwoFactor />
+    <SecurityStepUp />
+    <SecuritySessions />
+    <RuntimeSettings />
 
     <section class="card" style="padding: 16px; display: flex; flex-direction: column; gap: 14px">
       <div class="ch-h">
@@ -1347,7 +1448,7 @@ onBeforeUnmount(() => {
                   : 'info'
             "
             dot
-            >{{ edgeModeJob.status }}</UiBadge
+            >{{ jobStatusLabel(edgeModeJob.status) }}</UiBadge
           >
           <UiIcon
             v-if="isActiveJobStatus(edgeModeJob.status)"
@@ -1440,7 +1541,7 @@ onBeforeUnmount(() => {
                   : 'info'
             "
             dot
-            >{{ scaleZeroJob.status }}</UiBadge
+            >{{ jobStatusLabel(scaleZeroJob.status) }}</UiBadge
           >
           <span class="muted" style="font-size: 12.5px">{{
             t(
@@ -1580,6 +1681,17 @@ onBeforeUnmount(() => {
           <p class="muted" style="font-size: 13px; margin: 0">
             {{ t('settings.upgradeBody') }}
           </p>
+          <ul class="upgrade-impact">
+            <li>
+              {{
+                tenantHoldSeconds > 0
+                  ? t('settings.upgradeTenantImpact', { seconds: tenantHoldSeconds })
+                  : t('settings.upgradeTenantImpactDisabled')
+              }}
+            </li>
+            <li>{{ t('settings.upgradeCannotCancel') }}</li>
+            <li>{{ t('settings.upgradeRollbackNote') }}</li>
+          </ul>
           <div v-if="upgradeReleaseNotes.length" class="update-notes">
             <div class="update-notes-label">{{ t('settings.updateNotesLabel') }}</div>
             <div
@@ -1833,6 +1945,16 @@ onBeforeUnmount(() => {
   border-radius: inherit;
   background: var(--accent);
   transition: width 0.35s ease;
+}
+.dlg .upgrade-impact {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--t2);
+  font-size: 12.5px;
+  line-height: 1.45;
 }
 .dlg .update-notes {
   display: flex;

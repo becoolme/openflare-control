@@ -636,6 +636,30 @@ test('update channel defaults to stable and switches through a confirmed durable
   assert.equal(status.body.data.updateChannel.source, 'env')
 })
 
+test('status reports the configured edge request-hold duration', async (t) => {
+  const state = await mkdtemp(join(tmpdir(), 'openflare-updater-server-state-'))
+  const envFile = join(state, '.env')
+  await writeFile(envFile, 'OPENFLARE_IMAGE_TAG=v1.0.0\n', { mode: 0o600 })
+  const { base } = await startServer(t, { stateDir: state, envFile })
+
+  const initial = await api(base, 'GET', '/v1/status', {})
+  assert.equal(initial.body.data.edgeUpstreamHoldMs, 60000)
+
+  await writeFile(envFile, 'OPENFLARE_IMAGE_TAG=v1.0.0\nOPENFLARE_EDGE_UPSTREAM_HOLD_MS=30000\n', {
+    mode: 0o600,
+  })
+  const configured = await api(base, 'GET', '/v1/status', {})
+  assert.equal(configured.body.data.edgeUpstreamHoldMs, 30000)
+
+  await writeFile(
+    envFile,
+    'OPENFLARE_IMAGE_TAG=v1.0.0\nOPENFLARE_EDGE_UPSTREAM_HOLD_MS=not-a-number\n',
+    { mode: 0o600 }
+  )
+  const invalid = await api(base, 'GET', '/v1/status', {})
+  assert.equal(invalid.body.data.edgeUpstreamHoldMs, 60000)
+})
+
 test('scale-zero status is reported and mutation input is strictly validated', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'openflare-updater-scale-zero-'))
   const envFile = join(dir, '.env')

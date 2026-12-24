@@ -204,13 +204,31 @@ const publicTcpCapabilitySchema = z
   .strip()
   .refine((v) => v.portRange[0] <= v.portRange[1], { message: 'portRange start > end' })
 
+/** Non-boolean `storageDomain` capability: an opaque fingerprint of the shared
+ * object store + Kvrocks a cell runs against (becoolme/openflare#1383). Two
+ * cells reporting the same value share storage, so stateful workers can move
+ * between them. Absent ⇒ the cell uses local storage and shares no domain.
+ * Lowercase hex, 16–64 chars (a full or truncated sha256); no credentials. */
+const storageDomainCapabilitySchema = z.string().regex(/^[0-9a-f]{16,64}$/)
+
 export type OfCellCapabilityKey = (typeof OF_CELL_CAPABILITY_KEYS)[number]
 
 /** `cron` / `assets` predate the optional bits and stay mandatory on the wire. */
 export type OfCellCapabilities = Record<'cron' | 'assets', boolean> &
   Partial<Record<Exclude<OfCellCapabilityKey, 'cron' | 'assets'>, boolean>> & {
     readonly standaloneContainersPublicTcp?: OfPublicTcpCapability
+    readonly storageDomain?: string
   }
+
+/** The storage-domain fingerprint a cell reports, or null (local storage /
+ * malformed). Equal non-null values mean the two cells share storage. */
+export function storageDomainOf(raw: unknown): string | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const parsed = storageDomainCapabilitySchema.safeParse(
+    (raw as Record<string, unknown>).storageDomain
+  )
+  return parsed.success ? parsed.data : null
+}
 
 /** The public TCP pool a cell reports, or null (unsupported / malformed). */
 export function publicTcpCapabilityOf(raw: unknown): OfPublicTcpCapability | null {
@@ -235,6 +253,8 @@ export function normalizeOfCellCapabilities(raw: unknown): OfCellCapabilities | 
   for (const key of OF_CELL_CAPABILITY_KEYS) out[key] = obj[key] === true
   const publicTcp = publicTcpCapabilityOf(obj)
   if (publicTcp) out.standaloneContainersPublicTcp = publicTcp
+  const storageDomain = storageDomainOf(obj)
+  if (storageDomain) out.storageDomain = storageDomain
   return out as OfCellCapabilities
 }
 
@@ -252,7 +272,10 @@ export const ofCellCapabilitiesSchema = z
     ) as Record<'cron' | 'assets', z.ZodBoolean> &
       Record<Exclude<OfCellCapabilityKey, 'cron' | 'assets'>, z.ZodOptional<z.ZodBoolean>>
   )
-  .extend({ standaloneContainersPublicTcp: publicTcpCapabilitySchema.optional() })
+  .extend({
+    standaloneContainersPublicTcp: publicTcpCapabilitySchema.optional(),
+    storageDomain: storageDomainCapabilitySchema.optional(),
+  })
   .strip()
 
 export interface OfCapabilityNeeds {

@@ -139,7 +139,10 @@ describe('buildPlaneCellView batched lookups', () => {
     expect(calls).toHaveLength(10)
     const mtls = calls.filter((call) => call.sql.includes('from plane_mtls_certificates'))
     expect(mtls).toHaveLength(1)
-    expect(mtls[0]!.sql).toContain('cluster_id=$1')
+    // Keyed by the view's worker ids, so a worker arriving through a move
+    // brings its team's certificates along with it.
+    expect(mtls[0]!.sql).toContain('id = any($1::text[])')
+    expect(mtls[0]!.params[0]).toEqual(['team:w1', 'team:w2', 'team:w3'])
     const batched = calls.filter((call) => /plane_(hostnames|workflows|do_classes)/.test(call.sql))
     expect(batched).toHaveLength(3)
     for (const call of batched) {
@@ -278,6 +281,20 @@ maybeDb('cell snapshot indexes on a live database', () => {
       expect(workers.rows.map((row) => row['QUERY PLAN']).join('\n')).toContain(
         'plane_workers_cluster'
       )
+
+      // The view's id set: workers placed on the cell plus workers moving
+      // onto it, each side from its own index.
+      const viewIds = await pool.query<{ 'QUERY PLAN': string }>(
+        `explain select id from plane_workers
+          where cluster_id=$1 and runtime='OF' and status='ACTIVE'
+         union all
+         select worker_id from plane_worker_moves
+          where target_cell_id=$1 and state in ('PENDING','TARGET_APPLIED')`,
+        ['no-such-cell']
+      )
+      const viewPlan = viewIds.rows.map((row) => row['QUERY PLAN']).join('\n')
+      expect(viewPlan).toContain('plane_workers_cluster')
+      expect(viewPlan).toContain('plane_worker_moves_active')
 
       const hostnames = await pool.query<{ 'QUERY PLAN': string }>(
         `explain select worker_id, hostname from plane_hostnames

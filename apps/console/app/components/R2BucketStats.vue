@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import type { R2StatsInfo } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
 
@@ -68,7 +69,7 @@ const outdated = computed(
         {{ t('r2Stats.objects') }} · {{ stats.truncated ? t('r2Stats.atLeast') : ''
         }}<UiNum :value="stats.sizeBytes" kind="bytes" />
         ·
-        <time :datetime="stats.sampledAt">{{ new Date(stats.sampledAt).toLocaleString() }}</time>
+        <time :datetime="stats.sampledAt">{{ formatDate(stats.sampledAt) }}</time>
         <UiBadge v-if="stats.stale" tone="warn">{{ t('r2Stats.stale') }}</UiBadge>
       </p>
       <p v-else class="pnl-empty">{{ t('r2Stats.noSample') }}</p>

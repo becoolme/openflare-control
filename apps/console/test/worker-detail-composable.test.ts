@@ -115,7 +115,7 @@ describe('useWorkerDetail scoped state', () => {
     })
     await read
     expect(calls).toHaveLength(1)
-    expect(state.error.value).toContain('Multiple teams')
+    expect(state.error.value).toMatchObject({ message: expect.stringContaining('Multiple teams') })
     expect(state.detail.value).toBeNull()
   })
 

@@ -4,6 +4,7 @@
  *  writer epoch/LSN so a stale view cannot promote over a newer writer. */
 import { apiDeleteD1 } from '../composables/useConsoleApi'
 import I18nText from '~/components/I18nText.vue'
+import { formatDate } from '~/utils/format'
 import { useI18n } from '~/composables/useI18n'
 
 export interface D1BoundWorker {
@@ -23,7 +24,7 @@ interface PromotionRow {
   id: string
   seq: number
   status: string
-  error: string | null
+  error: unknown
   created_at?: string
 }
 
@@ -31,11 +32,11 @@ const props = defineProps<{
   cell: string
   db: { database_id: string; team_id: string; cluster_id: string; name: string }
   workers: D1BoundWorker[] | null
-  workersError: string
+  workersError: unknown
 }>()
 const emit = defineEmits<{ deleted: []; retryWorkers: [] }>()
 const action = useAction()
-const { t } = useI18n()
+const { t, plural } = useI18n()
 const base = computed(
   () =>
     `/api/v1/cells/${encodeURIComponent(props.cell)}/d1/databases/${encodeURIComponent(props.db.database_id)}`
@@ -44,14 +45,14 @@ const base = computed(
 /* ---------- writer ---------- */
 const writer = ref<WriterState | null>(null)
 const lastPromotion = ref<PromotionRow | null>(null)
-const writerError = ref('')
+const writerError = ref<unknown>(null)
 const writerLoading = ref(true)
 let writerSeq = 0
 async function loadWriter() {
   const mine = ++writerSeq
   const forBase = base.value
   writerLoading.value = true
-  writerError.value = ''
+  writerError.value = null
   try {
     const d = await consoleApi<{ writer: WriterState; promotions: PromotionRow[] }>(
       `${forBase}/promotions`
@@ -60,8 +61,7 @@ async function loadWriter() {
     writer.value = d.writer
     lastPromotion.value = d.promotions[0] ?? null
   } catch (e) {
-    if (mine === writerSeq && forBase === base.value)
-      writerError.value = e instanceof Error ? e.message : String(e)
+    if (mine === writerSeq && forBase === base.value) writerError.value = e
   } finally {
     if (mine === writerSeq) writerLoading.value = false
   }
@@ -79,7 +79,7 @@ watch(
 
 const promoteOpen = ref(false)
 const promoteReason = ref('')
-const promoteError = ref<string | null>(null)
+const promoteError = ref<unknown>(null)
 const promoting = ref(false)
 function closePromote() {
   if (!promoting.value) promoteOpen.value = false
@@ -113,7 +113,7 @@ async function submitPromote() {
     }
     await loadWriter()
   } catch (e) {
-    promoteError.value = e instanceof Error ? e.message : String(e)
+    promoteError.value = e
   } finally {
     promoting.value = false
   }
@@ -138,8 +138,7 @@ async function submitDelete() {
     emit('deleted')
   }
 }
-const fmtTime = (iso: string | null | undefined) =>
-  iso ? new Date(iso).toISOString().replace('T', ' ').slice(0, 19) + ' UTC' : '—'
+const fmtTime = (iso: string | null | undefined) => (iso ? formatDate(iso) : '—')
 </script>
 
 <template>
@@ -173,20 +172,9 @@ const fmtTime = (iso: string | null | undefined) =>
         <span class="sec-t">{{ t('d1Settings.boundWorkers') }}</span>
         <span class="muted">{{ t('d1Settings.boundWorkersHint') }}</span>
       </div>
-      <div
-        v-if="workersError"
-        class="d1s-pad"
-        role="alert"
-        style="color: var(--err); font-size: 12.5px"
-        >{{ workersError }}
-        <UiButton
-          variant="secondary"
-          size="sm"
-          style="margin-left: 10px"
-          @click="emit('retryWorkers')"
-          >{{ t('common.retry') }}</UiButton
-        ></div
-      >
+      <div v-if="workersError" class="d1s-pad">
+        <UiErrorInline :error="workersError" :retry="() => emit('retryWorkers')" />
+      </div>
       <UiSkeletonRows v-else-if="!workers" :rows="2" :cols="4" />
       <div v-else-if="workers.length === 0" class="muted d1s-pad" style="font-size: 13px">{{
         t('d1Settings.noWorkers')
@@ -231,21 +219,9 @@ const fmtTime = (iso: string | null | undefined) =>
           t('d1Settings.promoteWriter')
         }}</UiButton>
       </div>
-      <div
-        v-if="writerError"
-        class="d1s-pad"
-        role="alert"
-        style="color: var(--err); font-size: 12.5px"
-        >{{ writerError }}
-        <UiButton
-          variant="secondary"
-          size="sm"
-          style="margin-left: 10px"
-          :disabled="writerLoading"
-          @click="loadWriter"
-          >{{ t('common.retry') }}</UiButton
-        ></div
-      >
+      <div v-if="writerError" class="d1s-pad">
+        <UiErrorInline :error="writerError" :retry="writerLoading ? undefined : loadWriter" />
+      </div>
       <UiSkeletonRows v-else-if="writerLoading && !writer" :rows="2" :cols="2" />
       <div v-else-if="!writer" class="muted d1s-pad" style="font-size: 13px" role="status">{{
         t('d1Settings.writerUnavailable')
@@ -294,9 +270,7 @@ const fmtTime = (iso: string | null | undefined) =>
           </div>
           <div class="muted" style="font-size: 12.5px; margin-top: 2px">
             <template v-if="workers?.length">{{
-              t(workers.length === 1 ? 'd1Settings.stillBoundOne' : 'd1Settings.stillBoundMany', {
-                count: workers.length,
-              })
+              plural('d1Settings.stillBound', workers.length)
             }}</template>
             <template v-else>{{ t('d1Settings.deleteHint') }}</template>
           </div>
@@ -344,9 +318,7 @@ const fmtTime = (iso: string | null | undefined) =>
             maxlength="200"
             :placeholder="t('d1Settings.reasonPlaceholder')"
         /></label>
-        <p v-if="promoteError" style="color: var(--err); font-size: 12.5px; margin: 0">{{
-          promoteError
-        }}</p>
+        <UiErrorInline v-if="promoteError" :error="promoteError" />
         <div class="dlg-acts">
           <UiButton variant="secondary" type="button" :disabled="promoting" @click="closePromote">{{
             t('d1Settings.cancel')
