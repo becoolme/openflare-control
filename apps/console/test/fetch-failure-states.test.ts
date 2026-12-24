@@ -468,4 +468,24 @@ describe('D1 list stats failures', () => {
     expect(cells[6]).toBe('1 ops')
     expect(row.text()).not.toContain('team-1')
   })
+
+  it('falls back to the team id when the team has no name yet', async () => {
+    databaseCount = 1
+    failStats = false
+    vi.stubGlobal('useTeamSelection', () => ({
+      activeTeam: ref('team-1'),
+      teams: ref([{ teamId: 'team-1', name: '' }]),
+      refresh: vi.fn(async () => {}),
+    }))
+    const wrapper = mountPage(D1ListPage)
+    await flushPromises()
+    await nextTick()
+    await flushPromises()
+    await nextTick()
+
+    const row = wrapper
+      .findAll('tbody tr')
+      .find((candidate) => candidate.text().includes('database-1'))!
+    expect(row.findAll('td')[1]!.text()).toBe('team-1')
+  })
 })
