@@ -362,8 +362,8 @@ const readout = computed(() => {
         <table class="tbl"
           ><thead
             ><tr
-              ><th>{{ t('resourceHistory.intervalStart') }}</th
-              ><th>{{ t('resourceHistory.observed') }}</th
+              ><th>{{ t('resourceHistory.intervalStart', { zone: localTimeZoneName() }) }}</th
+              ><th>{{ t('resourceHistory.observed', { zone: localTimeZoneName() }) }}</th
               ><th>{{ options.find(([key]) => key === selected)?.[1] }}</th></tr
             ></thead
           >

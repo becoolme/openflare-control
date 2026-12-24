@@ -2,7 +2,7 @@
 import { nextTick } from 'vue'
 import { teamQuotaPatch, type TeamQuotaLimitKey } from '~/utils/teamQuotas'
 import { useI18n } from '~/composables/useI18n'
-import { formatDate } from '~/utils/format'
+import { formatDate, localTimeZoneName } from '~/utils/format'
 
 interface Quota {
   used: string | null
@@ -81,7 +81,7 @@ const flags = computed(() => ({
   over: t('teamUsage.flag.over'),
   below: '',
 }))
-const utc = (date: string) => formatDate(date)
+const when = (date: string) => formatDate(date)
 const editing = ref(false)
 const saving = ref(false)
 const form = reactive<Record<LimitKey, string>>({
@@ -187,7 +187,7 @@ async function save() {
               ><th>{{ t('teamUsage.col.metric') }}</th
               ><th>{{ t('teamUsage.col.observed') }}</th
               ><th>{{ t('teamUsage.col.threshold') }}</th
-              ><th>{{ t('teamUsage.col.observations') }}</th></tr
+              ><th>{{ t('teamUsage.col.observations', { zone: localTimeZoneName() }) }}</th></tr
             ></thead
           >
           <tbody
@@ -207,7 +207,7 @@ async function save() {
               >
               <td>{{
                 data[f.key].firstSample && data[f.key].lastSample
-                  ? utc(data[f.key].firstSample!) + ' / ' + utc(data[f.key].lastSample!)
+                  ? when(data[f.key].firstSample!) + ' / ' + when(data[f.key].lastSample!)
                   : '—'
               }}</td>
             </tr></tbody

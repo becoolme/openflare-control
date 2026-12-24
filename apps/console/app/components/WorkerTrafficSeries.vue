@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { formatDate, formatNumber } from '~/utils/format'
+import { formatDate, formatNumber, localTimeZoneName } from '~/utils/format'
 const props = defineProps<{ cell: string; team: string; worker: string }>()
 const { t } = useI18n()
 const windowMs = ref(86_400_000)
@@ -48,7 +48,7 @@ const max = computed(() =>
 const hasLatency = computed(
   () => data.value?.source === 'runtime' && data.value.points.some((p) => p.count !== null)
 )
-const utc = (ms: number) => formatDate(ms)
+const when = (ms: number) => formatDate(ms)
 const duration = (ms: number) => formatNumber(ms, { maximumSignificantDigits: 8 }) + ' ms'
 const bound = (value: number | null, p: LatencyPoint) =>
   value !== null
@@ -94,7 +94,10 @@ const logs = (since: number, until: number) => ({
       <div v-else class="time-points"
         ><table class="tbl">
           <caption>{{
-            t('workerTraffic.latencyCaption', { minutes: data.stepMs / 60000 })
+            t('workerTraffic.latencyCaption', {
+              minutes: data.stepMs / 60000,
+              zone: localTimeZoneName(),
+            })
           }}</caption>
           <thead
             ><tr
@@ -106,7 +109,7 @@ const logs = (since: number, until: number) => ({
           >
           <tbody
             ><tr v-for="p in data.points" :key="p.startMs">
-              <td>{{ utc(p.startMs) }}</td><td>{{
+              <td>{{ when(p.startMs) }}</td><td>{{
                 p.count === null ? t('workerTraffic.noSample') : formatCount(p.count)
               }}</td>
               <td>{{ p.meanMs === null ? '—' : duration(p.meanMs) }}</td><td>{{
@@ -133,7 +136,12 @@ const logs = (since: number, until: number) => ({
     <p v-else-if="!data?.points.length" class="pnl-empty">{{ t('workerTraffic.noMeter') }}</p>
     <div v-else-if="data?.source === 'meter'" class="time-points"
       ><table class="tbl"
-        ><caption>{{ t('workerTraffic.meterCaption', { minutes: data.stepMs / 60000 }) }}</caption>
+        ><caption>{{
+          t('workerTraffic.meterCaption', {
+            minutes: data.stepMs / 60000,
+            zone: localTimeZoneName(),
+          })
+        }}</caption>
         <thead
           ><tr
             ><th>{{ t('workerTraffic.start') }}</th

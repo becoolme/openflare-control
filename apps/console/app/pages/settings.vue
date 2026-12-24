@@ -1343,7 +1343,7 @@ onBeforeUnmount(() => {
           statusLoading
             ? t('common.loading')
             : status?.checkedAt
-              ? new Date(status.checkedAt).toLocaleString(locale)
+              ? formatDate(status.checkedAt)
               : t('settings.notChecked')
         }}</UiMetricFoot>
       </UiMetricCard>
