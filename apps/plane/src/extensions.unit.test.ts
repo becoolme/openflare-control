@@ -1,10 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { staticScopeRequirement } from './admin/apiKeys.js'
-import {
-  extensionManifestInput,
-  extensionRegisterInput,
-  validateExtensionManifestIds,
-} from './admin/extensions.js'
+import { ofExtensionManifestInput, ofExtensionRegisterInput } from 'openflare-control'
+import { validateExtensionManifestIds } from './admin/extensions.js'
 import { stepUpAction } from './stepUp/catalog.js'
 
 const manifest = {
@@ -24,7 +21,7 @@ const manifest = {
 
 describe('extension manifest schema', () => {
   it('accepts a complete v1 manifest and fills empty collections', () => {
-    const parsed = extensionManifestInput.parse({
+    const parsed = ofExtensionManifestInput.parse({
       features: [
         {
           id: 'usage-insights',
@@ -47,17 +44,17 @@ describe('extension manifest schema', () => {
   })
 
   it('rejects unknown fields at the manifest root and in nested v1 objects', () => {
-    expect(extensionManifestInput.safeParse({ ...manifest, webhookUrl: 'https://x' }).success).toBe(
-      false
-    )
     expect(
-      extensionManifestInput.safeParse({
+      ofExtensionManifestInput.safeParse({ ...manifest, webhookUrl: 'https://x' }).success
+    ).toBe(false)
+    expect(
+      ofExtensionManifestInput.safeParse({
         ...manifest,
         features: [{ ...manifest.features[0], executable: 'node server.js' }],
       }).success
     ).toBe(false)
     expect(
-      extensionRegisterInput.safeParse({
+      ofExtensionRegisterInput.safeParse({
         id: 'usage',
         displayName: 'Usage',
         version: '1.0.0',
@@ -71,26 +68,26 @@ describe('extension manifest schema', () => {
   it('accepts only beta or labs extension feature stages and per-locale text maps', () => {
     for (const stage of ['beta', 'labs'] as const) {
       expect(
-        extensionManifestInput.parse({
+        ofExtensionManifestInput.parse({
           ...manifest,
           features: [{ ...manifest.features[0], stage }],
         }).features[0]?.stage
       ).toBe(stage)
     }
     expect(
-      extensionManifestInput.safeParse({
+      ofExtensionManifestInput.safeParse({
         ...manifest,
         features: [{ ...manifest.features[0], stage: 'stable' }],
       }).success
     ).toBe(false)
     expect(
-      extensionManifestInput.safeParse({
+      ofExtensionManifestInput.safeParse({
         ...manifest,
         features: [{ ...manifest.features[0], name: 'Usage insights' }],
       }).success
     ).toBe(false)
     expect(
-      extensionManifestInput.safeParse({
+      ofExtensionManifestInput.safeParse({
         ...manifest,
         features: [{ ...manifest.features[0], name: {} }],
       }).success
@@ -101,7 +98,7 @@ describe('extension manifest schema', () => {
     expect(() =>
       validateExtensionManifestIds(
         'usage',
-        extensionManifestInput.parse({
+        ofExtensionManifestInput.parse({
           ...manifest,
           features: [{ ...manifest.features[0], id: 'ext.usage.usage-insights' }],
         })
@@ -110,7 +107,7 @@ describe('extension manifest schema', () => {
     expect(() =>
       validateExtensionManifestIds(
         'usage',
-        extensionManifestInput.parse({
+        ofExtensionManifestInput.parse({
           ...manifest,
           features: [{ ...manifest.features[0], id: 'ext.other.usage-insights' }],
         })
@@ -119,7 +116,7 @@ describe('extension manifest schema', () => {
     expect(() =>
       validateExtensionManifestIds(
         'usage',
-        extensionManifestInput.parse({
+        ofExtensionManifestInput.parse({
           ...manifest,
           features: [
             manifest.features[0],
@@ -135,7 +132,7 @@ describe('extension manifest schema', () => {
       expect(() =>
         validateExtensionManifestIds(
           'usage',
-          extensionManifestInput.parse({
+          ofExtensionManifestInput.parse({
             ...manifest,
             features: [{ ...manifest.features[0], id }],
           })
@@ -148,7 +145,7 @@ describe('extension manifest schema', () => {
     expect(() =>
       validateExtensionManifestIds(
         'usage',
-        extensionManifestInput.parse({
+        ofExtensionManifestInput.parse({
           ...manifest,
           features: [
             {
@@ -165,7 +162,7 @@ describe('extension manifest schema', () => {
     expect(() =>
       validateExtensionManifestIds(
         'usage',
-        extensionManifestInput.parse({
+        ofExtensionManifestInput.parse({
           ...manifest,
           features: [{ ...manifest.features[0], consoleRoutes: ['/apps/usage'] }],
         })
@@ -174,7 +171,7 @@ describe('extension manifest schema', () => {
     expect(() =>
       validateExtensionManifestIds(
         'usage',
-        extensionManifestInput.parse({
+        ofExtensionManifestInput.parse({
           ...manifest,
           features: [{ ...manifest.features[0], consoleRoutes: ['/ext/other/usage'] }],
         })
@@ -183,14 +180,14 @@ describe('extension manifest schema', () => {
     expect(() =>
       validateExtensionManifestIds(
         'usage',
-        extensionManifestInput.parse({
+        ofExtensionManifestInput.parse({
           ...manifest,
           features: [{ ...manifest.features[0], navItems: ['missing-nav'] }],
         })
       )
     ).toThrowError(/unknown nav item 'missing-nav'/)
     expect(() =>
-      validateExtensionManifestIds('usage', extensionManifestInput.parse(manifest))
+      validateExtensionManifestIds('usage', ofExtensionManifestInput.parse(manifest))
     ).not.toThrow()
   })
 
@@ -198,7 +195,7 @@ describe('extension manifest schema', () => {
     expect(() =>
       validateExtensionManifestIds(
         'usage',
-        extensionManifestInput.parse({
+        ofExtensionManifestInput.parse({
           ...manifest,
           navItems: [{ id: 'usage-insights', label: 'Usage', path: '/ext/usage' }],
         })
@@ -207,7 +204,7 @@ describe('extension manifest schema', () => {
     expect(() =>
       validateExtensionManifestIds(
         'usage',
-        extensionManifestInput.parse({
+        ofExtensionManifestInput.parse({
           ...manifest,
           features: [manifest.features[0], manifest.features[0]],
         })

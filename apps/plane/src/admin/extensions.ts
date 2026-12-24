@@ -1,7 +1,15 @@
 import { randomBytes } from 'node:crypto'
 import type { Context, Hono } from 'hono'
 import { z } from 'zod'
-import { OF_FEATURE_DEFINITIONS, OfControlError } from 'openflare-control'
+import {
+  OF_EXTENSION_OFFLINE_AFTER_MS,
+  OF_FEATURE_DEFINITIONS,
+  OfControlError,
+  ofExtensionHeartbeatInput,
+  ofExtensionIdSchema,
+  ofExtensionManifestInput,
+  ofExtensionRegisterInput,
+} from 'openflare-control'
 import { auditHint, recordAudit } from '../audit.js'
 import {
   type AdminDeps,
@@ -22,127 +30,21 @@ import {
  * is a range so future minors do not force extensions to guess versions. */
 export const EXTENSION_API_MIN_MAJOR = 1
 export const EXTENSION_API_MAX_MAJOR = 1
-export const EXTENSION_OFFLINE_AFTER_MS = 90_000
 
-const extensionIdSchema = z
-  .string()
-  .min(1)
-  .max(64)
-  .regex(/^[a-z0-9][a-z0-9-]*$/, 'extension id must be a lowercase slug')
-
-/** A manifest feature id is either its local name or the fully namespaced
- * `ext.<extensionId>.<name>` form; validation normalizes it to one registry id. */
-const extensionFeatureIdSchema = z
-  .string()
-  .min(1)
-  .max(150)
-  .regex(
-    /^(?:ext\.[a-z0-9][a-z0-9-]*\.)?[a-z0-9][a-z0-9-]*$/,
-    'feature id must be a lowercase slug or ext.<extensionId>.<name>'
-  )
+// The v1 wire schemas (manifest, register, heartbeat) live in
+// openflare-control so extensions validate and type their requests against
+// exactly what this plane enforces.
+export const EXTENSION_OFFLINE_AFTER_MS = OF_EXTENSION_OFFLINE_AFTER_MS
 
 function extensionFeatureLocalId(extensionId: string, id: string): string {
   const prefix = `ext.${extensionId}.`
   return id.startsWith(prefix) ? id.slice(prefix.length) : id
 }
 
-const extensionPathSchema = z
-  .string()
-  .min(1)
-  .max(200)
-  .regex(/^\/[A-Za-z0-9._~/-]*$/, 'path must be an absolute URL path')
-  .refine((value) => !value.includes('//') && !value.split('/').includes('..'), {
-    message: 'path must not contain empty or parent-directory segments',
-  })
-
-/** Console route templates may use vue-router parameters and a trailing
- * catch-all segment, while remaining absolute paths without `..` segments. */
-const extensionConsoleRouteSchema = z
-  .string()
-  .min(1)
-  .max(200)
-  .regex(
-    /^\/[A-Za-z0-9._~:*-]+(?:\/[A-Za-z0-9._~:*-]+)*\/?$/,
-    'route must be an absolute path template'
-  )
-  .refine((value) => !value.includes('//') && !value.split('/').includes('..'), {
-    message: 'path must not contain empty or parent-directory segments',
-  })
-
-const localeTagSchema = z
-  .string()
-  .regex(/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/, 'locale must be a language tag')
-
-function localizedTextSchema(maxLength: number) {
-  return z
-    .record(localeTagSchema, z.string().min(1).max(maxLength))
-    .refine((value) => Object.keys(value).length > 0 && Object.keys(value).length <= 20, {
-      message: 'localized text must have between 1 and 20 locales',
-    })
-}
-
-/** v1 manifest. The object is strict at every level: adding a field is a
- * new extension manifest version, not something this plane silently drops. */
-export const extensionManifestInput = z
-  .object({
-    features: z
-      .array(
-        z
-          .object({
-            id: extensionFeatureIdSchema,
-            stage: z.enum(['beta', 'labs']),
-            name: localizedTextSchema(80),
-            description: localizedTextSchema(500),
-            navItems: z.array(extensionIdSchema).max(100).default([]),
-            consoleRoutes: z.array(extensionConsoleRouteSchema).max(100).default([]),
-          })
-          .strict()
-      )
-      .max(100)
-      .default([]),
-    navItems: z
-      .array(
-        z
-          .object({
-            id: extensionIdSchema,
-            label: z.string().min(1).max(80),
-            path: extensionPathSchema,
-            icon: z.string().min(1).max(80).optional(),
-          })
-          .strict()
-      )
-      .max(100)
-      .default([]),
-    ui: z
-      .object({
-        basePath: extensionPathSchema,
-      })
-      .strict()
-      .optional(),
-  })
-  .strict()
-
-export const extensionRegisterInput = z
-  .object({
-    id: extensionIdSchema,
-    displayName: z.string().min(1).max(120),
-    version: z.string().min(1).max(80),
-    extensionApi: z.number().int().min(0),
-    manifest: extensionManifestInput,
-  })
-  .strict()
-
-export const extensionHeartbeatInput = z
-  .object({
-    status: z.enum(['healthy', 'degraded', 'unhealthy', 'offline']),
-    statusReason: z.string().max(500).nullable().optional(),
-  })
-  .strict()
-
 export const extensionListQuery = z
   .object({
     limit: z.coerce.number().int().min(1).max(500).default(100),
-    cursor: extensionIdSchema.optional(),
+    cursor: ofExtensionIdSchema.optional(),
   })
   .strict()
 
@@ -178,7 +80,7 @@ const CORE_FEATURE_SLUGS = coreFeatureSlugs()
 
 export function validateExtensionManifestIds(
   extensionId: string,
-  manifest: z.infer<typeof extensionManifestInput>
+  manifest: z.infer<typeof ofExtensionManifestInput>
 ) {
   const prefix = `ext.${extensionId}.`
   for (const feature of manifest.features) {
@@ -363,7 +265,7 @@ export function registerExtensions(app: Hono, deps: AdminDeps): void {
   app.post('/api/internal/extensions/register', async (c) => {
     // 256 KiB fits a worst-case schema-valid manifest (100 features plus
     // 100 nav items at their length caps, roughly 120 KiB) with headroom.
-    const body = parse(extensionRegisterInput, await readJson(c, 256 * 1024))
+    const body = parse(ofExtensionRegisterInput, await readJson(c, 256 * 1024))
     const credentialExtensionId = c.get('apiKey')?.extensionId
     if (body.id !== credentialExtensionId) {
       auditHint(c, { resourceId: body.id })
@@ -422,7 +324,7 @@ export function registerExtensions(app: Hono, deps: AdminDeps): void {
   })
 
   app.post('/api/internal/extensions/heartbeat', async (c) => {
-    const body = parse(extensionHeartbeatInput, await readJson(c, 8 * 1024))
+    const body = parse(ofExtensionHeartbeatInput, await readJson(c, 8 * 1024))
     const extensionId = c.get('apiKey')?.extensionId
     if (!extensionId) throw new OfControlError(401, 'Invalid extension credential')
     const result = await deps.pool.query(
@@ -500,7 +402,7 @@ export function registerExtensions(app: Hono, deps: AdminDeps): void {
   // database. An id that never registered still lists its credentials,
   // because credentials are provisioned before the first registration.
   app.get('/api/v1/system/extensions/:id/credentials', async (c) => {
-    const extensionId = parse(extensionIdSchema, c.req.param('id'))
+    const extensionId = parse(ofExtensionIdSchema, c.req.param('id'))
     const list = await rows(
       deps,
       `select id,extension_id,label,scopes,created_at,expires_at,revoked_at,last_used_at
@@ -519,7 +421,7 @@ export function registerExtensions(app: Hono, deps: AdminDeps): void {
   })
 
   app.post('/api/v1/system/extensions/:id/credentials', async (c) => {
-    const extensionId = parse(extensionIdSchema, c.req.param('id'))
+    const extensionId = parse(ofExtensionIdSchema, c.req.param('id'))
     const body = parse(createApiKeyInput, await readJson(c))
     if (body.expiresAt !== undefined && Date.parse(body.expiresAt) <= Date.now()) {
       throw new OfControlError(400, 'API key expiry must be in the future')
@@ -563,7 +465,7 @@ export function registerExtensions(app: Hono, deps: AdminDeps): void {
   })
 
   app.delete('/api/v1/system/extensions/:id/credentials/:credentialId', async (c) => {
-    const extensionId = parse(extensionIdSchema, c.req.param('id'))
+    const extensionId = parse(ofExtensionIdSchema, c.req.param('id'))
     const credentialId = c.req.param('credentialId')
     const result = await deps.pool.query(
       `update plane_api_keys set revoked_at=now()
@@ -587,7 +489,7 @@ export function registerExtensions(app: Hono, deps: AdminDeps): void {
   })
 
   app.delete('/api/v1/system/extensions/:id', async (c) => {
-    const extensionId = parse(extensionIdSchema, c.req.param('id'))
+    const extensionId = parse(ofExtensionIdSchema, c.req.param('id'))
     // Credentials are minted before the first registration, so an id with no
     // registry row may still own live credentials. Revoke them regardless of
     // whether a row existed: answering 404 first would leave a leaked
