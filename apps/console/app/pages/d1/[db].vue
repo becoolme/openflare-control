@@ -398,12 +398,7 @@ async function createDestructiveBookmark() {
 }
 async function copyDestructiveBookmark() {
   if (!destructiveBookmark.value) return
-  try {
-    await navigator.clipboard.writeText(destructiveBookmark.value)
-    useToasts().ok(t('d1TimeTravel.bookmarkCopied'))
-  } catch {
-    useToasts().err(t('d1TimeTravel.copyFailed'))
-  }
+  await copy(destructiveBookmark.value, { success: t('d1TimeTravel.bookmarkCopied') })
 }
 
 async function execute(destructiveConfirmed = false) {
