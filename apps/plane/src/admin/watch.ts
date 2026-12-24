@@ -189,11 +189,12 @@ export function registerWatch(app: Hono, deps: AdminDeps): void {
       let events = await fetchWatchEvents(deps, cursor, kinds, teams)
       // An empty result may race a retention sweep that deleted rows after
       // the head read: recheck the floor so a missing event cannot be
-      // silently skipped by advancing the cursor.
+      // silently skipped by advancing the cursor. The recheck only guards the
+      // floor: its head may include an event committed after the fetch above,
+      // so advancing the cursor to it would skip that event.
       if (events.length === 0) {
         const after = await readPlaneEventHead(deps.pool)
         if (cursor < after.floor - 1) throw new WatchCursorExpiredError(after.head)
-        headInfo.head = Math.max(headInfo.head, after.head)
       }
       const lastEvent = events.at(-1)
       const lastSeq = lastEvent === undefined ? undefined : Number(lastEvent.seq)
