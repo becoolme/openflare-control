@@ -1360,6 +1360,7 @@ export async function reconcileActiveWorkerMoves(
       else if (result.state === 'FAILED') report.failed += 1
       else report.active += 1
     } catch (error) {
+      // ignore: collected in report.errors (counted in the sweep log); the next sweep retries the move
       report.errors.push({
         moveId,
         error: error instanceof Error ? error.message : String(error),
