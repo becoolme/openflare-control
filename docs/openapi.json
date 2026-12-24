@@ -6508,6 +6508,12 @@
                             }
                           ]
                         },
+                        "lastPollAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "status": {
                           "type": "string"
                         },
@@ -6592,6 +6598,7 @@
                         "clusterId",
                         "revision",
                         "capabilities",
+                        "lastPollAt",
                         "workerCount",
                         "publicationCount",
                         "d1Ops",
@@ -66622,6 +66629,12 @@
               }
             ]
           },
+          "lastPollAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -66679,7 +66692,8 @@
           "cellId",
           "clusterId",
           "revision",
-          "capabilities"
+          "capabilities",
+          "lastPollAt"
         ],
         "description": "A cell (edge node cluster) with its publication revision and optional fleet counts."
       },

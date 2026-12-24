@@ -58,7 +58,7 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells', async (c) => {
     const list = await rows(
       deps,
-      `select c.cell_id, c.cluster_id, c.revision, c.capabilities, c.status,
+      `select c.cell_id, c.cluster_id, c.revision, c.capabilities, c.status, c.last_poll_at,
               e.endpoints, e.updated_at as endpoints_updated_at,
               (select count(*)::int from plane_workers w where w.cluster_id=c.cell_id) as workers,
               (select max(revision) from plane_publications p where p.cell_id=c.cell_id) as latest_revision

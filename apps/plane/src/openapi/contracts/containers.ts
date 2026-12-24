@@ -713,6 +713,9 @@ export const containersContracts: Record<string, OperationContract> = {
       clusterId: z.string(),
       revision: z.number(),
       capabilities: z.looseObject({}).nullable(),
+      lastPollAt: timestamp.describe(
+        'Time of the cell controller last successful authenticated desired-state poll (200 or 304); null before the first poll. Writes are throttled to at most once every 5 seconds.'
+      ),
       status: z.string().optional(),
       endpoints: z.array(z.string()).nullable().optional(),
       endpointsUpdatedAt: timestamp.optional(),

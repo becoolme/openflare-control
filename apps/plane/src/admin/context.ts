@@ -615,6 +615,7 @@ export const mapCell = (r: Row) => ({
   clusterId: s(r.cluster_id),
   revision: n(r.revision),
   capabilities: r.capabilities ?? null,
+  lastPollAt: iso(r.last_poll_at),
   ...(r.status === undefined ? {} : { status: s(r.status) }),
   ...(r.endpoints === undefined
     ? {}
