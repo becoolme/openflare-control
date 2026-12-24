@@ -313,6 +313,14 @@ watch(inspectId, () => { inspecting.value = null })
 /* instance action (pause/resume/terminate/restart — engine-defined verbs) */
 const terminateOpen = ref(false)
 const instanceActionConfirm = ref<'pause' | 'restart' | null>(null)
+/* A confirmation belongs to the exact inspected scope that armed it. Editing
+ * the instance id or changing the cell/workflow resolution disarms it rather
+ * than letting one click land on a different target. Terminate already had a
+ * dialog, but the same scope rule applies to it. */
+watch([inspectId, activeCell, wfBase], () => {
+  instanceActionConfirm.value = null
+  terminateOpen.value = false
+})
 const instanceActionConfirmCopy = computed(() => {
   const verb = instanceActionConfirm.value
   if (!verb) return null

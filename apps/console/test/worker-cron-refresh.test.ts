@@ -129,6 +129,33 @@ describe('worker cron manual run refresh', () => {
     wrapper.unmount()
   })
 
+  it('moves focus into the confirmation, cancel and Escape return it, and no run is submitted', async () => {
+    const wrapper = mount(CronPage, { global: { stubs }, attachTo: document.body })
+    await flushPromises()
+    const runButton = () => buttonWith(wrapper, 'Run now')!
+    const confirmButton = () => wrapper.get('[data-test="confirm-cron-run"]')
+
+    ;(runButton().element as HTMLElement).focus()
+    await runButton().trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(confirmButton().element)
+
+    await buttonWith(wrapper, 'Cancel')!.trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(runButton().element)
+    expect(api.mock.calls.some(([url]) => String(url).includes('/cron/run'))).toBe(false)
+
+    ;(runButton().element as HTMLElement).focus()
+    await runButton().trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(confirmButton().element)
+    await confirmButton().trigger('keydown', { key: 'Escape' })
+    await flushPromises()
+    expect(document.activeElement).toBe(runButton().element)
+    expect(api.mock.calls.some(([url]) => String(url).includes('/cron/run'))).toBe(false)
+    wrapper.unmount()
+  })
+
   it('cancels an armed confirmation when the worker or cell scope changes', async () => {
     const wrapper = mount(CronPage, { global: { stubs } })
     await flushPromises()

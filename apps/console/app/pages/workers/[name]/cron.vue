@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { nextTick } from 'vue'
 import { paramText } from '~/utils/routeParam'
 import { useI18n } from '~/composables/useI18n'
 /** Cron triggers of the active version. Run history lives in Logs (kind=cron);
@@ -122,23 +123,63 @@ const adhocBusy = ref(false)
  *  ad-hoc form's target. */
 const runConfirmation = ref<string | null>(null)
 const scheduleConfirmKey = (scheduleId: string) => `schedule:${scheduleId}`
-function armRunConfirmation(key: string) {
+/* Keep the row/form that armed each inline confirmation so keyboard focus can
+ * move into Confirm and return to the re-rendered Run control afterwards. A
+ * map is needed because another schedule can be armed while one run is in
+ * flight; completing that run must not steal the newer confirmation's focus. */
+const runFocusScopes = new Map<string, HTMLElement>()
+function armRunConfirmation(key: string, event?: Event) {
   if (runBusy(key === 'adhoc' ? 'adhoc' : key.slice('schedule:'.length))) return
+  const previous = runConfirmation.value
+  if (previous && previous !== key) runFocusScopes.delete(previous)
+  const trigger =
+    (event?.currentTarget as HTMLElement | null) ??
+    (document.activeElement instanceof HTMLElement ? document.activeElement : null)
+  const scope = trigger?.closest<HTMLElement>('tr, form')
+  if (scope) runFocusScopes.set(key, scope)
+  else runFocusScopes.delete(key)
   runConfirmation.value = key
 }
+watch(runConfirmation, async (key) => {
+  if (!key) return
+  await nextTick()
+  // Only one confirmation is armed at a time, so the document query is a safe
+  // fallback if the initiating control itself could not be captured.
+  ;(
+    runFocusScopes.get(key)?.querySelector<HTMLElement>('[data-test="confirm-cron-run"]') ??
+    document.querySelector<HTMLElement>('[data-test="confirm-cron-run"]')
+  )?.focus()
+})
+async function restoreRunFocus(key: string) {
+  await nextTick()
+  const scope = runFocusScopes.get(key)
+  runFocusScopes.delete(key)
+  if (!scope?.isConnected || runConfirmation.value) return
+  scope.querySelector<HTMLElement>('[data-test="arm-cron-run"]')?.focus()
+}
 function cancelRunConfirmation() {
+  const key = runConfirmation.value
+  if (!key) return
   runConfirmation.value = null
+  void restoreRunFocus(key)
 }
 watch(triggers, (list) => {
-  if (runConfirmation.value?.startsWith('schedule:')) {
-    const id = runConfirmation.value.slice('schedule:'.length)
-    if (!list.some((trigger) => trigger.scheduleId === id)) runConfirmation.value = null
+  const key = runConfirmation.value
+  if (!key?.startsWith('schedule:')) return
+  const id = key.slice('schedule:'.length)
+  if (!list.some((trigger) => trigger.scheduleId === id)) {
+    runFocusScopes.delete(key)
+    runConfirmation.value = null
   }
 })
 watch(adhocExpression, () => {
-  if (runConfirmation.value === 'adhoc') runConfirmation.value = null
+  if (runConfirmation.value === 'adhoc') {
+    runFocusScopes.delete('adhoc')
+    runConfirmation.value = null
+  }
 })
 watch([() => worker.value?.workerId, activeCell], () => {
+  runFocusScopes.clear()
   runConfirmation.value = null
 })
 
@@ -228,10 +269,10 @@ async function runNow(target: string, body: Record<string, unknown>) {
   }
 }
 
-function runAdhoc() {
+function runAdhoc(event?: SubmitEvent) {
   const expression = adhocExpression.value.trim()
   if (!expression || adhocBusy.value || runBusy('adhoc')) return
-  armRunConfirmation('adhoc')
+  armRunConfirmation('adhoc', event)
 }
 async function confirmAdhocRun() {
   const expression = adhocExpression.value.trim()
@@ -243,10 +284,13 @@ async function confirmAdhocRun() {
   } finally {
     adhocBusy.value = false
   }
+  await restoreRunFocus('adhoc')
 }
 async function confirmScheduleRun(trigger: Trigger) {
   if (runConfirmation.value !== scheduleConfirmKey(trigger.scheduleId)) return
+  const key = scheduleConfirmKey(trigger.scheduleId)
   await runNow(trigger.scheduleId, { scheduleId: trigger.scheduleId })
+  await restoreRunFocus(key)
 }
 </script>
 
@@ -298,9 +342,11 @@ async function confirmScheduleRun(trigger: Trigger) {
                   class="danger"
                   :disabled="runBusy(trig.scheduleId)"
                   :aria-label="t('worker.cron.confirmRunNowAria', { id: trig.scheduleId })"
+                  data-test="confirm-cron-run"
                   @click="confirmScheduleRun(trig)"
+                  @keydown.esc="cancelRunConfirmation"
                 >{{ t('worker.cron.confirmRunNow') }}</UiButton>
-                <UiButton variant="secondary" size="sm" :disabled="runBusy(trig.scheduleId)" @click="cancelRunConfirmation">{{ t('common.cancel') }}</UiButton>
+                <UiButton variant="secondary" size="sm" :disabled="runBusy(trig.scheduleId)" @click="cancelRunConfirmation" @keydown.esc="cancelRunConfirmation">{{ t('common.cancel') }}</UiButton>
               </template>
               <UiButton
                 v-else
@@ -309,7 +355,8 @@ async function confirmScheduleRun(trigger: Trigger) {
                 :disabled="runBusy(trig.scheduleId)"
                 :loading="runs[trig.scheduleId]?.phase === 'queued'"
                 :aria-label="t('worker.cron.runNowAria', { id: trig.scheduleId })"
-                @click="armRunConfirmation(scheduleConfirmKey(trig.scheduleId))"
+                data-test="arm-cron-run"
+                @click="armRunConfirmation(scheduleConfirmKey(trig.scheduleId), $event)"
               >{{ t('worker.cron.runNow') }}</UiButton>
               <UiButton variant="secondary" size="sm" :to="logsLink(trig.expression)">{{ t('worker.cron.viewRuns') }}</UiButton>
             </div></td>
@@ -354,11 +401,13 @@ async function confirmScheduleRun(trigger: Trigger) {
             class="danger"
             :disabled="adhocBusy || runBusy('adhoc')"
             :loading="adhocBusy"
+            data-test="confirm-cron-run"
             @click="confirmAdhocRun"
+            @keydown.esc="cancelRunConfirmation"
           >{{ t('worker.cron.confirmRunNow') }}</UiButton>
-          <UiButton variant="secondary" type="button" :disabled="adhocBusy" @click="cancelRunConfirmation">{{ t('common.cancel') }}</UiButton>
+          <UiButton variant="secondary" type="button" :disabled="adhocBusy" @click="cancelRunConfirmation" @keydown.esc="cancelRunConfirmation">{{ t('common.cancel') }}</UiButton>
         </template>
-        <UiButton v-else variant="secondary" type="submit" :disabled="!adhocExpression.trim() || adhocBusy || runBusy('adhoc')" :loading="adhocBusy">{{ t('worker.cron.runExpression') }}</UiButton>
+        <UiButton v-else variant="secondary" type="submit" data-test="arm-cron-run" :disabled="!adhocExpression.trim() || adhocBusy || runBusy('adhoc')" :loading="adhocBusy">{{ t('worker.cron.runExpression') }}</UiButton>
       </form>
       <div v-if="runs['adhoc']" class="sm inline-row cron-status-text" style="margin-top: 8px">
         <UiBadge :tone="runs['adhoc']!.tone" dot>{{ t(`worker.cron.phase.${runs['adhoc']!.phase}`) }}</UiBadge>

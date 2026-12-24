@@ -188,6 +188,17 @@ function destructiveInStatement(statement: Token[]): D1DestructiveKind[] {
   const main = mainKeyword(statement)
   if (!main) return []
   if (main.keyword === 'drop') return ['drop']
+  if (main.keyword === 'alter') {
+    const baseDepth = statement[main.index]!.depth
+    const dropsColumn = statement.some(
+      (token, index) =>
+        index > main.index &&
+        token.depth === baseDepth &&
+        token.kind === 'word' &&
+        token.text === 'drop'
+    )
+    if (dropsColumn) return ['drop']
+  }
   if (main.keyword === 'delete') return ['delete']
   if (main.keyword === 'truncate') return ['truncate']
   if (main.keyword === 'update' && !updateHasWhere(statement, main.index))

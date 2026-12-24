@@ -118,6 +118,7 @@ describe('inspectD1SqlSafety', () => {
   it('detects destructive statements across comments, case and multiple statements', () => {
     for (const [sql, kinds] of [
       ['DROP TABLE users', ['drop']],
+      ['ALTER TABLE users DROP COLUMN secret', ['drop']],
       ['-- drop is not enough in a comment\n  DrOp InDeX idx', ['drop']],
       ['delete from users where id = 1', ['delete']],
       ['TRUNCATE TABLE users', ['truncate']],
