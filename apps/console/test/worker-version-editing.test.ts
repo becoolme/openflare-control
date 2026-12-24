@@ -44,19 +44,32 @@ const WorkerAssetDirectoryStub = defineComponent({
   },
 })
 
+const WorkerVersionSettingsStub = defineComponent({
+  name: 'WorkerVersionSettings',
+  props: { initialField: { type: String, default: undefined } },
+  setup(props) {
+    return () =>
+      h('div', {
+        'data-test': 'version-settings',
+        'data-initial-field': props.initialField ?? '',
+      })
+  },
+})
+
 function buttonsWith(wrapper: ReturnType<typeof mount>, text: string) {
   return wrapper.findAllComponents(UiButtonStub).filter((button) => button.text().includes(text))
 }
 
 const api = vi.fn()
 const apiDeploySource = vi.fn(async () => ({ revision: null, activated: false }))
+const navigateToMock = vi.fn(async () => undefined)
 const detail = ref<unknown>(null)
-const routeState = {
+const routeState = reactive({
   path: '/workers/app/bindings',
   params: { name: 'app' },
   query: { team: 'team-1' } as Record<string, string>,
   name: 'workers-name-bindings',
-}
+})
 
 function workerDetail(activeVersionId: string | null, versions: Record<string, unknown>[]) {
   return {
@@ -87,6 +100,7 @@ function workerDetail(activeVersionId: string | null, versions: Record<string, u
 beforeEach(() => {
   api.mockReset()
   apiDeploySource.mockClear()
+  navigateToMock.mockClear()
   detail.value = null
   routeState.path = '/workers/app/bindings'
   routeState.query = { team: 'team-1' }
@@ -136,7 +150,7 @@ beforeEach(() => {
     canonicalHostname: () => null,
     workerUrl: (host: string) => `https://${host}`,
     workerPath,
-    navigateTo: vi.fn(async () => undefined),
+    navigateTo: navigateToMock,
     waitForOp: vi.fn(),
     consoleApi: api,
     apiDeploySource,
@@ -259,33 +273,37 @@ describe('worker Cron tab editing', () => {
   })
 })
 
+function mountWorkerDetail() {
+  return mount(WorkerDetailPage, {
+    global: {
+      components: {
+        UiButton: UiButtonStub,
+        WorkerVersionContext,
+        WorkerAssetDirectory: WorkerAssetDirectoryStub,
+        WorkerVersionSettings: WorkerVersionSettingsStub,
+      },
+      stubs: {
+        UiSkeletonPage: true,
+        UiBadge: true,
+        UiTabs: true,
+        UiTab: true,
+        UiIcon: true,
+        UiIconButton: true,
+        RowMenu: true,
+        NuxtPage: true,
+        WorkerModules: true,
+        teleport: true,
+      },
+    },
+  })
+}
+
 describe('deploy editor base version', () => {
   it('uses the newest saved version when no active version exists', async () => {
     detail.value = workerDetail(null, [{ versionId: 'v-draft', bindings: [] }])
     routeState.path = '/workers/app'
     routeState.name = 'workers-name'
-    const wrapper = mount(WorkerDetailPage, {
-      global: {
-        components: {
-          UiButton: UiButtonStub,
-          WorkerVersionContext,
-          WorkerAssetDirectory: WorkerAssetDirectoryStub,
-        },
-        stubs: {
-          UiSkeletonPage: true,
-          UiBadge: true,
-          UiTabs: true,
-          UiTab: true,
-          UiIcon: true,
-          UiIconButton: true,
-          RowMenu: true,
-          NuxtPage: true,
-          WorkerModules: true,
-          WorkerVersionSettings: true,
-          teleport: true,
-        },
-      },
-    })
+    const wrapper = mountWorkerDetail()
     await flushPromises()
 
     await buttonsWith(wrapper, 'Deploy')[0]!.trigger('click')
@@ -307,6 +325,28 @@ describe('deploy editor base version', () => {
       'team-1',
       'app',
       expect.objectContaining({ baseVersionId: 'v-draft' })
+    )
+  })
+
+  it('opens version settings on the requested field from a configure deep link', async () => {
+    detail.value = workerDetail(null, [{ versionId: 'v-draft', bindings: [] }])
+    routeState.query = { team: 'team-1', configure: 'bindings' }
+    const wrapper = mountWorkerDetail()
+    await flushPromises()
+
+    expect(navigateToMock).toHaveBeenCalledWith(
+      {
+        path: '/workers/app/bindings',
+        query: { team: 'team-1' },
+      },
+      { replace: true }
+    )
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(
+      '/api/v1/cells/cell-1/teams/team-1/workers/app/versions/v-draft/source'
+    )
+    expect(wrapper.get('[data-test="version-settings"]').attributes('data-initial-field')).toBe(
+      'bindings'
     )
   })
 })
