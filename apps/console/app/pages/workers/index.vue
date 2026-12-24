@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import { formatDate, formatTime } from '~/utils/format'
+import { formatDate, formatSampleInterval, formatTime } from '~/utils/format'
+import OperatorSetup from '~/components/OperatorSetup.vue'
 import { nextTick } from 'vue'
 import type { OfFeatureId } from 'openflare-control/features'
 import type { GitSource, GitInstallationInfo, GitBuildVariable } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { missingTemplateCapabilities } from '~/utils/workerTemplates'
+import { OPERATOR_DOCS } from '~/utils/operatorDocs'
 import { randomUuid } from '~/utils/randomUuid'
+import ConfirmDeleteDialog from '~/components/ConfirmDeleteDialog.vue'
 import { getSessionKey, removeSessionKey, setSessionKey } from '~/utils/sessionKey'
 import { statusLabel } from '~/utils/statusLabel'
 import { versionNameLabel } from '~/utils/versionLabel'
@@ -303,14 +306,15 @@ function templateMissing(t: WorkerTemplate): string[] {
 }
 function templateUnavailable(template: WorkerTemplate): string | null {
   if (noTeams.value) return t('workers.teamRequired')
-  const missing = templateMissing(template)
-  return missing.length
-    ? t('workers.templateUnavailable', {
-        cell: activeCell.value,
-        missing: missing.join(', '),
-      })
-    : null
+  return templateMissing(template).length ? t('workers.templateUnavailable') : null
 }
+const unavailableTemplates = computed(() =>
+  noTeams.value
+    ? []
+    : templates.value
+        .map((template) => ({ template, missing: templateMissing(template) }))
+        .filter((entry) => entry.missing.length > 0)
+)
 
 const TEAM_ID_RE = /^[a-z0-9][a-z0-9-]{0,62}$/
 const createTeamName = ref('')
@@ -739,6 +743,25 @@ onMounted(() => {
           <div class="muted" style="font-size: 12px; margin-top: 3px">{{ templateUnavailable(t) ?? t.blurb }}</div>
         </button>
       </div>
+      <OperatorSetup
+        v-if="unavailableTemplates.length"
+        class="tpl-setup"
+        style="margin-top: 12px"
+        :docs="OPERATOR_DOCS.cellCapabilities"
+        message-key="workers.templateUnavailable"
+      >
+        <ul style="margin: 0; padding-left: 18px">
+          <li v-for="entry in unavailableTemplates" :key="entry.template.key">
+            {{ entry.template.title }} —
+            {{
+              t('workers.templateUnavailableAdmin', {
+                cell: activeCell || '—',
+                missing: entry.missing.join(', '),
+              })
+            }}
+          </li>
+        </ul>
+      </OperatorSetup>
     </section>
 
     <!-- create dialog -->
@@ -862,16 +885,18 @@ onMounted(() => {
     </UiDialog>
 
     <!-- delete confirmation -->
-    <UiDialog :open="overlays.isOpen('confirmDelete')" :label="t('workers.deleteWorker')" width="400px" alert :static="action.pending.value" @close="closeDeleteDialog">
-      <template #title>{{ t('workers.deleteTitle', { name: deleteTarget?.name ?? '' }) }}</template>
-      <div class="dlg-body">
-            <p class="muted" style="font-size: 13px; margin: 0">{{ t('workers.deleteBody') }}</p>
-            <div class="dlg-acts">
-              <UiButton variant="secondary" :disabled="action.pending.value" @click="closeDeleteDialog">{{ t('common.cancel') }}</UiButton>
-              <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">{{ action.pending.value ? t('common.deleting') : t('workers.deleteWorker') }}</UiButton>
-            </div>
-          </div>
-    </UiDialog>
+    <ConfirmDeleteDialog
+      :open="overlays.isOpen('confirmDelete')"
+      :name="deleteTarget?.name ?? ''"
+      :title="t('workers.deleteTitle', { name: deleteTarget?.name ?? '' })"
+      :body="t('workers.deleteBody')"
+      :confirm-label="t('workers.deleteWorker')"
+      :pending="action.pending.value"
+      :error="action.error.value"
+      width="400px"
+      @close="closeDeleteDialog"
+      @confirm="submitDelete"
+    />
 
     <RowMenu
       v-if="rowMenu.open"

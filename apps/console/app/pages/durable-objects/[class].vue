@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { formatDate } from '~/utils/format'
+import I18nText from '~/components/I18nText.vue'
 import { useI18n } from '~/composables/useI18n'
 import { useCopy } from '~/composables/useCopy'
 import { useVisiblePolling } from '~/composables/useVisiblePolling'
@@ -238,8 +239,9 @@ async function copy(text: string) {
           >{{ className }}</h1
         >
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
-          {{ t('doClass.subtitleBefore') }}
-          <span class="mono">localDisk</span> {{ t('doClass.subtitleAfter') }}
+          <I18nText keypath="doClass.subtitle">
+            <template #dir><span class="mono">localDisk</span></template>
+          </I18nText>
           <span v-if="stats">{{
             t('doClass.workersBindings', {
               workers: plural('doClass.workerCount', stats.workers),
@@ -276,7 +278,11 @@ async function copy(text: string) {
             :key="d.workerId"
             :to="pickPath(d.workerId)"
             class="wk"
-            >{{ d.workerId }}{{ d.active ? '' : t('doClass.inactiveSuffix') }}</NuxtLink
+            >{{
+              d.active
+                ? d.workerId
+                : t('doClass.inactiveWorker', { worker: d.workerId })
+            }}</NuxtLink
           >
         </span>
       </div>

@@ -350,8 +350,13 @@ describe('public TCP access card', () => {
 
   it('disables exposing when the cell offers no public TCP', () => {
     const w = mountCard(db)
-    expect(w.text()).toContain('does not offer public TCP')
+    expect(w.text()).toContain('Public TCP access is not enabled on this installation.')
     expect(w.text()).toContain('install.sh --reconfigure --standalone-public-tcp-address <address>')
     expect(w.get('[data-internal-port="pg"] button').attributes('disabled')).toBeDefined()
+    principalKind = 'member'
+    const notice = mountCard(db).get('[data-public-tcp-not-offered]')
+    expect(notice.text()).toContain('Ask your administrator.')
+    expect(notice.text()).not.toContain('install.sh')
+    expect(notice.find('[data-operator-admin-details]').exists()).toBe(false)
   })
 })

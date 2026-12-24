@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { formatDate } from '~/utils/format'
+import OperatorSetup from '~/components/OperatorSetup.vue'
 /** The signed-in principal's second factors: passkeys and an authenticator
  *  app (TOTP), plus the recovery codes issued with the first of them. Adding
  *  either asks for the sign-in password again; removing one, or issuing new
@@ -22,6 +23,7 @@ import {
 } from '~/utils/passkeys'
 import { useCopy } from '~/composables/useCopy'
 import { useI18n } from '~/composables/useI18n'
+import { OPERATOR_DOCS } from '~/utils/operatorDocs'
 
 interface MfaStatus {
   totp: { enrolled: boolean; confirmedAt: string | null; pendingExpiresAt: string | null }
@@ -405,13 +407,15 @@ const proofLabel = computed<Record<ProofMethod, string>>(() => ({
           ></div
         >
         <div v-if="passkeySetup" class="mfa-setup" data-test="passkey-unavailable">
-          <p class="pnl-note">{{ t('signIn.passkey.setup') }}</p>
-          <div class="mfa-setup-line">
-            <code class="mono mfa-secret" data-test="passkey-setup-line">{{ passkeySetup }}</code>
-            <UiButton size="sm" data-test="passkey-setup-copy" @click="copy(passkeySetup)">{{
-              t('common.copy')
-            }}</UiButton>
-          </div>
+          <OperatorSetup :docs="OPERATOR_DOCS.passkeys" message-key="signIn.passkey.setup">
+            <p class="pnl-note" style="margin: 0">{{ t('signIn.passkey.setupAdmin') }}</p>
+            <div class="mfa-setup-line">
+              <code class="mono mfa-secret" data-test="passkey-setup-line">{{ passkeySetup }}</code>
+              <UiButton size="sm" data-test="passkey-setup-copy" @click="copy(passkeySetup)">{{
+                t('common.copy')
+              }}</UiButton>
+            </div>
+          </OperatorSetup>
         </div>
         <p
           v-else-if="passkeyAvailability && !passkeyAvailability.ok"

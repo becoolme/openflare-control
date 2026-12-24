@@ -1,5 +1,5 @@
 import { mount } from '@vue/test-utils'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import Num from '../app/components/ui/Num.vue'
 import { useI18n } from '../app/composables/useI18n'
 import {
@@ -122,6 +122,20 @@ describe('formatBytes', () => {
 })
 
 describe('UiNum', () => {
+  afterEach(() => useI18n().setLocale('en'))
+
+  it('uses the active locale for compact and exact unit labels', () => {
+    useI18n().setLocale('zh-CN')
+    const duration = mount(Num, { props: { value: 600_000, kind: 'duration' } })
+    expect(duration.text()).toBe('10.0\u5206\u949f')
+    expect(duration.attributes('title')).toBe('600,000\u6beb\u79d2')
+    const bytes = mount(Num, { props: { value: 512, kind: 'bytes' } })
+    expect(bytes.text()).toBe('512 B')
+    const kib = mount(Num, { props: { value: 2048, kind: 'bytes' } })
+    expect(kib.text()).toBe('2.0 KiB')
+    expect(kib.attributes('title')).toBe('2,048\u5b57\u8282')
+  })
+
   it('shows the compact value with the exact one as a tooltip', () => {
     const w = mount(Num, { props: { value: 1_389_730, kind: 'duration' } })
     expect(w.text()).toBe('23.2 min')

@@ -35,6 +35,10 @@ afterEach(() => {
 
 describe('misc console pages localization', () => {
   it('renders the cells page and its drain dialog in Simplified Chinese', async () => {
+    vi.stubGlobal('useConsoleAuth', () => ({
+      principal: ref({ kind: 'admin', login: 'admin' }),
+      legacyBasicAuth: ref(false),
+    }))
     vi.stubGlobal('useCellSelection', () => ({ refresh: vi.fn() }))
     vi.stubGlobal('useLazyAsyncData', () => ({
       data: ref({

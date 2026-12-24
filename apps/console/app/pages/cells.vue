@@ -353,8 +353,7 @@ async function submitToggleDrain() {
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" :disabled="action.pending.value || endpointSubmitting" @click="closeEndpoints">{{ t('common.cancel') }}</UiButton>
               <UiButton
-                variant="primary"
-                :style="confirmClearEndpoints ? 'background: var(--err)' : undefined"
+                :variant="confirmClearEndpoints ? 'danger' : 'primary'"
                 type="submit"
                 :disabled="action.pending.value || endpointSubmitting"
                 >{{ confirmClearEndpoints ? t('cellsPage.confirmClear') : t('common.save') }}</UiButton

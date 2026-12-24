@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ConfirmDeleteDialog from '~/components/ConfirmDeleteDialog.vue'
 import { workerPath } from '~/utils/workerPath'
 import { declaredContainerClasses } from '~/utils/containers'
 import { sameVersionValue } from '~/utils/versionDiff'
@@ -297,7 +298,7 @@ async function submitDelete() {
       <div style="display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; flex: none">
         <UiButton variant="secondary" :disabled="!primaryHostname" :style="!primaryHostname ? 'opacity:.5' : ''" @click="visit"><UiIcon name="ext" :size="13" />{{ t('worker.visit') }}</UiButton>
         <UiButton variant="primary" @click="openDeploy()"><UiIcon name="upload" :size="13" />{{ t('worker.deploy') }}</UiButton>
-        <UiButton variant="secondary" style="color: var(--err)" @click="confirmDelete = true"><UiIcon name="trash" :size="13" />{{ t('worker.delete') }}</UiButton>
+        <UiButton variant="danger" @click="confirmDelete = true"><UiIcon name="trash" :size="13" />{{ t('worker.delete') }}</UiButton>
       </div>
     </div>
     <div v-if="pendingTemplate" class="card" role="status" style="padding: 12px 14px; display: flex; align-items: center; gap: 12px; justify-content: space-between">
@@ -359,16 +360,18 @@ async function submitDelete() {
     </UiDialog>
 
     <!-- delete confirmation -->
-    <UiDialog :open="confirmDelete" :label="t('worker.delete')" width="400px" alert :static="action.pending.value" @close="closeDelete">
-      <template #title>{{ t('worker.deleteTitle', { name: worker.name }) }}</template>
-      <div class="dlg-body">
-            <p class="muted" style="font-size: 13px; margin: 0">{{ t('worker.deleteBody') }}</p>
-            <div class="dlg-acts">
-              <UiButton variant="secondary" :disabled="action.pending.value" @click="closeDelete">{{ t('common.cancel') }}</UiButton>
-              <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">{{ action.pending.value ? t('common.deleting') : t('worker.delete') }}</UiButton>
-            </div>
-          </div>
-    </UiDialog>
+    <ConfirmDeleteDialog
+      :open="confirmDelete"
+      :name="worker.name"
+      :title="t('worker.deleteTitle', { name: worker.name })"
+      :body="t('worker.deleteBody')"
+      :confirm-label="t('worker.delete')"
+      :pending="action.pending.value"
+      :error="action.error.value"
+      width="400px"
+      @close="closeDelete"
+      @confirm="submitDelete"
+    />
     </template>
   </div></template>
 

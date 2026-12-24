@@ -272,7 +272,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     const page = await openPage(`/durable-objects/Cart?workerId=${encodeURIComponent(shopId)}`)
     await expect.poll(() => page.locator('h1').textContent(), T).toBe('Cart')
     const main = page.locator('.pg-durable-objects')
-    await expect.poll(() => main.textContent(), T).toMatch(/1 worker · 0 bindings/)
+    await expect.poll(() => main.textContent(), T).toMatch(/1 Worker · 0 bindings/)
     const card = (label: string) =>
       main
         .locator('div')
@@ -450,6 +450,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     await page.getByRole('menuitem', { name: 'Delete workflow' }).click()
     const confirm = page.getByRole('alertdialog')
     expect(await confirm.textContent()).toContain('Delete temp-flow?')
+    await confirm.getByLabel('Confirm temp-flow').fill('temp-flow')
     await confirm.getByRole('button', { name: 'Delete' }).click()
     await expect.poll(() => rows.count(), T).toBe(1)
     expect(await rows.first().textContent()).toContain('order-flow')
@@ -858,6 +859,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     await rows.first().getByRole('button', { name: 'Delete' }).click()
     const confirm = page.getByRole('alertdialog')
     expect(await confirm.textContent()).toContain('Delete embeddings?')
+    await confirm.getByLabel('Confirm embeddings').fill('embeddings')
     await confirm.getByRole('button', { name: 'Delete' }).click()
     await expect.poll(() => card.getByRole('status').textContent(), T).toMatch(/^Done · /)
     await expect.poll(() => card.textContent(), T).toContain('No resources.')
@@ -896,7 +898,9 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     expect(renamedStream!.stream_id).toBe(stream!.stream_id)
 
     await rows.first().getByRole('button', { name: 'Delete' }).click()
-    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click()
+    const k2Confirm = page.getByRole('alertdialog')
+    await k2Confirm.getByLabel('Confirm clicks_renamed').fill('clicks_renamed')
+    await k2Confirm.getByRole('button', { name: 'Delete' }).click()
     await expect.poll(() => card.getByRole('status').textContent(), T).toMatch(/^Done · /)
     await expect.poll(() => card.textContent(), T).toContain('No resources.')
     const drop = await cell.waitFor(
@@ -943,7 +947,9 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     expect(JSON.parse(app!.config)).toEqual({ appId: 'checkout', ...config })
 
     await rows.first().getByRole('button', { name: 'Delete' }).click()
-    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click()
+    const flagshipConfirm = page.getByRole('alertdialog')
+    await flagshipConfirm.getByLabel('Confirm checkout').fill('checkout')
+    await flagshipConfirm.getByRole('button', { name: 'Delete' }).click()
     await expect.poll(() => card.textContent(), T).toContain('No resources.')
     expect(await card.getByRole('status').textContent()).toBe('Deleted')
     expect(await q("select 1 from plane_flagship_apps where app_id='checkout'")).toHaveLength(0)
@@ -983,7 +989,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     expect(await form.getByLabel('Name').inputValue()).toBe('API_KEY')
     await expect
       .poll(() => form.getByRole('region', { name: 'Worker references' }).textContent(), T)
-      .toContain('No saved or selected worker versions')
+      .toContain('No saved or selected Worker versions')
     const save = form.getByRole('button', { name: 'Save' })
     const value = form.getByLabel('Value')
     // Saving without a secret value is refused on submit: the field is
@@ -1003,8 +1009,10 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     expect(await confirm.textContent()).toContain('Delete API_KEY?')
     await expect
       .poll(() => confirm.getByRole('region', { name: 'Worker references' }).textContent(), T)
-      .toContain('No saved or selected worker versions')
+      .toContain('No saved or selected Worker versions')
     const del = confirm.getByRole('button', { name: 'Delete' })
+    await expect.poll(() => del.isDisabled(), T).toBe(true)
+    await confirm.getByLabel('Confirm API_KEY').fill('API_KEY')
     await expect.poll(() => del.isEnabled(), T).toBe(true)
     await del.click()
     await expect.poll(() => card.textContent(), T).toContain('No resources.')

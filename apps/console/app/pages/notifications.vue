@@ -402,7 +402,11 @@ async function copySecret(secret: string) {
             <option value="pushover">Pushover</option>
             <option value="lark">Lark</option>
             <option value="mattermost">Mattermost</option>
-            <option value="email" :disabled="!smtpConfigured">{{ t('notifications.email') }}{{ !catalog || smtpConfigured ? '' : t('notifications.emailNotConfiguredSuffix') }}</option>
+            <option value="email" :disabled="!smtpConfigured">{{
+              !catalog || smtpConfigured
+                ? t('notifications.email')
+                : t('notifications.emailNotConfigured')
+            }}</option>
           </UiSelect>
         </label>
         <label class="control-field">{{ t('common.name') }}<input v-model="name" required maxlength="80" class="inp" placeholder="ops-alerts"></label>
@@ -450,7 +454,13 @@ async function copySecret(secret: string) {
             <tr>
               <td>
                 <div class="nm" style="font-weight: 500">{{ channel.name }}</div>
-                <div class="sm">{{ statusLabel('notificationKind', channel.kind).label }}{{ channel.enabled ? '' : t('notifications.disabledSuffix') }}</div>
+                <div class="sm">{{
+                  channel.enabled
+                    ? statusLabel('notificationKind', channel.kind).label
+                    : t('notifications.channelDisabled', {
+                        channel: statusLabel('notificationKind', channel.kind).label,
+                      })
+                }}</div>
               </td>
               <td class="sm mono" style="max-width: 260px; word-break: break-all">
                 {{ channel.kind === 'email' ? (channel.recipients ?? []).join(', ') : channel.url }}
@@ -521,8 +531,7 @@ async function copySecret(secret: string) {
             >{{ t('common.cancel') }}</UiButton
           >
           <UiButton
-            variant="primary"
-            style="background: var(--err)"
+            variant="danger"
             :disabled="channelConfirmPending"
             @click="confirmChannelAction"
             >{{ channelConfirmCopy.confirm }}</UiButton

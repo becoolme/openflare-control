@@ -13,7 +13,7 @@ const enSendMessages = {
   tooLarge: en['queueDetail.send.errorTooLarge'],
   base64Only: en['queueDetail.send.errorBase64Only'],
   invalidBase64: en['queueDetail.send.errorInvalidBase64'],
-  invalidJsonPrefix: en['queueDetail.send.errorInvalidJsonPrefix'],
+  invalidJson: (error: string) => en['queueDetail.send.errorInvalidJson'].replace('{error}', error),
 }
 const bodyError = (
   body: string,
@@ -88,7 +88,7 @@ describe('send dialog validation', () => {
       tooLarge: 'localized too large',
       base64Only: 'localized base64 only',
       invalidBase64: 'localized invalid base64',
-      invalidJsonPrefix: 'localized invalid JSON: ',
+      invalidJson: (error: string) => `localized invalid JSON: ${error}`,
     }
     expect(sendBodyError('x'.repeat(128 * 1024 + 1), 'text', 'utf8', messages)).toBe(
       messages.tooLarge

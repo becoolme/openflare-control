@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import I18nText from '~/components/I18nText.vue'
 import { useI18n } from '~/composables/useI18n'
 import DomainTable from '~/components/DomainTable.vue'
 import { useCloudflareDns, type DnsAttachment } from '~/composables/useCloudflareDns'
@@ -323,11 +324,13 @@ async function remove() {
           <td colspan="3" class="muted sm" style="padding: 14px 16px">
             {{ t('appDomains.noHttp') }}
             <template v-if="container.ports.some((p) => p.protocol === 'tcp')">
-              {{ t('appDomains.publicTcpBefore') }}
-              <NuxtLink :to="standalonePath(container)" class="lnk">{{
-                t('appDomains.publicTcp')
-              }}</NuxtLink>
-              {{ t('appDomains.publicTcpAfter') }}
+              <I18nText keypath="appDomains.publicTcp">
+                <template #link
+                  ><NuxtLink :to="standalonePath(container)" class="lnk">{{
+                    t('appDomains.publicTcpLink')
+                  }}</NuxtLink></template
+                >
+              </I18nText>
             </template>
           </td>
         </tr>
@@ -356,8 +359,7 @@ async function remove() {
             t('common.cancel')
           }}</UiButton>
           <UiButton
-            variant="primary"
-            style="background: var(--err)"
+            variant="danger"
             :disabled="action.pending.value"
             @click="remove"
             >{{ t('worker.hostnames.remove') }}</UiButton

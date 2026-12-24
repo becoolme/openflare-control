@@ -57,6 +57,24 @@ describe('console locale catalogs', () => {
     expect(en['hosts.node']).toBe('Host')
   })
 
+  it('keeps composed sentences free of leading or trailing separator fragments', () => {
+    const fragmented = Object.entries(en).filter(
+      ([, value]) => /^\s|\s$/.test(value) || /^[·—,;:]|·$|—$/.test(value)
+    )
+    expect(fragmented).toEqual([])
+  })
+
+  it('composes message-order-sensitive sentences in one catalog entry', () => {
+    expect(translate('zh-CN', 'gitBuild.conflictKeptEdits', { message: 'M' })).toMatch(/^M/)
+    expect(translate('zh-CN', 'queueDetail.pull.leasedTimed', { timeout: '90 \u79d2' })).toContain(
+      '90 \u79d2'
+    )
+    expect(translate('zh-CN', 'r2Objects.delete.counting', { folder: 'docs/' })).toBe(
+      '\u6b63\u5728\u7edf\u8ba1 docs/ \u4e0b\u7684\u5bf9\u8c61\u2026'
+    )
+    expect(en['edge.loading']).toBe('Loading…')
+  })
+
   it('has no empty messages', () => {
     for (const catalog of [en, zhCN, zhTW]) {
       for (const [key, value] of Object.entries(catalog)) {
@@ -319,7 +337,7 @@ describe('translate and useI18n', () => {
 
   it('interpolates parameters and falls back to the key', () => {
     expect(translate('en', 'workers.emptyCell', { cell: 'cell-a', team: 'team-a' })).toBe(
-      'Team team-a has no workers on cell-a — create one above.'
+      'Team team-a has no Workers on cell-a — create one above.'
     )
     expect(translate('zh-CN', 'workers.emptyCell', { cell: 'cell-a', team: 'team-a' })).toBe(
       '\u56e2\u961f team-a \u5728 cell-a \u4e0a\u8fd8\u6ca1\u6709 Worker — \u53ef\u5728\u4e0a\u65b9\u521b\u5efa\u3002'
@@ -409,7 +427,7 @@ describe('translate and useI18n', () => {
       'r2.testAndRotate',
       'registryCredentials.deleteBody',
       'settings.channelDialogHeading',
-      'settings.edgePreflightAfter',
+      'settings.edgePreflight',
       'settings.scaleDialogHeadingEnable',
       'signIn.passkey.wrongOrigin',
       'worker.analytics.topPaths',
@@ -418,7 +436,7 @@ describe('translate and useI18n', () => {
       'worker.cron.run.stillQueued',
       'worker.domains.attached',
       'worker.files.saveDeploy',
-      'worker.hostnames.dnsLeadAfter',
+      'worker.hostnames.dnsLead',
       'workerSettings.redeploymentQueued',
       'teamMembers.confirmRevokeBody',
       'workflows.deleteTitle',

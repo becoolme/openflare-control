@@ -833,6 +833,7 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     const removeDialog = page2.getByRole('alertdialog')
     await expect.poll(() => removeDialog.textContent()).toContain(`offsite-${suffix}`)
     expect((await destDb()).enabled).toBe(true)
+    await removeDialog.getByLabel(`Confirm offsite-${suffix}`).fill(`offsite-${suffix}`)
     await removeDialog.getByRole('button', { name: 'Remove destination' }).click()
     await expect.poll(() => destRow.count()).toBe(0)
     await expect.poll(() => page2.getByText('No offsite destinations').isVisible()).toBe(true)

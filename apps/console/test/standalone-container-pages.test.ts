@@ -311,9 +311,18 @@ describe('new app source chooser', () => {
     expect(disabled.get('[data-enable-builds-command]').text()).toBe(
       'install.sh --reconfigure --enable-builds'
     )
-    expect(disabled.get('[data-builds-docs-link]').attributes('href')).toBe(
-      'https://docs.openflare.app/guides/containers/'
+    expect(disabled.get('[data-operator-docs-link]').attributes('href')).toBe(
+      'https://docs.openflare.app/guides/console-setup/#image-builds'
     )
+    principalKind = 'member'
+    const member = mountPage(NewContainerPage).get('[data-git-build-disabled]')
+    await flushPromises()
+    expect(member.text()).toContain(
+      'This feature is not enabled on this installation. Ask your administrator.'
+    )
+    expect(member.text()).not.toContain('OF_IMAGE_BUILDS_DISABLED')
+    expect(member.text()).not.toContain('install.sh')
+    expect(member.find('[data-operator-admin-details]').exists()).toBe(false)
   })
 
   it('opens the image form for ?source=image', async () => {
@@ -1143,10 +1152,8 @@ describe('standalone container settings', () => {
   it('deletes without purging by default', async () => {
     const w = await openDelete()
     api.mockResolvedValue({})
-    await w
-      .findAll('button')
-      .find((b) => b.text() === 'Delete app')!
-      .trigger('click')
+    await w.get('input[aria-label="Confirm app name"]').setValue('api')
+    await w.get('form.confirm-delete').trigger('submit')
     await flushPromises()
     expect(api).toHaveBeenCalledWith('/api/v1/cells/cell-1/teams/team-1/containers/api', {
       method: 'DELETE',
@@ -1164,7 +1171,7 @@ describe('standalone container settings', () => {
     await w.get('input[aria-label="Confirm app name"]').setValue('api')
     expect(confirm().attributes('disabled')).toBeUndefined()
     api.mockResolvedValue({})
-    await confirm().trigger('click')
+    await w.get('form.confirm-delete').trigger('submit')
     await flushPromises()
     expect(api).toHaveBeenCalledWith(
       '/api/v1/cells/cell-1/teams/team-1/containers/api?purgeVolumes=1',

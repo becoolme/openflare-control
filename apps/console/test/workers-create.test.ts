@@ -143,7 +143,7 @@ describe('worker create with blocked session storage', () => {
 
     const createButton = wrapper
       .findAll('button')
-      .find((button) => button.text().includes('Create worker'))
+      .find((button) => button.text().includes('Create Worker'))
     expect(createButton).toBeDefined()
     await createButton!.trigger('click')
     await flushPromises()
@@ -195,7 +195,7 @@ describe('worker create with blocked session storage', () => {
     await flushPromises()
     await wrapper
       .findAll('button')
-      .find((button) => button.text().includes('Create worker'))!
+      .find((button) => button.text().includes('Create Worker'))!
       .trigger('click')
     await flushPromises()
 
@@ -221,7 +221,7 @@ describe('worker create with blocked session storage', () => {
     await flushPromises()
     await wrapper
       .findAll('button')
-      .find((button) => button.text().includes('Create worker'))!
+      .find((button) => button.text().includes('Create Worker'))!
       .trigger('click')
     await flushPromises()
 
@@ -229,7 +229,7 @@ describe('worker create with blocked session storage', () => {
     await input.setValue('Bad_Name')
     expect(wrapper.find('#worker-create-name-error').exists()).toBe(false)
     await input.trigger('blur')
-    expect(wrapper.get('#worker-create-name-error').text()).toContain('Invalid worker name')
+    expect(wrapper.get('#worker-create-name-error').text()).toContain('Invalid Worker name')
     expect(apiCreateWorker).not.toHaveBeenCalled()
   })
 
@@ -245,7 +245,7 @@ describe('worker create with blocked session storage', () => {
     await flushPromises()
     await wrapper
       .findAll('button')
-      .find((button) => button.text().includes('Create worker'))!
+      .find((button) => button.text().includes('Create Worker'))!
       .trigger('click')
     await flushPromises()
 

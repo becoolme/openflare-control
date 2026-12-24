@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { formatBytes } from '~/utils/format'
+import OperatorSetup from '~/components/OperatorSetup.vue'
 import { nextTick, useTemplateRef } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { useI18n } from '~/composables/useI18n'
@@ -6,6 +8,7 @@ import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { sameVersionValue } from '~/utils/versionDiff'
 import { createRowKeyer } from '~/utils/rowKeys'
 import { isMissingCellCapability } from '~/composables/useStandaloneContainer'
+import { OPERATOR_DOCS } from '~/utils/operatorDocs'
 import { retryKeepingFocus } from '~/utils/retryFocus'
 import type { BuildContextFileInput, DataTransferItemLike } from '~/utils/buildContext'
 import {
@@ -1011,15 +1014,15 @@ async function focusFirstInvalid() {
         tr('appsNew.checkingBuildAvailability')
       }}</p>
       <UiBanner v-else tone="warn" icon="warn" role="status" data-upload-disabled>
-        <I18nText
-          keypath="appsNew.uploadBuildsDisabled"
-          :params="{ flag: 'OF_IMAGE_BUILDS_DISABLED', command: uploadCommand }"
-        >
-          <template #flag><span class="mono">OF_IMAGE_BUILDS_DISABLED</span></template>
-          <template #command
-            ><span class="mono" data-upload-command>{{ uploadCommand }}</span></template
-          >
-        </I18nText>
+        <OperatorSetup :docs="OPERATOR_DOCS.imageBuilds">
+          <p class="muted" style="margin: 0; font-size: 12.5px">
+            {{ tr('operatorSetup.imageBuildsFlag') }}
+          </p>
+          <p class="muted" style="margin: 4px 0 0; font-size: 12.5px">
+            {{ tr('common.operatorEnableCommand') }}
+            <span class="mono">install.sh --reconfigure --enable-builds</span>
+          </p>
+        </OperatorSetup>
       </UiBanner>
       <div style="display: flex; justify-content: flex-start">
         <UiButton
@@ -1071,21 +1074,18 @@ async function focusFirstInvalid() {
         tr('appsNew.checkingBuildAvailability')
       }}</p>
       <UiBanner v-else tone="warn" icon="warn" role="status" data-git-build-disabled>
-        <I18nText keypath="appsNew.buildsDisabled" :params="{ flag: 'OF_IMAGE_BUILDS_DISABLED' }">
-          <template #flag><span class="mono">OF_IMAGE_BUILDS_DISABLED</span></template>
-        </I18nText>
-        {{ tr('appsNew.githubBuildsDisabled') }}
-        <div style="margin-top: 8px; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center">
-          <span>{{ tr('appsNew.operatorEnableBuilds') }}</span>
-          <span class="mono" data-enable-builds-command>install.sh --reconfigure --enable-builds</span>
-          <a
-            href="https://docs.openflare.app/guides/containers/"
-            target="_blank"
-            rel="noopener noreferrer"
-            data-builds-docs-link
-            >{{ tr('appsNew.buildsDocsLink') }}</a
-          >
-        </div>
+        <OperatorSetup :docs="OPERATOR_DOCS.imageBuilds">
+          <p class="muted" style="margin: 0; font-size: 12.5px">
+            {{ tr('appsNew.githubBuildsDisabled') }}
+          </p>
+          <p class="muted" style="margin: 4px 0 0; font-size: 12.5px">
+            {{ tr('operatorSetup.imageBuildsFlag') }}
+          </p>
+          <p class="muted" style="margin: 4px 0 0; font-size: 12.5px">
+            {{ tr('common.operatorEnableCommand') }}
+            <span class="mono" data-enable-builds-command>install.sh --reconfigure --enable-builds</span>
+          </p>
+        </OperatorSetup>
       </UiBanner>
       <div style="display: flex; justify-content: flex-start">
         <UiButton variant="secondary" type="button" :to="NEW_APP_PAGE" :disabled="gitImportBusy">{{
@@ -1181,9 +1181,28 @@ async function focusFirstInvalid() {
         <p v-else-if="!buildsKnown" class="csf-hint" role="status" aria-busy="true" data-upload-checking>{{
           tr('appsNew.checkingBuildAvailability')
         }}</p>
-        <p v-else-if="!buildsEnabled" class="csf-hint" data-upload-disabled>
-          <I18nText keypath="appsNew.buildsDisabled" :params="{ flag: 'OF_IMAGE_BUILDS_DISABLED' }">
-            <template #flag><span class="mono">OF_IMAGE_BUILDS_DISABLED</span></template>
+        <div v-else-if="!buildsEnabled" class="csf-hint" data-upload-disabled>
+          <OperatorSetup :docs="OPERATOR_DOCS.imageBuilds">
+            <p class="muted" style="margin: 0; font-size: 12.5px">
+              {{ tr('operatorSetup.imageBuildsFlag') }}
+            </p>
+            <p class="muted" style="margin: 4px 0 0; font-size: 12.5px">
+              {{ tr('common.operatorEnableCommand') }}
+              <span class="mono">install.sh --reconfigure --enable-builds</span>
+            </p>
+          </OperatorSetup>
+        </div>
+        <p v-else class="csf-hint">
+          <I18nText
+            keypath="appsNew.uploadRunsAgainst"
+            :params="{ cell: activeCell || '—', team: team || '—' }"
+          >
+            <template #cell
+              ><span class="mono">{{ activeCell || '—' }}</span></template
+            >
+            <template #team
+              ><span class="mono">{{ team || '—' }}</span></template
+            >
           </I18nText>
         </p>
         <div v-if="buildsEnabled" style="display: flex; justify-content: flex-start">
@@ -1589,7 +1608,9 @@ async function focusFirstInvalid() {
               ><span class="csf-l">{{ tr('common.version') }}</span>
               <UiSelect v-model="tdraft.major" :aria-label="tr('common.version')">
                 <option v-for="v in selectedTemplate.versions" :key="v.major" :value="v.major"
-                  >{{ v.major }}{{ v.default ? tr('appsNew.defaultSuffix') : '' }}</option
+                  >{{
+                    v.default ? tr('appsNew.versionDefault', { version: v.major }) : v.major
+                  }}</option
                 >
               </UiSelect>
             </label>
@@ -1960,7 +1981,9 @@ async function focusFirstInvalid() {
                   >
                     <option value="template">{{ tr('appsNew.templateDefault') }}</option>
                     <option v-for="preset in INSTANCE_PRESETS" :key="preset.id" :value="preset.id"
-                      >{{ preset.label }} · {{ preset.instance.memoryMib }} MiB</option
+                      >{{ preset.label }} · {{
+                        formatBytes(preset.instance.memoryMib * 1024 * 1024)
+                      }}</option
                     >
                   </UiSelect>
                   <span v-if="catalogStack" class="csf-hint" data-catalog-instance-hint>{{
@@ -2569,8 +2592,7 @@ async function focusFirstInvalid() {
             t('common.cancel')
           }}</UiButton>
           <UiButton
-            variant="primary"
-            style="background: var(--err)"
+            variant="danger"
             @click="answerDiscardUpload(true)"
             >{{ t('apps.discardUploadAction') }}</UiButton
           >

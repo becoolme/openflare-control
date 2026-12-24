@@ -326,6 +326,15 @@ details.card.pnl[open] > summary {
 .btn.danger {
   color: var(--err);
 }
+.btn-d,
+.app a.btn-d {
+  background: var(--err);
+  color: var(--on-accent);
+  border: 0;
+}
+.btn-d:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--err) 88%, var(--t1));
+}
 /* Page header: eyebrow, title and description left, primary actions right. */
 .pg-head {
   display: flex;

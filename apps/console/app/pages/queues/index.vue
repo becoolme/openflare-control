@@ -1,5 +1,9 @@
 <script setup lang="ts">
+import { formatDuration } from '~/utils/format'
+import ConfirmDeleteDialog from '~/components/ConfirmDeleteDialog.vue'
 import { useI18n } from '~/composables/useI18n'
+import { workerPath } from '~/utils/workerPath'
+import type { ConfirmDeleteReference } from '~/utils/confirmDelete'
 import { useResourceListFilter } from '~/composables/useResourceListFilter'
 import { intInRange } from '~/utils/queueMessage'
 
@@ -22,6 +26,63 @@ const { data, pending, error, refresh } = useLazyAsyncData(
   { watch: [activeCell] }
 )
 const items = computed(() => data.value?.queues ?? [])
+type QueueListRow = QueueInfo & { http_dead_letter_queue_id?: string | null }
+interface QueueWorkerReference {
+  workerId: string
+  teamId: string
+  name: string
+}
+interface QueueConsumerReference extends QueueWorkerReference {
+  deadLetterQueueId: string | null
+}
+type QueueDeleteStats = QueueStatsInfo & {
+  producerWorkers?: (QueueWorkerReference & { bindings: string[] })[]
+  consumerWorkers?: QueueConsumerReference[]
+}
+const deleteReferences = ref<ConfirmDeleteReference[] | null>(null)
+const deleteReferencesError = ref('')
+async function loadDeleteReferences(queue: QueueListRow) {
+  const cell = activeCell.value
+  deleteReferences.value = null
+  deleteReferencesError.value = ''
+  try {
+    const stats = await consoleApi<QueueDeleteStats>(
+      `/api/v1/cells/${encodeURIComponent(cell)}/queues/${encodeURIComponent(queue.queue_id)}/stats`
+    )
+    if (rowMenu.item !== queue || cell !== activeCell.value) return
+    const refs: ConfirmDeleteReference[] = []
+    for (const worker of stats.producerWorkers ?? []) {
+      refs.push({
+        key: `producer:${worker.workerId}`,
+        label: worker.name,
+        to: workerPath(worker),
+        detail: [t('confirmDelete.referenceProducer'), ...worker.bindings.map((name) => `env.${name}`)].join(' · '),
+      })
+    }
+    for (const worker of stats.consumerWorkers ?? []) {
+      refs.push({
+        key: `consumer:${worker.workerId}`,
+        label: worker.name,
+        to: workerPath(worker),
+        detail: t('confirmDelete.referenceConsumer'),
+      })
+    }
+    for (const other of items.value as QueueListRow[]) {
+      if (other.http_dead_letter_queue_id === queue.queue_id) {
+        refs.push({
+          key: `queue:${other.queue_id}`,
+          label: other.name,
+          to: `/queues/${encodeURIComponent(other.name)}?id=${encodeURIComponent(other.queue_id)}`,
+          detail: t('confirmDelete.referenceDeadLetter'),
+        })
+      }
+    }
+    deleteReferences.value = refs
+  } catch (error) {
+    if (rowMenu.item === queue && cell === activeCell.value)
+      deleteReferencesError.value = error instanceof Error ? error.message : String(error)
+  }
+}
 
 const query = useResourceListFilter('queues', activeCell)
 const filtered = computed(() => {
@@ -86,7 +147,10 @@ function pickRowAction(key: string) {
   rowMenu.open = false
   if (!it) return
   if (key === 'open') void router.push(`/queues/${encodeURIComponent(it.name)}?id=${encodeURIComponent(it.queue_id)}`)
-  if (key === 'delete') confirmDelete.value = true
+  if (key === 'delete') {
+    confirmDelete.value = true
+    void loadDeleteReferences(it as QueueListRow)
+  }
 }
 async function submitDelete() {
   const it = rowMenu.item
@@ -128,7 +192,7 @@ async function submitDelete() {
           <UiLinkRow v-for="q in (error ? [] : filtered)" :key="q.queue_id" :to="`/queues/${encodeURIComponent(q.name)}?id=${encodeURIComponent(q.queue_id)}`" @contextmenu="openRowMenu($event, q)">
             <td><div class="nm"><NuxtLink :to="`/queues/${encodeURIComponent(q.name)}?id=${encodeURIComponent(q.queue_id)}`">{{ q.name }}</NuxtLink></div><div class="sm">{{ q.queue_id }}</div></td>
             <td><span class="wk">{{ q.team_id }}</span></td>
-            <td class="num">{{ q.delivery_delay_seconds ?? 0 }}s</td>
+            <td class="num">{{ formatDuration((q.delivery_delay_seconds ?? 0) * 1000) }}</td>
             <td style="text-align: right"><UiIconButton icon="more" :size="15" :label="t('common.moreActionsFor', { name: q.name })" @click.stop="openRowMenu($event, q)" /></td>
           </UiLinkRow>
         </tbody>
@@ -160,15 +224,18 @@ async function submitDelete() {
             </div>
           </form>
     </UiDialog>
-    <UiDialog :open="confirmDelete" width="400px" alert @close="confirmDelete = false">
-      <template #title>{{ t('queues.deleteTitle', { name: rowMenu.item?.name ?? '' }) }}</template>
-      <div class="dlg-body">
-            <p class="muted" style="font-size: 13px; margin: 0">{{ t('queues.deleteBody') }}</p>
-            <div class="dlg-acts">
-              <UiButton variant="secondary" @click="confirmDelete = false">{{ t('common.cancel') }}</UiButton>
-              <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">{{ t('common.delete') }}</UiButton>
-            </div>
-          </div>
-    </UiDialog>
+    <ConfirmDeleteDialog
+      :open="confirmDelete"
+      :name="rowMenu.item?.name ?? ''"
+      :title="t('queues.deleteTitle', { name: rowMenu.item?.name ?? '' })"
+      :body="t('queueDetail.deleteBody')"
+      :pending="action.pending.value"
+      :error="action.error.value"
+      :references="deleteReferences"
+      :references-error="deleteReferencesError"
+      width="400px"
+      @close="confirmDelete = false"
+      @confirm="submitDelete"
+    />
     <RowMenu v-if="rowMenu.open" :actions="rowActions" :x="rowMenu.x" :y="rowMenu.y" @pick="pickRowAction" @close="rowMenu.open = false" />
   </div></template>

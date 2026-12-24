@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ConfirmDeleteDialog from '~/components/ConfirmDeleteDialog.vue'
 import { usePendingPurges } from '~/composables/usePendingPurges'
 import { useVisiblePolling } from '~/composables/useVisiblePolling'
 import { useI18n } from '~/composables/useI18n'
@@ -134,15 +135,16 @@ async function submitDelete() {
             </div>
           </form>
     </UiDialog>
-    <UiDialog :open="confirmDelete" width="400px" alert @close="confirmDelete = false">
-      <template #title>{{ t('kv.deleteTitle', { name: rowMenu.item?.title ?? '' }) }}</template>
-      <div class="dlg-body">
-            <p class="muted" style="font-size: 13px; margin: 0">{{ t('kv.deleteBody') }}</p>
-            <div class="dlg-acts">
-              <UiButton variant="secondary" @click="confirmDelete = false">{{ t('common.cancel') }}</UiButton>
-              <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">{{ t('common.delete') }}</UiButton>
-            </div>
-          </div>
-    </UiDialog>
+    <ConfirmDeleteDialog
+      :open="confirmDelete"
+      :name="rowMenu.item?.title ?? ''"
+      :title="t('kv.deleteTitle', { name: rowMenu.item?.title ?? '' })"
+      :body="t('kv.deleteBody')"
+      :pending="action.pending.value"
+      :error="action.error.value"
+      width="400px"
+      @close="confirmDelete = false"
+      @confirm="submitDelete"
+    />
     <RowMenu v-if="rowMenu.open" :actions="rowActions" :x="rowMenu.x" :y="rowMenu.y" @pick="pickRowAction" @close="rowMenu.open = false" />
   </div></template>

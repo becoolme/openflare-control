@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { formatDate } from '~/utils/format'
+import I18nText from '~/components/I18nText.vue'
+import ConfirmDeleteDialog from '~/components/ConfirmDeleteDialog.vue'
 import { usePendingPurges } from '~/composables/usePendingPurges'
 import { useI18n } from '~/composables/useI18n'
 import { useCopy } from '~/composables/useCopy'
@@ -727,7 +729,7 @@ watch(
         </p>
       </div>
       <div style="display: flex; gap: 8px; flex-wrap: wrap">
-        <UiButton :disabled="!ns" @click="confirmNsDelete = true"><UiIcon name="trash" :size="13" />{{ t('kv.delete') }}</UiButton>
+        <UiButton variant="danger" :disabled="!ns" @click="confirmNsDelete = true"><UiIcon name="trash" :size="13" />{{ t('kv.delete') }}</UiButton>
         <UiButton :disabled="!ns" @click="openBulk('write')">{{ t('kvDetail.bulkWrite') }}</UiButton>
         <UiButton :disabled="!ns" @click="openBulk('delete')">{{ t('kvDetail.bulkDelete') }}</UiButton>
         <UiButton variant="primary" :disabled="!ns" @click="openAdd"><UiIcon name="plus" />{{ t('kvDetail.addKey') }}</UiButton>
@@ -824,7 +826,13 @@ watch(
         <p v-else-if="viewing.state === 'error'" style="margin: 0; color: var(--err)">{{ viewing.error }}</p>
         <template v-else>
           <p v-if="viewing.text !== null && viewing.editBlocked" class="dlg-hint" role="note" style="margin: 0; color: var(--warn)">{{ viewing.editBlocked }}</p>
-          <p v-if="viewing.text === null" class="dlg-hint" style="margin: 0">{{ t('kvDetail.viewer.binaryBefore') }} <UiNum :value="viewing.bytes?.length" kind="bytes" /> {{ t('kvDetail.viewer.binaryAfter') }}</p>
+          <p v-if="viewing.text === null" class="dlg-hint" style="margin: 0">
+            <I18nText keypath="kvDetail.viewer.binary">
+              <template #size
+                ><UiNum :value="viewing.bytes?.length" kind="bytes"
+              /></template>
+            </I18nText>
+          </p>
           <template v-else>
             <p v-if="prettyJson" class="dlg-hint" style="margin: 0">{{ t('kvDetail.viewer.jsonFormatted') }}</p>
             <pre class="dlg-pre mono" :aria-label="t('kvDetail.viewer.valueAria')">{{ prettyJson ?? viewing.text }}</pre>
@@ -873,7 +881,7 @@ watch(
         <div class="dlg-acts">
           <template v-if="confirmBulkDelete && bulkMode === 'delete'">
             <UiButton variant="secondary" type="button" :disabled="bulkAction.pending.value" @click="confirmBulkDelete = false">{{ t('common.back') }}</UiButton>
-            <UiButton type="submit" variant="primary" style="background: var(--err)" :disabled="bulkAction.pending.value">{{ t('kvDetail.bulk.confirmDelete') }}</UiButton>
+            <UiButton type="submit" variant="danger" :disabled="bulkAction.pending.value">{{ t('kvDetail.bulk.confirmDelete') }}</UiButton>
           </template>
           <template v-else>
             <UiButton variant="secondary" type="button" :disabled="bulkAction.pending.value" @click="closeBulk">{{ t('common.cancel') }}</UiButton>
@@ -911,7 +919,7 @@ watch(
         <p class="muted" style="font-size: 13px; margin: 0">{{ t('kvDetail.deleteKey.body') }}</p>
         <div class="dlg-acts">
           <UiButton variant="secondary" :disabled="deleteAction.pending.value" @click="!deleteAction.pending.value && (confirmKey = null)">{{ t('common.cancel') }}</UiButton>
-          <UiButton variant="primary" style="background: var(--err)" :disabled="deleteAction.pending.value" @click="submitDeleteKey">{{ t('common.delete') }}</UiButton>
+          <UiButton variant="danger" :disabled="deleteAction.pending.value" @click="submitDeleteKey">{{ t('common.delete') }}</UiButton>
         </div>
       </div>
     </UiDialog>
@@ -923,23 +931,24 @@ watch(
         <p class="muted" style="font-size: 13px; margin: 0">{{ t('kvDetail.deleteSelected.body') }}</p>
         <div class="dlg-acts">
           <UiButton variant="secondary" :disabled="bulkAction.pending.value" @click="!bulkAction.pending.value && (confirmSelected = false)">{{ t('common.cancel') }}</UiButton>
-          <UiButton variant="primary" style="background: var(--err)" :disabled="bulkAction.pending.value" @click="submitDeleteSelected">{{ t('kvDetail.deleteSelected.confirm') }}</UiButton>
+          <UiButton variant="danger" :disabled="bulkAction.pending.value" @click="submitDeleteSelected">{{ t('kvDetail.deleteSelected.confirm') }}</UiButton>
         </div>
       </div>
     </UiDialog>
 
     <!-- delete namespace confirm -->
-    <UiDialog :open="confirmNsDelete" width="400px" alert :static="nsDeleteAction.pending.value" @close="!nsDeleteAction.pending.value && (confirmNsDelete = false)">
-      <template #title>{{ t('kv.deleteTitle', { name: ns?.title ?? nsId }) }}</template>
-      <div class="dlg-body">
-        <p class="muted" style="font-size: 13px; margin: 0">{{ t('kvDetail.deleteNamespace.body') }}</p>
-        <p v-if="nsDeleteAction.error.value" style="color: var(--err); font-size: 12.5px; margin: 0">{{ nsDeleteAction.error.value }}</p>
-        <div class="dlg-acts">
-          <UiButton variant="secondary" :disabled="nsDeleteAction.pending.value" @click="!nsDeleteAction.pending.value && (confirmNsDelete = false)">{{ t('common.cancel') }}</UiButton>
-          <UiButton variant="primary" style="background: var(--err)" :disabled="nsDeleteAction.pending.value" @click="submitNsDelete">{{ t('kv.delete') }}</UiButton>
-        </div>
-      </div>
-    </UiDialog>
+    <ConfirmDeleteDialog
+      :open="confirmNsDelete"
+      :name="ns?.title ?? nsId"
+      :title="t('kv.deleteTitle', { name: ns?.title ?? nsId })"
+      :body="t('kvDetail.deleteNamespace.body')"
+      :confirm-label="t('kv.delete')"
+      :pending="nsDeleteAction.pending.value"
+      :error="nsDeleteAction.error.value"
+      width="400px"
+      @close="confirmNsDelete = false"
+      @confirm="submitNsDelete"
+    />
     </template>
   </div></template>
 

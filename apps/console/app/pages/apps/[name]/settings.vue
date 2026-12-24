@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ConfirmDeleteDialog from '~/components/ConfirmDeleteDialog.vue'
 import { nextTick, useTemplateRef } from 'vue'
 import { paramText } from '~/utils/routeParam'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
@@ -132,11 +133,8 @@ async function start() {
 
 const deleteOpen = ref(false)
 const purgeVolumes = ref(false)
-const confirmText = ref('')
-const deleteReady = computed(() => !purgeVolumes.value || confirmText.value === container.value?.name)
 function openDelete() {
   purgeVolumes.value = false
-  confirmText.value = ''
   deleteOpen.value = true
 }
 function closeDelete() {
@@ -144,7 +142,7 @@ function closeDelete() {
 }
 async function submitDelete() {
   const c = container.value
-  if (!c || !deleteReady.value) return
+  if (!c) return
   const done = await action.run(
     () => consoleApi(`${apiPath.value}${purgeVolumes.value ? '?purgeVolumes=1' : ''}`, { method: 'DELETE' }),
     {
@@ -243,7 +241,7 @@ async function submitDelete() {
 
     <section class="card" style="padding: 16px; display: flex; align-items: center; justify-content: space-between; gap: 16px; border-color: var(--err)">
       <div><div class="sec-t" style="font-size: 14px">{{ t('appSettings.deleteApp') }}</div><div class="muted" style="font-size: 12.5px">{{ t('appSettings.deleteHint') }}</div></div>
-      <UiButton variant="primary" style="background: var(--err)" @click="openDelete"><UiIcon name="trash" :size="13" />{{ t('common.delete') }}</UiButton>
+      <UiButton variant="danger" @click="openDelete"><UiIcon name="trash" :size="13" />{{ t('common.delete') }}</UiButton>
     </section>
 
     <UiDialog :open="restartOpen" :label="t('appSettings.restartConfirm')" width="440px" alert :static="action.pending.value" @close="closeRestart">
@@ -252,7 +250,7 @@ async function submitDelete() {
         <p class="muted" style="font-size: 13px; margin: 0">{{ t('appSettings.restartBody') }}</p>
         <div class="dlg-acts">
           <UiButton variant="secondary" :disabled="action.pending.value" @click="closeRestart">{{ t('common.cancel') }}</UiButton>
-          <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="restart">{{ action.pending.value ? t('appSettings.restarting') : t('appSettings.restartConfirm') }}</UiButton>
+          <UiButton variant="primary" :disabled="action.pending.value" @click="restart">{{ action.pending.value ? t('appSettings.restarting') : t('appSettings.restartConfirm') }}</UiButton>
         </div>
       </div>
     </UiDialog>
@@ -263,7 +261,7 @@ async function submitDelete() {
         <p class="muted" style="font-size: 13px; margin: 0">{{ t('appSettings.stopBody') }}</p>
         <div class="dlg-acts">
           <UiButton variant="secondary" :disabled="action.pending.value" @click="closeStop">{{ t('common.cancel') }}</UiButton>
-          <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="stop">{{ action.pending.value ? t('appSettings.stopping') : t('appSettings.stopConfirm') }}</UiButton>
+          <UiButton variant="primary" :disabled="action.pending.value" @click="stop">{{ action.pending.value ? t('appSettings.stopping') : t('appSettings.stopConfirm') }}</UiButton>
         </div>
       </div>
     </UiDialog>
@@ -276,24 +274,25 @@ async function submitDelete() {
         </p>
         <div class="dlg-acts">
           <UiButton variant="secondary" @click="resetOpen = false">{{ t('common.cancel') }}</UiButton>
-          <UiButton variant="primary" style="background: var(--err)" @click="reset">{{ t('appSettings.resetSettings') }}</UiButton>
+          <UiButton variant="primary" @click="reset">{{ t('appSettings.resetSettings') }}</UiButton>
         </div>
       </div>
     </UiDialog>
 
-    <UiDialog :open="deleteOpen" :label="t('appSettings.deleteApp')" width="440px" alert :static="action.pending.value" @close="closeDelete">
-      <template #title>{{ t('appSettings.deleteTitle', { name: container.name }) }}</template>
-      <div class="dlg-body">
-        <p class="muted" style="font-size: 13px; margin: 0">{{ t('appSettings.deleteBody') }}</p>
-        <label class="csf-check"><input v-model="purgeVolumes" type="checkbox" :aria-label="t('appSettings.purgeVolumesAria')" /> <span><I18nText keypath="appSettings.purgeVolumesLabel"><template #purge><b>{{ t('appSettings.purgeVolumes') }}</b></template></I18nText></span></label>
-        <label v-if="purgeVolumes" class="csf-f"><I18nText keypath="appSettings.typeToConfirm"><template #name><span class="mono">{{ container.name }}</span></template></I18nText>
-          <input v-model="confirmText" class="inp mono" :aria-label="t('appSettings.confirmNameAria')" autocomplete="off" />
-        </label>
-        <div class="dlg-acts">
-          <UiButton variant="secondary" :disabled="action.pending.value" @click="closeDelete">{{ t('common.cancel') }}</UiButton>
-          <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value || !deleteReady" @click="submitDelete">{{ action.pending.value ? t('common.deleting') : purgeVolumes ? t('appSettings.deleteAndPurge') : t('appSettings.deleteApp') }}</UiButton>
-        </div>
-      </div>
-    </UiDialog>
+    <ConfirmDeleteDialog
+      :open="deleteOpen"
+      :name="container.name"
+      :title="t('appSettings.deleteTitle', { name: container.name })"
+      :body="purgeVolumes ? t('appSettings.deletePurgeBody') : t('appSettings.deleteBody')"
+      :confirm-label="purgeVolumes ? t('appSettings.deleteAndPurge') : t('appSettings.deleteApp')"
+      :pending="action.pending.value"
+      :error="action.error.value"
+      :input-aria-label="t('appSettings.confirmNameAria')"
+      width="440px"
+      @close="closeDelete"
+      @confirm="submitDelete"
+    >
+      <label class="csf-check"><input v-model="purgeVolumes" type="checkbox" :aria-label="t('appSettings.purgeVolumesAria')" :disabled="action.pending.value" /> <span><I18nText keypath="appSettings.purgeVolumesLabel"><template #purge><b>{{ t('appSettings.purgeVolumes') }}</b></template></I18nText></span></label>
+    </ConfirmDeleteDialog>
   </div>
 </template>

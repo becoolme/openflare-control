@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { formatTime } from '~/utils/format'
+import I18nText from '~/components/I18nText.vue'
+import ConfirmDeleteDialog from '~/components/ConfirmDeleteDialog.vue'
 import type { ServiceCatalog } from '../../composables/useConsoleApi'
 import type { WorkflowStatsInfo } from '../../composables/workflowApiTypes'
 import { useI18n } from '~/composables/useI18n'
@@ -173,6 +175,7 @@ function showForm(workflow:ServiceCatalog['workflows'][number]|null){
 const publication=ref<{cell:string;revision:number|null}|null>(null)
 const deleteConflict=ref('')
 const deleteNotice=ref('')
+const deleteDialogError = computed(() => (deleteConflict.value ? null : action.error.value))
 watch(activeCell,()=>{publication.value=null;dialogOpen.value=false;rowMenu.open=false;confirmDelete.value=false;deleteConflict.value='';deleteNotice.value=''})
 async function saved(revision:number|null){
   publication.value={cell:activeCell.value,revision}
@@ -245,12 +248,12 @@ async function submitDelete() {
     const fresh = refreshed ? (data.value?.workflows ?? []).find((w) => w.workflowId === it.workflowId) : undefined
     if (fresh) {
       rowMenu.item = fresh
-      deleteConflict.value = message + ' ' + t('workflows.deleteConflictRefreshed')
+      deleteConflict.value = t('workflows.deleteConflictRefreshed', { message })
     } else if (refreshed) {
       confirmDelete.value = false
       deleteNotice.value = t('workflows.deleteGoneNotice')
     } else {
-      deleteConflict.value = message + ' ' + t('workflows.deleteConflictRefreshFailed')
+      deleteConflict.value = t('workflows.deleteConflictRefreshFailed', { message })
     }
   }
 }
@@ -262,7 +265,13 @@ async function submitDelete() {
       <div>
         <div class="gl" style="margin-bottom: 6px">{{ t('nav.group.compute') }}</div>
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('nav.Workflows') }}</h1>
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">{{ t('workflows.subtitleBefore') }} <span class="mono" style="color: var(--t2)">[[workflows]]</span>{{ t('workflows.subtitleAfter') }}</p>
+        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
+          <I18nText keypath="workflows.subtitle">
+            <template #manifest
+              ><span class="mono" style="color: var(--t2)">[[workflows]]</span></template
+            >
+          </I18nText>
+        </p>
       </div>
       <UiButton variant="primary" @click="showForm(null)"><UiIcon name="plus" />{{ t('workflows.create') }}</UiButton>
     </div>
@@ -321,17 +330,19 @@ async function submitDelete() {
 
 
     <WorkflowSettings v-if="dialogOpen" :cell="activeCell" :workflow="editing" @close="dialogOpen=false" @saved="saved" />
-    <UiDialog :open="confirmDelete" width="400px" alert @close="confirmDelete = false">
-      <template #title>{{ t('workflows.deleteTitle', { name: rowMenu.item?.name ?? '' }) }}</template>
-      <div class="dlg-body">
-            <p class="muted" style="font-size: 13px; margin: 0">{{ t('workflows.deleteBody') }}</p>
-            <p v-if="deleteConflict" role="alert" style="color: var(--err); font-size: 13px; margin: 0" data-test="workflow-delete-conflict">{{ deleteConflict }}</p>
-            <div class="dlg-acts">
-              <UiButton variant="secondary" @click="confirmDelete = false">{{ t('common.cancel') }}</UiButton>
-              <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">{{ t('common.delete') }}</UiButton>
-            </div>
-          </div>
-    </UiDialog>
+    <ConfirmDeleteDialog
+      :open="confirmDelete"
+      :name="rowMenu.item?.name ?? ''"
+      :title="t('workflows.deleteTitle', { name: rowMenu.item?.name ?? '' })"
+      :body="t('workflows.deleteBody')"
+      :pending="action.pending.value"
+      :error="deleteDialogError"
+      width="400px"
+      @close="confirmDelete = false"
+      @confirm="submitDelete"
+    >
+      <p v-if="deleteConflict" role="alert" data-test="workflow-delete-conflict" style="color: var(--err); font-size: 12.5px; margin: 0">{{ deleteConflict }}</p>
+    </ConfirmDeleteDialog>
     <RowMenu v-if="rowMenu.open" :actions="rowActions" :x="rowMenu.x" :y="rowMenu.y" @pick="pickRowAction" @close="rowMenu.open = false" />
 
   </div></template>

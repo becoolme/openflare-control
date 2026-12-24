@@ -95,7 +95,9 @@ const label = (p: Point) =>
     ? t('resourceHistory.noSample')
     : value(p) === null
       ? t('resourceHistory.unavailable')
-      : fmt(value(p)!) + (p.partial ? t('resourceHistory.partialSuffix') : '')
+      : p.partial
+        ? t('resourceHistory.partialValue', { value: fmt(value(p)!) })
+        : fmt(value(p)!)
 
 /* ---- chart geometry: plain SVG, stretched horizontally (non-scaling strokes) ---- */
 const W = 600

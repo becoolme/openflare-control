@@ -88,8 +88,8 @@ export const en = {
   'consoleApi.requestFailed': 'request failed',
   'consoleApi.opOutcomeUnknown':
     'operation submitted but its outcome is unknown (op {opId}) — do not resend',
-  'consoleApi.workerAmbiguousTeam': 'Multiple teams have this worker. Select it from Workers.',
-  'consoleApi.workerInvalidTeam': 'Invalid worker team.',
+  'consoleApi.workerAmbiguousTeam': 'Multiple teams have this Worker. Select it from Workers.',
+  'consoleApi.workerInvalidTeam': 'Invalid Worker team.',
   'consoleApi.containerAmbiguousTeam':
     'Multiple teams have this container. Select it from Containers.',
   'consoleApi.containerInvalidTeam': 'Invalid container team.',
@@ -220,6 +220,20 @@ export const en = {
   'common.checking': 'Checking…',
   'common.saving': 'Saving…',
   'common.deleting': 'Deleting…',
+  'confirmDelete.references': 'References',
+  'confirmDelete.checkingReferences': 'Checking references…',
+  'confirmDelete.noReferences': 'No references found.',
+  'confirmDelete.referencesBlocked':
+    'This resource cannot be deleted while these references exist. Remove them first:',
+  'confirmDelete.referencesWarn': 'These references may break, or the delete may be refused:',
+  'confirmDelete.referencesUnknown':
+    'References could not be loaded ({error}). The plane still refuses the delete if references exist.',
+  'confirmDelete.workerReferences': 'Worker references',
+  'confirmDelete.activeVersion': 'active version',
+  'confirmDelete.olderVersion': 'older version',
+  'confirmDelete.referenceProducer': 'producer',
+  'confirmDelete.referenceConsumer': 'consumer',
+  'confirmDelete.referenceDeadLetter': 'dead-letter target',
   'common.creating': 'Creating…',
   'common.search': 'Search',
   'common.filter': 'Filter',
@@ -331,7 +345,7 @@ export const en = {
   'edge.new': 'New rule',
   'edge.newList': 'New list',
   'edge.failed': 'Could not load security rules',
-  'edge.loading': 'Loading...',
+  'edge.loading': 'Loading…',
   'edge.name': 'Name',
   'edge.scope': 'Apply to',
   'edge.all': 'All resources',
@@ -446,9 +460,9 @@ export const en = {
   'topbar.cellChecking': 'checking status…',
   'topbar.search': 'Search or run a command…',
   'topbar.commandPalette': 'Command palette',
-  'topbar.jumpPlaceholder': 'Jump to a page or worker…',
+  'topbar.jumpPlaceholder': 'Jump to a page or Worker…',
   'topbar.kind.page': 'page',
-  'topbar.kind.worker': 'worker',
+  'topbar.kind.worker': 'Worker',
   'topbar.signedInAs': 'Signed in as {login}',
   'topbar.signOut': 'Sign out',
   'topbar.noMatches': 'No matches.',
@@ -501,17 +515,15 @@ export const en = {
   'signIn.error.consoleUnreachable':
     'The console is unreachable. Check your connection and try again.',
   'signIn.passkey.unavailable': 'Passkeys are not configured on this control plane.',
-  'signIn.passkey.setup':
-    "Passkeys are off because the control plane does not know the console's address. If everyone opens the console at the address below, add this line to the host's .env file and recreate the plane container.",
+  'signIn.passkey.setup': 'Passkeys are not enabled on this installation. Ask your administrator.',
   'signIn.passkey.insecure':
     'Passkeys need a secure page. Open the console over https://, or on localhost for development.',
   'signIn.passkey.unsupported': 'This browser does not support passkeys.',
-  'signIn.passkey.wrongOrigin':
-    'Passkeys work on {origin} (CONSOLE_PUBLIC_ORIGIN). Open the console there to use them.',
+  'signIn.passkey.wrongOrigin': 'Passkeys work on {origin}. Open the console there to use them.',
   'signIn.passkey.errorDismissed': 'The passkey prompt was dismissed or timed out.',
   'signIn.passkey.errorAlreadyHeld': 'This authenticator already holds a passkey for this account.',
   'signIn.passkey.errorSecurity':
-    'The browser refused this site for passkeys. Check CONSOLE_PUBLIC_ORIGIN matches the address in the address bar.',
+    'The browser refused this site for passkeys. Open the console at the address configured for passkeys.',
   'signIn.passkey.errorCancelled': 'The passkey prompt was cancelled.',
   'signIn.passkey.errorFailed': 'The passkey prompt failed.',
   'signIn.passkey.errorStart': 'Could not start the passkey check.',
@@ -585,7 +597,7 @@ export const en = {
   'invite.accepting': 'Accepting…',
   'invite.doneJoined': 'The invitation is accepted.',
   'invite.doneSignIn': 'Your account is ready. Sign in with your new login and password.',
-  'invite.open': 'Open your workers',
+  'invite.open': 'Open your Workers',
   'forgot.title': 'Reset your password',
   'forgot.hint':
     'Enter the email of your account. If it has one, we send it a link to choose a new password.',
@@ -718,9 +730,9 @@ export const en = {
 
   'workers.title': 'Workers',
   'workers.subtitle':
-    'Workers-compatible functions on real workerd. Every worker below is live on this cell.',
-  'workers.create': 'Create worker',
-  'workers.createTitle': 'Create worker',
+    'Workers-compatible functions on real workerd. Every Worker below is live on this cell.',
+  'workers.create': 'Create Worker',
+  'workers.createTitle': 'Create Worker',
   'workers.createTeam': 'Create team',
   'workers.createTeamTitle': 'Create team',
   'workers.teamName': 'Team name',
@@ -731,9 +743,9 @@ export const en = {
   'workers.creatingTeam': 'Creating…',
   'workers.teamCreated': 'Team {name} created',
   'workers.teamCreateFailed': 'Could not create the team.',
-  'workers.teamRequired': 'Select or create a team before creating a worker.',
+  'workers.teamRequired': 'Select or create a team before creating a Worker.',
   'workers.noTeamTitle': 'No team yet',
-  'workers.noTeamBody': 'Workers belong to a team. Create the first team, then create a worker.',
+  'workers.noTeamBody': 'Workers belong to a team. Create the first team, then create a Worker.',
   'workers.source': 'Source',
   'workers.githubRepository': 'GitHub repository',
   'workers.githubInstallation': 'GitHub installation',
@@ -744,19 +756,19 @@ export const en = {
   'workers.installCommand': 'Install command',
   'workers.buildCommand': 'Build command',
   'workers.createHint':
-    'Creates the worker in team {team} on cell {cell} and deploys the template code immediately.',
+    'Creates the Worker in team {team} on cell {cell} and deploys the template code immediately.',
   'workers.draining':
-    'Cell {cell} is draining — the plane will refuse new worker placement until it is activated again.',
+    'Cell {cell} is draining — the plane will refuse new Worker placement until it is activated again.',
   'workers.createAndQueue': 'Create and queue build',
   'workers.deploying': 'Deploying…',
   'workers.createAndDeploy': 'Create and deploy',
   'workers.neverDeployed': 'never deployed',
   'workers.workerName': 'Worker name',
   'workers.nameHint': 'Lowercase letters, digits and dashes; must start with a letter or digit.',
-  'workers.invalidName': 'Invalid worker name.',
+  'workers.invalidName': 'Invalid Worker name.',
   'workers.noSelection': 'No cell or team selected.',
   'workers.selectRepository': 'Select a repository and branch.',
-  'workers.createFailed': 'Could not create the worker.',
+  'workers.createFailed': 'Could not create the Worker.',
   'workers.templateFailed': 'Template deployment failed.',
   'workers.templateMissing': 'Template is unavailable for this Worker.',
   'workers.planeNoBuild': 'Plane did not return a Git build.',
@@ -772,16 +784,16 @@ export const en = {
   'workers.foot.asOfEvery': 'as of {time} · every {interval}',
   'workers.foot.errors.one': '{count} error',
   'workers.foot.errors.other': '{count} errors',
-  'workers.foot.wallTime': 'worker wall time',
+  'workers.foot.wallTime': 'Worker wall time',
   'workers.foot.teamCpu': 'tenant CPU for the selected team',
   'workers.filterPlaceholder': 'Filter by name or id…',
-  'workers.filterAria': 'Filter workers',
+  'workers.filterAria': 'Filter Workers',
   'workers.statusAria': 'Status',
   'workers.status.all': 'All',
   'workers.status.active': 'Active',
   'workers.status.errors': 'Errors',
   'workers.status.other': 'Other',
-  'workers.sortAria': 'Sort workers',
+  'workers.sortAria': 'Sort Workers',
   'workers.sort.deployed': 'Recently deployed',
   'workers.sort.name': 'Name',
   'workers.sort.requests': 'Requests',
@@ -793,11 +805,11 @@ export const en = {
   'workers.table.requests': 'Requests 24h',
   'workers.table.errors': 'Errors',
   'workers.table.p99': 'p99 latency',
-  'workers.loading': 'Loading workers…',
-  'workers.emptyCell': 'Team {team} has no workers on {cell} — create one above.',
-  'workers.emptyCellOtherOne': '{count} worker on other cells.',
-  'workers.emptyCellOtherMany': '{count} workers on other cells.',
-  'workers.emptyFilter': 'No workers match this filter.',
+  'workers.loading': 'Loading Workers…',
+  'workers.emptyCell': 'Team {team} has no Workers on {cell} — create one above.',
+  'workers.emptyCellOtherOne': '{count} Worker on other cells.',
+  'workers.emptyCellOtherMany': '{count} Workers on other cells.',
+  'workers.emptyFilter': 'No Workers match this filter.',
   'workers.resumeTemplate': 'Resume template',
   'workers.entrypoint': 'entrypoint {entrypoint}',
   'workers.pageSummary': '{count} {noun} · page {page} of {pages} · sorted by {sort}',
@@ -810,11 +822,11 @@ export const en = {
   'workerLabels.valuePlaceholder': 'critical',
   'workerLabels.removeRow': 'Remove label',
   'workerLabels.add': 'Add label',
-  'workers.worker': 'worker',
-  'workers.workers': 'workers',
+  'workers.worker': 'Worker',
+  'workers.workers': 'Workers',
   'workers.templateTitle': 'Start from a template',
-  'workers.templateSubtitle': 'creates a real, deployed worker',
-  'workers.templateUnavailable': 'Cell {cell} lacks {missing}',
+  'workers.templateSubtitle': 'creates a real, deployed Worker',
+  'workers.templateUnavailable': 'Not available on this cell. Ask your administrator.',
   'workers.template.hello.title': 'Hello World',
   'workers.template.hello.blurb': 'fetch handler · plain text',
   'workers.template.json.title': 'JSON API',
@@ -843,7 +855,6 @@ export const en = {
   'containerMigration.cutoverBadge.manual': 'manual cutover',
   'containerMigration.cutoverBadge.automatic': 'automatic cutover',
   'containerMigration.timestamps': 'created {created} · updated {updated}',
-  'containerMigration.terminalAt': ' · terminal {at}',
   'containerMigration.switchTo': 'Switch to {cell}',
   'containerMigration.confirmCutover': 'Confirm cutover',
   'containerMigration.rollBack': 'Roll back',
@@ -1032,15 +1043,15 @@ export const en = {
   'legacyContainer.selectCell': 'Select a cell',
   'legacyContainer.workers': 'Workers',
   'legacyContainer.noClassBody':
-    'This link does not name a container class. Open {workers} and choose a worker, then open its Containers tab.',
+    'This link does not name a container class. Open {workers} and choose a Worker, then open its Containers tab.',
   'legacyContainer.selectCellBody':
-    'Select a cell to find the worker that declares {className}, or open {workers} directly.',
-  'legacyContainer.finding': 'Finding the worker that declares this container…',
-  'legacyContainer.ambiguousTitle': 'Several workers declare {className}',
-  'legacyContainer.ambiguousBody': 'Pick the worker whose container you want to open.',
+    'Select a cell to find the Worker that declares {className}, or open {workers} directly.',
+  'legacyContainer.finding': 'Finding the Worker that declares this container…',
+  'legacyContainer.ambiguousTitle': 'Several Workers declare {className}',
+  'legacyContainer.ambiguousBody': 'Pick the Worker whose container you want to open.',
   'legacyContainer.notFound': 'Container not found',
   'legacyContainer.notFoundBody':
-    "No active worker version on {cell} declares {className}. Worker containers are on each worker's Containers tab; see {workers}.",
+    "No active Worker version on {cell} declares {className}. Worker containers are on each Worker's Containers tab; see {workers}.",
   'legacyContainer.thisCell': 'this cell',
   'composeImport.toast.reviewed': 'Compose file reviewed',
   'composeImport.toast.deployed': 'Compose services deployed',
@@ -1106,12 +1117,12 @@ export const en = {
   'workers.template.queue.blurb': 'POST /enqueue · consumer logs each message',
   'workers.openDetails': 'Open details',
   'workers.copyUrl': 'Copy URL',
-  'workers.deleteWorker': 'Delete worker',
+  'workers.deleteWorker': 'Delete Worker',
   'workers.noHostname': '{name} has no ingress hostname yet',
-  'workers.deleted': 'worker {name} deleted',
+  'workers.deleted': 'Worker {name} deleted',
   'workers.deleteTitle': 'Delete {name}?',
   'workers.deleteBody':
-    'This removes the worker, its versions, hostnames, vars and secrets. The deletion is immediate and cannot be undone.',
+    'This removes the Worker, its versions, hostnames, vars and secrets. The deletion is immediate and cannot be undone.',
 
   'worker.tab.overview': 'Overview',
   'worker.tab.deployments': 'Deployments',
@@ -1124,23 +1135,23 @@ export const en = {
   'worker.tab.analytics': 'Analytics',
   'worker.tab.containers': 'Containers',
   'worker.tab.settings': 'Settings',
-  'worker.loading': 'Loading worker…',
+  'worker.loading': 'Loading Worker…',
   'worker.notFound': 'Worker not found',
-  'worker.loadFailed': 'Could not load this worker.',
+  'worker.loadFailed': 'Could not load this Worker.',
   'worker.filesLoadFailed': 'Could not load the version source.',
-  'worker.notFoundBody': 'No worker named {name} exists on cell {cell}. It may have been deleted.',
-  'worker.back': '← Back to workers',
+  'worker.notFoundBody': 'No Worker named {name} exists on cell {cell}. It may have been deleted.',
+  'worker.back': '← Back to Workers',
   'worker.noIngress': 'no ingress hostname',
   'worker.noActiveVersion': 'no active version',
   'worker.visit': 'Visit',
   'worker.deploy': 'Deploy',
-  'worker.delete': 'Delete worker',
-  'worker.deleted': 'worker {name} deleted',
+  'worker.delete': 'Delete Worker',
+  'worker.deleted': 'Worker {name} deleted',
   'worker.pendingTemplate':
     'The {name} template has not been deployed, so this Worker has no version yet.',
   'worker.resumeTemplate': 'Resume template',
   'worker.deployTitle': 'Deploy {name}',
-  'worker.deployLabel': 'Deploy worker',
+  'worker.deployLabel': 'Deploy Worker',
   'worker.loadingSource': 'Loading source…',
   'worker.module': 'Module',
   'worker.moduleSource': 'Source code for {name}',
@@ -1159,7 +1170,7 @@ export const en = {
   'worker.deployFailed': 'Deploy failed',
   'worker.deleteTitle': 'Delete {name}?',
   'worker.deleteBody':
-    'This removes the worker, its versions, hostnames, vars and secrets. The deletion is immediate and cannot be undone.',
+    'This removes the Worker, its versions, hostnames, vars and secrets. The deletion is immediate and cannot be undone.',
 
   'overview.requests': 'Requests',
   'overview.errors': 'Errors',
@@ -1176,9 +1187,9 @@ export const en = {
   'overview.team': 'Team',
   'overview.hostnames': 'Hostnames',
   'overview.manage': 'manage →',
-  'overview.noHostnames': 'No hostnames — the worker is unreachable from the ingress.',
+  'overview.noHostnames': 'No hostnames — the Worker is unreachable from the ingress.',
   'overview.githubDeployment': 'GitHub deployment',
-  'overview.thisWorker': 'this worker',
+  'overview.thisWorker': 'this Worker',
   'overview.noTraffic': 'no traffic yet',
   'overview.noneActive': 'none active',
   'overview.active': 'active {version}',
@@ -1298,7 +1309,7 @@ export const en = {
   'settings.updateCheckFailed':
     'The update check failed, so the latest version could not be confirmed. Try again; if it keeps failing, check the console and updater logs.',
   'settings.platformUpdate': 'Platform update',
-  'settings.platformUpdateHint': 'Updates the API, console and worker runtime together',
+  'settings.platformUpdateHint': 'Updates the API, console and Worker runtime together',
   'settings.noUpdate': 'No newer release is available yet',
   'settings.updateInProgress': 'Update to {version} in progress',
   'settings.updateNote':
@@ -1306,7 +1317,7 @@ export const en = {
   'settings.upgradeTo': 'Upgrade to {version}',
   'settings.updateChannel': 'Update channel',
   'settings.edgeProxy': 'Cloudflare edge proxy',
-  'settings.edgeProxyHint': 'who terminates TLS for worker domains',
+  'settings.edgeProxyHint': 'who terminates TLS for Worker domains',
   'settings.scaleToZero': 'Tenant scale-to-zero',
   'settings.scaleToZeroHint': 'local all-in-one cell runtime policy',
   'settings.incompleteVersion':
@@ -1314,7 +1325,6 @@ export const en = {
   'settings.advisoryUnavailable':
     'Advisory feed unavailable — upgrade guidance cannot be shown right now.',
   'settings.fixedIn': 'Fixed in {version}',
-  'settings.resolves': '— this upgrade resolves it',
   'settings.details': 'Details',
   'settings.reloadConsole': 'Reload console',
   'settings.updateComplete': 'Update complete',
@@ -1323,7 +1333,7 @@ export const en = {
     'The console container was recreated during the upgrade — reload to pick up the latest interface.',
   'settings.upgradeTitle': 'Upgrade platform to {version}?',
   'settings.upgradeBody':
-    'This updates the API, console and worker runtime. The updater first saves a Postgres backup, then replaces each service in turn. The console disconnects briefly while it is recreated.',
+    'This updates the API, console and Worker runtime. The updater first saves a Postgres backup, then replaces each service in turn. The console disconnects briefly while it is recreated.',
   'settings.upgradeTenantImpact':
     'Tenant requests are held for roughly {seconds} seconds while the edge router and runtime restart. Requests already in flight are interrupted.',
   'settings.upgradeTenantImpactDisabled':
@@ -1344,12 +1354,6 @@ export const en = {
   'settings.channelSwitched': 'update channel switched to {target}',
   'settings.channelDialogTitle': 'Switch update channel',
   'settings.channelDialogHeading': 'Switch update channel to {target}?',
-  'settings.channelRcBodyBefore': 'rc discovery accepts immutable',
-  'settings.channelRcBodyAfter':
-    'release trains for deployments already running rc builds. It never upgrades a stable deployment to rc, or an rc deployment to stable, automatically.',
-  'settings.channelStableBodyBefore': 'Stable discovery returns to strict',
-  'settings.channelStableBodyAfter':
-    'releases only. A deployment currently pinned to an rc build becomes a manual-update deployment rather than being crossed back automatically.',
   'settings.switching': 'Switching…',
   'settings.switchChannel': 'Switch channel',
   'settings.edgeProxiedHint':
@@ -1363,20 +1367,10 @@ export const en = {
   'settings.edgeSwitchStarted': 'edge mode switch to {target} started',
   'settings.edgeDialogTitle': 'Switch edge mode',
   'settings.edgeDialogHeading': 'Switch edge mode to {target}?',
-  'settings.edgeBodyBefore': 'The wildcard DNS record for',
-  'settings.edgeBodyAfter':
-    'is rewritten at Cloudflare automatically, and the edge re-renders its client-IP trust chain to match. Tenant traffic sees a brief interruption while the runtime restarts.',
   'settings.edgeProxiedAfter':
-    'After the switch, worker hostnames are proxied through Cloudflare. Custom hostnames keep working only for customer domains that are themselves on Cloudflare with the proxy enabled — anything else fails its TLS handshake at the Cloudflare edge.',
+    'After the switch, Worker hostnames are proxied through Cloudflare. Custom hostnames keep working only for customer domains that are themselves on Cloudflare with the proxy enabled — anything else fails its TLS handshake at the Cloudflare edge.',
   'settings.edgeDnsOnlyAfter':
-    "After the switch, worker hostnames resolve directly to this host's public IP address. Universal custom hostnames work, but traffic no longer passes through Cloudflare's protection.",
-  'settings.edgePreflightBefore':
-    "Required preflight: the zone's SSL/TLS encryption mode at Cloudflare must be",
-  'settings.edgePreflightOr': 'or',
-  'settings.edgePreflightAfter':
-    "On Flexible, Cloudflare connects to this host over plain HTTP and the edge's HTTPS redirect loops forever — all hostnames break. Check SSL/TLS → Overview in the Cloudflare dashboard before confirming.",
-  'settings.edgeTlsModeFull': 'Full',
-  'settings.edgeTlsModeFullStrict': 'Full (strict)',
+    "After the switch, Worker hostnames resolve directly to this host's public IP address. Universal custom hostnames work, but traffic no longer passes through Cloudflare's protection.",
   'settings.switchEdgeMode': 'Switch edge mode',
   'settings.idleMinutes': 'idle {minutes}m',
   'settings.scaleEnabledHint':
@@ -1394,13 +1388,6 @@ export const en = {
   'settings.scaleDialogTitle': 'Switch scale-to-zero',
   'settings.scaleDialogHeadingEnable': 'Enable tenant scale-to-zero?',
   'settings.scaleDialogHeadingDisable': 'Disable tenant scale-to-zero?',
-  'settings.scaleBodyBefore':
-    'This updates host runtime policy for the local all-in-one cell. The updater rewrites the installation environment, re-renders',
-  'settings.scaleBodyAfter':
-    ', and recreates the worker runtime chain. Tenant traffic sees a brief interruption while the runtime restarts.',
-  'settings.scaleEnabledAfterBefore': 'After enabling, tenants idle for',
-  'settings.scaleEnabledAfterAfter':
-    'hibernate and wake on demand. Durable Objects only sleep when their alarm gate is safe; workflows never sleep.',
   'settings.scaleDisabledAfter':
     'After disabling, tenant workerd processes remain resident even when idle. This removes cold-start wake latency but keeps memory allocated on the cell.',
   'settings.enableScaleToZero': 'Enable scale-to-zero',
@@ -1414,8 +1401,6 @@ export const en = {
   'settings.disabledWord': 'disabled',
   'settings.failedWord': 'failed',
   'settings.interruptedWord': 'interrupted',
-  'settings.typeToConfirmBefore': 'Type',
-  'settings.typeToConfirmAfter': 'to confirm',
   'settings.releaseCheckComplete': 'release check complete',
   'settings.updateStarted': 'update to {version} started',
   'settings.githubAppCreated': 'GitHub App created',
@@ -1453,8 +1438,6 @@ export const en = {
   'd1db.createTableRequired': 'Table name and at least one column are required.',
   'd1db.tableCreated': 'table created',
   'd1db.notFoundTitle': 'Database not found',
-  'd1db.notFoundBefore': 'No D1 database named',
-  'd1db.notFoundAfter': 'on this cell.',
   'd1db.backToD1': '← Back to D1',
   'd1db.eyebrow': 'D1 database',
   'd1db.copyId': 'Copy ID',
@@ -1474,8 +1457,6 @@ export const en = {
   'd1db.errorsCount.one': '{count} error',
   'd1db.errorsCount.other': '{count} errors',
   'd1db.queryLatency24h': 'Query latency (24h)',
-  'd1db.p99Before': 'p99',
-  'd1db.p99After': '· bucket upper bound',
   'd1db.exploreTables': 'Explore tables →',
   'd1db.noUserTables': 'No user tables yet.',
   'd1db.moreCount': '+{count} more',
@@ -1491,7 +1472,6 @@ export const en = {
   'd1db.sql': 'SQL',
   'd1db.running': 'Running…',
   'd1db.runQuery': 'Run query',
-  'd1db.runShortcutBefore': '⌘⏎ to run · separate statements with',
   'd1db.destructive.dialogLabel': 'Confirm destructive SQL',
   'd1db.destructive.title': 'Run destructive SQL?',
   'd1db.destructive.body':
@@ -1671,7 +1651,7 @@ export const en = {
   'r2.testAndRotate': 'Test and rotate',
 
   'queues.title': 'Queues',
-  'queues.subtitle': 'Message queues with at-least-once delivery to worker consumers.',
+  'queues.subtitle': 'Message queues with at-least-once delivery to Worker consumers.',
   'queues.create': 'Create queue',
   'queues.filterPlaceholder': 'Filter…',
   'queues.filterAria': 'Filter',
@@ -1687,7 +1667,6 @@ export const en = {
   'queues.nameHint': 'Lowercase letters, digits and dashes.',
   'queues.createFailed': 'Create failed — the name may already exist in this team.',
   'queues.deleteTitle': 'Delete {name}?',
-  'queues.deleteBody': 'Undelivered messages are lost. This cannot be undone.',
 
   'queues.created': 'queue created',
   'queues.deleted': 'queue deleted',
@@ -1756,7 +1735,7 @@ export const en = {
   'theme.switchToLight': 'Switch to light theme',
   'shell.home': 'OpenFlare home',
   'shell.skipToContent': 'Skip to main content',
-  'workspace.title': 'My workers',
+  'workspace.title': 'My Workers',
   'workspace.teamMembership.title': 'Team membership',
   'workspace.teamMembership.description':
     'Owners can grant existing member logins a role in this team. Instance owners and admins still create accounts and invitations.',
@@ -1811,10 +1790,6 @@ export const en = {
   'metricAlerts.duration.min': '{value} min',
   'metricAlerts.duration.h': '{value} h',
   'metricAlerts.duration.d': '{value} d',
-  'legacyAuth.beforeEnv': 'This console uses deprecated HTTP Basic sign-in (',
-  'legacyAuth.afterEnv':
-    '). It cannot be signed out of or revoked and will be removed in a future release. Unset the variable to switch to session sign-in.',
-
   'jsonEditor.aria': 'JSON variable editor',
   'jsonEditor.edit': 'Edit',
   'jsonEditor.editKey': 'Edit {key}',
@@ -1955,7 +1930,6 @@ export const en = {
   'd1Settings.promote': 'Promote',
   'd1Settings.deleteTitle': 'Delete {name}?',
   'd1Settings.deleteBody': 'All tables and data are dropped on the cell. This cannot be undone.',
-  'd1Settings.typeToConfirm': 'Type {name} to confirm',
   'd1Settings.deleting': 'Deleting…',
   'd1Insights.title': 'Query Insights',
   'd1Insights.subtitle':
@@ -1974,7 +1948,7 @@ export const en = {
   'd1Insights.sortRowsWritten': 'rows written',
   'd1Insights.source': 'Source',
   'd1Insights.sourceAll': 'all',
-  'd1Insights.sourceWorker': 'worker',
+  'd1Insights.sourceWorker': 'Worker',
   'd1Insights.sourceConsole': 'console',
   'd1Insights.sourceMigration': 'migration',
   'd1Insights.sourceInternal': 'internal',
@@ -2147,10 +2121,13 @@ export const en = {
   'd1TimeTravel.restoredToast': 'database {name} restored',
   'd1TimeTravel.restoreQueued': 'restore queued — the cell has not executed it yet',
   'd1TimeTravel.gateOne':
-    'Time travel is unavailable while an operation is pending on this database — a restore discards writes and must never race other work. Pending:',
+    'Time travel is unavailable while an operation is pending on this database — a restore discards writes and must never race other work. Pending: {ops}.',
   'd1TimeTravel.gateMany':
-    'Time travel is unavailable while operations are pending on this database — a restore discards writes and must never race other work. Pending:',
-  'd1TimeTravel.gateSeeMigrations': '— see the {link}',
+    'Time travel is unavailable while operations are pending on this database — a restore discards writes and must never race other work. Pending: {ops}.',
+  'd1TimeTravel.gateOneLink':
+    'Time travel is unavailable while an operation is pending on this database — a restore discards writes and must never race other work. Pending: {ops} — see the {link}.',
+  'd1TimeTravel.gateManyLink':
+    'Time travel is unavailable while operations are pending on this database — a restore discards writes and must never race other work. Pending: {ops} — see the {link}.',
   'd1TimeTravel.migrationsTab': 'migrations tab',
   'd1TimeTravel.currentBookmark': 'Current bookmark',
   'd1TimeTravel.currentBookmarkHint':
@@ -2312,7 +2289,7 @@ export const en = {
 
   'secretReferences.aria': 'Worker references',
   'secretReferences.title': 'Worker references',
-  'secretReferences.empty': 'No saved or selected worker versions reference this secret.',
+  'secretReferences.empty': 'No saved or selected Worker versions reference this secret.',
   'secretReferences.worker': 'Worker',
   'secretReferences.reference': 'Reference',
   'secretReferences.versions': 'Versions',
@@ -2323,8 +2300,6 @@ export const en = {
   'r2Stats.aria': 'Bucket statistics',
   'r2Stats.title': 'Bucket statistics',
   'r2Stats.scan': 'Scan bucket',
-  'r2Stats.atLeast': 'at least ',
-  'r2Stats.objects': 'objects',
   'r2Stats.stale': 'Stale',
   'r2Stats.noSample': 'No sample yet',
   'r2Stats.outdated': 'Objects changed since this sample — scan the bucket to update it.',
@@ -2400,7 +2375,6 @@ export const en = {
   'resourceHistory.loading': 'Loading history…',
   'resourceHistory.noSample': 'No sample',
   'resourceHistory.unavailable': 'Unavailable',
-  'resourceHistory.partialSuffix': ' · partial',
   'resourceHistory.lastSample': 'Last sample · {time}',
   'resourceHistory.chartAria': '{metric} history',
   'resourceHistory.interactiveAria': '{metric} history. Interactive chart values.',
@@ -2430,9 +2404,9 @@ export const en = {
   'gitBuild.settingsSubtitle': 'Injected into new builds only',
   'gitBuild.savedForNewBuilds': 'Saved for new builds',
   'gitBuild.conflictKeptEdits':
-    'The latest revision has been loaded and your edits were kept — review them, then save again to apply them on top of the latest version.',
+    '{message} The latest revision has been loaded and your edits were kept — review them, then save again to apply them on top of the latest version.',
   'gitBuild.conflictRefreshFailed':
-    'The latest revision could not be loaded. Reload to load it before saving again.',
+    '{message} The latest revision could not be loaded. Reload to load it before saving again.',
   'gitBuild.saveSettings': 'Save build settings',
   'gitBuild.confirmReloadDiscard': 'Reload build variables and discard the unsaved changes?',
   'gitBuild.variableNameAria': 'Build variable name',
@@ -2693,7 +2667,7 @@ export const en = {
   'envVars.secretsSavedCount': '{count} secrets saved',
 
   'workerVariables.runtimeTitle': 'Runtime variables',
-  'workerVariables.runtimeDescription': 'Available to the worker as env at runtime.',
+  'workerVariables.runtimeDescription': 'Available to the Worker as env at runtime.',
   'workerVariables.deployOverwriteNotice':
     'The next CLI deploy replaces plain variables with the vars in the project config (keep_vars is ignored); secrets are kept.',
   'workerVariables.buildTitle': 'Build variables',
@@ -2730,7 +2704,7 @@ export const en = {
   'memberWorker.publishedRevision': 'Published revision {revision}',
   'memberWorker.activityLoadFailed': 'Could not load activity — try Refresh.',
   'memberWorker.sourceLoadFailed':
-    'Could not load the source — try opening the source editor again. If it keeps failing, check the worker’s cell is reachable, then escalate with the detail below.',
+    'Could not load the source — try opening the source editor again. If it keeps failing, check the Worker’s cell is reachable, then escalate with the detail below.',
   'memberWorker.publishFailed':
     'Publish failed — your edits are kept. Fix the error and publish again, or re-open the source editor to reload the active version.',
 
@@ -2811,7 +2785,7 @@ export const en = {
   'workerDependencies.subtitle': 'Cross-Worker bindings in both directions',
   'workerDependencies.loading': 'Loading dependencies…',
   'workerDependencies.empty':
-    'No cross-Worker references. References appear when service, Durable Object or workflow bindings to other workers are configured.',
+    'No cross-Worker references. References appear when service, Durable Object or workflow bindings to other Workers are configured.',
   'workerDependencies.relationship': 'Relationship',
   'workerDependencies.type': 'Type',
   'workerDependencies.binding': 'Binding',
@@ -2921,7 +2895,7 @@ export const en = {
   'workerContainerClass.loading': 'Loading container…',
   'workerContainerClass.loadFailed': 'Could not load this container class — try again.',
   'workerContainerClass.notFound': 'Container not found',
-  'workerContainerClass.noLongerDeclares': 'The active version of this worker no longer declares',
+  'workerContainerClass.noLongerDeclares': 'The active version of this Worker no longer declares',
   'workerContainerClass.asContainer': 'as a container.',
   'workerContainerClass.instanceType': 'Instance type',
   'workerContainerClass.perObject': 'per object',
@@ -2984,6 +2958,7 @@ export const en = {
   'deployHook.environmentHint':
     'Optional when only one resource uses this name; required when several environments share it.',
   'deployHook.environmentInvalid': 'Use a lowercase slug (letters, digits, hyphens).',
+  'deployHook.buildAria': '{latest} / {current}',
   'deployHook.buildLatest': 'Latest',
   'deployHook.buildCurrent': 'Current',
   'deployHook.buildHintLatest':
@@ -3132,7 +3107,7 @@ export const en = {
   'stepUpPolicy.saved': 'Step-up policy saved.',
   'stepUpPolicy.custom': 'Custom',
   'stepUpPolicy.presetNote':
-    'A preset resets every action below. The console asks for a passkey, an authenticator code or a recovery code when a protected action needs it. The admin token, API keys, worker tokens and MCP clients are not asked: issuing each of them is itself protected.',
+    'A preset resets every action below. The console asks for a passkey, an authenticator code or a recovery code when a protected action needs it. The admin token, API keys, Worker tokens and MCP clients are not asked: issuing each of them is itself protected.',
   'stepUpPolicy.confirmPreset': 'Confirm preset',
   'stepUpPolicy.applyPreset': 'Apply {preset} preset',
   'stepUpPolicy.graceMinutes': 'Grace minutes',
@@ -3285,14 +3260,14 @@ export const en = {
   'workspace.subtitle':
     'Workers your membership grants access to, with recent activity and team usage.',
   'workspace.workerSelect': 'Worker',
-  'workspace.refreshWorkers': 'Refresh workers',
-  'workspace.noWorkers': 'No assigned workers',
+  'workspace.refreshWorkers': 'Refresh Workers',
+  'workspace.noWorkers': 'No assigned Workers',
   'workspace.noWorkersHint':
-    'A team owner or admin grants worker access by assigning your account a worker role. Contact them directly, then refresh this page.',
+    'A team owner or admin grants Worker access by assigning your account a Worker role. Contact them directly, then refresh this page.',
   'workspace.teamUsage': 'Team usage',
   'workspace.usageTeam': 'Usage team',
-  'topbar.loadingWorkers': 'Loading workers…',
-  'topbar.workersLoadFailed': "Couldn't load workers — pages are still available.",
+  'topbar.loadingWorkers': 'Loading Workers…',
+  'topbar.workersLoadFailed': "Couldn't load Workers — pages are still available.",
   'settings.gitConnectionUpdated': 'git connection updated',
   'settings.gitConnectionCreated': 'git connection created',
   'settings.state.updating': 'updating to {version}',
@@ -3318,7 +3293,7 @@ export const en = {
   'settings.step.pull': 'downloading images',
   'settings.step.control': 'updating the control plane',
   'settings.step.edge': 'updating edge router (requests held)',
-  'settings.step.runtime': 'updating worker runtime (requests held)',
+  'settings.step.runtime': 'updating Worker runtime (requests held)',
   'settings.step.console': 'updating console',
   'settings.step.verify': 'verifying the release',
   'settings.step.rollback': 'rolling back to the previous release',
@@ -3352,7 +3327,7 @@ export const en = {
   'workerGitDeploy.noActiveInstallations': 'No active installations',
   'workerGitDeploy.manageInstallations': 'Manage installations',
   'workerGitDeploy.connectHelp':
-    'Connect a repository to build and deploy this worker on every push.',
+    'Connect a repository to build and deploy this Worker on every push.',
   'workerGitDeploy.latestDeployment': 'Latest deployment',
   'workerGitDeploy.buildHistory': 'Build history',
   'workerGitDeploy.commit': 'Commit',
@@ -3516,7 +3491,7 @@ export const en = {
   'logsExplorer.requestBody.maskedSummaryOne': '{count} value masked ({names})',
   'logsExplorer.requestBody.maskedSummaryMore': '{count} values masked ({names}, +{more} more)',
   'logsExplorer.requestBody.maskedSummaryOneMore': '{count} value masked ({names}, +{more} more)',
-  'logsExplorer.requestBody.disabled': 'Request body capture is disabled for this worker.',
+  'logsExplorer.requestBody.disabled': 'Request body capture is disabled for this Worker.',
   'logsExplorer.requestBody.tooLarge': 'Request body was too large to capture.',
   'logsExplorer.requestBody.tooLargeSize': 'Request body was too large to capture ({size} bytes).',
   'logsExplorer.requestBody.unsupportedContentType':
@@ -3526,14 +3501,14 @@ export const en = {
   'logsExplorer.requestBody.readTimeout': 'Request body capture timed out while reading.',
   'logsExplorer.requestBody.notCaptured': 'Request body was not captured.',
   'logsExplorer.privacyHint':
-    'URL query values are redacted and request headers are limited to a fixed allowlist before storage. Request bodies are only stored when the worker enables masked capture; sensitive values are replaced with [REDACTED] before storage.',
+    'URL query values are redacted and request headers are limited to a fixed allowlist before storage. Request bodies are only stored when the Worker enables masked capture; sensitive values are replaced with [REDACTED] before storage.',
   'logsExplorer.ipHint':
-    'IP and country require [ingress.clientIp] in the cell configuration; values may be privacy-truncated by the plane.',
+    'IP and country are available only when this installation enables client IP capture.',
   'logsExplorer.meta.ip': 'IP {value}',
   'logsExplorer.meta.country': 'country {value}',
   'logsExplorer.meta.asn': 'ASN {value}',
-  'logsExplorer.meta.cpu': 'CPU {value} ms',
-  'logsExplorer.meta.wall': 'wall {value} ms',
+  'logsExplorer.meta.cpu': 'CPU {duration}',
+  'logsExplorer.meta.wall': 'wall {duration}',
   'logsExplorer.meta.version': 'version {value}',
   'logsExplorer.maskKind.token': 'token',
   'logsExplorer.maskKind.awsKey': 'AWS key',
@@ -3556,9 +3531,6 @@ export const en = {
   'hosts.loadFailed':
     'Could not load host metrics. Check the cell or plane is reachable, then retry.',
   'hosts.lastKnown': 'Showing last known data.',
-  'hosts.emptyBefore':
-    'No host samples yet. Cells report host metrics every minute; the plane host only when',
-  'hosts.emptyAfter': '.',
   'hosts.memory': 'Memory',
   'hosts.disk': 'disk',
   'hosts.diskPerMount': 'Disk (per mount)',
@@ -3569,7 +3541,7 @@ export const en = {
   'doList.title': 'Durable Objects',
   'doList.subtitle': 'Declare and migrate classes in Worker settings.',
   'doList.alarms': 'Alarms',
-  'doList.deployViaWorker': 'Deploy via a worker',
+  'doList.deployViaWorker': 'Deploy via a Worker',
   'doList.classes': 'Classes',
   'doList.instances': 'Instances',
   'doList.storage': 'Storage',
@@ -3579,7 +3551,7 @@ export const en = {
   'doList.partial': 'partial ({reported} of {total} classes)',
   'doList.reportedDirsOnly': 'reported class dirs only',
   'doList.allDeclaredDirs': 'all declared class dirs',
-  'doList.filterPlaceholder': 'Filter by class or worker…',
+  'doList.filterPlaceholder': 'Filter by class or Worker…',
   'doList.filterAria': 'Filter classes',
   'doList.filteredCount': '{filtered} of {total}',
   'doList.class': 'Class',
@@ -3597,11 +3569,9 @@ export const en = {
   'doList.statsLimit': 'Stats shown for the first {count} classes.',
 
   'doClass.eyebrow': 'Storage & Databases · Durable Objects',
-  'doClass.subtitleBefore': "One storage dir per object id under the declaring worker's",
-  'doClass.subtitleAfter': 'class dir.',
   'doClass.workersBindings': '{workers} · {bindings}.',
-  'doClass.workerCount.one': '{count} worker',
-  'doClass.workerCount.other': '{count} workers',
+  'doClass.workerCount.one': '{count} Worker',
+  'doClass.workerCount.other': '{count} Workers',
   'doClass.bindingCount.one': '{count} binding',
   'doClass.bindingCount.other': '{count} bindings',
   'doClass.autoRefreshTitle': 'Reload stats, instances and alarms every 30 s',
@@ -3610,7 +3580,6 @@ export const en = {
   'doClass.allClasses': 'All classes',
   'doClass.ambiguous':
     '{className} is declared by {count} Workers; the numbers below add them up. Pick one:',
-  'doClass.inactiveSuffix': ' (inactive)',
   'doClass.workerInactive':
     'Worker inactive: the declaring Worker is paused or has no deployed version. Stored objects are kept, but the class serves no requests until the Worker is deployed and active again.',
   'doClass.truncatedList': 'truncated list',
@@ -3618,7 +3587,7 @@ export const en = {
   'doClass.storageFoot': 'main files + wal sidecars',
   'doClass.sampledFoot': 'runtime collection interval',
   'doClass.declaredBy': 'Declared by',
-  'doClass.pickWorker': 'pick a worker',
+  'doClass.pickWorker': 'pick a Worker',
   'doClass.uniqueKey': 'Unique key',
   'doClass.copyUniqueKey': 'Copy unique key {id}',
   'doClass.copy': 'copy',
@@ -3738,17 +3707,9 @@ export const en = {
   'audit.requestEvent': 'request {request} · event {id}',
   'apps.compute': 'Compute',
   'apps.title': 'Apps',
-  'apps.subtitleBefore':
-    'Apps run as long-lived services with their own domains, variables and volumes. Containers a worker declares with',
-  'apps.subtitleAfter': "are on that worker's Containers tab.",
   'apps.registryCredentials': 'Registry credentials',
   'apps.newApp': 'New app',
-  'apps.unavailableTitle': 'Apps are not available on this cell',
-  'apps.unavailableBefore': 'Cell',
-  'apps.unavailableMiddle': 'does not run standalone apps.',
-  'apps.unavailableAfter': 'can still declare containers with',
-  'apps.unavailableEnd': '.',
-  'apps.workersLink': 'Workers',
+  'apps.unavailableTitle': 'Apps are not enabled on this cell',
   'apps.unsupportedTitle': 'This control plane does not list apps yet',
   'apps.unsupportedBody': 'Apps will appear here once the plane is updated.',
   'apps.emptyTitle': 'No apps yet',
@@ -3784,7 +3745,7 @@ export const en = {
   'worker.analytics.seriesIn': 'In',
   'worker.analytics.seriesVisitors': 'Visitors',
   'worker.analytics.emptyNoHostname':
-    'This worker has no verified hostname. Analytics starts once a domain is attached and receiving traffic.',
+    'This Worker has no verified hostname. Analytics starts once a domain is attached and receiving traffic.',
   'worker.analytics.loading': 'Loading traffic analytics…',
   'worker.analytics.lastRange': '{hostname} · last {range}',
   'worker.analytics.approximate': 'approximate',
@@ -3822,13 +3783,7 @@ export const en = {
 
   'worker.containers.loading': 'Loading containers…',
   'worker.containers.notEnabledTitle': 'Containers are not enabled on this cell',
-  'worker.containers.notEnabledBefore': 'Cell',
-  'worker.containers.notEnabledAfter':
-    'does not report the containers capability, so container classes declared by this worker do not run here.',
   'worker.containers.noContainersTitle': 'No containers declared',
-  'worker.containers.noContainersBefore':
-    'The active version of this worker declares no container classes. Add a',
-  'worker.containers.noContainersAfter': 'block to its wrangler config and deploy it.',
   'worker.containers.classAria': 'Container class',
 
   'worker.cron.title': 'Cron triggers',
@@ -3853,9 +3808,6 @@ export const en = {
   'worker.cron.nextRunUnknown': 'unknown',
   'worker.cron.viewRuns': 'View runs →',
   'worker.cron.viewInLogsLink': 'view in logs →',
-  'worker.cron.adhocBefore': 'Test',
-  'worker.cron.adhocAfter':
-    'once with any expression — a manual run never consumes or blocks the automatic schedule.',
   'worker.cron.adhocAria': 'Test cron expression',
   'worker.cron.expressionPlaceholder': 'cron expression, e.g. */5 * * * *',
   'worker.cron.runExpression': 'Run expression',
@@ -3902,9 +3854,6 @@ export const en = {
   'worker.hostnames.connectTitle': 'Connect {hostname}',
   'worker.hostnames.challengeExpired': 'Challenge expired',
   'worker.hostnames.awaitingDns': 'Awaiting DNS',
-  'worker.hostnames.dnsLeadBefore': 'Add these records at your DNS provider, then press',
-  'worker.hostnames.dnsLeadAfter':
-    '. Records usually propagate within minutes; some providers take up to an hour.',
   'worker.hostnames.preemption':
     'Another unverified claim for this hostname is pending. This is your competing challenge; the first claimant to prove the TXT record becomes verified.',
   'worker.hostnames.dcChecking': 'Checking for one-click DNS setup…',
@@ -3919,18 +3868,9 @@ export const en = {
   'worker.hostnames.provesOwnership': 'Proves you own the domain.',
   'worker.hostnames.validUntil': 'Valid until {date}.',
   'worker.hostnames.enableManagedFirst': 'Enable the managed hostname first',
-  'worker.hostnames.routesTraffic': 'Routes traffic to this worker once verified.',
-  'worker.hostnames.note1Before':
-    'Enter Name relative to your zone if your provider appends it (e.g.',
-  'worker.hostnames.note1For': 'for',
-  'worker.hostnames.note1End': ').',
+  'worker.hostnames.routesTraffic': 'Routes traffic to this Worker once verified.',
   'worker.hostnames.note2':
     "Apex domains can't use CNAME — use ALIAS / ANAME / CNAME flattening, or attach a subdomain.",
-  'worker.hostnames.note3Before': 'Behind Cloudflare? Set the CNAME to',
-  'worker.hostnames.dnsOnly': 'DNS only',
-  'worker.hostnames.note3After': '(grey cloud) so TLS terminates here.',
-  'worker.hostnames.note4Before': 'Challenge expired? Press',
-  'worker.hostnames.note4After': 'and update the TXT value.',
   'worker.hostnames.verifyDns': 'Verify DNS',
   'worker.hostnames.refreshChallenge': 'Refresh challenge',
   'worker.hostnames.notAttached': 'Not attached',
@@ -3940,7 +3880,6 @@ export const en = {
   'worker.hostnames.tls.pending': 'TLS pending',
   'worker.hostnames.tls.failed': 'TLS failed',
   'worker.hostnames.tls.certExpires': 'cert expires {date}',
-  'worker.hostnames.tls.renewalOverdueSuffix': ' — renewal appears overdue',
   'worker.hostnames.tls.hint.renewalOverdue':
     'Automatic renewal should have completed by now — check the edge’s ACME state and logs.',
   'worker.hostnames.tls.hint.dnsPending':
@@ -4068,6 +4007,8 @@ export const en = {
   'hyperdrive.open': 'Open',
   'hyperdrive.editConnection': 'Edit connection',
   'hyperdrive.deleteTitle': 'Delete {name}?',
+  'hyperdrive.deleteBody':
+    'The connection configuration and stored credentials are removed. This cannot be undone.',
   'appUpload.oversize':
     'This project packs to {size}, over the {limit} upload limit. Nothing was uploaded. Remove large files (the packed size counts files after .dockerignore), or run `{command}` from a terminal to deploy a larger project.',
   'appUpload.archiveUnsupported': 'Drop a project folder, a .zip or a .tar.gz archive.',
@@ -4082,7 +4023,7 @@ export const en = {
   'appUpload.deploymentMissing': 'the deployment is not in the deployments list yet',
   'appUpload.pollFailed':
     'Could not refresh the build status ({reason}). Showing the last known status.',
-  'appUpload.pollFailures': '({count} consecutive failures)',
+  'appUpload.pollFailures': '{message} ({count} consecutive failures)',
   'appUpload.refusedTooLarge':
     'The control plane refused this build context as too large. Remove large files or run `{command}` from a terminal.',
   'appUpload.buildsDisabled':
@@ -4259,11 +4200,12 @@ export const en = {
     'Resetting replaces every unsaved edit (image, ports, replicas and health check) with the stored spec. This cannot be undone.',
   'appSettings.deleteTitle': 'Delete {name}?',
   'appSettings.deleteBody':
-    'The app, its deployments, domains, variables and secrets are removed. This cannot be undone.',
+    'The app, its deployments, domains, variables and secrets are removed. Volumes and their data are kept. This cannot be undone.',
+  'appSettings.deletePurgeBody':
+    'The app, its deployments, domains, variables and secrets are removed. Volumes and their data are permanently erased. This cannot be undone.',
   'appSettings.purgeVolumesAria': 'Also purge volumes',
   'appSettings.purgeVolumesLabel': 'Also {purge} — their data is erased permanently',
   'appSettings.purgeVolumes': 'purge volumes',
-  'appSettings.typeToConfirm': 'Type {name} to confirm',
   'appSettings.confirmNameAria': 'Confirm app name',
   'appSettings.deleteAndPurge': 'Delete and purge',
   'registryCredentials.nameInvalid':
@@ -4279,7 +4221,7 @@ export const en = {
   'registryCredentials.savedToast': 'Credential saved',
   'registryCredentials.rotatedToast': 'Password rotated — cells pick up the new revision',
   'registryCredentials.deletedToast': 'Credential deleted',
-  'registryCredentials.usedByWorker': 'worker {name}',
+  'registryCredentials.usedByWorker': 'Worker {name}',
   'registryCredentials.subtitle':
     'Pull private images. A credential only authorizes images under its registry and repository prefix, and only for containers of its own team.',
   'registryCredentials.teamsError': 'Team list could not be loaded — it may be incomplete: {error}',
@@ -4321,8 +4263,6 @@ export const en = {
   'appDeployments.checkingAccess': 'Checking write access…',
   'appDeployments.buildSettingsError': 'Could not load image build settings: {error}',
   'appDeployments.checkingBuilds': 'Checking image build availability…',
-  'appDeployments.buildsDisabled':
-    'Image builds are disabled on this control plane ({flag}), so upload deployments are refused.',
   'appDeployments.subtitle': 'each spec change creates one; roll back to redeploy an earlier spec',
   'appDeployments.deployment': 'Deployment',
   'appDeployments.causeHeader': 'Cause',
@@ -4417,19 +4357,9 @@ export const en = {
   'gitConnections.secretBodyWithPath':
     'This value is shown exactly once. Save it as the webhook secret for {path} in the forge before closing this dialog.',
   'gitConnections.savedIt': 'I saved it',
-  'hyperdrive.deleteBoundBody':
-    "This config can't be deleted while Worker versions bind it. Remove the binding from {target} (including older versions) first:",
-  'hyperdrive.thisWorker': 'this Worker',
-  'hyperdrive.theseWorkers': 'these {count} Workers',
-  'hyperdrive.activeVersion': 'active version',
   'hyperdrive.active': 'active',
   'hyperdrive.detail.binding': 'Binding',
   'hyperdrive.olderVersion': 'older version',
-  'hyperdrive.noWorkerBinds': 'No Worker binds this config.',
-  'hyperdrive.boundWorkersUnknown':
-    'Bound Workers unknown ({error}) — the delete is refused if any Worker version still binds this config.',
-  'hyperdrive.checkingBoundWorkers': 'Checking bound Workers…',
-  'hyperdrive.cannotUndo': 'This cannot be undone.',
   'hyperdrive.connection.title': 'Edit connection · {name}',
   'hyperdrive.connection.pasteLabel': 'Paste a connection URL (optional)',
   'hyperdrive.connection.error.notPostgresUrl':
@@ -4455,12 +4385,8 @@ export const en = {
   'hyperdrive.connection.keepEditing': 'Keep editing',
 
   'hyperdrive.detail.noCellSelected': 'No cell selected',
-  'hyperdrive.detail.noCellBodyBefore':
-    'Hyperdrive configs live on a cell — select or add a cell to view',
   'hyperdrive.detail.back': '← Back to Hyperdrive',
   'hyperdrive.detail.notFoundTitle': 'Config not found',
-  'hyperdrive.detail.notFoundBodyBefore': 'No Hyperdrive config named',
-  'hyperdrive.detail.notFoundBodyAfter': 'on this cell.',
   'hyperdrive.detail.cacheFoot': 'recorded, not yet enforced',
   'hyperdrive.detail.eyebrow': 'Hyperdrive config',
   'hyperdrive.detail.teamWord': 'team',
@@ -4470,7 +4396,7 @@ export const en = {
   'hyperdrive.detail.setConnection': 'Set connection',
   'hyperdrive.detail.credentialFoot': 'write-only, delivered to the cell',
   'hyperdrive.detail.caching': 'Caching',
-  'hyperdrive.detail.boundWorkers': 'Bound workers',
+  'hyperdrive.detail.boundWorkers': 'Bound Workers',
   'hyperdrive.detail.activeOnVersion': '{count} on active version',
   'hyperdrive.detail.loading': 'loading',
   'hyperdrive.detail.cellFoot': 'cell {cell}',
@@ -4479,7 +4405,6 @@ export const en = {
   'hyperdrive.detail.scheme': 'Scheme',
   'hyperdrive.detail.host': 'Host',
   'hyperdrive.detail.port': 'Port',
-  'hyperdrive.detail.defaultSuffix': '(default)',
   'hyperdrive.detail.database': 'Database',
   'hyperdrive.detail.sslMode': 'SSL mode',
   'hyperdrive.detail.sslNotSet': 'not set',
@@ -4488,19 +4413,11 @@ export const en = {
   'hyperdrive.detail.credentialsStored': 'Stored encrypted — never shown again.',
   'hyperdrive.detail.credentialsNotSet': 'Not set.',
   'hyperdrive.detail.connectTitle': 'Connect a Worker',
-  'hyperdrive.detail.connectBefore': 'Add the binding to your Wrangler config and deploy with the',
-  'hyperdrive.detail.connectMiddle': 'CLI —',
-  'hyperdrive.detail.connectAfter': 'names this config. Then read',
-  'hyperdrive.detail.connectEnd': 'with any Postgres driver.',
   'hyperdrive.detail.deployStarterHint':
     'Or deploy a starter Worker with this binding already attached.',
   'hyperdrive.detail.deployToWorker': 'Deploy to Worker',
   'hyperdrive.detail.noBoundWorkers': 'No Worker version binds this config yet.',
   'hyperdrive.detail.deployTitle': 'Deploy to Worker · {name}',
-  'hyperdrive.detail.deployHintBefore': 'Creates a new Worker in team',
-  'hyperdrive.detail.deployHintMiddle': 'bound as',
-  'hyperdrive.detail.deployHintAfter': ', with a starter that runs',
-  'hyperdrive.detail.deployHintEnd': '. If the deploy fails, the new Worker is removed again.',
   'hyperdrive.detail.rotateTitle': 'Rotate password · {name}',
   'hyperdrive.detail.newPassword': 'New password',
   'hyperdrive.detail.rotateHint':
@@ -4520,8 +4437,6 @@ export const en = {
   'hyperdrive.detail.error.severalTeams':
     'Several teams have a config with this name — open it from the list.',
 
-  'workflows.subtitleBefore': 'Durable multi-step runs declared with',
-  'workflows.subtitleAfter': '. Each step is checkpointed; failed steps retry with backoff.',
   'workflows.create': 'Create workflow',
   'workflows.instances': 'Instances',
   'workflows.ops': 'Ops',
@@ -4530,7 +4445,7 @@ export const en = {
   'workflows.noStatusIndex': 'the engine has no status index yet',
   'workflows.onDisk': 'on disk',
   'workflows.pendingSuffix': 'pending',
-  'workflows.filterPlaceholder': 'Filter by workflow, class or worker…',
+  'workflows.filterPlaceholder': 'Filter by workflow, class or Worker…',
   'workflows.filterAria': 'Filter workflows',
   'workflows.table.workflow': 'Workflow',
   'workflows.table.class': 'Class',
@@ -4564,9 +4479,9 @@ export const en = {
   'workflows.deleteBody':
     'This removes the workflow declaration and its management operations. This cannot be undone.',
   'workflows.deleteConflictRefreshed':
-    'The latest version has been loaded — review it, then delete again only if you still want to remove this workflow.',
+    '{message} The latest version has been loaded — review it, then delete again only if you still want to remove this workflow.',
   'workflows.deleteConflictRefreshFailed':
-    'The latest list could not be loaded. Deleting again retries loading it, or cancel and reopen the dialog.',
+    '{message} The latest list could not be loaded. Deleting again retries loading it, or cancel and reopen the dialog.',
   'workflows.deleteGoneNotice':
     'That workflow is no longer in the list, so there is nothing to delete.',
 
@@ -4576,7 +4491,7 @@ export const en = {
   'workflowDetail.classWord': 'class',
   'workflowDetail.admissionMode': 'admission',
   'workflowDetail.queueDepthLimit': 'queue depth',
-  'workflowDetail.workerWord': 'worker',
+  'workflowDetail.workerWord': 'Worker',
   'workflowDetail.newInstance': 'New instance',
   'workflowDetail.recentlyObserved': 'Recently observed instances',
   'workflowDetail.statusAria': 'Last observed status',
@@ -4650,8 +4565,6 @@ export const en = {
   'workflowDetail.verb.resume': 'resume',
   'workflowDetail.verb.restart': 'restart',
   'workflowDetail.verb.terminate': 'terminate',
-  'workflowDetail.notFoundBodyBefore': 'No workflow named',
-  'workflowDetail.notFoundBodyAfter': 'on this cell.',
   'workflowDetail.noCell': 'No cell selected — select a cell to load this workflow.',
   'workflowDetail.loadFailed': 'Could not load this workflow',
 
@@ -4671,7 +4584,6 @@ export const en = {
   'notifications.type': 'Type',
   'notifications.typeAria': 'Channel type',
   'notifications.email': 'Email',
-  'notifications.emailNotConfiguredSuffix': ' (SMTP not configured)',
   'notifications.urlLabel': 'URL (https)',
   'notifications.recipientsLabel': 'Recipients (comma separated)',
   'notifications.events': 'Events',
@@ -4681,8 +4593,7 @@ export const en = {
   'notifications.createChannel': 'Create channel',
   'notifications.channelCreated': 'Channel created',
   'notifications.channelEnabled': '{name} enabled',
-  'notifications.channelDisabled': '{name} disabled',
-  'notifications.disabledSuffix': ' · disabled',
+  'notifications.channelDisabled': '{channel} · disabled',
   'notifications.testDelivered': 'Test delivered to {name}',
   'notifications.testFailed': 'Test failed: {detail}',
   'notifications.secretRotated': 'Signing secret rotated',
@@ -4724,13 +4635,8 @@ export const en = {
   'audit.exportCsv': 'Export CSV',
   'audit.exportJson': 'Export JSON',
   'backups.infrastructure': 'Infrastructure',
-  'backups.systemIntroBefore':
-    'Control-plane restore points: the postgres database, worker bundle/asset stores, and the installer state (secrets and configuration). Scheduled with retention pruning; an automatic snapshot also precedes every console-driven update. Restore with',
-  'backups.systemIntroAfter': 'and the artifact digest below.',
   'backups.destinationsIntro':
     'S3-compatible buckets that hold offsite copies. System backups upload to every enabled destination; app volume backups need one to upload to.',
-  'backups.appsIntroBefore':
-    'Application data: container volumes archived on their cell, encrypted with age and uploaded to an S3 destination. Restore is staged: prepare into a temporary volume, then apply explicitly, with script',
   'backups.backUpNow': 'Back up now',
   'backups.offsiteDestinations': 'Offsite destinations',
   'backups.secretKeysHint':
@@ -4752,12 +4658,6 @@ export const en = {
   'backups.noDestinations':
     "No offsite destinations — backups exist only on this machine's backup volume.",
   'backups.notEncryptedTitle': 'Backups are not encrypted',
-  'backups.plaintextWarningBefore': 'Each archive contains',
-  'backups.plaintextWarningMiddle':
-    ', the signing secret and every stored credential, so anyone who reads a backup file or its offsite bucket can decrypt all secrets. Generate a key pair offline with',
-  'backups.plaintextWarningRecipient': ', set the public key as',
-  'backups.plaintextWarningAfter': 'and keep the private key off this host —',
-  'backups.plaintextWarningEnd': 'needs it to restore.',
   'backups.retainedPlaintextOne':
     'New backups are encrypted, but {count} older artifact is still plaintext and holds every secret. Delete it here (and any offsite copies) unless you need it for a restore.',
   'backups.retainedPlaintextMany':
@@ -4852,15 +4752,11 @@ export const en = {
   'appsNew.selectCellTeamCompose': 'Select a cell and team before reviewing a compose file.',
   'appsNew.buildAvailabilityLoadFailed': 'Image build availability could not be loaded: {error}',
   'appsNew.checkingBuildAvailability': 'Checking image build availability…',
-  'appsNew.buildsDisabled': 'Image builds are disabled on this control plane ({flag}).',
-  'appsNew.uploadBuildsDisabled':
-    'Image builds are disabled on this control plane ({flag}). Use {command} once an operator enables builds.',
-  'appsNew.githubBuildsDisabled': 'GitHub imports are refused until an operator enables builds.',
-  'appsNew.operatorEnableBuilds': 'Operator command:',
-  'appsNew.buildsDocsLink': 'Image build setup docs',
+  'appsNew.githubBuildsDisabled': 'GitHub imports are unavailable until image builds are enabled.',
   'appsNew.uploadDropHint':
     'Drop a project folder, a {zip} or a {tarGz}: the console packs the build context, uploads it with progress and shows the build logs.',
   'appsNew.uploadsClosedUntilKnown': 'Uploads stay closed until availability is known.',
+  'appsNew.uploadRunsAgainst': 'Runs against cell {cell} and team {team}.',
   'appsNew.openUploadPanel': 'Open the upload panel',
   'appsNew.createdHeading': '{name} created',
   'appsNew.deploying': 'deploying',
@@ -4902,7 +4798,6 @@ export const en = {
   'appsNew.templateSettings': '{name} settings',
   'appsNew.templateAppNameAria': 'Template app name',
   'appsNew.internalConnectHint': 'Other services connect to {address}.',
-  'appsNew.defaultSuffix': ' (default)',
   'appsNew.imageVersionHint':
     'Image {image} — the latest {major}.x at deploy time. Minor updates stay within {major}; a new major needs a new app and a dump/restore.',
   'appsNew.database': 'Database',
@@ -5136,7 +5031,7 @@ export const en = {
   'workerRelatedContainers.loadError': 'Could not load related containers: {error}',
   'workerRelatedContainers.allApps': 'all apps →',
   'workerRelatedContainers.kindApp': 'app',
-  'workerRelatedContainers.kindWorker': 'worker',
+  'workerRelatedContainers.kindWorker': 'Worker',
   'workerVersionDiff.from': 'From',
   'workerVersionDiff.to': 'To',
   'workerVersionDiff.empty': 'No configuration or bundle changes',
@@ -5190,7 +5085,7 @@ export const en = {
   'versionDiff.field.observability': 'Observability',
   'versionDiff.field.cache': 'Cache',
   'versionDiff.field.assetsRouting': 'Static assets',
-  'versionDiff.field.assetsRunWorkerFirst': 'Static assets: run worker first',
+  'versionDiff.field.assetsRunWorkerFirst': 'Static assets: run Worker first',
   'versionDiff.field.assetsBasePath': 'Static assets: base path',
   'versionDiff.field.exportedClassNames': 'Exported classes',
   'workerModules.title': 'Manage modules',
@@ -5227,11 +5122,10 @@ export const en = {
   'workerObservability.captureLabel': 'Record masked request bodies in logs',
   'workerObservability.captureNote':
     'Off by default. When on, a masked copy of POST/PUT/PATCH/DELETE bodies (JSON, form and text, up to the size bound below) is stored on the invocation record with sensitive values replaced by {redacted}.',
-  'workerObservability.instanceOff':
-    'Request body capture is turned off for this instance by the operator ({setting}), so it cannot be enabled here.',
+  'workerObservability.instanceOff': 'Request body capture is turned off for this instance.',
   'workerObservability.confirmAria': 'Confirm request body capture',
   'workerObservability.confirmBody':
-    'Enable request body capture for this worker? Masked request bodies will be stored in the logs for {retention}. Sensitive values are replaced with {redacted} before storage, but the rest of each body is stored as it was sent.',
+    'Enable request body capture for this Worker? Masked request bodies will be stored in the logs for {retention}. Sensitive values are replaced with {redacted} before storage, but the rest of each body is stored as it was sent.',
   'workerObservability.enableCapture': 'Enable capture',
   'workerObservability.maxBytesLabel': 'Max captured body bytes (blank = {fallback}, up to {max})',
   'workerObservability.maxBytesAria': 'Request body max bytes',
@@ -5288,7 +5182,6 @@ export const en = {
   'workerVersionSettings.availableFlags': 'Available compatibility flags',
   'workerVersionSettings.chooseFlag': 'Choose flag',
   'workerVersionSettings.noMatchingFlags': 'No matching flags',
-  'workerVersionSettings.conflictsWith': ' · conflicts with {flag}',
   'workerVersionSettings.addFlag': 'Add flag',
   'workerVersionSettings.discardInvalid': 'Discard invalid edit',
   'cronTriggers.title': 'Cron triggers',
@@ -5366,20 +5259,20 @@ export const en = {
   'workflowSettings.titleEdit': 'Edit workflow',
   'workflowSettings.titleCreate': 'Create workflow',
   'workflowSettings.loadWorkersFailed':
-    'Could not load workers — use Retry to load the list again. {message}',
+    'Could not load Workers — use Retry to load the list again. {message}',
   'workflowSettings.conflictGone':
     '{message} That workflow no longer exists on the control plane. Your edits are kept here — close this dialog and create the workflow again if you still need it.',
   'workflowSettings.conflictNotFound':
     '{message} The matching workflow could not be found on the control plane. Your edits are kept here — saving again retries loading it.',
   'workflowSettings.conflictExists':
-    '{message} A workflow with this name already exists for this worker. Its latest version has been loaded and your edits were kept — review them, then save again to update that workflow with your edits.',
+    '{message} A workflow with this name already exists for this Worker. Its latest version has been loaded and your edits were kept — review them, then save again to update that workflow with your edits.',
   'workflowSettings.conflictReloaded':
     '{message} The latest version has been loaded and your edits were kept — review them, then save again to apply them on top of the latest version.',
   'workflowSettings.conflictReloadFailed':
     '{message} The latest version could not be loaded. Your edits are kept here — saving again retries loading it.',
   'workflowSettings.error.invalidBinding': 'Enter a valid binding name',
   'workflowSettings.worker': 'Worker',
-  'workflowSettings.selectWorker': 'Select a worker',
+  'workflowSettings.selectWorker': 'Select a Worker',
   'workflowSettings.workflowName': 'Workflow name',
   'workflowSettings.bindingName': 'Binding name',
   'workflowSettings.className': 'Class name',
@@ -5429,7 +5322,7 @@ export const en = {
   'doMigrations.refreshHistory': 'Refresh history',
   'doMigrations.empty': 'No recorded migrations.',
   'doMigrations.emptyForClass': 'No recorded migrations for this class.',
-  'doMigrations.revision': 'rev {revision}',
+  'doMigrations.historyLine': '{description} · rev {revision}',
   'doMigrations.noPublication': 'No publication',
   'doMigrations.olderMigrations': 'Older migrations',
   'doMigrations.confirmLabel': 'Delete {name}',
@@ -5443,7 +5336,6 @@ export const en = {
   'doMigrations.describe.rename': 'Rename {from} → {to}',
   'doMigrations.describe.delete': 'Delete {name}',
   'doMigrations.describe.transfer': 'Transfer {script}/{from} → {to}',
-  'doMigrations.listSeparator': ', ',
   'doAlarms.title': 'Alarm index',
   'doAlarms.subtitle': 'Cell-reported earliest alarms and classes whose scan could not be trusted.',
   'doAlarms.noSnapshot':
@@ -5454,12 +5346,12 @@ export const en = {
   'doAlarms.truncatedClasses': 'Truncated classes',
   'doAlarms.snapshotUpdated': 'Snapshot updated {time}',
   'doAlarms.earliestAlarms': 'Earliest alarms',
-  'doAlarms.filterByWorker': 'Filter by worker',
-  'doAlarms.allWorkers': 'All workers',
+  'doAlarms.filterByWorker': 'Filter by Worker',
+  'doAlarms.allWorkers': 'All Workers',
   'doAlarms.filterByClassKey': 'Filter by class key',
   'doAlarms.col.fires': 'fires',
   'doAlarms.col.tenant': 'tenant',
-  'doAlarms.col.worker': 'worker',
+  'doAlarms.col.worker': 'Worker',
   'doAlarms.col.classKey': 'class key',
   'doAlarms.col.object': 'object',
   'doAlarms.noMatch': 'No alarms match the filters.',
@@ -5500,8 +5392,7 @@ export const en = {
   'gitPreviews.tornDownOne': '{count} preview torn down',
   'gitPreviews.tornDownMany': '{count} previews torn down',
   'gitPreviews.confirmSaveAria': 'Confirm preview settings save',
-  'gitPreviews.confirmSaveText': 'Save anyway? This {risk} and tears down existing previews{live}.',
-  'gitPreviews.liveCount': ' ({count} live)',
+  'gitPreviews.confirmSaveText': 'Save anyway? This {risk} and tears down existing previews.',
   'gitPreviews.confirmSave': 'Confirm save',
   'jsonEditor.confirmRemoveKey': 'Confirm remove {key}',
   'jsonEditor.confirmRemoveTitle': 'Remove {key}? Its JSON value must be re-entered to restore it.',
@@ -5526,8 +5417,8 @@ export const en = {
   'apiKeys.confirmRevokeAria': 'Confirm revoke {label}',
   'apiKeys.confirmRevokeTitle': 'Revoke {label} ({prefix})? Automation using it will break.',
   'apiKeys.confirmRevoke': 'Confirm revoke',
-  'workerEnvironments.confirmUnlinkAria': 'Confirm unlink worker',
-  'workerEnvironments.confirmUnlinkPrompt': 'Unlink this worker from {project}/{environment}?',
+  'workerEnvironments.confirmUnlinkAria': 'Confirm unlink Worker',
+  'workerEnvironments.confirmUnlinkPrompt': 'Unlink this Worker from {project}/{environment}?',
   'workerEnvironments.confirmUnlink': 'Confirm unlink',
   'backups.removeDestination': 'Remove destination',
   'backups.removeDestinationTitle': "Remove '{name}'?",
@@ -5560,15 +5451,7 @@ export const en = {
   'tail.connectionInterrupted': 'Connection interrupted; the browser will retry automatically.',
   'tail.waiting': 'Waiting for matching log records…',
 
-  'browserRun.subtitleBefore':
-    'Cloudflare-aligned browser automation for Workers: attach the singleton',
-  'browserRun.subtitleAfter':
-    'binding, then drive sessions with Puppeteer, Playwright-style CDP clients, or raw CDP.',
   'browserRun.capabilityMissingTitle': 'This cell has not reported the browser capability',
-  'browserRun.capabilityMissingBefore':
-    'Deploys carrying a BROWSER binding fail closed until the cell runtime advertises',
-  'browserRun.capabilityMissingAfter':
-    '. The all-in-one runtime ships the kitesurf browser engine; older cell images may not.',
   'browserRun.metric.capability': 'Browser capability',
   'browserRun.capability.ready': 'Ready',
   'browserRun.capability.off': 'Off',
@@ -5576,7 +5459,7 @@ export const en = {
   'browserRun.metric.workers': 'Workers with browser',
   'browserRun.metric.workersFoot': 'serving versions',
   'browserRun.metric.bindings': 'Browser bindings',
-  'browserRun.metric.bindingsFoot': 'singleton per worker',
+  'browserRun.metric.bindingsFoot': 'singleton per Worker',
   'browserRun.metric.engine': 'Engine',
   'browserRun.metric.engineFoot': 'tenant-isolated browser core',
   'browserRun.runs.title': 'Runs',
@@ -5592,35 +5475,32 @@ export const en = {
   'browserRun.runs.resultChars': '{type} · {count} chars',
   'browserRun.attach.title': 'Attach Browser Run',
   'browserRun.attach.subtitle':
-    "Creates a new version from the worker's immutable bundle, changes only the binding surface, activates it and publishes the cell.",
+    "Creates a new version from the Worker's immutable bundle, changes only the binding surface, activates it and publishes the cell.",
   'browserRun.attach.worker': 'Worker',
-  'browserRun.attach.selectWorker': 'Select a deployed worker…',
+  'browserRun.attach.selectWorker': 'Select a deployed Worker…',
   'browserRun.attach.bindingName': 'Binding name',
   'browserRun.attach.publishing': 'Publishing…',
   'browserRun.attach.submit': 'Attach binding',
-  'browserRun.attach.workersLoadFailed': 'Could not load workers: {error}',
+  'browserRun.attach.workersLoadFailed': 'Could not load Workers: {error}',
   'browserRun.attachSuccess': 'browser binding {binding} attached to {worker}',
   'browserRun.error.workerListUnavailable':
-    'Worker list could not be loaded — retry loading workers, then pick one.',
-  'browserRun.error.pickWorker': 'Pick a deployed worker.',
+    'Worker list could not be loaded — retry loading Workers, then pick one.',
+  'browserRun.error.pickWorker': 'Pick a deployed Worker.',
   'browserRun.error.bindingNameInvalid':
     'Binding names must be valid JavaScript identifiers, for example BROWSER.',
-  'browserRun.filterPlaceholder': 'Filter by worker or binding…',
-  'browserRun.filterAria': 'Filter browser workers',
+  'browserRun.filterPlaceholder': 'Filter by Worker or binding…',
+  'browserRun.filterAria': 'Filter browser Workers',
   'browserRun.filterCount': '{shown} of {total}',
   'browserRun.table.worker': 'Worker',
   'browserRun.table.binding': 'Binding',
   'browserRun.table.ingress': 'Ingress',
   'browserRun.loading': 'Loading Browser Run state…',
   'browserRun.empty':
-    'No workers carry a browser binding yet. Attach one above to start a Browser Run session.',
+    'No Workers carry a browser binding yet. Attach one above to start a Browser Run session.',
   'browserRun.remove': 'Remove',
   'browserRun.removeSuccess': 'browser binding removed from {worker}',
   'browserRun.remove.dialogLabel': 'Remove browser binding',
   'browserRun.remove.title': 'Remove browser binding from {worker}?',
-  'browserRun.remove.bodyBefore': 'A new version without the',
-  'browserRun.remove.bodyAfter':
-    'binding will be created, activated and published. Worker code referencing the binding will fail.',
   'browserRun.remove.removing': 'Removing…',
   'browserRun.remove.confirm': 'Remove binding',
   'browserRun.semantics.title': 'Cloudflare Browser Run semantics',
@@ -5675,8 +5555,6 @@ export const en = {
   'kvDetail.viewer.reading': 'Reading value…',
   'kvDetail.viewer.stalled':
     'The read was submitted but is still running on the cell. Try again shortly.',
-  'kvDetail.viewer.binaryBefore': 'Binary,',
-  'kvDetail.viewer.binaryAfter': '— not valid UTF-8 text.',
   'kvDetail.viewer.jsonFormatted': 'JSON, formatted for display',
   'kvDetail.viewer.valueAria': 'Value',
   'kvDetail.viewer.size': 'Size',
@@ -5785,8 +5663,6 @@ export const en = {
   'r2Objects.upload.key': 'Key',
   'r2Objects.upload.storedUnder': 'Stored under',
   'r2Objects.upload.trimmedHint': 'Leading and trailing spaces are removed.',
-  'r2Objects.upload.multiBefore': 'Each file is stored under',
-  'r2Objects.upload.multiAfter': 'with its own file name.',
   'r2Objects.upload.files': 'Files',
   'r2Objects.upload.dropHint':
     'Drop files here or choose them. Up to 4 MiB each. Leave empty to upload text instead.',
@@ -5818,26 +5694,18 @@ export const en = {
   'r2Objects.viewer.size': 'Size',
   'r2Objects.viewer.etag': 'ETag',
   'r2Objects.viewer.uploaded': 'Uploaded',
-  'r2Objects.delete.countingBefore': 'Counting objects under',
-  'r2Objects.delete.countingAfter': '…',
-  'r2Objects.delete.folderFirstOne': 'The first {count} object under',
-  'r2Objects.delete.folderFirstMany': 'The first {count} objects under',
-  'r2Objects.delete.folderCountOne': '{count} object under',
-  'r2Objects.delete.folderCountMany': '{count} objects under',
-  'r2Objects.delete.folderNoneBefore': 'No objects under',
-  'r2Objects.delete.folderAfter': ' will be deleted.',
-  'r2Objects.delete.folderNoneAfter': '.',
+  'r2Objects.delete.folderFirstOne': 'The first {count} object under {folder} will be deleted.',
+  'r2Objects.delete.folderFirstMany': 'The first {count} objects under {folder} will be deleted.',
+  'r2Objects.delete.folderCountOne': '{count} object under {folder} will be deleted.',
+  'r2Objects.delete.folderCountMany': '{count} objects under {folder} will be deleted.',
+  'r2Objects.delete.folderNone': 'No objects under {folder}.',
   'r2Objects.delete.folderCappedHint':
     'The folder holds more objects; run the delete again for the rest.',
   'r2Objects.delete.andMore': '…and {count} more',
   'r2Objects.delete.permanentHint': 'This permanently deletes those objects; it cannot be undone.',
   'r2Objects.delete.permanentHintOne': 'This permanently deletes the object; it cannot be undone.',
-  'r2Objects.delete.typeFolderBefore': 'Type',
-  'r2Objects.delete.typeFolderAfter': 'to confirm deleting the folder',
   'r2Objects.delete.folderPrefixAria': 'Folder prefix',
   'r2Objects.deleteBucketBody': 'Delete this bucket and all of its objects. This cannot be undone.',
-  'r2Objects.typeBucketBefore': 'Type',
-  'r2Objects.typeBucketAfter': 'to confirm',
   'r2Objects.bucketNameAria': 'Bucket name',
   'r2Objects.opDidNotComplete': 'op did not complete',
   'r2Objects.opIncomplete': '{kind} {status}: {error}',
@@ -5865,7 +5733,6 @@ export const en = {
   'r2Objects.downloadStatus': 'download {status}: {error}',
   'r2Objects.keyNoLongerExists': '{key} no longer exists',
   'r2Objects.deletedPart': '{done} of {total} objects deleted',
-  'r2Objects.notSentPart': '; {count} not submitted',
   'r2Objects.deleteRestFailed': '{deletedPart}; the rest were not deleted',
   'r2Objects.objectDeletedOne': 'object {key} deleted',
   'r2Objects.objectDeletedMany': '{count} objects deleted',
@@ -5887,16 +5754,14 @@ export const en = {
   'r2Objects.deleteSummary.failedDetail': '{count} failed: {detail}',
   'r2Objects.deleteSummary.rejected': '{count} refused before acceptance',
   'r2Objects.deleteSummary.notSubmitted': '{count} not submitted',
-  'r2Objects.deleteSummary.separator': '; ',
-  'r2Objects.deleteResult.errorSuffix': ': {error}',
   'r2Objects.deleteResult.unknown':
-    '{summary}{error}; the request may have been accepted, so that outcome is unknown. The confirmation was cleared — re-list and review the current objects before deleting again.',
+    '{summary}; the request may have been accepted, so that outcome is unknown. The confirmation was cleared — re-list and review the current objects before deleting again.',
   'r2Objects.deleteResult.pending':
     '{summary}; waiting for a cell to run it. The confirmation was cleared — check the operation or re-list before deleting again.',
   'r2Objects.deleteResult.failed':
     '{summary}; the confirmation was cleared — reopen the delete from the refreshed listing to try again.',
   'r2Objects.deleteResult.rejected':
-    '{summary}{error}; nothing in that batch was submitted. The confirmation was cleared — reopen the delete to try again.',
+    '{summary}; nothing in that batch was submitted. The confirmation was cleared — reopen the delete to try again.',
   'r2Objects.deleteRecovery.title': 'Delete outcome unresolved.',
   'r2Objects.deleteRecovery.summaryLine': '{summary}.',
   'r2Objects.deleteRecovery.body':
@@ -5934,8 +5799,6 @@ export const en = {
   'r2Objects.deleteBucket': 'Delete bucket',
 
   'queueDetail.notFoundTitle': 'Queue not found',
-  'queueDetail.notFoundBefore': 'No queue named',
-  'queueDetail.notFoundAfter': 'on this cell.',
   'queueDetail.back': '← Back to queues',
   'queueDetail.eyebrow': 'Queue',
   'queueDetail.team': 'team',
@@ -5982,7 +5845,6 @@ export const en = {
   'queueDetail.workerConsumers': 'Worker consumers',
   'queueDetail.noConsumers': 'No Worker consumes this queue.',
   'queueDetail.httpPullDelivers': 'Messages are delivered through HTTP pull.',
-  'queueDetail.workerSettingsBefore': 'settings are part of the Worker version —',
   'queueDetail.editOnWorker': 'edit on the Worker',
   'queueDetail.consumer.batchSize': 'Batch size',
   'queueDetail.consumer.batchTimeout': 'Batch timeout',
@@ -5995,24 +5857,15 @@ export const en = {
   'queueDetail.pull.title': 'HTTP pull consumer',
   'queueDetail.pull.enabled': 'enabled',
   'queueDetail.pull.disabledState': 'disabled',
-  'queueDetail.pull.blockedBefore':
-    'A Worker consumes this queue, so HTTP pull cannot be enabled. Remove the queue consumer from',
-  'queueDetail.pull.blockedAfter': 'first.',
   'queueDetail.pull.maxRetries': 'Maximum retries',
   'queueDetail.pull.dlq': 'Dead-letter queue',
   'queueDetail.pull.saveConsumer': 'Save consumer',
-  'queueDetail.pull.dlqMissingBefore': 'Queue',
-  'queueDetail.pull.dlqMissingAfter': 'does not exist yet — it will be created when you save.',
-  'queueDetail.pull.dlqMoveBefore': 'Messages that exhaust their retries move to',
-  'queueDetail.pull.dlqMoveAfter': '.',
   'queueDetail.pull.settingsKept':
     'Settings are kept while disabled and apply again when you enable.',
   'queueDetail.pull.visibilityTimeout': 'Visibility timeout (seconds)',
   'queueDetail.pull.pullMessages': 'Pull messages',
   'queueDetail.pull.pulledCount': 'Pulled messages ({count})',
   'queueDetail.pull.hidePulled': 'Hide pulled messages',
-  'queueDetail.pull.leasedBefore': 'Pulled messages are leased for the visibility timeout',
-  'queueDetail.pull.leasedAfter': '; unacknowledged ones return to the queue when it expires.',
   'queueDetail.pull.retryDelayLabel': 'Retry delay (seconds)',
   'queueDetail.pull.ackAll': 'Ack all ({count})',
   'queueDetail.pull.retryAll': 'Retry all ({count})',
@@ -6038,9 +5891,6 @@ export const en = {
   'queueDetail.send.publish': 'Publish',
   'queueDetail.deleteBody':
     'Undelivered messages are purged. This cannot be undone. Deletion is refused while a Worker version binds or consumes the queue, or another queue uses it as its dead-letter queue.',
-  'queueDetail.deleteInUse': 'In use by',
-  'queueDetail.typeQueueBefore': 'Type',
-  'queueDetail.typeQueueAfter': 'to confirm',
   'queueDetail.confirmQueueName': 'Confirm queue name',
   'queueDetail.error.chooseFromList': 'Choose the queue from the list to identify its team.',
   'queueDetail.sample.notReportedEvery': 'not reported yet · cell reports every {interval}',
@@ -6092,12 +5942,9 @@ export const en = {
     'MVP control-plane execution through the tenant-local runner bridge. Actions:',
   'browserRun.quick.redeploying': 'Redeploying…',
   'browserRun.quick.redeployRunner': 'Redeploy runner',
-  'browserRun.quick.unsupportedBefore': 'This cell has not reported',
-  'browserRun.quick.unsupportedAfter':
-    'yet. Deploy the new cell image before executing control-plane actions; older cells fail closed.',
   'browserRun.quick.setupTitle': 'The runner is not enabled for this team',
   'browserRun.quick.setupBody':
-    'Quick Actions execute through a platform-managed runner worker that must be enabled once per team before any action can run. Enabling deploys and activates it in one step.',
+    'Quick Actions execute through a platform-managed runner Worker that must be enabled once per team before any action can run. Enabling deploys and activates it in one step.',
   'browserRun.quick.enabling': 'Enabling runner…',
   'browserRun.quick.enableRunner': 'Enable runner',
   'browserRun.quick.action': 'Action',
@@ -6105,8 +5952,6 @@ export const en = {
   'browserRun.quick.running': 'Running…',
   'browserRun.quick.runAction': 'Run action',
   'browserRun.quick.htmlLabel': 'Optional HTML input — when present it replaces URL',
-  'browserRun.quick.provisionedBefore': 'Runner is provisioned for team',
-  'browserRun.quick.provisionedAfter': '.',
   'browserRun.quick.opStatus': 'Op status:',
   'browserRun.quick.result': 'Result',
   'browserRun.quick.screenshotAlt': 'Browser Run screenshot',
@@ -6122,7 +5967,7 @@ export const en = {
   'queueDetail.send.errorTooLarge': 'Body exceeds the 128 KiB message limit',
   'queueDetail.send.errorBase64Only': 'Base64 input is only for bytes messages',
   'queueDetail.send.errorInvalidBase64': 'Invalid base64',
-  'queueDetail.send.errorInvalidJsonPrefix': 'Invalid JSON: ',
+  'queueDetail.send.errorInvalidJson': 'Invalid JSON: {error}',
   'r2Objects.upload.errorFileTooLarge': 'Maximum object size is 4 MiB',
   'r2Objects.upload.errorMetadataJson': 'Custom metadata must be valid JSON.',
   'r2Objects.upload.errorMetadataObject':
@@ -6250,7 +6095,7 @@ export const en = {
   'alerts.deleteAria': 'Delete {name}',
   'obsPages.operationsSubtitle':
     'Management operations submitted to cells (KV, R2, D1, queues): kind, status, latency and error. For who changed control-plane settings or credentials, use Audit log instead.',
-  'obsPages.logsSubtitle': 'Search worker events and invocation records across cells.',
+  'obsPages.logsSubtitle': 'Search Worker events and invocation records across cells.',
   'storageHub.desc.namespaces': 'namespaces',
   'storageHub.desc.databases': 'databases',
   'storageHub.desc.buckets': 'buckets',
@@ -6261,11 +6106,10 @@ export const en = {
   'storageHub.selectCell':
     'Select a cell to load storage counts; unavailable tiles do not mean the resources are missing.',
   'storageHub.someUnavailable': 'Some counts could not be loaded and are shown as unavailable.',
-  'storageHub.countUnavailable': '— unavailable',
   'storageHub.open': 'open {label} →',
   'storageHub.code': 'code',
-  'storageHub.fromWorkers': 'from workers',
-  'storageHub.declaredInMigrations': 'declared in worker migrations →',
+  'storageHub.fromWorkers': 'from Workers',
+  'storageHub.declaredInMigrations': 'declared in Worker migrations →',
   'storageHub.footer':
     "Create and manage resources on each type's page — every create button there opens a working dialog against this cell.",
   'projects.error.dnsLabel': 'Lowercase letters, digits and hyphens (a DNS label).',
@@ -6350,8 +6194,8 @@ export const en = {
   'aePage.capabilitiesFailed': 'Could not load cell capabilities.',
   'aePage.availabilityUnknown': 'Analytics Engine availability is unknown: {error}',
   'aePage.checking': 'Checking Analytics Engine availability…',
-  'aePage.notEnabled': 'Analytics Engine is not enabled on the active cell.',
-  'aePage.requiresCapability': 'The page requires the cell capability {capability}.',
+  'aePage.notEnabled': 'Analytics Engine is not enabled.',
+  'aePage.requiresCapability': 'The active cell must report the {capability} capability.',
   'aePage.dataset': 'Dataset',
   'aePage.declaredBy': 'Declared by your Workers:',
   'aePage.boundBy': 'Bound by {workers}',
@@ -6384,7 +6228,7 @@ export const en = {
   'usagePage.eyebrow': 'Observability',
   'usagePage.title': 'Usage & metering',
   'usagePage.description':
-    'Metered requests, errors, egress and cron runs per worker for the selected window, plus monthly team quotas.',
+    'Metered requests, errors, egress and cron runs per Worker for the selected window, plus monthly team quotas.',
   'usagePage.cell': 'Cell · {cell}',
   'usagePage.period': 'Usage period',
   'usagePage.requests': 'Requests',
@@ -6400,22 +6244,22 @@ export const en = {
   'usagePage.col.cron': 'Cron',
   'usagePage.loadFailed': 'Could not load usage: {error}',
   'usagePage.empty':
-    'No metered traffic in this window yet. Meter batches arrive from the cell every few seconds once workers serve requests.',
+    'No metered traffic in this window yet. Meter batches arrive from the cell every few seconds once Workers serve requests.',
   'cellsPage.toast.endpointsCleared': 'endpoints cleared for {cell}',
   'cellsPage.toast.endpointsUpdated': 'endpoints updated for {cell}',
-  'cellsPage.toast.draining': '{cell} is draining — new worker placement refused',
+  'cellsPage.toast.draining': '{cell} is draining — new Worker placement refused',
   'cellsPage.toast.active': '{cell} is active again',
   'cellsPage.eyebrow': 'Infrastructure',
   'cellsPage.subtitle':
-    "A cell is one host's runtime. The edge router reaches it through registered endpoints — without endpoints its workers stay placed but receive no tenant traffic. Follow the guides for {add} and {remove}.",
+    "A cell is one host's runtime. The edge router reaches it through registered endpoints — without endpoints its Workers stay placed but receive no tenant traffic. Follow the guides for {add} and {remove}.",
   'cellsPage.addGuide': 'adding a cell',
   'cellsPage.removeGuide': 'removing a cell',
   'cellsPage.edgeEndpoints': 'Edge endpoints',
   'cellsPage.revision': 'Revision',
   'cellsPage.empty': 'No cells yet.',
   'cellsPage.endpointsSet': 'endpoints set {time}',
-  'cellsPage.drainingTitle': 'New worker placement is refused; existing workers keep publishing',
-  'cellsPage.activeTitle': 'Accepting new worker placement',
+  'cellsPage.drainingTitle': 'New Worker placement is refused; existing Workers keep publishing',
+  'cellsPage.activeTitle': 'Accepting new Worker placement',
   'cellsPage.status.draining': 'draining',
   'cellsPage.status.active': 'active',
   'cellsPage.status.unknown': 'unknown',
@@ -6435,7 +6279,7 @@ export const en = {
   'cellsPage.lastHeartbeat': 'last report {time}',
   'cellsPage.lastHeartbeatNever': 'never',
   'cellsPage.notRegisteredTitle':
-    "Not wired into the edge — the router answers 503 for this cell's workers",
+    "Not wired into the edge — the router answers 503 for this cell's Workers",
   'cellsPage.notRegistered': 'not registered',
   'cellsPage.endpoints': 'Endpoints',
   'cellsPage.activate': 'Activate',
@@ -6449,14 +6293,14 @@ export const en = {
     'Line {line} is not a valid endpoint. Use host:port or [IPv6]:port.',
   'cellsPage.confirmClearAria': 'Confirm clearing endpoints',
   'cellsPage.confirmClearBody':
-    'Clear all endpoints for {cell}? The cell leaves the edge and its workers answer 503 until endpoints are registered again.',
+    'Clear all endpoints for {cell}? The cell leaves the edge and its Workers answer 503 until endpoints are registered again.',
   'cellsPage.keepEndpoints': 'Keep endpoints',
   'cellsPage.confirmClear': 'Confirm clear endpoints',
   'cellsPage.activateTitle': 'Activate {cell}?',
   'cellsPage.drainTitle': 'Drain {cell}?',
-  'cellsPage.activateBody': 'The cell accepts new worker placement again.',
+  'cellsPage.activateBody': 'The cell accepts new Worker placement again.',
   'cellsPage.drainBody':
-    'Draining refuses {new} worker placement in this cell. Existing workers keep publishing and serving — evacuation is a deliberate operator workflow, because cell-local state (KV/D1/R2/queues) does not move automatically.',
+    'Draining refuses {new} Worker placement in this cell. Existing Workers keep publishing and serving — evacuation is a deliberate operator workflow, because cell-local state (KV/D1/R2/queues) does not move automatically.',
   'cellsPage.drainBodyNew': 'new',
   'audit.exportFailed': 'Export failed: {error}',
   'audit.actionPlaceholder': 'api_key.* or worker.deploy',
@@ -6486,18 +6330,18 @@ export const en = {
   'bindingResources.secretChanged': 'Secret changed.',
   'bindingResources.saved': 'Saved',
   'bindingResources.conflict.saveRefreshed':
-    'The latest version has been loaded and the value you typed was kept — review it, then save again to apply it on top of the latest version.',
+    '{message} The latest version has been loaded and the value you typed was kept — review it, then save again to apply it on top of the latest version.',
   'bindingResources.conflict.saveGone':
-    'The secret no longer exists on the control plane. The value you typed was kept — saving again will create it.',
+    '{message} The secret no longer exists on the control plane. The value you typed was kept — saving again will create it.',
   'bindingResources.conflict.saveFailed':
-    'The latest version could not be loaded. Saving again retries loading it; or cancel and reopen to start over.',
+    '{message} The latest version could not be loaded. Saving again retries loading it; or cancel and reopen to start over.',
   'bindingResources.deleted': 'Deleted',
   'bindingResources.conflict.deleteRefreshed':
-    'The latest version has been loaded — review the references above, then delete again only if it is still unreferenced.',
+    '{message} The latest version has been loaded — review the references above, then delete again only if it is still unreferenced.',
   'bindingResources.conflict.deleteGone':
-    'The secret no longer exists, so it was removed from the list.',
+    '{message} The secret no longer exists, so it was removed from the list.',
   'bindingResources.conflict.deleteFailed':
-    'The latest version could not be loaded. Deleting again retries loading it; or cancel and reopen to start over.',
+    '{message} The latest version could not be loaded. Deleting again retries loading it; or cancel and reopen to start over.',
   'bindingResources.title': 'Binding resources',
   'bindingResources.resourceType': 'Resource type',
   'bindingResources.empty': 'No resources.',
@@ -6535,7 +6379,7 @@ export const en = {
   'publicTcp.title': 'Public TCP access',
   'publicTcp.subtitle': "off by default · plain TCP on the cell's IP, no TLS termination",
   'publicTcp.notOffered':
-    'This cell does not offer public TCP. On the host, run {command} and reload this page.',
+    'Public TCP access is not enabled on this installation. Ask your administrator.',
   'publicTcp.copyUrl': 'Copy URL',
   'publicTcp.openToInternet': 'open to internet',
   'publicTcp.makeInternal': 'Make internal',
@@ -6564,9 +6408,7 @@ export const en = {
   'appDomains.hostnameAria': 'Hostname',
   'appDomains.portAria': 'Port',
   'appDomains.noHttp': 'This app exposes no HTTP port, so it cannot serve a domain.',
-  'appDomains.publicTcpBefore': 'Reach its TCP ports from outside the cell with',
-  'appDomains.publicTcp': 'Public TCP',
-  'appDomains.publicTcpAfter': 'on Overview.',
+  'appDomains.publicTcp': 'Reach its TCP ports from outside the cell with {link} on Overview.',
   'appDomains.copyName': 'Copy name',
   'appDomains.copyValue': 'Copy value',
   'appDomains.dnsLead': 'Add this TXT record at your DNS provider, then select Verify.',
@@ -6577,7 +6419,7 @@ export const en = {
   'appDomains.status.active': 'active',
   'worker.hostnames.confirmRemoveAria': 'Confirm remove {hostname}',
   'worker.hostnames.confirmRemoveText':
-    'Remove {hostname}? The worker stops being reachable at this hostname, and DNS verification must be repeated to re-add it.',
+    'Remove {hostname}? The Worker stops being reachable at this hostname, and DNS verification must be repeated to re-add it.',
 
   'gitSource.installation': 'Installation',
   'gitSource.installationAria': 'GitHub installation',
@@ -6696,7 +6538,7 @@ export const en = {
   'workerEnvironments.saveCreate': 'Review create and move',
   'workerEnvironments.createConfirmTitle': 'Create the missing project or environment?',
   'workerEnvironments.createConfirmBody':
-    'Moving this worker to {project}/{environment} creates the missing target first. Confirm only if the typed names are intentional.',
+    'Moving this Worker to {project}/{environment} creates the missing target first. Confirm only if the typed names are intentional.',
   'workerEnvironments.createConfirm': 'Create and move',
   'deployments.activateTitle': 'Activate version {version}?',
   'deployments.activateReplaces':
@@ -6831,9 +6673,9 @@ export const en = {
   'volumeBackups.policy.interval': 'every {hours}h',
   'volumeBackups.policy.keepDays': 'keep {count} / {days}d',
   'volumeBackups.policy.keep': 'keep {count}',
-  'volumeBackups.policy.stopsContainer': ' · stops container',
-  'volumeBackups.policy.summary.beforeDeploy': ' · backup before deploys',
-  'volumeBackups.policy.summary.beforeMajor': ' · backup before major upgrades',
+  'volumeBackups.policy.stopsContainer': 'stops container',
+  'volumeBackups.policy.summary.beforeDeploy': 'backup before deploys',
+  'volumeBackups.policy.summary.beforeMajor': 'backup before major upgrades',
   'volumeBackups.unavailable.deleted': 'Volume deleted',
   'volumeBackups.unavailable.capability': 'Cell does not support volume backups',
   'volumeBackups.unavailable.encryption': 'No age recipients configured',
@@ -6927,16 +6769,16 @@ export const en = {
   'feature.apps.description': 'Standalone container applications and projects.',
   'feature.workerContainers.name': 'Worker containers',
   'feature.workerContainers.description':
-    'Containers attached to workers through Durable Object classes.',
+    'Containers attached to Workers through Durable Object classes.',
   'feature.imageBuilds.name': 'Image builds',
   'feature.imageBuilds.description':
     'Builds container images from uploaded source and build environments.',
   'feature.gitDeploy.name': 'Git deployments',
   'feature.gitDeploy.description':
-    'Builds and deploys workers and apps from connected Git repositories.',
+    'Builds and deploys Workers and apps from connected Git repositories.',
   'feature.previews.name': 'Previews',
   'feature.previews.description':
-    'Isolated preview deployments for worker versions and repository changes.',
+    'Isolated preview deployments for Worker versions and repository changes.',
   'feature.browserRun.name': 'Browser Run',
   'feature.browserRun.description':
     'Browser automation sessions, quick actions, artifacts and live sessions.',
@@ -6955,7 +6797,7 @@ export const en = {
   'feature.workflows.name': 'Workflows',
   'feature.workflows.description': 'Durable multi-step workflow orchestration.',
   'feature.durableObjects.name': 'Durable Objects',
-  'feature.durableObjects.description': 'Strongly consistent stateful worker objects.',
+  'feature.durableObjects.description': 'Strongly consistent stateful Worker objects.',
   'feature.r2PublicAccess.name': 'R2 public access',
   'feature.r2PublicAccess.description': 'Public bucket access and public custom domains.',
   'feature.d1TimeTravel.name': 'D1 time travel',
@@ -6975,7 +6817,7 @@ export const en = {
     'Enough to rebuild the control plane on a new host with {restoreScript}.',
   'backupSettings.included': 'Included',
   'backupSettings.includedDatabase':
-    'Control-plane Postgres database — teams, workers, routes, containers, encrypted secrets',
+    'Control-plane Postgres database — teams, Workers, routes, containers, encrypted secrets',
   'backupSettings.includedBundles': 'Worker bundle and static asset stores',
   'backupSettings.includedInstaller':
     'Installer state — {envFile}, generated secrets, rendered configs',
@@ -7147,10 +6989,129 @@ export const en = {
   'versionActor.workerToken': 'Worker API token',
   'versionActor.gitDeployment': 'Git deployment',
   'versionActor.system': 'System',
-  'workers.copyWorkerId': 'Copy worker ID',
+  'workers.copyWorkerId': 'Copy Worker ID',
   'workers.copyVersionId': 'Copy version ID',
   'deployments.copyVersionId': 'Copy version ID',
   'deployments.copyCreatorId': 'Copy creator ID',
+  'operatorSetup.notEnabled':
+    'This feature is not enabled on this installation. Ask your administrator.',
+  'operatorSetup.docsLink': 'Setup guide',
+  'operatorSetup.details': 'Operator details',
+  'operatorSetup.imageBuildsFlag':
+    'OF_IMAGE_BUILDS_DISABLED is set in the plane environment and disables image builds on every cell.',
+  'hosts.empty': 'No host samples yet.',
+  'hosts.emptyAdmin':
+    'Cells report host metrics every minute. Add {setting} to the plane environment to include the plane host.',
+  'logsExplorer.ipHintAdmin':
+    'The cell configuration needs an [ingress.clientIp] section; values may be privacy-truncated by the plane.',
+  'apps.unavailableAdmin': 'Cell {cell} does not report the standaloneContainers capability.',
+  'publicTcp.notOfferedAdmin': 'On the host, run {command} and reload this page.',
+  'worker.containers.notEnabledAdmin':
+    'Cell {cell} does not report the containers capability, so container classes declared by this Worker do not run here.',
+  'workerObservability.instanceOffAdmin':
+    'The plane environment sets {setting}; remove it or set it to allow to let Workers opt in.',
+  'signIn.passkey.setupAdmin': 'Plane environment variable:',
+  'gitInstallations.preferAppHint':
+    'Prefer the GitHub App flow above: it creates or connects the App and stores its credentials for you. Add a manual installation only when you manage its credentials yourself.',
+  'gitInstallations.secretRefHint':
+    'A secret reference names a server-side file (file:/path) or an environment-sourced file (env-file:NAME) that holds the credential; never paste the secret itself.',
+  'workers.templateUnavailableAdmin': 'Cell {cell} lacks {missing}.',
+  'containerMigration.timestampsWithTerminal':
+    'created {created} · updated {updated} · terminal {at}',
+  'settings.fixedInResolves': 'Fixed in {version} — this upgrade resolves it',
+  'settings.channelRcBody':
+    'rc discovery accepts immutable {version} release trains for deployments already running rc builds. It never upgrades a stable deployment to rc, or an rc deployment to stable, automatically.',
+  'settings.channelStableBody':
+    'Stable discovery returns to strict {version} releases only. A deployment currently pinned to an rc build becomes a manual-update deployment rather than being crossed back automatically.',
+  'settings.edgeBody':
+    'The wildcard DNS record for {wildcard} is rewritten at Cloudflare automatically, and the edge re-renders its client-IP trust chain to match. Tenant traffic sees a brief interruption while the runtime restarts.',
+  'settings.edgeTlsModeFull': 'Full',
+  'settings.edgeTlsModeFullStrict': 'Full (strict)',
+  'settings.edgePreflight':
+    "Required preflight: the zone's SSL/TLS encryption mode at Cloudflare must be {mode} or {strict}. On Flexible, Cloudflare connects to this host over plain HTTP and the edge's HTTPS redirect loops forever — all hostnames break. Check SSL/TLS → Overview in the Cloudflare dashboard before confirming.",
+  'settings.scaleBody':
+    'This updates host runtime policy for the local all-in-one cell. The updater rewrites the installation environment, re-renders {file}, and recreates the Worker runtime chain. Tenant traffic sees a brief interruption while the runtime restarts.',
+  'settings.scaleEnabledAfter':
+    'After enabling, tenants idle for {duration} hibernate and wake on demand. Durable Objects only sleep when their alarm gate is safe; workflows never sleep.',
+  'd1db.notFoundBody': 'No D1 database named {name} on this cell.',
+  'd1db.p99': 'p99 {value} · bucket upper bound',
+  'd1db.runShortcut': '⌘⏎ to run · separate statements with {semicolon}',
+  'resourceHistory.partialValue': '{value} · partial',
+  'doClass.subtitle': "One storage dir per object id under the declaring Worker's {dir} class dir.",
+  'doClass.inactiveWorker': '{worker} (inactive)',
+  'appsNew.versionDefault': '{version} (default)',
+  'notifications.emailNotConfigured': 'Email (SMTP not configured)',
+  'hyperdrive.detail.portDefault': '{port} (default)',
+  'hyperdrive.detail.noCellBody':
+    'Hyperdrive configs live on a cell — select or add a cell to view {name}.',
+  'hyperdrive.detail.notFoundBody': 'No Hyperdrive config named {name} on this cell.',
+  'hyperdrive.detail.connectParagraph':
+    'Add the binding to your Wrangler config and deploy with the {cli} CLI — {database} names this config. Then read {binding} with any Postgres driver.',
+  'hyperdrive.detail.deployHint':
+    'Creates a new Worker in team {team} bound as {binding}, with a starter that runs {query}. If the deploy fails, the new Worker is removed again.',
+  'workflows.subtitle':
+    'Durable multi-step runs declared with {manifest}. Each step is checkpointed; failed steps retry with backoff.',
+  'workflowDetail.notFoundBody': 'No workflow named {name} on this cell.',
+  'queueDetail.notFoundBody': 'No queue named {name} on this cell.',
+  'queueDetail.workerSettings': 'settings are part of the Worker version — {edit}',
+  'queueDetail.pull.blocked':
+    'A Worker consumes this queue, so HTTP pull cannot be enabled. Remove the queue consumer from {consumers} first.',
+  'queueDetail.pull.dlqMissing':
+    'Queue {name} does not exist yet — it will be created when you save.',
+  'queueDetail.pull.dlqMove': 'Messages that exhaust their retries move to {queue}.',
+  'queueDetail.pull.leased':
+    'Pulled messages are leased for the visibility timeout; unacknowledged ones return to the queue when it expires.',
+  'queueDetail.pull.leasedTimed':
+    'Pulled messages are leased for the visibility timeout {timeout}; unacknowledged ones return to the queue when it expires.',
+  'legacyAuth.body':
+    'This console uses deprecated HTTP Basic sign-in ({env}). It cannot be signed out of or revoked and will be removed in a future release. Unset the variable to switch to session sign-in.',
+  'apps.subtitle': 'Apps run as long-lived services with their own domains, variables and volumes.',
+  'worker.containers.noContainers':
+    'The active version of this Worker declares no container classes. Add a {manifest} block to its wrangler config and deploy it.',
+  'worker.cron.adhoc':
+    'Test {schedule} once with any expression — a manual run never consumes or blocks the automatic schedule.',
+  'worker.hostnames.dnsLead':
+    'Add these records at your DNS provider, then press {verify}. Records usually propagate within minutes; some providers take up to an hour.',
+  'worker.hostnames.note1':
+    'Enter Name relative to your zone if your provider appends it (e.g. {zone} for {domain}).',
+  'worker.hostnames.note3':
+    'Behind Cloudflare? Set the CNAME to {mode} (grey cloud) so TLS terminates here.',
+  'worker.hostnames.note4': 'Challenge expired? Press {refresh} and update the TXT value.',
+  'backups.systemIntro':
+    'Control-plane restore points: the postgres database, Worker bundle/asset stores, and the installer state (secrets and configuration). Scheduled with retention pruning; an automatic snapshot also precedes every console-driven update. Restore with {script} and the artifact digest below.',
+  'backups.appsIntro':
+    'Application data: container volumes archived on their cell, encrypted with age and uploaded to an S3 destination. Restore is staged: prepare into a temporary volume, then apply explicitly, with script {script}.',
+  'backups.plaintextWarning':
+    'Each archive contains {secrets}, the signing secret and every stored credential, so anyone who reads a backup file or its offsite bucket can decrypt all secrets. Generate a key pair offline with {ageKeygen}, set the public key as {recipient} and keep the private key off this host — {restoreScript} needs it to restore.',
+  'browserRun.subtitle':
+    'Cloudflare-aligned browser automation for Workers: attach the singleton {binding} binding, then drive sessions with Puppeteer, Playwright-style CDP clients, or raw CDP.',
+  'browserRun.capabilityMissing':
+    'Deploys carrying a BROWSER binding fail closed until the cell runtime advertises {capability}. The all-in-one runtime ships the kitesurf browser engine; older cell images may not.',
+  'browserRun.remove.body':
+    'A new version without the {bindings} binding will be created, activated and published. Worker code referencing the binding will fail.',
+  'browserRun.quick.unsupported':
+    'This cell has not reported {binding} yet. Deploy the new cell image before executing control-plane actions; older cells fail closed.',
+  'browserRun.quick.provisioned': 'Runner is provisioned for team {team}.',
+  'kvDetail.viewer.binary': 'Binary, {size} — not valid UTF-8 text.',
+  'r2Objects.upload.multi': 'Each file is stored under {prefix} with its own file name.',
+  'r2Objects.delete.counting': 'Counting objects under {folder}…',
+  'r2Objects.delete.typeFolder': 'Type {folder} to confirm deleting the folder',
+  'gitPreviews.confirmSaveTextLive':
+    'Save anyway? This {risk} and tears down existing previews ({count} live).',
+  'r2Stats.objectsLine': '{count} objects · {size}',
+  'r2Stats.objectsLineAtLeast': 'at least {count} objects · at least {size}',
+  'workerVersionSettings.flagConflict': '{flag} · conflicts with {conflict}',
+  'r2Objects.deleteResult.unknownWithError':
+    '{summary}: {error}; the request may have been accepted, so that outcome is unknown. The confirmation was cleared — re-list and review the current objects before deleting again.',
+  'r2Objects.deleteResult.rejectedWithError':
+    '{summary}: {error}; nothing in that batch was submitted. The confirmation was cleared — reopen the delete to try again.',
+  'worker.hostnames.dnsOnly': 'DNS only',
+  'appDomains.publicTcpLink': 'Public TCP',
+  'worker.hostnames.tls.certExpiresOverdue': 'cert expires {date} — renewal appears overdue',
+  'volumeBackups.policy.summaryBase': '{cadence} · {keep}',
+  'volumeBackups.policy.summaryStops': '{cadence} · {keep} · {stops}',
+  'volumeBackups.policy.summaryGate': '{cadence} · {keep} · {gate}',
+  'volumeBackups.policy.summaryStopsGate': '{cadence} · {keep} · {stops} · {gate}',
 } as const
 
 export type ConsoleMessages = typeof en

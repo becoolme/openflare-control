@@ -218,7 +218,7 @@ describe('WorkflowSettings 412 recovery', () => {
     await flushPromises()
 
     const conflict = wrapper.get('[data-test="workflow-conflict"]')
-    expect(conflict.text()).toContain('already exists for this worker')
+    expect(conflict.text()).toContain('already exists for this Worker')
     expect(wrapper.text()).toContain('Edit workflow')
     // Identity is locked now: the plane keys the etag check by worker+name,
     // so renaming here would dead-loop on the refreshed token.

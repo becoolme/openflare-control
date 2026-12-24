@@ -652,9 +652,9 @@ const label = (status: string) => {
         >
           <span>
             {{
-              t('gitPreviews.confirmSaveText', {
+              t(liveCount ? 'gitPreviews.confirmSaveTextLive' : 'gitPreviews.confirmSaveText', {
                 risk: saveRisk,
-                live: liveCount ? t('gitPreviews.liveCount', { count: liveCount }) : '',
+                count: liveCount,
               })
             }}
           </span>
@@ -778,13 +778,9 @@ const label = (status: string) => {
           <UiButton variant="secondary" :disabled="pending" @click="cancelDiscard">{{
             t('common.cancel')
           }}</UiButton>
-          <UiButton
-            variant="primary"
-            style="background: var(--err)"
-            :disabled="pending"
-            @click="confirmDiscard"
-            >{{ discardCopy.confirm }}</UiButton
-          >
+          <UiButton variant="danger" :disabled="pending" @click="confirmDiscard">{{
+            discardCopy.confirm
+          }}</UiButton>
         </div>
       </div>
     </UiDialog>

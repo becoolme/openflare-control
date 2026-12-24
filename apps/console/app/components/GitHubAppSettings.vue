@@ -231,7 +231,7 @@ async function startInstall(app: GitHubAppInfo | null = activeApp()) {
 </script>
 
 <template>
-  <section class="card" style="padding: 0">
+  <section id="github-app" class="card" style="padding: 0">
     <div
       style="
         display: flex;

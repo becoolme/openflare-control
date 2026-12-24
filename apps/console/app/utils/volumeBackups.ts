@@ -124,7 +124,15 @@ export function policySummary(policy: VolumeBackupPolicy | null, t?: MessageTran
       )
     : ''
   const stops = policy.stopContainer ? tr('volumeBackups.policy.stopsContainer') : ''
-  return `${cadence} · ${keep}${stops}${gate}`
+  const key =
+    stops && gate
+      ? 'volumeBackups.policy.summaryStopsGate'
+      : stops
+        ? 'volumeBackups.policy.summaryStops'
+        : gate
+          ? 'volumeBackups.policy.summaryGate'
+          : 'volumeBackups.policy.summaryBase'
+  return tr(key, { cadence, keep, stops, gate })
 }
 
 /** Why a volume cannot be backed up right now, or null when it can. */

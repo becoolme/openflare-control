@@ -114,7 +114,7 @@ describe('small explanatory empty states', () => {
       props: { path: '/api/v1/secrets/store/name', team: 'team-1' },
       global,
     })
-    expect(wrapper.text()).toContain('No saved or selected worker versions reference this secret.')
+    expect(wrapper.text()).toContain('No saved or selected Worker versions reference this secret.')
   })
 
   it('explains how cross-worker references are created', () => {

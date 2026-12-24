@@ -56,7 +56,7 @@ const anyUnavailable = computed(() => types.value.some((type) => type.count === 
       <NuxtLink v-for="type in types" :key="type.key" :to="type.to" style="text-decoration: none; color: inherit">
         <div class="card pc" style="cursor: pointer">
           <div class="hd"><span class="nmx">{{ type.label }}</span><ResourceBindingChip :kind="type.key" :label="loading ? '…' : type.count === null ? t('common.unavailable') : String(type.count)" style="margin-left: auto"> {{ type.desc }}</ResourceBindingChip></div>
-          <div class="big" :style="{ color: type.color }"><UiSkeleton v-if="loading" width="40px" height="22px" /><template v-else>{{ type.count ?? t('storageHub.countUnavailable') }}</template></div>
+          <div class="big" :style="{ color: type.color }"><UiSkeleton v-if="loading" width="40px" height="22px" /><template v-else>{{ type.count ?? `— ${t('common.unavailable')}` }}</template></div>
           <div class="ft"><span>{{ t('storageHub.open', { label: type.label }) }}</span></div>
         </div>
       </NuxtLink>

@@ -126,9 +126,9 @@ describe('ux feedback: components', () => {
     expect(s).toContain('paletteError')
     expect(s).toContain("t('topbar.loadingWorkers')")
     expect(s).toContain('UiErrorInline')
-    expect(en['topbar.loadingWorkers']).toBe('Loading workers…')
+    expect(en['topbar.loadingWorkers']).toBe('Loading Workers…')
     expect(en['topbar.workersLoadFailed']).toContain(
-      "Couldn't load workers — pages are still available"
+      "Couldn't load Workers — pages are still available"
     )
   })
 

@@ -72,15 +72,18 @@ async function request(write = false) {
         )
         if (seq !== generation) return
         revision.value = typeof latest?.revision === 'string' ? latest.revision : ''
-        const hint = revision.value
-          ? t('gitBuild.conflictKeptEdits')
-          : t('gitBuild.conflictRefreshFailed')
-        conflict.value = { message: `${message} ${hint}`, status: e.status }
+        conflict.value = {
+          message: t(
+            revision.value ? 'gitBuild.conflictKeptEdits' : 'gitBuild.conflictRefreshFailed',
+            { message }
+          ),
+          status: e.status,
+        }
       } catch {
         if (seq !== generation) return
         revision.value = ''
         conflict.value = {
-          message: `${message} ${t('gitBuild.conflictRefreshFailed')}`,
+          message: t('gitBuild.conflictRefreshFailed', { message }),
           status: e.status,
         }
       }

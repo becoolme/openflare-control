@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { formatTime } from '~/utils/format'
+import { formatSampleInterval, formatTime } from '~/utils/format'
 import { paramText } from '~/utils/routeParam'
 import { isRoutedHostname } from '~/utils/hostnames'
 import { workerPath } from "~/utils/workerPath"

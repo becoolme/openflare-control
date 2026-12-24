@@ -266,14 +266,17 @@ describe('binding-resources Secrets Store 412 recovery', () => {
         .findAll('button')
         .filter((b) => b.text() === 'Delete')
         .pop()!
-    await dialogDelete().trigger('click')
+    expect(dialogDelete().attributes('disabled')).toBeDefined()
+    await wrapper.get('input[aria-label="Confirm API_TOKEN"]').setValue('API_TOKEN')
+    expect(dialogDelete().attributes('disabled')).toBeUndefined()
+    await wrapper.get('form.confirm-delete').trigger('submit')
     await flushPromises()
 
     const conflict = wrapper.get('[data-test="secret-conflict"]')
     expect(conflict.text()).toContain('Secret changed. Reload before deleting.')
     expect(conflict.text()).toContain('latest version has been loaded')
 
-    await dialogDelete().trigger('click')
+    await wrapper.get('form.confirm-delete').trigger('submit')
     await flushPromises()
     expect(deletes).toBe(2)
     expect(wrapper.find('[data-test="secret-conflict"]').exists()).toBe(false)

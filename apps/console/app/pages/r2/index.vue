@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { formatDate } from '~/utils/format'
+import ConfirmDeleteDialog from '~/components/ConfirmDeleteDialog.vue'
 import { usePendingPurges } from '~/composables/usePendingPurges'
 import { useVisiblePolling } from '~/composables/useVisiblePolling'
 import { useI18n } from '~/composables/useI18n'
@@ -362,16 +363,18 @@ function syncPublicAccess(updated: R2BucketInfo) {
             </div>
           </form>
     </UiDialog>
-    <UiDialog :open="confirmDelete" width="400px" alert :static="action.pending.value" @close="closeConfirmDelete">
-      <template #title>{{ rowMenu.item?.backend ? t('r2.detachTitle', { name: rowMenu.item?.bucket_name ?? '' }) : t('r2.deleteTitle', { name: rowMenu.item?.bucket_name ?? '' }) }}</template>
-      <div class="dlg-body">
-            <p class="muted" style="font-size: 13px; margin: 0">{{ rowMenu.item?.backend ? t('r2.detachBody') : t('r2.deleteBody') }}</p>
-            <div class="dlg-acts">
-              <UiButton variant="secondary" :disabled="action.pending.value" @click="closeConfirmDelete">{{ t('common.cancel') }}</UiButton>
-              <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">{{ rowMenu.item?.backend ? t('r2.detach') : t('common.delete') }}</UiButton>
-            </div>
-          </div>
-    </UiDialog>
+    <ConfirmDeleteDialog
+      :open="confirmDelete"
+      :name="rowMenu.item?.bucket_name ?? ''"
+      :title="rowMenu.item?.backend ? t('r2.detachTitle', { name: rowMenu.item?.bucket_name ?? '' }) : t('r2.deleteTitle', { name: rowMenu.item?.bucket_name ?? '' })"
+      :body="rowMenu.item?.backend ? t('r2.detachBody') : t('r2.deleteBody')"
+      :confirm-label="rowMenu.item?.backend ? t('r2.detach') : t('common.delete')"
+      :pending="action.pending.value"
+      :error="action.error.value"
+      width="400px"
+      @close="closeConfirmDelete"
+      @confirm="submitDelete"
+    />
     <UiDialog :open="rotate" :label="t('r2.rotateCredentials')" width="min(440px, 100%)" :static="action.pending.value" @close="closeRotate">
       <template #title>{{ t('r2.rotateTitle', { name: rotate!.bucket_name }) }}</template>
       <form v-if="rotate" class="dlg-body proxy-rotate" @submit.prevent="probe(rotate, true)">
