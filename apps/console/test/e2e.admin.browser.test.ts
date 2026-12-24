@@ -1049,6 +1049,11 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
       await expect.poll(() => updater.state.channel).toBe('stable')
 
       // ---- upgrade confirmation: cancel, then exact-match gate
+      // Sticky error toasts (the harness plane has no runtime settings store,
+      // so /system/settings answers 503) sit bottom-centre, where the taller
+      // confirm dialog now puts its footer; clear them before the dialog opens.
+      for (const close of await page.locator('.toasts .toast.err .x').all()) await close.click()
+      await expect.poll(() => page.locator('.toasts .toast.err').count()).toBe(0)
       await page.getByRole('button', { name: 'Upgrade to v1.1.0' }).click()
       const dlg = page.getByRole('alertdialog', { name: 'Upgrade platform' })
       await expect.poll(() => dlg.textContent()).toContain('Upgrade platform to v1.1.0?')
