@@ -642,10 +642,35 @@ maybe('worker lifecycle e2e', () => {
       'insert into plane_project_environments (environment_id, project_id, name) values ($1,$2,$3)',
       [environmentId, projectId, 'production']
     )
+    const containerDeploymentId = `migdep-${suffix}`
     await pool.query(
-      `insert into plane_containers (container_id, team_id, cluster_id, environment_id, name)
-       values ($1,$2,$3,$4,'migsvc')`,
-      [containerId, team, cell, environmentId]
+      `insert into plane_containers (container_id, team_id, cluster_id, environment_id, name, active_deployment_id)
+       values ($1,$2,$3,$4,'migsvc',$5)`,
+      [containerId, team, cell, environmentId, containerDeploymentId]
+    )
+    await pool.query(
+      `insert into plane_container_deployments
+         (deployment_id, container_id, spec, cause, created_by, status, source, activated_at)
+       values ($1,$2,$3::jsonb,'CREATE','worker-lifecycle-test','ACTIVE','image',now())`,
+      [
+        containerDeploymentId,
+        containerId,
+        JSON.stringify({
+          image: `example.test/app@sha256:${'f'.repeat(64)}`,
+          env: [],
+          ports: [{ name: 'http', containerPort: 8080, protocol: 'http' }],
+          instance: { vcpuMicros: 250_000, memoryMib: 1024, diskMb: 4000 },
+          replicas: 1,
+          volumes: [],
+          restartPolicy: 'always',
+        }),
+      ]
+    )
+    await pool.query(
+      `update plane_cells
+          set capabilities=coalesce(capabilities,'{}'::jsonb) || '{"standaloneContainers":true}'::jsonb
+        where cluster_id=$1`,
+      [cell]
     )
     const workerName = 'migcaller'
     const wid = `${team}:${workerName}`
