@@ -18,6 +18,8 @@ describe('statusLabel', () => {
       ['operation', 'DONE', 'Done', 'ok'],
       ['operation', 'FAILED', 'Failed', 'err'],
       ['operation', 'EXPIRED', 'Expired', 'muted'],
+      ['operationResource', 'kv', 'KV', 'muted'],
+      ['operationResource', 'queue', 'Queues', 'muted'],
       ['assetRouting', 'BINDING_ONLY', 'Binding only', 'muted'],
       ['assetRouting', 'ASSETS_FIRST', 'Assets first', 'muted'],
       ['r2Backend', 'pending', 'Pending', 'warn'],

@@ -8,6 +8,7 @@ export type StatusKind =
   | 'worker'
   | 'operation'
   | 'operationKind'
+  | 'operationResource'
   | 'assetRouting'
   | 'r2Backend'
   | 'r2Probe'
@@ -61,6 +62,12 @@ const STATUS: Record<StatusKind, Record<string, StatusEntry>> = {
     EXPIRED: ['ops.status.expired', 'muted'],
   },
   operationKind: OPERATION_KINDS,
+  operationResource: {
+    KV: ['status.operationResource.KV', 'muted'],
+    R2: ['status.operationResource.R2', 'muted'],
+    D1: ['status.operationResource.D1', 'muted'],
+    QUEUE: ['ops.queues', 'muted'],
+  },
   assetRouting: {
     BINDING_ONLY: ['workerAssets.bindingOnly', 'muted'],
     ASSETS_FIRST: ['workerAssets.assetsFirst', 'muted'],
