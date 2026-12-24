@@ -63,7 +63,10 @@ describe('misc console pages localization', () => {
     expect(wrapper.text()).toContain(translate('zh-CN', 'cellsPage.eyebrow'))
     expect(wrapper.text()).toContain(translate('zh-CN', 'cellsPage.edgeEndpoints'))
     expect(wrapper.text()).toContain(translate('zh-CN', 'cellsPage.notRegistered'))
-    expect(wrapper.text()).toContain('scripts/enroll-node.sh')
+    expect(wrapper.text()).toContain(translate('zh-CN', 'cellsPage.addGuide'))
+    expect(wrapper.text()).toContain(translate('zh-CN', 'cellsPage.removeGuide'))
+    expect(wrapper.html()).toContain('docs/cells.md#add-a-cell')
+    expect(wrapper.html()).toContain('docs/cells.md#remove-a-cell')
     expect(wrapper.text()).not.toContain('Edge endpoints')
     const drain = wrapper
       .findAll('button')

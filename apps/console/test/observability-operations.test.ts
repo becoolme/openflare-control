@@ -308,4 +308,40 @@ describe('observability operations explorer', () => {
     await flush()
     expect(wrapper.text()).toContain('customer:42')
   })
+
+  it('expands a truncated operation error in place and collapses it again', async () => {
+    const message =
+      'KV operation failed because the namespace was deleted while the request was in flight; retry after recreating the namespace.'
+    api.mockResolvedValue({
+      operations: [row({ id: 'op-failed', status: 'FAILED', error: message })],
+      nextCursor: null,
+      hasMore: false,
+    })
+    const wrapper = mountExplorer()
+    await flush()
+
+    const toggle = wrapper.get('button.ops-error-toggle')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    expect(toggle.attributes('aria-controls')).toBeUndefined()
+    expect(toggle.text()).toContain(message)
+    expect(wrapper.find('.ops-error-detail').exists()).toBe(false)
+
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    const detail = wrapper.get('.ops-error-detail')
+    expect(toggle.attributes('aria-controls')).toBe(detail.attributes('id'))
+    expect(detail.text()).toContain(message)
+
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    expect(wrapper.find('.ops-error-detail').exists()).toBe(false)
+  })
+
+  it('keeps rows without an error free of the error toggle', async () => {
+    api.mockResolvedValue({ operations: [row({ error: null })], nextCursor: null, hasMore: false })
+    const wrapper = mountExplorer()
+    await flush()
+    expect(wrapper.find('button.ops-error-toggle').exists()).toBe(false)
+    expect(wrapper.text()).toContain('—')
+  })
 })

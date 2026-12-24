@@ -2,7 +2,7 @@
 import { useI18n } from '~/composables/useI18n'
 definePageMeta({
   nav: 'Operations',
-  crumbs: () => [{ label: 'observability' }, { label: 'operations' }],
+  crumbs: () => [{ label: 'observability' }, { label: 'resource operations' }],
 })
 const { t } = useI18n()
 </script>

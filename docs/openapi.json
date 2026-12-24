@@ -6518,6 +6518,20 @@
                             "null"
                           ]
                         },
+                        "health": {
+                          "type": "string",
+                          "enum": [
+                            "healthy",
+                            "stale",
+                            "silent"
+                          ]
+                        },
+                        "lastHeartbeatAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "status": {
                           "type": "string"
                         },
@@ -6603,6 +6617,8 @@
                         "revision",
                         "capabilities",
                         "lastPollAt",
+                        "health",
+                        "lastHeartbeatAt",
                         "workerCount",
                         "publicationCount",
                         "d1Ops",
@@ -53759,6 +53775,16 @@
             }
           },
           {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          },
+          {
             "name": "q",
             "in": "query",
             "required": false,
@@ -54145,6 +54171,16 @@
             }
           },
           {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          },
+          {
             "name": "q",
             "in": "query",
             "required": false,
@@ -54425,6 +54461,16 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 128
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
             }
           },
           {
@@ -67650,6 +67696,20 @@
               "null"
             ]
           },
+          "health": {
+            "type": "string",
+            "enum": [
+              "healthy",
+              "stale",
+              "silent"
+            ]
+          },
+          "lastHeartbeatAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -67708,7 +67768,9 @@
           "clusterId",
           "revision",
           "capabilities",
-          "lastPollAt"
+          "lastPollAt",
+          "health",
+          "lastHeartbeatAt"
         ],
         "description": "A cell (edge node cluster) with its publication revision and optional fleet counts."
       },

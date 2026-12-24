@@ -417,6 +417,8 @@ export type Cell = {
   capabilities: Record<string, unknown> | null
   enrolledAt?: string
   lastPollAt: string | null
+  health: 'healthy' | 'stale' | 'silent'
+  lastHeartbeatAt: string | null
   status?: 'ACTIVE' | 'DRAINING'
   endpoints?: Array<string> | null
   endpointsUpdatedAt?: string | null

@@ -9286,6 +9286,24 @@
           "defaulted": false
         },
         {
+          "path": "cells[].health",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["healthy", "stale", "silent"]
+          },
+          "values": ["healthy", "stale", "silent"]
+        },
+        {
+          "path": "cells[].lastHeartbeatAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "cells[].lastPollAt",
           "type": "string",
           "optional": false,
@@ -9409,6 +9427,24 @@
           "type": "string",
           "optional": true,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "health",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["healthy", "stale", "silent"]
+          },
+          "values": ["healthy", "stale", "silent"]
+        },
+        {
+          "path": "lastHeartbeatAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
           "defaulted": false
         },
         {
@@ -30277,6 +30313,17 @@
           }
         },
         {
+          "path": "path",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        {
           "path": "q",
           "type": "string",
           "optional": true,
@@ -30511,6 +30558,17 @@
           }
         },
         {
+          "path": "path",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        {
           "path": "q",
           "type": "string",
           "optional": true,
@@ -30741,6 +30799,17 @@
             "minimumInclusive": true,
             "maximum": 1000,
             "maximumInclusive": true
+          }
+        },
+        {
+          "path": "path",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512
           }
         },
         {

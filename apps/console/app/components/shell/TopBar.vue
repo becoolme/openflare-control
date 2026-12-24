@@ -116,7 +116,7 @@ const navOpen = useState('nav-open', () => false)
 const activeCellInfo = computed(() => cells.value.find((c) => c.cellId === activeCell.value))
 const cellStatusTone = computed(() => {
   const status = activeCellInfo.value?.status
-  if (status === 'DRAINING') return 'err'
+  if (status === 'DRAINING') return 'warn'
   if (status === 'ACTIVE') return 'ok'
   return 'neu'
 })

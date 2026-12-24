@@ -46,17 +46,16 @@ export interface CellInfo {
   revision: number
   /** Mostly boolean feature bits; public TCP is the one structured capability. */
   capabilities: Record<string, boolean | CellPublicTcpCapability> | null
-  /** Last successful authenticated desired-state poll by the cell controller;
-   *  null before the first poll. */
+  /** Last successful authenticated desired-state poll; null before the first. */
   lastPollAt: string | null
+  /** Report liveness; lastHeartbeatAt is the newest report sample time or null. */
+  health: 'healthy' | 'stale' | 'silent'
+  lastHeartbeatAt: string | null
   workerCount?: number
   publicationCount?: number
-  /** Placement lifecycle: ACTIVE accepts new workers, DRAINING refuses them
-   *  (existing workers keep publishing). Absent on servers predating the
-   *  multi-server milestone. */
+  /** Placement lifecycle; absent on old planes. DRAINING refuses new workers only. */
   status?: 'ACTIVE' | 'DRAINING'
-  /** Edge-registry entries (`host:port`) the cell-router uses to reach this
-   *  cell's of-host ingress; null when the cell is not wired into the edge. */
+  /** Edge `host:port` entries for cell ingress; null when not edge-registered. */
   endpoints?: string[] | null
   endpointsUpdatedAt?: string | null
 }
