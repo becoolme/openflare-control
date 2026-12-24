@@ -1102,6 +1102,8 @@ export const en = {
     'The updater service cannot be reached, so update status may be stale. Check that the updater container is running, then try again.',
   'settings.registryUnreachable':
     'The release registry cannot be reached, so the latest version could not be checked. Check outbound network access to the registry and try again.',
+  'settings.updateCheckFailed':
+    'The update check failed, so the latest version could not be confirmed. Try again; if it keeps failing, check the console and updater logs.',
   'settings.platformUpdate': 'Platform update',
   'settings.platformUpdateHint': 'Updates the API, console and worker runtime together',
   'settings.noUpdate': 'No newer release is available yet',

@@ -33,6 +33,8 @@ import { safeHttpUrl } from '~/utils/safeHttpUrl'
 import {
   UPDATE_CHECK_FAILURE_THRESHOLD,
   updateCheckFailureKind,
+  updateCheckFailureMessageKey,
+  updateStatusErrorMessage,
   type UpdateCheckFailureKind,
 } from '~/utils/updateCheckFailure'
 import {
@@ -865,8 +867,8 @@ async function refreshStatus() {
       job.value = { ...summary, log: [] }
       maybeCelebrateUpdate(summary)
     }
-  } catch {
-    loadError.value = t('settings.updaterUnreachable')
+  } catch (error) {
+    loadError.value = updateStatusErrorMessage(error, t)
   } finally {
     loading.value = false
   }
@@ -892,9 +894,7 @@ async function checkUpdates(silent = false) {
       checkFailureCount.value += 1
     }
     updateAvailability.noteFailure?.(kind)
-    const message = t(
-      kind === 'updater' ? 'settings.updaterUnreachable' : 'settings.registryUnreachable'
-    )
+    const message = t(updateCheckFailureMessageKey(kind))
     if (!silent) toasts.err(message)
   } finally {
     checking.value = false
@@ -1112,13 +1112,7 @@ onBeforeUnmount(() => {
       icon="warn"
       data-update-check-failed
     >
-      {{
-        t(
-          visibleCheckFailureKind === 'updater'
-            ? 'settings.updaterUnreachable'
-            : 'settings.registryUnreachable'
-        )
-      }}
+      {{ t(updateCheckFailureMessageKey(visibleCheckFailureKind)) }}
     </UiBanner>
     <UiBanner v-else-if="status?.incompleteVersion" tone="info" icon="info">
       {{ t('settings.incompleteVersion', { version: status.incompleteVersion }) }}

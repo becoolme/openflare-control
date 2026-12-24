@@ -1059,6 +1059,8 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
     '无法连接更新器服务，因此更新状态可能已过期。请检查更新器容器是否正在运行，然后重试。',
   'settings.registryUnreachable':
     '无法连接发布仓库，无法检查最新版本。请检查此服务器到镜像仓库的出站网络访问，然后重试。',
+  'settings.updateCheckFailed':
+    '检查更新失败，无法确认最新版本。请重试；如果持续失败，请查看控制台和更新器日志。',
   'settings.platformUpdate': '平台更新',
   'settings.platformUpdateHint': '同时更新 API、控制台和 Worker 运行时',
   'settings.noUpdate': '目前没有更新的版本',

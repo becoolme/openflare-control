@@ -3,6 +3,7 @@ import { useVisiblePolling } from './useVisiblePolling'
 import {
   UPDATE_CHECK_FAILURE_THRESHOLD,
   updateCheckFailureKind,
+  updateStatusFailureKind,
   type UpdateCheckFailureKind,
 } from '~/utils/updateCheckFailure'
 
@@ -56,8 +57,8 @@ export function useUpdatePolling() {
     let status
     try {
       status = await apiUpdateStatus()
-    } catch {
-      if (!isHidden()) noteFailure('updater')
+    } catch (error) {
+      if (!isHidden()) noteFailure(updateStatusFailureKind(error))
       return
     }
     if (isHidden()) return

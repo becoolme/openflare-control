@@ -204,7 +204,9 @@ describe('long-interval polling visibility', () => {
       if (!shared.has(key)) shared.set(key, ref(init()))
       return shared.get(key) as ReturnType<typeof ref<T>>
     })
-    updateApi.status.mockRejectedValue(new Error('connection refused'))
+    updateApi.status.mockRejectedValue(
+      Object.assign(new Error('updater unreachable'), { code: 'UPDATER_UNAVAILABLE' })
+    )
     const Harness = defineComponent({
       setup() {
         useUpdatePolling()
@@ -215,6 +217,27 @@ describe('long-interval polling visibility', () => {
     await flushPromises()
     const state = useUpdateAvailable()
     expect(state.failureKind.value).toBe('updater')
+    expect(state.failureCount.value).toBe(1)
+    wrapper.unmount()
+  })
+
+  it('marks an unclassified status failure as unknown, not as the updater', async () => {
+    const shared = new Map<string, unknown>()
+    vi.stubGlobal('useState', <T>(key: string, init: () => T) => {
+      if (!shared.has(key)) shared.set(key, ref(init()))
+      return shared.get(key) as ReturnType<typeof ref<T>>
+    })
+    updateApi.status.mockRejectedValue(new Error('connection refused'))
+    const Harness = defineComponent({
+      setup() {
+        useUpdatePolling()
+        return () => h('div')
+      },
+    })
+    const wrapper = mount(Harness)
+    await flushPromises()
+    const state = useUpdateAvailable()
+    expect(state.failureKind.value).toBe('unknown')
     expect(state.failureCount.value).toBe(1)
     wrapper.unmount()
   })

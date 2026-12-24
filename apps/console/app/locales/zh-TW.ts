@@ -1058,6 +1058,8 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
     '無法連線更新器服務，因此更新狀態可能已過期。請檢查更新器容器是否正在執行，然後重試。',
   'settings.registryUnreachable':
     '無法連線發行倉庫，無法檢查最新版本。請檢查此伺服器到映像倉庫的對外網路連線，然後重試。',
+  'settings.updateCheckFailed':
+    '檢查更新失敗，無法確認最新版本。請重試；如果持續失敗，請查看控制台和更新器日誌。',
   'settings.platformUpdate': '平台更新',
   'settings.platformUpdateHint': '同時更新 API、控制台和 Worker 執行環境',
   'settings.noUpdate': '目前沒有更新的版本',

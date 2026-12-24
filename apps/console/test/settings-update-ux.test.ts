@@ -82,7 +82,7 @@ function statusFixture(overrides: Record<string, unknown> = {}) {
 const authUpdaterConfigured = ref<boolean | null>(true)
 const updateState = {
   latest: ref<string | null>(null),
-  failureKind: ref<'updater' | 'registry' | null>(null),
+  failureKind: ref<'updater' | 'registry' | 'unknown' | null>(null),
   failureCount: ref(0),
   lastCheckFailed: computed(() => updateState.failureCount.value >= 2),
   noteSuccess: vi.fn(() => {
@@ -306,6 +306,45 @@ describe('platform update UX', () => {
     const text = page.text()
     expect(text).toContain('The updater service cannot be reached')
     expect(text).toContain('Check that the updater container is running')
+  })
+
+  it('shows the not-configured remedy when the status proxy reports UPDATE_UNAVAILABLE', async () => {
+    mocks.status.mockRejectedValue(
+      Object.assign(new Error('in-panel update is not configured'), {
+        code: 'UPDATE_UNAVAILABLE',
+      })
+    )
+    const page = mountPage()
+    await flushPromises()
+
+    const text = page.text()
+    expect(text).toContain('The updater is not installed or enabled on this deployment')
+    expect(text).not.toContain('The updater service cannot be reached')
+  })
+
+  it('keeps the original message for an unclassified status failure', async () => {
+    mocks.status.mockRejectedValue(
+      Object.assign(new Error('step-up required'), { code: 'STEP_UP_REQUIRED' })
+    )
+    const page = mountPage()
+    await flushPromises()
+
+    const text = page.text()
+    expect(text).toContain('step-up required')
+    expect(text).not.toContain('The updater service cannot be reached')
+  })
+
+  it('does not blame the registry for an unclassified check failure', async () => {
+    mocks.check.mockRejectedValue(
+      Object.assign(new Error('unauthorized'), { code: 'UNAUTHORIZED' })
+    )
+    const page = mountPage()
+    await flushPromises()
+
+    expect(updateState.noteFailure).toHaveBeenCalledWith('unknown')
+    const banner = page.get('[data-update-check-failed]')
+    expect(banner.text()).toContain('The update check failed')
+    expect(banner.text()).not.toContain('release registry')
   })
 
   it('tracks repeated failures locally with a partial update-state double', async () => {
