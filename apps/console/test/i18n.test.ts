@@ -40,6 +40,22 @@ describe('console locale catalogs', () => {
     expect(Object.keys(zhTW).sort()).toEqual(Object.keys(en).sort())
   })
 
+  it('keeps console glossary terms consistent across catalogs', () => {
+    expect(en['edge.rate']).not.toMatch(/\bnode\b/i)
+    expect(zhCN['edge.rate']).not.toContain('\u8282\u70b9')
+    expect(zhTW['edge.rate']).not.toContain('\u7bc0\u9ede')
+    expect(zhCN['nav.Operations']).toBe('\u8fd0\u7ef4')
+    expect(zhTW['nav.Operations']).toBe('\u7dad\u904b')
+    expect(zhCN['nav.Tail']).toBe('\u5b9e\u65f6\u65e5\u5fd7')
+    expect(zhTW['nav.Tail']).toBe('\u5373\u6642\u65e5\u8a8c')
+    expect(en['signIn.login']).toBe('Login name')
+    expect(zhCN['signIn.login']).toBe('\u767b\u5f55\u540d')
+    expect(zhTW['signIn.login']).toBe('\u767b\u5165\u540d\u7a31')
+    expect(zhCN['audit.action']).toBe('\u52a8\u4f5c')
+    expect(zhTW['audit.action']).toBe('\u52d5\u4f5c')
+    expect(en['hosts.node']).toBe('Host')
+  })
+
   it('has no empty messages', () => {
     for (const catalog of [en, zhCN, zhTW]) {
       for (const [key, value] of Object.entries(catalog)) {

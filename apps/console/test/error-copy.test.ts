@@ -228,7 +228,7 @@ describe('error-copy: hosts page metrics failure', () => {
     await flushPromises()
     expect(wrapper.findAll('.metric-chart')).toHaveLength(3)
 
-    await wrapper.get('select[aria-label="Node"]').setValue('node-b')
+    await wrapper.get('select[aria-label="Host"]').setValue('node-b')
     await flushPromises()
 
     expect(wrapper.text()).toContain('Could not refresh host metrics')

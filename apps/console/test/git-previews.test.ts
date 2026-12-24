@@ -310,7 +310,7 @@ describe('Pull request previews panel', () => {
 
     const count = panel.get('[data-preview-count]').text().replace(/\s+/g, ' ')
     expect(count).toContain('200 shown · 200 fetched')
-    expect(count).toContain('200-preview server limit is reached')
+    expect(count).toContain('200-preview limit is reached')
     expect(count).toContain('older previews may be missing')
   })
 })

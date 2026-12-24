@@ -408,7 +408,7 @@ describe('hosts page', () => {
     await flushPromises()
     const disk = w.get('[data-chart="disk"]')
     expect(disk.findAll('path[data-series]')).toHaveLength(2)
-    await w.get('select[aria-label="Node"]').setValue('plane')
+    await w.get('select[aria-label="Host"]').setValue('plane')
     await flushPromises()
     expect(hostMetrics.mock.calls.at(-1)![0]).toMatchObject({ node: 'plane' })
   })

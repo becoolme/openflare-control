@@ -501,6 +501,64 @@ function scanBrowserDialogs(files, appRoot) {
   return calls
 }
 
+const CHINESE_CATALOGS = ['zh-CN.ts', 'zh-TW.ts']
+const LOCALE_GLOSSARY_BANS = [
+  { term: 'cell', pattern: /\bcell\b/i },
+  { term: 'plane', pattern: /\bplane\b/i },
+  { term: 'node', pattern: /\bnode\b/i },
+  { term: '服务器', pattern: /服务器/ },
+  { term: '伺服器', pattern: /伺服器/ },
+  { term: '节点', pattern: /节点/ },
+  { term: '節點', pattern: /節點/ },
+  { term: '工作区', pattern: /工作区/ },
+  { term: '工作區', pattern: /工作區/ },
+]
+
+function localeEntries(source) {
+  const entries = []
+  const re =
+    /(^|\n)[ \t]*(?:'([^'\n]+)'|"([^"\n]+)")[ \t]*:[ \t]*(?:\n[ \t]*)?(?:'((?:\\'|\\.|[^'\\])*)'|"((?:\\"|\\.|[^"\\])*)")/g
+  let match
+  while ((match = re.exec(source))) {
+    const line = source.slice(0, match.index + match[1].length).split('\n').length
+    const key = match[2] ?? match[3]
+    const value = (match[4] ?? match[5]).replace(/\\'/g, "'").replace(/\\"/g, '"')
+    entries.push({ key, value, line })
+  }
+  return entries
+}
+
+function scanLocaleTerms(root) {
+  const localesDir = join(root, 'apps/console/app/locales')
+  const findings = []
+  for (const file of CHINESE_CATALOGS) {
+    const path = join(localesDir, file)
+    let source
+    try {
+      source = readFileSync(path, 'utf8')
+    } catch (error) {
+      if (error.code === 'ENOENT') continue
+      throw error
+    }
+    for (const entry of localeEntries(source)) {
+      // Placeholders and product names are technical identifiers, not prose.
+      const prose = entry.value.replace(/\{\w+\}/g, ' ').replace(/\bNode\.js\b/gi, ' ')
+      for (const ban of LOCALE_GLOSSARY_BANS) {
+        if (ban.pattern.test(prose)) {
+          findings.push({
+            file: `apps/console/app/locales/${file}`,
+            line: entry.line,
+            key: entry.key,
+            term: ban.term,
+            value: entry.value,
+          })
+        }
+      }
+    }
+  }
+  return findings
+}
+
 function formatFinding(rel, finding) {
   return `apps/console/app/${rel}:${finding.line}: ${finding.value}`
 }
@@ -548,6 +606,25 @@ function main() {
     process.exit(2)
   }
   const appRoot = join(args.root, 'apps/console/app')
+  if (!args.write) {
+    let localeFindings
+    try {
+      localeFindings = scanLocaleTerms(args.root)
+    } catch (error) {
+      console.error(`Could not scan console locale catalogs: ${error.message}`)
+      process.exit(2)
+    }
+    if (localeFindings.length) {
+      console.error('Console locale glossary violations:')
+      for (const finding of localeFindings) {
+        console.error(
+          `  ${finding.file}:${finding.line}: ${finding.key}: banned term ${JSON.stringify(finding.term)} in ${JSON.stringify(finding.value)}`
+        )
+      }
+      console.error('Use the glossary in docs/console-i18n.md for Chinese catalog copy.')
+      process.exit(1)
+    }
+  }
   let files
   if (args.files.length) {
     files = args.files

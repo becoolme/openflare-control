@@ -256,7 +256,7 @@ export const en = {
   'edge.contains': 'Contains',
   'edge.missing': 'Unknown or missing',
   'edge.every': 'All requests',
-  'edge.rate': 'Requests per IP per node',
+  'edge.rate': 'Requests per IP per cell',
   'edge.period': 'Window (s)',
   'edge.burst': 'Burst',
   'edge.action': 'Action',
@@ -360,7 +360,7 @@ export const en = {
   'signIn.console': 'Console',
   'signIn.title': 'Sign in',
   'signIn.twoFactor': 'Two-factor authentication',
-  'signIn.login': 'Login',
+  'signIn.login': 'Login name',
   'signIn.password': 'Password',
   'signIn.authCode': 'Authentication code',
   'signIn.recoveryCode': 'Recovery code',
@@ -396,7 +396,7 @@ export const en = {
     'The console is unreachable. Check your connection and try again.',
   'signIn.passkey.unavailable': 'Passkeys are not configured on this control plane.',
   'signIn.passkey.setup':
-    "Passkeys are off because the control plane does not know the console's address. If everyone opens the console at the address below, add this line to the server's .env file and recreate the plane container.",
+    "Passkeys are off because the control plane does not know the console's address. If everyone opens the console at the address below, add this line to the host's .env file and recreate the plane container.",
   'signIn.passkey.insecure':
     'Passkeys need a secure page. Open the console over https://, or on localhost for development.',
   'signIn.passkey.unsupported': 'This browser does not support passkeys.',
@@ -479,7 +479,7 @@ export const en = {
   'invite.accepting': 'Accepting…',
   'invite.doneJoined': 'The invitation is accepted.',
   'invite.doneSignIn': 'Your account is ready. Sign in with your new login and password.',
-  'invite.open': 'Open the workspace',
+  'invite.open': 'Open your workers',
   'forgot.title': 'Reset your password',
   'forgot.hint':
     'Enter the email of your account. If it has one, we send it a link to choose a new password.',
@@ -504,7 +504,7 @@ export const en = {
   'users.roles.member': 'Member',
   'users.status.active': 'Active',
   'users.status.disabled': 'Disabled',
-  'users.table.login': 'Login',
+  'users.table.login': 'Login name',
   'users.table.displayName': 'Display name',
   'users.table.email': 'Email',
   'users.table.role': 'Role',
@@ -1147,7 +1147,7 @@ export const en = {
   'settings.edgeProxiedHint':
     "Worker hostnames resolve to Cloudflare and traffic is proxied through its network — DDoS protection and edge caching apply. Custom hostnames only work when the customer's domain is itself on Cloudflare with the proxy enabled.",
   'settings.edgeDnsOnlyHint':
-    "Worker hostnames resolve directly to this server's public IP — the address is visible to anyone. Custom hostnames work universally: TLS is terminated here for any domain pointed at the edge.",
+    "Worker hostnames resolve directly to this host's public IP — the address is visible to anyone. Custom hostnames work universally: TLS is terminated here for any domain pointed at the edge.",
   'settings.edgeUnknownHint':
     'The edge mode could not be determined from the deployment environment.',
   'settings.edgeSwitchingTo': 'switching to {target} · step {step}',
@@ -1161,12 +1161,12 @@ export const en = {
   'settings.edgeProxiedAfter':
     'After the switch, worker hostnames are proxied through Cloudflare. Custom hostnames keep working only for customer domains that are themselves on Cloudflare with the proxy enabled — anything else fails its TLS handshake at the Cloudflare edge.',
   'settings.edgeDnsOnlyAfter':
-    "After the switch, worker hostnames resolve directly to this server's public IP address. Universal custom hostnames work, but traffic no longer passes through Cloudflare's protection.",
+    "After the switch, worker hostnames resolve directly to this host's public IP address. Universal custom hostnames work, but traffic no longer passes through Cloudflare's protection.",
   'settings.edgePreflightBefore':
     "Required preflight: the zone's SSL/TLS encryption mode at Cloudflare must be",
   'settings.edgePreflightOr': 'or',
   'settings.edgePreflightAfter':
-    "On Flexible, Cloudflare connects to this server over plain HTTP and the edge's HTTPS redirect loops forever — all hostnames break. Check SSL/TLS → Overview in the Cloudflare dashboard before confirming.",
+    "On Flexible, Cloudflare connects to this host over plain HTTP and the edge's HTTPS redirect loops forever — all hostnames break. Check SSL/TLS → Overview in the Cloudflare dashboard before confirming.",
   'settings.switchEdgeMode': 'Switch edge mode',
   'settings.idleMinutes': 'idle {minutes}m',
   'settings.scaleEnabledHint':
@@ -1325,7 +1325,7 @@ export const en = {
   'd1db.addColumn': 'Add column',
   'd1.title': 'D1 SQL databases',
   'd1.subtitle':
-    'SQLite databases bound with [[d1_databases]]. Each database lives on one node; migrations run from migrations/.',
+    'SQLite databases bound with [[d1_databases]]. Each database lives on one cell; migrations run from migrations/.',
   'd1.create': 'Create database',
   'd1.metric.databases': 'Databases',
   'd1.metric.storage': 'Storage',
@@ -1347,7 +1347,7 @@ export const en = {
   'd1.table.size': 'Size',
   'd1.table.tables': 'Tables',
   'd1.table.migrations': 'Migrations',
-  'd1.table.node': 'Node',
+  'd1.table.node': 'Cell',
   'd1.table.queries': 'Queries (24h)',
   'd1.loading': 'Loading databases…',
   'd1.empty': 'No D1 databases.',
@@ -2332,7 +2332,7 @@ export const en = {
   'gitPreviews.showClosed': 'Show closed and expired previews',
   'gitPreviews.listCount': '{shown} shown · {fetched} fetched',
   'gitPreviews.listTruncated':
-    'the {limit}-preview server limit is reached, so older previews may be missing',
+    'the {limit}-preview limit is reached, so older previews may be missing',
   'gitPreviews.pullRequest': 'Pull request',
   'gitPreviews.preview': 'Preview',
   'gitPreviews.expires': 'Expires',
@@ -2991,7 +2991,7 @@ export const en = {
   'workerApiTokens.expired': 'Expired',
   'workerApiTokens.loading': 'Loading API tokens…',
   'workerApiTokens.empty': 'No API tokens yet.',
-  'workspace.eyebrow': 'Member workspace',
+  'workspace.eyebrow': 'Member access',
   'workspace.subtitle':
     'Workers your membership grants access to, with recent activity and team usage.',
   'workspace.workerSelect': 'Worker',
@@ -3244,7 +3244,7 @@ export const en = {
 
   'hosts.eyebrow': 'Platform · Hosts',
   'hosts.title': 'Hosts',
-  'hosts.node': 'Node',
+  'hosts.node': 'Host',
   'hosts.loading': 'Loading host metrics…',
   'hosts.refreshFailed':
     'Could not refresh host metrics — showing last known data. Check the cell or plane is reachable, then retry.',
@@ -4362,7 +4362,7 @@ export const en = {
   'notifications.hint.telegram':
     'Bot API sendMessage URL: bot<token> from @BotFather, chat_id as a query parameter (get it from @userinfobot or the getUpdates API).',
   'notifications.hint.ntfy':
-    'Topic URL on ntfy.sh or a self-hosted server. The topic name is the secret; protected topics can carry ?auth=<base64> (see docs).',
+    'Topic URL on ntfy.sh or a self-hosted ntfy instance. The topic name is the secret; protected topics can carry ?auth=<base64> (see docs).',
   'notifications.hint.pushover':
     'Pushover messages endpoint with your application token and user/group key as query parameters.',
   'notifications.hint.lark':
@@ -4995,9 +4995,9 @@ export const en = {
   'workflowSettings.loadWorkersFailed':
     'Could not load workers — use Retry to load the list again. {message}',
   'workflowSettings.conflictGone':
-    '{message} That workflow no longer exists on the server. Your edits are kept here — close this dialog and create the workflow again if you still need it.',
+    '{message} That workflow no longer exists on the control plane. Your edits are kept here — close this dialog and create the workflow again if you still need it.',
   'workflowSettings.conflictNotFound':
-    '{message} The matching workflow could not be found on the server. Your edits are kept here — saving again retries loading it.',
+    '{message} The matching workflow could not be found on the control plane. Your edits are kept here — saving again retries loading it.',
   'workflowSettings.conflictExists':
     '{message} A workflow with this name already exists for this worker. Its latest version has been loaded and your edits were kept — review them, then save again to update that workflow with your edits.',
   'workflowSettings.conflictReloaded':
@@ -5165,7 +5165,7 @@ export const en = {
     'The next backups will not upload to this destination, and its stored secret key cannot be read back to re-add it. This cannot be undone.',
   'backups.removing': 'Removing…',
 
-  'tail.subtitle': 'Server-filtered stream, limited to 200 records per second.',
+  'tail.subtitle': 'Control-plane-filtered stream, limited to 200 records per second.',
   'tail.reconnect': 'Reconnect',
   'tail.pauseDisplay': 'Pause display',
   'tail.resumeDisplay': 'Resume display',
@@ -5184,7 +5184,7 @@ export const en = {
   'tail.stoppedReconnect': 'Live tail stopped. Select Reconnect to start a new stream.',
   'tail.emptyStopped': 'Live tail is stopped. Select Reconnect to start a new stream.',
   'tail.emptyRetrying': 'Connection interrupted; waiting for the browser to reconnect…',
-  'tail.recordsDropped': '{count} records dropped by the server rate limiter',
+  'tail.recordsDropped': '{count} records dropped by the control-plane rate limiter',
   'tail.recordsSkippedOne': '{count} record skipped while paused',
   'tail.recordsSkippedMany': '{count} records skipped while paused',
   'tail.connectionInterrupted': 'Connection interrupted; the browser will retry automatically.',
@@ -5999,7 +5999,7 @@ export const en = {
   'cellsPage.toast.active': '{cell} is active again',
   'cellsPage.eyebrow': 'Infrastructure',
   'cellsPage.subtitle':
-    "A cell is one server's runtime: workers are placed into a cell at creation and never move (their KV/D1/R2 state is cell-local). The edge router reaches a cell through its registered endpoints — a cell without endpoints keeps its workers but receives no tenant traffic. Provision a new server with {enroll} on the management node, then {install} on the node itself.",
+    "A cell is one host's runtime: workers are placed into a cell at creation and never move (their KV/D1/R2 state is cell-local). The edge router reaches a cell through its registered endpoints — a cell without endpoints keeps its workers but receives no tenant traffic. Provision a new host with {enroll} on the management host, then {install} on the host itself.",
   'cellsPage.edgeEndpoints': 'Edge endpoints',
   'cellsPage.revision': 'Revision',
   'cellsPage.empty': 'No cells yet.',
@@ -6016,7 +6016,7 @@ export const en = {
   'cellsPage.drain': 'Drain',
   'cellsPage.endpointsTitle': 'Edge endpoints — {cell}',
   'cellsPage.endpointsHint':
-    "One {format} per line — the addresses the edge router dials for tenant traffic (this node's of-host ingress). Bracketed IPv6 is allowed. Clear all lines to take the cell out of the edge.",
+    "One {format} per line — the addresses the edge router dials for tenant traffic (this host's of-host ingress). Bracketed IPv6 is allowed. Clear all lines to take the cell out of the edge.",
   'cellsPage.confirmClearAria': 'Confirm clearing endpoints',
   'cellsPage.confirmClearBody':
     'Clear all endpoints for {cell}? The cell leaves the edge and its workers answer 503 until endpoints are registered again.',
@@ -6058,7 +6058,7 @@ export const en = {
   'bindingResources.conflict.saveRefreshed':
     'The latest version has been loaded and the value you typed was kept — review it, then save again to apply it on top of the latest version.',
   'bindingResources.conflict.saveGone':
-    'The secret no longer exists on the server. The value you typed was kept — saving again will create it.',
+    'The secret no longer exists on the control plane. The value you typed was kept — saving again will create it.',
   'bindingResources.conflict.saveFailed':
     'The latest version could not be loaded. Saving again retries loading it; or cancel and reopen to start over.',
   'bindingResources.deleted': 'Deleted',
