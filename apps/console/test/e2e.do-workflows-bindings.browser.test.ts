@@ -1085,9 +1085,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     // workflow (partial sample is labelled)
     page = await openPage(`/workflows/order-flow?workerId=${encodeURIComponent(shopId)}`)
     history = page.getByRole('region', { name: 'Resource history' })
-    await expect
-      .poll(() => history.textContent(), T)
-      .toMatch(/\b5 · partial\s*Last sample · \d/)
+    await expect.poll(() => history.textContent(), T).toMatch(/\b5 · partial\s*Last sample · \d/)
     await history.getByRole('combobox', { name: 'History metric' }).selectOption('storageBytes')
     await expect.poll(() => history.textContent(), T).toMatch(/8\.8 KiB · partial/)
     await page.context().close()
