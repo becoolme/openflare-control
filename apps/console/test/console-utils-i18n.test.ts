@@ -26,6 +26,7 @@ import {
 } from '~/utils/hyperdriveOrigin'
 import {
   cidrError,
+  containerValidationMessage,
   createErrors,
   emptyCreateDraft,
   emptySpecDraft,
@@ -85,6 +86,12 @@ describe('container helpers', () => {
     expect(createErrors(draft, zh)).toContain(
       translate('zh-CN', 'appsNew.validation.imageRequired')
     )
+  })
+
+  it('keeps a missing validation key visible instead of falling back to inline copy', () => {
+    const error = { code: 'keyThatDoesNotExist', message: 'Inline English fallback' }
+    expect(containerValidationMessage(error)).toBe('appsNew.validation.keyThatDoesNotExist')
+    expect(containerValidationMessage(error, zh)).toBe('appsNew.validation.keyThatDoesNotExist')
   })
 })
 

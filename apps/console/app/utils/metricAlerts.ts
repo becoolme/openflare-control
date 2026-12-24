@@ -1,16 +1,12 @@
 /** Display helpers shared by the alerts page and the firing-alert banner. */
 import type { MetricAlert } from '~/composables/useConsoleApi'
-import type { InterpolationParams } from '~/composables/useI18n'
+import { translate as translateMessage, type InterpolationParams } from '~/composables/useI18n'
 import { durationParts, type DurationUnit } from './format'
 
 type Translate = (key: string, params?: InterpolationParams) => string
 
-const BUILT_IN_LABELS: Record<string, string> = {
-  disk_full: 'Disk almost full',
-  mem_low: 'Host memory low',
-  cell_silent: 'Cell stopped reporting',
-  container_mem: 'Container memory high',
-}
+const english: Translate = (key, params) => translateMessage('en', key, params)
+const translator = (translate?: Translate): Translate => translate ?? english
 const BUILT_IN_LABEL_KEYS: Record<string, string> = {
   disk_full: 'metricAlerts.rule.diskFull',
   mem_low: 'metricAlerts.rule.memLow',
@@ -25,15 +21,13 @@ export function alertRuleLabel(
   userRuleName?: string | null,
   translate?: Translate
 ): string {
+  const tr = translator(translate)
   if (alert.rule.startsWith('user:')) {
     const name = userRuleName ?? alert.detail.ruleName
-    return typeof name === 'string' && name
-      ? name
-      : (translate?.('metricAlerts.rule.custom') ?? 'Custom rule')
+    return typeof name === 'string' && name ? name : tr('metricAlerts.rule.custom')
   }
   const key = BUILT_IN_LABEL_KEYS[alert.rule]
-  if (key && translate) return translate(key)
-  return BUILT_IN_LABELS[alert.rule] ?? alert.rule
+  return key ? tr(key) : alert.rule
 }
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
@@ -55,9 +49,7 @@ const conciseDurationParts = (ms: number, trimDecimal: boolean) => {
 const conciseDuration = (ms: number, translate?: Translate, trimDecimal = false) => {
   const parts = conciseDurationParts(ms, trimDecimal)
   if (!parts) return ''
-  return translate
-    ? translate(DURATION_KEYS[parts.unit], { value: parts.value })
-    : `${parts.value} ${parts.unit}`
+  return translator(translate)(DURATION_KEYS[parts.unit], { value: parts.value })
 }
 const pct = (v: number) => `${(v * 100).toFixed(v < 0.1 ? 1 : 0)}%`
 const short = (v: number) =>
@@ -74,7 +66,7 @@ export function alertValue(alert: MetricAlert, translate?: Translate): string {
     const silent = num(d.silentMs)
     if (silent === null) return ''
     const duration = conciseDuration(silent, translate)
-    return translate ? translate('metricAlerts.silentFor', { duration }) : `silent ${duration}`
+    return translator(translate)('metricAlerts.silentFor', { duration })
   }
   const used = num(d.memoryBytes)
   const max = num(d.memoryMaxBytes)
@@ -89,9 +81,10 @@ export function alertValue(alert: MetricAlert, translate?: Translate): string {
 
 /** `5 min ago`, `3 h ago`, falling back to the date past a week. */
 export function sinceLabel(epochMs: number, now = Date.now(), translate?: Translate): string {
+  const tr = translator(translate)
   const diff = Math.max(0, now - epochMs)
-  if (diff < 60_000) return translate?.('metricAlerts.justNow') ?? 'just now'
+  if (diff < 60_000) return tr('metricAlerts.justNow')
   if (diff > 7 * 86_400_000) return new Date(epochMs).toLocaleDateString()
   const duration = conciseDuration(diff, translate, true)
-  return translate ? translate('metricAlerts.durationAgo', { duration }) : `${duration} ago`
+  return tr('metricAlerts.durationAgo', { duration })
 }

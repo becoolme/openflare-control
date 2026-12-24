@@ -7,6 +7,7 @@ import Badge from '~/components/ui/Badge.vue'
 import Button from '~/components/ui/Button.vue'
 import Dialog from '~/components/ui/Dialog.vue'
 import type { WorkerDetail } from '~/composables/useConsoleApi'
+import { translate, useI18n } from '~/composables/useI18n'
 
 enableAutoUnmount(afterEach)
 
@@ -147,6 +148,58 @@ describe('worker deployments publications', () => {
     expect(wrapper.text()).toContain('applied · rev 7')
     expect(wrapper.text()).toContain('ACTIVE')
     expect(wrapper.text()).not.toContain('LIVE')
+  })
+
+  it('localizes the stuck-rollout panel and keeps raw diagnostics inside collapsed details', async () => {
+    consoleApiMock.mockImplementation((path: string) => {
+      if (path.includes('/publications')) {
+        return Promise.resolve({
+          publications: [
+            {
+              ...publication,
+              ackStatus: 'REJECTED',
+              ackReason: 'tenant boot failed',
+              ackTenantFailures: [
+                {
+                  tenant: 'team-1:worker-a',
+                  code: 'BOOT',
+                  detail: 'ReferenceError: x is not defined',
+                },
+              ],
+            },
+          ],
+        })
+      }
+      return Promise.reject(new Error(`unexpected ${path}`))
+    })
+    detail.value = workerDetail
+    const { setLocale } = useI18n()
+    setLocale('zh-CN')
+    let wrapper: ReturnType<typeof mountPage> | null = null
+    try {
+      wrapper = mountPage()
+      await flush()
+      const banner = wrapper.get(
+        `[aria-label="${translate('zh-CN', 'deployments.rolloutStatus')}"]`
+      )
+      expect(banner.text()).toContain(
+        translate('zh-CN', 'deployments.rolloutFailure.rejected.title')
+      )
+      expect(banner.text()).toContain(
+        translate('zh-CN', 'deployments.rolloutFailure.rejected.detail')
+      )
+      expect(banner.text()).toContain(translate('zh-CN', 'common.details'))
+      const details = banner.get('details')
+      expect((details.element as HTMLDetailsElement).open).toBe(false)
+      const raw = details.get('pre').text()
+      expect(raw).toContain('tenant boot failed')
+      expect(raw).toContain('team-1:worker-a: BOOT')
+      expect(raw).toContain('ReferenceError: x is not defined')
+      expect(banner.text().match(/tenant boot failed/g)).toHaveLength(1)
+    } finally {
+      setLocale('en')
+      wrapper?.unmount()
+    }
   })
 
   it('surfaces publication fetch failure instead of silently rendering an empty list', async () => {

@@ -1,3 +1,5 @@
+import { translate } from '~/composables/useI18n'
+
 /**
  * Human-facing helpers for the worker deployments page.
  *
@@ -27,34 +29,37 @@ export interface PublicationFailure {
   title: string
   detail: string
   next: string
+  /** Cell-supplied reasons and tenant failure codes, shown only on request. */
+  rawDetails: string[]
 }
 
-const FIELD_LABELS: Record<string, string> = {
-  bundleSha256: 'Bundle digest',
-  bundleBytes: 'Bundle size',
-  mainModule: 'Main module',
-  modules: 'Modules',
-  compatibilityDate: 'Compatibility date',
-  compatibilityFlags: 'Compatibility flags',
-  bindings: 'Bindings',
-  varValues: 'Variables',
-  jsonVars: 'JSON variables',
-  crons: 'Cron triggers',
-  quotas: 'Limits',
-  queueConsumers: 'Queue consumers',
-  tailConsumers: 'Tail consumers',
-  streamingTailConsumers: 'Streaming tail consumers',
-  tag: 'Version tag',
-  versionMetadata: 'Version metadata',
-  observability: 'Observability',
-  cache: 'Cache',
-  assetsRouting: 'Static assets',
-  assetsRunWorkerFirst: 'Static assets: run worker first',
-  assetsBasePath: 'Static assets: base path',
-  exportedClassNames: 'Exported classes',
-}
+const english: VersionDiffTranslator = (key, params) => translate('en', key, params)
+const translator = (t?: VersionDiffTranslator): VersionDiffTranslator => t ?? english
 
-const FIELD_ORDER = Object.keys(FIELD_LABELS)
+const FIELD_ORDER = [
+  'bundleSha256',
+  'bundleBytes',
+  'mainModule',
+  'modules',
+  'compatibilityDate',
+  'compatibilityFlags',
+  'bindings',
+  'varValues',
+  'jsonVars',
+  'crons',
+  'quotas',
+  'queueConsumers',
+  'tailConsumers',
+  'streamingTailConsumers',
+  'tag',
+  'versionMetadata',
+  'observability',
+  'cache',
+  'assetsRouting',
+  'assetsRunWorkerFirst',
+  'assetsBasePath',
+  'exportedClassNames',
+]
 
 const canonical = (value: unknown): unknown => {
   if (Array.isArray(value)) return value.map(canonical)
@@ -92,7 +97,8 @@ const names = (value: unknown, keys: string[]): string[] => {
 }
 
 const summarize = (key: string, value: unknown, t?: VersionDiffTranslator): string => {
-  const none = t ? t('versionDiff.none') : 'none'
+  const tr = translator(t)
+  const none = tr('versionDiff.none')
   if (value === undefined) return '—'
   if (key === 'bundleSha256' && typeof value === 'string') return `${value.slice(0, 16)}…`
   if (key === 'varValues' || key === 'jsonVars') {
@@ -117,8 +123,7 @@ const summarize = (key: string, value: unknown, t?: VersionDiffTranslator): stri
     return list.length ? list.join(', ') : none
   }
   if (typeof value === 'boolean') {
-    if (!t) return value ? 'yes' : 'no'
-    return t(value ? 'versionDiff.yes' : 'versionDiff.no')
+    return tr(value ? 'versionDiff.yes' : 'versionDiff.no')
   }
   if (typeof value === 'string' || typeof value === 'number') return String(value)
   if (value === null) return 'null'
@@ -135,56 +140,82 @@ export function diffVersions(
   const before = versions.find((version) => version.versionId === from)
   const after = versions.find((version) => version.versionId === to)
   if (!before || !after) return []
+  const tr = translator(t)
   return FIELD_ORDER.filter((key) => !sameVersionValue(before[key], after[key])).map((key) => ({
     key,
-    label: t && FIELD_LABELS[key] ? t(`versionDiff.field.${key}`) : (FIELD_LABELS[key] ?? key),
+    label: tr(`versionDiff.field.${key}`),
     before: pretty(before[key]),
     after: pretty(after[key]),
     summary: `${summarize(key, before[key], t)} → ${summarize(key, after[key], t)}`,
   }))
 }
 
-/** Explain a non-applied publication without repeating a secret or raw JSON. */
-export function publicationFailure(publication: {
-  ackStatus?: string
+/** Raw cell diagnostics, capped like the former inline detail but kept out of the summary. */
+function publicationRawDetails(publication: {
   ackReason?: string | null
   ackTenantFailures?: { tenant: string; code: string; detail?: string }[]
-}): PublicationFailure | null {
+}): string[] {
+  const details: string[] = []
+  if (publication.ackReason) details.push(publication.ackReason.slice(0, 400))
+  for (const failure of publication.ackTenantFailures?.slice(0, 6) ?? []) {
+    details.push(
+      `${failure.tenant}: ${failure.code}${failure.detail ? ` — ${failure.detail}` : ''}`.slice(
+        0,
+        400
+      )
+    )
+  }
+  return details
+}
+
+/** Explain a non-applied publication without repeating a secret or raw JSON. */
+export function publicationFailure(
+  publication: {
+    ackStatus?: string
+    ackReason?: string | null
+    ackTenantFailures?: { tenant: string; code: string; detail?: string }[]
+  },
+  t?: VersionDiffTranslator
+): PublicationFailure | null {
+  const tr = translator(t)
   const status = publication.ackStatus ?? 'PENDING'
   if (status === 'APPLIED') return null
+  const rawDetails = publicationRawDetails(publication)
   if (status === 'SUPERSEDED') {
     return {
-      title: 'Superseded',
-      detail: 'A newer publication replaced this revision before it was applied.',
-      next: 'No action is needed; the newer revision is the current rollout.',
+      title: tr('deployments.rolloutFailure.superseded.title'),
+      detail: tr('deployments.rolloutFailure.superseded.detail'),
+      next: tr('deployments.rolloutFailure.superseded.next'),
+      rawDetails,
     }
   }
-  const failure = publication.ackTenantFailures?.[0]
-  const detail = (
-    publication.ackReason ??
-    (failure
-      ? `${failure.tenant}: ${failure.code}${failure.detail ? ` — ${failure.detail}` : ''}`
-      : status === 'PENDING'
-        ? 'The cell has not pulled or acknowledged this publication yet.'
-        : 'The cell reported a rollout failure without a reason.')
-  ).slice(0, 400)
   if (status === 'REJECTED') {
     return {
-      title: 'Rollout rejected',
-      detail,
-      next: 'Review the cell-reported error, then redeploy or activate the previous version.',
+      title: tr('deployments.rolloutFailure.rejected.title'),
+      detail: rawDetails.length
+        ? tr('deployments.rolloutFailure.rejected.detail')
+        : tr('deployments.rolloutFailure.noReason'),
+      next: tr('deployments.rolloutFailure.rejected.next'),
+      rawDetails,
     }
   }
   if (status === 'PARTIAL') {
     return {
-      title: 'Rollout partially applied',
-      detail,
-      next: 'Some tenants applied the revision and some did not. Check the failed tenant detail before retrying.',
+      title: tr('deployments.rolloutFailure.partial.title'),
+      detail: rawDetails.length
+        ? tr('deployments.rolloutFailure.partial.detail')
+        : tr('deployments.rolloutFailure.noReason'),
+      next: tr('deployments.rolloutFailure.partial.next'),
+      rawDetails,
     }
   }
   return {
-    title: 'Rollout pending',
-    detail,
-    next: 'Wait for the cell to pull and apply the snapshot; check the cell logs if it stays pending.',
+    title: tr('deployments.rolloutFailure.pending.title'),
+    detail:
+      status === 'PENDING' || rawDetails.length
+        ? tr('deployments.rolloutFailure.pending.detail')
+        : tr('deployments.rolloutFailure.noReason'),
+    next: tr('deployments.rolloutFailure.pending.next'),
+    rawDetails,
   }
 }

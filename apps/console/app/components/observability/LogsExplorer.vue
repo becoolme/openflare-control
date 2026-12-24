@@ -808,7 +808,7 @@ const timelineMetaOf = (row: LogRow) => {
       <input
         v-model="form.where"
         class="logs-where"
-        placeholder="where: fields.cacheStatus = HIT"
+        :placeholder="t('logsExplorer.wherePlaceholder')"
         :aria-label="t('logsExplorer.whereClause')"
       />
       <UiButton type="submit">{{ t('common.apply') }}</UiButton>

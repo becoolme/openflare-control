@@ -495,7 +495,7 @@ const gitInstallationFormDisplayError = computed(
   () => gitInstallationFormActionError.value?.message ?? null
 )
 
-const currentVersion = computed(() => status.value?.currentVersion ?? 'unknown')
+const currentVersion = computed(() => status.value?.currentVersion ?? t('settings.unknownWord'))
 const latestVersion = computed(() => status.value?.latestVersion ?? null)
 const updateAvailable = computed(() => Boolean(status.value?.updateAvailable))
 const upgradeAdvisories = computed(() => {
@@ -1774,8 +1774,8 @@ onBeforeUnmount(() => {
               color: var(--warn);
             "
           >
-            {{ t('settings.edgePreflightBefore') }} <strong>Full</strong>
-            {{ t('settings.edgePreflightOr') }} <strong>Full (strict)</strong>.
+            {{ t('settings.edgePreflightBefore') }} <strong>{{ t('settings.edgeTlsModeFull') }}</strong>
+            {{ t('settings.edgePreflightOr') }} <strong>{{ t('settings.edgeTlsModeFullStrict') }}</strong>.
             {{ t('settings.edgePreflightAfter') }}
           </p>
           <label>

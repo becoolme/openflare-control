@@ -1118,6 +1118,8 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'settings.edgePreflightOr': '或',
   'settings.edgePreflightAfter':
     '在 Flexible 模式下，Cloudflare 会通过明文 HTTP 连接到本服务器，边缘的 HTTPS 重定向会无限循环 — 所有主机名都会中断。请在确认前于 Cloudflare 控制台查看 SSL/TLS → 概览。',
+  'settings.edgeTlsModeFull': '完整',
+  'settings.edgeTlsModeFullStrict': '完整（严格）',
   'settings.switchEdgeMode': '切换边缘模式',
   'settings.idleMinutes': '空闲 {minutes} 分钟',
   'settings.scaleEnabledHint':
@@ -1338,6 +1340,8 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'kv.open': '打开命名空间',
   'kv.delete': '删除命名空间',
 
+  'kv.filteredCount': '{total} 个中的 {filtered} 个',
+
   'r2.title': 'R2 存储桶',
   'r2.subtitle': '通过 [[r2_buckets]] 绑定的 S3 兼容对象存储。',
   'r2.create': '创建存储桶',
@@ -1403,6 +1407,11 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'queues.createFailed': '创建失败 — 该名称可能已在此团队中存在。',
   'queues.deleteTitle': '删除 {name}？',
   'queues.deleteBody': '未投递的消息会丢失。此操作无法撤销。',
+
+  'queues.created': '队列已创建',
+  'queues.deleted': '队列已删除',
+  'queues.open': '打开',
+  'queues.filteredCount': '{total} 个中的 {filtered} 个',
 
   'doUsage.title': 'Durable Object 用量',
   'doUsage.aria.metrics': 'Durable Object 用量指标',
@@ -3031,6 +3040,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'logsExplorer.trigger': '触发器',
   'logsExplorer.country': '国家/地区',
   'logsExplorer.whereClause': 'Where 子句',
+  'logsExplorer.wherePlaceholder': 'where: fields.cacheStatus = HIT',
   'logsExplorer.volumeHistogram': '日志量直方图',
   'logsExplorer.noEventsWindow': '所选时间窗口内没有事件',
   'logsExplorer.volume.title': '日志量',
@@ -3130,6 +3140,8 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'hosts.memory': '内存',
   'hosts.disk': '磁盘',
   'hosts.diskPerMount': '磁盘（按挂载点）',
+
+  'hosts.cpu': 'CPU',
 
   'doList.eyebrow': '存储与数据库',
   'doList.title': 'Durable Objects',
@@ -3406,6 +3418,8 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'worker.cron.phase.failed': '失败',
   'worker.cron.phase.expired': '已过期',
   'worker.cron.phase.pending': '待处理',
+
+  'worker.cron.run.outcome.ok': '成功',
 
   'worker.domains.invalidHostname': '请输入有效主机名，例如 api.example.com',
   'worker.domains.attached': '主机名 {hostname} 已附加',
@@ -4576,6 +4590,20 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'workerVersionDiff.change': '变更项',
   'workerVersionDiff.summary': '摘要',
   'workerVersionDiff.rawValues': '{label}：原始值',
+  'deployments.rolloutFailure.superseded.title': '已取代',
+  'deployments.rolloutFailure.superseded.detail': '此修订版本在应用前已被更新的发布取代。',
+  'deployments.rolloutFailure.superseded.next': '无需操作；较新的修订版本是当前发布。',
+  'deployments.rolloutFailure.rejected.title': '发布被拒绝',
+  'deployments.rolloutFailure.rejected.detail': '单元拒绝了此修订版本。',
+  'deployments.rolloutFailure.rejected.next': '查看单元报告的错误，然后重新部署或激活先前版本。',
+  'deployments.rolloutFailure.partial.title': '发布部分应用',
+  'deployments.rolloutFailure.partial.detail': '部分租户应用了此修订版本，部分租户没有。',
+  'deployments.rolloutFailure.partial.next': '请先查看失败租户的详情再重试。',
+  'deployments.rolloutFailure.pending.title': '发布待处理',
+  'deployments.rolloutFailure.pending.detail': '单元尚未拉取或确认此发布。',
+  'deployments.rolloutFailure.pending.next':
+    '等待单元拉取并应用快照；如果一直处于待处理状态，请检查单元日志。',
+  'deployments.rolloutFailure.noReason': '单元报告了发布失败，但未提供原因。',
   'versionDiff.none': '无',
   'versionDiff.yes': '是',
   'versionDiff.no': '否',

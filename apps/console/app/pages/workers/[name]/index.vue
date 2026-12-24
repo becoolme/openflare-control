@@ -39,7 +39,9 @@ async function cancelGitJob() {
       apiGitCancelDeploymentJob(activeCell.value, current.teamId, current.name, job.deploymentId),
     {
       success: (result) =>
-        result.outcome === 'CANCELED' ? 'Deployment canceled' : 'Cancellation requested',
+        result.outcome === 'CANCELED'
+          ? t('workerSettings.deploymentCanceled')
+          : t('workerSettings.cancellationRequested'),
     }
   )
   // refresh even after a rejection: a typed 409 means the job already
@@ -70,6 +72,13 @@ const metricsFreshness = computed(() => {
     ? t('workers.foot.asOfEvery', { time, interval: formatSampleInterval(m.sampleIntervalMs) })
     : t('workers.foot.asOf', { time })
 })
+function hostnameStatusLabel(h: { status?: string | null; routeEnabled?: boolean }) {
+  if (h.routeEnabled === false) return t('domainStatus.DISABLED')
+  const key = `domainStatus.${h.status ?? ''}`
+  const translated = t(key)
+  return translated === key ? (h.status ?? '') : translated
+}
+
 const errRate = computed(() => {
   const m = workerMetrics.value
   if (!m || !m.requests) return null
@@ -108,9 +117,9 @@ const errRate = computed(() => {
           <span class="mono" style="display: flex; align-items: center; gap: 6px; min-width: 0">
             <span v-if="!isRoutedHostname(h)" style="min-width: 0; overflow-wrap: anywhere">{{ h.hostname }}</span>
             <a v-else :href="workerUrl(h.hostname)" target="_blank" rel="noopener" style="color: inherit; min-width: 0; overflow-wrap: anywhere">{{ h.hostname }}</a>
-            <UiIconButton v-if="isRoutedHostname(h)" icon="copy" :label="`Copy ${h.hostname} URL`" @click="copy(workerUrl(h.hostname))" />
+            <UiIconButton v-if="isRoutedHostname(h)" icon="copy" :label="t('worker.hostnames.copyUrlAria', { hostname: h.hostname })" @click="copy(workerUrl(h.hostname))" />
           </span>
-          <UiBadge :tone="h.routeEnabled === false ? 'neu' : hostnameTone(h.status)" dot>{{ h.routeEnabled === false ? 'DISABLED' : h.status }}</UiBadge>
+          <UiBadge :tone="h.routeEnabled === false ? 'neu' : hostnameTone(h.status)" dot>{{ hostnameStatusLabel(h) }}</UiBadge>
         </div>
       </section>
     </div>

@@ -800,11 +800,17 @@ describe.skipIf(!run)('workers browser e2e', () => {
     const bannerBox = page.getByRole('status', { name: 'Rollout status' })
     const banner = bannerBox.getByText(/^Rollout rejected/)
     await banner.waitFor()
-    // the banner states the cell's reason exactly once, plus the tenant's own
-    // error and what to do next (the inline history may repeat the reason)
-    expect(await bannerBox.getByText('tenant boot failed', { exact: true }).count()).toBe(1)
-    await bannerBox.getByText('ReferenceError: x is not defined').waitFor()
+    // The localized summary points at the next step; cell and tenant diagnostics
+    // stay hidden until the operator opens Details.
     await bannerBox.getByText(/^Review the cell-reported error/).waitFor()
+    const rolloutDetails = bannerBox.locator('details')
+    await expect(rolloutDetails.locator('pre')).toBeHidden()
+    await rolloutDetails.locator('summary').click()
+    const rawDetails = rolloutDetails.locator('pre')
+    await expect(rawDetails).toBeVisible()
+    await expect(rawDetails).toContainText('tenant boot failed')
+    await expect(rawDetails).toContainText('BOOT')
+    await expect(rawDetails).toContainText('ReferenceError: x is not defined')
     expect(await bannerBox.isVisible()).toBe(true)
 
     // REJECTED is terminal, so that banner does not poll. A rollout still in

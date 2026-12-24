@@ -42,7 +42,7 @@ async function submitCreate() {
   createError.value = null
   const name = createName.value.trim()
   if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(name)) {
-    createError.value = 'Lowercase letters, digits and dashes.'
+    createError.value = t('queues.nameHint')
     return
   }
   if (!createRetentionValid.value) {
@@ -55,7 +55,7 @@ async function submitCreate() {
       apiCreateQueue(activeCell.value, activeTeam.value, name, {
         ...(retention === '' ? {} : { messageRetentionPeriodSeconds: retention }),
       }),
-    { success: `queue created` }
+    { success: t('queues.created') }
   )
   if (done !== undefined) {
     createOpen.value = false
@@ -75,10 +75,10 @@ function openRowMenu(event: MouseEvent, it: QueueInfo) {
   rowMenu.item = it
   rowMenu.open = true
 }
-const rowActions = [
-  { key: 'open', label: 'Open', icon: 'chev' },
-  { key: 'delete', label: 'Delete', icon: 'trash', danger: true },
-]
+const rowActions = computed(() => [
+  { key: 'open', label: t('queues.open'), icon: 'chev' },
+  { key: 'delete', label: t('common.delete'), icon: 'trash', danger: true },
+])
 const router = useRouter()
 const confirmDelete = ref(false)
 function pickRowAction(key: string) {
@@ -91,7 +91,7 @@ function pickRowAction(key: string) {
 async function submitDelete() {
   const it = rowMenu.item
   if (!it) return
-  const done = await action.run(() => apiDeleteQueue(activeCell.value, rowMenu.item!.queue_id), { success: `queue deleted` })
+  const done = await action.run(() => apiDeleteQueue(activeCell.value, rowMenu.item!.queue_id), { success: t('queues.deleted') })
   if (done !== undefined) {
     confirmDelete.value = false
     await refresh()
@@ -116,7 +116,7 @@ async function submitDelete() {
           <input v-model="query" type="search" :placeholder="t('queues.filterPlaceholder')" :aria-label="t('queues.filterAria')" style="background: none; border: none; outline: none; color: inherit; font: inherit; width: 100%; padding: 7px 0" />
         </div>
         <div style="flex: 1"></div>
-        <span v-if="data && !cellResolving" class="muted" style="font-size: 12.5px">{{ filtered.length }} of {{ items.length }}</span>
+        <span v-if="data && !cellResolving" class="muted" style="font-size: 12.5px">{{ t('queues.filteredCount', { filtered: filtered.length, total: items.length }) }}</span>
       </div>
       <table class="tbl">
         <thead><tr><th>{{ t('queues.table.queue') }}</th><th>{{ t('common.team') }}</th><th>{{ t('queues.table.delay') }}</th><th></th></tr></thead>

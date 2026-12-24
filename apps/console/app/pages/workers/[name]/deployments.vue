@@ -342,7 +342,7 @@ const stuckPub = computed(() => {
   return newest
 })
 const rolloutFailure = computed(() =>
-  stuckPub.value ? publicationFailure(stuckPub.value) : null
+  stuckPub.value ? publicationFailure(stuckPub.value, t) : null
 )
 const pubByVersion = computed(() => {
   const m = new Map<string, Publication>()
@@ -381,15 +381,11 @@ useVisiblePolling(
         <span class="muted"> — {{ t('deployments.revision', { revision: stuckPub!.revision, cause: (stuckPub!.cause ?? '').toLowerCase() }) }}</span>
       </div>
       <div class="sm" style="margin-top: 4px">{{ rolloutFailure.detail }}</div>
-      <!-- the summary line carries ackReason when the cell sent one; keep the
-           first tenant's own error visible too so the operator sees the cause -->
-      <pre v-if="stuckPub!.ackReason && stuckPub!.ackTenantFailures?.[0]?.detail" class="mono" style="margin: 6px 0 0; font-size: 11px; white-space: pre-wrap; word-break: break-all; max-height: 120px; overflow: auto; color: var(--warn)">{{ stuckPub!.ackTenantFailures[0].detail }}</pre>
       <div class="muted sm" style="margin-top: 2px">{{ rolloutFailure.next }}</div>
-      <ul v-if="(stuckPub!.ackTenantFailures?.length ?? 0) > 1" class="sm" style="margin: 6px 0 0; padding-left: 18px">
-        <li v-for="failure in stuckPub!.ackTenantFailures.slice(1, 6)" :key="failure.tenant + failure.code">
-          {{ failure.tenant }}: {{ failure.code }}
-        </li>
-      </ul>
+      <details v-if="rolloutFailure.rawDetails.length" class="sm" style="margin-top: 6px">
+        <summary style="cursor: pointer">{{ t('common.details') }}</summary>
+        <pre class="mono" style="margin: 6px 0 0; font-size: 11px; white-space: pre-wrap; word-break: break-all; max-height: 120px; overflow: auto; color: var(--warn)">{{ rolloutFailure.rawDetails.join('\n') }}</pre>
+      </details>
     </div>
     <div
       v-if="publicationsError"

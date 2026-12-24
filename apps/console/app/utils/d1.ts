@@ -5,9 +5,12 @@ import {
   consoleApi,
   waitForOp,
 } from '../composables/useConsoleApi'
-import type { InterpolationParams } from '../composables/useI18n'
+import { translate as translateMessage, type InterpolationParams } from '../composables/useI18n'
 
 type Translate = (key: string, params?: InterpolationParams) => string
+
+const english: Translate = (key, params) => translateMessage('en', key, params)
+const translator = (t?: Translate): Translate => t ?? english
 
 export type D1Row = Record<string, unknown>
 
@@ -107,34 +110,29 @@ export function toCsv(rows: D1Row[], cols = columnsOf(rows, rows.length)): strin
 
 /** One-line summary of a statement's meta: `1 row · 0 changes · 1 read · 3 ms`. */
 export function statementSummary(s: D1Statement, translate?: Translate): string {
+  const tr = translator(translate)
   const rowCount = s.rows.length
-  const n = translate
-    ? translate(rowCount === 1 ? 'd1db.summary.rowOne' : 'd1db.summary.rowMany', {
-        count: rowCount,
-      })
-    : `${rowCount} row${rowCount === 1 ? '' : 's'}`
+  const n = tr(rowCount === 1 ? 'd1db.summary.rowOne' : 'd1db.summary.rowMany', {
+    count: rowCount,
+  })
   const m = s.meta
   if (!m) return n
   const duration = (m.duration ?? m.duration_ms) as number | undefined
-  if (!translate) {
-    return `${n} · ${(m.changes ?? 0) as number} changes · ${(m.rows_read ?? '—') as number | string} read${duration !== undefined ? ` · ${Math.round(duration)} ms` : ''}`
-  }
   const changeCount = (m.changes ?? 0) as number
-  const changes = translate(
-    changeCount === 1 ? 'd1db.summary.changeOne' : 'd1db.summary.changeMany',
-    { count: changeCount }
-  )
-  const read = translate('d1db.summary.rowsRead', {
+  const changes = tr(changeCount === 1 ? 'd1db.summary.changeOne' : 'd1db.summary.changeMany', {
+    count: changeCount,
+  })
+  const read = tr('d1db.summary.rowsRead', {
     count: (m.rows_read ?? '—') as number | string,
   })
   return duration !== undefined
-    ? translate('d1db.statementSummaryDuration', {
+    ? tr('d1db.statementSummaryDuration', {
         rows: n,
         changes,
         read,
         duration: Math.round(duration),
       })
-    : translate('d1db.statementSummary', { rows: n, changes, read })
+    : tr('d1db.statementSummary', { rows: n, changes, read })
 }
 
 /** Trigger a browser download of text content. */
@@ -255,28 +253,11 @@ export function newD1SubmissionKey(): string {
 
 /** Human message for a query op that did not finish DONE. */
 export function opFailure(op: D1OpResult, translate?: Translate): string {
-  if (op.outcomeUnknown) {
-    return (
-      translate?.('d1db.opOutcomeUnknown', { opId: op.id ?? '' }) ??
-      `submitted but the outcome is unknown (op ${op.id ?? '?'}) — do not resend; check the operation before retrying`
-    )
-  }
-  if (op.status === 'PENDING') {
-    return (
-      translate?.('d1db.opPending') ??
-      'query op is still PENDING — no cell is connected to execute it'
-    )
-  }
-  if (op.status === 'EXPIRED') {
-    return (
-      op.error ??
-      translate?.('d1db.opExpired') ??
-      'query op EXPIRED before the cell received it — nothing was executed; resend to retry'
-    )
-  }
-  return (
-    op.error ?? (translate ? translate('d1db.opStatus', { status: op.status }) : `op ${op.status}`)
-  )
+  const tr = translator(translate)
+  if (op.outcomeUnknown) return tr('d1db.opOutcomeUnknown', { opId: op.id ?? '?' })
+  if (op.status === 'PENDING') return tr('d1db.opPending')
+  if (op.status === 'EXPIRED') return op.error ?? tr('d1db.opExpired')
+  return op.error ?? tr('d1db.opStatus', { status: op.status })
 }
 
 /** True for the plane's 409 `OF_D1_OPS_PENDING`: a D1 write op (migrations,

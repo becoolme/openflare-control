@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { translate } from '~/composables/useI18n'
 import { diffVersions, publicationFailure, sameVersionValue } from '~/utils/versionDiff'
 
 const versions = [
@@ -60,15 +61,35 @@ describe('versionDiff', () => {
       })
     ).toEqual({
       title: 'Rollout rejected',
-      detail: 'bundle digest mismatch',
+      detail: 'The cell rejected this revision.',
       next: 'Review the cell-reported error, then redeploy or activate the previous version.',
+      rawDetails: ['bundle digest mismatch'],
     })
     expect(publicationFailure({ ackStatus: 'APPLIED' })).toBeNull()
-    expect(
-      publicationFailure({
-        ackStatus: 'PARTIAL',
-        ackTenantFailures: [{ tenant: 'acme', code: 'OF_APPLY_FAILED' }],
-      })?.detail
-    ).toContain('acme: OF_APPLY_FAILED')
+    const partial = publicationFailure({
+      ackStatus: 'PARTIAL',
+      ackTenantFailures: [{ tenant: 'acme', code: 'OF_APPLY_FAILED' }],
+    })
+    expect(partial?.detail).toBe('Some tenants applied the revision and some did not.')
+    expect(partial?.rawDetails).toEqual(['acme: OF_APPLY_FAILED'])
+  })
+
+  it('localizes rollout failure copy while keeping cell diagnostics raw', () => {
+    const zh = (key: string) => translate('zh-CN', key)
+    const failure = publicationFailure(
+      {
+        ackStatus: 'REJECTED',
+        ackReason: 'bundle digest mismatch',
+        ackTenantFailures: [],
+      },
+      zh
+    )
+    expect(failure).toEqual({
+      title: translate('zh-CN', 'deployments.rolloutFailure.rejected.title'),
+      detail: translate('zh-CN', 'deployments.rolloutFailure.rejected.detail'),
+      next: translate('zh-CN', 'deployments.rolloutFailure.rejected.next'),
+      rawDetails: ['bundle digest mismatch'],
+    })
+    expect(failure?.detail).not.toContain('bundle digest mismatch')
   })
 })

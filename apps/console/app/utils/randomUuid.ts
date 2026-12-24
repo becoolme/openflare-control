@@ -1,6 +1,7 @@
 export function randomUuid(): string {
   const cryptoApi = globalThis.crypto
   if (cryptoApi?.randomUUID) return cryptoApi.randomUUID()
+  // i18n-ignore: runtime capability invariant, not user-facing copy
   if (!cryptoApi?.getRandomValues) throw new Error('crypto.getRandomValues is unavailable')
   const bytes = cryptoApi.getRandomValues(new Uint8Array(16))
   bytes[6] = (bytes[6]! & 0x0f) | 0x40
