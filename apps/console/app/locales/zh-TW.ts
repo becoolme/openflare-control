@@ -5930,8 +5930,9 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'cellsPage.lastUpgrade': '最近升級',
   'cellsPage.noUpgradeYet': '尚未升級',
   'cellsPage.upgradeTo': '升級到 {version}',
-  'cellsPage.upgradeTitle': '升級節點 {cell}？',
-  'cellsPage.upgradeBody': '節點（{from}）將由節點更新容器升級到 {to}；任一步驟失敗都會自動回滾。',
+  'cellsPage.upgradeTitle': '升級單元 {cell}？',
+  'cellsPage.upgradeBody':
+    '單元主機（{from}）將由其更新容器升級到 {to}；任一步驟失敗都會自動回滾。',
   'cellsPage.toast.upgradeStarted': '已為 {cell} 排隊升級到 {version}',
   'cellsPage.lastUpgradeResult': '{version} {status}',
   'cellsPage.lastUpgradeFailed': '{version} {status}：{error}',

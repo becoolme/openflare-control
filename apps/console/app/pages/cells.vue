@@ -2,7 +2,7 @@
 import { formatDate } from '~/utils/format'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { useI18n } from '~/composables/useI18n'
-import type { CellInfo } from '~/composables/useConsoleApi'
+import type { CellInfo } from '~/composables/cellApiTypes'
 import { sameVersionValue } from '~/utils/versionDiff'
 import {
   validateCellEndpointLines,
@@ -388,7 +388,7 @@ async function submitUpgrade() {
                 size="sm"
                 :disabled="upgradePending(cell) || action.pending.value"
                 @click="askUpgrade(cell)"
-                >{{ t('cellsPage.upgradeTo', { version: cellUpgradeTarget(cell) }) }}</UiButton
+                >{{ t('cellsPage.upgradeTo', { version: cellUpgradeTarget(cell) ?? '' }) }}</UiButton
               >
               <UiButton variant="secondary" size="sm" @click="openEndpoints(cell)">{{ t('cellsPage.endpoints') }}</UiButton>
               <UiButton variant="secondary" size="sm" @click="askToggleDrain(cell)">{{

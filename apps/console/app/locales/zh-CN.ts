@@ -5949,8 +5949,9 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'cellsPage.lastUpgrade': '最近升级',
   'cellsPage.noUpgradeYet': '尚未升级',
   'cellsPage.upgradeTo': '升级到 {version}',
-  'cellsPage.upgradeTitle': '升级节点 {cell}？',
-  'cellsPage.upgradeBody': '节点（{from}）将由节点更新容器升级到 {to}；任一步骤失败都会自动回滚。',
+  'cellsPage.upgradeTitle': '升级单元 {cell}？',
+  'cellsPage.upgradeBody':
+    '单元主机（{from}）将由其更新容器升级到 {to}；任一步骤失败都会自动回滚。',
   'cellsPage.toast.upgradeStarted': '已为 {cell} 排队升级到 {version}',
   'cellsPage.lastUpgradeResult': '{version} {status}',
   'cellsPage.lastUpgradeFailed': '{version} {status}：{error}',
