@@ -167,6 +167,9 @@ export async function authorizeMemberRoute(
       '/api/v1/identity/workers',
       '/api/v1/openapi.json',
       '/api/v1/features',
+      // Public extension navigation manifests (no routing facts): the same
+      // console-chrome read class as the feature list above.
+      '/api/v1/extensions',
     ].includes(pathname)
   )
     return

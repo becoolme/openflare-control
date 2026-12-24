@@ -56,6 +56,7 @@ interface FeatureImpactSummary {
     existingDurableObjectClasses?: number
     publicR2Buckets?: number
     existingD1Databases?: number
+    existingExtensions?: number
   }
 }
 

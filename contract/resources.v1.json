@@ -404,6 +404,15 @@
       "runtimeSchemas": []
     },
     {
+      "id": "extensions",
+      "owner": "extensions",
+      "api": ["GET /api/v1/extensions"],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
       "id": "flagship",
       "owner": "flagship",
       "api": [
@@ -1178,6 +1187,7 @@
       "management-reads-durable-objects": ["durable-objects"],
       "management-reads-edge-tokens": ["edge-tokens"],
       "management-reads-enrollment": ["enrollment"],
+      "management-reads-extensions": ["extensions"],
       "management-reads-flagship": ["flagship"],
       "management-reads-git-deploy": ["git-deploy"],
       "management-reads-hyperdrive": ["hyperdrive"],

@@ -880,6 +880,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/extensions"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/features"
     },
     {
@@ -27817,6 +27821,87 @@
       ]
     },
     {
+      "key": "GET /api/v1/extensions",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "extensions[].feature",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "extensions[].id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          }
+        },
+        {
+          "path": "extensions[].name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        {
+          "path": "extensions[].navItems[].feature",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "extensions[].navItems[].key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          }
+        },
+        {
+          "path": "extensions[].navItems[].label",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:overwrite": true,
+            "minLength": 1,
+            "maxLength": 80,
+            "check:custom": true
+          }
+        },
+        {
+          "path": "extensions[].navItems[].path",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": true,
+          "defaultValue": "/",
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512,
+            "check:custom": true
+          }
+        }
+      ]
+    },
+    {
       "key": "GET /api/v1/features",
       "typed": true,
       "bodyFields": [],
@@ -31391,6 +31476,19 @@
           }
         },
         {
+          "path": "impact.counts.existingExtensions",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true
+          }
+        },
+        {
           "path": "impact.counts.existingHyperdrives",
           "type": "number",
           "optional": true,
@@ -33487,6 +33585,19 @@
         },
         {
           "path": "impact.counts.existingDurableObjectClasses",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true
+          }
+        },
+        {
+          "path": "impact.counts.existingExtensions",
           "type": "number",
           "optional": true,
           "nullable": false,
@@ -35964,7 +36075,9 @@
               "features:read",
               "features:write",
               "events:read",
-              "events:write"
+              "events:write",
+              "extensions:read",
+              "extensions:write"
             ]
           },
           "values": [
@@ -36024,7 +36137,9 @@
             "features:read",
             "features:write",
             "events:read",
-            "events:write"
+            "events:write",
+            "extensions:read",
+            "extensions:write"
           ]
         },
         {
@@ -36091,7 +36206,9 @@
               "features:read",
               "features:write",
               "events:read",
-              "events:write"
+              "events:write",
+              "extensions:read",
+              "extensions:write"
             ]
           },
           "values": [
@@ -36151,7 +36268,9 @@
             "features:read",
             "features:write",
             "events:read",
-            "events:write"
+            "events:write",
+            "extensions:read",
+            "extensions:write"
           ]
         }
       ],
@@ -40177,7 +40296,9 @@
               "features:read",
               "features:write",
               "events:read",
-              "events:write"
+              "events:write",
+              "extensions:read",
+              "extensions:write"
             ]
           },
           "values": [
@@ -40237,7 +40358,9 @@
             "features:read",
             "features:write",
             "events:read",
-            "events:write"
+            "events:write",
+            "extensions:read",
+            "extensions:write"
           ]
         }
       ],
@@ -80995,6 +81118,19 @@
           }
         },
         {
+          "path": "impact.counts.existingExtensions",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true
+          }
+        },
+        {
           "path": "impact.counts.existingHyperdrives",
           "type": "number",
           "optional": true,
@@ -81849,6 +81985,19 @@
         },
         {
           "path": "impact.counts.existingDurableObjectClasses",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true
+          }
+        },
+        {
+          "path": "impact.counts.existingExtensions",
           "type": "number",
           "optional": true,
           "nullable": false,

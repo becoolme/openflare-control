@@ -165,7 +165,8 @@
         "impact.counts.existingWorkflows",
         "impact.counts.existingDurableObjectClasses",
         "impact.counts.publicR2Buckets",
-        "impact.counts.existingD1Databases"
+        "impact.counts.existingD1Databases",
+        "impact.counts.existingExtensions"
       ],
       "evidence": "apps/plane/src/featureFlags.e2e.test.ts"
     },
@@ -200,7 +201,8 @@
         "impact.counts.existingWorkflows",
         "impact.counts.existingDurableObjectClasses",
         "impact.counts.publicR2Buckets",
-        "impact.counts.existingD1Databases"
+        "impact.counts.existingD1Databases",
+        "impact.counts.existingExtensions"
       ],
       "evidence": "apps/plane/src/featureFlags.e2e.test.ts"
     },
@@ -249,7 +251,8 @@
         "impact.counts.existingWorkflows",
         "impact.counts.existingDurableObjectClasses",
         "impact.counts.publicR2Buckets",
-        "impact.counts.existingD1Databases"
+        "impact.counts.existingD1Databases",
+        "impact.counts.existingExtensions"
       ],
       "evidence": "apps/plane/src/featureFlags.e2e.test.ts"
     },
@@ -287,7 +290,8 @@
         "impact.counts.existingWorkflows",
         "impact.counts.existingDurableObjectClasses",
         "impact.counts.publicR2Buckets",
-        "impact.counts.existingD1Databases"
+        "impact.counts.existingD1Databases",
+        "impact.counts.existingExtensions"
       ],
       "evidence": "apps/plane/src/featureFlags.e2e.test.ts"
     }

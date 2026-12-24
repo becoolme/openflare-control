@@ -296,6 +296,20 @@ create table if not exists plane_invites (
   check (team_id is null or platform_role = 'member')
 );
 create index if not exists plane_invites_created on plane_invites(created_at desc);
+-- Registered console extension UI slots. `manifest` is the validated manifest
+-- document returned to operators; the duplicated columns are the routing facts
+-- the console needs without interpreting every JSON document. Registration and
+-- identity issuance are plane-internal because only the trusted console server
+-- may turn a browser session into a signed extension identity.
+create table if not exists plane_extensions (
+  extension_id text primary key,
+  feature_id text not null,
+  ui_base_url text not null,
+  manifest jsonb not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
 -- Password reset links (admin/passwordResets.ts): the SHA-256 of an `ofr_`
 -- token. Self-service links (`created_by` null) last an hour, links an owner
 -- or admin generates 24 hours. Using one sets the password and ends every

@@ -20,12 +20,13 @@
  * keeping the values out of the container environment.
  */
 import { existsSync, readFileSync } from 'node:fs'
-import { timingSafeEqual } from 'node:crypto'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer } from 'node:http'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { startCloudflareRangeSync } from './cloudflareRanges.mjs'
 import { createProxy } from './proxy.mjs'
+import { proxyExtensionRequest } from './extensionProxy.mjs'
 import { basicAuthAddress, createFailureLimiter } from './basicAuthLimiter.mjs'
 import { githubAppCallbackRelay, sendGitHubAppRelayPage } from './githubAppRelay.mjs'
 import { proxyTarget } from './proxyPath.mjs'
@@ -741,6 +742,157 @@ async function signOut(req, res) {
   )
 }
 
+/** Parse the reserved extension route as raw path+query. Extension ids are
+ *  lowercase DNS-like labels; anything else under `/ext/` is invalid rather
+ *  than falling through to the SPA and looking like a console page. */
+function extensionRouteTarget(url) {
+  const queryIndex = String(url).indexOf('?')
+  const rawPath = String(url).slice(0, queryIndex < 0 ? undefined : queryIndex)
+  const query = queryIndex < 0 ? '' : String(url).slice(queryIndex)
+  if (!rawPath.startsWith('/ext/')) return null
+  const rest = rawPath.slice('/ext/'.length)
+  const slash = rest.indexOf('/')
+  const id = slash < 0 ? rest : rest.slice(0, slash)
+  if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(id)) return { invalid: true }
+  return {
+    id,
+    suffix: (slash < 0 ? '' : rest.slice(slash)) + query,
+    bare: slash < 0,
+    invalid: false,
+  }
+}
+
+/** Ask the plane to validate this exact console session and mint the
+ *  per-request Ed25519 identity for one extension. The browser's token never
+ *  leaves the console in the proxied request; the signed JWT is the only
+ *  credential the extension receives. */
+async function extensionIdentity(id, token, requestId) {
+  let response
+  try {
+    response = await fetch(
+      `${planeUrl}/api/internal/extensions/${encodeURIComponent(id)}/identity`,
+      {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${adminToken}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ session: token, requestId }),
+        redirect: 'manual',
+        signal: AbortSignal.timeout(10_000),
+      }
+    )
+  } catch {
+    return { status: 502, body: null }
+  }
+  const body = await readBoundedResponseJson(
+    response,
+    64 * 1024,
+    'extension identity response'
+  ).catch(() => null)
+  return { status: response.status, body }
+}
+
+async function serveExtension(req, res, url, route, token, mode) {
+  // Browser page loads are navigated to the right console surface; other
+  // methods (typically an extension's own fetch) need the machine-readable
+  // error a redirecting HTML page would hide.
+  const pageLoad = (req.method ?? 'GET') === 'GET' || (req.method ?? '') === 'HEAD'
+  const redirectOrJson = (location, status, body) => {
+    if (pageLoad) {
+      res.writeHead(302, { location, 'cache-control': 'no-store' }).end()
+      return
+    }
+    return sendJson(res, status, body)
+  }
+  if (route.invalid) {
+    return sendJson(res, 404, {
+      data: null,
+      error: { code: 'OF_NOT_FOUND', message: 'extension not found' },
+    })
+  }
+  if (!token) {
+    if (pageLoad) {
+      res.writeHead(302, { location: signInLocation(url), 'cache-control': 'no-store' }).end()
+      return
+    }
+    return sessionRequired(res)
+  }
+  // Same invariant as the management proxy: the cookie is ambient, so a
+  // mutation that the console would turn into a signed extension identity
+  // must explicitly mark itself as console-issued. Extension pages are
+  // same-origin and can always set the header in fetch; a simple cross-site
+  // form cannot.
+  if (mutationMethod(req) && !hasConsoleRequestHeader(req)) return sendCsrfRequired(res)
+  if (route.bare && pageLoad) {
+    const queryIndex = String(url).indexOf('?')
+    const query = queryIndex < 0 ? '' : String(url).slice(queryIndex)
+    res
+      .writeHead(302, {
+        location: `/ext/${encodeURIComponent(route.id)}/${query}`,
+        'cache-control': 'no-store',
+      })
+      .end()
+    return
+  }
+  const requestId = randomBytes(12).toString('hex')
+  const minted = await extensionIdentity(route.id, token, requestId)
+  if (minted.status === 401) {
+    const cookies = clearSessionCookies(mode ?? 'local')
+    if (pageLoad) {
+      res
+        .writeHead(302, {
+          location: signInLocation(url),
+          'cache-control': 'no-store',
+          'set-cookie': cookies,
+        })
+        .end()
+      return
+    }
+    return sessionRequired(res, cookies)
+  }
+  const error = minted.body?.error
+  if (minted.status === 403 && error?.code === 'OF_SECOND_FACTOR_REQUIRED') {
+    return redirectOrJson(signInLocation(url), 403, minted.body)
+  }
+  if (minted.status === 403 && error?.code === 'OF_ENROLLMENT_REQUIRED') {
+    // `/settings` carries the admin enrollment form; a member is forwarded
+    // from there to `/workspace`, whose security panel carries the same form.
+    return redirectOrJson('/settings', 403, minted.body)
+  }
+  if (minted.status === 404 && error?.code === 'OF_FEATURE_DISABLED') {
+    const feature = typeof error.feature === 'string' ? error.feature : 'extensions'
+    return redirectOrJson(`/feature-off?feature=${encodeURIComponent(feature)}`, 404, minted.body)
+  }
+  if (minted.status !== 200) {
+    return sendJson(
+      res,
+      minted.status === 404 ? 404 : 502,
+      minted.body ?? {
+        data: null,
+        error: { code: 'OF_EXTENSION_UNAVAILABLE', message: 'extension service is unavailable' },
+      }
+    )
+  }
+  const identity = minted.body?.data?.identity
+  const baseUrl = minted.body?.data?.extension?.uiBaseUrl
+  if (typeof identity !== 'string' || typeof baseUrl !== 'string') {
+    return sendJson(res, 502, {
+      data: null,
+      error: {
+        code: 'OF_EXTENSION_UNAVAILABLE',
+        message: 'extension identity response is invalid',
+      },
+    })
+  }
+  await proxyExtensionRequest(req, res, {
+    baseUrl,
+    suffix: route.suffix,
+    identity,
+    extensionId: route.id,
+  })
+}
+
 async function handleSessionRequest(req, res, url) {
   const method = (req.method ?? 'GET').toUpperCase()
   const path = new URL(url, 'http://console.local').pathname
@@ -773,6 +925,9 @@ async function handleSessionRequest(req, res, url) {
   const mode = cookieMode(req, trustProxy)
   const token = readSessionToken(req.headers.cookie, mode)
   const expired = () => clearSessionCookies(mode ?? 'local')
+
+  const extension = extensionRouteTarget(url)
+  if (extension) return serveExtension(req, res, url, extension, token, mode)
 
   // GitHub's cross-site return carries no Strict session cookie; bounce it
   // once through a same-origin navigation so the browser attaches it.
@@ -989,6 +1144,17 @@ const server = createServer(async (req, res) => {
       return
     }
     basicFailures.succeed(basicAddress)
+    if (extensionRouteTarget(url)) {
+      sendJson(res, 403, {
+        data: null,
+        error: {
+          code: 'OF_EXTENSION_UNAVAILABLE',
+          message:
+            'extension UI requires console session sign-in; legacy Basic authentication cannot carry user identity',
+        },
+      })
+      return
+    }
     const update = updateTarget(url, req.method ?? 'GET')
     const target = update ? null : proxyTarget(url)
     // Proxied API calls carry the legacy marker and the plane refuses them

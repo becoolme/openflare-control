@@ -8810,7 +8810,8 @@
             "impact.counts.existingWorkflows",
             "impact.counts.existingDurableObjectClasses",
             "impact.counts.publicR2Buckets",
-            "impact.counts.existingD1Databases"
+            "impact.counts.existingD1Databases",
+            "impact.counts.existingExtensions"
           ],
           "evidence": "apps/plane/src/featureFlags.e2e.test.ts"
         },
@@ -8845,7 +8846,8 @@
             "impact.counts.existingWorkflows",
             "impact.counts.existingDurableObjectClasses",
             "impact.counts.publicR2Buckets",
-            "impact.counts.existingD1Databases"
+            "impact.counts.existingD1Databases",
+            "impact.counts.existingExtensions"
           ],
           "evidence": "apps/plane/src/featureFlags.e2e.test.ts"
         },
@@ -8896,7 +8898,8 @@
             "impact.counts.existingWorkflows",
             "impact.counts.existingDurableObjectClasses",
             "impact.counts.publicR2Buckets",
-            "impact.counts.existingD1Databases"
+            "impact.counts.existingD1Databases",
+            "impact.counts.existingExtensions"
           ],
           "evidence": "apps/plane/src/featureFlags.e2e.test.ts"
         },
@@ -8934,7 +8937,8 @@
             "impact.counts.existingWorkflows",
             "impact.counts.existingDurableObjectClasses",
             "impact.counts.publicR2Buckets",
-            "impact.counts.existingD1Databases"
+            "impact.counts.existingD1Databases",
+            "impact.counts.existingExtensions"
           ],
           "evidence": "apps/plane/src/featureFlags.e2e.test.ts"
         }
@@ -11626,6 +11630,34 @@
         }
       ],
       "file": "management-reads-enrollment.v1.json"
+    },
+    {
+      "schemaVersion": 1,
+      "id": "management-reads-extensions",
+      "version": 1,
+      "owner": "extensions",
+      "responseCoverage": [
+        {
+          "operation": "GET /api/v1/extensions",
+          "method": "GET",
+          "path": "/api/v1/extensions",
+          "fields": [
+            "extensions[].id",
+            "extensions[].name",
+            "extensions[].feature",
+            "extensions[].navItems[].key",
+            "extensions[].navItems[].label",
+            "extensions[].navItems[].path",
+            "extensions[].navItems[].feature"
+          ],
+          "owner": "extensions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production response mapping in apps/plane/src/admin/extensions.ts derives the public manifest through parseExtensionManifest and publicExtensionManifest in apps/plane/src/extensionManifest.ts; the contract schema in apps/plane/src/openapi/contracts/platform.ts models exactly this wire shape. apps/plane/src/extensionIdentity.unit.test.ts exercises manifest validation and apps/console/test/extension.e2e.test.ts reads the live route through the real plane."
+        }
+      ],
+      "file": "management-reads-extensions.v1.json"
     },
     {
       "schemaVersion": 1,
@@ -110542,7 +110574,9 @@
             "features:read",
             "features:write",
             "events:read",
-            "events:write"
+            "events:write",
+            "extensions:read",
+            "extensions:write"
           ]
         },
         "values": [
@@ -110602,7 +110636,9 @@
           "features:read",
           "features:write",
           "events:read",
-          "events:write"
+          "events:write",
+          "extensions:read",
+          "extensions:write"
         ]
       },
       "base": {
@@ -110703,7 +110739,9 @@
             "features:read",
             "features:write",
             "events:read",
-            "events:write"
+            "events:write",
+            "extensions:read",
+            "extensions:write"
           ]
         },
         "values": [
@@ -110763,7 +110801,9 @@
           "features:read",
           "features:write",
           "events:read",
-          "events:write"
+          "events:write",
+          "extensions:read",
+          "extensions:write"
         ]
       },
       "base": {
@@ -110861,7 +110901,9 @@
             "features:read",
             "features:write",
             "events:read",
-            "events:write"
+            "events:write",
+            "extensions:read",
+            "extensions:write"
           ]
         },
         "values": [
@@ -110921,7 +110963,9 @@
           "features:read",
           "features:write",
           "events:read",
-          "events:write"
+          "events:write",
+          "extensions:read",
+          "extensions:write"
         ]
       },
       "base": {
@@ -111019,7 +111063,9 @@
             "features:read",
             "features:write",
             "events:read",
-            "events:write"
+            "events:write",
+            "extensions:read",
+            "extensions:write"
           ]
         },
         "values": [
@@ -111079,7 +111125,9 @@
           "features:read",
           "features:write",
           "events:read",
-          "events:write"
+          "events:write",
+          "extensions:read",
+          "extensions:write"
         ]
       },
       "base": {
@@ -139464,7 +139512,9 @@
             "features:read",
             "features:write",
             "events:read",
-            "events:write"
+            "events:write",
+            "extensions:read",
+            "extensions:write"
           ]
         },
         "values": [
@@ -139524,7 +139574,9 @@
           "features:read",
           "features:write",
           "events:read",
-          "events:write"
+          "events:write",
+          "extensions:read",
+          "extensions:write"
         ]
       },
       "base": {
@@ -139625,7 +139677,9 @@
             "features:read",
             "features:write",
             "events:read",
-            "events:write"
+            "events:write",
+            "extensions:read",
+            "extensions:write"
           ]
         },
         "values": [
@@ -139685,7 +139739,9 @@
           "features:read",
           "features:write",
           "events:read",
-          "events:write"
+          "events:write",
+          "extensions:read",
+          "extensions:write"
         ]
       },
       "base": {
@@ -139783,7 +139839,9 @@
             "features:read",
             "features:write",
             "events:read",
-            "events:write"
+            "events:write",
+            "extensions:read",
+            "extensions:write"
           ]
         },
         "values": [
@@ -139843,7 +139901,9 @@
           "features:read",
           "features:write",
           "events:read",
-          "events:write"
+          "events:write",
+          "extensions:read",
+          "extensions:write"
         ]
       },
       "base": {
@@ -139941,7 +140001,9 @@
             "features:read",
             "features:write",
             "events:read",
-            "events:write"
+            "events:write",
+            "extensions:read",
+            "extensions:write"
           ]
         },
         "values": [
@@ -140001,7 +140063,9 @@
           "features:read",
           "features:write",
           "events:read",
-          "events:write"
+          "events:write",
+          "extensions:read",
+          "extensions:write"
         ]
       },
       "base": {

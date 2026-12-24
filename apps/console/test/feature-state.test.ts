@@ -419,6 +419,10 @@ describe('navigation feature ownership', () => {
     const items = [...NAV_GROUPS.flatMap((group) => group.items), ...NAV_FOOTER, ...NAV_SETTINGS]
     for (const definition of OF_FEATURE_DEFINITIONS) {
       for (const key of definition.owns.navItems) {
+        // Dynamic namespaces are materialized from authenticated plane data
+        // rather than the static navigation table (currently extension
+        // manifests under `Extension:*`).
+        if (key.endsWith(':*')) continue
         const item = items.find((entry) => entry.key === key)
         expect(item, `${definition.id} owns nav item ${key}`).toBeDefined()
         expect(item?.feature, key).toBe(definition.id)

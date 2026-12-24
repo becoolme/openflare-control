@@ -58,6 +58,7 @@ export const featureImpactSummary = z.strictObject({
     existingDurableObjectClasses: z.number().int().nonnegative().optional(),
     publicR2Buckets: z.number().int().nonnegative().optional(),
     existingD1Databases: z.number().int().nonnegative().optional(),
+    existingExtensions: z.number().int().nonnegative().optional(),
   }),
 })
 export const featureUpdateResult = z.strictObject({
@@ -577,6 +578,11 @@ export class FeatureFlags {
         client,
         'select count(*)::int as count from plane_d1_databases where ($1::text is null or team_id=$1)',
         [teamId ?? null]
+      )
+    } else if (featureId === 'extensions') {
+      counts.existingExtensions = await this.count(
+        client,
+        'select count(*)::int as count from plane_extensions'
       )
     }
     return {

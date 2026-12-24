@@ -49,7 +49,9 @@ export interface OfFeatureBackgroundJob {
 }
 
 export interface OfFeatureOwnership {
-  /** Keys used by the console side navigation. */
+  /** Keys used by the console side navigation. A key ending in `:*`
+   * owns a dynamic navigation namespace whose concrete entries carry that
+   * prefix (extension manifests, for example). */
   readonly navItems: readonly string[]
   /** Console page templates such as `/apps/:name/deployments`. */
   readonly consoleRoutes: readonly string[]
@@ -545,6 +547,19 @@ export const OF_FEATURE_DEFINITIONS = [
         'POST /mcp',
       ],
       mcpTools: ['search', 'execute', 'access-request'],
+    }),
+  },
+  {
+    id: 'extensions',
+    stage: 'stable',
+    default: true,
+    scopes: ['instance'],
+    dependsOn: [],
+    requires: {},
+    owns: owns({
+      navItems: ['Extension:*'],
+      consoleRoutes: ['/ext/:path*'],
+      apiRoutes: ['GET /api/v1/extensions'],
     }),
   },
 

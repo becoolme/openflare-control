@@ -2,18 +2,20 @@ import { mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, nextTick, ref } from 'vue'
 import SideNav from '~/components/shell/SideNav.vue'
-import { NAV_FOOTER, NAV_GROUPS, NAV_SETTINGS } from '~/utils/nav'
+import { NAV_FOOTER, NAV_GROUPS, NAV_SETTINGS, type NavItem } from '~/utils/nav'
 
 // SideNav relies on Nuxt auto-imports for feature state, auth and the update
 // hint; stub them out here.
 const featureOn = ref<Record<string, boolean>>({})
 const principal = ref<{ kind: 'admin' | 'member'; login: string } | null>(null)
 const legacyBasicAuth = ref(false)
+const extensionItems = ref<NavItem[]>([])
 
 beforeEach(() => {
   featureOn.value = { apps: true, browserRun: true, analytics: true }
   principal.value = { kind: 'admin', login: 'admin' }
   legacyBasicAuth.value = false
+  extensionItems.value = []
   vi.stubGlobal('useUpdateAvailable', () => ({ latest: ref<string | null>(null) }))
   vi.stubGlobal('useUpdatePolling', () => {})
   vi.stubGlobal('useFeatures', () => ({
@@ -28,6 +30,13 @@ beforeEach(() => {
   vi.stubGlobal('useConsoleAuth', () => ({
     principal,
     legacyBasicAuth,
+    refresh: vi.fn(async () => undefined),
+  }))
+  vi.stubGlobal('useExtensions', () => ({
+    items: extensionItems,
+    loaded: ref(true),
+    error: ref(null),
+    resolve: vi.fn(async () => undefined),
     refresh: vi.fn(async () => undefined),
   }))
 })
@@ -96,6 +105,30 @@ describe('ShellSideNav', () => {
     expect(nav.find('.nv-pop').exists()).toBe(false)
     expect(document.activeElement).toBe(trigger.element)
     nav.unmount()
+  })
+
+  it('renders dynamic extension entries with their literal labels and fixed icon', () => {
+    extensionItems.value = [
+      {
+        key: 'Extension:example:home',
+        icon: 'Extension',
+        literalLabel: true,
+        label: 'Example extension',
+        to: '/ext/example/',
+        hardNav: true,
+        feature: 'extensions',
+      },
+    ]
+    const nav = mountNav('Extension:example:home')
+    const item = nav.find('[data-k="Extension:example:home"]')
+    expect(item.exists()).toBe(true)
+    expect(item.attributes('href')).toBe('/ext/example/')
+    // The extension UI is proxied outside the SPA: a client-side NuxtLink
+    // would land on the catch-all page instead of the server route.
+    expect(item.attributes('data-link')).toBeUndefined()
+    expect(item.text()).toContain('Example extension')
+    expect(item.attributes('aria-current')).toBe('page')
+    expect(nav.text()).toContain('Extensions')
   })
 
   it('hides feature-owned sections while their feature is not on', () => {

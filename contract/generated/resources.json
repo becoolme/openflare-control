@@ -5131,6 +5131,32 @@
       ]
     },
     {
+      "id": "extensions",
+      "owner": "extensions",
+      "api": [
+        {
+          "key": "GET /api/v1/extensions",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        }
+      ],
+      "bindings": [],
+      "runtime": [],
+      "runtimeSchemas": [],
+      "inventory": [],
+      "conformance": [],
+      "metrics": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "management-reads-extensions",
+          "source": "contract/definitions/management-reads-extensions.v1.json"
+        }
+      ],
+      "bindingScenarios": [],
+      "parserCases": []
+    },
+    {
       "id": "features",
       "owner": "features",
       "api": [

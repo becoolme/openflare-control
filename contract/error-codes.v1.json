@@ -1164,6 +1164,36 @@
       "grandfathered": true
     },
     {
+      "code": "OF_EXTENSION_IDENTITY_UNAVAILABLE",
+      "meaning": "The plane has no Ed25519 signing context, so it cannot mint extension identity tokens.",
+      "stability": "internal"
+    },
+    {
+      "code": "OF_EXTENSION_LIMIT",
+      "meaning": "The bounded console extension registration limit has been reached.",
+      "stability": "internal"
+    },
+    {
+      "code": "OF_EXTENSION_PATH_INVALID",
+      "meaning": "The requested extension path is malformed or attempts to escape the registered extension base path.",
+      "stability": "internal"
+    },
+    {
+      "code": "OF_EXTENSION_TARGET_BLOCKED",
+      "meaning": "The registered extension UI target does not resolve inside the allowed internal network.",
+      "stability": "internal"
+    },
+    {
+      "code": "OF_EXTENSION_UNAVAILABLE",
+      "meaning": "The extension service or extension identity service is unavailable.",
+      "stability": "internal"
+    },
+    {
+      "code": "OF_EXTENSION_UNAUTHORIZED",
+      "meaning": "The bearer credential is not authorized to administer extensions or mint extension identities.",
+      "stability": "internal"
+    },
+    {
       "code": "OF_FEATURE_DISABLED",
       "meaning": "The operation belongs to an optional feature that is explicitly disabled on this installation.",
       "stability": "contract"

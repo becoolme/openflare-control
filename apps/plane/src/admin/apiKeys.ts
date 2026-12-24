@@ -74,6 +74,7 @@ export const API_KEY_RESOURCES = [
   'system',
   'features',
   'events',
+  'extensions',
 ] as const
 
 export const apiKeyScopeShape = z

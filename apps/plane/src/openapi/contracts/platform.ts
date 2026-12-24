@@ -49,6 +49,7 @@ import {
   teamFeatureList,
   teamFeatureUpdateResult,
 } from '../../featureFlags.js'
+import { publicExtensionManifestSchema } from '../../extensionManifest.js'
 import { analyticsQuery, analyticsSettingsInput } from '../../traffic/schema.js'
 import { MetricSeries, Op } from '../resourceSchemas.js'
 import {
@@ -259,6 +260,12 @@ export const platformContracts: Record<string, OperationContract> = {
     description:
       'Any authenticated principal may read the effective feature state. Administrator-shaped credentials receive status, unavailable reason, stage, default, override marker and revision; member principals receive only feature ids and whether each feature is on.',
     response: z.union([featureList, featureMemberList]),
+  },
+  'GET /api/v1/extensions': {
+    summary: 'List console extension navigation manifests',
+    description:
+      'Authenticated principals use this complete bounded list to render extension navigation. It deliberately omits internal routing facts such as the extension UI base URL; registration and per-request identity minting are plane-internal operations.',
+    response: z.strictObject({ extensions: z.array(publicExtensionManifestSchema) }),
   },
   'GET /api/v1/system/features/:id/impact': {
     summary: 'Preview the impact of disabling an instance feature (master only)',
