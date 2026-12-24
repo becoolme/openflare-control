@@ -31404,7 +31404,7 @@
             "minLength": 1,
             "maxLength": 200,
             "stringFormat": "regex",
-            "pattern": "^\\/[A-Za-z0-9._~/-]*$",
+            "pattern": "^\\/[A-Za-z0-9._~:*-]+(?:\\/[A-Za-z0-9._~:*-]+)*\\/?$",
             "check:custom": true
           }
         },
@@ -31418,7 +31418,7 @@
             "minLength": 1,
             "maxLength": 200,
             "stringFormat": "regex",
-            "pattern": "^\\/[A-Za-z0-9._~/-]*$",
+            "pattern": "^\\/[A-Za-z0-9._~:*-]+(?:\\/[A-Za-z0-9._~:*-]+)*\\/?$",
             "check:custom": true
           },
           "defaultValue": []
@@ -31442,9 +31442,9 @@
           "defaulted": false,
           "constraints": {
             "minLength": 1,
-            "maxLength": 64,
+            "maxLength": 150,
             "stringFormat": "regex",
-            "pattern": "^[a-z0-9][a-z0-9-]*$"
+            "pattern": "^(?:ext\\.[a-z0-9][a-z0-9-]*\\.)?[a-z0-9][a-z0-9-]*$"
           }
         },
         {

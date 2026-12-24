@@ -72426,8 +72426,8 @@
                     "id": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 64,
-                      "pattern": "^[a-z0-9][a-z0-9-]*$"
+                      "maxLength": 150,
+                      "pattern": "^(?:ext\\.[a-z0-9][a-z0-9-]*\\.)?[a-z0-9][a-z0-9-]*$"
                     },
                     "stage": {
                       "type": "string",
@@ -72479,7 +72479,7 @@
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 200,
-                        "pattern": "^\\/[A-Za-z0-9._~/-]*$"
+                        "pattern": "^\\/[A-Za-z0-9._~:*-]+(?:\\/[A-Za-z0-9._~:*-]+)*\\/?$"
                       }
                     }
                   },

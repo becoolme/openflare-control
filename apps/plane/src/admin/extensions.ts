@@ -55,6 +55,20 @@ const extensionPathSchema = z
     message: 'path must not contain empty or parent-directory segments',
   })
 
+/** Console route templates may use vue-router parameters and a trailing
+ * catch-all segment, while remaining absolute paths without `..` segments. */
+const extensionConsoleRouteSchema = z
+  .string()
+  .min(1)
+  .max(200)
+  .regex(
+    /^\/[A-Za-z0-9._~:*-]+(?:\/[A-Za-z0-9._~:*-]+)*\/?$/,
+    'route must be an absolute path template'
+  )
+  .refine((value) => !value.includes('//') && !value.split('/').includes('..'), {
+    message: 'path must not contain empty or parent-directory segments',
+  })
+
 const localeTagSchema = z
   .string()
   .regex(/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/, 'locale must be a language tag')
@@ -80,7 +94,7 @@ export const extensionManifestInput = z
             name: localizedTextSchema(80),
             description: localizedTextSchema(500),
             navItems: z.array(extensionIdSchema).max(100).default([]),
-            consoleRoutes: z.array(extensionPathSchema).max(100).default([]),
+            consoleRoutes: z.array(extensionConsoleRouteSchema).max(100).default([]),
           })
           .strict()
       )

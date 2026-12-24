@@ -144,6 +144,23 @@ describe('extension manifest schema', () => {
     }
   })
 
+  it('accepts parameterized console route templates under the extension prefix', () => {
+    expect(() =>
+      validateExtensionManifestIds(
+        'usage',
+        extensionManifestInput.parse({
+          ...manifest,
+          features: [
+            {
+              ...manifest.features[0],
+              consoleRoutes: ['/ext/usage/insights/:id', '/ext/usage/*'],
+            },
+          ],
+        })
+      )
+    ).not.toThrow()
+  })
+
   it('requires console routes to live under the extension prefix and nav refs to resolve', () => {
     expect(() =>
       validateExtensionManifestIds(
