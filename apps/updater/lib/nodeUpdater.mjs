@@ -197,7 +197,7 @@ export function createNodeUpdater({
       outcome = {
         status: 'FAILED',
         result: failure,
-        error: `${failed.step}: ${failed.message}`,
+        error: `${failed.step}: ${failed.message}`.slice(0, 2048),
       }
       await log(`op ${op.id}: node upgrade failed at ${failed.step}: ${failed.message}`)
     }

@@ -817,17 +817,18 @@ The approval is only as live as the principal that granted it. A code approved t
 
 ### Cells
 
-| Method | Path                                   | Purpose                                                                                               |
-| ------ | -------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| GET    | `/api/v1/cells`                        | list cells + revision, capabilities, counts, last poll time                                           |
-| POST   | `/api/v1/cells`                        | `{cellId}` create (idempotent)                                                                        |
-| POST   | `/api/v1/cells/{cellId}/token`         | issue/rotate the cell pull token (master token only); plaintext returned once                         |
-| GET    | `/api/v1/cells/{cellId}`               | cell state, counts, latest poll time, latest publication                                              |
-| PUT    | `/api/v1/cells/{cellId}/endpoint`      | `{endpoints: ["host:port", ...]}` edge-registry write (1-8 validated entries, bracketed IPv6 allowed) |
-| DELETE | `/api/v1/cells/{cellId}/endpoint`      | remove the cell from the edge registry                                                                |
-| PUT    | `/api/v1/cells/{cellId}/status`        | `{status: "ACTIVE" \| "DRAINING"}` — DRAINING refuses new worker placement (409 `OF_CELL_DRAINING`)   |
-| GET    | `/api/v1/cells/{cellId}/render-inputs` | vars/secret values for the cell (management view)                                                     |
-| DELETE | `/api/v1/cells/{cellId}`               | delete the cell and all cell-scoped rows                                                              |
+| Method | Path                                   | Purpose                                                                                                                                                    |
+| ------ | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/v1/cells`                        | list cells + revision, capabilities, counts, last poll time, reported `trainVersion` and placement-gate reason                                             |
+| POST   | `/api/v1/cells`                        | `{cellId}` create (idempotent)                                                                                                                             |
+| POST   | `/api/v1/cells/{cellId}/token`         | issue/rotate the cell pull token (master token only); plaintext returned once                                                                              |
+| GET    | `/api/v1/cells/{cellId}`               | cell state, counts, latest poll time, latest publication                                                                                                   |
+| PUT    | `/api/v1/cells/{cellId}/endpoint`      | `{endpoints: ["host:port", ...]}` edge-registry write (1-8 validated entries, bracketed IPv6 allowed)                                                      |
+| DELETE | `/api/v1/cells/{cellId}/endpoint`      | remove the cell from the edge registry                                                                                                                     |
+| PUT    | `/api/v1/cells/{cellId}/status`        | `{status: "ACTIVE" \| "DRAINING"}` — DRAINING refuses new worker placement (409 `OF_CELL_DRAINING`)                                                        |
+| POST   | `/api/v1/cells/{cellId}/upgrade`       | `{version}` node upgrade (needs `cells:write`, audited; 409 unless the plane runs that version, the cell reports `nodeUpdater`, and no upgrade is pending) |
+| GET    | `/api/v1/cells/{cellId}/render-inputs` | vars/secret values for the cell (management view)                                                                                                          |
+| DELETE | `/api/v1/cells/{cellId}`               | delete the cell and all cell-scoped rows                                                                                                                   |
 
 `GET /api/v1/cells` and `GET /api/v1/cells/{cellId}` include `lastPollAt`, the
 ISO 8601 time of the cell controller's last successful authenticated desired
@@ -835,6 +836,11 @@ state poll (`GET /api/internal/clusters/{cellId}/of/desired`, counting both
 `200` and `304` responses), or `null` before the first poll. Polls update the
 stored timestamp at most once every 5 seconds, so the value can lag the latest
 poll by up to that interval. API keys with `cells:read` can read the field.
+Cells additionally report `trainVersion`, the evaluated `placementGate`
+(`allowed` and its `reason`), the plane's `upgradeTargetVersion`, whether the
+cell reports `nodeUpdater`, and the latest node upgrade result. A cell whose
+reported train version is ahead of the plane or more than one minor release
+behind refuses new placements with 409 `OF_CELL_VERSION_SKEW`.
 
 ### Edge routing (multi-server)
 

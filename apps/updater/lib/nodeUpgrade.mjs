@@ -6,10 +6,10 @@
  * only a release tag: every image reference is derived locally from the
  * node's compose model and is verified against the release's signed
  * `image-digests.txt` evidence before any pull or container mutation. Pull
- * all four node images first, recreate them in dependency order with
- * `docker compose up --wait`, wait for `/readyz/converged`, and on any
- * failure after mutation restore the previous env pin and recreate the
- * previously running release.
+ * all node images (the four cell services plus the updater image) first,
+ * recreate the cell services in dependency order with `docker compose up
+ * --wait`, wait for `/readyz/converged`, and on any failure after mutation
+ * restore the previous env pin and recreate the previously running release.
  */
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -158,7 +158,7 @@ export function nodeTargetImages(registry, version) {
 
 /** Validate the release evidence covers every node image and, when the
  * signed record names a tag header, that it names the target tag. */
-export function assertNodeReleaseEvidenceCovers(evidence, version, images) {
+export function assertNodeReleaseEvidenceCovers(evidence, version, images = []) {
   if (!evidence || !(evidence.entries instanceof Map)) {
     throw new Error('release image digest evidence is missing')
   }
@@ -191,12 +191,13 @@ export async function verifyNodeReleaseEvidence({
   fetchImpl = fetch,
   template = undefined,
   execTextImpl = defaultExecText,
-  sigstore = sigstoreConfigFromEnv(),
+  sigstore = null,
   log = async () => {},
 }) {
   assertReleaseVersion(version)
+  const sigstoreConfig = sigstore ?? sigstoreConfigFromEnv()
   const evidence = await fetchReleaseImageDigests(version, { fetchImpl, template })
-  if (sigstore.allowUnsignedReleaseAssets) {
+  if (sigstoreConfig.allowUnsignedReleaseAssets) {
     await log(
       'preflight: WARNING OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS=1 - release evidence signature verification is DISABLED; node upgrade evidence is unauthenticated'
     )
@@ -208,10 +209,10 @@ export async function verifyNodeReleaseEvidence({
       bundleText: bundle.text,
       execTextImpl,
       fetchImpl,
-      cosignUrl: sigstore.cosignUrl,
-      cosignSha256: sigstore.cosignSha256,
-      cosignBin: sigstore.cosignBin,
-      trustedRoot: sigstore.trustedRoot,
+      cosignUrl: sigstoreConfig.cosignUrl,
+      cosignSha256: sigstoreConfig.cosignSha256,
+      cosignBin: sigstoreConfig.cosignBin,
+      trustedRoot: sigstoreConfig.trustedRoot,
     })
   }
   assertNodeReleaseEvidenceCovers(evidence, version, [])
@@ -427,7 +428,7 @@ export function nodeUpgradeFailureResult(error) {
     step: error instanceof NodeUpgradeFailed ? error.step : 'unknown',
     rolledBack: error instanceof NodeUpgradeFailed ? error.rolledBack : false,
     ...(error instanceof NodeUpgradeFailed && error.rollbackError
-      ? { rollbackError: error.rollbackError }
+      ? { rollbackError: error.rollbackError.slice(0, 512) }
       : {}),
   }
 }
