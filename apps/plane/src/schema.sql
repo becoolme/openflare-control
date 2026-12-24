@@ -21,12 +21,6 @@ create table if not exists plane_cell_tokens (
 -- existing workers keep publishing. Cells spring into existence lazily on
 -- first publish, so a missing row behaves as ACTIVE — the status only
 -- constrains cells an operator explicitly registered and marked.
--- Last successful authenticated desired-state poll by the cell controller,
--- whether it received the signed envelope (200) or a not-modified response
--- (304). Null until the first poll. The write is throttled so frequent polls
--- update the row at most once per short interval.
-alter table plane_cells add column if not exists last_poll_at timestamptz;
-
 alter table plane_cells add column if not exists status text not null default 'ACTIVE';
 
 do $$
@@ -38,6 +32,12 @@ begin
       add constraint plane_cells_status_check check (status in ('ACTIVE','DRAINING'));
   end if;
 end $$;
+
+-- Last successful authenticated desired-state poll by the cell controller,
+-- whether it received the signed envelope (200) or a not-modified response
+-- (304). Null until the first poll. The write is throttled so frequent polls
+-- update the row at most once per short interval.
+alter table plane_cells add column if not exists last_poll_at timestamptz;
 
 -- Edge-registry of where a cell's of-host ingress is reachable
 -- ("host:port" entries, overlay or private-network addresses). The plane
