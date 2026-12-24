@@ -59,10 +59,10 @@ describe('member workspace empty state', () => {
     const src = read('workspace.vue')
     expect(src).toContain("t('workspace.noWorkersHint')")
     expect(src).toContain("t('workspace.refreshWorkers')")
-    expect(en['workspace.noWorkersHint']).toContain('A team owner or admin grants worker access')
+    expect(en['workspace.noWorkersHint']).toContain('A team owner or admin grants Worker access')
     expect(en['workspace.noWorkersHint']).toContain(
       'Contact them directly, then refresh this page.'
     )
-    expect(en['workspace.refreshWorkers']).toBe('Refresh workers')
+    expect(en['workspace.refreshWorkers']).toBe('Refresh Workers')
   })
 })

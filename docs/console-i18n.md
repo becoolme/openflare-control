@@ -88,7 +88,10 @@ job.
 7. Run `pnpm --filter openflare-console test` and `pnpm format:check`.
 
 The key-set and placeholder tests fail on a missing or renamed key, which keeps
-the catalogs from drifting.
+the catalogs from drifting. Chinese terms, banned variants, repeated English
+labels, untranslated labels and English `Worker` capitalization follow the
+[Chinese glossary](console-zh-glossary.md), enforced by
+`apps/console/test/zh-glossary.test.ts`.
 
 The same console source guard (`scripts/check-console-i18n.mjs`) rejects
 browser-native `window.confirm`, `window.alert` and `window.prompt` calls (and

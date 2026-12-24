@@ -31,7 +31,7 @@ describe('browser run console surface', () => {
     expect(page).toContain('binding = "BROWSER"')
     expect(page).toContain('puppeteer.launch(env.BROWSER)')
     expect(page).toContain("t('browserRun.metric.bindingsFoot')")
-    expect(en['browserRun.metric.bindingsFoot']).toBe('singleton per worker')
+    expect(en['browserRun.metric.bindingsFoot']).toBe('singleton per Worker')
     expect(quickActions).toContain("t('browserRun.quick.title')")
     expect(en['browserRun.quick.title']).toBe('Quick Actions')
     expect(page).toContain("t('browserRun.runs.subtitle')")

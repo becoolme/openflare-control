@@ -845,7 +845,7 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
   it('the Container template deploys a worker whose container shows on its Containers tab', async () => {
     const page = await openPage('/workers', tplCell)
     await page.getByRole('button', { name: /^Container/ }).click()
-    const dialog = page.getByRole('dialog', { name: 'Create worker' })
+    const dialog = page.getByRole('dialog', { name: 'Create Worker' })
     expect(await dialog.getByLabel('Source', { exact: true }).inputValue()).toBe('container')
     await dialog.getByPlaceholder('my-worker').fill('box')
     await dialog.getByRole('button', { name: 'Create and deploy' }).click()
@@ -898,7 +898,7 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
       )
       .toBe(true)
     await page.getByRole('button', { name: /^Hello World/ }).click()
-    const dialog = page.getByRole('dialog', { name: 'Create worker' })
+    const dialog = page.getByRole('dialog', { name: 'Create Worker' })
     expect(
       await dialog.locator('select[aria-label="Source"] option[value="container"]').count()
     ).toBe(0)
@@ -942,7 +942,7 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
       .poll(() => page.getByRole('alert').filter({ hasText: 'containers' }).count(), T)
       .toBeGreaterThan(0)
     await page.getByRole('button', { name: 'Deploy', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: 'Deploy worker' })
+    const dialog = page.getByRole('dialog', { name: 'Deploy Worker' })
     await dialog.getByText('was never deployed').waitFor(T)
     await page.context().close()
   }, 60_000)

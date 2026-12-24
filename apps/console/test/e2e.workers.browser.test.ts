@@ -164,7 +164,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await expect.poll(() => footer.textContent()).toContain('page 1 of 2')
 
     // sort is a dropdown: pick any order directly
-    const sort = page.getByLabel('Sort workers')
+    const sort = page.getByLabel('Sort Workers')
     await sort.selectOption('name')
     await expect.poll(() => footer.textContent()).toContain('sorted by name')
     expect(await firstName()).toBe(main) // "alpha-main" < "w-00"
@@ -214,7 +214,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     expect(await menu.getByRole('menuitem').allTextContents()).toEqual([
       'Open details',
       'Copy URL',
-      'Delete worker',
+      'Delete Worker',
     ])
     // The menu is teleported outside `.app`; its items must not be underlined.
     expect(
@@ -237,18 +237,18 @@ describe.skipIf(!run)('workers browser e2e', () => {
 
   it('list: create dialog validates the name, cancels, and creates from a template card', async () => {
     const page = await openPage('/workers')
-    await page.getByRole('button', { name: 'Create worker', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: 'Create worker' })
+    await page.getByRole('button', { name: 'Create Worker', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Create Worker' })
     await dialog.getByPlaceholder('my-worker').fill('Bad_Name')
     await dialog.getByRole('button', { name: 'Create and deploy' }).click()
-    await dialog.getByRole('alert').filter({ hasText: 'Invalid worker name.' }).waitFor()
+    await dialog.getByRole('alert').filter({ hasText: 'Invalid Worker name.' }).waitFor()
     expect(await dialog.getByPlaceholder('my-worker').getAttribute('aria-invalid')).toBe('true')
     expect((await detail('Bad_Name')).status).toBe(404)
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
     await dialog.waitFor({ state: 'detached' })
 
     // reopening resets the form
-    await page.getByRole('button', { name: 'Create worker', exact: true }).click()
+    await page.getByRole('button', { name: 'Create Worker', exact: true }).click()
     expect(await dialog.getByPlaceholder('my-worker').inputValue()).toBe('')
     expect(await dialog.getByRole('alert').count()).toBe(0)
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
@@ -334,7 +334,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     expect(await queue.innerText()).toContain('Not available on this cell')
     expect(await page.locator('[data-operator-docs-link]').count()).toBeGreaterThan(0)
     await card.click()
-    const dialog = page.getByRole('dialog', { name: 'Create worker' })
+    const dialog = page.getByRole('dialog', { name: 'Create Worker' })
     expect(await dialog.getByLabel('Source', { exact: true }).inputValue()).toBe('container')
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
     await dialog.waitFor({ state: 'detached' })
@@ -352,8 +352,8 @@ describe.skipIf(!run)('workers browser e2e', () => {
         body: JSON.stringify({ error: { message: 'installations exploded' } }),
       })
     })
-    await page.getByRole('button', { name: 'Create worker', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: 'Create worker' })
+    await page.getByRole('button', { name: 'Create Worker', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Create Worker' })
     await dialog.getByLabel('Source', { exact: true }).selectOption('git')
     const alert = dialog.getByRole('alert')
     await alert.filter({ hasText: 'installations exploded' }).waitFor()
@@ -429,7 +429,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     expect(await page.locator('main').textContent()).toContain(
       'No worker named no-such-worker exists'
     )
-    await page.getByRole('link', { name: '← Back to workers' }).click()
+    await page.getByRole('link', { name: '← Back to Workers' }).click()
     await page.waitForURL('**/workers')
     await page.context().close()
   }, 60_000)
@@ -441,7 +441,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     const before = (await activeVersion(name)).worker.activeVersionId
     const page = await openPage(`/workers/${name}?team=${team}`)
     await page.getByRole('button', { name: 'Deploy', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: 'Deploy worker' })
+    const dialog = page.getByRole('dialog', { name: 'Deploy Worker' })
     const editor = dialog.locator('textarea.mono:not(.inp)')
     await expect.poll(() => editor.inputValue()).toContain('"v1"')
     await editor.fill(
@@ -519,7 +519,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     const versionsBefore = (await activeVersion(name)).versions.length
     const page = await openPage(`/workers/${name}?team=${team}`)
     await page.getByRole('button', { name: 'Deploy', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: 'Deploy worker' })
+    const dialog = page.getByRole('dialog', { name: 'Deploy Worker' })
     const editor = dialog.locator('textarea.mono:not(.inp)')
     await expect.poll(() => editor.inputValue()).toContain('"v1"')
     const error = dialog.locator('[data-deploy-error]')
@@ -594,7 +594,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await setCaps({ jsonBindings: false })
     const page = await openPage(`/workers/${name}?team=${team}`, jsonCell)
     await page.getByRole('button', { name: 'Deploy', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: 'Deploy worker' })
+    const dialog = page.getByRole('dialog', { name: 'Deploy Worker' })
     await dialog
       .getByText('This cell supports saving JSON variables as a candidate only.')
       .waitFor()
@@ -616,7 +616,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await createWorker(name)
     const page = await openPage(`/workers/${name}?team=${team}`)
     expect(await page.getByRole('button', { name: 'More', exact: true }).count()).toBe(0)
-    const directDelete = page.getByRole('button', { name: 'Delete worker', exact: true })
+    const directDelete = page.getByRole('button', { name: 'Delete Worker', exact: true })
     await directDelete.click()
     const confirm = page.getByRole('alertdialog', { name: `Delete ${name}?` })
     await confirm.getByText(`Delete ${name}?`).waitFor()
@@ -625,7 +625,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await confirm.waitFor({ state: 'detached' })
     expect((await detail(name)).status).toBe(200)
     await directDelete.click()
-    await confirm.getByRole('button', { name: 'Delete worker' }).click()
+    await confirm.getByRole('button', { name: 'Delete Worker' }).click()
     await page.waitForURL((u) => u.pathname === '/workers')
     await expect.poll(async () => (await detail(name)).status).toBe(404)
     await page.getByRole('heading', { name: 'Workers', level: 1 }).waitFor()
