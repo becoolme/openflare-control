@@ -160,7 +160,7 @@ const paletteWorkers = ref<{ name: string; teamId: string }[]>([])
 // shown (or navigated to) after a switch while the next fetch is in flight.
 const paletteWorkersCell = ref<string | null>(null)
 const paletteLoading = ref(false)
-const paletteError = ref<string | null>(null)
+const paletteError = ref<unknown>(null)
 let paletteSeq = 0
 
 async function loadPaletteWorkers(cell: string) {
@@ -186,7 +186,7 @@ async function loadPaletteWorkers(cell: string) {
     if (seq !== paletteSeq || activeCell.value !== cell) return
     paletteWorkers.value = []
     paletteWorkersCell.value = cell
-    paletteError.value = e instanceof Error ? e.message : String(e)
+    paletteError.value = e
   } finally {
     if (seq === paletteSeq && activeCell.value === cell) paletteLoading.value = false
   }
@@ -585,13 +585,9 @@ function onPaletteKeydown(event: KeyboardEvent) {
               role="status"
               >{{ t('topbar.loadingWorkers') }}</div
             >
-            <div
-              v-else-if="paletteError"
-              class="muted"
-              style="padding: 14px 10px; font-size: 13px"
-              role="alert"
-              >{{ t('topbar.workersLoadFailed') }} <span class="mono">{{ paletteError }}</span></div
-            >
+            <div v-else-if="paletteError" style="padding: 10px 10px; font-size: 13px">
+              <UiErrorInline :error="paletteError" :retry="() => loadPaletteWorkers(activeCell)" />
+            </div>
             <div
               v-else-if="paletteItems.length === 0"
               class="muted"

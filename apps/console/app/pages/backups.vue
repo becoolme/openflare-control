@@ -99,7 +99,7 @@ const destForm = reactive({
   region: 'auto',
   prefix: 'openflare-backups',
 })
-const destError = ref<string | null>(null)
+const destError = ref<unknown>(null)
 const destFieldErrors = reactive({
   endpoint: '',
   name: '',
@@ -226,7 +226,7 @@ async function destinationServerError() {
     ['name', ['name']],
   ] as const)
   if (field && isFieldValidationStatus(detail?.status)) destFieldErrors[field] = message
-  else destError.value = message
+  else destError.value = action.errorDetail?.value ?? message
   await focusFirstInvalidControl(destFormEl.value)
 }
 
@@ -334,7 +334,7 @@ const uploadBadge = (job: BackupJob) => {
   return { total: ups.length, failed: failed.length, entries: ups }
 }
 
-const triggerError = ref<string | null>(null)
+const triggerError = ref<unknown>(null)
 async function triggerBackup() {
   triggerError.value = null
   const done = await action.run(
@@ -343,7 +343,7 @@ async function triggerBackup() {
     { success: t('backups.jobEnqueued') }
   )
   if (done !== undefined) await refresh()
-  else triggerError.value = action.error.value
+  else triggerError.value = action.errorDetail?.value ?? action.error.value
 }
 
 function copyArtifactSha(job: BackupJob) {
@@ -364,7 +364,7 @@ async function download(job: BackupJob) {
     const name = job.artifactFile?.split('/').pop() || `backup-${job.id}`
     await stepUpDownload(downloadUrl(job), name)
   } catch (e) {
-    triggerError.value = e instanceof Error ? e.message : String(e)
+    triggerError.value = e
   } finally {
     downloadingId.value = null
   }
@@ -591,7 +591,7 @@ async function download(job: BackupJob) {
             >
           </label>
           <div class="pnl-form-acts span-all">
-            <span v-if="destError" role="alert">{{ destError }}</span>
+            <UiErrorInline v-if="destError" :error="destError" />
             <UiButton size="sm" @click="closeDestForm">{{ t('common.cancel') }}</UiButton>
             <UiButton variant="primary" size="sm" type="submit" :disabled="action.pending.value">{{
               editingDest ? t('backups.saveChanges') : t('backups.addDestination')
@@ -599,15 +599,12 @@ async function download(job: BackupJob) {
           </div>
         </form>
 
-        <div
-          v-if="destFetchError"
-          role="alert"
-          style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; color: var(--err)"
-        >
-          <span>{{ t('backups.destinationsLoadFailed', { error: destFetchError.message }) }}</span>
-          <UiButton size="sm" variant="secondary" :loading="destPending" @click="refreshDests()">{{
-            t('common.retry')
-          }}</UiButton>
+        <div v-if="destFetchError">
+          <UiErrorState
+            :error="destFetchError"
+            :retry="destPending ? undefined : refreshDests"
+            :title="t('backups.destinationsLoadFailed')"
+          />
         </div>
         <UiSkeleton
           v-else-if="destPending && !destData"
@@ -715,7 +712,7 @@ async function download(job: BackupJob) {
     </template>
     <template v-else>
       <BackupSystemSettings />
-      <UiBanner v-if="triggerError" tone="err" icon="warn">{{ triggerError }}</UiBanner>
+      <UiErrorState v-if="triggerError" :error="triggerError" />
 
       <section
         v-if="latestUnencrypted"
@@ -769,16 +766,8 @@ async function download(job: BackupJob) {
           <tbody>
             <UiSkeletonRows v-if="pending && !data" :cols="6" />
             <tr v-else-if="error">
-              <td colspan="6" style="padding: 18px; color: var(--err)">
-                <span role="alert">{{ error.message }}</span>
-                <UiButton
-                  variant="secondary"
-                  size="sm"
-                  style="margin-left: 10px"
-                  :disabled="pending"
-                  @click="refresh()"
-                  >{{ t('common.retry') }}</UiButton
-                >
+              <td colspan="6" style="padding: 12px 14px">
+                <UiErrorState :error="error" :retry="refresh" />
               </td>
             </tr>
             <tr v-else-if="backups.length === 0">

@@ -22,7 +22,7 @@ interface DetailState {
   seq: number
   detail: StandaloneDetail | null
   pending: boolean
-  error: string | null
+  error: unknown
   notFound: boolean
   unsupported: boolean
 }
@@ -173,7 +173,7 @@ export function useStandaloneContainer(name: Ref<string>) {
         detail: null,
         notFound: e instanceof ConsoleApiError && e.status === 404,
         unsupported: isUnsupported(e),
-        error: e instanceof Error ? e.message : String(e),
+        error: e,
         pending: false,
       })
     }

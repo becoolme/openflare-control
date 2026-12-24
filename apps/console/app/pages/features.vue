@@ -96,7 +96,7 @@ const features = ref<AdminFeature[]>([])
 const featuresLoaded = ref(false)
 const firstLoading = ref(true)
 const refreshing = ref(false)
-const loadError = ref<string | null>(null)
+const loadError = ref<unknown>(null)
 const rowErrors = reactive<Record<string, string>>({})
 const activeWriteId = ref<string | null>(null)
 
@@ -104,7 +104,7 @@ const disableTarget = ref<AdminFeature | null>(null)
 const disableMode = ref<'disable' | 'reset'>('disable')
 const impactAnswer = ref<FeatureImpactResponse | null>(null)
 const impactLoading = ref(false)
-const impactError = ref<string | null>(null)
+const impactError = ref<unknown>(null)
 let loadSequence = 0
 let impactSequence = 0
 
@@ -160,10 +160,6 @@ const grouped = computed(() =>
     .filter((section) => section.features.length > 0 || !section.hideWhenEmpty)
 )
 
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
-
 function localizedExtensionText(text: Record<string, string> | undefined): string {
   if (!text) return ''
   return text[locale.value] ?? text.en ?? Object.values(text)[0] ?? ''
@@ -213,7 +209,7 @@ async function loadFeatures() {
     loadError.value = null
   } catch (error) {
     if (sequence !== loadSequence) return
-    loadError.value = errorText(error)
+    loadError.value = error
   } finally {
     if (sequence === loadSequence) {
       refreshing.value = false
@@ -403,7 +399,7 @@ async function openDisableDialog(feature: AdminFeature, mode: 'disable' | 'reset
     applyFeature(answer.feature)
   } catch (error) {
     if (sequence !== impactSequence) return
-    impactError.value = errorText(error)
+    impactError.value = error
   } finally {
     if (sequence === impactSequence) impactLoading.value = false
   }
@@ -473,12 +469,9 @@ const impactCountEntries = computed(() => {
     </section>
 
     <template v-else>
-      <p v-if="loadError" class="features-error" role="alert" data-test="features-load-error">
-        {{ loadError }}
-        <UiButton variant="secondary" size="sm" :loading="refreshing" @click="loadFeatures">{{
-          t('common.retry')
-        }}</UiButton>
-      </p>
+      <div v-if="loadError" class="features-error" data-test="features-load-error">
+        <UiErrorState :error="loadError" :retry="loadFeatures" />
+      </div>
 
       <template v-if="featuresLoaded">
         <section
@@ -623,9 +616,7 @@ const impactCountEntries = computed(() => {
           </div>
         </template>
         <div v-else class="feature-impact-error">
-          <p class="features-error" role="alert">
-            {{ impactError ?? t('featuresSettings.impactFailed') }}
-          </p>
+          <UiErrorInline :error="impactError ?? t('featuresSettings.impactFailed')" />
           <UiButton variant="secondary" size="sm" data-test="retry-impact" @click="retryImpact">{{
             t('common.retry')
           }}</UiButton>

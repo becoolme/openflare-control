@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import AuditPage from '~/pages/audit.vue'
 import UiBadge from '~/components/ui/Badge.vue'
 import UiButton from '~/components/ui/Button.vue'
+import UiErrorState from '~/components/ui/ErrorState.vue'
+import UiErrorInline from '~/components/ui/ErrorInline.vue'
 import { auditActorLabel, auditOutcomeTone, auditQuery, auditResourceLabel } from '~/utils/audit'
 import type { AuditEvent } from '~/utils/audit'
 import { NAV_SETTINGS } from '~/utils/nav'
@@ -83,7 +85,10 @@ describe('audit page', () => {
   })
   afterEach(() => vi.unstubAllGlobals())
 
-  const mountPage = () => mount(AuditPage, { global: { components: { UiBadge, UiButton } } })
+  const mountPage = () =>
+    mount(AuditPage, {
+      global: { components: { UiBadge, UiButton, UiErrorState, UiErrorInline } },
+    })
 
   it('lists events, expands details and pages with the cursor', async () => {
     api
