@@ -8,6 +8,7 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { z } from 'zod'
 import { DEFAULT_ADVISORY_LOCK_TIMEOUT_MS } from '../dbPool.js'
+import { parseWorkerLabels } from '../workerLabels.js'
 import {
   OfControlError,
   parseStoredTrafficSplit,
@@ -764,6 +765,7 @@ export const mapWorker = (r: Row) => {
     compatibilityDate: s(r.compatibility_date),
     statusReason: nullableString(r.status_reason),
     deployedAt: iso(r.deployed_at),
+    labels: parseWorkerLabels(r.labels),
     // Gradual deployment: the weighted versions sharing this worker's
     // traffic; null in the single-active-version model. Write paths
     // validate the shape inside the activation transaction, so an

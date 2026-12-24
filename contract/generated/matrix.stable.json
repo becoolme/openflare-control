@@ -1303,9 +1303,12 @@
     {"adapter":"derivedOperationParser","base":{"teamId":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":true,"path":"teamId","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.GET_api_v1_cells_cellId_vectorize_indexes.query.teamId.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/cells/{cellId}/vectorize/indexes","operationPart":"query","owner":"derived-zod-surface","path":"teamId","status":"supported","surface":"zod-operation-query"},
     {"adapter":"derivedOperationParser","base":{"teamId":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":true,"path":"teamId","type":"string"},"expect":{"outcome":"accept","presence":"absent"},"id":"derived.operation.GET_api_v1_cells_cellId_vectorize_indexes.query.teamId.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/cells/{cellId}/vectorize/indexes","operationPart":"query","owner":"derived-zod-surface","path":"teamId","status":"supported","surface":"zod-operation-query"},
     {"adapter":"derivedOperationParser","base":{"teamId":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":true,"path":"teamId","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.GET_api_v1_cells_cellId_vectorize_indexes.query.teamId.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/cells/{cellId}/vectorize/indexes","operationPart":"query","owner":"derived-zod-surface","path":"teamId","status":"supported","surface":"zod-operation-query"},
-    {"adapter":"derivedOperationParser","base":{"teamId":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":true,"path":"teamId","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.GET_api_v1_cells_cellId_workers.query.teamId.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/cells/{cellId}/workers","operationPart":"query","owner":"derived-zod-surface","path":"teamId","status":"supported","surface":"zod-operation-query"},
-    {"adapter":"derivedOperationParser","base":{"teamId":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":true,"path":"teamId","type":"string"},"expect":{"outcome":"accept","presence":"absent"},"id":"derived.operation.GET_api_v1_cells_cellId_workers.query.teamId.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/cells/{cellId}/workers","operationPart":"query","owner":"derived-zod-surface","path":"teamId","status":"supported","surface":"zod-operation-query"},
-    {"adapter":"derivedOperationParser","base":{"teamId":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":true,"path":"teamId","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.GET_api_v1_cells_cellId_workers.query.teamId.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/cells/{cellId}/workers","operationPart":"query","owner":"derived-zod-surface","path":"teamId","status":"supported","surface":"zod-operation-query"},
+    {"adapter":"derivedOperationParser","base":{"label":["valid"],"teamId":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":true,"path":"label[]","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.GET_api_v1_cells_cellId_workers.query.label[].null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/cells/{cellId}/workers","operationPart":"query","owner":"derived-zod-surface","path":"label[]","status":"supported","surface":"zod-operation-query"},
+    {"adapter":"derivedOperationParser","base":{"label":["valid"],"teamId":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":true,"path":"label[]","type":"string"},"expect":{"outcome":"accept","presence":"absent"},"id":"derived.operation.GET_api_v1_cells_cellId_workers.query.label[].omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/cells/{cellId}/workers","operationPart":"query","owner":"derived-zod-surface","path":"label[]","status":"supported","surface":"zod-operation-query"},
+    {"adapter":"derivedOperationParser","base":{"label":["valid"],"teamId":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":true,"path":"label[]","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.GET_api_v1_cells_cellId_workers.query.label[].wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/cells/{cellId}/workers","operationPart":"query","owner":"derived-zod-surface","path":"label[]","status":"supported","surface":"zod-operation-query"},
+    {"adapter":"derivedOperationParser","base":{"label":["valid"],"teamId":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":true,"path":"teamId","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.GET_api_v1_cells_cellId_workers.query.teamId.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/cells/{cellId}/workers","operationPart":"query","owner":"derived-zod-surface","path":"teamId","status":"supported","surface":"zod-operation-query"},
+    {"adapter":"derivedOperationParser","base":{"label":["valid"],"teamId":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":true,"path":"teamId","type":"string"},"expect":{"outcome":"accept","presence":"absent"},"id":"derived.operation.GET_api_v1_cells_cellId_workers.query.teamId.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/cells/{cellId}/workers","operationPart":"query","owner":"derived-zod-surface","path":"teamId","status":"supported","surface":"zod-operation-query"},
+    {"adapter":"derivedOperationParser","base":{"label":["valid"],"teamId":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":true,"path":"teamId","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.GET_api_v1_cells_cellId_workers.query.teamId.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/cells/{cellId}/workers","operationPart":"query","owner":"derived-zod-surface","path":"teamId","status":"supported","surface":"zod-operation-query"},
     {"adapter":"derivedOperationParser","base":{"workerId":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":128,"minLength":1},"defaulted":false,"nullable":false,"optional":true,"path":"workerId","type":"string"},"expect":{"outcome":"reject","reason":"too-long"},"id":"derived.operation.GET_api_v1_cells_cellId_workflows_name_instances.query.workerId.above-max-length","input":{"expectReject":true,"kind":"invalid","label":"above-max-length","reason":"too-long","value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/cells/{cellId}/workflows/{name}/instances","operationPart":"query","owner":"derived-zod-surface","path":"workerId","status":"supported","surface":"zod-operation-query"},
     {"adapter":"derivedOperationParser","base":{"workerId":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":128,"minLength":1},"defaulted":false,"nullable":false,"optional":true,"path":"workerId","type":"string"},"expect":{"outcome":"reject","reason":"too-short"},"id":"derived.operation.GET_api_v1_cells_cellId_workflows_name_instances.query.workerId.below-min-length","input":{"expectReject":true,"kind":"invalid","label":"below-min-length","reason":"too-short","value":""},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/cells/{cellId}/workflows/{name}/instances","operationPart":"query","owner":"derived-zod-surface","path":"workerId","status":"supported","surface":"zod-operation-query"},
     {"adapter":"derivedOperationParser","base":{"workerId":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"maxLength":128,"minLength":1},"defaulted":false,"nullable":false,"optional":true,"path":"workerId","type":"string"},"expect":{"outcome":"accept","presence":"value","value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"id":"derived.operation.GET_api_v1_cells_cellId_workflows_name_instances.query.workerId.max-length","input":{"kind":"valid","label":"max-length","value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/cells/{cellId}/workflows/{name}/instances","operationPart":"query","owner":"derived-zod-surface","path":"workerId","status":"supported","surface":"zod-operation-query"},
@@ -1360,6 +1363,9 @@
     {"adapter":"derivedOperationParser","base":{"page":1,"repositoryId":1},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"coerce":true,"integer":true,"minimum":1,"minimumInclusive":true,"numberFormat":"safeint"},"defaulted":false,"nullable":false,"optional":true,"path":"repositoryId","type":"number"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.GET_api_v1_git_deploy_installations_installationId_catalog.query.repositoryId.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/git-deploy/installations/{installationId}/catalog","operationPart":"query","owner":"derived-zod-surface","path":"repositoryId","status":"supported","surface":"zod-operation-query"},
     {"adapter":"derivedOperationParser","base":{"page":1,"repositoryId":1},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"coerce":true,"integer":true,"minimum":1,"minimumInclusive":true,"numberFormat":"safeint"},"defaulted":false,"nullable":false,"optional":true,"path":"repositoryId","type":"number"},"expect":{"outcome":"accept","presence":"absent"},"id":"derived.operation.GET_api_v1_git_deploy_installations_installationId_catalog.query.repositoryId.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/git-deploy/installations/{installationId}/catalog","operationPart":"query","owner":"derived-zod-surface","path":"repositoryId","status":"supported","surface":"zod-operation-query"},
     {"adapter":"derivedOperationParser","base":{"page":1,"repositoryId":1},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"coerce":true,"integer":true,"minimum":1,"minimumInclusive":true,"numberFormat":"safeint"},"defaulted":false,"nullable":false,"optional":true,"path":"repositoryId","type":"number"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.GET_api_v1_git_deploy_installations_installationId_catalog.query.repositoryId.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":"not-a-number"},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/git-deploy/installations/{installationId}/catalog","operationPart":"query","owner":"derived-zod-surface","path":"repositoryId","status":"supported","surface":"zod-operation-query"},
+    {"adapter":"derivedOperationParser","base":{"label":["valid"]},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":true,"path":"label[]","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.GET_api_v1_identity_workers.query.label[].null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/identity/workers","operationPart":"query","owner":"derived-zod-surface","path":"label[]","status":"supported","surface":"zod-operation-query"},
+    {"adapter":"derivedOperationParser","base":{"label":["valid"]},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":true,"path":"label[]","type":"string"},"expect":{"outcome":"accept","presence":"absent"},"id":"derived.operation.GET_api_v1_identity_workers.query.label[].omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/identity/workers","operationPart":"query","owner":"derived-zod-surface","path":"label[]","status":"supported","surface":"zod-operation-query"},
+    {"adapter":"derivedOperationParser","base":{"label":["valid"]},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":true,"path":"label[]","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.GET_api_v1_identity_workers.query.label[].wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/identity/workers","operationPart":"query","owner":"derived-zod-surface","path":"label[]","status":"supported","surface":"zod-operation-query"},
     {"adapter":"derivedOperationParser","base":{"login":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":true,"path":"login","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.GET_api_v1_member_api_keys.query.login.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/member-api-keys","operationPart":"query","owner":"derived-zod-surface","path":"login","status":"supported","surface":"zod-operation-query"},
     {"adapter":"derivedOperationParser","base":{"login":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":true,"path":"login","type":"string"},"expect":{"outcome":"accept","presence":"absent"},"id":"derived.operation.GET_api_v1_member_api_keys.query.login.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/member-api-keys","operationPart":"query","owner":"derived-zod-surface","path":"login","status":"supported","surface":"zod-operation-query"},
     {"adapter":"derivedOperationParser","base":{"login":"valid"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":true,"path":"login","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.GET_api_v1_member_api_keys.query.login.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"GET /api/v1/member-api-keys","operationPart":"query","owner":"derived-zod-surface","path":"login","status":"supported","surface":"zod-operation-query"},
@@ -2375,6 +2381,12 @@
     {"adapter":"derivedOperationParser","base":{"disabled":true,"displayName":"valid","email":"user@example.test","role":"owner"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"values":["owner","admin","member"]},"defaulted":false,"nullable":false,"optional":true,"path":"role","type":"enum","values":["owner","admin","member"]},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.PATCH_api_v1_users_login.body.role.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"PATCH /api/v1/users/{login}","operationPart":"body","owner":"derived-zod-surface","path":"role","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"disabled":true,"displayName":"valid","email":"user@example.test","role":"owner"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"values":["owner","admin","member"]},"defaulted":false,"nullable":false,"optional":true,"path":"role","type":"enum","values":["owner","admin","member"]},"expect":{"outcome":"accept","presence":"absent"},"id":"derived.operation.PATCH_api_v1_users_login.body.role.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"PATCH /api/v1/users/{login}","operationPart":"body","owner":"derived-zod-surface","path":"role","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"disabled":true,"displayName":"valid","email":"user@example.test","role":"owner"},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"values":["owner","admin","member"]},"defaulted":false,"nullable":false,"optional":true,"path":"role","type":"enum","values":["owner","admin","member"]},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.PATCH_api_v1_users_login.body.role.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"PATCH /api/v1/users/{login}","operationPart":"body","owner":"derived-zod-surface","path":"role","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"remove":["valid"],"set":{"contractkey":"valid"}},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":true,"path":"remove[]","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.PATCH_api_v1_workers_workerId_labels.body.remove[].null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"PATCH /api/v1/workers/{workerId}/labels","operationPart":"body","owner":"derived-zod-surface","path":"remove[]","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"remove":["valid"],"set":{"contractkey":"valid"}},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":true,"path":"remove[]","type":"string"},"expect":{"outcome":"accept","presence":"absent"},"id":"derived.operation.PATCH_api_v1_workers_workerId_labels.body.remove[].omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"PATCH /api/v1/workers/{workerId}/labels","operationPart":"body","owner":"derived-zod-surface","path":"remove[]","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"remove":["valid"],"set":{"contractkey":"valid"}},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":true,"path":"remove[]","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.PATCH_api_v1_workers_workerId_labels.body.remove[].wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"PATCH /api/v1/workers/{workerId}/labels","operationPart":"body","owner":"derived-zod-surface","path":"remove[]","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"remove":["valid"],"set":{"contractkey":"valid"}},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":true,"path":"set.*","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.PATCH_api_v1_workers_workerId_labels.body.set.*.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"PATCH /api/v1/workers/{workerId}/labels","operationPart":"body","owner":"derived-zod-surface","path":"set.*","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"remove":["valid"],"set":{"contractkey":"valid"}},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":true,"path":"set.*","type":"string"},"expect":{"outcome":"accept","presence":"absent"},"id":"derived.operation.PATCH_api_v1_workers_workerId_labels.body.set.*.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"PATCH /api/v1/workers/{workerId}/labels","operationPart":"body","owner":"derived-zod-surface","path":"set.*","status":"supported","surface":"zod-operation-body"},
+    {"adapter":"derivedOperationParser","base":{"remove":["valid"],"set":{"contractkey":"valid"}},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"defaulted":false,"nullable":false,"optional":true,"path":"set.*","type":"string"},"expect":{"outcome":"reject","reason":"wrong-type"},"id":"derived.operation.PATCH_api_v1_workers_workerId_labels.body.set.*.wrong-type","input":{"expectReject":true,"kind":"invalid","label":"wrong-type","reason":"wrong-type","value":1},"kind":"derived-parser-input","layer":"structure","operationKey":"PATCH /api/v1/workers/{workerId}/labels","operationPart":"body","owner":"derived-zod-surface","path":"set.*","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"expiresAt":"2025-01-01T00:00:00Z","label":"valid","scopes":["*"]},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$","stringFormat":"datetime"},"defaulted":false,"nullable":false,"optional":true,"path":"expiresAt","type":"string"},"expect":{"outcome":"reject","reason":"null-not-nullable"},"id":"derived.operation.POST_api_v1_api_keys.body.expiresAt.null","input":{"kind":"null","label":"null"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/api-keys","operationPart":"body","owner":"derived-zod-surface","path":"expiresAt","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"expiresAt":"2025-01-01T00:00:00Z","label":"valid","scopes":["*"]},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$","stringFormat":"datetime"},"defaulted":false,"nullable":false,"optional":true,"path":"expiresAt","type":"string"},"expect":{"outcome":"accept","presence":"absent"},"id":"derived.operation.POST_api_v1_api_keys.body.expiresAt.omit","input":{"kind":"omit","label":"omit"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/api-keys","operationPart":"body","owner":"derived-zod-surface","path":"expiresAt","status":"supported","surface":"zod-operation-body"},
     {"adapter":"derivedOperationParser","base":{"expiresAt":"2025-01-01T00:00:00Z","label":"valid","scopes":["*"]},"basis":{"kind":"approved-derived-snapshot","ref":"contract/derived/control-zod-surface-approved.v1.json"},"derivedField":{"constraints":{"pattern":"^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$","stringFormat":"datetime"},"defaulted":false,"nullable":false,"optional":true,"path":"expiresAt","type":"string"},"expect":{"outcome":"reject","reason":"pattern"},"id":"derived.operation.POST_api_v1_api_keys.body.expiresAt.pattern-negative","input":{"expectReject":true,"kind":"invalid","label":"pattern-negative","reason":"pattern","value":"not valid!"},"kind":"derived-parser-input","layer":"structure","operationKey":"POST /api/v1/api-keys","operationPart":"body","owner":"derived-zod-surface","path":"expiresAt","status":"supported","surface":"zod-operation-body"},
@@ -29297,6 +29309,159 @@
           "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/build-environment",
           "owner": "git-deploy",
           "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/build-environment"
+        }
+      ],
+      "schemaVersion": 1,
+      "version": 1
+    },
+    {
+      "file": "worker-labels.v1.json",
+      "id": "worker-labels",
+      "inputCoverage": [
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod schema workerLabelsPatchInput in apps/plane/src/admin/workerLifecycleRoutes.ts is shared by the handler and OpenAPI registry; apps/plane/src/workerLabels.test.ts pins key/value validation and apps/plane/src/workerLabels.e2e.test.ts exercises set/remove idempotency, invalid keys and values, the 32-label limit, the reserved openflare.app/ prefix and scope enforcement through the real HTTP route.",
+          "fields": [
+            "remove[]",
+            "set.*"
+          ],
+          "io": "body",
+          "method": "PATCH",
+          "operation": "PATCH /api/v1/workers/{workerId}/labels",
+          "owner": "workers",
+          "path": "/api/v1/workers/{workerId}/labels"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "workerListQuery in apps/plane/src/admin/workerLifecycleRoutes.ts extends the repeatable label filter schema from apps/plane/src/workerLabels.ts; apps/plane/src/workerLabels.e2e.test.ts filters the list by one and two labels and rejects an invalid filter key.",
+          "fields": [
+            "label[]"
+          ],
+          "io": "query",
+          "method": "GET",
+          "operation": "GET /api/v1/cells/{cellId}/workers",
+          "owner": "workers",
+          "path": "/api/v1/cells/{cellId}/workers"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "workerLabelFilterQuery in apps/plane/src/workerLabels.ts is shared by the identity/workers handler in apps/plane/src/admin/members.ts and the OpenAPI contract; apps/plane/src/workerLabels.e2e.test.ts reads the member identity list filtered by label and asserts the labels map on the returned Worker.",
+          "fields": [
+            "label[]"
+          ],
+          "io": "query",
+          "method": "GET",
+          "operation": "GET /api/v1/identity/workers",
+          "owner": "workers",
+          "path": "/api/v1/identity/workers"
+        }
+      ],
+      "owner": "workers",
+      "responseCoverage": [
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The label route in apps/plane/src/admin/workerLifecycleRoutes.ts returns the updated Worker through the shared mapWorker projection plus the flat labels map; apps/plane/src/workerLabels.e2e.test.ts asserts both response shapes, before/after audit details and the 400 messages.",
+          "fields": [
+            "labels.*",
+            "worker.activeVersionId",
+            "worker.clusterId",
+            "worker.compatibilityDate",
+            "worker.deployedAt",
+            "worker.entrypoint",
+            "worker.environmentName",
+            "worker.labels.*",
+            "worker.name",
+            "worker.pendingTemplate.attemptId",
+            "worker.pendingTemplate.deploy.body.attemptId",
+            "worker.pendingTemplate.deploy.method",
+            "worker.pendingTemplate.deploy.path",
+            "worker.pendingTemplate.name",
+            "worker.projectName",
+            "worker.runtime",
+            "worker.status",
+            "worker.statusReason",
+            "worker.teamId",
+            "worker.trafficSplit[].percentage",
+            "worker.trafficSplit[].versionId",
+            "worker.workerId"
+          ],
+          "method": "PATCH",
+          "operation": "PATCH /api/v1/workers/{workerId}/labels",
+          "owner": "workers",
+          "path": "/api/v1/workers/{workerId}/labels"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "mapWorker in apps/plane/src/admin/context.ts maps the stored labels object; apps/plane/src/workerLabels.e2e.test.ts reads labels back from the Worker detail before and after a cell move.",
+          "fields": [
+            "worker.labels.*"
+          ],
+          "method": "GET",
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+          "owner": "workers",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The Worker list in apps/plane/src/admin/workerLifecycleRoutes.ts maps every row through mapWorker; apps/plane/src/workerLabels.e2e.test.ts asserts labels on filtered list rows and after a cell move.",
+          "fields": [
+            "workers[].labels.*"
+          ],
+          "method": "GET",
+          "operation": "GET /api/v1/cells/{cellId}/workers",
+          "owner": "workers",
+          "path": "/api/v1/cells/{cellId}/workers"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The settings patch response projects the mutated row through mapWorker in apps/plane/src/admin/context.ts; labels stay untouched by settings patches.",
+          "fields": [
+            "worker.labels.*"
+          ],
+          "method": "PATCH",
+          "operation": "PATCH /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+          "owner": "workers",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The create response projects the new row through mapWorker in apps/plane/src/admin/context.ts; the database default supplies an empty labels object, asserted by apps/plane/src/workerLabels.e2e.test.ts.",
+          "fields": [
+            "worker.labels.*"
+          ],
+          "method": "POST",
+          "operation": "POST /api/v1/cells/{cellId}/workers",
+          "owner": "workers",
+          "path": "/api/v1/cells/{cellId}/workers"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The identity/workers query in apps/plane/src/admin/members.ts returns each Worker's stored labels through parseWorkerLabels; apps/plane/src/workerLabels.e2e.test.ts asserts the labels map in the member identity response.",
+          "fields": [
+            "workers[].labels.*"
+          ],
+          "method": "GET",
+          "operation": "GET /api/v1/identity/workers",
+          "owner": "workers",
+          "path": "/api/v1/identity/workers"
         }
       ],
       "schemaVersion": 1,

@@ -59,7 +59,7 @@ All paths are under `/api/v1`. `{w}` stands for `/cells/{cell}/teams/{team}/work
 | Cells | `GET/POST /cells`, `GET /cells/{id}`, `POST /cells/{id}/token`, `GET /cells/{id}/render-inputs`, `DELETE /cells/{id}` |
 | Identity | `GET /identity`, `GET /identity/workers` |
 | Teams and members | `GET/POST /members`, `POST /members/{login}/rotate`, `DELETE /members/{login}`, `PUT/DELETE /teams/{teamId}/members/{login}` |
-| Workers | `POST /cells/{cell}/workers`, `{w}`, `{w}/dependencies` |
+| Workers | `POST /cells/{cell}/workers`, `{w}`, `{w}/dependencies`, `PATCH /workers/{workerId}/labels` |
 | Versions | `{w}/deploy`, `{w}/deploy-source`, `{w}/versions/{id}/activate`, `{w}/versions/{id}/source`, `{w}/deployment-state` |
 | Deploy hooks | `{w}/deploy-hook` (authenticated trigger), `{w}/deploy-hooks` (secret-token management), `POST /deploy-hooks/workers/{hookId}/{secret}/trigger`; container equivalents under `/cells/{cell}/teams/{team}/containers/{name}/…` and `/deploy-hooks/containers/{hookId}/{secret}/trigger` — see [Trigger a redeploy with a deploy hook](#trigger-a-redeploy-with-a-deploy-hook) |
 | Config | `{w}/vars[/{key}]`, `{w}/secrets[/{key}]`, `{w}/json-vars`, `{w}/environment`, `GET /worker-compatibility` |

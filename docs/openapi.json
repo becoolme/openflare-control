@@ -46652,6 +46652,7 @@
       "get": {
         "operationId": "get_cells_by_cellId_workers",
         "summary": "List workers in a cell",
+        "description": "Each repeated `label=key=value` query narrows the list to Workers carrying that label; filters combine with AND.",
         "tags": [
           "cells",
           "workers"
@@ -46671,6 +46672,18 @@
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "label",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maxItems": 32,
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           }
         ],
@@ -50060,10 +50073,24 @@
       "get": {
         "operationId": "get_identity_workers",
         "summary": "List the Workers and teams a member credential may see",
-        "description": "The first-union read a member credential performs after enrollment: every ACTIVE Worker it may manage and every team it belongs to.",
+        "description": "The first-union read a member credential performs after enrollment: every ACTIVE Worker it may manage and every team it belongs to. Repeated `label=key=value` queries filter the Workers and combine with AND.",
         "tags": [
           "identity",
           "workers"
+        ],
+        "parameters": [
+          {
+            "name": "label",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "maxItems": 32,
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
         ],
         "responses": {
           "200": {
@@ -50095,6 +50122,15 @@
                               },
                               "role": {
                                 "type": "string"
+                              },
+                              "labels": {
+                                "type": "object",
+                                "propertyNames": {
+                                  "type": "string"
+                                },
+                                "additionalProperties": {
+                                  "type": "string"
+                                }
                               }
                             },
                             "required": [
@@ -50102,7 +50138,8 @@
                               "name",
                               "cellId",
                               "teamId",
-                              "role"
+                              "role",
+                              "labels"
                             ]
                           }
                         },
@@ -65727,6 +65764,110 @@
           "kind": "single"
         }
       }
+    },
+    "/api/v1/workers/{workerId}/labels": {
+      "patch": {
+        "operationId": "patch_workers_by_workerId_labels",
+        "summary": "Update operator-defined Worker labels",
+        "description": "Applies `set` and `remove` idempotently to the Worker identified by `workerId` (`team:name`). Keys use Kubernetes-style names with an optional `prefix/`; the `openflare.app/` prefix is reserved for the system. A Worker has at most 32 labels, keys and values are at most 63 characters, and invalid keys or values return 400 naming the offending key. Labels are plane-only metadata: they are not published to cells and do not change routing.",
+        "tags": [
+          "workers"
+        ],
+        "parameters": [
+          {
+            "name": "workerId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "set": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  },
+                  "remove": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "worker": {
+                          "$ref": "#/components/schemas/Worker"
+                        },
+                        "labels": {
+                          "type": "object",
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "additionalProperties": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "worker",
+                        "labels"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "workers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "workers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
     }
   },
   "components": {
@@ -77840,6 +77981,15 @@
               "null"
             ]
           },
+          "labels": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
           "pendingTemplate": {
             "$ref": "#/components/schemas/WorkerPendingTemplate"
           }
@@ -77858,7 +78008,8 @@
           "entrypoint",
           "compatibilityDate",
           "statusReason",
-          "deployedAt"
+          "deployedAt",
+          "labels"
         ]
       },
       "WorkerApiToken": {
