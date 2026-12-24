@@ -197,8 +197,11 @@ describe('features settings page', () => {
           displayName: 'Usage Insights',
           status: 'degraded',
           statusReason: 'one replica is behind',
-          name: { en: 'Usage reports', 'zh-CN': '使用报告' },
-          description: { en: 'Scheduled usage reports.', 'zh-CN': '定时使用报告。' },
+          name: { en: 'Usage reports', 'zh-CN': '\u4f7f\u7528\u62a5\u544a' },
+          description: {
+            en: 'Scheduled usage reports.',
+            'zh-CN': '\u5b9a\u65f6\u4f7f\u7528\u62a5\u544a\u3002',
+          },
         },
       }),
     ])
@@ -212,8 +215,8 @@ describe('features settings page', () => {
 
     useI18n().setLocale('zh-CN')
     await flushPromises()
-    expect(row.text()).toContain('使用报告')
-    expect(row.text()).toContain('定时使用报告。')
+    expect(row.text()).toContain('\u4f7f\u7528\u62a5\u544a')
+    expect(row.text()).toContain('\u5b9a\u65f6\u4f7f\u7528\u62a5\u544a\u3002')
   })
 
   it('explains an unavailable extension feature with its status', async () => {
