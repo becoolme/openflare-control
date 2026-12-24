@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate, formatDateOnly } from '~/utils/format'
 import { computed, nextTick, reactive, ref, useId } from 'vue'
 import {
   ConsoleApiError,
@@ -34,7 +35,7 @@ const props = withDefaults(
   }>(),
   { variant: 'worker' }
 )
-const { t } = useI18n()
+const { t, plural } = useI18n()
 const isApp = computed(() => props.variant === 'app')
 const base = computed(() => {
   if (isApp.value) return props.apiPath ? `${props.apiPath}/git-deploy` : ''
@@ -186,15 +187,7 @@ const dirty = computed(
 useDirtyGuard(dirty)
 
 function pluralUnit(value: number, unit: 'day' | 'hour') {
-  const key =
-    unit === 'day'
-      ? value === 1
-        ? 'gitPreviews.ttl.dayOne'
-        : 'gitPreviews.ttl.dayMany'
-      : value === 1
-        ? 'gitPreviews.ttl.hourOne'
-        : 'gitPreviews.ttl.hourMany'
-  return t(key, { count: value })
+  return plural(`gitPreviews.ttl.${unit}`, value)
 }
 function ttlLabel(seconds: number) {
   if (seconds % DAY === 0) return pluralUnit(seconds / DAY, 'day')
@@ -202,7 +195,7 @@ function ttlLabel(seconds: number) {
   return pluralUnit(Math.round((seconds / HOUR) * 10) / 10, 'hour')
 }
 function expiryLabel(iso: string | null) {
-  return iso ? `${iso.slice(0, 16).replace('T', ' ')} UTC` : '—'
+  return iso ? formatDate(iso) : '—'
 }
 
 function fill(next: PreviewSettings) {
@@ -639,11 +632,7 @@ const label = (status: string) => {
             >{{ t('gitPreviews.saved')
             }}<template v-if="tornDownCount">
               —
-              {{
-                t(tornDownCount === 1 ? 'gitPreviews.tornDownOne' : 'gitPreviews.tornDownMany', {
-                  count: tornDownCount,
-                })
-              }}</template
+              {{ plural('gitPreviews.tornDown', tornDownCount) }}</template
             ></span
           >
           <div class="pnl-acts">
@@ -724,7 +713,7 @@ const label = (status: string) => {
                 isLive(p.status) && p.expiresAt
                   ? isApp
                     ? expiryLabel(p.expiresAt)
-                    : new Date(p.expiresAt).toLocaleDateString()
+                    : formatDateOnly(p.expiresAt)
                   : '—'
               }}
             </td>

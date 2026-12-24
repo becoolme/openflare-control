@@ -84,7 +84,7 @@ describe('ux feedback: components', () => {
   it('reports hidden files excluded from an asset directory', () => {
     const s = src('app/components/WorkerAssetDirectory.vue')
     expect(s).toContain('excludedPaths')
-    expect(s).toContain('workerAssets.excludedMany')
+    expect(s).toContain('workerAssets.excluded')
     expect(s).toContain('.well-known')
   })
 

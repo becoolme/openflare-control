@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import { ConsoleApiError } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
@@ -53,7 +54,7 @@ const { data, refresh, pending, error } = useLazyAsyncData(listKey, async (): Pr
     }
     case 'Flagship': {
       const { apps } = await consoleApi<{ apps: { appId: string; config: unknown; updatedAt: string }[] }>(base.value)
-      return apps.map(a => ({ id: a.appId, name: a.appId, config: a.config, detail: new Date(a.updatedAt).toLocaleString(locale.value) }))
+      return apps.map(a => ({ id: a.appId, name: a.appId, config: a.config, detail: formatDate(a.updatedAt) }))
     }
     case 'mTLS': {
       const { certificates } = await consoleApi<{ certificates: {
@@ -68,7 +69,7 @@ const { data, refresh, pending, error } = useLazyAsyncData(listKey, async (): Pr
         name: c.name,
         detail: t(c.status === 'expired' ? 'bindingResources.mtlsDetailExpired' : 'bindingResources.mtlsDetail', {
           status: c.status,
-          time: new Date(c.notAfter).toLocaleString(locale.value),
+          time: formatDate(c.notAfter),
           revision: c.revision,
         }),
       }))

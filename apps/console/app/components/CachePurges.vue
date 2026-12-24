@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import type { OpInfo } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
 const props = defineProps<{ cell: string; team: string; worker?: string }>()
@@ -152,7 +153,7 @@ onMounted(refresh)
       >
       <tbody
         ><tr v-for="op in history" :key="op.id"
-          ><td>{{ op.createdAt && new Date(op.createdAt).toLocaleString(locale) }}</td
+          ><td>{{ op.createdAt && formatDate(op.createdAt) }}</td
           ><td>{{
             op.target.workerId ??
             op.target.tags?.join(', ') ??

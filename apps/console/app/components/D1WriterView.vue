@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import { useI18n } from '~/composables/useI18n'
 
 interface WriterState {
@@ -40,7 +41,7 @@ const selected = defineModel<string>('selected', { required: true })
 const emit = defineEmits<{ refresh: []; refreshDatabases: [] }>()
 
 const { t, locale } = useI18n()
-const fmt = (v: string | null) => (v ? new Date(v).toLocaleString(locale.value) : '—')
+const fmt = (v: string | null) => (v ? formatDate(v) : '—')
 </script>
 
 <template>

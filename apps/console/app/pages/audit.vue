@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import {
   AUDIT_OUTCOMES,
   auditActorLabel,
@@ -86,7 +87,7 @@ async function exportAudit(format: 'csv' | 'json') {
   }
 }
 
-const fmtTime = (value: string) => new Date(value).toLocaleString(locale.value)
+const fmtTime = (value: string) => formatDate(value)
 const toggle = (id: string) => (expanded.value = expanded.value === id ? null : id)
 
 onMounted(() => load())

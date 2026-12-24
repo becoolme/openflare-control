@@ -2,6 +2,7 @@
 import { nextTick } from 'vue'
 import { teamQuotaPatch, type TeamQuotaLimitKey } from '~/utils/teamQuotas'
 import { useI18n } from '~/composables/useI18n'
+import { formatDate } from '~/utils/format'
 
 interface Quota {
   used: string | null
@@ -80,7 +81,7 @@ const flags = computed(() => ({
   over: t('teamUsage.flag.over'),
   below: '',
 }))
-const utc = (date: string) => new Date(date).toISOString().slice(0, 19).replace('T', ' ')
+const utc = (date: string) => formatDate(date)
 const editing = ref(false)
 const saving = ref(false)
 const form = reactive<Record<LimitKey, string>>({

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import { ConsoleApiError } from '../../composables/useConsoleApi'
 import { useI18n } from '../../composables/useI18n'
 
@@ -162,9 +163,9 @@ onMounted(run)
         {{ pending ? t('kitApi.probing') : t('common.refresh') }}
       </UiButton>
       <span v-if="probedAt" class="muted" style="font-size: 12.5px">
-        <I18nText v-if="probedCell" keypath="kitApi.lastProbedCell" :params="{ time: probedAt.toLocaleString(locale) }"
+        <I18nText v-if="probedCell" keypath="kitApi.lastProbedCell" :params="{ time: formatDate(probedAt) }"
           ><template #cell><span class="mono">{{ probedCell }}</span></template></I18nText
-        ><template v-else>{{ t('kitApi.lastProbed', { time: probedAt.toLocaleString(locale) }) }}</template>
+        ><template v-else>{{ t('kitApi.lastProbed', { time: formatDate(probedAt) }) }}</template>
       </span>
     </div>
 

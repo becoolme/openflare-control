@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from '~/composables/useI18n'
 import {
@@ -52,7 +53,7 @@ const entries = computed(() =>
     .sort((a, b) => a.atMs - b.atMs)
 )
 const total = computed(() => props.data?.snapshot.entries.length ?? 0)
-const fmt = (v: number | string) => new Date(v).toLocaleString(locale.value)
+const fmt = (v: number | string) => formatDate(v)
 
 const copied = ref('')
 async function copy(text: string) {

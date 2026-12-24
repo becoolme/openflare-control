@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import { computed, onMounted, ref, watch } from 'vue'
 import {
   apiAppDeployHook,
@@ -141,7 +142,7 @@ const createdSecretCurl = computed(() =>
     : ''
 )
 function fmtDate(iso: string | null): string {
-  return iso ? new Date(iso).toLocaleString(locale.value) : '—'
+  return iso ? formatDate(iso) : '—'
 }
 
 async function createSecretHook() {

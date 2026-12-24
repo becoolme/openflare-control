@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import { nextTick, watch } from 'vue'
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
@@ -236,7 +237,7 @@ async function copyToken() {
     note.value = ''
   }
 }
-const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString(locale.value) : '—')
+const when = (iso: string | null) => (iso ? formatDate(iso) : '—')
 const scopeText = (key: MemberApiKey) =>
   key.scopes.includes('*') ? t('apiKeys.allResourceScopes') : key.scopes.join(', ')
 const teamText = (key: MemberApiKey) =>

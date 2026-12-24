@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDateOnly } from '~/utils/format'
 /**
  * Repository and branch picker for one GitHub installation.
  *
@@ -198,12 +199,11 @@ const matches = computed(() => {
   return [...prefix, ...rest].slice(0, MATCH_LIMIT)
 })
 
-const pushedFormat = computed(
-  () => new Intl.DateTimeFormat(locale.value, { year: 'numeric', month: 'short', day: 'numeric' })
-)
 function pushedLabel(repo: GitCatalogRepository): string {
   const at = activityTime(repo)
-  return Number.isFinite(at) ? pushedFormat.value.format(at) : ''
+  return Number.isFinite(at)
+    ? formatDateOnly(at, { year: 'numeric', month: 'short', day: 'numeric' })
+    : ''
 }
 
 function openList() {

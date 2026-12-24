@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import { paramText } from '~/utils/routeParam'
 import { containerInstanceLabel } from '~/utils/containers'
 import { containerStatusTone, isInternal, standalonePath } from '~/utils/standaloneContainers'
@@ -14,7 +15,7 @@ const { detail, apiPath, refresh } = useStandaloneContainer(name)
 const c = computed(() => detail.value?.container ?? null)
 const runtime = computed(() => c.value?.runtime ?? null)
 const instances = computed(() => runtime.value?.instances ?? [])
-const fmt = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString(locale.value) : '—')
+const fmt = (iso: string | null | undefined) => (iso ? formatDate(iso) : '—')
 const short = (id: string | null | undefined) => (id ? id.slice(0, 18) : '—')
 /** Templates ship database images that need a writable rootfs. */
 const rootfsWarning = computed(() => c.value?.readonlyRootfs === false && !c.value.template)

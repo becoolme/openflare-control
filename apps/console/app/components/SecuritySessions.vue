@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 /** The signed-in principal's console sessions: where they are signed in,
  *  revoke any one of them, or sign out everywhere else. */
 import { nextTick, watch } from 'vue'
@@ -6,7 +7,7 @@ import type { ConsoleSessionInfo } from '~/composables/useConsoleAuth'
 import { useI18n } from '~/composables/useI18n'
 
 const { legacyBasicAuth, refresh: refreshAuth } = useConsoleAuth()
-const { t, locale } = useI18n()
+const { t, locale, plural } = useI18n()
 const sessions = ref<ConsoleSessionInfo[]>([])
 const loaded = ref(false)
 const busy = ref(false)
@@ -60,7 +61,7 @@ watch(others, (count) => {
     else revokeOthersTrigger = null
   }
 })
-const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString(locale.value) : '—')
+const when = (iso: string | null) => (iso ? formatDate(iso) : '—')
 function device(ua: string | null) {
   if (!ua) return t('sessions.unknownClient')
   const browser = /Edg\//.test(ua)
@@ -169,10 +170,7 @@ async function revokeOthers() {
     const result = await consoleApi<{ revoked: number }>('/api/v1/auth/sessions/revoke-others', {
       method: 'POST',
     })
-    note.value =
-      result.revoked === 1
-        ? t('sessions.signedOutOthers.one', { count: result.revoked })
-        : t('sessions.signedOutOthers.other', { count: result.revoked })
+    note.value = plural('sessions.signedOutOthers', result.revoked)
     await reload()
   })
   await restoreOthersFocus()
@@ -202,16 +200,7 @@ async function revokeOthers() {
       data-test="confirm-revoke-others-bar"
       @keydown.esc.prevent="cancelRevokeOthers"
     >
-      {{
-        t(
-          others === 1
-            ? 'sessions.confirmSignOutOthers.one'
-            : 'sessions.confirmSignOutOthers.other',
-          {
-            count: others,
-          }
-        )
-      }}
+      {{ plural('sessions.confirmSignOutOthers', others) }}
       <UiButton
         size="sm"
         class="danger"

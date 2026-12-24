@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { useI18n } from '~/composables/useI18n'
 import { sameVersionValue } from '~/utils/versionDiff'
@@ -17,7 +18,7 @@ const { data, pending, error, refresh } = useLazyAsyncData('cells', () =>
 const cells = computed(() => data.value?.cells ?? [])
 
 const fmtDate = (iso: string | null | undefined) =>
-  iso ? new Date(iso).toLocaleString(locale.value) : '—'
+  iso ? formatDate(iso) : '—'
 
 /* ---------- endpoint editing ---------- */
 const endpointDialog = ref(false)

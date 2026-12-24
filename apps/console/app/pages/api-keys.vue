@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import { confirmDirtyDiscard, dirtyGuardActive, useDirtyGuard } from '~/composables/useDirtyGuard'
 import { useI18n } from '~/composables/useI18n'
 import {
@@ -155,7 +156,7 @@ async function revokeKey(key: ApiKey) {
 }
 
 const fmtDate = (iso: string | null) =>
-  iso ? new Date(iso).toLocaleString(locale.value) : '—'
+  iso ? formatDate(iso) : '—'
 const copied = ref(false)
 async function copyToken() {
   if (!createdToken.value) return

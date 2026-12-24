@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatTime } from '~/utils/format'
 import type { DoStatsInfo } from '../../composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
 import { errorMessage, splitWorkerId } from '~/utils/durableObjects'
@@ -10,7 +11,7 @@ definePageMeta({
 /** Per-class stats requests are capped; beyond it the totals are marked partial. */
 const STATS_LIMIT = 100
 type ClassRow = { className: string; workerId: string; enableSql: boolean; workerActive?: boolean }
-const { t, locale } = useI18n()
+const { t, locale, plural } = useI18n()
 const { activeCell, resolving: cellResolving } = useCellSelection()
 const { data, pending, error, refresh } = useLazyAsyncData(
   () => `do:${activeCell.value}`,
@@ -257,7 +258,7 @@ const workerLink = (id: string) => {
                 /></td>
                 <td class="num muted"><UiSkeleton v-if="statsLoading && !statsByClass[keyOf(c)]" width="64px" height="14px" /><template v-else>{{
                   statsByClass[keyOf(c)]?.sampledAt
-                    ? new Date(statsByClass[keyOf(c)]!.sampledAt!).toLocaleTimeString(locale)
+                    ? formatTime(statsByClass[keyOf(c)]!.sampledAt!)
                     : failedStats[keyOf(c)]
                       ? t('doList.statsUnavailable')
                       : t('doList.waiting')
@@ -272,9 +273,7 @@ const workerLink = (id: string) => {
         </div>
         <div class="do-foot muted">
           <span v-if="!listLoading">{{
-            t(filtered.length === 1 ? 'doList.footerCountOne' : 'doList.footerCount', {
-              count: filtered.length,
-            })
+            plural('doList.footerCount', filtered.length)
           }}</span>
           <span v-if="classes.length > STATS_LIMIT"
             >{{ t('doList.statsLimit', { count: STATS_LIMIT }) }}</span

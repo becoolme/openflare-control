@@ -21,7 +21,7 @@ const emit = defineEmits<{
   'busy-change': [busy: boolean]
 }>()
 const action = useAction()
-const { t } = useI18n()
+const { t, plural } = useI18n()
 watch(action.pending, (busy) => emit('busy-change', busy), { immediate: true, flush: 'sync' })
 onBeforeUnmount(() => {
   if (action.pending.value) emit('busy-change', false)
@@ -147,7 +147,7 @@ function changeSummary(service: ComposePreviewService): string {
 }
 
 function counted(key: string, count: number): string {
-  return t(`composeImport.${key}.${count === 1 ? 'one' : 'many'}`, { count })
+  return plural(`composeImport.${key}`, count)
 }
 </script>
 

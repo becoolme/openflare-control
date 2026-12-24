@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDateOnly } from '~/utils/format'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { useI18n } from '~/composables/useI18n'
 const props = defineProps<{ cell: string; team: string; worker: string }>()
@@ -170,7 +171,7 @@ async function revoke(id: string) {
             ><span class="tok-scopes-list"
               ><UiBadge v-for="s in r.scopes" :key="s" tone="neu">{{ s }}</UiBadge></span
             ></td
-          ><td>{{ new Date(r.expiresAt).toLocaleDateString(locale) }}</td>
+          ><td>{{ formatDateOnly(r.expiresAt) }}</td>
           <td v-if="r.revokedAt" class="tok-right"
             ><UiBadge tone="err" dot>{{ t('workspace.teamMembership.revoked') }}</UiBadge></td
           ><td v-else-if="Date.parse(r.expiresAt) <= Date.now()" class="tok-right"

@@ -3,7 +3,7 @@ import { nextTick, useTemplateRef } from 'vue'
 import { useVisiblePolling } from '~/composables/useVisiblePolling'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { sameVersionValue } from '~/utils/versionDiff'
-import { formatBytes } from '~/utils/format'
+import { formatBytes, formatDate } from '~/utils/format'
 import type { VolumeRestore } from '~/types/generated/plane-openapi.v1'
 import { useI18n } from '~/composables/useI18n'
 import {
@@ -35,7 +35,7 @@ const fmtUsed = (v: BackupableVolume) => (v.usedBytes == null ? '—' : formatBy
  * manages per-volume policies, manual runs and the backup history.
  */
 const action = useAction()
-const { t, locale } = useI18n()
+const { t, locale, plural } = useI18n()
 const { copy } = useCopy()
 const { data, pending, error, refresh } = useLazyAsyncData('volume-backups', () =>
   consoleApi<{ volumes: BackupableVolume[]; readiness: VolumeBackupReadiness }>(
@@ -73,14 +73,7 @@ watch(volumes, (list) => {
   selected.value = selected.value.filter((id) => live.has(id))
 })
 
-const fmtDate = (iso: string | null | undefined) =>
-  iso ? new Date(iso).toLocaleString(locale.value) : '—'
-const fmtBytes = (n: number | null | undefined) => {
-  if (n == null) return '—'
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KiB`
-  if (n < 1024 ** 3) return `${(n / 1024 / 1024).toFixed(1)} MiB`
-  return `${(n / 1024 ** 3).toFixed(2)} GiB`
-}
+const fmtDate = (iso: string | null | undefined) => (iso ? formatDate(iso) : '—')
 
 // ---- batch policy dialog ----
 const policyOpen = ref(false)
@@ -143,10 +136,7 @@ async function savePolicy() {
     () =>
       consoleApi('/api/v1/backups/volumes/policies', { method: 'PUT', body: JSON.stringify(body) }),
     {
-      success:
-        selected.value.length === 1
-          ? t('volumeBackups.policySavedOne', { count: selected.value.length })
-          : t('volumeBackups.policySavedMany', { count: selected.value.length }),
+      success: plural('volumeBackups.policySaved', selected.value.length),
     }
   )
   if (done === undefined) {
@@ -657,11 +647,7 @@ async function applyRestore() {
     :static="action.pending.value"
     @close="closePolicy"
   >
-    <template #title>{{
-      selected.length === 1
-        ? t('volumeBackups.dialog.titleOne', { count: selected.length })
-        : t('volumeBackups.dialog.titleMany', { count: selected.length })
-    }}</template>
+    <template #title>{{ plural('volumeBackups.dialog.title', selected.length) }}</template>
     <form
       ref="policyFormEl"
       class="dlg-body"
@@ -843,11 +829,7 @@ async function applyRestore() {
         role="alertdialog"
         :aria-label="t('volumeBackups.policy.confirmRemoveAria')"
       >
-        {{
-          selected.length === 1
-            ? t('volumeBackups.policy.confirmRemoveOne', { count: selected.length })
-            : t('volumeBackups.policy.confirmRemoveMany', { count: selected.length })
-        }}
+        {{ plural('volumeBackups.policy.confirmRemove', selected.length) }}
         <UiButton
           size="sm"
           type="button"
@@ -938,7 +920,7 @@ async function applyRestore() {
           >
           <span class="sm">{{ fmtDate(b.createdAt) }}</span>
           <span class="sm muted">{{ volumeBackupKindLabel(b.kind, t) }}</span>
-          <span class="sm mono">{{ fmtBytes(b.bytes) }}</span>
+          <span class="sm mono">{{ formatBytes(b.bytes) }}</span>
           <span v-if="b.stoppedContainer" class="sm muted">{{
             t('volumeBackups.history.containerStopped')
           }}</span>

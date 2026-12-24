@@ -6,6 +6,7 @@ import {
   waitForOp,
 } from '../composables/useConsoleApi'
 import type { InterpolationParams } from '../composables/useI18n'
+import { activeLocale, translate, translatePlural } from '../composables/useI18n'
 
 type Translate = (key: string, params?: InterpolationParams) => string
 
@@ -105,36 +106,28 @@ export function toCsv(rows: D1Row[], cols = columnsOf(rows, rows.length)): strin
   )
 }
 
-/** One-line summary of a statement's meta: `1 row · 0 changes · 1 read · 3 ms`. */
-export function statementSummary(s: D1Statement, translate?: Translate): string {
+/** One-line summary of a statement's meta: `1 row · 0 changes · 1 read · 3 ms`.
+ *  Rows and changes follow the active locale's plural rules. */
+export function statementSummary(s: D1Statement): string {
+  const target = activeLocale.value
   const rowCount = s.rows.length
-  const n = translate
-    ? translate(rowCount === 1 ? 'd1db.summary.rowOne' : 'd1db.summary.rowMany', {
-        count: rowCount,
-      })
-    : `${rowCount} row${rowCount === 1 ? '' : 's'}`
+  const n = translatePlural(target, 'd1db.summary.row', rowCount)
   const m = s.meta
   if (!m) return n
   const duration = (m.duration ?? m.duration_ms) as number | undefined
-  if (!translate) {
-    return `${n} · ${(m.changes ?? 0) as number} changes · ${(m.rows_read ?? '—') as number | string} read${duration !== undefined ? ` · ${Math.round(duration)} ms` : ''}`
-  }
   const changeCount = (m.changes ?? 0) as number
-  const changes = translate(
-    changeCount === 1 ? 'd1db.summary.changeOne' : 'd1db.summary.changeMany',
-    { count: changeCount }
-  )
-  const read = translate('d1db.summary.rowsRead', {
+  const changes = translatePlural(target, 'd1db.summary.change', changeCount)
+  const read = translate(target, 'd1db.summary.rowsRead', {
     count: (m.rows_read ?? '—') as number | string,
   })
   return duration !== undefined
-    ? translate('d1db.statementSummaryDuration', {
+    ? translate(target, 'd1db.statementSummaryDuration', {
         rows: n,
         changes,
         read,
         duration: Math.round(duration),
       })
-    : translate('d1db.statementSummary', { rows: n, changes, read })
+    : translate(target, 'd1db.statementSummary', { rows: n, changes, read })
 }
 
 /** Trigger a browser download of text content. */

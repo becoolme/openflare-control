@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatBytes } from '~/utils/format'
 /** D1 Transfer: bulk export/import through the control-plane artifact channel.
  *
  *  Honesty constraints the UI is built around:
@@ -20,7 +21,7 @@ const props = defineProps<{
   cell: string
   db: { database_id: string; team_id: string; cluster_id: string; name: string }
 }>()
-const { t } = useI18n()
+const { t, plural } = useI18n()
 const base = computed(
   () =>
     `/api/v1/cells/${encodeURIComponent(props.cell)}/d1/databases/${encodeURIComponent(props.db.database_id)}`
@@ -362,12 +363,6 @@ async function runCsvImport() {
 /** Op status plus its error, e.g. `FAILED: no such table`. */
 const opStatus = (op: { status: string; error?: string | null }) =>
   op.error ? `${op.status}: ${op.error}` : op.status
-
-const fmtBytes = (n: number) => {
-  if (n < 1024) return `${n} B`
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KiB`
-  return `${(n / 1024 / 1024).toFixed(2)} MiB`
-}
 </script>
 
 <template>
@@ -410,7 +405,10 @@ const fmtBytes = (n: number) => {
         <p>
           <I18nText
             keypath="d1Transfer.exportDone"
-            :params="{ size: fmtBytes(exportDone.bytes), tables: exportDone.tables }"
+            :params="{
+              size: formatBytes(exportDone.bytes),
+              tables: plural('d1Transfer.tableCount', exportDone.tables),
+            }"
             ><template #sha
               ><code>{{ exportDone.sha256.slice(0, 16) }}…</code></template
             ></I18nText
@@ -482,7 +480,7 @@ const fmtBytes = (n: number) => {
       </p>
       <div v-if="csvFile" class="row">
         <label class="grow">
-          <I18nText keypath="d1Transfer.csvConfirm" :params="{ size: fmtBytes(csvFile.size) }"
+          <I18nText keypath="d1Transfer.csvConfirm" :params="{ size: formatBytes(csvFile.size) }"
             ><template #name
               ><strong>{{ props.db.name }}</strong></template
             ><template #table
@@ -516,10 +514,10 @@ const fmtBytes = (n: number) => {
         <p>
           {{
             t('d1Transfer.csvDone', {
-              rows: csvDone.convertedRows,
-              columns: csvDone.columns.length,
-              statements: csvDone.statements,
-              written: csvDone.rowsWritten,
+              rows: plural('d1Transfer.rowCount', csvDone.convertedRows),
+              columns: plural('d1Transfer.columnCount', csvDone.columns.length),
+              statements: plural('d1Transfer.statementCount', csvDone.statements),
+              written: plural('d1Transfer.rowCount', csvDone.rowsWritten),
             })
           }}
         </p>
@@ -544,7 +542,7 @@ const fmtBytes = (n: number) => {
       </div>
       <div v-if="importFile" class="row">
         <label class="grow">
-          <I18nText keypath="d1Transfer.sqlConfirm" :params="{ size: fmtBytes(importFile.size) }"
+          <I18nText keypath="d1Transfer.sqlConfirm" :params="{ size: formatBytes(importFile.size) }"
             ><template #name
               ><strong>{{ props.db.name }}</strong></template
             ></I18nText
@@ -567,8 +565,8 @@ const fmtBytes = (n: number) => {
       <p v-if="importDone" class="done">
         {{
           t('d1Transfer.sqlDone', {
-            statements: importDone.statements,
-            written: importDone.rowsWritten,
+            statements: plural('d1Transfer.statementCount', importDone.statements),
+            written: plural('d1Transfer.rowCount', importDone.rowsWritten),
           })
         }}
       </p>

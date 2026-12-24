@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 /** Console users and the one-time links that let them in. Open invites are
  *  listed for management, but a newly minted invite or reset URL exists only
  *  in this page's memory until the operator copies or dismisses it. */
@@ -129,7 +130,7 @@ onMounted(async () => {
 })
 
 function fmtDate(value: string | null) {
-  return value ? new Date(value).toLocaleString() : '—'
+  return value ? formatDate(value) : '—'
 }
 
 function openInviteDialog() {

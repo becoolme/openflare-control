@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import { paramText } from '~/utils/routeParam'
 import { useVisiblePolling } from '~/composables/useVisiblePolling'
 import { publicationFailure } from '~/utils/versionDiff'
@@ -10,7 +11,7 @@ definePageMeta({
   crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: paramText(r.params.name), dynamic: true, to: `/workers/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'deployments' }],
 })
 const route = useRoute()
-const { t, locale } = useI18n()
+const { t, locale, plural } = useI18n()
 const name = computed(() => String((route.params as { name?: string }).name))
 const { detail, pending, refresh } = useWorkerDetail(name)
 const { activeCell } = useCellSelection()
@@ -87,7 +88,7 @@ async function confirmActivate() {
   await Promise.all([refresh(), refreshPublications()])
 }
 const fmtTime = (iso: string | null | undefined) =>
-  iso ? new Date(iso).toLocaleString(locale.value) : '—'
+  iso ? formatDate(iso) : '—'
 
 /* Gradual deployments: the persisted weighted set (null = the worker serves
  * one version at 100%). Members all carry isActive on the row; the weights
@@ -370,7 +371,7 @@ useVisiblePolling(
   <section class="card" style="padding: 0">
     <div style="display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--b1)">
       <span class="sec-t" style="font-size: 14px">{{ t('deployments.title') }}</span>
-      <span class="mono dim" style="font-size: 12px">{{ t('deployments.count', { count: versions.length, noun: versions.length === 1 ? t('deployments.version') : t('deployments.versions') }) }}</span>
+      <span class="mono dim" style="font-size: 12px">{{ t('deployments.count', { count: versions.length, noun: plural({ one: 'deployments.version', other: 'deployments.versions' }, versions.length) }) }}</span>
       <div style="flex: 1"></div>
       <span class="muted" style="font-size: 12px">{{ t('deployments.note') }}</span>
     </div>

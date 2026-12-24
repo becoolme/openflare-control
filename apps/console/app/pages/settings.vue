@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import {
   ConsoleApiError,
   apiCreateGitConnection,
@@ -1234,7 +1235,7 @@ onBeforeUnmount(() => {
         <span class="muted pu-sub">{{
           status?.checkedAt
             ? t('settings.checkedAt', {
-                time: new Date(status.checkedAt).toLocaleString(locale),
+                time: formatDate(status.checkedAt),
               })
             : t('settings.notChecked')
         }}</span>

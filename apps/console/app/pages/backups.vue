@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatBytes, formatDate } from '~/utils/format'
 import { useVisiblePolling } from '~/composables/useVisiblePolling'
 import { useI18n } from '~/composables/useI18n'
 import { useCopy } from '~/composables/useCopy'
@@ -14,7 +15,7 @@ definePageMeta({
   crumbs: () => [{ label: 'backups' }],
 })
 
-const { t } = useI18n()
+const { t, plural } = useI18n()
 const { copy } = useCopy()
 
 interface BackupJob {
@@ -61,13 +62,7 @@ const backupsActive = computed(() =>
 )
 useVisiblePolling(() => refresh(), 3000, backupsActive)
 
-const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString() : '—')
-const fmtBytes = (n: number | null) => {
-  if (n === null || n === undefined) return '—'
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KiB`
-  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MiB`
-  return `${(n / 1024 / 1024 / 1024).toFixed(2)} GiB`
-}
+const fmtDate = (iso: string | null | undefined) => (iso ? formatDate(iso) : '—')
 
 interface Destination {
   id: string
@@ -744,12 +739,7 @@ async function download(job: BackupJob) {
       >
         <p class="muted" style="margin: 0; font-size: 12.5px; max-width: 760px">
           {{
-            t(
-              retainedUnencrypted === 1
-                ? 'backups.retainedPlaintextOne'
-                : 'backups.retainedPlaintextMany',
-              { count: retainedUnencrypted }
-            )
+            plural('backups.retainedPlaintext', retainedUnencrypted)
           }}
         </p>
       </section>
@@ -801,7 +791,7 @@ async function download(job: BackupJob) {
                 >
               </td>
               <td class="sm mono">
-                {{ fmtBytes(job.artifactBytes) }}
+                {{ formatBytes(job.artifactBytes) }}
                 <div
                   v-if="job.artifactFile"
                   class="sm"

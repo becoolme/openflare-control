@@ -4,6 +4,7 @@
  *  writer epoch/LSN so a stale view cannot promote over a newer writer. */
 import { apiDeleteD1 } from '../composables/useConsoleApi'
 import I18nText from '~/components/I18nText.vue'
+import { formatDate } from '~/utils/format'
 import { useI18n } from '~/composables/useI18n'
 
 export interface D1BoundWorker {
@@ -35,7 +36,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ deleted: []; retryWorkers: [] }>()
 const action = useAction()
-const { t } = useI18n()
+const { t, plural } = useI18n()
 const base = computed(
   () =>
     `/api/v1/cells/${encodeURIComponent(props.cell)}/d1/databases/${encodeURIComponent(props.db.database_id)}`
@@ -138,8 +139,7 @@ async function submitDelete() {
     emit('deleted')
   }
 }
-const fmtTime = (iso: string | null | undefined) =>
-  iso ? new Date(iso).toISOString().replace('T', ' ').slice(0, 19) + ' UTC' : '—'
+const fmtTime = (iso: string | null | undefined) => (iso ? formatDate(iso) : '—')
 </script>
 
 <template>
@@ -294,9 +294,7 @@ const fmtTime = (iso: string | null | undefined) =>
           </div>
           <div class="muted" style="font-size: 12.5px; margin-top: 2px">
             <template v-if="workers?.length">{{
-              t(workers.length === 1 ? 'd1Settings.stillBoundOne' : 'd1Settings.stillBoundMany', {
-                count: workers.length,
-              })
+              plural('d1Settings.stillBound', workers.length)
             }}</template>
             <template v-else>{{ t('d1Settings.deleteHint') }}</template>
           </div>

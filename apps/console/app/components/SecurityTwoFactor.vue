@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 /** The signed-in principal's second factors: passkeys and an authenticator
  *  app (TOTP), plus the recovery codes issued with the first of them. Adding
  *  either asks for the sign-in password again; removing one, or issuing new
@@ -321,7 +322,7 @@ function downloadCodes() {
   const who = principal.value?.login ?? 'console'
   downloadText(`openflare-recovery-codes-${who}.txt`, codesText(), 'text/plain')
 }
-const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString(locale.value) : '—')
+const since = (iso: string | null) => (iso ? formatDate(iso) : '—')
 const proofLabel = computed<Record<ProofMethod, string>>(() => ({
   passkey: t('twoFactor.method.passkey'),
   totp: t('twoFactor.method.totp'),

@@ -605,7 +605,8 @@ export const en = {
   'workers.foot.source': 'from the {source} source',
   'workers.foot.asOf': 'as of {time}',
   'workers.foot.asOfEvery': 'as of {time} · every {interval}',
-  'workers.foot.errors': '{count} errors',
+  'workers.foot.errors.one': '{count} error',
+  'workers.foot.errors.other': '{count} errors',
   'workers.foot.wallTime': 'worker wall time',
   'workers.foot.teamCpu': 'tenant CPU for the selected team',
   'workers.filterPlaceholder': 'Filter by name or id…',
@@ -1275,7 +1276,8 @@ export const en = {
   'd1db.opLedger': 'control-plane op ledger',
   'd1db.readsWrites24h': 'Reads / writes (24h)',
   'd1db.rowsReadWritten': '{read} rows read · {written} written',
-  'd1db.errorsCount': '{count} errors',
+  'd1db.errorsCount.one': '{count} error',
+  'd1db.errorsCount.other': '{count} errors',
   'd1db.queryLatency24h': 'Query latency (24h)',
   'd1db.p99Before': 'p99',
   'd1db.p99After': '· bucket upper bound',
@@ -1865,7 +1867,15 @@ export const en = {
   'd1Transfer.runExport': 'Run export',
   'd1Transfer.exportPending':
     'The export op is still pending — no cell has finished it yet. This page keeps waiting; the op continues even if you leave.',
-  'd1Transfer.exportDone': 'Export finished: {size}, {tables} table(s), sha256 {sha}',
+  'd1Transfer.exportDone': 'Export finished: {size}, {tables}, sha256 {sha}',
+  'd1Transfer.tableCount.one': '{count} table',
+  'd1Transfer.tableCount.other': '{count} tables',
+  'd1Transfer.rowCount.one': '{count} row',
+  'd1Transfer.rowCount.other': '{count} rows',
+  'd1Transfer.columnCount.one': '{count} column',
+  'd1Transfer.columnCount.other': '{count} columns',
+  'd1Transfer.statementCount.one': '{count} statement',
+  'd1Transfer.statementCount.other': '{count} statements',
   'd1Transfer.downloading': 'Downloading…',
   'd1Transfer.downloadSql': 'Download .sql',
   'd1Transfer.csvTitle': 'Import CSV',
@@ -1888,7 +1898,7 @@ export const en = {
   'd1Transfer.csvPending':
     'The CSV import op is still pending — no rows are complete unless the op acks DONE. This page keeps waiting; the op continues even if you leave.',
   'd1Transfer.csvDone':
-    'CSV import finished: {rows} row(s) converted into {columns} column(s), {statements} statement(s), {written} row(s) written.',
+    'CSV import finished: {rows} converted into {columns}, {statements}, {written} written.',
   'd1Transfer.noSubtleCsv':
     'Browser-side sha256 verification unavailable on plain HTTP — input byte count verified, plane attestation trusted.',
   'd1Transfer.sqlTitle': 'Import SQL',
@@ -1899,7 +1909,7 @@ export const en = {
   'd1Transfer.runImport': 'Run import',
   'd1Transfer.sqlPending':
     'The import op is still pending — the database is unchanged unless the op acks DONE. This page keeps waiting; the op continues even if you leave.',
-  'd1Transfer.sqlDone': 'Import finished: {statements} statement(s), {written} row(s) written.',
+  'd1Transfer.sqlDone': 'Import finished: {statements}, {written} written.',
   'd1TimeTravel.justNow': 'just now',
   'd1TimeTravel.noSignedBookmark': 'the cell did not sign a bookmark for this database',
   'd1TimeTravel.readQueued':
@@ -3315,7 +3325,11 @@ export const en = {
   'doClass.eyebrow': 'Storage & Databases · Durable Objects',
   'doClass.subtitleBefore': "One storage dir per object id under the declaring worker's",
   'doClass.subtitleAfter': 'class dir.',
-  'doClass.workersBindings': '{workers} worker(s) · {bindings} binding(s).',
+  'doClass.workersBindings': '{workers} · {bindings}.',
+  'doClass.workerCount.one': '{count} worker',
+  'doClass.workerCount.other': '{count} workers',
+  'doClass.bindingCount.one': '{count} binding',
+  'doClass.bindingCount.other': '{count} bindings',
   'doClass.autoRefreshTitle': 'Reload stats, instances and alarms every 30 s',
   'doClass.autoRefresh': 'Auto-refresh',
   'doClass.workerSettings': 'Worker settings',
@@ -3379,6 +3393,8 @@ export const en = {
   'doClass.time.ago.h': '{count}h ago',
   'doClass.time.ago.d': '{count}d ago',
 
+  'doPreDeploy.files.one': '{count} file',
+  'doPreDeploy.files.other': '{count} files',
   'doPreDeploy.title': 'Pre-deploy snapshots',
   'doPreDeploy.subtitle': 'Pinned class storage from before a deploy replaced a generation.',
   'doPreDeploy.capabilityLoading': 'Checking cell capability…',
@@ -3406,7 +3422,7 @@ export const en = {
   'doPreDeploy.loadError': 'Pre-deploy snapshots could not be loaded: {error}',
   'doPreDeploy.empty':
     'No active pre-deploy snapshots. The runtime pins one only when a deploy replaces a Durable Object generation, and pins expire.',
-  'doPreDeploy.files': '{count} file(s)',
+
   'doPreDeploy.restore': 'Restore…',
   'doPreDeploy.restoreAria': 'Restore snapshot epoch {epoch}, sequence {seq}',
   'doPreDeploy.dialogLabel': 'Restore Durable Object pre-deploy snapshot',
@@ -3783,8 +3799,10 @@ export const en = {
   'appUpload.dockerignoreApplied': '.dockerignore applied',
   'appUpload.noDockerignore': 'no .dockerignore',
   'appUpload.excluded': '{count} excluded',
-  'appUpload.secretsIncluded': 'Included {count} file(s) that look like secrets: {files}.',
-  'appUpload.secretsExcluded': 'Excluded {count} file(s) that look like secrets: {files}.',
+  'appUpload.secretsIncluded': 'Included {secretFiles}: {files}.',
+  'appUpload.secretsExcluded': 'Excluded {secretFiles}: {files}.',
+  'appUpload.secretFiles.one': '{count} file that looks like a secret',
+  'appUpload.secretFiles.other': '{count} files that look like secrets',
   'appUpload.includeSecrets': 'Include them anyway',
   'appUpload.dockerfilePath': 'Dockerfile path',
   'appUpload.dockerfilePathHint':

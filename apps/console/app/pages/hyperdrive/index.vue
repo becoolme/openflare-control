@@ -16,7 +16,7 @@ definePageMeta({
   nav: 'Hyperdrive',
   crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'hyperdrive' }],
 })
-const { t } = useI18n()
+const { t, plural } = useI18n()
 const { activeCell, resolving: cellResolving } = useCellSelection()
 const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
 const action = useAction()
@@ -270,7 +270,7 @@ async function submitDelete() {
       <template #title>{{ t('hyperdrive.deleteTitle', { name: rowMenu.item?.name ?? '' }) }}</template>
       <div class="dlg-body">
             <template v-if="deleteBound && deleteBound.length > 0">
-              <p class="muted" style="font-size: 13px; margin: 0">{{ t('hyperdrive.deleteBoundBody', { target: deleteBound.length === 1 ? t('hyperdrive.thisWorker') : t('hyperdrive.theseWorkers', { count: deleteBound.length }) }) }}</p>
+              <p class="muted" style="font-size: 13px; margin: 0">{{ t('hyperdrive.deleteBoundBody', { target: plural({ one: 'hyperdrive.thisWorker', other: 'hyperdrive.theseWorkers' }, deleteBound.length) }) }}</p>
               <ul style="margin: 0; padding-left: 18px; font-size: 13px; max-height: 180px; overflow-y: auto">
                 <li v-for="w in deleteBound" :key="w.workerId"><NuxtLink :to="workerPath(w)" class="mono">{{ w.name }}</NuxtLink> <span class="muted">· {{ w.active ? t('hyperdrive.activeVersion') : t('hyperdrive.olderVersion') }}</span></li>
               </ul>
