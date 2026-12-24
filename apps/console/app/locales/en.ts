@@ -154,6 +154,8 @@ export const en = {
   'common.copiedToast': 'copied',
   'common.enable': 'Enable',
   'common.disable': 'Disable',
+  'common.typeToConfirm': 'Type {name} to confirm',
+  'common.confirmNameAria': 'Confirm {name}',
 
   'dirtyGuard.discardChanges': 'You have unsaved changes. Leaving now will discard them.',
 
@@ -5976,6 +5978,40 @@ export const en = {
   'projects.egressMode': 'Egress mode',
   'projects.egressAllowed': 'Allowed',
   'projects.egressBlocked': 'Blocked',
+  'projects.settings': 'Project settings',
+  'projects.settingsHint': 'Rename or delete the project {name}.',
+  'projects.rename': 'Rename project',
+  'projects.renameTitle': 'Rename project {name}',
+  'projects.renameLabel': 'New project name',
+  'projects.renameAction': 'Rename',
+  'projects.renameEnv': 'Rename environment',
+  'projects.renameEnvTitle': 'Rename environment {name}',
+  'projects.renameEnvLabel': 'New environment name',
+  'projects.deleteProject': 'Delete project',
+  'projects.deleteTitle': 'Delete project {name}?',
+  'projects.deleteBody':
+    'The project and all its environments are removed. Workers and apps are never deleted with it. This cannot be undone.',
+  'projects.deleteEnv': 'Delete environment',
+  'projects.deleteEnvTitle': 'Delete environment {name}?',
+  'projects.deleteEnvBody':
+    'The environment and its private network are removed. This cannot be undone.',
+  'projects.deleteEnvWorkersNote':
+    'Linked Workers and apps are not deleted. Move or delete them first, because the plane refuses to delete an environment that still contains resources.',
+  'projects.envSettings': 'Environment settings',
+  'projects.envSettingsHint': 'Actions for the selected environment {env}.',
+  'projects.envDeleteNote':
+    'Deleting an environment never deletes its Workers or apps. Move or delete linked resources first; a non-empty environment cannot be deleted.',
+  'projects.linkedLoading': 'Loading linked Workers and apps…',
+  'projects.linkedFailed': 'Could not load linked Workers and apps: {error}',
+  'projects.linkedEmpty': 'No Workers or apps are linked. You can delete it after typing the name.',
+  'projects.linkedEmptyEnv':
+    'No Workers or apps are linked to {env}. You can delete it after typing the name.',
+  'projects.linkedHint':
+    'Move or delete these first. The plane refuses to delete a non-empty project or environment.',
+  'projects.toast.renamed': 'project renamed to {name}',
+  'projects.toast.envRenamed': 'environment renamed to {name}',
+  'projects.toast.deleted': 'project {name} deleted',
+  'projects.toast.envDeleted': 'environment {name} deleted',
   'advisory.severity.info': 'Info',
   'advisory.severity.low': 'Low',
   'advisory.severity.medium': 'Medium',
