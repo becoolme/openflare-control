@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 /** Console users and the one-time links that let them in. Open invites are
  *  listed for management, but a newly minted invite or reset URL exists only
  *  in this page's memory until the operator copies or dismisses it. */
@@ -64,9 +65,9 @@ const loading = ref(true)
 const users = ref<ConsoleUser[]>([])
 const invites = ref<InviteInfo[]>([])
 const teams = ref<TeamInfo[]>([])
-const usersError = ref<string | null>(null)
-const invitesError = ref<string | null>(null)
-const teamsError = ref<string | null>(null)
+const usersError = ref<unknown>(null)
+const invitesError = ref<unknown>(null)
+const teamsError = ref<unknown>(null)
 
 const createAction = useAction()
 const revokeAction = useAction()
@@ -104,17 +105,13 @@ watch(
   }
 )
 
-function errorText(error: unknown) {
-  return error instanceof Error ? error.message : String(error)
-}
-
 async function loadUsers() {
   try {
     const result = await consoleApi<{ users: ConsoleUser[] }>('/api/v1/users')
     users.value = result.users
     usersError.value = null
   } catch (error) {
-    usersError.value = errorText(error)
+    usersError.value = error
   }
 }
 
@@ -124,7 +121,7 @@ async function loadInvites() {
     invites.value = result.invites
     invitesError.value = null
   } catch (error) {
-    invitesError.value = errorText(error)
+    invitesError.value = error
   }
 }
 
@@ -134,7 +131,7 @@ async function loadTeams() {
     teams.value = result.teams
     teamsError.value = null
   } catch (error) {
-    teamsError.value = errorText(error)
+    teamsError.value = error
   }
 }
 
@@ -148,7 +145,7 @@ onMounted(async () => {
 })
 
 function fmtDate(value: string | null) {
-  return value ? new Date(value).toLocaleString() : '—'
+  return value ? formatDate(value) : '—'
 }
 
 function openInviteDialog() {
@@ -559,12 +556,7 @@ function inviteRoleLabel(invite: InviteInfo) {
         <div class="users-section-head">
           <h3>{{ t('users.accountsTitle') }}</h3>
         </div>
-        <div v-if="usersError" class="users-load-error" data-test="users-load-error">
-          <UiError :message="t('users.loadError', { error: usersError })" />
-          <UiButton size="sm" data-test="retry-users" @click="loadUsers">{{
-            t('common.retry')
-          }}</UiButton>
-        </div>
+        <UiErrorState v-if="usersError" :error="usersError" :retry="loadUsers" />
         <div v-if="!usersError" class="tbl-wrap">
           <table class="tbl">
             <thead>
@@ -619,21 +611,9 @@ function inviteRoleLabel(invite: InviteInfo) {
           <h3>{{ t('users.invites.openTitle') }}</h3>
           <span class="muted">{{ t('users.invites.count', { count: openInvites.length }) }}</span>
         </div>
-        <div v-if="invitesError" class="users-load-error">
-          <UiError :message="t('users.loadInvitesError', { error: invitesError })" />
-          <UiButton size="sm" data-test="retry-invites" @click="loadInvites">{{
-            t('common.retry')
-          }}</UiButton>
-        </div>
-        <div v-if="teamsError" class="users-load-error">
-          <UiError :message="t('users.loadTeamsError', { error: teamsError })" />
-          <UiButton size="sm" data-test="retry-teams" @click="loadTeams">{{
-            t('common.retry')
-          }}</UiButton>
-        </div>
-        <p v-if="revokeAction.error.value" class="users-error" role="alert">
-          {{ revokeAction.error.value }}
-        </p>
+        <UiErrorState v-if="invitesError" :error="invitesError" :retry="loadInvites" />
+        <UiErrorState v-if="teamsError" :error="teamsError" :retry="loadTeams" />
+        <UiErrorInline v-if="revokeAction.error.value" :error="revokeAction.errorDetail.value ?? revokeAction.error.value" />
         <div v-if="!invitesError" class="tbl-wrap">
           <table class="tbl">
             <thead>
@@ -737,9 +717,7 @@ function inviteRoleLabel(invite: InviteInfo) {
           >
         </template>
         <p class="muted">{{ t('users.invites.expiryNote') }}</p>
-        <p v-if="createAction.error.value" role="alert" class="users-error">
-          {{ createAction.error.value }}
-        </p>
+        <UiErrorInline v-if="createAction.error.value" :error="createAction.errorDetail.value ?? createAction.error.value" />
         <div class="dlg-acts">
           <UiButton type="button" @click="inviteDialogOpen = false">{{
             t('common.cancel')
@@ -778,9 +756,10 @@ function inviteRoleLabel(invite: InviteInfo) {
         <p v-else-if="roleSelfDemotion" class="users-warning" role="alert">
           {{ t('users.selfDemoteWarning') }}
         </p>
-        <p v-if="roleAction.error.value" class="users-error" role="alert">
-          {{ roleAction.error.value }}
-        </p>
+        <UiErrorInline
+          v-if="roleAction.error.value"
+          :error="roleAction.errorDetail.value ?? roleAction.error.value"
+        />
         <div class="dlg-acts">
           <UiButton
             type="button"
@@ -822,9 +801,10 @@ function inviteRoleLabel(invite: InviteInfo) {
         >
           {{ statusWarning }}
         </p>
-        <p v-if="statusAction.error.value" class="users-error" role="alert">
-          {{ statusAction.error.value }}
-        </p>
+        <UiErrorInline
+          v-if="statusAction.error.value"
+          :error="statusAction.errorDetail.value ?? statusAction.error.value"
+        />
         <div class="dlg-acts">
           <UiButton
             type="button"
@@ -895,9 +875,10 @@ function inviteRoleLabel(invite: InviteInfo) {
         >
           {{ detailsDisplayNameError }}
         </p>
-        <p v-if="detailsAction.error.value" class="users-error" role="alert">
-          {{ detailsAction.error.value }}
-        </p>
+        <UiErrorInline
+          v-if="detailsAction.error.value"
+          :error="detailsAction.errorDetail.value ?? detailsAction.error.value"
+        />
         <div class="dlg-acts">
           <UiButton
             type="button"
@@ -948,9 +929,10 @@ function inviteRoleLabel(invite: InviteInfo) {
           {{ renameError }}
         </p>
         <p v-else id="users-rename-hint" class="muted">{{ t('users.newLoginHint') }}</p>
-        <p v-if="renameAction.error.value" class="users-error" role="alert">
-          {{ renameAction.error.value }}
-        </p>
+        <UiErrorInline
+          v-if="renameAction.error.value"
+          :error="renameAction.errorDetail.value ?? renameAction.error.value"
+        />
         <div class="dlg-acts">
           <UiButton
             type="button"
@@ -981,9 +963,10 @@ function inviteRoleLabel(invite: InviteInfo) {
         <p class="users-warning">{{ t('users.resetConfirmBody') }}</p>
         <p class="muted">{{ t('users.resetConfirmEffect') }}</p>
         <p class="muted">{{ t('users.resetExpiry') }}</p>
-        <p v-if="resetAction.error.value" class="users-error" role="alert">
-          {{ resetAction.error.value }}
-        </p>
+        <UiErrorInline
+          v-if="resetAction.error.value"
+          :error="resetAction.errorDetail.value ?? resetAction.error.value"
+        />
         <div class="dlg-acts">
           <UiButton
             type="button"
@@ -1087,16 +1070,6 @@ function inviteRoleLabel(invite: InviteInfo) {
   margin: 0 0 10px;
   color: var(--err);
   font-size: 12.5px;
-}
-.users-load-error {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 10px;
-}
-.users-load-error > :first-child {
-  flex: 1;
-  min-width: 0;
 }
 .users-empty {
   color: var(--t3);

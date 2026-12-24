@@ -6,7 +6,8 @@ import RowMenu from '~/components/RowMenu.vue'
 import UiBadge from '~/components/ui/Badge.vue'
 import UiButton from '~/components/ui/Button.vue'
 import UiDialog from '~/components/ui/Dialog.vue'
-import UiError from '~/components/ui/Error.vue'
+import UiErrorState from '~/components/ui/ErrorState.vue'
+import UiErrorInline from '~/components/ui/ErrorInline.vue'
 import UiIconButton from '~/components/ui/IconButton.vue'
 import UiSelect from '~/components/ui/Select.vue'
 import { useConsoleAuth } from '~/composables/useConsoleAuth'
@@ -166,7 +167,8 @@ async function mountPage() {
         UiBadge,
         UiButton,
         UiDialog,
-        UiError,
+        UiErrorState,
+        UiErrorInline,
         UiIconButton,
         UiSelect,
       },
@@ -427,26 +429,28 @@ describe('users administration page', () => {
     expect(wrapper.text()).not.toContain('member1')
   })
 
-  it('shows localized load errors and retries each failed read', async () => {
+  it('shows shared load errors and retries each failed read', async () => {
     failUsers = true
     failInvites = true
     failTeams = true
     const wrapper = await mountPage()
-    expect(wrapper.text()).toContain('Console users could not be loaded: users backend down')
-    expect(wrapper.text()).toContain('Invitations could not be loaded: invites backend down')
-    expect(wrapper.text()).toContain('Teams could not be loaded: teams backend down')
+    expect(wrapper.findAll('.error-state')).toHaveLength(3)
+    expect(wrapper.text()).toContain('users backend down')
+    expect(wrapper.text()).toContain('invites backend down')
+    expect(wrapper.text()).toContain('teams backend down')
     expect(wrapper.find('[data-test="users-table"] table').exists()).toBe(false)
 
     failUsers = false
     failInvites = false
     failTeams = false
-    await wrapper.get('[data-test="retry-users"]').trigger('click')
-    await flushPromises()
-    await wrapper.get('[data-test="retry-invites"]').trigger('click')
-    await flushPromises()
-    await wrapper.get('[data-test="retry-teams"]').trigger('click')
-    await flushPromises()
-    expect(wrapper.text()).not.toContain('could not be loaded')
+    for (let i = 0; i < 3; i++) {
+      await wrapper
+        .findAll('.error-state button')
+        .find((b) => b.text() === 'Retry')!
+        .trigger('click')
+      await flushPromises()
+    }
+    expect(wrapper.findAll('.error-state')).toHaveLength(0)
     expect(wrapper.text()).toContain('member1')
     expect(wrapper.text()).toContain('new@example.com')
   })

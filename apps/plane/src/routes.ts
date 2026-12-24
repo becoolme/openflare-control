@@ -7,6 +7,7 @@ import { OfControlError, type BundleStore, type OfControlStore } from 'openflare
 import type { Pool } from 'pg'
 import type { SnapshotSigningContext } from 'openflare-control'
 import { createAdminApp } from './admin/index.js'
+import { ExtensionApiUnsupportedError } from './admin/extensions.js'
 import { D1TransferQuota } from './d1TransferArtifacts.js'
 import {
   createRouteIndexCache,
@@ -52,6 +53,7 @@ import { CellCapabilityMissingError } from './capabilityMissing.js'
 import { FeatureDisabledError, featureMiddleware } from './featureGates.js'
 import { isDatabaseBusyError } from './dbPool.js'
 import { WatchCursorExpiredError } from './admin/watch.js'
+import { WorkerMoveBlockedError } from './workerMoves.js'
 
 export interface AppDeps {
   runtimeSettings?: import('./runtimeSettings.js').RuntimeSettings
@@ -63,6 +65,9 @@ export interface AppDeps {
   advisoryLockTimeoutMs?: number
   /** Per-bucket SQLite metrics (cell reports, host and container samples). */
   metrics: MetricsStore
+  /** Mutable built-in alert thresholds; the cell API reads the shared
+      missed-report count so its health state agrees with `cell_silent`. */
+  alertConfig?: Pick<import('./metrics/alerts.js').AlertConfig, 'cellSilentPeriods'>
   /** Plane-local observability log store. Undefined only in legacy tests. */
   logstore?: LogStore
   /** In-process live-log fanout fed by successful ingest. */
@@ -207,6 +212,8 @@ export interface AppDeps {
   browserRunDnsLookup?: import('./outboundUrl.js').OutboundDnsLookup
   /** Signed release-advisory feed; undefined leaves the route with a neutral 503. */
   advisories?: import('./advisories.js').AdvisoryService
+  /** Running plane release reported by the installation identity endpoint. */
+  installationVersion?: string | null
   /** Honor X-Forwarded-For for audit source addresses. */
   trustProxy?: boolean
   /** Tag → digest resolution for standalone container images. Defaults to
@@ -253,7 +260,9 @@ export function errorResponse(c: Context, error: unknown, exporter?: ErrorExport
           ...(error instanceof FeatureUnavailableError ? error.responseFields : {}),
           ...(error instanceof CellCapabilityMissingError ? error.responseFields : {}),
           ...(error instanceof FeatureDisabledError ? error.responseFields : {}),
+          ...(error instanceof ExtensionApiUnsupportedError ? error.responseFields : {}),
           ...(error instanceof WatchCursorExpiredError ? error.responseFields : {}),
+          ...(error instanceof WorkerMoveBlockedError ? error.responseFields : {}),
         },
         errorId: report.errorId,
       },

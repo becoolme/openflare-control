@@ -3,7 +3,8 @@ create table if not exists plane_cells (
   cell_id text primary key,
   cluster_id text not null unique,
   revision bigint not null default 0 check (revision >= 0),
-  capabilities jsonb
+  capabilities jsonb,
+  created_at timestamptz not null default now()
 );
 
 -- Per-cell pull credentials. The plaintext token is returned exactly once by
@@ -32,6 +33,12 @@ begin
       add constraint plane_cells_status_check check (status in ('ACTIVE','DRAINING'));
   end if;
 end $$;
+
+-- Last successful authenticated desired-state poll by the cell controller,
+-- whether it received the signed envelope (200) or a not-modified response
+-- (304). Null until the first poll. The write is throttled so frequent polls
+-- update the row at most once per short interval.
+alter table plane_cells add column if not exists last_poll_at timestamptz;
 
 -- Edge-registry of where a cell's of-host ingress is reachable
 -- ("host:port" entries, overlay or private-network addresses). The plane
@@ -76,12 +83,61 @@ create table if not exists plane_api_keys (
   revoked_at timestamptz,
   last_used_at timestamptz
 );
+
+-- Stable control-plane installation identity (#2346). Exactly one row exists
+-- for the lifetime of the database — a restored backup keeps its id, a fresh
+-- install generates one here. Extensions receive it at registration so they
+-- can namespace installation-local state without calling an owner-only
+-- endpoint.
+create table if not exists plane_installation (
+  id text primary key check (id ~ '^inst_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'),
+  created_at timestamptz not null default now()
+);
+-- The constant-expression unique index enforces the singleton without a
+-- discriminator column in the wire-visible table shape.
+create unique index if not exists plane_installation_singleton
+  on plane_installation ((true));
+-- The advisory lock serializes concurrent first boots: a bare
+-- `where not exists` insert can produce two different ids when two plane
+-- instances race against a fresh database (the generated ids never conflict,
+-- so neither insert fails). Each plpgsql query takes a fresh READ COMMITTED
+-- snapshot, so the loser sees the winner's row once it can run.
+do $$
+begin
+  perform pg_advisory_xact_lock(hashtext('plane_installation_bootstrap'));
+  if not exists (select 1 from plane_installation) then
+    insert into plane_installation (id) values ('inst_' || gen_random_uuid()::text);
+  end if;
+end
+$$;
+
+-- Out-of-process plane extensions and their registration health. The
+-- manifest is declarative metadata owned by the extension; the plane does not
+-- execute it. Health is the latest reported state, derived to `offline` in
+-- reads once heartbeats stop.
+create table if not exists plane_extensions (
+  id text primary key check (id ~ '^[a-z0-9][a-z0-9-]*$'),
+  display_name text not null,
+  version text not null,
+  extension_api_version integer not null,
+  manifest jsonb not null check (jsonb_typeof(manifest) = 'object'),
+  status text not null default 'offline' check (status in ('healthy','degraded','unhealthy','offline')),
+  status_reason text,
+  registered_at timestamptz not null default now(),
+  last_seen_at timestamptz
+);
 -- Console user whose session minted the key (`POST /api/v1/api-keys` or an
 -- approved `of login`); null when the master token minted it directly.
 -- Disabling that user revokes its keys.
 alter table plane_api_keys add column if not exists created_by text;
 create index if not exists plane_api_keys_created_by
   on plane_api_keys(created_by) where created_by is not null and revoked_at is null;
+-- Credentials minted for one extension. There is deliberately no foreign key:
+-- deregistration revokes every credential but keeps the revoked rows as key
+-- history after the extension row itself is removed.
+alter table plane_api_keys add column if not exists extension_id text;
+create index if not exists plane_api_keys_extension
+  on plane_api_keys(extension_id) where extension_id is not null;
 
 -- One-time codes for browser login of the `of` CLI (loopback + PKCE). Only
 -- the code hash is stored; rows are short-lived and pruned on approve.
@@ -728,6 +784,25 @@ alter table plane_publications add column if not exists scoped_worker_env boolea
 -- plane_publication_assets. Rows written before that side table existed start
 -- false, are extracted once by the post-commit backfill, then never expanded again.
 alter table plane_publications add column if not exists assets_indexed boolean not null default false;
+-- Enrollment time was added after cells already existed. Add it nullable first
+-- so existing rows can be backfilled from evidence instead of the ADD COLUMN
+-- default, then enforce the same shape a fresh install gets.
+alter table plane_cells add column if not exists created_at timestamptz;
+-- Approximate enrollment time for cells that predate this column: the earliest
+-- of the first cell token and the first publication, or now() when no evidence
+-- remains. Only null rows are touched, so re-applying the schema preserves
+-- recorded enrollment times.
+update plane_cells c
+   set created_at = coalesce(
+         least(
+           (select min(t.created_at) from plane_cell_tokens t where t.cell_id = c.cell_id),
+           (select min(p.issued_at) from plane_publications p where p.cell_id = c.cell_id)
+         ),
+         now()
+       )
+ where c.created_at is null;
+alter table plane_cells alter column created_at set default now();
+alter table plane_cells alter column created_at set not null;
 create index if not exists plane_publications_legacy_env on plane_publications (cell_id,revision) where not scoped_worker_env;
 create index if not exists plane_publications_applied on plane_publications (cell_id,revision desc) where ack_status='APPLIED';
 create index if not exists plane_publications_cell_rev on plane_publications (cell_id, revision desc);
@@ -2287,6 +2362,40 @@ drop trigger if exists plane_worker_placements_immutable on plane_worker_placeme
 create trigger plane_worker_placements_immutable before update or delete on plane_worker_placements
   for each row execute function plane_worker_placements_guard();
 
+-- Worker moves between cells. The move row is the make-before-break
+-- ledger: while it is PENDING the target cell's desired projection includes
+-- the worker (with cron triggers suppressed), and only after the target
+-- acknowledges that revision as APPLIED does cutover change plane_workers
+-- placement and the edge route index. The target re-publishes with cron
+-- triggers enabled and the source drops the worker from desired state.
+-- History rows survive the worker row like placement history.
+create table if not exists plane_worker_moves (
+  move_id text primary key,
+  worker_id text not null,
+  team_id text not null,
+  worker_name text not null,
+  source_cell_id text not null,
+  target_cell_id text not null,
+  state text not null default 'PENDING'
+    check (state in ('PENDING','TARGET_APPLIED','DONE','FAILED')),
+  reason text,
+  idempotency_key text,
+  target_publication_revision bigint,
+  source_publication_revision bigint,
+  actor_kind text,
+  actor_id text,
+  report jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  finished_at timestamptz
+);
+create unique index if not exists plane_worker_moves_one_active
+  on plane_worker_moves (worker_id) where state in ('PENDING','TARGET_APPLIED');
+create unique index if not exists plane_worker_moves_worker_idempotency
+  on plane_worker_moves (worker_id, idempotency_key) where idempotency_key is not null;
+create index if not exists plane_worker_moves_active
+  on plane_worker_moves (state, created_at) where state in ('PENDING','TARGET_APPLIED');
+
 create table if not exists plane_cell_resources (
   cell_id text primary key,
   sampled_at timestamptz not null,
@@ -3617,7 +3726,7 @@ create table if not exists plane_container_migrations (
   updated_at timestamptz not null default now(),
   terminal_at timestamptz,
   check (source_cell_id <> target_cell_id),
-  check (actor_kind in ('admin','api_key','member_key','mcp','member','worker_token','cell','git_runner','system')),
+  check (actor_kind in ('admin','api_key','member_key','mcp','member','worker_token','cell','git_runner','system','extension')),
   check (
     (state in ('done','rolled-back') and terminal_at is not null)
     or (state not in ('done','rolled-back') and terminal_at is null)
@@ -3634,6 +3743,9 @@ create index if not exists plane_container_migrations_team_created
   on plane_container_migrations(team_id, created_at desc);
 create index if not exists plane_container_migrations_cells
   on plane_container_migrations(source_cell_id, target_cell_id, state);
+alter table plane_container_migrations drop constraint if exists plane_container_migrations_actor_kind_check;
+alter table plane_container_migrations add constraint plane_container_migrations_actor_kind_check
+  check (actor_kind in ('admin','api_key','member_key','mcp','member','worker_token','cell','git_runner','system','extension'));
 alter table plane_container_migrations add column if not exists env_secret_meta jsonb;
 alter table plane_container_migrations
   add column if not exists cutover_mode text not null default 'manual'
@@ -3813,7 +3925,7 @@ create table if not exists plane_container_migration_events (
   actor_id text not null default '',
   details jsonb not null default '{}'::jsonb check (jsonb_typeof(details) = 'object'),
   created_at timestamptz not null default now(),
-  check (actor_kind in ('admin','api_key','member_key','mcp','member','worker_token','cell','git_runner','system')),
+  check (actor_kind in ('admin','api_key','member_key','mcp','member','worker_token','cell','git_runner','system','extension')),
   check (
     (kind = 'state' and state is not null and step_key is null and attempt is null and status is null)
     or (kind = 'step' and state is null and step_key is not null and attempt is not null and status is not null)
@@ -3821,6 +3933,9 @@ create table if not exists plane_container_migration_events (
 );
 create index if not exists plane_container_migration_events_migration
   on plane_container_migration_events(migration_id, event_id);
+alter table plane_container_migration_events drop constraint if exists plane_container_migration_events_actor_kind_check;
+alter table plane_container_migration_events add constraint plane_container_migration_events_actor_kind_check
+  check (actor_kind in ('admin','api_key','member_key','mcp','member','worker_token','cell','git_runner','system','extension'));
 
 create or replace function plane_container_migration_events_guard() returns trigger
 language plpgsql as $$
@@ -3962,7 +4077,7 @@ begin
   -- existed gains it on the next boot; the window is startup-only.
   alter table plane_audit_events drop constraint if exists plane_audit_events_actor_kind;
   alter table plane_audit_events add constraint plane_audit_events_actor_kind
-    check (actor_kind in ('admin', 'api_key', 'member_key', 'mcp', 'member', 'worker_token', 'cell', 'git_runner', 'system', 'deploy_hook', 'r2_token'));
+    check (actor_kind in ('admin', 'api_key', 'member_key', 'mcp', 'member', 'worker_token', 'cell', 'git_runner', 'system', 'deploy_hook', 'r2_token', 'extension'));
 end
 $$;
 drop index if exists plane_audit_events_team;
@@ -5912,7 +6027,7 @@ update plane_deploy_hooks h
 -- plane_container_deployments, plane_container_env_snapshots,
 -- plane_container_migrations, plane_publications, plane_secrets_store,
 -- plane_hyperdrives, plane_pg_tenants, plane_registry_credentials and
--- plane_cells (delete). The pull path compares the watermark against its
+-- plane_worker_moves, plane_cells (delete). The pull path compares the watermark against its
 -- in-memory snapshot and recomputes on mismatch, so a new or direct SQL write
 -- path cannot silently serve stale decrypted secrets. The version comes from
 -- a global sequence so deleting and recreating a cell or its dirty row can
@@ -5938,6 +6053,21 @@ begin
   insert into plane_render_inputs_dirty (cell_id, version)
   values (p_cell, nextval('plane_render_inputs_version_seq'))
   on conflict (cell_id) do update set version = excluded.version;
+end
+$$;
+
+create or replace function plane_render_inputs_worker_moves_touch() returns trigger
+language plpgsql as $$
+begin
+  if tg_op in ('UPDATE','DELETE') then
+    perform plane_render_inputs_mark(old.source_cell_id);
+    perform plane_render_inputs_mark(old.target_cell_id);
+  end if;
+  if tg_op in ('INSERT','UPDATE') then
+    perform plane_render_inputs_mark(new.source_cell_id);
+    perform plane_render_inputs_mark(new.target_cell_id);
+  end if;
+  return null;
 end
 $$;
 
@@ -6338,6 +6468,9 @@ begin
 end
 $$;
 
+drop trigger if exists plane_render_inputs_worker_moves on plane_worker_moves;
+create trigger plane_render_inputs_worker_moves after insert or update or delete on plane_worker_moves
+  for each row execute function plane_render_inputs_worker_moves_touch();
 drop trigger if exists plane_render_inputs_workers on plane_workers;
 create trigger plane_render_inputs_workers after insert or update or delete on plane_workers
   for each row execute function plane_render_inputs_cluster_touch();

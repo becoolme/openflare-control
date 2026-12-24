@@ -20,6 +20,8 @@ import UiSkeleton from '~/components/ui/Skeleton.vue'
 import UiSkeletonPage from '~/components/ui/SkeletonPage.vue'
 import UiSkeletonRows from '~/components/ui/SkeletonRows.vue'
 import UiError from '~/components/ui/Error.vue'
+import UiErrorState from '~/components/ui/ErrorState.vue'
+import UiErrorInline from '~/components/ui/ErrorInline.vue'
 import UiMetricCard from '~/components/ui/MetricCard.vue'
 import UiMetricFoot from '~/components/ui/MetricFoot.vue'
 import UiKeyValueRow from '~/components/ui/KeyValueRow.vue'
@@ -62,6 +64,8 @@ const ui = {
   UiBadge,
   UiButton,
   UiError,
+  UiErrorState,
+  UiErrorInline,
   UiIcon,
   UiIconButton,
   UiMetricCard,

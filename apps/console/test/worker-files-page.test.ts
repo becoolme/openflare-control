@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computed, defineComponent, h, onMounted, ref, watch } from 'vue'
 import FilesPage from '~/pages/workers/[name]/files.vue'
+import WorkerVersionContext from '~/components/WorkerVersionContext.vue'
 import { dirtyGuardActive } from '~/composables/useDirtyGuard'
 
 const consoleApi = vi.fn()
@@ -65,7 +66,7 @@ beforeEach(() => {
     hostnames: [],
   }
   consoleApi.mockImplementation(async (path: string) => {
-    if (path.includes('/versions/v-active/source')) {
+    if (path.includes('/versions/') && path.endsWith('/source')) {
       if (failSourceLoads) throw new Error('source unavailable')
       return {
         mainModule: 'main.js',
@@ -191,6 +192,7 @@ describe('worker files page', () => {
           UiButton: ButtonStub,
           UiSkeleton: true,
           UiSkeletonPage: true,
+          teleport: true,
         },
       },
     })
@@ -210,13 +212,27 @@ describe('worker files page', () => {
     await save!.trigger('click')
     await flushPromises()
 
+    // The review dialog shows the diff and nothing is posted until confirmed.
+    expect(apiDeploySource).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('Review changes before deploying')
+    expect(wrapper.get('.src-diff-line.is-remove').text()).toContain('export default {}')
+    expect(wrapper.get('.src-diff-line.is-add').text()).toContain('export default { edited: true }')
+    expect(wrapper.text()).toContain('Save version only')
+    expect(dirtyGuardActive.value).toBe(true)
+    await wrapper.get('[data-save-deploy]').trigger('click')
+    await flushPromises()
+
     expect(dirtyGuardActive.value).toBe(false)
     expect(apiDeploySource).toHaveBeenCalledTimes(1)
     expect(apiDeploySource).toHaveBeenCalledWith(
       'local',
       'team-1',
       'nginx-worker',
-      expect.objectContaining({ baseVersionId: 'v-active' })
+      expect.objectContaining({
+        baseVersionId: 'v-active',
+        activate: true,
+        publish: true,
+      })
     )
     const input = apiDeploySource.mock.calls[0]![3] as {
       modules: Record<string, unknown>[]
@@ -230,6 +246,85 @@ describe('worker files page', () => {
     })
     expect(input.modules).toContainEqual({ name: 'data.bin', type: 'data', dataBase64: '/wA=' })
     expect(refresh).toHaveBeenCalled()
+  })
+
+  it('discloses when the Files tab uses an inactive newest version as its base', async () => {
+    const current = detail.value as {
+      worker: Record<string, unknown>
+      versions: Record<string, unknown>[]
+    }
+    detail.value = {
+      ...current,
+      worker: { ...current.worker, activeVersionId: null },
+      versions: [{ versionId: 'v-draft', bundleSha256: 'digest' }],
+    }
+    const wrapper = mount(FilesPage, {
+      global: {
+        components: { WorkerVersionContext },
+        stubs: {
+          UiCodeEditor: CodeEditorStub,
+          UiButton: ButtonStub,
+          UiSkeleton: true,
+          UiSkeletonPage: true,
+        },
+      },
+    })
+    await flushPromises()
+
+    expect(consoleApi).toHaveBeenCalledWith(
+      '/api/v1/cells/local/teams/team-1/workers/nginx-worker/versions/v-draft/source'
+    )
+    const context = wrapper.get('[data-test="worker-version-context"]')
+    expect(context.text()).toContain('Showing saved version v-draft (not active)')
+    expect(context.text()).toContain('you choose whether to deploy it')
+  })
+
+  it('can save a version without deploying from the review dialog', async () => {
+    apiDeploySource.mockResolvedValue({ revision: null, activated: false })
+    // The real refresh replaces the worker detail; the active version stays.
+    refresh.mockImplementation(async () => {
+      detail.value = { ...(detail.value as Record<string, unknown>) }
+    })
+    const wrapper = mount(FilesPage, {
+      global: {
+        stubs: {
+          UiCodeEditor: CodeEditorStub,
+          UiButton: ButtonStub,
+          UiSkeleton: true,
+          UiSkeletonPage: true,
+          teleport: true,
+        },
+      },
+    })
+    await flushPromises()
+    await buttonContaining(wrapper, 'main.js')!.trigger('click')
+    await wrapper.get('textarea.editor-stub').setValue('export default { edited: true }\n')
+    await flushPromises()
+    await buttonContaining(wrapper, 'Save & deploy')!.trigger('click')
+    await flushPromises()
+    const sourceCalls = () =>
+      consoleApi.mock.calls.filter(([path]) => String(path).includes('/source')).length
+    const sourceCallsBeforeSave = sourceCalls()
+    await wrapper.get('[data-save-version]').trigger('click')
+    await flushPromises()
+
+    expect(apiDeploySource).toHaveBeenCalledTimes(1)
+    expect(apiDeploySource.mock.calls[0]![3]).toMatchObject({
+      baseVersionId: 'v-active',
+      activate: false,
+      publish: false,
+    })
+    expect(toastOk).toHaveBeenCalledWith('Version saved without deploying')
+    expect(toastOk).not.toHaveBeenCalledWith('deployed — waiting for the edge')
+    expect(consoleApi.mock.calls.some(([path]) => path === '/api/v1/cells/local')).toBe(false)
+    expect(refresh).toHaveBeenCalled()
+    expect(dirtyGuardActive.value).toBe(false)
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+    // The editor keeps the saved edits instead of reloading the live source.
+    expect(sourceCalls()).toBe(sourceCallsBeforeSave)
+    expect((wrapper.get('textarea.editor-stub').element as HTMLTextAreaElement).value).toBe(
+      'export default { edited: true }\n'
+    )
   })
 
   it('registers unsaved file edits with the shared dirty guard', async () => {
@@ -279,6 +374,7 @@ describe('worker files page', () => {
           UiButton: ButtonStub,
           UiSkeleton: true,
           UiSkeletonPage: true,
+          teleport: true,
         },
       },
     })
@@ -287,6 +383,8 @@ describe('worker files page', () => {
     await wrapper.get('textarea.editor-stub').setValue('export default { edited: true }\n')
     await flushPromises()
     await buttonContaining(wrapper, 'Save & deploy')!.trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-save-deploy]').trigger('click')
     await flushPromises()
     expect(toastOk).toHaveBeenCalledWith('deployed — waiting for the edge')
     expect(cellCalls()).toBeGreaterThanOrEqual(1)

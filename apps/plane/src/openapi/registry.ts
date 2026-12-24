@@ -62,6 +62,8 @@ export {
   D1Insight,
   DeploymentStatePointer,
   Environment,
+  Extension,
+  ExtensionCredential,
   Hyperdrive,
   Identity,
   K2Batch,

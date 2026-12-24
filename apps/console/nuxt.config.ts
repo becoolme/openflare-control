@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url'
+import developmentPagesModule from './modules/dev-pages'
 
 const fromHere = (path: string) => fileURLToPath(new URL(path, import.meta.url))
 
@@ -12,6 +13,7 @@ export default defineNuxtConfig({
   dir: { public: 'brand' },
   devtools: { enabled: false },
   telemetry: false,
+  modules: [developmentPagesModule],
   vite: {
     build: {
       assetsInlineLimit(filePath) {

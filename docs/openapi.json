@@ -649,7 +649,8 @@
                 "git_runner",
                 "system",
                 "deploy_hook",
-                "r2_token"
+                "r2_token",
+                "extension"
               ]
             }
           },
@@ -6508,6 +6509,29 @@
                             }
                           ]
                         },
+                        "enrolledAt": {
+                          "type": "string"
+                        },
+                        "lastPollAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "health": {
+                          "type": "string",
+                          "enum": [
+                            "healthy",
+                            "stale",
+                            "silent"
+                          ]
+                        },
+                        "lastHeartbeatAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "status": {
                           "type": "string"
                         },
@@ -6592,6 +6616,9 @@
                         "clusterId",
                         "revision",
                         "capabilities",
+                        "lastPollAt",
+                        "health",
+                        "lastHeartbeatAt",
                         "workerCount",
                         "publicationCount",
                         "d1Ops",
@@ -41493,6 +41520,116 @@
         }
       }
     },
+    "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move": {
+      "post": {
+        "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_move",
+        "summary": "Move a stateless Worker to another cell with make-before-break cutover",
+        "description": "Runs the transferability check in the same transaction that creates the move and publishes the target desired state. Any blocker answers 409 `OF_WORKER_MOVE_BLOCKED` with a `blockers` array in the error envelope. `dryRun: true` returns the report and planned publications without writing anything (and still answers 409 when blocked). The move is idempotent through `Idempotency-Key` or body `moveId`; retrying the same id with the same source/worker/target returns the existing move, while reuse with different inputs answers 409 `OF_WORKER_MOVE_IDEMPOTENCY_CONFLICT`. During overlap the target runs the Worker with cron triggers suppressed; routing stays on the source until the target acknowledges the publication as `APPLIED`. Cutover then moves placement/routing, republishes target cron triggers, and publishes source removal. A target rejection or expiry ends `FAILED` without moving routing. The old cell path answers 404 after cutover; poll `GET /api/v1/worker-moves/{moveId}`. Requires `workers:write` for the Worker resource scope.",
+        "tags": [
+          "cells",
+          "teams",
+          "workers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "targetCellId": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                  },
+                  "dryRun": {
+                    "type": "boolean"
+                  },
+                  "moveId": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+                  }
+                },
+                "required": [
+                  "targetCellId"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/WorkerMove"
+                        },
+                        {
+                          "$ref": "#/components/schemas/WorkerMoveDryRun"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "workers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "workers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets": {
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_workers_by_name_secrets",
@@ -42098,6 +42235,94 @@
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability": {
+      "get": {
+        "operationId": "get_cells_by_cellId_teams_by_teamId_workers_by_name_transferability",
+        "summary": "Report whether a Worker can move to another cell",
+        "description": "Computes blockers from the active version (every traffic split member) and the optional target cell. Without `target`, returns only target-independent blockers. Target blockers are `TARGET_NOT_ACTIVE`, `TARGET_CAPABILITY_MISSING` (using the same capability requirements as version creation) and `NAME_TAKEN`. Cell-local resource bindings block with codes such as `KV_CELL_LOCAL`, `D1_CELL_LOCAL`, `R2_CELL_LOCAL`, `QUEUE_CELL_LOCAL`, `DO_CELL_LOCAL`, `CONTAINER_CELL_LOCAL`, `VOLUME_CELL_LOCAL`, `SERVICE_CELL_LOCAL`, `WORKFLOW_CELL_LOCAL`, `PG_CELL_LOCAL`, `HYPERDRIVE_CELL_LOCAL`, `VECTORIZE_CELL_LOCAL`, `ANALYTICS_ENGINE_CELL_LOCAL` and `K2_CELL_LOCAL`; unknown bindings fail closed with `UNKNOWN_BINDING_CELL_LOCAL`. Requires `workers:read`.",
+        "tags": [
+          "cells",
+          "teams",
+          "workers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "target",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/WorkerTransferabilityReport"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "workers:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "workers:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/usage/series": {
@@ -48207,6 +48432,7 @@
                                           "not_installed",
                                           "capability_missing",
                                           "capability_unknown",
+                                          "extension_missing",
                                           "instance_off"
                                         ]
                                       },
@@ -48256,6 +48482,60 @@
                                     "type": "integer",
                                     "minimum": 0,
                                     "maximum": 9007199254740991
+                                  },
+                                  "extension": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "displayName": {
+                                        "type": "string"
+                                      },
+                                      "status": {
+                                        "type": "string",
+                                        "enum": [
+                                          "healthy",
+                                          "degraded",
+                                          "unhealthy",
+                                          "offline",
+                                          "unregistered"
+                                        ]
+                                      },
+                                      "statusReason": {
+                                        "type": [
+                                          "string",
+                                          "null"
+                                        ]
+                                      },
+                                      "name": {
+                                        "type": "object",
+                                        "propertyNames": {
+                                          "type": "string"
+                                        },
+                                        "additionalProperties": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "description": {
+                                        "type": "object",
+                                        "propertyNames": {
+                                          "type": "string"
+                                        },
+                                        "additionalProperties": {
+                                          "type": "string"
+                                        }
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "displayName",
+                                      "status",
+                                      "statusReason",
+                                      "name",
+                                      "description"
+                                    ],
+                                    "additionalProperties": false
                                   }
                                 },
                                 "required": [
@@ -53495,6 +53775,16 @@
             }
           },
           {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          },
+          {
             "name": "q",
             "in": "query",
             "required": false,
@@ -53881,6 +54171,16 @@
             }
           },
           {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          },
+          {
             "name": "q",
             "in": "query",
             "required": false,
@@ -54161,6 +54461,16 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 128
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
             }
           },
           {
@@ -55551,6 +55861,519 @@
         "x-mcp": true
       }
     },
+    "/api/v1/system/extensions": {
+      "get": {
+        "operationId": "get_system_extensions",
+        "summary": "List registered extensions",
+        "description": "Master-only inventory of out-of-process plane extensions. `status` is the latest reported state, derived to `offline` when no heartbeat arrived for 90 seconds. Results are cursor-paginated by extension id.",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-z0-9][a-z0-9-]*$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "extensions": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Extension"
+                          }
+                        },
+                        "hasMore": {
+                          "type": "boolean"
+                        },
+                        "nextCursor": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "extensions",
+                        "hasMore",
+                        "nextCursor"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "cursor"
+        },
+        "x-mcp": false
+      }
+    },
+    "/api/v1/system/extensions/{id}": {
+      "delete": {
+        "operationId": "delete_system_extensions_by_id",
+        "summary": "Deregister an extension",
+        "description": "Master-only. Removes the registration and revokes every credential bound to the extension in one transaction. Credentials can exist before the first registration, so they are revoked even when no registration exists; `deregistered` is then `false`. Answers 404 `OF_EXTENSION_NOT_FOUND` only when there was neither a registration nor a live credential.",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "deregistered": {
+                          "type": "boolean"
+                        },
+                        "credentialsRevoked": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "deregistered",
+                        "credentialsRevoked"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
+    "/api/v1/system/extensions/{id}/credentials": {
+      "get": {
+        "operationId": "get_system_extensions_by_id_credentials",
+        "summary": "List extension credentials",
+        "description": "Master-only inventory of the credentials bound to the path extension, newest first, including revoked ones. Returns metadata only; plaintext tokens and token hashes are never returned. An extension id that has not registered yet still lists its credentials. At most 200 rows; `truncated` is true when older credentials exist.",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "credentials": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ExtensionCredential"
+                          }
+                        },
+                        "truncated": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "credentials",
+                        "truncated"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "capped",
+          "cap": 200,
+          "signal": "truncated"
+        },
+        "x-mcp": false
+      },
+      "post": {
+        "operationId": "post_system_extensions_by_id_credentials",
+        "summary": "Create an extension credential",
+        "description": "Master-only. Creates a scoped `ofk_` API key bound to the path extension. The plaintext token is returned once, by this call only.",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "scopes": {
+                    "minItems": 1,
+                    "maxItems": 64,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "*",
+                        "workers:read",
+                        "workers:write",
+                        "kv:read",
+                        "kv:write",
+                        "d1:read",
+                        "d1:write",
+                        "r2:read",
+                        "r2:write",
+                        "queues:read",
+                        "queues:write",
+                        "k2:read",
+                        "k2:write",
+                        "hyperdrive:read",
+                        "hyperdrive:write",
+                        "pg:read",
+                        "pg:write",
+                        "workflows:read",
+                        "workflows:write",
+                        "durable-objects:read",
+                        "durable-objects:write",
+                        "domains:read",
+                        "domains:write",
+                        "cells:read",
+                        "cells:write",
+                        "teams:read",
+                        "teams:write",
+                        "backups:read",
+                        "backups:write",
+                        "edge:read",
+                        "edge:write",
+                        "git-deploy:read",
+                        "git-deploy:write",
+                        "assets:read",
+                        "assets:write",
+                        "projects:read",
+                        "projects:write",
+                        "containers:read",
+                        "containers:write",
+                        "browser-run:read",
+                        "browser-run:write",
+                        "notifications:read",
+                        "notifications:write",
+                        "log-exports:read",
+                        "log-exports:write",
+                        "observability:read",
+                        "observability:write",
+                        "vectorize:read",
+                        "vectorize:write",
+                        "flagship:read",
+                        "flagship:write",
+                        "system:read",
+                        "system:write",
+                        "features:read",
+                        "features:write",
+                        "events:read",
+                        "events:write"
+                      ]
+                    }
+                  },
+                  "expiresAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                  }
+                },
+                "required": [
+                  "label",
+                  "scopes"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "credential": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "extensionId": {
+                              "type": "string"
+                            },
+                            "label": {
+                              "type": "string"
+                            },
+                            "scopes": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "createdAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "expiresAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "revoked": {
+                              "type": "boolean"
+                            },
+                            "revokedAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "lastUsedAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "token": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "extensionId",
+                            "label",
+                            "scopes",
+                            "createdAt",
+                            "expiresAt",
+                            "revoked",
+                            "revokedAt",
+                            "lastUsedAt",
+                            "token"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "credential"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
+    "/api/v1/system/extensions/{id}/credentials/{credentialId}": {
+      "delete": {
+        "operationId": "delete_system_extensions_by_id_credentials_by_credentialId",
+        "summary": "Revoke an extension credential",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "credentialId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "revoked": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "revoked"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
     "/api/v1/system/features/{id}": {
       "put": {
         "operationId": "put_system_features_by_id",
@@ -55632,6 +56455,7 @@
                                     "not_installed",
                                     "capability_missing",
                                     "capability_unknown",
+                                    "extension_missing",
                                     "instance_off"
                                   ]
                                 },
@@ -55681,6 +56505,60 @@
                               "type": "integer",
                               "minimum": 0,
                               "maximum": 9007199254740991
+                            },
+                            "extension": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "displayName": {
+                                  "type": "string"
+                                },
+                                "status": {
+                                  "type": "string",
+                                  "enum": [
+                                    "healthy",
+                                    "degraded",
+                                    "unhealthy",
+                                    "offline",
+                                    "unregistered"
+                                  ]
+                                },
+                                "statusReason": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "name": {
+                                  "type": "object",
+                                  "propertyNames": {
+                                    "type": "string"
+                                  },
+                                  "additionalProperties": {
+                                    "type": "string"
+                                  }
+                                },
+                                "description": {
+                                  "type": "object",
+                                  "propertyNames": {
+                                    "type": "string"
+                                  },
+                                  "additionalProperties": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "displayName",
+                                "status",
+                                "statusReason",
+                                "name",
+                                "description"
+                              ],
+                              "additionalProperties": false
                             }
                           },
                           "required": [
@@ -55850,6 +56728,7 @@
                                     "not_installed",
                                     "capability_missing",
                                     "capability_unknown",
+                                    "extension_missing",
                                     "instance_off"
                                   ]
                                 },
@@ -55899,6 +56778,60 @@
                               "type": "integer",
                               "minimum": 0,
                               "maximum": 9007199254740991
+                            },
+                            "extension": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "displayName": {
+                                  "type": "string"
+                                },
+                                "status": {
+                                  "type": "string",
+                                  "enum": [
+                                    "healthy",
+                                    "degraded",
+                                    "unhealthy",
+                                    "offline",
+                                    "unregistered"
+                                  ]
+                                },
+                                "statusReason": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "name": {
+                                  "type": "object",
+                                  "propertyNames": {
+                                    "type": "string"
+                                  },
+                                  "additionalProperties": {
+                                    "type": "string"
+                                  }
+                                },
+                                "description": {
+                                  "type": "object",
+                                  "propertyNames": {
+                                    "type": "string"
+                                  },
+                                  "additionalProperties": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "displayName",
+                                "status",
+                                "statusReason",
+                                "name",
+                                "description"
+                              ],
+                              "additionalProperties": false
                             }
                           },
                           "required": [
@@ -56017,6 +56950,74 @@
           "kind": "single"
         },
         "x-mcp": false
+      }
+    },
+    "/api/v1/system/installation": {
+      "get": {
+        "operationId": "get_system_installation",
+        "summary": "Read the stable installation identity",
+        "description": "Owner or admin only (403 `OF_INSTALLATION_ADMIN_ONLY`). The installation id is minted once by the schema migration, survives backup restore, and never changes afterwards. `version` is the running plane release, or null in source-tree development.",
+        "tags": [
+          "management"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "createdAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "version": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "createdAt",
+                        "version"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        },
+        "x-mcp": true
       }
     },
     "/api/v1/system/settings": {
@@ -58327,6 +59328,7 @@
                                           "not_installed",
                                           "capability_missing",
                                           "capability_unknown",
+                                          "extension_missing",
                                           "instance_off"
                                         ]
                                       },
@@ -58575,6 +59577,7 @@
                                     "not_installed",
                                     "capability_missing",
                                     "capability_unknown",
+                                    "extension_missing",
                                     "instance_off"
                                   ]
                                 },
@@ -58829,6 +59832,7 @@
                                     "not_installed",
                                     "capability_missing",
                                     "capability_unknown",
+                                    "extension_missing",
                                     "instance_off"
                                   ]
                                 },
@@ -64662,6 +65666,67 @@
         },
         "x-mcp": true
       }
+    },
+    "/api/v1/worker-moves/{moveId}": {
+      "get": {
+        "operationId": "get_worker_moves_by_moveId",
+        "summary": "Get one Worker move status",
+        "description": "Reports `PENDING` → `TARGET_APPLIED` → `DONE`, or `FAILED` with a reason. Reconciling on read advances the move when the target publication is already applied or terminal. Requires `workers:read`.",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "moveId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/WorkerMove"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "workers:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "workers:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
+      }
     }
   },
   "components": {
@@ -66622,6 +67687,29 @@
               }
             ]
           },
+          "enrolledAt": {
+            "type": "string"
+          },
+          "lastPollAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "health": {
+            "type": "string",
+            "enum": [
+              "healthy",
+              "stale",
+              "silent"
+            ]
+          },
+          "lastHeartbeatAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -66679,7 +67767,10 @@
           "cellId",
           "clusterId",
           "revision",
-          "capabilities"
+          "capabilities",
+          "lastPollAt",
+          "health",
+          "lastHeartbeatAt"
         ],
         "description": "A cell (edge node cluster) with its publication revision and optional fleet counts."
       },
@@ -71788,6 +72879,264 @@
           "errorId"
         ]
       },
+      "Extension": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "extensionApi": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "manifest": {
+            "type": "object",
+            "properties": {
+              "features": {
+                "default": [],
+                "maxItems": 100,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 150,
+                      "pattern": "^(?:ext\\.[a-z0-9][a-z0-9-]*\\.)?[a-z0-9][a-z0-9-]*$"
+                    },
+                    "stage": {
+                      "type": "string",
+                      "enum": [
+                        "beta",
+                        "labs"
+                      ]
+                    },
+                    "name": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$"
+                      },
+                      "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      }
+                    },
+                    "description": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$"
+                      },
+                      "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500
+                      }
+                    },
+                    "navItems": {
+                      "default": [],
+                      "maxItems": 100,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64,
+                        "pattern": "^[a-z0-9][a-z0-9-]*$"
+                      }
+                    },
+                    "consoleRoutes": {
+                      "default": [],
+                      "maxItems": 100,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200,
+                        "pattern": "^\\/[A-Za-z0-9._~:*-]+(?:\\/[A-Za-z0-9._~:*-]+)*\\/?$"
+                      }
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "stage",
+                    "name",
+                    "description",
+                    "navItems",
+                    "consoleRoutes"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "navItems": {
+                "default": [],
+                "maxItems": 100,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "pattern": "^[a-z0-9][a-z0-9-]*$"
+                    },
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80
+                    },
+                    "path": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200,
+                      "pattern": "^\\/[A-Za-z0-9._~/-]*$"
+                    },
+                    "icon": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "label",
+                    "path"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "ui": {
+                "type": "object",
+                "properties": {
+                  "basePath": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "pattern": "^\\/[A-Za-z0-9._~/-]*$"
+                  }
+                },
+                "required": [
+                  "basePath"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "features",
+              "navItems"
+            ],
+            "additionalProperties": false
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "healthy",
+              "degraded",
+              "unhealthy",
+              "offline"
+            ]
+          },
+          "statusReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "registeredAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lastSeenAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "displayName",
+          "version",
+          "extensionApi",
+          "manifest",
+          "status",
+          "statusReason",
+          "registeredAt",
+          "lastSeenAt"
+        ],
+        "description": "Registered out-of-process plane extension metadata and derived health. `status` becomes `offline` in reads when no heartbeat arrived for 90 seconds."
+      },
+      "ExtensionCredential": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "extensionId": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expiresAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revoked": {
+            "type": "boolean"
+          },
+          "revokedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lastUsedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "extensionId",
+          "label",
+          "scopes",
+          "createdAt",
+          "expiresAt",
+          "revoked",
+          "revokedAt",
+          "lastUsedAt"
+        ],
+        "description": "Extension credential metadata. The plaintext token is returned once at creation; only its hash is stored."
+      },
       "GitCommitStatus": {
         "type": "object",
         "properties": {
@@ -72636,7 +73985,19 @@
               "master",
               "member",
               "api-key",
-              "member-key"
+              "member-key",
+              "extension"
+            ]
+          },
+          "extension": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id"
             ]
           },
           "key": {
@@ -72687,7 +74048,7 @@
           "login",
           "authType"
         ],
-        "description": "The authenticated principal. `key` is present only for API-key callers."
+        "description": "The authenticated principal. `key` is present only for API-key callers; `extension` names the extension a bound credential belongs to."
       },
       "K2Batch": {
         "type": "object",
@@ -74073,6 +75434,39 @@
           "credentialConfigured"
         ],
         "description": "Tenant-controlled PostgreSQL configuration. The credential token itself is write-only."
+      },
+      "PlannedWorkerMovePublication": {
+        "type": "object",
+        "properties": {
+          "phase": {
+            "type": "string",
+            "enum": [
+              "TARGET_OVERLAP",
+              "SOURCE_REMOVAL",
+              "TARGET_CUTOVER"
+            ]
+          },
+          "cellId": {
+            "type": "string"
+          },
+          "cause": {
+            "type": "string"
+          },
+          "includesWorker": {
+            "type": "boolean"
+          },
+          "cronsEnabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "phase",
+          "cellId",
+          "cause",
+          "includesWorker",
+          "cronsEnabled"
+        ],
+        "description": "One desired-state publication a move will issue."
       },
       "Preview": {
         "type": "object",
@@ -77893,6 +79287,98 @@
         ],
         "description": "One Worker git deployment job as mapped by `mapGitDeployment`."
       },
+      "WorkerMove": {
+        "type": "object",
+        "properties": {
+          "moveId": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "TARGET_APPLIED",
+              "DONE",
+              "FAILED"
+            ]
+          },
+          "sourceCellId": {
+            "type": "string"
+          },
+          "targetCellId": {
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "moveId",
+          "state",
+          "sourceCellId",
+          "targetCellId",
+          "reason"
+        ],
+        "description": "Persisted make-before-break move status."
+      },
+      "WorkerMoveBlocker": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "binding": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "detail"
+        ],
+        "description": "One reason a Worker cannot move to the target cell."
+      },
+      "WorkerMoveDryRun": {
+        "type": "object",
+        "properties": {
+          "dryRun": {
+            "type": "boolean",
+            "const": true
+          },
+          "moveId": {
+            "type": "string"
+          },
+          "sourceCellId": {
+            "type": "string"
+          },
+          "targetCellId": {
+            "type": "string"
+          },
+          "report": {
+            "$ref": "#/components/schemas/WorkerTransferabilityReport"
+          },
+          "plannedPublications": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlannedWorkerMovePublication"
+            }
+          }
+        },
+        "required": [
+          "dryRun",
+          "moveId",
+          "sourceCellId",
+          "targetCellId",
+          "report",
+          "plannedPublications"
+        ],
+        "description": "Dry-run move plan; no move row or publication is written."
+      },
       "WorkerPendingTemplate": {
         "type": "object",
         "properties": {
@@ -77937,6 +79423,25 @@
           "deploy"
         ],
         "description": "Stored template creation attempt and the exact call required to finish it."
+      },
+      "WorkerTransferabilityReport": {
+        "type": "object",
+        "properties": {
+          "transferable": {
+            "type": "boolean"
+          },
+          "blockers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkerMoveBlocker"
+            }
+          }
+        },
+        "required": [
+          "transferable",
+          "blockers"
+        ],
+        "description": "Transferability report computed from the active version (every traffic split member) and the target cell."
       },
       "WorkerVersion": {
         "type": "object",

@@ -167,7 +167,9 @@ describe('R2 object browser zh-CN actions', () => {
     expect(deleteAction).toBeTruthy()
     await deleteAction!.trigger('click')
     await nextTick()
-    expect(wrapper.text()).toContain(zhCN['r2Objects.deleteObjectTitle'])
+    // zh-CN has no singular plural category, so even one object renders the
+    // other-form with the interpolated count.
+    expect(wrapper.text()).toContain(zhCN['r2Objects.deleteObjectsTitle'].replace('{count}', '1'))
     expect(wrapper.text()).toContain('a.txt')
 
     await wrapper
