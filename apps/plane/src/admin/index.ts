@@ -69,6 +69,7 @@ import { registerTrafficRoutes } from '../traffic/routes.js'
 import { registerTeamUsage } from './teamUsage.js'
 import { registerTeams } from './teams.js'
 import { registerWorkers } from './workers.js'
+import { registerWorkerMoves } from './workerMoves.js'
 import { registerGitDeployments } from './gitDeployments.js'
 import { registerVersionPreviews } from './versionPreviews.js'
 import { registerGitHubApps } from './githubApps.js'
@@ -93,6 +94,7 @@ import { registerStepUp } from './stepUp.js'
 import { stepUpMiddleware } from '../stepUp/enforce.js'
 import { featureMiddleware, featureRouteVisible, featureVisibilityKey } from '../featureGates.js'
 import { registerSystemAdvisories } from './systemAdvisories.js'
+import { registerInstallation } from './installation.js'
 import { registerWatch } from './watch.js'
 import { registerInstallationUpdate } from './installationUpdate.js'
 import {
@@ -260,6 +262,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerTeams(app, normalizedDeps)
   registerTeamUsage(app, normalizedDeps)
   registerWorkers(app, normalizedDeps)
+  registerWorkerMoves(app, normalizedDeps)
   registerBindingSizes(app, normalizedDeps)
   registerBrowserRun(app, normalizedDeps)
   registerCronRun(app, normalizedDeps)
@@ -318,6 +321,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerAudit(app, normalizedDeps)
   registerStepUp(app, normalizedDeps)
   registerSystemAdvisories(app, normalizedDeps)
+  registerInstallation(app, normalizedDeps)
   registerWatch(app, normalizedDeps)
   registerInstallationUpdate(app)
   registerExtensions(app, normalizedDeps)

@@ -60,9 +60,10 @@ all-in-one 只是把所有角色恰好放在了同一台机器上。以下机制
 ### 非目标（明确不做）
 
 - **不做自动调度/按资源选机**（前置决策）。cell 遥测已经在上报，未来加调度器时不需要返工数据通道，但放置逻辑本身不在本期。
-- **不做 worker 跨 cell 迁移**。KV/D1/R2/queue/DO 的持久状态是 cell-local 的，
-  迁移等于在线搬数据库，是单独的、更大的课题。放置是**粘性的**：创建时的选择即终局，
-  需要搬家的 worker 只能由操作者显式重建（并接受状态语义，见 §5）。
+- **不做有状态 worker 的跨 cell 迁移**。KV/D1/R2/queue/DO 等持久状态仍是
+  cell-local 的，搬这些状态等于在线搬数据库，仍是单独的大课题。无状态 worker
+  已支持 make-before-break 迁移（见 §5.1），用于排空 cell 与迁移负载；有状态
+  worker 仍会被报告为 blocker，只能由操作者显式重建（并接受状态语义，见 §5）。
 - **不做自动 rebalancing**（同上，且与状态粘性根本冲突）。
 - **不做控制面 HA**。plane/postgres 仍是单点；它的失不影响已发布 workload 的运行
   （快照存续语义），这是与 Coolify 相同的「控制路径与流量路径分离」性质。
@@ -117,14 +118,67 @@ all-in-one 只是把所有角色恰好放在了同一台机器上。以下机制
 
 - 创建 worker：`POST /api/v1/cells/{cell}/teams/{team}/workers` 已经要求显式 cell。
   console 目前硬编码/默认唯一 cell；M2 把它变成选择器（默认 `local`）。
-- **放置不可变**：worker 的 cell 归属在创建后不允许修改（API 层面现在就隐含着
-  这个语义——跨 cell 只能删除重建）。把它从隐含提升为显式文档承诺。
+- **放置默认粘性；无状态 worker 可显式迁移**：worker 的 cell 归属不会自动改变，
+  但操作者可以通过下面的迁移 API 把无状态 worker 从一个 cell 搬到另一个 cell，
+  而不删除重建（hostname、版本、vars、secrets、assets 与审计历史都保留）。
 - 状态亲和性清单（全部 cell-local）：D1（of-sql）、KV（redis/kvrocks）、R2 本地卷、
-  queue、Durable Object storage、Workers Cache。worker 迁机 = 这些状态的迁移，
-  不在本期范围。
+  queue、Durable Object storage、Workflow、container/volume、Workers Cache。带这些
+  绑定的 worker 在迁移报告中返回对应 blocker，仍不做自动搬状态。
 - cell 失联时的语义**不是**在别处重建副本：有状态 worker 盲重建等于数据分裂。
   v1 的行为是诚实地标 unavailable，等运维介入（这与自动调度无关，即使将来做
   自动调度这条也不变）。
+
+### 5.1 排空 cell：用迁移 API 搬走无状态 worker
+
+排空一个 cell 的标准运维流程（先停止新 worker 落入，再迁走已有无状态 worker）：
+
+1. 标记源 cell 为 `DRAINING`，阻止新建 worker（已有 worker 继续发布，
+   `PUT /api/v1/cells/{cellId}/status` body `{"status":"DRAINING"}`）：
+   ```sh
+   curl -X PUT "$PLANE/api/v1/cells/$CELL_A/status" \
+     -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+     -d '{"status":"DRAINING"}'
+   ```
+2. 列出 worker 并逐个查看可迁移性（不传 `target` 只看目标无关的 blocker）：
+   ```sh
+   curl "$PLANE/api/v1/cells/$CELL_A/teams/$TEAM/workers" \
+     -H "Authorization: Bearer $TOKEN"
+   curl "$PLANE/api/v1/cells/$CELL_A/teams/$TEAM/workers/$NAME/transferability?target=$CELL_B" \
+     -H "Authorization: Bearer $TOKEN"
+   ```
+   返回 `{"transferable": bool, "blockers": [{"code": "...", "binding": "...", "detail": "..."}]}`。
+   常见 blocker：`KV_CELL_LOCAL`、`D1_CELL_LOCAL`、`R2_CELL_LOCAL`、
+   `QUEUE_CELL_LOCAL`、`DO_CELL_LOCAL`、`CONTAINER_CELL_LOCAL`、
+   `VOLUME_CELL_LOCAL`、`SERVICE_CELL_LOCAL`、`WORKFLOW_CELL_LOCAL`、
+   `GIT_BINDING_CELL_LOCAL`（Git 仓库绑定或 Git 部署记录）、`PREVIEW_CELL_LOCAL`（进行中的预览）、
+   `TARGET_NOT_ACTIVE`、`TARGET_CAPABILITY_MISSING`、`NAME_TAKEN`。有 blocker 的
+   worker 需要先移除对应绑定或按业务重建。
+3. 先 dry-run 看计划发布：`POST .../workers/$NAME/move` body
+   `{"targetCellId":"$CELL_B","dryRun":true}`，返回 `report` 与
+   `plannedPublications`，不写任何状态。
+4. 逐个发起 move（一次一个 worker；请求带 `Idempotency-Key` 可安全重试）：
+   ```sh
+   curl -X POST "$PLANE/api/v1/cells/$CELL_A/teams/$TEAM/workers/$NAME/move" \
+     -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: $KEY" \
+     -H 'content-type: application/json' \
+     -d '{"targetCellId":"'$CELL_B'"}'
+   ```
+   blocker 返回 `409 OF_WORKER_MOVE_BLOCKED`（error envelope 带 `blockers`）。
+   成功返回 `{"moveId","state":"PENDING","sourceCellId","targetCellId","reason"}`。
+5. 轮询 `GET /api/v1/worker-moves/$MOVE_ID` 直到 `DONE`（目标 cell 未 ack 前
+   路由仍在源 cell；目标 reject 或 publication 过期会结束为 `FAILED` 并在
+   `reason` 说明，路由不会离开源 cell，同时向目标 cell 发布一次清理 revision，移除迁移期间的副本）。迁移期间流量始终有可用 cell：
+   目标 cell 先应用包含该 worker 的 desired state（此时 cron 触发在目标侧
+   关闭，仍由源 cell 触发），目标 ack `APPLIED` 后再切路由、把 cron 交给目标，
+   并让源 cell 在下次 pull 时移除该 worker。源 cell 暂时不可达也不会卡住切换。
+   迁移完成后旧 cell 路径（`/cells/$CELL_A/...`）回答 404，后续请使用
+   `/cells/$CELL_B/...`。
+6. 所有 worker 迁移或删除后，可删除空 cell 或把它重新置为 `ACTIVE`。
+
+权限：查询报告/状态需要 API key 的 `workers:read`，发起迁移需要
+`workers:write`（没有按 cell 细分的 scope，同一 scope 覆盖源和目标 cell）。
+审计日志记录 `worker.move`（含源/目标 cell 与 transferability 报告），
+迁移后的计量按 `plane_worker_placements` 历史归属到目标 cell。
 
 ## 6. Edge 路由（核心难题）
 

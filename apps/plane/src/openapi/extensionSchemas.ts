@@ -28,6 +28,7 @@ export const ExtensionCredential = named(
     scopes: z.array(z.string()),
     createdAt: timestamp,
     expiresAt: timestamp,
+    revoked: z.boolean(),
     revokedAt: timestamp,
     lastUsedAt: timestamp,
   }),
