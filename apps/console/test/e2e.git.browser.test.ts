@@ -553,6 +553,25 @@ describe.skipIf(!run)('git deploy browser e2e (gap coverage)', () => {
       await edit.waitFor({ state: 'detached' })
       await expect.poll(statusOf).toBe('ACTIVE')
       await row.getByRole('button', { name: 'Suspend' }).waitFor()
+
+      // Direct suspension is a two-step action that names the affected binding count.
+      await row.getByRole('button', { name: 'Suspend' }).click()
+      const suspendDialog = page.getByRole('alertdialog')
+      await expect
+        .poll(() => suspendDialog.textContent())
+        .toContain('Suspend installation for octo-two?')
+      expect(await suspendDialog.textContent()).toContain('0 bound projects are affected.')
+      expect(await statusOf()).toBe('ACTIVE')
+      await suspendDialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await suspendDialog.waitFor({ state: 'detached' })
+      expect(await statusOf()).toBe('ACTIVE')
+
+      await row.getByRole('button', { name: 'Suspend' }).click()
+      await suspendDialog.getByRole('button', { name: 'Suspend installation' }).click()
+      await expect.poll(statusOf).toBe('SUSPENDED')
+      // Activation stays a one-click recovery.
+      await row.getByRole('button', { name: 'Activate' }).click()
+      await expect.poll(statusOf).toBe('ACTIVE')
     } finally {
       await page.context().close()
     }

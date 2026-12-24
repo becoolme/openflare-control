@@ -138,6 +138,9 @@ watch(triggers, (list) => {
 watch(adhocExpression, () => {
   if (runConfirmation.value === 'adhoc') runConfirmation.value = null
 })
+watch(() => [worker.value?.workerId, activeCell.value], () => {
+  runConfirmation.value = null
+})
 
 function setRun(target: string, state: RunState) {
   runs.value = { ...runs.value, [target]: state }

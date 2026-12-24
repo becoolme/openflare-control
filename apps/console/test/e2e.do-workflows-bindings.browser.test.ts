@@ -661,13 +661,18 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
       ['Restart', 'queued'],
       ['Terminate', 'terminated'],
     ] as const) {
+      const actionsBefore = cell.seen.filter((op) => op.kind === 'WF_ACTION').length
       await page.getByRole('button', { name: verb, exact: true }).click()
-      if (verb === 'Terminate') {
-        // terminate confirms in a dialog naming the instance first
-        const term = page.getByRole('alertdialog')
-        await expect.poll(() => term.textContent(), T).toContain('Terminate instance inst-1?')
-        expect(instances.get('inst-1')).toBe('queued')
-        await term.getByRole('button', { name: 'Terminate instance' }).click()
+      if (verb === 'Pause' || verb === 'Restart' || verb === 'Terminate') {
+        // production actions confirm in a dialog naming the instance first
+        const confirm = page.getByRole('alertdialog')
+        await expect.poll(() => confirm.textContent(), T).toContain(`${verb} instance inst-1?`)
+        if (verb === 'Pause')
+          expect(await confirm.textContent()).toContain('A step already in flight can finish')
+        if (verb === 'Restart')
+          expect(await confirm.textContent()).toContain('instead of resuming current progress')
+        expect(cell.seen.filter((op) => op.kind === 'WF_ACTION')).toHaveLength(actionsBefore)
+        await confirm.getByRole('button', { name: `${verb} instance` }).click()
       }
       await expect.poll(() => pre.textContent(), T).toContain(`"status": "${status}"`)
       expect(instances.get('inst-1')).toBe(status)
