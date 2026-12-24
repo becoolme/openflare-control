@@ -612,6 +612,12 @@ export const Cell = named(
     clusterId: z.string(),
     revision: z.number(),
     capabilities: z.looseObject({}).nullable(),
+    enrolledAt: z
+      .string()
+      .optional()
+      .describe(
+        'ISO 8601 time the cell enrolled. Approximate for cells that existed before enrollment times were recorded.'
+      ),
     status: z.enum(['ACTIVE', 'DRAINING']).optional(),
     endpoints: z.array(z.string()).nullable().optional(),
     endpointsUpdatedAt: timestamp.optional(),

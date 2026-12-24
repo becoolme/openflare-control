@@ -615,6 +615,9 @@ export const mapCell = (r: Row) => ({
   clusterId: s(r.cluster_id),
   revision: n(r.revision),
   capabilities: r.capabilities ?? null,
+  // Keep sub-second precision: iso() formats dates through String() at
+  // whole-second resolution, which cannot order cells that enrolled together.
+  enrolledAt: r.created_at instanceof Date ? r.created_at.toISOString() : iso(r.created_at),
   ...(r.status === undefined ? {} : { status: s(r.status) }),
   ...(r.endpoints === undefined
     ? {}

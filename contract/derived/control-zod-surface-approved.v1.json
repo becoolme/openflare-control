@@ -9184,6 +9184,13 @@
           "defaulted": false
         },
         {
+          "path": "cells[].enrolledAt",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "cells[].latestRevision",
           "type": "number",
           "optional": true,
@@ -9293,6 +9300,13 @@
           "type": "string",
           "optional": true,
           "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "enrolledAt",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
           "defaulted": false
         },
         {
