@@ -5,6 +5,7 @@
  *  and SQLite errors stay inline so the entered values survive a failure. */
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { useI18n } from '~/composables/useI18n'
+import { useCopy } from '~/composables/useCopy'
 import { sameVersionValue } from '~/utils/versionDiff'
 import { followD1Op, newD1SubmissionKey, opFailure, runD1Query } from '../utils/d1'
 import type { D1OpResult } from '../utils/d1'
@@ -45,6 +46,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ inserted: [rows: number]; viewRows: [] }>()
 const { t, plural } = useI18n()
+const { copy } = useCopy()
 
 const guard = computed(() =>
   insertGuardReason(
@@ -364,7 +366,6 @@ function removeGridRow(index: number) {
 
 /* ---------- copy as SQL ---------- */
 const manualSql = ref('')
-const clipboardError = () => t('d1Insert.copyFailed')
 async function copySql() {
   formError.value = null
   manualSql.value = ''
@@ -376,15 +377,10 @@ async function copySql() {
   const valid = mode.value === 'single' ? validateSingle() : validateGrid()
   if (!valid) return
   const sql = copyRowsAsSql(props.table, props.columns, rows, t)
-  try {
-    await navigator.clipboard.writeText(sql)
-    useToasts().ok(t('d1Insert.sqlCopied'))
-  } catch {
-    // Any writeText rejection (denied, unavailable, plain HTTP) is a
-    // clipboard failure: show the exact SQL so it can be copied manually.
-    manualSql.value = sql
-    formError.value = clipboardError()
-  }
+  if (await copy(sql, { success: t('d1Insert.sqlCopied') })) return
+  // Any writeText rejection (denied, unavailable, plain HTTP) is toasted by
+  // useCopy; show the exact SQL so it can still be copied manually.
+  manualSql.value = sql
 }
 
 /* ---------- paste CSV / JSON ---------- */

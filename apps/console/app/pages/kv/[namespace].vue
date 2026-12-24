@@ -2,6 +2,7 @@
 import { formatDate } from '~/utils/format'
 import { usePendingPurges } from '~/composables/usePendingPurges'
 import { useI18n } from '~/composables/useI18n'
+import { useCopy } from '~/composables/useCopy'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { paramText } from '~/utils/routeParam'
 /** Real KV namespace detail: keys are listed/read/written/deleted through
@@ -19,6 +20,7 @@ const router = useRouter()
 const nsId = computed(() => String((route.params as { namespace?: string }).namespace))
 const { activeCell } = useCellSelection()
 const toasts = useToasts()
+const { copy } = useCopy()
 /* one runner per operation kind: useAction drops a run while its own
  * previous run is pending, so a shared runner silently swallowed e.g. a
  * second delete while a write was in flight */
@@ -340,12 +342,9 @@ const prettyJson = computed(() => {
   }
 })
 async function copyText(text: string, what: string) {
-  try {
-    await navigator.clipboard.writeText(text)
-    toasts.ok(t(what === 'value' ? 'kvDetail.valueCopied' : 'kvDetail.base64Copied'))
-  } catch {
-    toasts.err(t('common.copyFailed'))
-  }
+  await copy(text, {
+    success: t(what === 'value' ? 'kvDetail.valueCopied' : 'kvDetail.base64Copied'),
+  })
 }
 function downloadValue() {
   const v = viewing.value
@@ -606,12 +605,7 @@ async function submitDeleteKey() {
 /* namespace */
 async function copyId() {
   if (!ns.value) return
-  try {
-    await navigator.clipboard.writeText(ns.value.namespaceId)
-    toasts.ok(t('kvDetail.namespaceIdCopied'))
-  } catch {
-    toasts.err(t('common.copyFailed'))
-  }
+  await copy(ns.value.namespaceId, { success: t('kvDetail.namespaceIdCopied') })
 }
 const confirmNsDelete = ref(false)
 const purges = usePendingPurges('kv')

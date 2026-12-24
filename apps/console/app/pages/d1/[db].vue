@@ -4,6 +4,7 @@
  *  cell ops (the data plane executes SQLite on the cell); when no cell is
  *  connected the op stays PENDING and the UI says so. */
 import { useI18n } from '~/composables/useI18n'
+import { useCopy } from '~/composables/useCopy'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { sameVersionValue } from '~/utils/versionDiff'
 import { formatCount } from '~/utils/format'
@@ -32,6 +33,7 @@ definePageMeta({
   crumbs: (r) => [{ label: 'storage', to: '/storage' }, { label: 'd1', to: '/d1' }, { label: paramText(r.params.db), dynamic: true }],
 })
 const { t, plural } = useI18n()
+const { copy } = useCopy()
 const route = useRoute()
 const dbName = computed(() => String((route.params as { db?: string }).db))
 const { activeCell, resolving: cellResolving } = useCellSelection()
@@ -276,12 +278,7 @@ watch(db, () => {
 
 async function copyId() {
   if (!db.value) return
-  try {
-    await navigator.clipboard.writeText(db.value.database_id)
-    useToasts().ok(t('d1db.databaseIdCopied'))
-  } catch {
-    useToasts().err(t('common.copyFailed'))
-  }
+  await copy(db.value.database_id, { success: t('d1db.databaseIdCopied') })
 }
 
 /* ---------- SQL console ---------- */
@@ -460,12 +457,7 @@ function openViewer(title: string, value: unknown) {
   viewerOpen.value = true
 }
 async function copyViewer() {
-  try {
-    await navigator.clipboard.writeText(viewerText.value)
-    useToasts().ok(t('common.copiedToast'))
-  } catch {
-    useToasts().err(t('common.copyFailed'))
-  }
+  await copy(viewerText.value)
 }
 function openRawResult() {
   if (lastRawResult.value == null) return

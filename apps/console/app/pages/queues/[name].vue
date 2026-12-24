@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { useCopy } from '~/composables/useCopy'
 /** Real queue detail: live stats from the queue data plane, the Workers
  *  that produce to / consume from it, editable delivery delay, publish and
  *  HTTP pull consumer operations. */
@@ -34,6 +35,7 @@ const { activeCell } = useCellSelection()
 const { has: cellHasCapability, resolving: capsResolving } = useCellCapabilities()
 const action = useAction()
 const toasts = useToasts()
+const { copy } = useCopy()
 
 /* The list endpoint also returns the resolved DLQ id; the shared type
  * predates it. Stats carry the Worker lists next to the counts. */
@@ -700,12 +702,7 @@ function bodyView(m: PulledMessage) {
   return view
 }
 async function copyBody(m: PulledMessage) {
-  try {
-    await navigator.clipboard.writeText(m.body)
-    toasts.ok(t('queueDetail.messageBodyCopied'))
-  } catch {
-    toasts.err(t('common.copyFailed'))
-  }
+  await copy(m.body, { success: t('queueDetail.messageBodyCopied') })
 }
 
 watch(

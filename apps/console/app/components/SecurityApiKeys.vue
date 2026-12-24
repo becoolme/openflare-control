@@ -3,6 +3,7 @@ import { formatDate } from '~/utils/format'
 import { nextTick, watch } from 'vue'
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { useCopy } from '~/composables/useCopy'
 /** Member API keys (`ofp_`): the member's self-service automation credentials.
  * Creation goes through the normal console API helper, so a required fresh
  * second-factor confirmation opens the shared step-up dialog automatically. */
@@ -34,6 +35,7 @@ interface TeamInfo {
 }
 
 const { t } = useI18n()
+const { copy } = useCopy()
 
 const keys = ref<MemberApiKey[]>([])
 // The plane's GET response supplies the accepted member-usable scopes so this
@@ -228,14 +230,7 @@ async function revokeKey(key: MemberApiKey) {
 }
 async function copyToken() {
   if (!createdToken.value) return
-  try {
-    await navigator.clipboard.writeText(createdToken.value)
-    note.value = t('apiKeys.copied')
-    error.value = ''
-  } catch {
-    error.value = t('apiKeys.copyFailed')
-    note.value = ''
-  }
+  await copy(createdToken.value, { success: t('apiKeys.copied') })
 }
 const when = (iso: string | null) => (iso ? formatDate(iso) : '—')
 const scopeText = (key: MemberApiKey) =>
