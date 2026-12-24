@@ -23,8 +23,11 @@ const props = withDefaults(
     role?: 'alert' | 'status'
     /** Override the retry button label when the action is a reload. */
     retryLabel?: string
+    /** Localized section context ("Could not load instances") shown above the
+     *  summary, so a generic server/network line still says what failed. */
+    title?: string
   }>(),
-  { retry: undefined, inline: false, role: 'alert', retryLabel: undefined }
+  { retry: undefined, inline: false, role: 'alert', retryLabel: undefined, title: undefined }
 )
 const { t } = useI18n()
 const copied = ref(false)
@@ -38,22 +41,23 @@ const summary = computed(() => {
   if (consoleErrorUsesServerMessage(info.value)) return info.value.rawMessage
   return t(consoleErrorSummaryKey(info.value))
 })
-const detail = computed(() => (info.value ? consoleErrorDetailText(info.value) : ''))
-const hasDetail = computed(() => {
-  const current = info.value
-  if (!current || plain.value) return false
-  return (
-    Boolean(current.rawMessage) ||
-    Boolean(current.code) ||
-    Boolean(current.errorId) ||
-    current.status !== undefined
-  )
-})
+/** Full text for Copy: always carries the server message for a support report. */
+const copyText = computed(() => (info.value ? consoleErrorDetailText(info.value) : ''))
+/** Shown text skips the server message when the summary already shows it
+ *  verbatim, so Details never repeats the visible line. */
+const detail = computed(() =>
+  info.value
+    ? consoleErrorDetailText(info.value, {
+        omitMessage: Boolean(info.value.rawMessage) && summary.value === info.value.rawMessage,
+      })
+    : ''
+)
+const hasDetail = computed(() => !plain.value && Boolean(detail.value))
 
 async function copyDetails() {
-  if (!detail.value) return
+  if (!copyText.value) return
   try {
-    await navigator.clipboard.writeText(detail.value)
+    await navigator.clipboard.writeText(copyText.value)
     copied.value = true
     if (copiedTimer) clearTimeout(copiedTimer)
     copiedTimer = setTimeout(() => {
@@ -79,7 +83,10 @@ onBeforeUnmount(() => {
     <UiIcon v-if="!inline" name="x" :size="15" />
     <div class="error-state-body">
       <div class="error-state-row">
-        <span class="error-state-summary">{{ summary }}</span>
+        <div class="error-state-text">
+          <strong v-if="title" class="error-state-title">{{ title }}</strong>
+          <span class="error-state-summary">{{ summary }}</span>
+        </div>
         <UiButton v-if="retry" size="sm" class="error-state-retry" @click="retry()">{{
           retryLabel ?? t('common.retry')
         }}</UiButton>
@@ -116,9 +123,15 @@ onBeforeUnmount(() => {
   gap: 10px;
   flex-wrap: wrap;
 }
-.error-state-summary {
+.error-state-text {
   flex: 1;
   min-width: 160px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.error-state-title {
+  font-weight: 600;
 }
 .error-state-inline {
   color: var(--err);
@@ -130,8 +143,12 @@ onBeforeUnmount(() => {
   align-items: baseline;
   gap: 8px;
 }
-.error-state-inline .error-state-summary {
+.error-state-inline .error-state-text {
   min-width: 0;
+  flex: 0 1 auto;
+  flex-direction: row;
+  flex-wrap: wrap;
+  column-gap: 6px;
 }
 .error-state-details {
   font-size: 12px;

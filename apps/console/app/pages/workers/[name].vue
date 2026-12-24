@@ -365,7 +365,7 @@ async function submitDelete() {
             <WorkerVersionSettings v-if="modules.length" v-model="configEdits" v-model:invalid="invalidConfig" :worker="worker.name" :current="currentConfig" :cell="activeCell" :team="worker.teamId" :worker-id="worker.workerId" :initial-field="deployField" @dirty="versionSettingsDirty = $event" />
             <WorkerAssetDirectory v-if="modules.length" ref="assetDirectory" :cell="activeCell" :team="worker.teamId" :worker="worker.name" :config="{ ...currentConfig, ...configEdits }" :busy="action.pending.value" @dirty="assetDirectoryDirty = $event" />
             <p v-if="unsupportedJson" role="status" class="pnl-note">{{ t('worker.jsonCandidate') }}</p>
-            <UiErrorInline v-if="deployError" :error="deployError" />
+            <UiErrorInline v-if="deployError" :error="deployError" data-deploy-error />
             </div>
             <div class="dd-foot">
               <label class="dd-act"><input v-model="activate" type="checkbox"> {{ t('worker.activateOnSave') }}</label>

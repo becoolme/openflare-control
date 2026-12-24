@@ -106,6 +106,35 @@ describe('console error description', () => {
     expect(text).not.toContain('(errorId:')
   })
 
+  it('omits the server message from the detail text only when asked', () => {
+    const info = normalizeConsoleError(
+      new ConsoleApiError(409, 'backups are serialized', 'OF_BACKUP_BUSY', 'err_7')
+    )!
+    const shown = consoleErrorDetailText(info, { omitMessage: true })
+    expect(shown).not.toContain('backups are serialized')
+    expect(shown).toContain('code: OF_BACKUP_BUSY')
+    expect(shown).toContain('errorId: err_7')
+    expect(consoleErrorDetailText(info)).toContain('backups are serialized')
+  })
+
+  it('maps CLI login and backup directory codes to actionable copy', () => {
+    const unknown = normalizeConsoleError(
+      new ConsoleApiError(404, 'This login request is unknown.', 'OF_CLI_AUTH_UNKNOWN')
+    )!
+    expect(consoleErrorSummaryKey(unknown)).toBe('errorState.code.cliAuthUnknown')
+    const expired = normalizeConsoleError(
+      new ConsoleApiError(410, 'expired', 'OF_CLI_AUTH_EXPIRED')
+    )!
+    expect(consoleErrorSummaryKey(expired)).toBe('errorState.code.cliAuthExpired')
+    const used = normalizeConsoleError(new ConsoleApiError(409, 'used', 'OF_CLI_AUTH_USED'))!
+    expect(consoleErrorSummaryKey(used)).toBe('errorState.code.cliAuthUsed')
+    expect(consoleErrorUsesServerMessage(used)).toBe(false)
+    const backupDir = normalizeConsoleError(
+      new ConsoleApiError(503, 'no backup dir', 'OF_BACKUP_DIR_UNAVAILABLE')
+    )!
+    expect(consoleErrorSummaryKey(backupDir)).toBe('errorState.code.backupDirUnavailable')
+  })
+
   it('recovers a stable error code embedded in a string message', () => {
     const info = normalizeConsoleError('D1 query: OF_D1_WRITER_FENCED: database is fenced')!
     expect(info.code).toBe('OF_D1_WRITER_FENCED')
@@ -200,6 +229,57 @@ describe('UiErrorState', () => {
     )
     expect(wrapper.text()).not.toContain('Someone else changed this')
     expect(wrapper.get('details pre').text()).toContain('code: OF_ENVIRONMENT_NOT_EMPTY')
+  })
+
+  it('does not repeat a summary shown verbatim inside Details but still copies it', async () => {
+    const message = 'A backup job is already pending or running'
+    const wrapper = mount(ErrorState, {
+      props: { error: new ConsoleApiError(409, message, 'OF_BACKUP_BUSY', 'err_3') },
+    })
+    expect(wrapper.get('.error-state-summary').text()).toBe(message)
+    const pre = wrapper.get('details pre').text()
+    expect(pre).not.toContain(message)
+    expect(pre).toContain('code: OF_BACKUP_BUSY')
+    expect(pre).toContain('errorId: err_3')
+    await wrapper.get('[data-error-copy]').trigger('click')
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining(message))
+  })
+
+  it('keeps a server message in Details when the localized summary differs', () => {
+    const wrapper = mount(ErrorState, {
+      props: { error: new ConsoleApiError(503, 'stats temporarily unavailable') },
+    })
+    expect(wrapper.get('.error-state-summary').text()).toBe(
+      'The server had a problem. Try again shortly.'
+    )
+    expect(wrapper.get('details pre').text()).toContain('stats temporarily unavailable')
+  })
+
+  it('shows the section title above a generic summary', () => {
+    const wrapper = mount(ErrorState, {
+      props: {
+        error: new ConsoleApiError(503, 'workflow instances unavailable'),
+        title: 'Could not load instances',
+      },
+    })
+    expect(wrapper.get('.error-state-title').text()).toBe('Could not load instances')
+    expect(wrapper.get('.error-state-summary').text()).toBe(
+      'The server had a problem. Try again shortly.'
+    )
+    expect(
+      mount(ErrorState, { props: { error: 'x' } })
+        .find('.error-state-title')
+        .exists()
+    ).toBe(false)
+  })
+
+  it('passes the section title through the inline variant', () => {
+    const wrapper = mount(ErrorInline, {
+      props: { error: 'schema query failed', title: 'Could not load schema' },
+    })
+    expect(wrapper.get('.error-state-title').text()).toBe('Could not load schema')
+    expect(wrapper.get('.error-state-summary').text()).toBe('schema query failed')
   })
 
   it('shows a plain message directly instead of hiding it behind Details', () => {

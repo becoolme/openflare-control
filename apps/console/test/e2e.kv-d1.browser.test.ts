@@ -802,7 +802,11 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     await rowOf(failedName).getByRole('link', { name: failedName, exact: true }).click()
     await page.waitForURL(`**/d1/${failedName}?id=${failed.database_id}`)
     await shown(page.locator('[data-d1-stats-error]'))
+    // the section context stays visible; the plane's 5xx text sits in Details
     expect(await page.locator('[data-d1-stats-error]').innerText()).toContain(
+      'Could not load database stats'
+    )
+    expect(await page.locator('[data-d1-stats-error]').textContent()).toContain(
       'stats temporarily unavailable'
     )
     const sizeMetric = page.locator('.card.met', { hasText: 'Database size' })

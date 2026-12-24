@@ -600,7 +600,11 @@ async function download(job: BackupJob) {
         </form>
 
         <div v-if="destFetchError">
-          <UiErrorState :error="destFetchError" :retry="destPending ? undefined : refreshDests" />
+          <UiErrorState
+            :error="destFetchError"
+            :retry="destPending ? undefined : refreshDests"
+            :title="t('backups.destinationsLoadFailed')"
+          />
         </div>
         <UiSkeleton
           v-else-if="destPending && !destData"

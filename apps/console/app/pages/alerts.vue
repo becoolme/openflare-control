@@ -419,7 +419,7 @@ const matchText = (rule: AlertRule) =>
     </div>
 
     <div v-if="teamsError" data-test="alert-team-scope-error" class="card" style="padding: 12px 16px">
-      <UiErrorState :error="teamsError" :retry="refreshTeams" />
+      <UiErrorState :error="teamsError" :retry="refreshTeams" :title="t('alerts.teamScopesFailed')" />
     </div>
 
     <section class="card pnl-alerts" style="padding: 0">

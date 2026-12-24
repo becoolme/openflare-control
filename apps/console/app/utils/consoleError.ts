@@ -60,6 +60,10 @@ export const CONSOLE_ERROR_CODE_KEYS: Readonly<Record<string, string>> = {
   OF_WORKER_VARS_REVISION_CONFLICT: 'errorState.code.workerVarsRevisionConflict',
   OF_REAUTH_REQUIRED: 'errorState.code.reauthRequired',
   OF_REAUTH_FAILED: 'errorState.code.reauthFailed',
+  OF_CLI_AUTH_UNKNOWN: 'errorState.code.cliAuthUnknown',
+  OF_CLI_AUTH_EXPIRED: 'errorState.code.cliAuthExpired',
+  OF_CLI_AUTH_USED: 'errorState.code.cliAuthUsed',
+  OF_BACKUP_DIR_UNAVAILABLE: 'errorState.code.backupDirUnavailable',
 }
 
 const NETWORK_MESSAGE_RE =
@@ -156,10 +160,14 @@ export function consoleErrorSummaryKey(info: NormalizedConsoleError): string {
   return info.rawMessage ? 'errorState.requestFailed' : 'errorState.generic'
 }
 
-/** Copyable raw error text including the machine identifiers. */
-export function consoleErrorDetailText(info: NormalizedConsoleError): string {
+/** Copyable raw error text including the machine identifiers. `omitMessage`
+ *  drops the server message when the visible summary already shows it. */
+export function consoleErrorDetailText(
+  info: NormalizedConsoleError,
+  options: { omitMessage?: boolean } = {}
+): string {
   const lines: string[] = []
-  if (info.rawMessage) lines.push(info.rawMessage)
+  if (info.rawMessage && !options.omitMessage) lines.push(info.rawMessage)
   if (info.code) lines.push(`code: ${info.code}`)
   if (info.status) lines.push(`status: ${info.status}`)
   if (info.errorId) lines.push(`errorId: ${info.errorId}`)

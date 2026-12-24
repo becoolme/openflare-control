@@ -646,7 +646,7 @@ watch(activeCell, () => {
     <!-- ============ overview ============ -->
     <template v-if="tab === 'overview'">
       <div v-if="statsError" data-d1-stats-error>
-        <UiErrorState :error="statsError" :retry="loadStats" />
+        <UiErrorState :error="statsError" :retry="loadStats" :title="t('d1db.statsLoadFailed')" />
       </div>
       <div class="d1-ov">
         <UiMetricCard :label="t('d1db.databaseSize')">
@@ -697,7 +697,7 @@ watch(activeCell, () => {
       <div class="d1-2col">
         <section class="card d1-panel">
           <div class="d1-ph"><span class="sec-t">{{ t('d1db.tab.tables') }}</span><span v-if="tablesLoaded" class="dim">{{ tables.length }}</span><div style="flex: 1"></div><NuxtLink :to="tabTo('tables')" class="d1-more">{{ t('d1db.exploreTables') }}</NuxtLink></div>
-          <div v-if="schemaError" class="d1-pad"><UiErrorInline :error="schemaError" :retry="loadSchema" /></div>
+          <div v-if="schemaError" class="d1-pad"><UiErrorInline :error="schemaError" :retry="loadSchema" :title="t('d1db.schemaLoadFailed')" /></div>
           <div v-else-if="!tablesLoaded" class="d1-pad"><UiSkeleton :lines="2" :label="t('d1db.loadingSchema')" /></div>
           <div v-else-if="tables.length === 0" class="muted d1-pad">{{ t('d1db.noUserTables') }}</div>
           <div v-else class="d1-chips">
@@ -721,7 +721,7 @@ watch(activeCell, () => {
     <div v-else-if="tab === 'tables'" class="d1-main">
       <section class="card" style="padding: 12px">
         <div class="ch-h" style="margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between"><span class="t">{{ t('d1db.tab.tables') }}</span><UiIconButton icon="redo" :label="t('d1db.reload')" @click="loadSchema" /></div>
-        <UiErrorInline v-if="schemaError" :error="schemaError" :retry="loadSchema" />
+        <UiErrorInline v-if="schemaError" :error="schemaError" :retry="loadSchema" :title="t('d1db.schemaLoadFailed')" />
         <UiSkeleton v-else-if="!tablesLoaded && tables.length === 0" :lines="4" :label="t('d1db.loadingSchema')" />
         <div v-else-if="tables.length === 0" class="muted" style="font-size: 12.5px">{{ t('d1db.noUserTables') }}</div>
         <NuxtLink

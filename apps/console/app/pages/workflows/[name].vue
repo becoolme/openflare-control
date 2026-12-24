@@ -364,7 +364,7 @@ async function confirmTerminate() {
         </div>
       </div>
       <div v-if="instancesError" style="padding: 14px 16px">
-        <UiErrorState :error="instancesError" :retry="refreshInstances" />
+        <UiErrorState :error="instancesError" :retry="refreshInstances" :title="t('workflowDetail.instancesLoadFailed')" />
       </div>
       <table v-if="recent?.instances?.length" class="tbl">
         <thead><tr><th>{{ t('workflowDetail.instance') }}</th><th style="width: 140px">{{ t('common.status') }}</th><th style="width: 200px">{{ t('workflowDetail.lastSeen') }}</th></tr></thead>
