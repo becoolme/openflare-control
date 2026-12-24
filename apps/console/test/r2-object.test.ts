@@ -12,6 +12,7 @@ import {
   r2PrefixCrumbs,
   r2PrefixFromRoute,
   r2PrefixLocation,
+  r2ObjectViewerLocation,
   r2PreviewImageType,
   r2Previewable,
   r2RelativeName,
@@ -238,6 +239,21 @@ describe('R2 folder prefixes', () => {
       { label: 'b', prefix: 'a//b/' },
     ])
     expect(r2PrefixCrumbs('/')).toEqual([{ label: '∅', prefix: '/' }])
+  })
+
+  it('builds object viewer locations that keep the folder and key', () => {
+    expect(r2ObjectViewerLocation('b', '', 'a.txt')).toEqual({
+      path: '/r2/b/objects',
+      query: { key: 'a.txt' },
+    })
+    expect(r2ObjectViewerLocation('b', 'docs/', 'docs/a.txt')).toEqual({
+      path: '/r2/b/objects/docs',
+      query: { key: 'docs/a.txt' },
+    })
+    expect(r2ObjectViewerLocation('b', 'a//b/', 'a//b/x.txt')).toEqual({
+      path: '/r2/b/objects',
+      query: { prefix: 'a//b/', key: 'a//b/x.txt' },
+    })
   })
 
   it('strips only a leading prefix from names', () => {

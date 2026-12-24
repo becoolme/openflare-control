@@ -3,7 +3,7 @@ import { formatDate } from '~/utils/format'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { usePendingPurges } from '~/composables/usePendingPurges'
 import { useI18n } from '~/composables/useI18n'
-import { paramText } from '~/utils/routeParam'
+import { paramText, queryText } from '~/utils/routeParam'
 import {
   encodeObject,
   decodeObject,
@@ -15,6 +15,7 @@ import {
   r2PrefixCrumbs,
   r2PrefixFromRoute,
   r2PrefixLocation,
+  r2ObjectViewerLocation,
   r2Previewable,
   r2RelativeName,
   r2SafeDownloadContentType,
@@ -622,6 +623,7 @@ interface Viewing {
   blob?: Blob
 }
 const viewing = ref<Viewing | null>(null)
+const viewerObjectKey = computed(() => queryText(route.query.key))
 watch(viewing, (_, prev) => {
   if (prev?.imageUrl && prev.imageUrl !== viewing.value?.imageUrl)
     URL.revokeObjectURL(prev.imageUrl)
@@ -640,10 +642,55 @@ const viewHttpMeta = computed(() =>
     ([k, v]) => k !== 'contentType' && v !== undefined && v !== null && v !== ''
   )
 )
+function objectViewerLocation(key: string) {
+  return r2ObjectViewerLocation(bucket.value, prefixPath.value, key)
+}
+function clearViewerQuery() {
+  if (!Object.hasOwn(route.query, 'key')) return
+  const { key: _key, ...query } = route.query
+  if (typeof router.replace === 'function') void router.replace({ path: route.path, query })
+}
 function closeViewer() {
   viewSeq++
   viewing.value = null
+  clearViewerQuery()
 }
+function onObjectViewerClick(event: MouseEvent, key: string) {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+    return
+  // Start immediately; the link still updates the URL for reload and sharing,
+  // and the route watcher skips the duplicate request.
+  void viewObject(key)
+}
+function openObjectViewer(key: string) {
+  // Start the request before the URL update so the route watcher sees the
+  // open viewer and skips a duplicate fetch.
+  void viewObject(key)
+  if (viewerObjectKey.value !== key) void router.push(objectViewerLocation(key))
+}
+watch(
+  [activeCell, bucket, viewerObjectKey],
+  ([cell, currentBucket, key], previous) => {
+    const hadCell = Boolean(previous?.[0]) && Boolean(previous?.[1])
+    const contextChanged =
+      Boolean(previous) &&
+      hadCell &&
+      (previous[0] !== cell || previous[1] !== currentBucket)
+    if (contextChanged) {
+      if (viewing.value) closeViewer()
+      else clearViewerQuery()
+      return
+    }
+    if (!key) {
+      if (viewing.value) closeViewer()
+      return
+    }
+    if (!cell) return
+    if (viewing.value?.key === key) return
+    void viewObject(key)
+  },
+  { immediate: true }
+)
 async function viewObject(key: string) {
   const seq = ++viewSeq
   const cell = activeCell.value
@@ -1234,7 +1281,7 @@ function pickRowAction(key: string) {
     return
   }
   if (!row) return
-  if (key === 'view') void viewObject(row.key)
+  if (key === 'view') openObjectViewer(row.key)
   else if (key === 'download') void downloadKey(row)
   else if (key === 'copy') void copy(row.key)
   else if (key === 'copy-public' && publicDomains.value[0])
@@ -1475,8 +1522,12 @@ const publicObjectLinks = computed(() => {
                   @change="toggleSelected(o.key, ($event.target as HTMLInputElement).checked)"
               /></td>
               <td class="r2o-key"
-                ><a href="#" class="row-link" :title="o.key" @click.prevent="viewObject(o.key)"
-                  ><UiIcon name="file" :size="14" />{{ r2RelativeName(o.key, prefixPath) }}</a
+                ><NuxtLink
+                  class="row-link"
+                  :to="objectViewerLocation(o.key)"
+                  :title="o.key"
+                  @click="onObjectViewerClick($event, o.key)"
+                  ><UiIcon name="file" :size="14" />{{ r2RelativeName(o.key, prefixPath) }}</NuxtLink
                 ></td
               >
               <td class="num dim" style="text-align: right"

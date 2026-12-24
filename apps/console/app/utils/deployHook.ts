@@ -56,6 +56,7 @@ export function deployHookCurl(
   opts: { authorization?: boolean } = {}
 ): string {
   const url = origin ? `${origin.replace(/\/$/, '')}${path}` : path
+  // i18n-ignore: copyable curl syntax, not prose
   const auth = opts.authorization === false ? '' : ' -H "Authorization: Bearer YOUR_API_KEY"'
   return `curl -X POST${auth} "${url}"`
 }

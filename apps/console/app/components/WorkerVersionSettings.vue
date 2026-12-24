@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
 import type { ContainerDeclaration } from '~/utils/containers'
+import { randomUuid } from '~/utils/randomUuid'
 const props = defineProps<{
   cell: string
   team: string
@@ -72,6 +73,21 @@ const {
 )
 const date = computed(() => String(currentValue('compatibilityDate') ?? ''))
 const flags = computed(() => (currentValue('compatibilityFlags') ?? []) as string[])
+/** Stable keys by value and occurrence, so even duplicate flags (shown as a
+ *  validation error) keep their own row element when an earlier one is removed. */
+const flagKeys = new Map<string, string[]>()
+function flagOccurrence(flag: string, index: number): number {
+  let occurrence = 0
+  for (let i = 0; i < index; i++) if (flags.value[i] === flag) occurrence++
+  return occurrence
+}
+function flagKey(flag: string, index: number): string {
+  const occurrence = flagOccurrence(flag, index)
+  const keys = flagKeys.get(flag) ?? []
+  if (!keys[occurrence]) keys[occurrence] = randomUuid()
+  flagKeys.set(flag, keys)
+  return keys[occurrence]!
+}
 const selectedFlag = ref('')
 const filterFlags = ref('')
 const visibleFlags = computed(() =>
@@ -124,6 +140,15 @@ function addFlag() {
   filterFlags.value = ''
 }
 function removeFlag(index: number) {
+  const removed = flags.value[index]
+  if (removed !== undefined) {
+    const keys = flagKeys.get(removed)
+    const occurrence = flagOccurrence(removed, index)
+    if (keys) {
+      keys.splice(occurrence, 1)
+      if (!keys.length) flagKeys.delete(removed)
+    }
+  }
   edits.value = { ...edits.value, compatibilityFlags: flags.value.filter((_, i) => i !== index) }
 }
 const configuredLimits = computed(() => currentValue('quotas') as Record<string, number> | null)
@@ -568,7 +593,11 @@ function addBinding() {
             class="flag-editor"
             :aria-label="t('workerVersionSettings.field.compatibilityFlags')"
           >
-            <div v-for="(flag, index) in flags" :key="index" class="binding-row vs-row">
+            <div
+              v-for="(flag, index) in flags"
+              :key="flagKey(flag, index)"
+              class="binding-row vs-row"
+            >
               <code>{{ flag }}</code><UiButton
                 size="sm"
                 type="button"

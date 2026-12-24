@@ -105,7 +105,7 @@ async function submitDelete() {
           <input v-model="query" type="search" :placeholder="t('kv.filterPlaceholder')" :aria-label="t('kv.filterAria')" style="background: none; border: none; outline: none; color: inherit; font: inherit; width: 100%; padding: 7px 0" />
         </div>
         <div style="flex: 1"></div>
-        <span v-if="data && !cellResolving" class="muted" style="font-size: 12.5px">{{ filtered.length }} of {{ items.length }}</span>
+        <span v-if="data && !cellResolving" class="muted" style="font-size: 12.5px">{{ t('kv.filteredCount', { filtered: filtered.length, total: items.length }) }}</span>
       </div>
       <table class="tbl">
         <thead><tr><th>{{ t('kv.table.namespace') }}</th><th>{{ t('common.team') }}</th><th></th></tr></thead>

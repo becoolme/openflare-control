@@ -4,7 +4,7 @@ import { usePendingPurges } from '~/composables/usePendingPurges'
 import { useI18n } from '~/composables/useI18n'
 import { useCopy } from '~/composables/useCopy'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
-import { paramText } from '~/utils/routeParam'
+import { paramText, queryText } from '~/utils/routeParam'
 import { statusLabel } from '~/utils/statusLabel'
 /** Real KV namespace detail: keys are listed/read/written/deleted through
  *  cell ops (KV_LIST/KV_GET/KV_PUT/KV_DELETE/KV_BULK_*). Ops execute on the
@@ -253,6 +253,7 @@ interface Viewing {
   expiresAtMs?: number
 }
 const viewing = ref<Viewing | null>(null)
+const viewerKey = computed(() => queryText(route.query.key))
 let viewSeq = 0
 function base64ToBytes(value: string) {
   const raw = atob(value)
@@ -288,7 +289,7 @@ async function viewKey(key: string) {
   }
   const result = op.result as { found?: boolean; value?: string; valueBase64?: string; metadata?: unknown; expiresAtMs?: number }
   if (result?.found === false) {
-    viewing.value = null
+    closeViewer()
     toasts.err(t('kvDetail.keyNoLongerExists', { key }))
     removeLocally([key])
     return
@@ -328,9 +329,25 @@ function editBlockReason(text: string | null, bytes: Uint8Array) {
     return t('kvDetail.editBlocked.roundTrip')
   return null
 }
+function viewerLocation(key: string) {
+  return { path: route.path, query: { ...route.query, key } }
+}
+function clearViewerQuery() {
+  if (!Object.hasOwn(route.query, 'key')) return
+  const { key: _key, ...query } = route.query
+  if (typeof router.replace === 'function') void router.replace({ path: route.path, query })
+}
 function closeViewer() {
   viewSeq++
   viewing.value = null
+  clearViewerQuery()
+}
+function onKeyLinkClick(event: MouseEvent, key: string) {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+    return
+  // Start immediately; the link still updates the URL for reload and sharing,
+  // and the route watcher skips the duplicate request.
+  void viewKey(key)
 }
 /** valid JSON objects/arrays render pretty-printed; copy keeps the raw text */
 const prettyJson = computed(() => {
@@ -342,9 +359,9 @@ const prettyJson = computed(() => {
     return null
   }
 })
-async function copyText(text: string, what: string) {
+async function copyText(text: string, base64 = false) {
   await copy(text, {
-    success: t(what === 'value' ? 'kvDetail.valueCopied' : 'kvDetail.base64Copied'),
+    success: t(base64 ? 'kvDetail.base64Copied' : 'kvDetail.valueCopied'),
   })
 }
 function downloadValue() {
@@ -654,11 +671,11 @@ function toggleOps(event: Event) {
   if (opsOpen.value) void loadOps()
 }
 
-/* dialogs bound to the previous namespace/cell must not act on the new one */
+/* dialogs bound to the previous namespace/cell must not act on the new one;
+ * the viewer's ?key= watcher below also closes its dialog and query. */
 watch([activeCell, nsId], () => {
   recentOps.value = []
   if (opsOpen.value) void loadOps()
-  closeViewer()
   editorOpen.value = false
   bulkMode.value = null
   confirmBulkDelete.value = false
@@ -667,6 +684,28 @@ watch([activeCell, nsId], () => {
   confirmSelected.value = false
   confirmNsDelete.value = false
 })
+/* The open key lives in `?key=` so it can be shared and reloaded. */
+watch(
+  [activeCell, nsId, viewerKey],
+  ([cell, namespace, key], previous) => {
+    const hadCell = Boolean(previous?.[0])
+    const contextChanged =
+      Boolean(previous) && hadCell && (previous[0] !== cell || previous[1] !== namespace)
+    if (contextChanged) {
+      if (viewing.value) closeViewer()
+      else clearViewerQuery()
+      return
+    }
+    if (!key) {
+      if (viewing.value) closeViewer()
+      return
+    }
+    if (!cell) return
+    if (viewing.value?.key === key) return
+    void viewKey(key)
+  },
+  { immediate: true }
+)
 </script>
 
 <template><div class="wrap pg-kv" style="display: flex; flex-direction: column; gap: 18px">
@@ -732,7 +771,7 @@ watch([activeCell, nsId], () => {
           </template>
           <tr v-for="k in keys" :key="k.name">
             <td><input type="checkbox" :aria-label="t('kvDetail.selectKey', { key: k.name })" :checked="selected.includes(k.name)" @change="toggleKey(k.name, ($event.target as HTMLInputElement).checked)" /></td>
-            <td class="kv-key-cell"><a href="#" class="row-link" @click.prevent="viewKey(k.name)">{{ k.name }}</a></td>
+            <td class="kv-key-cell"><NuxtLink class="row-link" :to="viewerLocation(k.name)" @click="onKeyLinkClick($event, k.name)">{{ k.name }}</NuxtLink></td>
             <td><span v-if="formatMetadata(k.metadata)" class="mt" :title="formatMetadata(k.metadata)!">{{ formatMetadata(k.metadata) }}</span><span v-else class="dim">—</span></td>
             <td class="sm">{{ formatExpiration(k.expiration) }}</td>
             <td style="text-align: right">
@@ -799,9 +838,9 @@ watch([activeCell, nsId], () => {
         <div class="dlg-acts" style="flex-wrap: wrap">
           <UiButton v-if="viewing.state === 'stalled' || viewing.state === 'error'" variant="secondary" @click="viewKey(viewing.key)">{{ t('common.retry') }}</UiButton>
           <template v-if="viewing.state === 'ready'">
-            <UiButton v-if="viewing.text !== null" variant="secondary" @click="copyText(viewing.text!, 'value')"><UiIcon name="copy" :size="13" />{{ t('kvDetail.viewer.copyValue') }}</UiButton>
+            <UiButton v-if="viewing.text !== null" variant="secondary" @click="copyText(viewing.text!)"><UiIcon name="copy" :size="13" />{{ t('kvDetail.viewer.copyValue') }}</UiButton>
             <template v-else>
-              <UiButton variant="secondary" @click="copyText(viewing.base64!, 'base64 value')"><UiIcon name="copy" :size="13" />{{ t('kvDetail.viewer.copyBase64') }}</UiButton>
+              <UiButton variant="secondary" @click="copyText(viewing.base64!, true)"><UiIcon name="copy" :size="13" />{{ t('kvDetail.viewer.copyBase64') }}</UiButton>
               <UiButton variant="secondary" @click="downloadValue"><UiIcon name="download" :size="13" />{{ t('common.download') }}</UiButton>
             </template>
             <UiButton v-if="viewing.text !== null" variant="secondary" :disabled="!!viewing.editBlocked" :title="viewing.editBlocked ?? undefined" @click="openEdit">{{ t('common.edit') }}</UiButton>

@@ -76,6 +76,49 @@ describe('WorkerVersionSettings deep link', () => {
     wrapper.unmount()
   })
 
+  it('keeps the remaining flag element focused after removing an earlier flag', async () => {
+    const policy = {
+      workerdVersion: '1.0',
+      maxDate: '2030-01-01',
+      maxFlags: 10,
+      flags: ['first_flag', 'second_flag'],
+      conflicts: [],
+    }
+    vi.stubGlobal('useAsyncData', () => ({
+      data: ref(policy),
+      pending: ref(false),
+      error: ref(null),
+      refresh: vi.fn(),
+    }))
+    const edits = ref({ compatibilityFlags: ['first_flag', 'second_flag'] })
+    const wrapper = mount(WorkerVersionSettings, {
+      attachTo: document.body,
+      props: {
+        cell: 'local',
+        team: 'team-1',
+        worker: 'shop',
+        workerId: 'team-1:shop',
+        current: { compatibilityFlags: ['first_flag', 'second_flag'] },
+        modelValue: edits.value,
+        'onUpdate:modelValue': (value: typeof edits.value) => (edits.value = value),
+        invalid: false,
+        initialField: 'compatibilityFlags',
+      },
+      global: { stubs },
+    })
+    await flushPromises()
+    const removeFirst = wrapper.get('button[aria-label="Remove first_flag"]')
+    const second = wrapper.get('button[aria-label="Remove second_flag"]')
+      .element as HTMLButtonElement
+    second.focus()
+    await removeFirst.trigger('click')
+    await flushPromises()
+    expect(edits.value.compatibilityFlags).toEqual(['second_flag'])
+    expect(second.isConnected).toBe(true)
+    expect(document.activeElement).toBe(second)
+    wrapper.unmount()
+  })
+
   it('stays collapsed on the default field without a deep link', async () => {
     const wrapper = mountSettings()
     await flushPromises()

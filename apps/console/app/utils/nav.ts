@@ -99,6 +99,7 @@ export function crumbDisplayLabel(crumb: Crumb, translate: (key: string) => stri
 /** Side navigation. Every entry links to a real page — an entry whose
  *  page does not exist yet does not exist here either. Counts are loaded
  *  live by the SideNav component, not hardcoded here. */
+// i18n-ignore: stable metadata only; navigation rendering uses nav.* catalog keys
 export const NAV_GROUPS: readonly NavGroup[] = [
   {
     items: [
@@ -161,6 +162,7 @@ export const NAV_FOOTER: readonly NavItem[] = [
 
 /** Second level under Settings: listed beneath it while Settings or one of
  *  these pages is open, folded away otherwise. */
+// i18n-ignore: stable metadata only; navigation rendering uses nav.* catalog keys
 export const NAV_SETTINGS: readonly NavItem[] = [
   { key: 'Users', label: 'Users', to: '/users' },
   { key: 'Cells', label: 'Cells', to: '/cells' },

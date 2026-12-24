@@ -1,6 +1,7 @@
 /** Client-side presentation helpers for cross-cell standalone-container
- * migrations. Pure (no Nuxt/runtime imports) so the migration console tests
- * exercise the same state and endpoint rules the component renders. */
+ * migrations, shared so the migration console tests exercise the same state
+ * and endpoint rules the component renders. */
+import { translate } from '~/composables/useI18n'
 import type {
   ContainerMigration,
   ContainerMigrationStep,
@@ -56,29 +57,8 @@ export function migrationStateLabel(
   state: ContainerMigrationState,
   t?: MigrationMessageTranslator
 ): string {
-  if (t) return t(`containerMigration.state.${state}`)
-  switch (state) {
-    case 'planned':
-      return 'Planned'
-    case 'quiescing':
-      return 'Quiescing source'
-    case 'moving-data':
-      return 'Moving data'
-    case 'deploying':
-      return 'Deploying target'
-    case 'verifying':
-      return 'Verifying target'
-    case 'awaiting-cutover':
-      return 'Awaiting cutover'
-    case 'cutover':
-      return 'Cutting over'
-    case 'done':
-      return 'Done'
-    case 'rolling-back':
-      return 'Rolling back'
-    case 'rolled-back':
-      return 'Rolled back'
-  }
+  const english: MigrationMessageTranslator = (key, params) => translate('en', key, params)
+  return (t ?? english)(`containerMigration.state.${state}`)
 }
 
 export function migrationStateTone(

@@ -6,6 +6,7 @@
  * at the CLI. The packer itself lives in `buildContext.ts`; the XHR transport
  * that reports progress lives in `composables/useAppUpload.ts`.
  */
+import { translate } from '~/composables/useI18n'
 import type { BuildContextFileInput } from './buildContext'
 import { formatBytes } from './format'
 
@@ -70,15 +71,11 @@ export function buildContextOversizeMessage(
   cliCommand: string,
   t?: (key: string, params?: Record<string, string | number>) => string
 ): string {
-  if (t)
-    return t('appUpload.oversize', {
-      size: formatBytes(bytes),
-      limit: formatBytes(maxBytes),
-      command: cliCommand,
-    })
-  return (
-    `This project packs to ${formatBytes(bytes)}, over the ${formatBytes(maxBytes)} upload limit. ` +
-    `Nothing was uploaded. Remove large files (the packed size counts files after .dockerignore), ` +
-    `or run \`${cliCommand}\` from a terminal to deploy a larger project.`
-  )
+  const english = (key: string, params?: Record<string, string | number>) =>
+    translate('en', key, params)
+  return (t ?? english)('appUpload.oversize', {
+    size: formatBytes(bytes),
+    limit: formatBytes(maxBytes),
+    command: cliCommand,
+  })
 }

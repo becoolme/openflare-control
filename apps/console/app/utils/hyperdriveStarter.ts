@@ -26,6 +26,7 @@ export function hyperdriveWranglerToml(configName: string, binding: string): str
  *  credentials, so the isolate never needs a password. */
 export function hyperdriveStarterSource(binding: string): string {
   if (!JS_IDENTIFIER.test(binding))
+    // i18n-ignore: internal invariant; generated binding names are validated before this point
     throw new Error(`binding name ${binding} is not a JS identifier`)
   return `import { connect } from 'cloudflare:sockets'
 

@@ -1,3 +1,5 @@
+import { translate } from '~/composables/useI18n'
+
 export type HyperdriveParamIssue =
   | { kind: 'unsupportedParam'; key: string }
   | { kind: 'duplicateParam'; key: string }
@@ -141,26 +143,21 @@ export type HyperdriveMessageTranslator = (
   params?: Record<string, string | number>
 ) => string
 
+const english: HyperdriveMessageTranslator = (key, params) => translate('en', key, params)
+
 /** Localized text of one connection-parameter issue. */
 export function hyperdriveParamIssueText(
   issue: HyperdriveParamIssue,
   t?: HyperdriveMessageTranslator
 ): string {
+  const tr = t ?? english
   if (issue.kind === 'unsupportedParam')
-    return t
-      ? t('hyperdriveConnection.paramIssue.unsupported', { key: issue.key })
-      : `"${issue.key}" is not supported — the runtime applies sslmode and sslrootcert only`
+    return tr('hyperdriveConnection.paramIssue.unsupported', { key: issue.key })
   if (issue.kind === 'duplicateParam')
-    return t
-      ? t('hyperdriveConnection.paramIssue.duplicate', { key: issue.key })
-      : `"${issue.key}" appears twice — a TLS posture must be unambiguous`
+    return tr('hyperdriveConnection.paramIssue.duplicate', { key: issue.key })
   if (issue.kind === 'invalidSslmode')
-    return t
-      ? t('hyperdriveConnection.paramIssue.invalidSslmode', { value: issue.value })
-      : `sslmode "${issue.value}" is invalid — expected disable, allow, prefer, require, verify-ca or verify-full`
-  return t
-    ? t('hyperdriveConnection.paramIssue.invalidSslrootcert')
-    : 'sslrootcert must be percent-encoded PEM certificate content, not a file path'
+    return tr('hyperdriveConnection.paramIssue.invalidSslmode', { value: issue.value })
+  return tr('hyperdriveConnection.paramIssue.invalidSslrootcert')
 }
 
 export function userinfoEncodingProblem(
@@ -169,12 +166,10 @@ export function userinfoEncodingProblem(
 ): string | null {
   const problem = userinfoEncodingProblemDetails(raw)
   if (!problem) return null
-  if (t)
-    return t('hyperdriveConnection.error.userinfoEncoding', {
-      chars: problem.characters.join(' '),
-      fixes: problem.fixes,
-    })
-  return `The username or password contains ${problem.characters.join(' ')} unencoded — percent-encode it in the URL (${problem.fixes}), or leave the credentials out of the URL and use the Username/Password fields`
+  return (t ?? english)('hyperdriveConnection.error.userinfoEncoding', {
+    chars: problem.characters.join(' '),
+    fixes: problem.fixes,
+  })
 }
 
 export interface HyperdriveOriginSummary {

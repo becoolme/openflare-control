@@ -97,11 +97,12 @@ localized consequence copy instead.
 
 ## Hard-coded copy baseline
 
-`scripts/check-console-i18n.mjs` also scans console templates for user-visible
-English copy and enforces `scripts/console-i18n-baseline.json` as a shrink-only
-ratchet. Counts are per file; files absent from the baseline have zero
-tolerance. lint-staged checks staged `.vue` files against their own entries,
-and the CI quality lane scans the whole console.
+`scripts/check-console-i18n.mjs` also scans console templates and
+`apps/console/app/utils/**/*.ts` modules for user-visible English copy, and
+enforces `scripts/console-i18n-baseline.json` as a shrink-only ratchet. Counts
+are per file; files absent from the baseline have zero tolerance. lint-staged
+checks staged `.vue` and utility `.ts` files against their own entries, and
+the CI quality lane scans the whole console.
 
 When migrating copy out of a file, regenerate the baseline in the same commit
 with:
@@ -112,8 +113,11 @@ pnpm update:console-i18n
 
 Do not raise a count or add an entry for a new file. If a short protocol or
 format sample is intentionally untranslated, put an adjacent
-`<!-- i18n-ignore: <reason> -->` comment by it and regenerate the baseline if
-the file's count changes.
+`<!-- i18n-ignore: <reason> -->` comment by it in a template (or a
+`// i18n-ignore: <reason>` comment in a utility module) and regenerate the
+baseline if the file's count changes. In a utility module, the comment may
+instead sit on a constant declaration when every nested literal is technical
+data rather than user-facing prose.
 
 ## Translating more pages
 

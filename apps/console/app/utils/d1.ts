@@ -5,10 +5,17 @@ import {
   consoleApi,
   waitForOp,
 } from '../composables/useConsoleApi'
-import type { InterpolationParams } from '../composables/useI18n'
-import { activeLocale, translate, translatePlural } from '../composables/useI18n'
+import {
+  activeLocale,
+  translate,
+  translatePlural,
+  type InterpolationParams,
+} from '../composables/useI18n'
 
 type Translate = (key: string, params?: InterpolationParams) => string
+
+const english: Translate = (key, params) => translate('en', key, params)
+const translator = (t?: Translate): Translate => t ?? english
 
 export type D1Row = Record<string, unknown>
 
@@ -248,28 +255,11 @@ export function newD1SubmissionKey(): string {
 
 /** Human message for a query op that did not finish DONE. */
 export function opFailure(op: D1OpResult, translate?: Translate): string {
-  if (op.outcomeUnknown) {
-    return (
-      translate?.('d1db.opOutcomeUnknown', { opId: op.id ?? '' }) ??
-      `submitted but the outcome is unknown (op ${op.id ?? '?'}) — do not resend; check the operation before retrying`
-    )
-  }
-  if (op.status === 'PENDING') {
-    return (
-      translate?.('d1db.opPending') ??
-      'query op is still PENDING — no cell is connected to execute it'
-    )
-  }
-  if (op.status === 'EXPIRED') {
-    return (
-      op.error ??
-      translate?.('d1db.opExpired') ??
-      'query op EXPIRED before the cell received it — nothing was executed; resend to retry'
-    )
-  }
-  return (
-    op.error ?? (translate ? translate('d1db.opStatus', { status: op.status }) : `op ${op.status}`)
-  )
+  const tr = translator(translate)
+  if (op.outcomeUnknown) return tr('d1db.opOutcomeUnknown', { opId: op.id ?? '?' })
+  if (op.status === 'PENDING') return tr('d1db.opPending')
+  if (op.status === 'EXPIRED') return op.error ?? tr('d1db.opExpired')
+  return op.error ?? tr('d1db.opStatus', { status: op.status })
 }
 
 /** True for the plane's 409 `OF_D1_OPS_PENDING`: a D1 write op (migrations,

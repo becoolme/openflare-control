@@ -8,6 +8,7 @@
  * sending anything, uploads with progress, starts the build, and renders the
  * build's stage logs while it runs.
  */
+import { onBeforeUnmount, onMounted } from 'vue'
 import GitStageLogs from '~/components/GitStageLogs.vue'
 import AppUploadDropZone from '~/components/AppUploadDropZone.vue'
 import AppBuildDetection from '~/components/AppBuildDetection.vue'
@@ -49,6 +50,7 @@ import I18nText from '~/components/I18nText.vue'
 import { useI18n } from '~/composables/useI18n'
 
 const { t, plural } = useI18n()
+const { copy } = useCopy()
 
 function oversizeMessage(bytes: number, maxBytes: number): string {
   return buildContextOversizeMessage(bytes, maxBytes, cliCommand.value, t)
@@ -562,6 +564,23 @@ const secretLabel = computed(
       @files="onFiles"
     />
 
+    <p v-if="!result" class="csf-hint" data-upload-cli-fallback>
+      <I18nText keypath="appUpload.cliHint">
+        <template #command
+          ><span class="mono" data-upload-command>{{ cliCommand }}</span></template
+        >
+      </I18nText>
+      <UiButton
+        variant="secondary"
+        size="sm"
+        type="button"
+        style="margin-left: 8px"
+        data-upload-copy-cli
+        @click="copy(cliCommand)"
+        >{{ t('common.copy') }}</UiButton
+      >
+    </p>
+
     <p v-if="packing" class="muted" data-upload-packing style="font-size: 13px; margin: 0">
       {{ t('appUpload.packing') }}
     </p>
@@ -760,13 +779,6 @@ const secretLabel = computed(
           }}
         </UiButton>
       </div>
-      <p class="csf-hint">
-        <I18nText keypath="appUpload.cliHint">
-          <template #command
-            ><span class="mono">{{ cliCommand }}</span></template
-          >
-        </I18nText>
-      </p>
     </template>
 
     <section v-if="result" class="aup-result" data-upload-result>

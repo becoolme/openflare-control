@@ -1,3 +1,4 @@
+import { translate } from '~/composables/useI18n'
 import { formatDate } from './format'
 import type {
   GitConnectionCreateInput,
@@ -171,28 +172,26 @@ export function validateGitConnectionDraftFields(
   mode: 'create' | 'edit',
   t?: GitMessageTranslator
 ): Partial<Record<GitConnectionValidationField, string>> {
-  const msg = (key: string, fallback: string) => (t ? t(key) : fallback)
+  const english = (key: string) => translate('en', key)
+  const msg = (key: string) => (t ?? english)(key)
   const errors: Partial<Record<GitConnectionValidationField, string>> = {}
   if (!['gitlab', 'gitea'].includes(draft.provider))
-    errors.provider = msg('gitConnectionValidation.invalidProvider', 'Invalid provider.')
+    errors.provider = msg('gitConnectionValidation.invalidProvider')
   const displayName = draft.displayName.trim()
   if (displayName.length === 0 || displayName.length > 100 || hasControlCharacters(displayName))
-    errors.displayName = msg('gitConnectionValidation.invalidDisplayName', 'Invalid display name.')
+    errors.displayName = msg('gitConnectionValidation.invalidDisplayName')
   if (!isValidGitForgeBaseUrl(draft.baseUrl.trim()))
-    errors.baseUrl = msg('gitConnectionValidation.invalidBaseUrl', 'Invalid base URL.')
+    errors.baseUrl = msg('gitConnectionValidation.invalidBaseUrl')
   const accessToken = draft.accessToken.trim()
-  const invalidToken = msg('gitConnectionValidation.invalidAccessToken', 'Invalid access token.')
+  const invalidToken = msg('gitConnectionValidation.invalidAccessToken')
   if (mode === 'create' && !validGitAccessToken(accessToken)) errors.accessToken = invalidToken
   if (mode === 'edit' && accessToken && !validGitAccessToken(accessToken))
     errors.accessToken = invalidToken
   const tokenUsername = draft.tokenUsername.trim()
   if (tokenUsername && !validGitTokenUsername(tokenUsername))
-    errors.tokenUsername = msg(
-      'gitConnectionValidation.invalidTokenUsername',
-      'Invalid token username.'
-    )
+    errors.tokenUsername = msg('gitConnectionValidation.invalidTokenUsername')
   if (!['ACTIVE', 'SUSPENDED', 'REMOVED'].includes(draft.status))
-    errors.status = msg('gitValidation.invalidStatus', 'Invalid status.')
+    errors.status = msg('gitValidation.invalidStatus')
   return errors
 }
 

@@ -83,7 +83,8 @@ async function refresh() {
 const teamName = (id: string | null) =>
   id === null ? t('alerts.platform') : (teams.value.find((t) => t.teamId === id)?.name || id)
 const ruleById = computed(() => new Map(rules.value.map((r) => [`user:${r.ruleId}`, r])))
-const ruleLabel = (a: MetricAlert) => alertRuleLabel(a, ruleById.value.get(a.rule)?.name)
+const ruleLabel = (a: MetricAlert) =>
+  alertRuleLabel(a, ruleById.value.get(a.rule)?.name, translate)
 
 /* ---------- create/edit form ---------- */
 const showForm = ref(false)
@@ -449,8 +450,8 @@ const matchText = (rule: AlertRule) =>
               <div v-if="a.teamId" class="al-sub">{{ teamName(a.teamId) }}</div>
             </td>
             <td class="sm mono subj">{{ a.subject }}</td>
-            <td class="sm mono" style="white-space: nowrap">{{ alertValue(a) || '—' }}</td>
-            <td class="al-sub" style="white-space: nowrap" :title="formatDate(a.startedAt)">{{ sinceLabel(a.startedAt) }}</td>
+            <td class="sm mono" style="white-space: nowrap">{{ alertValue(a, translate) || '—' }}</td>
+            <td class="al-sub" style="white-space: nowrap" :title="formatDate(a.startedAt)">{{ sinceLabel(a.startedAt, Date.now(), translate) }}</td>
           </tr>
         </tbody>
       </table>
