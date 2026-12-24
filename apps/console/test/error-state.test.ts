@@ -9,6 +9,7 @@ import {
   CONSOLE_ERROR_CODE_KEYS,
   consoleErrorDetailText,
   consoleErrorSummaryKey,
+  consoleErrorUsesServerMessage,
   normalizeConsoleError,
 } from '~/utils/consoleError'
 
@@ -37,6 +38,39 @@ describe('console error description', () => {
     expect(consoleErrorSummaryKey(normalizeConsoleError(new ConsoleApiError(502, 'no'))!)).toBe(
       'errorState.server'
     )
+  })
+
+  it('uses the server message for unmapped validation and state errors', () => {
+    const notEmpty = normalizeConsoleError(
+      new ConsoleApiError(
+        409,
+        'project has environments; delete them first',
+        'OF_PROJECT_NOT_EMPTY'
+      )
+    )!
+    expect(consoleErrorUsesServerMessage(notEmpty)).toBe(true)
+    const invalid = normalizeConsoleError(new ConsoleApiError(422, 'name must be a DNS label'))!
+    expect(consoleErrorUsesServerMessage(invalid)).toBe(true)
+    const badRequest = normalizeConsoleError(new ConsoleApiError(400, 'bucket name is invalid'))!
+    expect(consoleErrorUsesServerMessage(badRequest)).toBe(true)
+    // Mapped codes, concurrency conflicts and non-validation statuses stay localized.
+    const mapped = normalizeConsoleError(
+      new ConsoleApiError(409, 'Cell edge-1 is draining', 'OF_CELL_DRAINING')
+    )!
+    expect(consoleErrorUsesServerMessage(mapped)).toBe(false)
+    const revision = normalizeConsoleError(
+      new ConsoleApiError(409, 'row revision 3 does not match', 'OF_CONFLICT')
+    )!
+    expect(consoleErrorUsesServerMessage(revision)).toBe(false)
+    expect(
+      consoleErrorUsesServerMessage(normalizeConsoleError(new ConsoleApiError(412, 'etag'))!)
+    ).toBe(false)
+    expect(
+      consoleErrorUsesServerMessage(normalizeConsoleError(new ConsoleApiError(500, 'boom'))!)
+    ).toBe(false)
+    expect(
+      consoleErrorUsesServerMessage(normalizeConsoleError(new ConsoleApiError(409, ''))!)
+    ).toBe(false)
   })
 
   it('prefers a known server error code over the status fallback', () => {
@@ -148,6 +182,24 @@ describe('UiErrorState', () => {
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining('\u7248\u672c\u51b2\u7a81'))
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining('errorId: err_cn'))
     expect(wrapper.get('[data-error-copy]').text()).toBe('\u5df2\u590d\u5236')
+  })
+
+  it('shows an unmapped conflict message as the summary and keeps Details', () => {
+    const wrapper = mount(ErrorState, {
+      props: {
+        error: new ConsoleApiError(
+          409,
+          'environment still has workers; delete them first',
+          'OF_ENVIRONMENT_NOT_EMPTY',
+          'err_2'
+        ),
+      },
+    })
+    expect(wrapper.get('.error-state-summary').text()).toBe(
+      'environment still has workers; delete them first'
+    )
+    expect(wrapper.text()).not.toContain('Someone else changed this')
+    expect(wrapper.get('details pre').text()).toContain('code: OF_ENVIRONMENT_NOT_EMPTY')
   })
 
   it('shows a plain message directly instead of hiding it behind Details', () => {

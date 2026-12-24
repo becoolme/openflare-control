@@ -4,6 +4,7 @@ import { useI18n } from '~/composables/useI18n'
 import {
   consoleErrorDetailText,
   consoleErrorSummaryKey,
+  consoleErrorUsesServerMessage,
   isPlainConsoleError,
   normalizeConsoleError,
 } from '~/utils/consoleError'
@@ -34,6 +35,7 @@ const plain = computed(() => (info.value ? isPlainConsoleError(info.value) : fal
 const summary = computed(() => {
   if (!info.value) return ''
   if (plain.value) return info.value.rawMessage || t('errorState.generic')
+  if (consoleErrorUsesServerMessage(info.value)) return info.value.rawMessage
   return t(consoleErrorSummaryKey(info.value))
 })
 const detail = computed(() => (info.value ? consoleErrorDetailText(info.value) : ''))

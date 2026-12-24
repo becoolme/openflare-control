@@ -11,6 +11,8 @@ export interface NormalizedConsoleError {
 
 /** Map stable plane error codes to localized, actionable copy. */
 export const CONSOLE_ERROR_CODE_KEYS: Readonly<Record<string, string>> = {
+  OF_CONFLICT: 'errorState.conflict',
+  OF_WORKER_VARS_REVISION_CONFLICT: 'errorState.conflict',
   OF_FEATURE_UNAVAILABLE: 'errorState.code.featureUnavailable',
   OF_FEATURE_DISABLED: 'errorState.code.featureDisabled',
   OF_FEATURE_CONFLICT: 'errorState.code.featureConflict',
@@ -126,6 +128,16 @@ function isNetworkError(info: NormalizedConsoleError): boolean {
 export function isPlainConsoleError(info: NormalizedConsoleError): boolean {
   const hasMetadata = info.status !== undefined || Boolean(info.code) || Boolean(info.errorId)
   return !hasMetadata && !isNetworkError(info)
+}
+
+/** Validation and state errors (400/409/422) without a mapped code carry the
+ *  server's own actionable text, e.g. "name already exists" or "project is not
+ *  empty". Show that text as the summary instead of a generic localized line;
+ *  412 stays a concurrency conflict and 5xx/401/403/network stay localized. */
+export function consoleErrorUsesServerMessage(info: NormalizedConsoleError): boolean {
+  if (!info.rawMessage) return false
+  if (info.code && CONSOLE_ERROR_CODE_KEYS[info.code]) return false
+  return info.status === 400 || info.status === 409 || info.status === 422
 }
 
 /** Catalog key for the localized, actionable summary shown above Details. */
