@@ -1,8 +1,12 @@
-import type { DoPlacementStore } from '~/types/generated/plane-openapi.v1'
-
 export interface CellPublicTcpCapability {
   address: string
   portRange: [number, number]
+}
+
+export interface CellDoPlacementStore {
+  fingerprint: string
+  snapshotsEnabled: boolean
+  walEnabled: boolean
 }
 
 export interface CellInfo {
@@ -10,9 +14,12 @@ export interface CellInfo {
   clusterId: string
   revision: number
   /** Mostly boolean feature bits; public TCP and the DO placement store are structured; storageDomain is a string. */
-  capabilities: Record<string, boolean | string | CellPublicTcpCapability | DoPlacementStore> | null
+  capabilities: Record<
+    string,
+    boolean | string | CellPublicTcpCapability | CellDoPlacementStore
+  > | null
   /** Durable Object placement-store descriptor; null for local placement or no report. */
-  doPlacementStore: DoPlacementStore | null
+  doPlacementStore: CellDoPlacementStore | null
   /** Last successful authenticated desired-state poll; null before the first. */
   lastPollAt: string | null
   /** Report liveness; lastHeartbeatAt is the newest report sample time or null. */
