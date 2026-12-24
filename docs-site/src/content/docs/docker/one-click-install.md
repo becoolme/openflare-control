@@ -25,7 +25,31 @@ The installer asset is attached only to **stable** releases (tags of the form `v
 
 ## Step 1: download the installer and verify it
 
-Each stable release carries `install.sh` with `install.sh.sha256` and a Sigstore bundle (`install.sh.sigstore.json`), plus `image-digests.txt` (also Sigstore-signed), the `ofctl` operator CLI (with `.sha256` and `.sigstore.json`), and the small `install` bootstrap (with `.sha256` and `.sigstore.json`). The installer is self-contained and built for exactly that release tag. It will only install the release it was built for. The verified bootstrap path — `curl -fsSL https://github.com/becoolme/openflare-control/releases/latest/download/install | sh` — resolves the release, verifies `ofctl`, installs it to `/usr/local/bin/ofctl`, and runs `ofctl install`; `bash install.sh` (this page) remains the direct path.
+Each stable release carries `install.sh` with `install.sh.sha256` and a Sigstore bundle (`install.sh.sigstore.json`), plus `image-digests.txt` (also Sigstore-signed), the `ofctl` operator CLI (with `.sha256` and `.sigstore.json`), and the small `install` bootstrap (with `.sha256` and `.sigstore.json`). The installer is self-contained and built for exactly that release tag. It will only install the release it was built for.
+
+The bootstrap one-liner resolves the release, verifies `ofctl`, installs it to `/usr/local/bin/ofctl`, and runs `ofctl install`:
+
+```sh
+curl -fsSL https://github.com/becoolme/openflare-control/releases/latest/download/install | sudo -E sh
+```
+
+Run it through `sudo -E`: the bootstrap needs root to write `/usr/local/bin/ofctl` and `ofctl install` requires root, and `-E` preserves exported variables such as the Cloudflare API tokens. The bootstrap installs `ofctl` to `/usr/local/bin/ofctl` by default; set `OPENFLARE_OFCTL_INSTALL_DIR` (exported so `sudo -E` keeps it) to choose another destination directory.
+
+Like the `curl | sh` form below, this one-liner is trust-on-first-use (TOFU) for the bootstrap script itself: it executes over TLS to GitHub before any signature check can run, because the verification logic is part of the payload being executed, and `latest` moves as new releases publish. Once running, the bootstrap verifies the downloaded `ofctl` (sha256 plus its sigstore bundle with a pin-verified cosign and the exact release-workflow identity) before installing it. For the verified path, pin a tag, download the bootstrap with its checksum and signature assets, verify both before execution, and only then run it:
+
+```sh
+tag=vX.Y.Z
+base="https://github.com/becoolme/openflare-control/releases/download/$tag"
+curl -fsSLO "$base/install" "$base/install.sha256" "$base/install.sigstore.json"
+sha256sum -c install.sha256
+cosign verify-blob --bundle install.sigstore.json \
+  --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  install
+OPENFLARE_VERSION=$tag sudo -E sh install
+```
+
+Use a `cosign` obtained independently of the bootstrap script: the sha256 check proves transport integrity against the published checksum, and the sigstore check proves the release workflow signed these exact bytes. `bash install.sh` (this page) remains the direct path. See the [operator CLI reference](/reference/ofctl/) for the bootstrap environment invariants and every `ofctl` command.
 
 Download `install.sh` and `install.sh.sha256` from the GitHub release page of the tag you chose into the directory you will run the installer from, then verify (the checksum command expects both files in the current directory):
 
@@ -329,6 +353,7 @@ If the installer got as far as `compose up` and then failed a post-check, the st
 ## Related pages
 
 - [Installer options](/docker/installer-options/)
+- [Operator CLI (`ofctl`) reference](/reference/ofctl/)
 - [Configuration](/docker/configuration/)
 - [Services and ports](/docker/services-and-ports/)
 - [Upgrades](/operations/upgrades/)
