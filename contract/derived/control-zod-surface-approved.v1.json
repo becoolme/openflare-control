@@ -75438,7 +75438,9 @@
               "system:read",
               "system:write",
               "features:read",
-              "features:write"
+              "features:write",
+              "events:read",
+              "events:write"
             ]
           },
           "values": [
@@ -75496,7 +75498,9 @@
             "system:read",
             "system:write",
             "features:read",
-            "features:write"
+            "features:write",
+            "events:read",
+            "events:write"
           ]
         }
       ],
