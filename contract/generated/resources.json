@@ -5131,6 +5131,88 @@
       ]
     },
     {
+      "id": "extensions",
+      "owner": "extensions",
+      "api": [
+        {
+          "key": "DELETE /api/v1/system/extensions/{id}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "DELETE /api/v1/system/extensions/{id}/credentials/{credentialId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/system/extensions",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/internal/extensions/heartbeat",
+          "schema": null,
+          "typed": false
+        },
+        {
+          "key": "POST /api/internal/extensions/register",
+          "schema": null,
+          "typed": false
+        },
+        {
+          "key": "POST /api/v1/system/extensions/{id}/credentials",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        }
+      ],
+      "bindings": [],
+      "runtime": [],
+      "runtimeSchemas": [],
+      "inventory": [],
+      "conformance": [],
+      "metrics": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "extensions",
+          "source": "contract/definitions/extensions.v1.json"
+        }
+      ],
+      "bindingScenarios": [],
+      "parserCases": [
+        "derived.operation.GET_api_v1_system_extensions.query.cursor.above-max-length",
+        "derived.operation.GET_api_v1_system_extensions.query.cursor.below-min-length",
+        "derived.operation.GET_api_v1_system_extensions.query.cursor.max-length",
+        "derived.operation.GET_api_v1_system_extensions.query.cursor.min-length",
+        "derived.operation.GET_api_v1_system_extensions.query.cursor.null",
+        "derived.operation.GET_api_v1_system_extensions.query.cursor.omit",
+        "derived.operation.GET_api_v1_system_extensions.query.cursor.pattern-negative",
+        "derived.operation.GET_api_v1_system_extensions.query.cursor.wrong-type",
+        "derived.operation.GET_api_v1_system_extensions.query.limit.above-max",
+        "derived.operation.GET_api_v1_system_extensions.query.limit.below-min",
+        "derived.operation.GET_api_v1_system_extensions.query.limit.max",
+        "derived.operation.GET_api_v1_system_extensions.query.limit.min",
+        "derived.operation.GET_api_v1_system_extensions.query.limit.null",
+        "derived.operation.GET_api_v1_system_extensions.query.limit.omit",
+        "derived.operation.GET_api_v1_system_extensions.query.limit.wrong-type",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.expiresAt.null",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.expiresAt.omit",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.expiresAt.pattern-negative",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.expiresAt.wrong-type",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.above-max-length",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.below-min-length",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.max-length",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.min-length",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.null",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.omit",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.wrong-type",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.scopes[].invalid-choice",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.scopes[].null",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.scopes[].omit",
+        "derived.operation.POST_api_v1_system_extensions_id_credentials.body.scopes[].wrong-type"
+      ]
+    },
+    {
       "id": "features",
       "owner": "features",
       "api": [

@@ -618,6 +618,9 @@ export const Cell = named(
       .describe(
         'ISO 8601 time the cell enrolled. Approximate for cells that existed before enrollment times were recorded.'
       ),
+    lastPollAt: timestamp.describe(
+      'Time of the cell controller last successful authenticated desired-state poll (200 or 304); null before the first poll. Writes are throttled to at most once every 5 seconds.'
+    ),
     status: z.enum(['ACTIVE', 'DRAINING']).optional(),
     endpoints: z.array(z.string()).nullable().optional(),
     endpointsUpdatedAt: timestamp.optional(),

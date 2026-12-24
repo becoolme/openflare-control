@@ -618,6 +618,10 @@ export const mapCell = (r: Row) => ({
   // Keep sub-second precision: iso() formats dates through String() at
   // whole-second resolution, which cannot order cells that enrolled together.
   enrolledAt: r.created_at instanceof Date ? r.created_at.toISOString() : iso(r.created_at),
+  // pg returns timestamptz as a Date, and `iso` stringifies Date values
+  // through their second-precision string form; keep the stored sub-second
+  // precision for this liveness timestamp.
+  lastPollAt: r.last_poll_at instanceof Date ? r.last_poll_at.toISOString() : iso(r.last_poll_at),
   ...(r.status === undefined ? {} : { status: s(r.status) }),
   ...(r.endpoints === undefined
     ? {}
@@ -767,7 +771,7 @@ export const mapWorker = (r: Row) => {
  * label is informational display metadata; the kind/id pair is the audit
  * identity. `system` covers internally minted maintenance work. */
 export interface OpSubmitter {
-  kind: 'admin' | 'api_key' | 'member_api_key' | 'member' | 'worker_token' | 'system'
+  kind: 'admin' | 'api_key' | 'extension' | 'member_api_key' | 'member' | 'worker_token' | 'system'
   id: string | null
   label: string | null
 }
@@ -779,7 +783,11 @@ export function opSubmitter(c: Context): OpSubmitter {
   const memberKey = c.get('memberApiKey')
   if (memberKey) return { kind: 'member_api_key', id: memberKey.id, label: memberKey.label }
   const apiKey = c.get('apiKey')
-  if (apiKey) return { kind: 'api_key', id: apiKey.id, label: apiKey.label }
+  if (apiKey) {
+    return apiKey.extensionId
+      ? { kind: 'extension', id: apiKey.extensionId, label: apiKey.label }
+      : { kind: 'api_key', id: apiKey.id, label: apiKey.label }
+  }
   const workerToken = c.get('workerToken')
   if (workerToken) return { kind: 'worker_token', id: workerToken.id, label: null }
   const member = c.get('member') as { login?: unknown } | undefined

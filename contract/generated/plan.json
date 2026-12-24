@@ -8627,6 +8627,317 @@
     },
     {
       "schemaVersion": 1,
+      "id": "extensions",
+      "version": 1,
+      "owner": "extensions",
+      "operations": [
+        {
+          "id": "extensions.register",
+          "method": "POST",
+          "path": "/api/internal/extensions/register",
+          "source": "admin/extensions.ts#registerExtensions",
+          "input": [],
+          "owner": "extensions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/extensions.e2e.test.ts"
+          ],
+          "description": "Extension credential-bound idempotent registration. Strict v1 manifest validation rejects unknown keys and collisions with core feature ids; unsupported extensionApi majors return 409 with the supported range."
+        },
+        {
+          "id": "extensions.heartbeat",
+          "method": "POST",
+          "path": "/api/internal/extensions/heartbeat",
+          "source": "admin/extensions.ts#registerExtensions",
+          "input": [],
+          "owner": "extensions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/extensions.e2e.test.ts"
+          ],
+          "description": "Extension health heartbeat. Updates status, statusReason and lastSeenAt for the credential-bound extension."
+        },
+        {
+          "id": "extensions.list",
+          "method": "GET",
+          "path": "/api/v1/system/extensions",
+          "source": "admin/extensions.ts#registerExtensions",
+          "input": [],
+          "owner": "extensions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/extensions.e2e.test.ts",
+            "apps/plane/src/openapi.unit.test.ts"
+          ],
+          "description": "Master-principal extension inventory with deterministic id cursor pagination and read-time offline derivation after ninety seconds without a heartbeat."
+        },
+        {
+          "id": "extensions.credentials.create",
+          "method": "POST",
+          "path": "/api/v1/system/extensions/{id}/credentials",
+          "source": "admin/extensions.ts#registerExtensions",
+          "input": [],
+          "owner": "extensions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/extensions.e2e.test.ts"
+          ],
+          "description": "Master-principal extension credential creation. The one-time plaintext key is bound to the extension id and carries the resource scopes selected at creation."
+        },
+        {
+          "id": "extensions.credentials.revoke",
+          "method": "DELETE",
+          "path": "/api/v1/system/extensions/{id}/credentials/{credentialId}",
+          "source": "admin/extensions.ts#registerExtensions",
+          "input": [],
+          "owner": "extensions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/extensions.e2e.test.ts"
+          ],
+          "description": "Master-principal revocation of one extension credential."
+        },
+        {
+          "id": "extensions.deregister",
+          "method": "DELETE",
+          "path": "/api/v1/system/extensions/{id}",
+          "source": "admin/extensions.ts#registerExtensions",
+          "input": [],
+          "owner": "extensions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/extensions.e2e.test.ts"
+          ],
+          "description": "Master-principal extension deregistration. Deletes the registry row and revokes all credentials bound to that extension."
+        }
+      ],
+      "inputCoverage": [
+        {
+          "operation": "extensions.register",
+          "method": "POST",
+          "path": "/api/internal/extensions/register",
+          "io": "body",
+          "fields": [
+            "displayName",
+            "extensionApi",
+            "id",
+            "manifest.features[].description",
+            "manifest.features[].id",
+            "manifest.features[].label",
+            "manifest.navItems[].icon",
+            "manifest.navItems[].id",
+            "manifest.navItems[].label",
+            "manifest.navItems[].path",
+            "manifest.ui.basePath",
+            "version"
+          ],
+          "owner": "extensions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod schemas extensionRegisterInput and extensionManifestInput in apps/plane/src/admin/extensions.ts; apps/plane/src/extensions.e2e.test.ts exercises valid input, unknown-field rejection, core-id collisions and unsupported extensionApi majors."
+        },
+        {
+          "operation": "extensions.heartbeat",
+          "method": "POST",
+          "path": "/api/internal/extensions/heartbeat",
+          "io": "body",
+          "fields": [
+            "status",
+            "statusReason"
+          ],
+          "owner": "extensions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod schema extensionHeartbeatInput in apps/plane/src/admin/extensions.ts; apps/plane/src/extensions.e2e.test.ts writes status and statusReason through real HTTP and reads them back."
+        },
+        {
+          "operation": "extensions.list",
+          "method": "GET",
+          "path": "/api/v1/system/extensions",
+          "io": "query",
+          "fields": [
+            "cursor",
+            "limit"
+          ],
+          "owner": "extensions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod schema extensionListQuery in apps/plane/src/admin/extensions.ts is shared by the handler and OpenAPI registry; apps/plane/src/extensions.e2e.test.ts paginates the inventory."
+        },
+        {
+          "operation": "extensions.credentials.create",
+          "method": "POST",
+          "path": "/api/v1/system/extensions/{id}/credentials",
+          "io": "body",
+          "fields": [
+            "expiresAt",
+            "label",
+            "scopes[]"
+          ],
+          "owner": "extensions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The handler reuses the production createApiKeyInput schema from apps/plane/src/admin/apiKeys.ts, whose scope enum is derived from API_KEY_RESOURCES; apps/plane/src/extensions.e2e.test.ts mints scoped credentials and verifies scope enforcement."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "extensions.register",
+          "method": "POST",
+          "path": "/api/internal/extensions/register",
+          "fields": [
+            "extension.displayName",
+            "extension.extensionApi",
+            "extension.id",
+            "extension.lastSeenAt",
+            "extension.manifest.features[].description",
+            "extension.manifest.features[].id",
+            "extension.manifest.features[].label",
+            "extension.manifest.navItems[].icon",
+            "extension.manifest.navItems[].id",
+            "extension.manifest.navItems[].label",
+            "extension.manifest.navItems[].path",
+            "extension.manifest.ui.basePath",
+            "extension.registeredAt",
+            "extension.status",
+            "extension.statusReason",
+            "extension.version",
+            "extensionApi",
+            "installationId"
+          ],
+          "owner": "extensions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The register handler in apps/plane/src/admin/extensions.ts returns installationId, the negotiated extensionApi major and the stored extension row; apps/plane/src/extensions.e2e.test.ts asserts registration and idempotent re-registration responses."
+        },
+        {
+          "operation": "extensions.heartbeat",
+          "method": "POST",
+          "path": "/api/internal/extensions/heartbeat",
+          "fields": [
+            "extension.displayName",
+            "extension.extensionApi",
+            "extension.id",
+            "extension.lastSeenAt",
+            "extension.manifest.features[].description",
+            "extension.manifest.features[].id",
+            "extension.manifest.features[].label",
+            "extension.manifest.navItems[].icon",
+            "extension.manifest.navItems[].id",
+            "extension.manifest.navItems[].label",
+            "extension.manifest.navItems[].path",
+            "extension.manifest.ui.basePath",
+            "extension.registeredAt",
+            "extension.status",
+            "extension.statusReason",
+            "extension.version"
+          ],
+          "owner": "extensions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The heartbeat handler returns the updated stored extension row; apps/plane/src/extensions.e2e.test.ts exercises healthy/degraded status and reason round-trips."
+        },
+        {
+          "operation": "extensions.list",
+          "method": "GET",
+          "path": "/api/v1/system/extensions",
+          "fields": [
+            "extensions[].displayName",
+            "extensions[].extensionApi",
+            "extensions[].id",
+            "extensions[].lastSeenAt",
+            "extensions[].manifest.features[].description",
+            "extensions[].manifest.features[].id",
+            "extensions[].manifest.features[].label",
+            "extensions[].manifest.navItems[].icon",
+            "extensions[].manifest.navItems[].id",
+            "extensions[].manifest.navItems[].label",
+            "extensions[].manifest.navItems[].path",
+            "extensions[].manifest.ui.basePath",
+            "extensions[].registeredAt",
+            "extensions[].status",
+            "extensions[].statusReason",
+            "extensions[].version",
+            "hasMore",
+            "nextCursor"
+          ],
+          "owner": "extensions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The typed OpenAPI contract in apps/plane/src/openapi/contracts/platform.ts uses the Extension schema from apps/plane/src/openapi/schemas.ts and matches mapExtension in apps/plane/src/admin/extensions.ts; apps/plane/src/extensions.e2e.test.ts reads status, metadata and pagination through real HTTP."
+        },
+        {
+          "operation": "extensions.credentials.create",
+          "method": "POST",
+          "path": "/api/v1/system/extensions/{id}/credentials",
+          "fields": [
+            "credential.createdAt",
+            "credential.expiresAt",
+            "credential.extensionId",
+            "credential.id",
+            "credential.label",
+            "credential.lastUsedAt",
+            "credential.revokedAt",
+            "credential.scopes[]",
+            "credential.token"
+          ],
+          "owner": "extensions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The typed OpenAPI contract in apps/plane/src/openapi/contracts/platform.ts uses the ExtensionCredential schema from apps/plane/src/openapi/schemas.ts and matches mapCredential in apps/plane/src/admin/extensions.ts; apps/plane/src/extensions.e2e.test.ts uses the returned plaintext token for registration, heartbeat and scope-denial probes."
+        },
+        {
+          "operation": "extensions.credentials.revoke",
+          "method": "DELETE",
+          "path": "/api/v1/system/extensions/{id}/credentials/{credentialId}",
+          "fields": [
+            "revoked"
+          ],
+          "owner": "extensions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The revoke handler and OpenAPI contract return the boolean acknowledgement; apps/plane/src/extensions.e2e.test.ts confirms the credential can no longer authenticate."
+        },
+        {
+          "operation": "extensions.deregister",
+          "method": "DELETE",
+          "path": "/api/v1/system/extensions/{id}",
+          "fields": [
+            "credentialsRevoked",
+            "deregistered"
+          ],
+          "owner": "extensions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The deregister handler and OpenAPI contract return the acknowledgement and count of credentials revoked in the same transaction; apps/plane/src/extensions.e2e.test.ts verifies subsequent credential authentication fails."
+        }
+      ],
+      "file": "extensions.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "features",
       "version": 1,
       "owner": "features",
@@ -9648,6 +9959,19 @@
           "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/members.ts; apps/plane/src/authz.e2e.test.ts reads the stored role back from the grant response; apps/plane/src/openapi.unit.test.ts pins the generated document."
         },
         {
+          "operation": "GET /api/v1/identity",
+          "method": "GET",
+          "path": "/api/v1/identity",
+          "fields": [
+            "extension.id"
+          ],
+          "owner": "extensions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The identity handler in apps/plane/src/admin/members.ts returns the bound extension id for extension credentials; apps/plane/src/extensions.e2e.test.ts authenticates with an extension credential and asserts authType extension plus extension.id through real HTTP."
+        },
+        {
           "operation": "DELETE /api/v1/teams/{teamId}/members/{login}",
           "method": "DELETE",
           "path": "/api/v1/teams/{teamId}/members/{login}",
@@ -10604,6 +10928,7 @@
             "cells[].endpointsUpdatedAt",
             "cells[].endpoints[]",
             "cells[].enrolledAt",
+            "cells[].lastPollAt",
             "cells[].latestRevision",
             "cells[].publicationCount",
             "cells[].revision",
@@ -10628,6 +10953,7 @@
             "endpointsUpdatedAt",
             "endpoints[]",
             "enrolledAt",
+            "lastPollAt",
             "latestPublication.ack_status",
             "latestPublication.expires_at",
             "latestPublication.issued_at",
@@ -22164,6 +22490,97 @@
         "apps/plane/src/tlsMaterializer.test.ts"
       ],
       "description": "Private certificate material consumed by the trusted cell-side tls-materializer. Excluded from the public OpenAPI document because it carries decrypted private keys."
+    },
+    {
+      "id": "extensions.register",
+      "method": "POST",
+      "path": "/api/internal/extensions/register",
+      "source": "admin/extensions.ts#registerExtensions",
+      "input": [],
+      "owner": "extensions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/extensions.e2e.test.ts"
+      ],
+      "description": "Extension credential-bound idempotent registration. Strict v1 manifest validation rejects unknown keys and collisions with core feature ids; unsupported extensionApi majors return 409 with the supported range."
+    },
+    {
+      "id": "extensions.heartbeat",
+      "method": "POST",
+      "path": "/api/internal/extensions/heartbeat",
+      "source": "admin/extensions.ts#registerExtensions",
+      "input": [],
+      "owner": "extensions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/extensions.e2e.test.ts"
+      ],
+      "description": "Extension health heartbeat. Updates status, statusReason and lastSeenAt for the credential-bound extension."
+    },
+    {
+      "id": "extensions.list",
+      "method": "GET",
+      "path": "/api/v1/system/extensions",
+      "source": "admin/extensions.ts#registerExtensions",
+      "input": [],
+      "owner": "extensions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/extensions.e2e.test.ts",
+        "apps/plane/src/openapi.unit.test.ts"
+      ],
+      "description": "Master-principal extension inventory with deterministic id cursor pagination and read-time offline derivation after ninety seconds without a heartbeat."
+    },
+    {
+      "id": "extensions.credentials.create",
+      "method": "POST",
+      "path": "/api/v1/system/extensions/{id}/credentials",
+      "source": "admin/extensions.ts#registerExtensions",
+      "input": [],
+      "owner": "extensions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/extensions.e2e.test.ts"
+      ],
+      "description": "Master-principal extension credential creation. The one-time plaintext key is bound to the extension id and carries the resource scopes selected at creation."
+    },
+    {
+      "id": "extensions.credentials.revoke",
+      "method": "DELETE",
+      "path": "/api/v1/system/extensions/{id}/credentials/{credentialId}",
+      "source": "admin/extensions.ts#registerExtensions",
+      "input": [],
+      "owner": "extensions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/extensions.e2e.test.ts"
+      ],
+      "description": "Master-principal revocation of one extension credential."
+    },
+    {
+      "id": "extensions.deregister",
+      "method": "DELETE",
+      "path": "/api/v1/system/extensions/{id}",
+      "source": "admin/extensions.ts#registerExtensions",
+      "input": [],
+      "owner": "extensions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/extensions.e2e.test.ts"
+      ],
+      "description": "Master-principal extension deregistration. Deletes the registry row and revokes all credentials bound to that extension."
     },
     {
       "id": "system.features.get",
@@ -58778,7 +59195,8 @@
             "git_runner",
             "system",
             "deploy_hook",
-            "r2_token"
+            "r2_token",
+            "extension"
           ]
         },
         "values": [
@@ -58792,7 +59210,8 @@
           "git_runner",
           "system",
           "deploy_hook",
-          "r2_token"
+          "r2_token",
+          "extension"
         ]
       },
       "base": {
@@ -58853,7 +59272,8 @@
             "git_runner",
             "system",
             "deploy_hook",
-            "r2_token"
+            "r2_token",
+            "extension"
           ]
         },
         "values": [
@@ -58867,7 +59287,8 @@
           "git_runner",
           "system",
           "deploy_hook",
-          "r2_token"
+          "r2_token",
+          "extension"
         ]
       },
       "base": {
@@ -58925,7 +59346,8 @@
             "git_runner",
             "system",
             "deploy_hook",
-            "r2_token"
+            "r2_token",
+            "extension"
           ]
         },
         "values": [
@@ -58939,7 +59361,8 @@
           "git_runner",
           "system",
           "deploy_hook",
-          "r2_token"
+          "r2_token",
+          "extension"
         ]
       },
       "base": {
@@ -58997,7 +59420,8 @@
             "git_runner",
             "system",
             "deploy_hook",
-            "r2_token"
+            "r2_token",
+            "extension"
           ]
         },
         "values": [
@@ -59011,7 +59435,8 @@
           "git_runner",
           "system",
           "deploy_hook",
-          "r2_token"
+          "r2_token",
+          "extension"
         ]
       },
       "base": {
@@ -107032,6 +107457,679 @@
         "kind": "invalid",
         "label": "wrong-type",
         "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_system_extensions.query.cursor.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/system/extensions",
+      "operationPart": "query",
+      "path": "cursor",
+      "derivedField": {
+        "path": "cursor",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64,
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]*$"
+        }
+      },
+      "base": {
+        "cursor": "valid",
+        "limit": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_system_extensions.query.cursor.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/system/extensions",
+      "operationPart": "query",
+      "path": "cursor",
+      "derivedField": {
+        "path": "cursor",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64,
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]*$"
+        }
+      },
+      "base": {
+        "cursor": "valid",
+        "limit": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_system_extensions.query.cursor.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/system/extensions",
+      "operationPart": "query",
+      "path": "cursor",
+      "derivedField": {
+        "path": "cursor",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64,
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]*$"
+        }
+      },
+      "base": {
+        "cursor": "valid",
+        "limit": 1
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_system_extensions.query.cursor.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/system/extensions",
+      "operationPart": "query",
+      "path": "cursor",
+      "derivedField": {
+        "path": "cursor",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64,
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]*$"
+        }
+      },
+      "base": {
+        "cursor": "valid",
+        "limit": 1
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_system_extensions.query.cursor.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/system/extensions",
+      "operationPart": "query",
+      "path": "cursor",
+      "derivedField": {
+        "path": "cursor",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64,
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]*$"
+        }
+      },
+      "base": {
+        "cursor": "valid",
+        "limit": 1
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_system_extensions.query.cursor.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/system/extensions",
+      "operationPart": "query",
+      "path": "cursor",
+      "derivedField": {
+        "path": "cursor",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64,
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]*$"
+        }
+      },
+      "base": {
+        "cursor": "valid",
+        "limit": 1
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_system_extensions.query.cursor.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/system/extensions",
+      "operationPart": "query",
+      "path": "cursor",
+      "derivedField": {
+        "path": "cursor",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64,
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]*$"
+        }
+      },
+      "base": {
+        "cursor": "valid",
+        "limit": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_system_extensions.query.cursor.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/system/extensions",
+      "operationPart": "query",
+      "path": "cursor",
+      "derivedField": {
+        "path": "cursor",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64,
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]*$"
+        }
+      },
+      "base": {
+        "cursor": "valid",
+        "limit": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_system_extensions.query.limit.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/system/extensions",
+      "operationPart": "query",
+      "path": "limit",
+      "derivedField": {
+        "path": "limit",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": 100,
+        "constraints": {
+          "coerce": true,
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 500,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "cursor": "valid",
+        "limit": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 501,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_system_extensions.query.limit.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/system/extensions",
+      "operationPart": "query",
+      "path": "limit",
+      "derivedField": {
+        "path": "limit",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": 100,
+        "constraints": {
+          "coerce": true,
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 500,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "cursor": "valid",
+        "limit": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": 0,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_system_extensions.query.limit.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/system/extensions",
+      "operationPart": "query",
+      "path": "limit",
+      "derivedField": {
+        "path": "limit",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": 100,
+        "constraints": {
+          "coerce": true,
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 500,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "cursor": "valid",
+        "limit": 1
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 500
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 500
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_system_extensions.query.limit.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/system/extensions",
+      "operationPart": "query",
+      "path": "limit",
+      "derivedField": {
+        "path": "limit",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": 100,
+        "constraints": {
+          "coerce": true,
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 500,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "cursor": "valid",
+        "limit": 1
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 1
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 1
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_system_extensions.query.limit.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/system/extensions",
+      "operationPart": "query",
+      "path": "limit",
+      "derivedField": {
+        "path": "limit",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": 100,
+        "constraints": {
+          "coerce": true,
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 500,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "cursor": "valid",
+        "limit": 1
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_system_extensions.query.limit.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/system/extensions",
+      "operationPart": "query",
+      "path": "limit",
+      "derivedField": {
+        "path": "limit",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": 100,
+        "constraints": {
+          "coerce": true,
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 500,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "cursor": "valid",
+        "limit": 1
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "default",
+        "value": 100
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_system_extensions.query.limit.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/system/extensions",
+      "operationPart": "query",
+      "path": "limit",
+      "derivedField": {
+        "path": "limit",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": 100,
+        "constraints": {
+          "coerce": true,
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 500,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "cursor": "valid",
+        "limit": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "not-a-number",
         "expectReject": true,
         "reason": "wrong-type"
       },
@@ -491315,6 +492413,1125 @@
       },
       "base": {
         "token": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_system_extensions_id_credentials.body.expiresAt.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/system/extensions/{id}/credentials",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "datetime",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "scopes": [
+          "*"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_system_extensions_id_credentials.body.expiresAt.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/system/extensions/{id}/credentials",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "datetime",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "scopes": [
+          "*"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_system_extensions_id_credentials.body.expiresAt.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/system/extensions/{id}/credentials",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "datetime",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "scopes": [
+          "*"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_system_extensions_id_credentials.body.expiresAt.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/system/extensions/{id}/credentials",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "datetime",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "scopes": [
+          "*"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/system/extensions/{id}/credentials",
+      "operationPart": "body",
+      "path": "label",
+      "derivedField": {
+        "path": "label",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "scopes": [
+          "*"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/system/extensions/{id}/credentials",
+      "operationPart": "body",
+      "path": "label",
+      "derivedField": {
+        "path": "label",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "scopes": [
+          "*"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/system/extensions/{id}/credentials",
+      "operationPart": "body",
+      "path": "label",
+      "derivedField": {
+        "path": "label",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "scopes": [
+          "*"
+        ]
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/system/extensions/{id}/credentials",
+      "operationPart": "body",
+      "path": "label",
+      "derivedField": {
+        "path": "label",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "scopes": [
+          "*"
+        ]
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/system/extensions/{id}/credentials",
+      "operationPart": "body",
+      "path": "label",
+      "derivedField": {
+        "path": "label",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "scopes": [
+          "*"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/system/extensions/{id}/credentials",
+      "operationPart": "body",
+      "path": "label",
+      "derivedField": {
+        "path": "label",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "scopes": [
+          "*"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_system_extensions_id_credentials.body.label.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/system/extensions/{id}/credentials",
+      "operationPart": "body",
+      "path": "label",
+      "derivedField": {
+        "path": "label",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "scopes": [
+          "*"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_system_extensions_id_credentials.body.scopes[].invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/system/extensions/{id}/credentials",
+      "operationPart": "body",
+      "path": "scopes[]",
+      "derivedField": {
+        "path": "scopes[]",
+        "type": "enum",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "*",
+            "workers:read",
+            "workers:write",
+            "kv:read",
+            "kv:write",
+            "d1:read",
+            "d1:write",
+            "r2:read",
+            "r2:write",
+            "queues:read",
+            "queues:write",
+            "k2:read",
+            "k2:write",
+            "hyperdrive:read",
+            "hyperdrive:write",
+            "pg:read",
+            "pg:write",
+            "workflows:read",
+            "workflows:write",
+            "durable-objects:read",
+            "durable-objects:write",
+            "domains:read",
+            "domains:write",
+            "cells:read",
+            "cells:write",
+            "teams:read",
+            "teams:write",
+            "backups:read",
+            "backups:write",
+            "edge:read",
+            "edge:write",
+            "git-deploy:read",
+            "git-deploy:write",
+            "assets:read",
+            "assets:write",
+            "projects:read",
+            "projects:write",
+            "containers:read",
+            "containers:write",
+            "browser-run:read",
+            "browser-run:write",
+            "notifications:read",
+            "notifications:write",
+            "log-exports:read",
+            "log-exports:write",
+            "observability:read",
+            "observability:write",
+            "vectorize:read",
+            "vectorize:write",
+            "flagship:read",
+            "flagship:write",
+            "system:read",
+            "system:write",
+            "features:read",
+            "features:write",
+            "events:read",
+            "events:write"
+          ]
+        },
+        "values": [
+          "*",
+          "workers:read",
+          "workers:write",
+          "kv:read",
+          "kv:write",
+          "d1:read",
+          "d1:write",
+          "r2:read",
+          "r2:write",
+          "queues:read",
+          "queues:write",
+          "k2:read",
+          "k2:write",
+          "hyperdrive:read",
+          "hyperdrive:write",
+          "pg:read",
+          "pg:write",
+          "workflows:read",
+          "workflows:write",
+          "durable-objects:read",
+          "durable-objects:write",
+          "domains:read",
+          "domains:write",
+          "cells:read",
+          "cells:write",
+          "teams:read",
+          "teams:write",
+          "backups:read",
+          "backups:write",
+          "edge:read",
+          "edge:write",
+          "git-deploy:read",
+          "git-deploy:write",
+          "assets:read",
+          "assets:write",
+          "projects:read",
+          "projects:write",
+          "containers:read",
+          "containers:write",
+          "browser-run:read",
+          "browser-run:write",
+          "notifications:read",
+          "notifications:write",
+          "log-exports:read",
+          "log-exports:write",
+          "observability:read",
+          "observability:write",
+          "vectorize:read",
+          "vectorize:write",
+          "flagship:read",
+          "flagship:write",
+          "system:read",
+          "system:write",
+          "features:read",
+          "features:write",
+          "events:read",
+          "events:write"
+        ]
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "scopes": [
+          "*"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_system_extensions_id_credentials.body.scopes[].null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/system/extensions/{id}/credentials",
+      "operationPart": "body",
+      "path": "scopes[]",
+      "derivedField": {
+        "path": "scopes[]",
+        "type": "enum",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "*",
+            "workers:read",
+            "workers:write",
+            "kv:read",
+            "kv:write",
+            "d1:read",
+            "d1:write",
+            "r2:read",
+            "r2:write",
+            "queues:read",
+            "queues:write",
+            "k2:read",
+            "k2:write",
+            "hyperdrive:read",
+            "hyperdrive:write",
+            "pg:read",
+            "pg:write",
+            "workflows:read",
+            "workflows:write",
+            "durable-objects:read",
+            "durable-objects:write",
+            "domains:read",
+            "domains:write",
+            "cells:read",
+            "cells:write",
+            "teams:read",
+            "teams:write",
+            "backups:read",
+            "backups:write",
+            "edge:read",
+            "edge:write",
+            "git-deploy:read",
+            "git-deploy:write",
+            "assets:read",
+            "assets:write",
+            "projects:read",
+            "projects:write",
+            "containers:read",
+            "containers:write",
+            "browser-run:read",
+            "browser-run:write",
+            "notifications:read",
+            "notifications:write",
+            "log-exports:read",
+            "log-exports:write",
+            "observability:read",
+            "observability:write",
+            "vectorize:read",
+            "vectorize:write",
+            "flagship:read",
+            "flagship:write",
+            "system:read",
+            "system:write",
+            "features:read",
+            "features:write",
+            "events:read",
+            "events:write"
+          ]
+        },
+        "values": [
+          "*",
+          "workers:read",
+          "workers:write",
+          "kv:read",
+          "kv:write",
+          "d1:read",
+          "d1:write",
+          "r2:read",
+          "r2:write",
+          "queues:read",
+          "queues:write",
+          "k2:read",
+          "k2:write",
+          "hyperdrive:read",
+          "hyperdrive:write",
+          "pg:read",
+          "pg:write",
+          "workflows:read",
+          "workflows:write",
+          "durable-objects:read",
+          "durable-objects:write",
+          "domains:read",
+          "domains:write",
+          "cells:read",
+          "cells:write",
+          "teams:read",
+          "teams:write",
+          "backups:read",
+          "backups:write",
+          "edge:read",
+          "edge:write",
+          "git-deploy:read",
+          "git-deploy:write",
+          "assets:read",
+          "assets:write",
+          "projects:read",
+          "projects:write",
+          "containers:read",
+          "containers:write",
+          "browser-run:read",
+          "browser-run:write",
+          "notifications:read",
+          "notifications:write",
+          "log-exports:read",
+          "log-exports:write",
+          "observability:read",
+          "observability:write",
+          "vectorize:read",
+          "vectorize:write",
+          "flagship:read",
+          "flagship:write",
+          "system:read",
+          "system:write",
+          "features:read",
+          "features:write",
+          "events:read",
+          "events:write"
+        ]
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "scopes": [
+          "*"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_system_extensions_id_credentials.body.scopes[].omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/system/extensions/{id}/credentials",
+      "operationPart": "body",
+      "path": "scopes[]",
+      "derivedField": {
+        "path": "scopes[]",
+        "type": "enum",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "*",
+            "workers:read",
+            "workers:write",
+            "kv:read",
+            "kv:write",
+            "d1:read",
+            "d1:write",
+            "r2:read",
+            "r2:write",
+            "queues:read",
+            "queues:write",
+            "k2:read",
+            "k2:write",
+            "hyperdrive:read",
+            "hyperdrive:write",
+            "pg:read",
+            "pg:write",
+            "workflows:read",
+            "workflows:write",
+            "durable-objects:read",
+            "durable-objects:write",
+            "domains:read",
+            "domains:write",
+            "cells:read",
+            "cells:write",
+            "teams:read",
+            "teams:write",
+            "backups:read",
+            "backups:write",
+            "edge:read",
+            "edge:write",
+            "git-deploy:read",
+            "git-deploy:write",
+            "assets:read",
+            "assets:write",
+            "projects:read",
+            "projects:write",
+            "containers:read",
+            "containers:write",
+            "browser-run:read",
+            "browser-run:write",
+            "notifications:read",
+            "notifications:write",
+            "log-exports:read",
+            "log-exports:write",
+            "observability:read",
+            "observability:write",
+            "vectorize:read",
+            "vectorize:write",
+            "flagship:read",
+            "flagship:write",
+            "system:read",
+            "system:write",
+            "features:read",
+            "features:write",
+            "events:read",
+            "events:write"
+          ]
+        },
+        "values": [
+          "*",
+          "workers:read",
+          "workers:write",
+          "kv:read",
+          "kv:write",
+          "d1:read",
+          "d1:write",
+          "r2:read",
+          "r2:write",
+          "queues:read",
+          "queues:write",
+          "k2:read",
+          "k2:write",
+          "hyperdrive:read",
+          "hyperdrive:write",
+          "pg:read",
+          "pg:write",
+          "workflows:read",
+          "workflows:write",
+          "durable-objects:read",
+          "durable-objects:write",
+          "domains:read",
+          "domains:write",
+          "cells:read",
+          "cells:write",
+          "teams:read",
+          "teams:write",
+          "backups:read",
+          "backups:write",
+          "edge:read",
+          "edge:write",
+          "git-deploy:read",
+          "git-deploy:write",
+          "assets:read",
+          "assets:write",
+          "projects:read",
+          "projects:write",
+          "containers:read",
+          "containers:write",
+          "browser-run:read",
+          "browser-run:write",
+          "notifications:read",
+          "notifications:write",
+          "log-exports:read",
+          "log-exports:write",
+          "observability:read",
+          "observability:write",
+          "vectorize:read",
+          "vectorize:write",
+          "flagship:read",
+          "flagship:write",
+          "system:read",
+          "system:write",
+          "features:read",
+          "features:write",
+          "events:read",
+          "events:write"
+        ]
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "scopes": [
+          "*"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_system_extensions_id_credentials.body.scopes[].wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/system/extensions/{id}/credentials",
+      "operationPart": "body",
+      "path": "scopes[]",
+      "derivedField": {
+        "path": "scopes[]",
+        "type": "enum",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "*",
+            "workers:read",
+            "workers:write",
+            "kv:read",
+            "kv:write",
+            "d1:read",
+            "d1:write",
+            "r2:read",
+            "r2:write",
+            "queues:read",
+            "queues:write",
+            "k2:read",
+            "k2:write",
+            "hyperdrive:read",
+            "hyperdrive:write",
+            "pg:read",
+            "pg:write",
+            "workflows:read",
+            "workflows:write",
+            "durable-objects:read",
+            "durable-objects:write",
+            "domains:read",
+            "domains:write",
+            "cells:read",
+            "cells:write",
+            "teams:read",
+            "teams:write",
+            "backups:read",
+            "backups:write",
+            "edge:read",
+            "edge:write",
+            "git-deploy:read",
+            "git-deploy:write",
+            "assets:read",
+            "assets:write",
+            "projects:read",
+            "projects:write",
+            "containers:read",
+            "containers:write",
+            "browser-run:read",
+            "browser-run:write",
+            "notifications:read",
+            "notifications:write",
+            "log-exports:read",
+            "log-exports:write",
+            "observability:read",
+            "observability:write",
+            "vectorize:read",
+            "vectorize:write",
+            "flagship:read",
+            "flagship:write",
+            "system:read",
+            "system:write",
+            "features:read",
+            "features:write",
+            "events:read",
+            "events:write"
+          ]
+        },
+        "values": [
+          "*",
+          "workers:read",
+          "workers:write",
+          "kv:read",
+          "kv:write",
+          "d1:read",
+          "d1:write",
+          "r2:read",
+          "r2:write",
+          "queues:read",
+          "queues:write",
+          "k2:read",
+          "k2:write",
+          "hyperdrive:read",
+          "hyperdrive:write",
+          "pg:read",
+          "pg:write",
+          "workflows:read",
+          "workflows:write",
+          "durable-objects:read",
+          "durable-objects:write",
+          "domains:read",
+          "domains:write",
+          "cells:read",
+          "cells:write",
+          "teams:read",
+          "teams:write",
+          "backups:read",
+          "backups:write",
+          "edge:read",
+          "edge:write",
+          "git-deploy:read",
+          "git-deploy:write",
+          "assets:read",
+          "assets:write",
+          "projects:read",
+          "projects:write",
+          "containers:read",
+          "containers:write",
+          "browser-run:read",
+          "browser-run:write",
+          "notifications:read",
+          "notifications:write",
+          "log-exports:read",
+          "log-exports:write",
+          "observability:read",
+          "observability:write",
+          "vectorize:read",
+          "vectorize:write",
+          "flagship:read",
+          "flagship:write",
+          "system:read",
+          "system:write",
+          "features:read",
+          "features:write",
+          "events:read",
+          "events:write"
+        ]
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "scopes": [
+          "*"
+        ]
       },
       "input": {
         "kind": "invalid",

@@ -376,10 +376,12 @@ export function registerMembers(app: Hono, deps: AdminDeps) {
   app.get('/api/v1/identity', (c) => {
     const key = c.get('apiKey')
     if (key) {
+      const extension = key.extensionId
       return c.json({
         data: {
-          login: `api-key:${key.label}`,
-          authType: 'api-key',
+          login: extension ? `extension:${extension}` : `api-key:${key.label}`,
+          authType: extension ? 'extension' : 'api-key',
+          ...(extension ? { extension: { id: extension } } : {}),
           key: {
             id: key.id,
             label: key.label,

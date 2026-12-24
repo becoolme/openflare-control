@@ -1,3 +1,5 @@
+import { createApiKeyInput } from '../../admin/apiKeys.js'
+import { extensionListQuery } from '../../admin/extensions.js'
 import {
   backupDestinationInput,
   backupDestinationPatchInput,
@@ -57,6 +59,8 @@ import {
   BackupableVolume,
   BackupDestination,
   BackupSettings,
+  Extension,
+  ExtensionCredential,
   ListedCertificate,
   LogExport,
   MtlsCertificate,
@@ -96,6 +100,41 @@ export const platformContracts: Record<string, OperationContract> = {
       ),
       cursor: z.number().int(),
     }),
+  },
+  // ---------------------------------------------------------- extensions
+  'GET /api/v1/system/extensions': {
+    summary: 'List registered extensions',
+    description:
+      'Master-only inventory of out-of-process plane extensions. `status` is the latest reported state, derived to `offline` when no heartbeat arrived for 90 seconds. Results are cursor-paginated by extension id.',
+    query: extensionListQuery,
+    response: z.looseObject({
+      extensions: z.array(Extension),
+      hasMore: z.boolean(),
+      nextCursor: z.string().nullable(),
+    }),
+  },
+  'DELETE /api/v1/system/extensions/:id': {
+    summary: 'Deregister an extension',
+    description:
+      'Master-only. Removes the registration and revokes every credential bound to the extension in one transaction.',
+    response: z.looseObject({
+      deregistered: z.literal(true),
+      credentialsRevoked: z.number().int(),
+    }),
+  },
+  'POST /api/v1/system/extensions/:id/credentials': {
+    summary: 'Create an extension credential',
+    description:
+      'Master-only. Creates a scoped `ofk_` API key bound to the path extension. The plaintext token is returned once, by this call only.',
+    body: createApiKeyInput,
+    status: 201,
+    response: z.looseObject({
+      credential: ExtensionCredential.extend({ token: z.string() }),
+    }),
+  },
+  'DELETE /api/v1/system/extensions/:id/credentials/:credentialId': {
+    summary: 'Revoke an extension credential',
+    response: z.looseObject({ revoked: z.literal(true) }),
   },
   // ------------------------------------------------------- observability
   'GET /api/v1/observability/logs': {

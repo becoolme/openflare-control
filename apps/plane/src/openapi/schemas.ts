@@ -25,6 +25,7 @@ import { z } from 'zod'
 export {
   ApiKey,
   ConsoleSession,
+  Identity,
   FactorRemoved,
   Invite,
   MemberApiKey,
@@ -37,6 +38,7 @@ export {
   StepUpPolicy,
   User,
 } from './identitySchemas.js'
+export { Extension, ExtensionCredential } from './extensionSchemas.js'
 
 // Large request fragments shared by several operations.
 named('WorkerBinding', bindingRecordSchema)
@@ -387,25 +389,6 @@ export const BackupableVolume = named(
     active: z.boolean(),
   }),
   'A container volume with its backup policy and latest backup.'
-)
-
-export const Identity = named(
-  'Identity',
-  z.looseObject({
-    login: z.string(),
-    authType: z.enum(['master', 'member', 'api-key', 'member-key']),
-    key: z
-      .looseObject({
-        id: z.string(),
-        label: z.string(),
-        scopes: z.array(z.string()),
-        createdAt: timestamp,
-        expiresAt: timestamp,
-        lastUsedAt: timestamp,
-      })
-      .optional(),
-  }),
-  'The authenticated principal. `key` is present only for API-key callers.'
 )
 
 export const Team = named(
