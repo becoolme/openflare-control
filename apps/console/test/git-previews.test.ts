@@ -103,7 +103,7 @@ describe('Pull request previews panel', () => {
     expect(panel.text()).toContain('pr-<n>--shop.preview.test')
     const count = panel.get('[data-preview-count]').text().replace(/\s+/g, ' ')
     expect(count).toContain('2 shown · 3 fetched')
-    expect(count).not.toContain('server limit')
+    expect(count).not.toContain('limit is reached')
     await panel.get('input[name="showClosed"]').setValue(true)
     expect(panel.findAll('tr[data-preview]')).toHaveLength(3)
   })

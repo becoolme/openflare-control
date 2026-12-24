@@ -1151,7 +1151,7 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     let dlg = page.getByRole('alertdialog', { name: 'Switch edge mode' })
     await expect.poll(() => dlg.textContent()).toContain('Switch edge mode to dns-only?')
     // the dns-only warning copy is the one shown for this direction
-    expect(await dlg.textContent()).toContain("this server's public IP")
+    expect(await dlg.textContent()).toContain("this host's public IP")
     const submit = dlg.getByRole('button', { name: 'Switch edge mode' })
     expect(await submit.isDisabled()).toBe(true)
     await dlg.locator('input').fill('dns')

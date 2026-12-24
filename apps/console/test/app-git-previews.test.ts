@@ -284,7 +284,7 @@ describe('app pull request previews panel', () => {
     expect(quotaText).toContain('3 app / 10 total per team')
     const count = panel.get('[data-preview-count]').text().replace(/\s+/g, ' ')
     expect(count).toContain('2 shown · 3 fetched')
-    expect(count).not.toContain('server limit')
+    expect(count).not.toContain('limit is reached')
 
     await panel.get('input[name="showClosed"]').setValue(true)
     expect(panel.findAll('tr[data-preview]')).toHaveLength(3)

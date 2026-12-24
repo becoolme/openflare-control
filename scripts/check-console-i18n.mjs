@@ -506,12 +506,12 @@ const LOCALE_GLOSSARY_BANS = [
   { term: 'cell', pattern: /\bcell\b/i },
   { term: 'plane', pattern: /\bplane\b/i },
   { term: 'node', pattern: /\bnode\b/i },
-  { term: '服务器', pattern: /服务器/ },
-  { term: '伺服器', pattern: /伺服器/ },
-  { term: '节点', pattern: /节点/ },
-  { term: '節點', pattern: /節點/ },
-  { term: '工作区', pattern: /工作区/ },
-  { term: '工作區', pattern: /工作區/ },
+  { term: '\u670d\u52a1\u5668', pattern: /\u670d\u52a1\u5668/ },
+  { term: '\u4f3a\u670d\u5668', pattern: /\u4f3a\u670d\u5668/ },
+  { term: '\u8282\u70b9', pattern: /\u8282\u70b9/ },
+  { term: '\u7bc0\u9ede', pattern: /\u7bc0\u9ede/ },
+  { term: '\u5de5\u4f5c\u533a', pattern: /\u5de5\u4f5c\u533a/ },
+  { term: '\u5de5\u4f5c\u5340', pattern: /\u5de5\u4f5c\u5340/ },
 ]
 
 function localeEntries(source) {
