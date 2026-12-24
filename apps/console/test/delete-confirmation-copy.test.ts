@@ -18,6 +18,8 @@ const DELETE_FAMILY_KEYS = [
   'queueDetail.deleteBody',
   'workflows.deleteBody',
   'notifications.deleteConfirm',
+  'projects.deleteBody',
+  'projects.deleteEnvBody',
 ] as const
 
 describe('delete confirmations state consequence and finality', () => {
