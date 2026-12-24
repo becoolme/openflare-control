@@ -347,17 +347,19 @@ The public keys are published, unauthenticated, at
 
 ```json
 {
-  "keys": [
-    {
-      "keyId": "…",
-      "alg": "EdDSA",
-      "kty": "OKP",
-      "crv": "Ed25519",
-      "use": "sig",
-      "x": "<raw public key, base64url>",
-      "publicKey": "<SPKI, base64>"
-    }
-  ]
+  "data": {
+    "keys": [
+      {
+        "keyId": "…",
+        "alg": "EdDSA",
+        "kty": "OKP",
+        "crv": "Ed25519",
+        "use": "sig",
+        "x": "<raw public key, base64url>",
+        "publicKey": "<SPKI, base64>"
+      }
+    ]
+  }
 }
 ```
 
