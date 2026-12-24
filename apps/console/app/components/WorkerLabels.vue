@@ -19,6 +19,8 @@ interface LabelRow {
 const rows = ref<LabelRow[]>([])
 
 function startEdit() {
+  action.error.value = null
+  action.errorDetail.value = null
   rows.value = labels.value.map(([key, value]) => ({ key, value }))
   editing.value = true
 }
@@ -31,6 +33,8 @@ function removeRow(index: number) {
 }
 function cancelEdit() {
   if (action.pending.value) return
+  action.error.value = null
+  action.errorDetail.value = null
   editing.value = false
 }
 async function save() {

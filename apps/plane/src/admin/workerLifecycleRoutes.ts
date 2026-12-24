@@ -1,8 +1,7 @@
 import { auditHint, recordAudit } from '../audit.js'
 import {
   applyWorkerLabelPatch,
-  MAX_WORKER_LABELS,
-  parseWorkerLabelFilter,
+  parseWorkerLabelFilters,
   parseWorkerLabels,
   workerLabelFilterQuery,
 } from '../workerLabels.js'
@@ -123,12 +122,6 @@ export const workerLabelsPatchInput = z
   })
   .strict()
 
-function parseLabelFilters(raw: readonly string[]): Array<{ key: string; value: string }> {
-  if (raw.length > MAX_WORKER_LABELS)
-    throw new OfControlError(400, `At most ${MAX_WORKER_LABELS} label filters are allowed`)
-  return raw.map(parseWorkerLabelFilter)
-}
-
 /**
  * The wire entries for one worker's hostnames: stored claims plus any live
  * preemption challenges the worker holds against another claimant's
@@ -201,7 +194,7 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
   app.get('/api/v1/cells/:cellId/workers', async (c) => {
     const cell = c.req.param('cellId')
     const team = c.req.query('teamId')
-    const labelFilters = parseLabelFilters(c.req.queries('label') ?? [])
+    const labelFilters = parseWorkerLabelFilters(c.req.queries('label') ?? [])
     const params: unknown[] = [cell, team ?? null]
     let labelSql = ''
     for (const filter of labelFilters) {

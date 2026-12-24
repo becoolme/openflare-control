@@ -3,6 +3,7 @@ import { OfControlError } from 'openflare-control'
 import {
   applyWorkerLabelPatch,
   parseWorkerLabelFilter,
+  parseWorkerLabelFilters,
   parseWorkerLabels,
   validateWorkerLabelKey,
   validateWorkerLabelValue,
@@ -93,6 +94,8 @@ describe('worker labels validation', () => {
     expect(errorMessage(() => parseWorkerLabelFilter('openflare.app/tier=x'))).toContain(
       'openflare.app/tier'
     )
+    expect(parseWorkerLabelFilters(['env=prod'])).toEqual([{ key: 'env', value: 'prod' }])
+    expect(errorMessage(() => parseWorkerLabelFilters(Array(33).fill('env=prod')))).toContain('32')
     expect(parseWorkerLabels(null)).toEqual({})
     expect(parseWorkerLabels(['a'])).toEqual({})
     expect(parseWorkerLabels({ b: '2', a: '1', n: 3 })).toEqual({ a: '1', b: '2' })

@@ -195,6 +195,17 @@ maybe('worker labels e2e', () => {
     const removed = await call('PATCH', labelsPath(id), { remove: ['env'] })
     expect(removed.status).toBe(200)
     expect(removed.body.data.labels).toEqual({ 'app.example.com/tier': 'critical' })
+    const removeAudit = (
+      await pool.query(
+        `select details from plane_audit_events
+          where action='worker.labels.updated' and resource_id=$1 order by id desc limit 1`,
+        [id]
+      )
+    ).rows[0]
+    expect(removeAudit.details).toMatchObject({
+      before: { env: 'prod', 'app.example.com/tier': 'critical' },
+      after: { 'app.example.com/tier': 'critical' },
+    })
     expect((await call('GET', listPath(cell, '&label=env=prod'))).body.data.workers).toEqual([])
     expect(
       (
@@ -274,6 +285,13 @@ maybe('worker labels e2e', () => {
     const badFilter = await call('GET', listPath(cell, '&label=Bad=value'))
     expect(badFilter.status).toBe(400)
     expect(badFilter.body.error.message).toContain('Bad')
+    // Rejected patches leave the stored labels untouched (the Worker moved
+    // to otherCell in the previous test).
+    const unchanged = await call(
+      'GET',
+      `/api/v1/cells/${otherCell}/teams/${team}/workers/${worker}`
+    )
+    expect(unchanged.body.data.worker.labels).toEqual({ 'app.example.com/tier': 'critical' })
   })
 
   it('requires workers:write for PATCH and admits list reads with workers:read', async () => {

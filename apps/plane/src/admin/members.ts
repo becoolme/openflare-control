@@ -13,7 +13,7 @@ import {
   withTransaction,
 } from './context.js'
 import { auditHint } from '../audit.js'
-import { MAX_WORKER_LABELS, parseWorkerLabelFilter, parseWorkerLabels } from '../workerLabels.js'
+import { parseWorkerLabelFilters, parseWorkerLabels } from '../workerLabels.js'
 import { legacyBasicPermitted, revokePrincipalSessions } from './authSessions.js'
 import { MEMBER_CREDENTIAL_REQUIRES_SESSION, memberCredentialUsable } from '../mfa/store.js'
 import {
@@ -418,10 +418,7 @@ export function registerMembers(app: Hono, deps: AdminDeps) {
     return c.json({ data: { login: 'admin', authType: 'master' } })
   })
   app.get('/api/v1/identity/workers', async (c) => {
-    const rawFilters = c.req.queries('label') ?? []
-    if (rawFilters.length > MAX_WORKER_LABELS)
-      throw new OfControlError(400, `At most ${MAX_WORKER_LABELS} label filters are allowed`)
-    const filters = rawFilters.map(parseWorkerLabelFilter)
+    const filters = parseWorkerLabelFilters(c.req.queries('label') ?? [])
     const params: unknown[] = [c.get('member')?.login ?? null]
     let labelSql = ''
     for (const filter of filters) {

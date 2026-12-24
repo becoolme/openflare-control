@@ -91,6 +91,19 @@ export function parseWorkerLabelFilter(raw: string): { key: string; value: strin
   return { key, value }
 }
 
+/** Parse and bound all repeated `label=key=value` list filters. */
+export function parseWorkerLabelFilters(
+  raw: readonly string[]
+): Array<{ key: string; value: string }> {
+  if (raw.length > MAX_WORKER_LABELS)
+    throw new OfControlError(
+      400,
+      `At most ${MAX_WORKER_LABELS} label filters are allowed`,
+      'OF_WORKER_LABEL_INVALID'
+    )
+  return raw.map(parseWorkerLabelFilter)
+}
+
 /** Stored jsonb is edge data; normalize defensively for reads. */
 export function parseWorkerLabels(raw: unknown): Record<string, string> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
