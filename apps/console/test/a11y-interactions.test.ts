@@ -1000,7 +1000,7 @@ describe('command palette keyboard interaction', () => {
     cellRefs.cells.value = [{ cellId: 'cell-1', status: 'DRAINING' }]
     const draining = mount(TopBar, { attachTo: document.body, props: { crumbs: [] } })
     expect(draining.get('[data-test="cell-status"]').text()).toContain('draining')
-    expect(draining.get('[data-test="cell-status"]').classes()).toContain('err')
+    expect(draining.get('[data-test="cell-status"]').classes()).toContain('warn')
     draining.unmount()
 
     cellRefs.cells.value = [{ cellId: 'cell-1' }]

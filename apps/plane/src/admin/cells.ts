@@ -6,6 +6,7 @@ import { OfControlError } from 'openflare-control'
 import { collectRenderInputs } from '../renderInputs.js'
 import { deleteBatched, RETENTION_DELETE_BATCH_SIZE } from '../retentionBatch.js'
 import { validateCellEndpoints } from '../cellEndpoints.js'
+import { cellLiveness } from '../metrics/cellLiveness.js'
 import { appendPlaneEvent } from '../planeEvents.js'
 import {
   type AdminDeps,
@@ -15,6 +16,7 @@ import {
   readJson,
   requireMasterToken,
   rows,
+  s,
   withTransaction,
 } from './context.js'
 
@@ -55,6 +57,15 @@ export const cellEndpointsInput = z
 export const cellStatusInput = z.object({ status: z.enum(['ACTIVE', 'DRAINING']) }).strict()
 
 export function registerCells(app: Hono, deps: AdminDeps): void {
+  const livenessFields = (cell: string, now: number) => {
+    const liveness = cellLiveness(deps.metrics, cell, now, deps.alertConfig?.cellSilentPeriods)
+    return {
+      health: liveness.health,
+      lastHeartbeatAt:
+        liveness.lastHeartbeatMs === null ? null : new Date(liveness.lastHeartbeatMs).toISOString(),
+    }
+  }
+
   app.get('/api/v1/cells', async (c) => {
     const list = await rows(
       deps,
@@ -66,7 +77,12 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
          left join plane_cell_endpoints e on e.cell_id=c.cell_id
         order by c.cell_id`
     )
-    return c.json({ data: { cells: list.map(mapCell) } })
+    const now = Date.now()
+    return c.json({
+      data: {
+        cells: list.map((row) => ({ ...mapCell(row), ...livenessFields(s(row.cell_id), now) })),
+      },
+    })
   })
 
   app.post('/api/v1/cells', async (c) => {
@@ -203,7 +219,11 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
       [cell]
     )
     return c.json({
-      data: { ...mapCell({ ...state, ...counts }), latestPublication: latest ?? null },
+      data: {
+        ...mapCell({ ...state, ...counts }),
+        ...livenessFields(cell, Date.now()),
+        latestPublication: latest ?? null,
+      },
     })
   })
 

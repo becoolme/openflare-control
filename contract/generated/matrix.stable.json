@@ -18228,7 +18228,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production response mapping in apps/plane/src/admin; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document.",
+          "evidence": "Production response mapping in apps/plane/src/admin; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/cellPollLiveness.e2e.test.ts reads back the polling and periodic-report liveness fields. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document.",
           "fields": [
             "cells[].cellId",
             "cells[].cellOps",
@@ -18236,6 +18236,8 @@
             "cells[].d1Ops",
             "cells[].endpointsUpdatedAt",
             "cells[].endpoints[]",
+            "cells[].health",
+            "cells[].lastHeartbeatAt",
             "cells[].lastPollAt",
             "cells[].latestRevision",
             "cells[].publicationCount",
@@ -18252,7 +18254,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production response mapping in apps/plane/src/admin; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document.",
+          "evidence": "Production response mapping in apps/plane/src/admin; the contract schema in apps/plane/src/openapi/registry.ts models exactly this wire shape. apps/plane/src/cellPollLiveness.e2e.test.ts reads back the polling and periodic-report liveness fields. apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document.",
           "fields": [
             "cellId",
             "cellOps",
@@ -18260,6 +18262,8 @@
             "d1Ops",
             "endpointsUpdatedAt",
             "endpoints[]",
+            "health",
+            "lastHeartbeatAt",
             "lastPollAt",
             "latestPublication.ack_status",
             "latestPublication.expires_at",

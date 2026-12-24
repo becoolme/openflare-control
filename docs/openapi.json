@@ -6515,6 +6515,20 @@
                             "null"
                           ]
                         },
+                        "health": {
+                          "type": "string",
+                          "enum": [
+                            "healthy",
+                            "stale",
+                            "silent"
+                          ]
+                        },
+                        "lastHeartbeatAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "status": {
                           "type": "string"
                         },
@@ -6600,6 +6614,8 @@
                         "revision",
                         "capabilities",
                         "lastPollAt",
+                        "health",
+                        "lastHeartbeatAt",
                         "workerCount",
                         "publicationCount",
                         "d1Ops",
@@ -67644,6 +67660,20 @@
               "null"
             ]
           },
+          "health": {
+            "type": "string",
+            "enum": [
+              "healthy",
+              "stale",
+              "silent"
+            ]
+          },
+          "lastHeartbeatAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -67702,7 +67732,9 @@
           "clusterId",
           "revision",
           "capabilities",
-          "lastPollAt"
+          "lastPollAt",
+          "health",
+          "lastHeartbeatAt"
         ],
         "description": "A cell (edge node cluster) with its publication revision and optional fleet counts."
       },

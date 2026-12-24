@@ -716,6 +716,14 @@ export const containersContracts: Record<string, OperationContract> = {
       lastPollAt: timestamp.describe(
         'Time of the cell controller last successful authenticated desired-state poll (200 or 304); null before the first poll. Writes are throttled to at most once every 5 seconds.'
       ),
+      health: z
+        .enum(['healthy', 'stale', 'silent'])
+        .describe(
+          'Periodic-report liveness: healthy while the newest report is within one observed reporting period, stale once the next report is overdue, and silent after the configured missed-report alert threshold (or before the first report).'
+        ),
+      lastHeartbeatAt: timestamp.describe(
+        'Sample time of the newest periodic cell report ingested into plane metrics; null before the first report.'
+      ),
       status: z.string().optional(),
       endpoints: z.array(z.string()).nullable().optional(),
       endpointsUpdatedAt: timestamp.optional(),
