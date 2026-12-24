@@ -172,6 +172,8 @@ capture or deletion policies during upgrade.
   the whole-job master bound (`OPENFLARE_BACKUP_JOB_TIMEOUT_MS`)
   are in the same class: they are read when the runner process starts, so changing
   them requires recreating the runner container; they are not live console policy.
+  Per-service container resource limits (`OPENFLARE_<SERVICE>_{CPUS,MEMORY,PIDS_LIMIT}`)
+  are deployment safety ceilings; changing them requires recreating the affected service.
 - Code constants such as `PLANE_TEAM_ASSET_QUOTA` and `PLANE_ASSET_FILES_MAX`
   are not environment variables. Review separately if product limits change.
 

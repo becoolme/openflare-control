@@ -344,7 +344,7 @@ test('performUpdate uses the external env file, validates requirements, reconcil
   assert.ok(runtimeUp, 'expected a runtime up stage')
   assert.ok(consoleUp, 'expected a console up stage')
   assert.deepEqual(
-    controlUp.filter((a) => !a.startsWith('-')),
+    controlUp.filter((a, i) => !a.startsWith('-') && controlUp[i - 1] !== '--pull'),
     ['up', 'postgres', 'plane'],
     'the control stage names postgres explicitly so the plane boot prerequisite is started and gated with --no-deps'
   )
@@ -799,7 +799,7 @@ test('a runtime health failure rolls back env, checkout, reconcile state and ver
   const rollbackUps = rollbackComposeCalls.filter((args) => args[0] === 'up')
   assert.equal(rollbackUps.length, 3, 'rollback uses the same control/runtime/console stages')
   assert.deepEqual(
-    rollbackUps[0].filter((arg) => !arg.startsWith('-')),
+    rollbackUps[0].filter((a, i) => !a.startsWith('-') && rollbackUps[0][i - 1] !== '--pull'),
     ['up', 'postgres', 'plane']
   )
   for (const up of rollbackUps) {
@@ -808,7 +808,7 @@ test('a runtime health failure rolls back env, checkout, reconcile state and ver
   assert.ok(rollbackUps[1].includes('cell-init'))
   assert.ok(rollbackUps[1].includes('of-host'))
   assert.deepEqual(
-    rollbackUps[2].filter((arg) => !arg.startsWith('-')),
+    rollbackUps[2].filter((a, i) => !a.startsWith('-') && rollbackUps[2][i - 1] !== '--pull'),
     ['up', 'console']
   )
   for (const up of rollbackUps) assert.ok(!up.includes('updater'))

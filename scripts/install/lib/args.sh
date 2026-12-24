@@ -6,6 +6,44 @@ if [[ -n ${OPENFLARE_INSTALL_ARGS_SH:-} ]]; then
 fi
 OPENFLARE_INSTALL_ARGS_SH=1
 
+# Per-service container resource limits (CPU, memory, pids), in the same
+# order and spelling as the Compose services. Every value is a default; the
+# installer accepts an explicit OPENFLARE_<SERVICE>_CPUS / _MEMORY /
+# _PIDS_LIMIT override through the environment or --config answer file and
+# persists it in .env. The Compose file repeats the same fallbacks so an
+# existing env file without these keys upgrades without operator action.
+INSTALLER_SERVICE_LIMITS=(
+  'POSTGRES|1.0|1G|512'
+  'PLANE|1.5|1G|512'
+  'CONSOLE|1.0|512M|256'
+  'GIT_RUNNER|1.0|512M|256'
+  'BUILD_REGISTRY_UPSTREAM|0.5|256M|128'
+  'BUILD_REGISTRY|1.0|512M|256'
+  'BUILD_RUNNER|1.0|512M|256'
+  'STORAGE_INIT|0.5|256M|128'
+  'UPDATER|1.0|512M|256'
+  'CELL_INIT|0.5|512M|256'
+  'OF_HOST|0|0|1024'
+  'CELL_CONTROLLER|1.0|512M|512'
+  'PLANE_LOOPBACK|0.25|64M|64'
+  'OF_PROVIDER|1.0|512M|512'
+  'OF_SQL|1.0|1G|512'
+  'OF_SQL_FOLLOWER|1.0|512M|512'
+  'WORKER_DNS|0.25|128M|128'
+  'REDIS|1.0|512M|256'
+  'SILO|1.0|1G|512'
+  'SILO_INIT|0.5|256M|128'
+  'CELL_ROUTER|1.0|512M|512'
+  'BACKUP_RUNNER|1.0|512M|256'
+  'TLS_MATERIALIZER|0.5|256M|256'
+  'TRAEFIK|1.0|512M|512'
+  'OF_INGRESS_LOOPBACK|0.25|64M|64'
+  'OF_CONTAINER_AGENT|1.0|512M|512'
+  'OF_CONTAINER_RUNNER|1.0|512M|512'
+  'OF_CONTAINER_GATEWAY|0.5|256M|256'
+  'OF_TCP_INGRESS|0.5|256M|256'
+)
+
 # Egress interceptor every tenant container is fronted by when Containers is
 # enabled. Digest-pinned: of-host and the supervisor's platform allowlist
 # both refuse a mutable tag.
@@ -161,6 +199,10 @@ Environment-only advanced knobs:
   OPENFLARE_BACKUP_JOB_TIMEOUT_MS
                                 whole local backup job bound in milliseconds (default 28800000)
   COMPOSE_WAIT_TIMEOUT_SECONDS  compose readiness timeout, 30-3600 (default 300)
+  OPENFLARE_<SERVICE>_CPUS / _MEMORY / _PIDS_LIMIT
+                                per-service container limits; <SERVICE> is the
+                                Compose service name uppercased with '-' -> '_'
+                                (e.g. OPENFLARE_PLANE_MEMORY=2G)
 
 Flags override environment variables. Secret tokens should be supplied through
 the environment rather than command-line arguments.
@@ -175,6 +217,32 @@ Operator subcommands are forwarded to ofctl: install, status, doctor, start,
 stop, restart, logs, upgrade, rollback, config, backup, restore,
 repair-updater, ext and uninstall.
 USAGE
+}
+
+installer_service_limit_key_is_known() {
+  local key=$1 entry service
+  for entry in "${INSTALLER_SERVICE_LIMITS[@]}"; do
+    service=${entry%%|*}
+    case $key in
+      "OPENFLARE_${service}_CPUS"|"OPENFLARE_${service}_MEMORY"|"OPENFLARE_${service}_PIDS_LIMIT")
+        return 0
+        ;;
+    esac
+  done
+  return 1
+}
+
+installer_init_service_limit_defaults() {
+  local entry service default_cpus default_memory default_pids v_cpus v_memory v_pids
+  for entry in "${INSTALLER_SERVICE_LIMITS[@]}"; do
+    IFS='|' read -r service default_cpus default_memory default_pids <<<"$entry"
+    v_cpus="OPENFLARE_${service}_CPUS"
+    v_memory="OPENFLARE_${service}_MEMORY"
+    v_pids="OPENFLARE_${service}_PIDS_LIMIT"
+    [[ -n ${!v_cpus:-} ]] || printf -v "$v_cpus" '%s' "$default_cpus"
+    [[ -n ${!v_memory:-} ]] || printf -v "$v_memory" '%s' "$default_memory"
+    [[ -n ${!v_pids:-} ]] || printf -v "$v_pids" '%s' "$default_pids"
+  done
 }
 
 installer_mark_environment_inputs() {
@@ -210,6 +278,20 @@ installer_mark_environment_inputs() {
     else
       printf -v "$explicit_var" '%s' 0
     fi
+  done
+
+  local limit_entry limit_service limit_suffix limit_key
+  for limit_entry in "${INSTALLER_SERVICE_LIMITS[@]}"; do
+    limit_service=${limit_entry%%|*}
+    for limit_suffix in CPUS MEMORY PIDS_LIMIT; do
+      limit_key="OPENFLARE_${limit_service}_${limit_suffix}"
+      explicit_var="INPUT_EXPLICIT_$limit_key"
+      if declare -p "$limit_key" >/dev/null 2>&1; then
+        printf -v "$explicit_var" '%s' 1
+      else
+        printf -v "$explicit_var" '%s' 0
+      fi
+    done
   done
 }
 
@@ -286,6 +368,7 @@ installer_init_defaults() {
   CONSOLE_PUBLIC_ORIGIN=${CONSOLE_PUBLIC_ORIGIN:-}
   OPENFLARE_SCALE_TO_ZERO=${OPENFLARE_SCALE_TO_ZERO:-1}
   OPENFLARE_SCALE_TO_ZERO_IDLE_MS=${OPENFLARE_SCALE_TO_ZERO_IDLE_MS:-600000}
+  installer_init_service_limit_defaults
   OPENFLARE_ACME_CA_SERVER=${OPENFLARE_ACME_CA_SERVER:-https://acme-v02.api.letsencrypt.org/directory}
   OPENFLARE_ACME_CA_CERTIFICATES=${OPENFLARE_ACME_CA_CERTIFICATES:-}
   OPENFLARE_ACME_CA_SERVER_NAME=${OPENFLARE_ACME_CA_SERVER_NAME:-}
@@ -617,7 +700,11 @@ installer_apply_config_key_or_die() {
       installer_set_config_input OPENFLARE_SCALE_TO_ZERO_IDLE_MS "$value"
       ;;
     *)
-      die_input 'E_CONFIG_FILE' "unknown answer-file key: $key"
+      if installer_service_limit_key_is_known "$key"; then
+        installer_set_config_input "$key" "$value"
+      else
+        die_input 'E_CONFIG_FILE' "unknown answer-file key: $key"
+      fi
       ;;
   esac
 }
@@ -634,18 +721,18 @@ installer_apply_config_file_or_die() {
     [[ $line =~ ^[[:space:]]*$ ]] && continue
     [[ $line =~ ^[[:space:]]*# ]] && continue
     if [[ $line =~ ^[[:space:]]*export[[:space:]]+ ]]; then
-      line=$(printf '%s' "$line" | trim_dotenv_whitespace)
+      line=$(trim_dotenv_whitespace "$line")
       line=${line#export}
-      line=$(printf '%s' "$line" | trim_dotenv_whitespace)
+      line=$(trim_dotenv_whitespace "$line")
     fi
     [[ $line == *=* ]] || \
       die_input 'E_CONFIG_FILE' "answer file line is not KEY=VALUE: $line"
     key=${line%%=*}
     value=${line#*=}
-    key=$(printf '%s' "$key" | tr -d '[:space:]')
-    value=$(printf '%s' "$value" | trim_dotenv_whitespace)
+    key=${key//[[:space:]]/}
+    value=$(trim_dotenv_whitespace "$value")
     value=$(strip_dotenv_inline_comment "$value")
-    value=$(printf '%s' "$value" | trim_dotenv_whitespace)
+    value=$(trim_dotenv_whitespace "$value")
     if [[ ${#value} -ge 2 && ${value:0:1} == '"' && ${value: -1} == '"' ]]; then
       value=${value:1:${#value}-2}
     elif [[ ${#value} -ge 2 && ${value:0:1} == "'" && ${value: -1} == "'" ]]; then
