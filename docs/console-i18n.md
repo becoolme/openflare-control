@@ -29,6 +29,33 @@ tag selects `zh-CN`, and everything else selects `en`. Changing the language
 updates `document.documentElement.lang` and saves the choice. The language selector is
 in the top bar and on the sign-in card.
 
+## Glossary
+
+Use the same term for each concept in every catalog. The table is normative
+for English, Simplified Chinese and Traditional Chinese (Taiwan).
+
+| Concept       | en            | zh-CN    | zh-TW    | Usage                                                                                                                                                                                                                      |
+| ------------- | ------------- | -------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| cell          | cell          | 单元     | 單元     | The runtime and placement unit. This is the term shown in tenant-facing UI as well as operator pages. Never call it a node or a server, and never leave `cell` untranslated in a Chinese catalog. A cell runs on one host. |
+| host          | host          | 主机     | 主機     | The physical or virtual machine running a cell or the control plane. Use host on operator pages such as Hosts and installation hints; do not use node or server.                                                           |
+| control plane | control plane | 控制面   | 控制平面 | The management service. Use `plane` only as part of a literal container, process or environment name; do not leave a bare `plane` in Chinese copy.                                                                         |
+| deploy        | deploy        | 部署     | 部署     | Ship Worker code, an app image or a configuration to a cell. The Deployments page lists deployments. Do not translate deploy as 发布/發佈.                                                                                 |
+| publish       | publish       | 发布     | 發佈     | Make a version snapshot, security policy, source or queue message available to the runtime. Edge policy publication uses this term too, even though it does not deploy a Worker.                                           |
+| activate      | activate      | 激活     | 啟用     | Make an existing version live or resume a drained cell. Activate is separate from deploy and publish. Use 启用/禁用 in zh-CN only for enable/disable.                                                                      |
+| rollout       | rollout       | 发布     | 發佈     | The cell applying a published snapshot. Rollout status is 发布状态 / 發佈狀態; it belongs to the publish family, not to a new deploy action.                                                                               |
+| team          | team          | 团队     | 團隊     | The tenancy and access boundary for workers, resources and members. Do not call a team a workspace.                                                                                                                        |
+| member access | member access | 成员访问 | 成員存取 | The signed-in member landing page titled My workers. Do not use workspace / 工作区 / 工作區 as another word for a team or this page.                                                                                       |
+| operation     | operation     | 操作     | 操作     | One asynchronous or management operation (for example a KV, D1, R2 or queue operation). The Operations observability page is 运维 / 維運 so it does not read as the plural of "action".                                    |
+| audit event   | audit event   | 审计事件 | 稽核事件 | An immutable record in the audit log. Its action field is 动作 / 動作, not 操作; keep operations and audit events distinct.                                                                                                |
+| login         | login name    | 登录名   | 登入名稱 | The account identifier. Use sign in (登录 / 登入) for the action, and label the sign-in and user-list identifier fields Login name rather than Login.                                                                      |
+| live tail     | live tail     | 实时日志 | 即時日誌 | The streaming log view. Use this one term everywhere; do not use 实时跟踪 / 即時追蹤.                                                                                                                                      |
+
+The catalog lint in `scripts/check-console-i18n.mjs` enforces the glossary in
+the Chinese catalogs. It rejects bare `cell`, `plane` and `node` tokens
+(outside `{placeholders}` and product names such as Node.js), and the banned
+drift terms 服务器/伺服器, 节点/節點 and 工作区/工作區. Keep that check in the
+same `pnpm check:console-i18n` gate as the template scan.
+
 ## What must stay English
 
 Only user-facing copy belongs in the catalogs. Keep these in English:
