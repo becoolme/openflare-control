@@ -16,7 +16,7 @@ const data = ref<HostMetricsInfo | null>(null)
 const pending = ref(false)
 /** The node whose series `data` holds: another node's charts are not its own. */
 const loadedNode = ref('')
-const error = ref<string | null>(null)
+const error = ref<unknown>(null)
 let seq = 0
 
 async function load() {
@@ -33,7 +33,7 @@ async function load() {
       error.value = null
     }
   } catch (e) {
-    if (mine === seq) error.value = e instanceof Error ? e.message : String(e)
+    if (mine === seq) error.value = e
   } finally {
     if (mine === seq) pending.value = false
   }
@@ -90,15 +90,11 @@ const percent = (v: number) => `${(v * 100).toFixed(1)}%`
       </div>
     </div>
 
-    <section
-      v-if="error"
-      class="card"
-      style="padding: 16px 18px; color: var(--err); display: flex; flex-wrap: wrap; gap: 10px; align-items: center"
-      role="alert"
-    >
-      <span>{{ data ? t('hosts.refreshFailed') : t('hosts.loadFailed') }}</span>
-      <span class="dim">{{ error }}</span>
-      <UiButton variant="secondary" size="sm" :disabled="pending" @click="load()">{{ t('common.retry') }}</UiButton>
+    <section v-if="error" class="card" style="padding: 16px 18px">
+      <p class="muted" style="margin: 0 0 8px; font-size: 12.5px">
+        {{ data ? t('hosts.refreshFailed') : t('hosts.loadFailed') }}
+      </p>
+      <UiErrorState :error="error" :retry="pending ? undefined : load" />
     </section>
     <UiSkeletonPage v-if="(pending && !data) || nodeLoading" :label="t('hosts.loading')" />
     <p

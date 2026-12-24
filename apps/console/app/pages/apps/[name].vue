@@ -55,10 +55,9 @@ const { copy } = useCopy()
       <p class="muted" style="font-size: 13.5px"><I18nText keypath="appDetail.notFoundBody"><template #name><span class="mono">{{ name }}</span></template><template #cell><span class="mono">{{ activeCell }}</span></template></I18nText></p>
       <NuxtLink class="lnk" :to="APPS_PAGE" style="font-size: 13.5px">{{ t('appDetail.backToApps') }}</NuxtLink>
     </div>
-    <div v-else-if="error" role="alert" style="padding: 30px 0; color: var(--err); display: flex; flex-wrap: wrap; gap: 10px; align-items: center">
-      <span>{{ t('appDetail.loadError') }}</span>
-      <span>{{ error }}</span>
-      <UiButton variant="secondary" size="sm" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton>
+    <div v-else-if="error" style="padding: 30px 0; display: flex; flex-direction: column; gap: 10px">
+      <span style="color: var(--err)">{{ t('appDetail.loadError') }}</span>
+      <UiErrorState :error="error" :retry="refresh" />
     </div>
     <template v-else-if="container">
       <div class="wk-head">

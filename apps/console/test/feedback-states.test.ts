@@ -25,6 +25,8 @@ import CronPage from '~/pages/workers/[name]/cron.vue'
 import WorkerDetailPage from '~/pages/workers/[name].vue'
 import DirtyGuardDialog from '~/components/DirtyGuardDialog.vue'
 import UiButton from '~/components/ui/Button.vue'
+import UiErrorState from '~/components/ui/ErrorState.vue'
+import UiErrorInline from '~/components/ui/ErrorInline.vue'
 import WorkflowDetailPage from '~/pages/workflows/[name].vue'
 import WorkflowsPage from '~/pages/workflows/index.vue'
 import { workerPath } from '~/utils/workerPath'
@@ -207,7 +209,6 @@ describe('storage hub unavailable counts', () => {
 describe('kv namespace list error retry', () => {
   const api = vi.fn()
   let failList = true
-
   beforeEach(() => {
     failList = true
     api.mockReset()
@@ -228,10 +229,10 @@ describe('kv namespace list error retry', () => {
     })
   })
   afterEach(() => vi.unstubAllGlobals())
-
   it('renders the load error with a Retry that refetches', async () => {
     const wrapper = mount(KvListPage, {
       global: {
+        components: { UiErrorState, UiErrorInline },
         stubs: {
           UiButton: ButtonStub,
           UiIcon: true,
@@ -541,7 +542,6 @@ describe('project detail error retry', () => {
 describe('workflow detail lookup failure', () => {
   const api = vi.fn()
   let failServices = true
-
   beforeEach(() => {
     failServices = true
     api.mockReset()
@@ -580,10 +580,10 @@ describe('workflow detail lookup failure', () => {
     })
   })
   afterEach(() => vi.unstubAllGlobals())
-
   it('shows the lookup error with Retry instead of a permanent skeleton', async () => {
     const wrapper = mount(WorkflowDetailPage, {
       global: {
+        components: { UiErrorState, UiErrorInline },
         stubs: {
           UiButton: ButtonStub,
           UiBadge: BadgeStub,
@@ -702,7 +702,6 @@ describe('worker cron tab feedback', () => {
   let failPreview = true
   let releaseOp!: (v: { status: string; result: { outcome: string } }) => void
   const detail = ref<unknown>(null)
-
   beforeEach(() => {
     failPreview = true
     api.mockReset()
@@ -735,20 +734,23 @@ describe('worker cron tab feedback', () => {
     })
   })
   afterEach(() => vi.unstubAllGlobals())
-
-  const stubs = { UiButton: ButtonStub, UiBadge: BadgeStub, NuxtLink: LinkStub }
-
-  it('shows next-run preview failures as unknown with a retry', async () => {
+  const stubs = {
+    UiButton: ButtonStub,
+    UiBadge: BadgeStub,
+    NuxtLink: LinkStub,
+    UiErrorState,
+    UiErrorInline,
+  }
+  it('shows next-run preview failures as a retryable error', async () => {
     const wrapper = mount(CronPage, { global: { stubs } })
     await flushPromises()
-    expect(wrapper.text()).toContain('unknown')
+    expect(wrapper.text()).toContain('preview down')
     expect(buttonWith(wrapper, 'Retry')).toBeDefined()
     failPreview = false
     await buttonWith(wrapper, 'Retry')!.trigger('click')
     await flushPromises()
-    expect(wrapper.text()).not.toContain('unknown')
+    expect(wrapper.text()).not.toContain('preview down')
   })
-
   it('disables Run now while queued and refuses a duplicate manual run', async () => {
     failPreview = false
     const wrapper = mount(CronPage, { global: { stubs } })
@@ -1083,7 +1085,6 @@ describe('notifications event-type catalog failure', () => {
 
 describe('worker detail load error', () => {
   const refreshMock = vi.fn(async () => {})
-
   beforeEach(() => {
     refreshMock.mockReset()
     stubVueGlobals()
@@ -1102,10 +1103,10 @@ describe('worker detail load error', () => {
     vi.stubGlobal('useCopy', () => ({ copy: vi.fn(async () => {}) }))
   })
   afterEach(() => vi.unstubAllGlobals())
-
   it('renders a translated alert with Retry and a back link', async () => {
     const wrapper = mount(WorkerDetailPage, {
       global: {
+        components: { UiErrorState, UiErrorInline },
         stubs: {
           UiButton: ButtonStub,
           UiSkeletonPage: true,
@@ -1130,7 +1131,6 @@ describe('worker detail load error', () => {
     expect(refreshMock.mock.calls.length).toBeGreaterThan(before)
   })
 })
-
 describe('worker deploy discard confirmation', () => {
   const api = vi.fn()
 

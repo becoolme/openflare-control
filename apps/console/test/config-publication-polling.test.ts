@@ -89,7 +89,7 @@ describe('ConfigPublication polling', () => {
     api.mockRejectedValueOnce(new Error('status unavailable'))
     const wrapper = mountPublication()
     await flushPromises()
-    expect(wrapper.text()).toContain('status unavailable')
+    expect(wrapper.text()).toContain('Status unavailable')
     expect(wrapper.text()).not.toContain('Checking publication')
 
     api.mockResolvedValueOnce({ publication: { ackStatus: 'APPLIED' } })
@@ -97,7 +97,7 @@ describe('ConfigPublication polling', () => {
     await again.trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('applied')
-    expect(wrapper.text()).not.toContain('status unavailable')
+    expect(wrapper.text()).not.toContain('Status unavailable')
   })
 
   it('offers Check again for a status the console does not recognize and hides it for terminal states', async () => {
