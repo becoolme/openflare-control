@@ -118,6 +118,21 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'common.checking': '检查中…',
   'common.saving': '保存中…',
   'common.deleting': '删除中…',
+  'confirmDelete.typeToConfirm': '输入 {name} 以确认。',
+  'confirmDelete.inputAria': '确认 {name}',
+  'confirmDelete.references': '引用',
+  'confirmDelete.checkingReferences': '正在检查引用…',
+  'confirmDelete.noReferences': '未发现引用。',
+  'confirmDelete.referencesBlocked': '这些引用存在时无法删除此资源。请先移除它们：',
+  'confirmDelete.referencesWarn': '这些引用可能会失效，或删除可能被拒绝：',
+  'confirmDelete.referencesUnknown':
+    '无法加载引用（{error}）。如果引用仍然存在，控制平面会拒绝删除。',
+  'confirmDelete.workerReferences': 'Worker 引用',
+  'confirmDelete.activeVersion': '活动版本',
+  'confirmDelete.olderVersion': '旧版本',
+  'confirmDelete.referenceProducer': '生产者',
+  'confirmDelete.referenceConsumer': '消费者',
+  'confirmDelete.referenceDeadLetter': '死信队列目标',
   'common.creating': '创建中…',
   'common.search': '搜索',
   'common.filter': '筛选',
@@ -3637,6 +3652,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'hyperdrive.open': '打开',
   'hyperdrive.editConnection': '编辑连接',
   'hyperdrive.deleteTitle': '删除 {name}？',
+  'hyperdrive.deleteBody': '连接配置和已存储的凭据都会被移除。此操作无法撤销。',
   'appUpload.oversize':
     '此项目打包后为 {size}，超过 {limit} 的上传上限。未上传任何内容。请移除大文件（打包大小按应用 .dockerignore 后的文件计算），或在终端运行 `{command}` 部署较大的项目。',
   'appUpload.archiveUnsupported': '请拖入项目文件夹、.zip 或 .tar.gz 压缩包。',
@@ -3807,7 +3823,10 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'appSettings.resetBody':
     '重置会用已保存的配置替换所有未保存的修改（镜像、端口、副本和健康检查）。此操作无法撤销。',
   'appSettings.deleteTitle': '删除 {name}？',
-  'appSettings.deleteBody': '应用及其部署、域名、变量和密钥都将被移除。此操作无法撤销。',
+  'appSettings.deleteBody':
+    '应用及其部署、域名、变量和密钥都将被移除。卷及其数据会保留。此操作无法撤销。',
+  'appSettings.deletePurgeBody':
+    '应用及其部署、域名、变量和密钥都将被移除。卷及其数据会被永久清除。此操作无法撤销。',
   'appSettings.purgeVolumesAria': '同时清除存储卷',
   'appSettings.purgeVolumesLabel': '同时{purge} — 其中的数据将被永久擦除',
   'appSettings.purgeVolumes': '清除存储卷',

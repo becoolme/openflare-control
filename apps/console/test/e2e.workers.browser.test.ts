@@ -623,6 +623,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await confirm.waitFor({ state: 'detached' })
     expect((await detail(name)).status).toBe(200)
     await directDelete.click()
+    await confirm.getByLabel(`Confirm ${name}`).fill(name)
     await confirm.getByRole('button', { name: 'Delete worker' }).click()
     await page.waitForURL((u) => u.pathname === '/workers')
     await expect.poll(async () => (await detail(name)).status).toBe(404)

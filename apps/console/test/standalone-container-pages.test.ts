@@ -1413,10 +1413,8 @@ describe('standalone container settings', () => {
   it('deletes without purging by default', async () => {
     const w = await openDelete()
     api.mockResolvedValue({})
-    await w
-      .findAll('button')
-      .find((b) => b.text() === 'Delete app')!
-      .trigger('click')
+    await w.get('input[aria-label="Confirm app name"]').setValue('api')
+    await w.get('form.confirm-delete').trigger('submit')
     await flushPromises()
     expect(api).toHaveBeenCalledWith('/api/v1/cells/cell-1/teams/team-1/containers/api', {
       method: 'DELETE',
@@ -1434,7 +1432,7 @@ describe('standalone container settings', () => {
     await w.get('input[aria-label="Confirm app name"]').setValue('api')
     expect(confirm().attributes('disabled')).toBeUndefined()
     api.mockResolvedValue({})
-    await confirm().trigger('click')
+    await w.get('form.confirm-delete').trigger('submit')
     await flushPromises()
     expect(api).toHaveBeenCalledWith(
       '/api/v1/cells/cell-1/teams/team-1/containers/api?purgeVolumes=1',

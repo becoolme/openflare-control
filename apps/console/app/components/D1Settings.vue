@@ -2,7 +2,10 @@
 /** D1 database settings: identity, bound Workers, writer promotion and the
  *  delete danger zone. Promotion is a PROMOTE cell op guarded by the current
  *  writer epoch/LSN so a stale view cannot promote over a newer writer. */
+import ConfirmDeleteDialog from '~/components/ConfirmDeleteDialog.vue'
 import { apiDeleteD1 } from '../composables/useConsoleApi'
+import { workerPath } from '~/utils/workerPath'
+import type { ConfirmDeleteReference } from '~/utils/confirmDelete'
 import I18nText from '~/components/I18nText.vue'
 import { useI18n } from '~/composables/useI18n'
 
@@ -121,9 +124,19 @@ async function submitPromote() {
 
 /* ---------- delete ---------- */
 const deleteOpen = ref(false)
-const deleteConfirm = ref('')
+const deleteReferences = computed<ConfirmDeleteReference[] | null>(() => {
+  if (props.workersError || !props.workers) return null
+  return props.workers.map((worker) => ({
+    key: worker.workerId,
+    label: worker.name,
+    to: workerPath(worker),
+    detail: [
+      worker.active ? t('confirmDelete.activeVersion') : t('confirmDelete.olderVersion'),
+      ...worker.bindingNames.map((name) => `env.${name}`),
+    ].join(' · '),
+  }))
+})
 function openDelete() {
-  deleteConfirm.value = ''
   deleteOpen.value = true
 }
 function closeDelete() {
@@ -302,9 +315,8 @@ const fmtTime = (iso: string | null | undefined) =>
           </div>
         </div>
         <UiButton
-          variant="secondary"
+          variant="danger"
           size="sm"
-          class="d1s-del"
           :disabled="!!workers?.length || (!workers && !workersError)"
           @click="openDelete"
           >{{ t('d1Settings.deleteDatabase') }}</UiButton
@@ -358,44 +370,22 @@ const fmtTime = (iso: string | null | undefined) =>
       </form>
     </UiDialog>
 
-    <UiDialog
+    <ConfirmDeleteDialog
       :open="deleteOpen"
-      :label="t('d1Settings.deleteDatabase')"
+      :name="db.name"
+      :title="t('d1Settings.deleteTitle', { name: db.name })"
+      :body="t('d1Settings.deleteBody')"
+      :confirm-label="t('d1Settings.deleteDatabase')"
+      :deleting-label="t('d1Settings.deleting')"
+      :pending="action.pending.value"
+      :error="action.error.value"
+      :references="deleteReferences"
+      :references-title="t('confirmDelete.workerReferences')"
+      :references-error="workersError"
       width="420px"
-      alert
-      :static="action.pending.value"
       @close="closeDelete"
-    >
-      <template #title>{{ t('d1Settings.deleteTitle', { name: db.name }) }}</template>
-      <form class="dlg-body" @submit.prevent="submitDelete">
-        <p class="muted" style="font-size: 13px; margin: 0">{{ t('d1Settings.deleteBody') }}</p>
-        <label
-          ><I18nText keypath="d1Settings.typeToConfirm"
-            ><template #name
-              ><span class="mono">{{ db.name }}</span></template
-            ></I18nText
-          ><input v-model="deleteConfirm" class="inp mono" autocomplete="off" spellcheck="false"
-        /></label>
-        <div class="dlg-acts">
-          <UiButton
-            variant="secondary"
-            type="button"
-            :disabled="action.pending.value"
-            @click="closeDelete"
-            >{{ t('d1Settings.cancel') }}</UiButton
-          >
-          <UiButton
-            variant="primary"
-            type="submit"
-            style="background: var(--err)"
-            :disabled="deleteConfirm !== db.name || action.pending.value"
-            >{{
-              action.pending.value ? t('d1Settings.deleting') : t('d1Settings.deleteDatabase')
-            }}</UiButton
-          >
-        </div>
-      </form>
-    </UiDialog>
+      @confirm="submitDelete"
+    />
   </div>
 </template>
 
@@ -441,8 +431,5 @@ const fmtTime = (iso: string | null | undefined) =>
   justify-content: space-between;
   gap: 16px;
   padding: 14px;
-}
-.d1s-del:not(:disabled) {
-  color: var(--err);
 }
 </style>

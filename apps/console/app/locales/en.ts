@@ -124,6 +124,22 @@ export const en = {
   'common.checking': 'Checking…',
   'common.saving': 'Saving…',
   'common.deleting': 'Deleting…',
+  'confirmDelete.typeToConfirm': 'Type {name} to confirm.',
+  'confirmDelete.inputAria': 'Confirm {name}',
+  'confirmDelete.references': 'References',
+  'confirmDelete.checkingReferences': 'Checking references…',
+  'confirmDelete.noReferences': 'No references found.',
+  'confirmDelete.referencesBlocked':
+    'This resource cannot be deleted while these references exist. Remove them first:',
+  'confirmDelete.referencesWarn': 'These references may break, or the delete may be refused:',
+  'confirmDelete.referencesUnknown':
+    'References could not be loaded ({error}). The plane still refuses the delete if references exist.',
+  'confirmDelete.workerReferences': 'Worker references',
+  'confirmDelete.activeVersion': 'active version',
+  'confirmDelete.olderVersion': 'older version',
+  'confirmDelete.referenceProducer': 'producer',
+  'confirmDelete.referenceConsumer': 'consumer',
+  'confirmDelete.referenceDeadLetter': 'dead-letter target',
   'common.creating': 'Creating…',
   'common.search': 'Search',
   'common.filter': 'Filter',
@@ -3787,6 +3803,8 @@ export const en = {
   'hyperdrive.open': 'Open',
   'hyperdrive.editConnection': 'Edit connection',
   'hyperdrive.deleteTitle': 'Delete {name}?',
+  'hyperdrive.deleteBody':
+    'The connection configuration and stored credentials are removed. This cannot be undone.',
   'appUpload.oversize':
     'This project packs to {size}, over the {limit} upload limit. Nothing was uploaded. Remove large files (the packed size counts files after .dockerignore), or run `{command}` from a terminal to deploy a larger project.',
   'appUpload.archiveUnsupported': 'Drop a project folder, a .zip or a .tar.gz archive.',
@@ -3972,7 +3990,9 @@ export const en = {
     'Resetting replaces every unsaved edit (image, ports, replicas and health check) with the stored spec. This cannot be undone.',
   'appSettings.deleteTitle': 'Delete {name}?',
   'appSettings.deleteBody':
-    'The app, its deployments, domains, variables and secrets are removed. This cannot be undone.',
+    'The app, its deployments, domains, variables and secrets are removed. Volumes and their data are kept. This cannot be undone.',
+  'appSettings.deletePurgeBody':
+    'The app, its deployments, domains, variables and secrets are removed. Volumes and their data are permanently erased. This cannot be undone.',
   'appSettings.purgeVolumesAria': 'Also purge volumes',
   'appSettings.purgeVolumesLabel': 'Also {purge} — their data is erased permanently',
   'appSettings.purgeVolumes': 'purge volumes',
