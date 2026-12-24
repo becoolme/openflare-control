@@ -71,19 +71,30 @@ const TW_GLOSSARY: Record<string, string> = {
 const REPEATED_LABEL_EXCEPTIONS = new Map<string, string>([
   ['storageHub.desc.queues', 'counted noun fragment next to a number'],
   ['d1Transfer.targetTablePlaceholder', 'technical table-name sample'],
-  ['settings.typeToConfirmBefore', 'verb "Type" (to confirm), not the noun'],
-  ['r2Objects.delete.typeFolderBefore', 'verb "Type" (to confirm), not the noun'],
-  ['r2Objects.typeBucketBefore', 'verb "Type" (to confirm), not the noun'],
-  ['queueDetail.typeQueueBefore', 'verb "Type" (to confirm), not the noun'],
   ['alerts.bucket', 'alert metric bucket, not an R2 bucket'],
   ['doUsage.cost.rate', 'billing unit price, not a rate limit'],
   ['alerts.rate', 'alert counter rate, not a billing unit price'],
   ['apiKeys.key', 'API credential, not a map/object key'],
   ['appSettings.start', 'start action button, not a timestamp column'],
   ['workerTraffic.start', 'timestamp column, not the start action'],
+  ['versionLabel.active', 'the version currently serving traffic, not an account state'],
+  ['ops.title', 'operations console, not a list of operations'],
+  ['audit.action', 'audit event verb, not a UI operation column'],
+  ['workerLabels.valuePlaceholder', 'sample label value, not the risk level'],
 ])
 
 const FRAGMENT_LABELS = new Set(['.', 'on this cell.'])
+
+// `status.*` keys are enum state labels rendered as badges; they may differ
+// from a same-spelled column header or action.
+function isStatusLabel(key: string): boolean {
+  return key.startsWith('status.')
+}
+
+// A template made only of `{placeholders}` and punctuation has nothing to translate.
+function isPlaceholderOnly(value: string): boolean {
+  return !/\p{L}/u.test(value.replace(/\{[^}]+\}/g, ''))
+}
 
 // Product names, protocol tokens, sample values and placeholder-only templates
 // stay in English in both Chinese catalogs. Every other value must be localized.
@@ -118,7 +129,6 @@ const UNTRANSLATED_ALLOWED = new Set<string>([
   'legacyContainer.workers',
   'overview.latency',
   'settings.jobFailed',
-  'd1db.p99Before',
   'd1db.sql',
   'd1db.statementSummary',
   'd1db.statementSummaryDuration',
@@ -149,7 +159,6 @@ const UNTRANSLATED_ALLOWED = new Set<string>([
   'logsExplorer.meta.cpu',
   'doList.title',
   'doPreDeploy.epochSeq',
-  'apps.workersLink',
   'hyperdrive.title',
   'registryCredentials.usedByWorker',
   'appDeployments.tlsStatus',
@@ -174,6 +183,21 @@ const UNTRANSLATED_ALLOWED = new Set<string>([
   'feature.hyperdrive.name',
   'feature.durableObjects.name',
   'appVolumes.sizeGb',
+  'workerLabels.keyPlaceholder',
+  'workerLabels.valuePlaceholder',
+  'logsExplorer.wherePlaceholder',
+  'status.operationResource.KV',
+  'status.operationResource.R2',
+  'status.operationResource.D1',
+  'status.notificationKind.WEBHOOK',
+  'status.notificationKind.SLACK',
+  'status.notificationKind.DISCORD',
+  'status.notificationKind.GOTIFY',
+  'status.notificationKind.TELEGRAM',
+  'status.notificationKind.NTFY',
+  'status.notificationKind.PUSHOVER',
+  'status.notificationKind.LARK',
+  'status.notificationKind.MATTERMOST',
 ])
 
 describe('Chinese catalog glossary', () => {
@@ -209,7 +233,7 @@ describe('Chinese catalog glossary', () => {
     const labels = new Map<string, CatalogKey[]>()
     for (const key of Object.keys(en) as CatalogKey[]) {
       const label = en[key]
-      if (FRAGMENT_LABELS.has(label)) continue
+      if (FRAGMENT_LABELS.has(label) || isStatusLabel(key)) continue
       const keys = labels.get(label) ?? []
       keys.push(key)
       labels.set(label, keys)
@@ -241,7 +265,7 @@ describe('Chinese catalog glossary', () => {
       expect(key in en, key).toBe(true)
       const label = en[key as CatalogKey]
       const siblings = keysWithEnglishLabel(label).filter(
-        (other) => other !== key && !REPEATED_LABEL_EXCEPTIONS.has(other)
+        (other) => other !== key && !REPEATED_LABEL_EXCEPTIONS.has(other) && !isStatusLabel(other)
       )
       if (!siblings.length) continue
       expect(
@@ -257,7 +281,7 @@ describe('Chinese catalog glossary', () => {
 
   it('leaves only product names, protocol tokens and samples in English', () => {
     for (const key of Object.keys(en) as CatalogKey[]) {
-      if (UNTRANSLATED_ALLOWED.has(key)) continue
+      if (UNTRANSLATED_ALLOWED.has(key) || isPlaceholderOnly(en[key])) continue
       expect(zhCN[key], `zh-CN ${key}`).not.toBe(en[key])
       expect(zhTW[key], `zh-TW ${key}`).not.toBe(en[key])
     }
