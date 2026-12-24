@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { METRIC_RANGES, type MetricRange } from '~/utils/metricRanges'
+import { METRIC_RANGES, metricRangeLabel, type MetricRange } from '~/utils/metricRanges'
 import { useI18n } from '~/composables/useI18n'
 
 /** The 1h/24h/7d/30d segmented control shared by the metrics pages. */
@@ -15,7 +15,7 @@ const { t } = useI18n()
       :data-range="r.key"
       :pressed="r.key === range"
       @click="range = r.key"
-      >{{ r.label }}</UiSegment
+      >{{ metricRangeLabel(r.key) }}</UiSegment
     >
   </UiSegmented>
 </template>

@@ -22,8 +22,30 @@ export const LOCALES: readonly Locale[] = ['en', 'zh-CN', 'zh-TW']
 export const LOCALE_STORAGE_KEY = 'openflare-locale'
 
 export type InterpolationParams = Record<string, string | number>
+export type PluralCategory = 'zero' | 'one' | 'two' | 'few' | 'many' | 'other'
+export type PluralKeyForms = Partial<Record<PluralCategory, string>> & { other: string }
 
 const catalogs: Record<Locale, Record<string, string>> = { en, 'zh-CN': zhCN, 'zh-TW': zhTW }
+const pluralRules = new Map<Locale, Intl.PluralRules>()
+const pluralCountFormatters = new Map<Locale, Intl.NumberFormat>()
+
+function pluralRule(target: Locale): Intl.PluralRules {
+  let rules = pluralRules.get(target)
+  if (!rules) {
+    rules = new Intl.PluralRules(target)
+    pluralRules.set(target, rules)
+  }
+  return rules
+}
+
+function pluralCount(target: Locale, count: number): string {
+  let formatter = pluralCountFormatters.get(target)
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(target)
+    pluralCountFormatters.set(target, formatter)
+  }
+  return formatter.format(count)
+}
 
 function isLocale(value: unknown): value is Locale {
   return value === 'en' || value === 'zh-CN' || value === 'zh-TW'
@@ -71,7 +93,10 @@ export function detectLocale(): Locale {
   return storedLocale() ?? resolveLocale(browserLanguages())
 }
 
-const locale = ref<Locale>(detectLocale())
+/** Reactive console locale. Formatters read this ref so changing the
+ *  language re-renders dates, numbers, sizes and durations with the UI copy. */
+export const activeLocale = ref<Locale>(detectLocale())
+const locale = activeLocale
 if (typeof document !== 'undefined') document.documentElement.lang = locale.value
 
 /** Translate a key for an explicit locale. Missing keys fall back to English. */
@@ -81,6 +106,48 @@ export function translate(target: Locale, key: string, params?: InterpolationPar
   return message.replace(/\{(\w+)\}/g, (match, name: string) =>
     name in params ? String(params[name]) : match
   )
+}
+
+function hasMessage(target: Locale, key: string): boolean {
+  return key in catalogs[target] || key in en
+}
+
+function pluralCandidates(baseKey: string, category: string): string[] {
+  const upper = category[0]!.toUpperCase() + category.slice(1)
+  const keys = [`${baseKey}.${category}`, `${baseKey}${upper}`]
+  // Most of the console's plural pairs predate this helper and use `many`
+  // for the plural form. Treat it as the `other` category when resolving them.
+  if (category === 'other') keys.push(`${baseKey}.many`, `${baseKey}Many`)
+  return keys
+}
+
+/**
+ * Translate the plural form selected by `Intl.PluralRules` for `target`.
+ * `baseKey` is the shared stem of `.one`/`.other` (or legacy `One`/`Many`)
+ * catalog keys; the bare stem itself is the final fallback, covering legacy
+ * pairs such as `doList.footerCountOne`/`doList.footerCount`. Pass explicit
+ * category keys for irregular stems. `{count}` is interpolated with the
+ * locale-formatted count unless `params` overrides it (for example with a
+ * compact-formatted count).
+ */
+export function translatePlural(
+  target: Locale,
+  forms: string | PluralKeyForms,
+  count: number,
+  params: InterpolationParams = {}
+): string {
+  const category = pluralRule(target).select(count)
+  const interpolated = { count: pluralCount(target, count), ...params }
+  if (typeof forms !== 'string')
+    return translate(target, forms[category] ?? forms.other, interpolated)
+
+  const categories = category === 'other' ? ['other'] : [category, 'other']
+  for (const candidateCategory of categories) {
+    for (const key of pluralCandidates(forms, candidateCategory)) {
+      if (hasMessage(target, key)) return translate(target, key, interpolated)
+    }
+  }
+  return translate(target, forms, interpolated)
 }
 
 export function useI18n() {
@@ -96,6 +163,8 @@ export function useI18n() {
   }
 
   const t = (key: string, params?: InterpolationParams) => translate(locale.value, key, params)
+  const plural = (forms: string | PluralKeyForms, count: number, params?: InterpolationParams) =>
+    translatePlural(locale.value, forms, count, params)
 
-  return { locale, locales: LOCALES, setLocale, t }
+  return { locale, locales: LOCALES, setLocale, t, plural }
 }

@@ -206,7 +206,7 @@ describe('R2 object delete confirmation', () => {
     const wrapper = await mountPage()
     expect(wrapper.text()).toContain('docs/')
     await openFolderDelete(wrapper)
-    expect(wrapper.text()).toContain('1001 objects under')
+    expect(wrapper.text()).toContain('1,001 objects under')
     expect(wrapper.text()).toContain('cannot be undone')
     // Typed confirmation gates the destructive button: one click is not enough.
     expect(dialogButton(wrapper, 'Delete folder').attributes('disabled')).toBeDefined()

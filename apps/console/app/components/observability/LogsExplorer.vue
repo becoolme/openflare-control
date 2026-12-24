@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import { useI18n } from '~/composables/useI18n'
 import { logVolumeInterval, type LogVolumeWindow } from '~/utils/logVolume'
 import LogVolumeChart from './LogVolumeChart.vue'
@@ -61,7 +62,7 @@ type LogPageResult =
  *  and the invocation drawer) to one worker, as the worker Logs tab does; the
  *  Workers and Apps filters are then hidden and their URL values ignored. */
 const props = defineProps<{ lockedWorkerId?: string; title?: string }>()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const { activeTeam } = useTeamSelection()
@@ -684,7 +685,7 @@ function requestTarget(url: string | null) {
     return url
   }
 }
-const fmt = (ms: number) => new Date(ms).toLocaleString(locale.value)
+const fmt = (ms: number) => formatDate(ms)
 const hint = computed(() => t('logsExplorer.ipHint'))
 const metaOf = (row: LogRow | InvocationRow) =>
   [
