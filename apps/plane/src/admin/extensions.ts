@@ -261,7 +261,9 @@ export function registerExtensions(app: Hono, deps: AdminDeps): void {
   })
 
   app.post('/api/internal/extensions/register', async (c) => {
-    const body = parse(extensionRegisterInput, await readJson(c, 64 * 1024))
+    // 256 KiB fits a worst-case schema-valid manifest (100 features plus
+    // 100 nav items at their length caps, roughly 120 KiB) with headroom.
+    const body = parse(extensionRegisterInput, await readJson(c, 256 * 1024))
     const credentialExtensionId = c.get('apiKey')?.extensionId
     if (body.id !== credentialExtensionId) {
       auditHint(c, { resourceId: body.id })
