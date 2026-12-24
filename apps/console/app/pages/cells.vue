@@ -30,9 +30,13 @@ const { t, locale } = useI18n()
 const { refresh: refreshCellSelection } = useCellSelection()
 
 const { data, pending, error, refresh } = useLazyAsyncData('cells', () =>
-  consoleApi<{ cells: NodeCellInfo[] }>('/api/v1/cells')
+  consoleApi<{ planeVersion?: string; cells: NodeCellInfo[] }>('/api/v1/cells')
 )
 const cells = computed(() => data.value?.cells ?? [])
+const planeVersion = computed(() => data.value?.planeVersion ?? null)
+function cellUpgradeTarget(cell: NodeCellInfo) {
+  return cell.upgradeTargetVersion ?? planeVersion.value
+}
 
 const fmtDate = (iso: string | null | undefined) =>
   iso ? new Date(iso).toLocaleString(locale.value) : '—'
@@ -192,7 +196,11 @@ function upgradePending(cell: NodeCellInfo) {
   return cell.lastUpgrade?.status === 'PENDING'
 }
 function showUpgradeAction(cell: NodeCellInfo) {
-  return cell.canUpgrade === true && Boolean(cell.upgradeTargetVersion) && cell.trainVersion !== cell.upgradeTargetVersion
+  const target = cellUpgradeTarget(cell)
+  const canUpgrade =
+    cell.canUpgrade === true ||
+    (cell.canUpgrade !== false && cell.capabilities?.nodeUpdater === true)
+  return canUpgrade && Boolean(target) && cell.trainVersion !== target
 }
 function lastUpgradeSummary(cell: NodeCellInfo) {
   const last = cell.lastUpgrade
@@ -213,7 +221,7 @@ function closeUpgrade() {
 }
 async function submitUpgrade() {
   const cell = upgradeTarget.value
-  const version = cell?.upgradeTargetVersion
+  const version = cell ? cellUpgradeTarget(cell) : null
   if (!cell || !version) return
   const done = await action.run(
     () =>
@@ -312,7 +320,7 @@ async function submitUpgrade() {
                 size="sm"
                 :disabled="upgradePending(cell) || action.pending.value"
                 @click="askUpgrade(cell)"
-                >{{ t('cellsPage.upgradeTo', { version: cell.upgradeTargetVersion }) }}</UiButton
+                >{{ t('cellsPage.upgradeTo', { version: cellUpgradeTarget(cell) }) }}</UiButton
               >
               <UiButton variant="secondary" size="sm" @click="openEndpoints(cell)">{{ t('cellsPage.endpoints') }}</UiButton>
               <UiButton variant="secondary" size="sm" @click="askToggleDrain(cell)">{{
@@ -410,12 +418,12 @@ async function submitUpgrade() {
       </div>
       <div class="dlg-body">
         <p class="muted" style="font-size: 13px; margin: 0">
-          {{ t('cellsPage.upgradeBody', { from: upgradeTarget?.trainVersion || t('cellsPage.versionUnknown'), to: upgradeTarget?.upgradeTargetVersion ?? '' }) }}
+          {{ t('cellsPage.upgradeBody', { from: upgradeTarget?.trainVersion || t('cellsPage.versionUnknown'), to: upgradeTarget ? cellUpgradeTarget(upgradeTarget) ?? '' : '' }) }}
         </p>
         <div class="dlg-acts">
           <UiButton variant="secondary" :disabled="action.pending.value" @click="closeUpgrade">{{ t('common.cancel') }}</UiButton>
           <UiButton variant="primary" :disabled="action.pending.value" @click="submitUpgrade">
-            {{ t('cellsPage.upgradeTo', { version: upgradeTarget?.upgradeTargetVersion ?? '' }) }}
+            {{ t('cellsPage.upgradeTo', { version: upgradeTarget ? cellUpgradeTarget(upgradeTarget) ?? '' : '' }) }}
           </UiButton>
         </div>
       </div>

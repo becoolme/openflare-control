@@ -63,9 +63,9 @@ The node updater pulls only `NODE_UPGRADE` ops and derives every image
 reference locally from the node compose model. It fetches that tag's
 `image-digests.txt`, verifies the release-evidence signature with the same
 pinned verifier and fail-closed checks as the management-node updater, requires
-entries for all four node images (`openflare-host`, `openflare-provider`,
-`openflare-sql`, `openflare-cell-controller`) and checks every pulled image's
-digest against that evidence. A missing entry, tampered or unsigned evidence,
+entries for all five node images (`openflare-host`, `openflare-provider`,
+`openflare-sql`, `openflare-cell-controller`, `openflare-updater`) and checks
+every pulled image's digest against that evidence. A missing entry, tampered or unsigned evidence,
 or a digest mismatch fails the op before any rollout. It then recreates
 `of-sql`, `of-provider`, `of-host` and `cell-controller` in that order with
 `docker compose up -d --wait --no-deps`, waits for `/readyz/converged`, and

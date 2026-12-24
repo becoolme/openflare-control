@@ -126,6 +126,7 @@ test('node config/version/image derivation rejects malformed plane URLs and pins
       'localhost:5000/openflare-provider:v2.0.0',
       'localhost:5000/openflare-host:v2.0.0',
       'localhost:5000/openflare-cell-controller:v2.0.0',
+      'localhost:5000/openflare-updater:v2.0.0',
     ]
   )
 })
@@ -201,7 +202,7 @@ test('happy path pulls every node image first, recreates in order, and waits for
     assert.equal(result.previousVersion, PREVIOUS)
     assert.match(await readFile(envFile, 'utf8'), /^OPENFLARE_IMAGE_TAG=v2\.0\.0$/m)
     const pullCalls = calls.filter((call) => call.args[0] === 'pull')
-    assert.equal(pullCalls.length, 4)
+    assert.equal(pullCalls.length, 5)
     const ups = calls.filter((call) => call.args[0] === 'compose' && call.args.includes('up'))
     assert.deepEqual(
       ups.map((call) => call.args.at(-1)),

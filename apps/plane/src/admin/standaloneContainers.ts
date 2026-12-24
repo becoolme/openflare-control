@@ -3274,6 +3274,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     team: string,
     body: CreateContainerFromUploadInput
   ) {
+    await assertCellVersionAllowsPlacement(deps.pool, cell)
     const { source: _source, ...create } = body
     const spec = specFromCreate(
       { ...create, image: CONTAINER_PENDING_BUILD_IMAGE },
@@ -3362,6 +3363,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     team: string,
     body: CreateContainerFromGitHubInput
   ) {
+    await assertCellVersionAllowsPlacement(deps.pool, cell)
     const github = body.source.github
     const repository = repositoryOf(github.repository)
     if (!imageBuildsFeatureEnabled(deps)) {

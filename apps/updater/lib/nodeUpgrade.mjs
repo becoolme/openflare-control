@@ -40,17 +40,24 @@ export const NODE_UPGRADE_SERVICES = Object.freeze([
   'of-host',
   'cell-controller',
 ])
+// Images pulled and digest-verified before the rollout. The updater image is
+// verified and pulled so the node's compose pin never points at an
+// unverified first-party image on the next operator `compose up`, but the
+// running updater container is deliberately not recreated by itself.
+const NODE_TARGET_SERVICES = Object.freeze([...NODE_UPGRADE_SERVICES, 'updater'])
 export const NODE_REQUIRED_IMAGES = Object.freeze([
   'openflare-sql',
   'openflare-provider',
   'openflare-host',
   'openflare-cell-controller',
+  'openflare-updater',
 ])
 const SERVICE_IMAGE = Object.freeze({
   'of-sql': 'openflare-sql',
   'of-provider': 'openflare-provider',
   'of-host': 'openflare-host',
   'cell-controller': 'openflare-cell-controller',
+  updater: 'openflare-updater',
 })
 const COMPOSE_PULL_TIMEOUT_MS = 600_000
 const COMPOSE_UP_TIMEOUT_MS = 300_000
@@ -139,7 +146,7 @@ export function nodeRegistry(envText, composeText) {
  * payload data is never an image reference. */
 export function nodeTargetImages(registry, version) {
   assertReleaseVersion(version)
-  return NODE_UPGRADE_SERVICES.map((service) => {
+  return NODE_TARGET_SERVICES.map((service) => {
     const name = SERVICE_IMAGE[service]
     return {
       service,
@@ -266,7 +273,7 @@ export async function performNodeUpgrade({
   writeEnvImpl = writeEnvAtomic,
   execTextImpl = defaultExecText,
   fetchImpl = fetch,
-  sigstore = sigstoreConfigFromEnv(env),
+  sigstore = null,
   readyzUrl = env.OPENFLARE_NODE_READYZ_URL || 'http://of-host:8080/readyz/converged',
   readyTimeoutMs = READY_CONVERGED_TIMEOUT_MS,
   readyPollMs = READY_CONVERGED_POLL_MS,
@@ -284,6 +291,7 @@ export async function performNodeUpgrade({
   let currentStep = 'preflight'
   try {
     assertReleaseVersion(version)
+    const sigstoreConfig = sigstore ?? sigstoreConfigFromEnv(env)
     envText = await readFileImpl(envFile, 'utf8')
     originalEnvText = envText
     composeText = await readFileImpl(composeFile, 'utf8')
@@ -298,7 +306,7 @@ export async function performNodeUpgrade({
       fetchImpl,
       template,
       execTextImpl,
-      sigstore,
+      sigstore: sigstoreConfig,
       log,
     })
     // Re-check with the runtime registry before pulling.
@@ -345,8 +353,8 @@ export async function performNodeUpgrade({
 
     currentStep = 'recreate'
     const nextEnvText = upsertEnvValue(originalEnvText, 'OPENFLARE_IMAGE_TAG', version)
-    mutated = true
     await writeEnvImpl(envFile, nextEnvText)
+    mutated = true
     for (const service of NODE_UPGRADE_SERVICES) {
       await log(`recreate: ${service} -> ${version}`)
       await execTextImpl(
