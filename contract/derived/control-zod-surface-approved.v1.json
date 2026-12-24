@@ -800,6 +800,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/usage/series"
     },
     {
@@ -1141,6 +1145,10 @@
     {
       "method": "GET",
       "path": "/api/v1/worker-compatibility"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/worker-moves/{moveId}"
     },
     {
       "method": "PATCH",
@@ -1673,6 +1681,10 @@
     {
       "method": "POST",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/json-vars"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move"
     },
     {
       "method": "POST",
@@ -26053,6 +26065,54 @@
       ]
     },
     {
+      "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [
+        {
+          "path": "target",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          }
+        }
+      ],
+      "responseFields": [
+        {
+          "path": "blockers[].binding",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "blockers[].code",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "blockers[].detail",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "transferable",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
       "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/usage/series",
       "typed": true,
       "bodyFields": [],
@@ -35867,6 +35927,53 @@
         },
         {
           "path": "workerdVersion",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/worker-moves/{moveId}",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "moveId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "reason",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "sourceCellId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "state",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["PENDING", "TARGET_APPLIED", "DONE", "FAILED"]
+          },
+          "values": ["PENDING", "TARGET_APPLIED", "DONE", "FAILED"]
+        },
+        {
+          "path": "targetCellId",
           "type": "string",
           "optional": false,
           "nullable": false,
@@ -66928,6 +67035,195 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "dryRun",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "moveId",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+          }
+        },
+        {
+          "path": "targetCellId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "<root>",
+          "type": "union",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "branches": [
+            [
+              {
+                "path": "moveId",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "state",
+                "type": "enum",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "values": ["PENDING", "TARGET_APPLIED", "DONE", "FAILED"]
+                },
+                "values": ["PENDING", "TARGET_APPLIED", "DONE", "FAILED"]
+              },
+              {
+                "path": "sourceCellId",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "targetCellId",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "reason",
+                "type": "string",
+                "optional": false,
+                "nullable": true,
+                "defaulted": false
+              }
+            ],
+            [
+              {
+                "path": "dryRun",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": [true]
+                },
+                "values": [true]
+              },
+              {
+                "path": "moveId",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "sourceCellId",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "targetCellId",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "report.transferable",
+                "type": "boolean",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "report.blockers[].code",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "report.blockers[].binding",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "report.blockers[].detail",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "plannedPublications[].phase",
+                "type": "enum",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "values": ["TARGET_OVERLAP", "SOURCE_REMOVAL", "TARGET_CUTOVER"]
+                },
+                "values": ["TARGET_OVERLAP", "SOURCE_REMOVAL", "TARGET_CUTOVER"]
+              },
+              {
+                "path": "plannedPublications[].cellId",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "plannedPublications[].cause",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "plannedPublications[].includesWorker",
+                "type": "boolean",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "plannedPublications[].cronsEnabled",
+                "type": "boolean",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
+              }
+            ]
+          ]
         }
       ]
     },
