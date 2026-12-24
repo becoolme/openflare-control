@@ -41493,6 +41493,116 @@
         }
       }
     },
+    "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move": {
+      "post": {
+        "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_move",
+        "summary": "Move a stateless Worker to another cell with make-before-break cutover",
+        "description": "Runs the transferability check in the same transaction that creates the move and publishes the target desired state. Any blocker answers 409 `OF_WORKER_MOVE_BLOCKED` with a `blockers` array in the error envelope. `dryRun: true` returns the report and planned publications without writing anything (and still answers 409 when blocked). The move is idempotent through `Idempotency-Key` or body `moveId`; retrying the same id with the same source/worker/target returns the existing move, while reuse with different inputs answers 409 `OF_WORKER_MOVE_IDEMPOTENCY_CONFLICT`. During overlap the target runs the Worker with cron triggers suppressed; routing stays on the source until the target acknowledges the publication as `APPLIED`. Cutover then moves placement/routing, republishes target cron triggers, and publishes source removal. A target rejection or expiry ends `FAILED` without moving routing. The old cell path answers 404 after cutover; poll `GET /api/v1/worker-moves/{moveId}`. Requires `workers:write` for the Worker resource scope.",
+        "tags": [
+          "cells",
+          "teams",
+          "workers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "targetCellId": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                  },
+                  "dryRun": {
+                    "type": "boolean"
+                  },
+                  "moveId": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+                  }
+                },
+                "required": [
+                  "targetCellId"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/WorkerMove"
+                        },
+                        {
+                          "$ref": "#/components/schemas/WorkerMoveDryRun"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "workers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "workers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets": {
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_workers_by_name_secrets",
@@ -42098,6 +42208,94 @@
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability": {
+      "get": {
+        "operationId": "get_cells_by_cellId_teams_by_teamId_workers_by_name_transferability",
+        "summary": "Report whether a Worker can move to another cell",
+        "description": "Computes blockers from the active version (every traffic split member) and the optional target cell. Without `target`, returns only target-independent blockers. Target blockers are `TARGET_NOT_ACTIVE`, `TARGET_CAPABILITY_MISSING` (using the same capability requirements as version creation) and `NAME_TAKEN`. Cell-local resource bindings block with codes such as `KV_CELL_LOCAL`, `D1_CELL_LOCAL`, `R2_CELL_LOCAL`, `QUEUE_CELL_LOCAL`, `DO_CELL_LOCAL`, `CONTAINER_CELL_LOCAL`, `VOLUME_CELL_LOCAL`, `SERVICE_CELL_LOCAL`, `WORKFLOW_CELL_LOCAL`, `PG_CELL_LOCAL`, `HYPERDRIVE_CELL_LOCAL`, `VECTORIZE_CELL_LOCAL`, `ANALYTICS_ENGINE_CELL_LOCAL` and `K2_CELL_LOCAL`; unknown bindings fail closed with `UNKNOWN_BINDING_CELL_LOCAL`. Requires `workers:read`.",
+        "tags": [
+          "cells",
+          "teams",
+          "workers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "target",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/WorkerTransferabilityReport"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "workers:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "workers:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/usage/series": {
@@ -64662,6 +64860,67 @@
         },
         "x-mcp": true
       }
+    },
+    "/api/v1/worker-moves/{moveId}": {
+      "get": {
+        "operationId": "get_worker_moves_by_moveId",
+        "summary": "Get one Worker move status",
+        "description": "Reports `PENDING` → `TARGET_APPLIED` → `DONE`, or `FAILED` with a reason. Reconciling on read advances the move when the target publication is already applied or terminal. Requires `workers:read`.",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "moveId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/WorkerMove"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "workers:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "workers:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
+      }
     }
   },
   "components": {
@@ -74074,6 +74333,39 @@
         ],
         "description": "Tenant-controlled PostgreSQL configuration. The credential token itself is write-only."
       },
+      "PlannedWorkerMovePublication": {
+        "type": "object",
+        "properties": {
+          "phase": {
+            "type": "string",
+            "enum": [
+              "TARGET_OVERLAP",
+              "SOURCE_REMOVAL",
+              "TARGET_CUTOVER"
+            ]
+          },
+          "cellId": {
+            "type": "string"
+          },
+          "cause": {
+            "type": "string"
+          },
+          "includesWorker": {
+            "type": "boolean"
+          },
+          "cronsEnabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "phase",
+          "cellId",
+          "cause",
+          "includesWorker",
+          "cronsEnabled"
+        ],
+        "description": "One desired-state publication a move will issue."
+      },
       "Preview": {
         "type": "object",
         "properties": {
@@ -77893,6 +78185,98 @@
         ],
         "description": "One Worker git deployment job as mapped by `mapGitDeployment`."
       },
+      "WorkerMove": {
+        "type": "object",
+        "properties": {
+          "moveId": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "TARGET_APPLIED",
+              "DONE",
+              "FAILED"
+            ]
+          },
+          "sourceCellId": {
+            "type": "string"
+          },
+          "targetCellId": {
+            "type": "string"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "moveId",
+          "state",
+          "sourceCellId",
+          "targetCellId",
+          "reason"
+        ],
+        "description": "Persisted make-before-break move status."
+      },
+      "WorkerMoveBlocker": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "binding": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "detail"
+        ],
+        "description": "One reason a Worker cannot move to the target cell."
+      },
+      "WorkerMoveDryRun": {
+        "type": "object",
+        "properties": {
+          "dryRun": {
+            "type": "boolean",
+            "const": true
+          },
+          "moveId": {
+            "type": "string"
+          },
+          "sourceCellId": {
+            "type": "string"
+          },
+          "targetCellId": {
+            "type": "string"
+          },
+          "report": {
+            "$ref": "#/components/schemas/WorkerTransferabilityReport"
+          },
+          "plannedPublications": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlannedWorkerMovePublication"
+            }
+          }
+        },
+        "required": [
+          "dryRun",
+          "moveId",
+          "sourceCellId",
+          "targetCellId",
+          "report",
+          "plannedPublications"
+        ],
+        "description": "Dry-run move plan; no move row or publication is written."
+      },
       "WorkerPendingTemplate": {
         "type": "object",
         "properties": {
@@ -77937,6 +78321,25 @@
           "deploy"
         ],
         "description": "Stored template creation attempt and the exact call required to finish it."
+      },
+      "WorkerTransferabilityReport": {
+        "type": "object",
+        "properties": {
+          "transferable": {
+            "type": "boolean"
+          },
+          "blockers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkerMoveBlocker"
+            }
+          }
+        },
+        "required": [
+          "transferable",
+          "blockers"
+        ],
+        "description": "Transferability report computed from the active version (every traffic split member) and the target cell."
       },
       "WorkerVersion": {
         "type": "object",

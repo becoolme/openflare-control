@@ -20,12 +20,23 @@ export async function buildPlaneCellView(
     return res.rows as Row[]
   }
   const rows = await queryRows(
-    `select w.*, v.row as version_row,v.created_at as version_created_at,v.kv_binding_routes,v.r2_binding_routes,c.capabilities
-     from plane_workers w join plane_cells c on c.cluster_id=w.cluster_id
+    `select w.*, v.row as version_row,v.created_at as version_created_at,v.kv_binding_routes,v.r2_binding_routes,c.capabilities,
+            exists(
+              select 1 from plane_worker_moves m
+               where m.worker_id=w.id and m.target_cell_id=$1
+                 and m.state in ('PENDING','TARGET_APPLIED')
+            ) as moving_to_cell
+     from plane_workers w join plane_cells c on c.cluster_id=$1
      join plane_versions v on v.worker_id = w.id and v.version_id = w.active_version_id
-     where w.cluster_id=$1 and w.runtime='OF' and w.status='ACTIVE'`,
+     where (w.cluster_id=$1 or exists(
+             select 1 from plane_worker_moves m
+              where m.worker_id=w.id and m.target_cell_id=$1
+                and m.state in ('PENDING','TARGET_APPLIED')
+           ))
+       and w.runtime='OF' and w.status='ACTIVE'`,
     [clusterId]
   )
+  const workerIds = rows.map((r) => String(r.id))
   /* Env keys are worker-level hot state: a var/secret written through the
    * console must reach the worker without a redeploy, so every row becomes
    * a binding declaration here (values resolve per-generation through the
@@ -39,9 +50,8 @@ export async function buildPlaneCellView(
     ['plane_secrets', 'secrets'],
   ] as const) {
     const keyRows = await queryRows(
-      `select worker_id, key from ${table} where worker_id in
-         (select id from plane_workers where cluster_id=$1)`,
-      [clusterId]
+      `select worker_id, key from ${table} where worker_id = any($1::text[])`,
+      [workerIds]
     )
     for (const row of keyRows) {
       const wid = String(row.worker_id)
@@ -69,8 +79,8 @@ export async function buildPlaneCellView(
   const mtlsRevisions = new Map<string, number>()
   for (const row of await queryRows(
     `select certificate_id, team_id, revision from plane_mtls_certificates
-      where team_id in (select distinct team_id from plane_workers where cluster_id=$1)`,
-    [clusterId]
+      where team_id in (select distinct team_id from plane_workers where id = any($1::text[]))`,
+    [workerIds]
   ))
     mtlsRevisions.set(
       `${String(row.team_id)}\u0000${String(row.certificate_id)}`,
@@ -149,7 +159,6 @@ export async function buildPlaneCellView(
   // and renewal, so its round-trip count must stay constant as the number of
   // workers in the cell grows; ordering by worker keeps each worker's rows in
   // the same order the per-worker queries returned.
-  const workerIds = rows.map((r) => String(r.id))
   const hostnamesByWorker = new Map<string, string[]>()
   const workflowsByWorker = new Map<string, Row[]>()
   const doClassesByWorker = new Map<string, Row[]>()
@@ -332,7 +341,7 @@ export async function buildPlaneCellView(
         r.r2_binding_routes as Record<string, string>
       ),
       hostnames,
-      crons: version.crons,
+      crons: r.moving_to_cell === true && String(r.cluster_id) !== clusterId ? [] : version.crons,
       queueConsumers: version.queueConsumers ?? [],
       workflows: workflows.map((w) => ({
         name: String(w.name),

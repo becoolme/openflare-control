@@ -11722,6 +11722,11 @@
           "typed": true
         },
         {
+          "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/usage/series",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -11762,6 +11767,11 @@
           "typed": true
         },
         {
+          "key": "GET /api/v1/worker-moves/{moveId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "PATCH /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -11793,6 +11803,11 @@
         },
         {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/verify",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
         },

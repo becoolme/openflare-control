@@ -3163,6 +3163,26 @@
       "grandfathered": true
     },
     {
+      "code": "OF_WORKER_MOVE_BLOCKED",
+      "meaning": "A worker move was refused because the transferability report contains blockers; the error envelope carries the blockers array.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_WORKER_MOVE_IDEMPOTENCY_CONFLICT",
+      "meaning": "A client-supplied move id or Idempotency-Key was reused with a different worker, source cell, or target cell.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_WORKER_MOVE_NOT_FOUND",
+      "meaning": "No worker move exists for the requested move id.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_WORKER_MOVE_SIGNING_UNAVAILABLE",
+      "meaning": "A worker move requires a configured snapshot signing key to publish target or source desired state.",
+      "stability": "internal"
+    },
+    {
       "code": "OF_WORKER_NOT_FOUND",
       "meaning": "",
       "stability": "undecided",

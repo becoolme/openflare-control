@@ -52,6 +52,7 @@ import { CellCapabilityMissingError } from './capabilityMissing.js'
 import { FeatureDisabledError, featureMiddleware } from './featureGates.js'
 import { isDatabaseBusyError } from './dbPool.js'
 import { WatchCursorExpiredError } from './admin/watch.js'
+import { WorkerMoveBlockedError } from './workerMoves.js'
 
 export interface AppDeps {
   runtimeSettings?: import('./runtimeSettings.js').RuntimeSettings
@@ -254,6 +255,7 @@ export function errorResponse(c: Context, error: unknown, exporter?: ErrorExport
           ...(error instanceof CellCapabilityMissingError ? error.responseFields : {}),
           ...(error instanceof FeatureDisabledError ? error.responseFields : {}),
           ...(error instanceof WatchCursorExpiredError ? error.responseFields : {}),
+          ...(error instanceof WorkerMoveBlockedError ? error.responseFields : {}),
         },
         errorId: report.errorId,
       },
