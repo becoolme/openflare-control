@@ -2,8 +2,9 @@
 # OpenFlare installer entrypoint and compatibility shim.
 #
 # `ofctl` is the operator CLI. This script still runs the historical flag-only
-# install flow, and forwards recognised subcommands (status, start, stop,
-# restart, logs, upgrade, rollback, uninstall, doctor, repair-updater) to ofctl.
+# install flow, and forwards recognised subcommands (install, status, doctor,
+# start, stop, restart, logs, upgrade, rollback, config, backup, restore,
+# repair-updater, uninstall) to ofctl.
 
 set -Eeuo pipefail
 IFS=$'\n\t'

@@ -34,11 +34,11 @@ until it expires (24 h maximum).
 
 ## Naming
 
-`OF` is the internal codename of the self-developed workerd runtime (as
-opposed to the legacy managed `WDL` runtime). User-facing components are named
-`openflare-*`; the `of-*` prefix survives in binary and configuration names
-(`of-host`, `of-provider`, `of-sql`, `of-cell-controller`, `OF_*` env
-vars) for compatibility with existing cells and must not be renamed casually.
+User-facing components and images are named `openflare-*`. The `of-` prefix
+appears in binary and configuration names (`of-host`, `of-provider`,
+`of-sql`, `of-cell-controller`, `OF_*` environment variables) and the `ofctl`
+operator CLI; keep those names in configuration examples and scripts for
+compatibility with existing cells. The developer CLI is `of`.
 
 ## Repository layout
 
@@ -215,11 +215,17 @@ non-secret configuration, backs up and restores, delegates upgrades and
 rollbacks to the updater and removes the stack:
 
 ```sh
-curl -fsSL https://github.com/becoolme/openflare-control/releases/latest/download/install | sh   # installs ofctl, then runs ofctl install
+curl -fsSL https://github.com/becoolme/openflare-control/releases/latest/download/install | sudo -E sh   # installs ofctl, then runs ofctl install
 sudo ofctl status
 sudo ofctl upgrade
 sudo ofctl rollback
 ```
+
+Run the bootstrap through `sudo -E`: it must be root to write `/usr/local/bin/ofctl`
+and to pass the installer's root preflight, and `-E` preserves exported
+variables such as the Cloudflare API tokens. The bootstrap installs `ofctl` to
+`/usr/local/bin/ofctl` by default; set `OPENFLARE_OFCTL_INSTALL_DIR` (exported
+so `sudo -E` keeps it) to choose another destination directory.
 
 The one-liner is trust-on-first-use (TOFU): it executes the bootstrap script
 over TLS to GitHub before any signature check can run, because the script
@@ -239,7 +245,7 @@ cosign verify-blob --bundle install.sigstore.json \
   --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   install
-OPENFLARE_VERSION=$tag sh install
+OPENFLARE_VERSION=$tag sudo -E sh install
 ```
 
 Use a `cosign` obtained independently of the bootstrap script: the sha256
@@ -249,9 +255,10 @@ sigstore check proves the release workflow signed these exact bytes. See
 environment invariants.
 
 The historical `install.sh` asset remains as a compatibility shim: it forwards
-`doctor`, `status`, `start`, `stop`, `restart`, `logs`, `upgrade`, `rollback`
-and `uninstall` to `ofctl`, and a flag-only invocation still runs the install
-flow. See [operations](docs/operations.md#operator-cli-ofctl) and
+`install`, `status`, `doctor`, `start`, `stop`, `restart`, `logs`, `upgrade`,
+`rollback`, `config`, `backup`, `restore`, `repair-updater` and `uninstall`
+to `ofctl`, and a flag-only invocation still runs the install flow. See
+[operations](docs/operations.md#operator-cli-ofctl) and
 [upgrades](docs/upgrades.md#terminal-upgrades-with-ofctl).
 
 ## Deploy on Kubernetes

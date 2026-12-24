@@ -31,20 +31,19 @@ browser -- HTTPS + session sign-in --> console -- internal network + token --> u
 
 **New install.** Pass `--enable-updater` to the installer. See [Installer options](/docker/installer-options/).
 
-**Existing install.** Run the following from the install checkout. It backfills missing generated keys declared by the release manifest without touching existing assignments or the secrets that encrypt plane state. Then uncomment `COMPOSE_PROFILES=update` in the env file and start the updater:
+**Existing install.** Enable the updater through the supported reconfigure path:
 
 ```bash
-cd /opt/openflare
-node scripts/all-in-one-setup.mjs --upgrade-env
-# set COMPOSE_PROFILES to include update in the env file, then:
-docker compose \
-  --project-directory /opt/openflare \
-  --env-file /var/lib/openflare/.env \
-  -f /opt/openflare/docker-compose.all-in-one.yml \
-  up -d
+sudo ofctl upgrade --enable-updater              # enable, then start an upgrade
+sudo ofctl upgrade --enable-updater --to vX.Y.Z  # enable, then upgrade to a target
+sudo ofctl upgrade --enable-updater --dry-run    # inspect the planned actions
 ```
 
-If `COMPOSE_PROFILES` already lists other profiles (for example `tls`), add `update` to the comma-separated list instead of replacing it (for example `COMPOSE_PROFILES=tls,update`). You should then see an `updater` service in `docker compose … ps` with health `healthy`, and **Settings** in the console shows the updater status instead of “unavailable”.
+`ofctl upgrade --enable-updater` runs the installer's `--reconfigure --enable-updater` path under the install lock. That path backfills missing generated keys declared by the release manifest without touching existing assignments or the secrets that encrypt plane state, rewrites `OPENFLARE_ENABLE_UPDATER` and `COMPOSE_PROFILES` consistently, and reconciles the stack; `ofctl upgrade` then starts the updater's upgrade job for the newest eligible release (or the `--to` target). To enable the updater without starting an upgrade, run `sudo ofctl install --reconfigure --enable-updater`.
+
+Do not edit `COMPOSE_PROFILES=update` by hand: the installer treats `OPENFLARE_ENABLE_UPDATER` as the source of truth, so the next `--reconfigure` or `ofctl` reconfigure would revert the edit. After the reconfigure you should see an `updater` service in `docker compose … ps` with health `healthy`, and **Settings** in the console shows the updater status instead of “unavailable”. For an installation without `ofctl`, install the release's verified `ofctl` asset as described in the [operator CLI reference](/reference/ofctl/#install) first.
+
+The installation also needs the release's generated keys when upgrading an older install. `ofctl upgrade --enable-updater` runs the installer reconfigure, which performs the same add-only env backfill as `node scripts/all-in-one-setup.mjs --upgrade-env`.
 
 ### Layout the updater expects
 
@@ -246,7 +245,30 @@ In the commands below, `<target>` is the exact release tag you are moving to —
      -f /opt/openflare/docker-compose.all-in-one.yml up -d
    ```
 
-6. Verify: `docker compose … ps` should show every release service `healthy` on the new tag, the health endpoints in [Health and monitoring](/operations/health-monitoring/) should answer `{"ok":true}`, and the console's Settings page should report the new version. If any service is `unhealthy` or restarting, read its log (`docker compose … logs <service>`) before exposing traffic again.
+6. Replace the installed `ofctl` with the target release's verified asset. The manual path does not go through the updater, so it does not refresh the host CLI; after the pin moves, an old `ofctl` refuses normal management commands because its embedded release differs from the installation (only `status`, `doctor`, `upgrade` and `rollback` work across releases). Stable releases publish `ofctl`; rc releases publish no installer assets, so an rc target has no matching CLI asset. The destination is `OPENFLARE_OFCTL_PATH` in `/var/lib/openflare/.env` (default `/usr/local/bin/ofctl`):
+
+   ```bash
+   tag=<target>   # stable release tag
+   base="https://github.com/becoolme/openflare-control/releases/download/$tag"
+   ofctl_dest=$(sed -n 's/^OPENFLARE_OFCTL_PATH=//p' /var/lib/openflare/.env)
+   ofctl_dest=${ofctl_dest:-/usr/local/bin/ofctl}
+   work=$(mktemp -d)
+   curl -fsSL "$base/ofctl" -o "$work/ofctl"
+   curl -fsSL "$base/ofctl.sha256" -o "$work/ofctl.sha256"
+   curl -fsSL "$base/ofctl.sigstore.json" -o "$work/ofctl.sigstore.json"
+   (cd "$work" && sha256sum -c ofctl.sha256)
+   cosign verify-blob --bundle "$work/ofctl.sigstore.json" \
+     --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main \
+     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+     "$work/ofctl"
+   sudo install -m 0755 "$work/ofctl" "$ofctl_dest"
+   rm -rf "$work"
+   sudo ofctl --version
+   ```
+
+   `ofctl --version` should print `<target>`. Use a `cosign` obtained independently of the bootstrap script: the sha256 check is only transport integrity, and the sigstore bundle proves the release workflow signed these bytes.
+
+7. Verify: `docker compose … ps` should show every release service `healthy` on the new tag, the health endpoints in [Health and monitoring](/operations/health-monitoring/) should answer `{"ok":true}`, and the console's Settings page should report the new version. If any service is `unhealthy` or restarting, read its log (`docker compose … logs <service>`) before exposing traffic again.
 
 The manual sequence is what the updater automates, minus the staged order. If you want the same minimal tenant impact, bring up the plane first (`up -d plane`), then the runtime services, then the console.
 
@@ -265,6 +287,8 @@ docker compose --project-directory /opt/openflare \
 ```
 
 You should see every service come back `healthy` on the previous tag (`docker compose … ps`, plus the health endpoints in [Health and monitoring](/operations/health-monitoring/)). If the failed release changed the database schema in a non-additive way, restore the Postgres dump into a consistent database of the matching version first or afterwards: the updater's dump is `<job-id>-postgres.sql` — or `<job-id>-postgres.sql.age` when age recipients are configured, which needs the age identity to decrypt — in the `updater-state` volume. See [Backups](/operations/backups/).
+
+A manual rollback has the same stale-CLI consideration as a manual upgrade: if `<previous-version>` is a stable release, replace the installed `ofctl` with that tag's verified asset using the procedure in [step 6 under Manual upgrade](#manual-upgrade) (`tag=<previous-version>`), and confirm `sudo ofctl --version` prints `<previous-version>`. Without a matching CLI, only `status`, `doctor`, `upgrade` and `rollback` run across releases.
 
 ## Releases, prereleases and pinning
 

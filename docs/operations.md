@@ -143,15 +143,22 @@ CLI and is not involved.
 ```sh
 # release bootstrap: resolves the tag, verifies ofctl's sha256, installs it
 # to /usr/local/bin/ofctl and runs `ofctl install`
-curl -fsSL https://github.com/becoolme/openflare-control/releases/latest/download/install | sh
+curl -fsSL https://github.com/becoolme/openflare-control/releases/latest/download/install | sudo -E sh
 
 # install directly from a verified release asset
-sudo ofctl install --non-interactive \
+sudo -E ofctl install --non-interactive \
   --release-tag vX.Y.Z --base-domain example.com --acme-email admin@example.com
 
 # replay the non-secret answers saved from an earlier install
-sudo ofctl install --non-interactive --config answers.env
+sudo -E ofctl install --non-interactive --config answers.env
 ```
+
+Run the bootstrap through `sudo -E`: the bootstrap must be root to write
+`/usr/local/bin/ofctl` and `ofctl install` requires root, and `-E` preserves
+exported variables such as the Cloudflare API tokens. The bootstrap installs
+`ofctl` to `/usr/local/bin/ofctl` by default; set
+`OPENFLARE_OFCTL_INSTALL_DIR` (exported so `sudo -E` keeps it) to install to
+another directory.
 
 The one-liner is trust-on-first-use (TOFU): the bootstrap script executes
 over TLS to GitHub before any signature check can run - the verification
@@ -175,7 +182,7 @@ cosign verify-blob --bundle install.sigstore.json \
   --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   install
-OPENFLARE_VERSION=$tag sh install
+OPENFLARE_VERSION=$tag sudo -E sh install
 ```
 
 The sha256 asset is a transport/TOFU integrity check (it proves the bytes
@@ -1129,12 +1136,19 @@ runbook and the end-to-end upgrade drill.
 
 The console **Settings** page can check GHCR for a newer stable release and
 start a one-click upgrade when the optional `update` compose profile is
-enabled. New installations generate `OPENFLARE_UPDATER_TOKEN`; opt in by
-uncommenting `COMPOSE_PROFILES=update` in `.env` and running:
+enabled. New installations generate `OPENFLARE_UPDATER_TOKEN`; enable the
+updater through the supported reconfigure path instead of editing the env
+file by hand, which the next reconfigure would undo:
 
 ```sh
-docker compose -f docker-compose.all-in-one.yml up -d
+sudo ofctl upgrade --enable-updater        # enable, then start an upgrade job
+sudo ofctl install --reconfigure --enable-updater  # enable only
 ```
+
+`ofctl upgrade --enable-updater` reconfigures the installation with
+`--enable-updater` (which also reconciles the stack), then starts the
+updater's upgrade job for the newest eligible release. Use `--to TAG` to pin
+the target or `--dry-run` to inspect the planned actions.
 
 The update boundary is deliberate: the console never mounts
 `/var/run/docker.sock`. It proxies a fixed status/check/start/job API to the
@@ -1213,9 +1227,12 @@ same backfill by running:
 
 ```sh
 node scripts/all-in-one-setup.mjs --upgrade-env
-# then uncomment COMPOSE_PROFILES=update in .env
-docker compose -f docker-compose.all-in-one.yml up -d
 ```
+
+For an installer-managed installation, enable the updater through the
+supported reconfigure path (`sudo ofctl upgrade --enable-updater` or
+`sudo ofctl install --reconfigure --enable-updater`) so the generated env
+file and `COMPOSE_PROFILES` stay consistent.
 
 In-panel updates require a normal git checkout with no tracked local
 modifications and a stable `vX.Y.Z` deployment tag. Source builds, custom
