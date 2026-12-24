@@ -804,13 +804,14 @@ describe.skipIf(!run)('workers browser e2e', () => {
     // stay hidden until the operator opens Details.
     await bannerBox.getByText(/^Review the cell-reported error/).waitFor()
     const rolloutDetails = bannerBox.locator('details')
-    await expect(rolloutDetails.locator('pre')).toBeHidden()
-    await rolloutDetails.locator('summary').click()
     const rawDetails = rolloutDetails.locator('pre')
-    await expect(rawDetails).toBeVisible()
-    await expect(rawDetails).toContainText('tenant boot failed')
-    await expect(rawDetails).toContainText('BOOT')
-    await expect(rawDetails).toContainText('ReferenceError: x is not defined')
+    expect(await rawDetails.isVisible()).toBe(false)
+    await rolloutDetails.locator('summary').click()
+    await rawDetails.waitFor({ state: 'visible' })
+    const rawText = (await rawDetails.textContent()) ?? ''
+    expect(rawText).toContain('tenant boot failed')
+    expect(rawText).toContain('BOOT')
+    expect(rawText).toContain('ReferenceError: x is not defined')
     expect(await bannerBox.isVisible()).toBe(true)
 
     // REJECTED is terminal, so that banner does not poll. A rollout still in
