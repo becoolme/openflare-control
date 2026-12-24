@@ -271,7 +271,6 @@ async function runAdhoc() {
                 <UiErrorInline
                   v-if="runs[trig.scheduleId]!.error"
                   :error="runs[trig.scheduleId]!.error"
-                  :retry="() => runNow(trig.scheduleId, { scheduleId: trig.scheduleId })"
                 />
                 <span v-else class="muted">{{ runs[trig.scheduleId]!.message }}</span>
                 <NuxtLink v-if="runs[trig.scheduleId]!.phase === 'done'" :to="logsLink(trig.expression)" class="lnk">{{ t('worker.cron.viewInLogsLink') }}</NuxtLink>
@@ -297,11 +296,7 @@ async function runAdhoc() {
       </form>
       <div v-if="runs['adhoc']" class="sm inline-row cron-status-text" style="margin-top: 8px">
         <UiBadge :tone="runs['adhoc']!.tone" dot>{{ t(`worker.cron.phase.${runs['adhoc']!.phase}`) }}</UiBadge>
-        <UiErrorInline
-          v-if="runs['adhoc']!.error"
-          :error="runs['adhoc']!.error"
-          :retry="runAdhoc"
-        />
+        <UiErrorInline v-if="runs['adhoc']!.error" :error="runs['adhoc']!.error" />
         <span v-else class="muted">{{ runs['adhoc']!.message }}</span>
         <NuxtLink v-if="runs['adhoc']!.phase === 'done'" :to="logsLink()" class="lnk">{{ t('worker.cron.viewInLogsLink') }}</NuxtLink>
       </div>

@@ -6,11 +6,12 @@ withDefaults(
     error: unknown
     retry?: () => void | Promise<void>
     role?: 'alert' | 'status'
+    retryLabel?: string
   }>(),
-  { role: 'alert' }
+  { role: 'alert', retryLabel: undefined }
 )
 </script>
 
 <template>
-  <UiErrorState :error="error" :retry="retry" :role="role" inline />
+  <UiErrorState :error="error" :retry="retry" :role="role" :retry-label="retryLabel" inline />
 </template>

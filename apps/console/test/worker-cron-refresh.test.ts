@@ -83,7 +83,7 @@ describe('worker cron manual run refresh', () => {
   })
   afterEach(() => vi.unstubAllGlobals())
 
-  it('renders a failed manual run through the shared error state with retry', async () => {
+  it('renders a failed manual run through the shared error state without a duplicate POST retry', async () => {
     let fail = true
     api.mockImplementation(async (url: string) => {
       if (url.includes('/cron/preview')) return { times: ['2030-01-01T00:00:00.000Z'] }
@@ -99,15 +99,8 @@ describe('worker cron manual run refresh', () => {
     await buttonWith(wrapper, 'Run now')!.trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('cron endpoint down')
-    const retry = wrapper.findAll('button').find((b) => b.text() === 'Retry')!
-    const runCalls = () =>
-      api.mock.calls.filter(([url]) => String(url).includes('/cron/run')).length
-    expect(runCalls()).toBe(1)
-    fail = false
-    await retry.trigger('click')
-    await flushPromises()
-    expect(runCalls()).toBe(2)
-    expect(wrapper.text()).not.toContain('cron endpoint down')
+    expect(wrapper.findAll('button').some((b) => b.text() === 'Retry')).toBe(false)
+    expect(fail).toBe(true)
     wrapper.unmount()
   })
 

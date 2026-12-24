@@ -226,7 +226,7 @@ async function destinationServerError() {
     ['name', ['name']],
   ] as const)
   if (field && isFieldValidationStatus(detail?.status)) destFieldErrors[field] = message
-  else destError.value = action.errorDetail.value ?? message
+  else destError.value = action.errorDetail?.value ?? message
   await focusFirstInvalidControl(destFormEl.value)
 }
 
@@ -708,7 +708,7 @@ async function download(job: BackupJob) {
     </template>
     <template v-else>
       <BackupSystemSettings />
-      <UiErrorState v-if="triggerError" :error="triggerError" :retry="triggerBackup" />
+      <UiErrorState v-if="triggerError" :error="triggerError" />
 
       <section
         v-if="latestUnencrypted"

@@ -109,6 +109,7 @@ async function save() {
       v-if="action.error.value"
       :error="action.errorDetail?.value ?? action.error.value"
       :retry="load"
+      :retry-label="t('runtimeSettings.reload')"
     />
     <form v-if="selected" @submit.prevent="save">
       <fieldset :disabled="action.pending.value">

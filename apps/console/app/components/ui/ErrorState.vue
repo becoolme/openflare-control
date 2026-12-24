@@ -20,8 +20,10 @@ const props = withDefaults(
     inline?: boolean
     /** Advisory/background errors can announce as status instead of alert. */
     role?: 'alert' | 'status'
+    /** Override the retry button label when the action is a reload. */
+    retryLabel?: string
   }>(),
-  { retry: undefined, inline: false, role: 'alert' }
+  { retry: undefined, inline: false, role: 'alert', retryLabel: undefined }
 )
 const { t } = useI18n()
 const copied = ref(false)
@@ -77,7 +79,7 @@ onBeforeUnmount(() => {
       <div class="error-state-row">
         <span class="error-state-summary">{{ summary }}</span>
         <UiButton v-if="retry" size="sm" class="error-state-retry" @click="retry()">{{
-          t('common.retry')
+          retryLabel ?? t('common.retry')
         }}</UiButton>
       </div>
       <details v-if="hasDetail" class="error-state-details">

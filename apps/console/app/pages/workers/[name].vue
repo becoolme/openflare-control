@@ -329,7 +329,7 @@ async function submitDelete() {
     <div v-if="pendingTemplate" class="card" role="status" style="padding: 12px 14px; display: flex; align-items: center; gap: 12px; justify-content: space-between">
       <div style="font-size: 13px; min-width: 0">
         <div>{{ t('worker.pendingTemplate', { name: pendingTemplate.name }) }}</div>
-        <UiErrorInline v-if="resumeError" :error="resumeError" :retry="resumeTemplate" />
+        <UiErrorInline v-if="resumeError" :error="resumeError" />
       </div>
       <UiButton size="sm" :disabled="action.pending.value" @click="resumeTemplate">{{ t('worker.resumeTemplate') }}</UiButton>
     </div>
