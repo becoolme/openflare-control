@@ -78,8 +78,16 @@ docker compose --project-directory . -f "$compose_file" ps -a
 
 `-a` 会同时列出已停止的一次性服务，因此可以看到 `cell-init` 状态为 `Exited (0)`。
 
-控制台默认通过 Compose 暴露的端口访问。管理员使用 `admin` 和控制台密码登录；团队成员
-使用各自成员账号。控制台右上角可以在 English 和简体中文之间切换。
+控制台默认通过 Compose 暴露的端口访问：[http://127.0.0.1:8788](http://127.0.0.1:8788)。
+管理 API 在 `127.0.0.1:8787`，Worker 入口默认在 `127.0.0.1:8080`。管理员使用
+`admin` 和控制台密码登录；密码由 `all-in-one-setup.mjs` 生成并写入 `.env` 的
+`CONSOLE_AUTH_PASSWORD`：
+
+```sh
+grep '^CONSOLE_AUTH_PASSWORD=' .env
+```
+
+团队成员使用各自成员账号。控制台右上角可以在 English 和简体中文之间切换。
 
 ## 访问 Worker 主机名
 

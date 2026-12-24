@@ -939,8 +939,10 @@ preflight 在启用时按 trust tier 判定 runtime 与磁盘配额：
 推荐的一行安装：
 
 ```sh
-curl -fsSL https://github.com/becoolme/openflare-control/releases/latest/download/install | sh
+curl -fsSL https://github.com/becoolme/openflare-control/releases/latest/download/install | sudo -E sh
 ```
+
+必须通过 `sudo -E` 运行 bootstrap：它需要 root 才能写入 `/usr/local/bin/ofctl` 并通过 `ofctl install` 的 root preflight，`-E` 则保留导出的环境变量（例如 Cloudflare API token）。bootstrap 默认把 `ofctl` 安装到 `/usr/local/bin/ofctl`；设置 `OPENFLARE_OFCTL_INSTALL_DIR`（需导出，让 `sudo -E` 保留它）可改用其他安装目录。
 
 必须写清的一行安装信任边界：上述管道是 trust-on-first-use（TOFU）——bootstrap 脚本在任何签名校验运行之前就已通过到 GitHub 的 TLS 执行，因为执行校验的代码本身就是被执行的载荷，且 `latest` 会随新 release 发布而变化。bootstrap 运行后会对下载的 `ofctl` 做 sha256 与 sigstore 校验（内嵌 pin 的 cosign、exact release-workflow identity），但这不能回溯证明 bootstrap 脚本本身可信。已验证路径是先固定 tag、下载 bootstrap 及其 sha256/sigstore 资产、用独立来源的 cosign 在执行前完成校验、再运行，与 `install.sh` 的先下载后校验流程相同：
 
@@ -953,7 +955,7 @@ cosign verify-blob --bundle install.sigstore.json \
   --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   install
-OPENFLARE_VERSION=$tag sh install
+OPENFLARE_VERSION=$tag sudo -E sh install
 ```
 
 sha256 只证明字节与发布的校验和一致（传输完整性），sigstore 校验才证明 release workflow 签了这些确切字节，两步都必须在 `sh install` 之前通过。bootstrap 的信任根环境变量与 installer/updater 保持同一套不变量：`OPENFLARE_RELEASE_REPO` 只接受 canonical 值 `becoolme/openflare-control`，其他仓库在任何下载前被拒绝（除非 operator 显式设置 `OPENFLARE_ALLOW_MIRROR_RELEASE_REPO=1` 进入镜像模式，此时 sigstore identity 跟随镜像仓库）；`OPENFLARE_COSIGN_SHA256` 必须与 `OPENFLARE_COSIGN_URL`/`OPENFLARE_COSIGN_BIN` 配对出现，URL 与 BIN 互斥。泄漏到 CI/`sudo -E` 环境的变量不能静默替换 signer 或 verifier。
@@ -961,7 +963,7 @@ sha256 只证明字节与发布的校验和一致（传输完整性），sigstor
 兼容入口仍然可用：
 
 ```sh
-OPENFLARE_VERSION=vX.Y.Z bash install.sh
+OPENFLARE_VERSION=vX.Y.Z sudo -E bash install.sh
 ```
 
 供应链边界必须写清：

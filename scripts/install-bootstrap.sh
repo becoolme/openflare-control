@@ -1,7 +1,11 @@
 #!/bin/sh
 # OpenFlare one-line bootstrap.
 #
-#   curl -fsSL https://github.com/becoolme/openflare-control/releases/latest/download/install | sh
+#   curl -fsSL https://github.com/becoolme/openflare-control/releases/latest/download/install | sudo -E sh
+#
+# Run it with sudo -E: the script needs root to install ofctl and ofctl install
+# requires root, and -E preserves exported variables. OPENFLARE_OFCTL_INSTALL_DIR
+# selects the destination directory (default /usr/local/bin).
 #
 # Trust-on-first-use (TOFU): the one-liner above executes this script over
 # TLS to GitHub before any signature check can run - the verification logic
@@ -20,7 +24,7 @@
 #     --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/heads/main \
 #     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
 #     install
-#   OPENFLARE_VERSION=$tag sh install
+#   OPENFLARE_VERSION=$tag sudo -E sh install
 #
 # Once running, this script resolves a release tag, downloads the
 # self-contained `ofctl` asset for that tag, verifies its published sha256
