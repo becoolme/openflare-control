@@ -530,6 +530,67 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'users.link.value': '一次性連結',
   'users.link.copy': '複製連結',
   'users.link.done': '完成',
+  'users.actions.changeRole': '變更角色',
+  'users.actions.editDetails': '編輯電子郵件或顯示名稱',
+  'users.actions.rename': '重新命名',
+  'users.actions.disable': '停用帳戶',
+  'users.actions.enable': '啟用帳戶',
+  'users.actions.resetLink': '重設連結',
+  'users.loadError': '無法載入控制台使用者：{error}',
+  'users.loadInvitesError': '無法載入邀請：{error}',
+  'users.loadTeamsError': '無法載入團隊：{error}',
+  'users.roleDialogTitle': '變更 {login} 的角色',
+  'users.roleLabel': '控制台角色',
+  'users.roleHint':
+    '擁有者可管理其他擁有者與管理員以及安裝設定。管理員可管理使用者、團隊與資源。成員只能存取被授權的團隊。',
+  'users.roleChanged': '{login} 的角色已變更為 {role}',
+  'users.changingRole': '變更中…',
+  'users.selfDemoteWarning':
+    '你正在變更自己的角色，可能會立即失去對此頁面或部分控制台功能的存取權。',
+  'users.lastOwnerBlocked':
+    '這是唯一啟用的擁有者。請先將其他使用者提升為擁有者：安裝必須至少保留一位啟用的擁有者。',
+  'users.disableTitle': '停用 {login}？',
+  'users.enableTitle': '啟用 {login}？',
+  'users.disableWarning':
+    '停用 {login} 會立即結束其工作階段與登入，撤銷其 API 金鑰和成員憑證，並阻止建立密碼重設連結。之後可以重新啟用該帳戶。',
+  'users.enableNote':
+    '啟用 {login} 後，該使用者可以重新登入。成員使用者會取得新的成員憑證；先前的憑證維持失效。',
+  'users.selfDisableBlocked': '你不能停用目前帳戶。',
+  'users.lastOwnerDisableBlocked':
+    '這是唯一啟用的擁有者。安裝必須至少保留一位啟用的擁有者，因此不能停用此帳戶。',
+  'users.disableConfirm': '停用帳戶',
+  'users.enableConfirm': '啟用帳戶',
+  'users.disabling': '停用中…',
+  'users.enabling': '啟用中…',
+  'users.disabledToast': '{login} 已停用',
+  'users.enabledToast': '{login} 已啟用',
+  'users.detailsTitle': '編輯 {login} 的資料',
+  'users.detailsHint': '留空某個欄位可將其清除。',
+  'users.detailsEmail': '電子郵件',
+  'users.detailsDisplayName': '顯示名稱',
+  'users.emailInvalid': '請輸入有效的電子郵件地址。',
+  'users.displayNameTooLong': '顯示名稱最多 100 個字元。',
+  'users.detailsSaved': '{login} 的資料已更新',
+  'users.renameTitle': '重新命名 {login}',
+  'users.newLogin': '新登入名稱',
+  'users.newLoginHint': '小寫字母、數字、底線和連字號；必須以字母開頭。舊登入名稱無法再次使用。',
+  'users.renameWarning':
+    '重新命名會結束該使用者的工作階段（如果重新命名自己，目前工作階段會繼續）。第二因素、團隊授權、API 金鑰和 MCP 授權會跟隨新登入名稱；舊登入名稱將永久停用。',
+  'users.renameSame': '請輸入與目前登入名稱不同的登入名稱。',
+  'users.renameInvalid':
+    '請使用以小寫字母開頭的字母、數字、底線或連字號，且不能使用保留的登入名稱（最多 63 個字元）。',
+  'users.renameReserved': '無法重新命名 `admin` 使用者。',
+  'users.renameAction': '重新命名',
+  'users.renaming': '重新命名中…',
+  'users.renamed': '{from} 已重新命名為 {to}',
+  'users.resetConfirmTitle': '為 {login} 簽發密碼重設連結？',
+  'users.resetConfirmBody':
+    '建立連結不會變更密碼，也不會讓任何人登出：在連結被使用前，目前密碼和現有工作階段仍然有效。',
+  'users.resetConfirmEffect':
+    '當使用者完成重設後，其現有工作階段會結束，由這些工作階段建立的 API 金鑰會被撤銷；成員使用者還會取得新的成員憑證。雙因素驗證和復原碼維持不變。',
+  'users.resetExpiry': '一次性連結有效期為 24 小時。',
+  'users.resetConfirm': '建立重設連結',
+  'users.resetCreating': '建立中…',
 
   'workers.title': 'Workers',
   'workers.subtitle':

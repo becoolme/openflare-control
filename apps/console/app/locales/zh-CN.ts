@@ -530,6 +530,67 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'users.link.value': '一次性链接',
   'users.link.copy': '复制链接',
   'users.link.done': '完成',
+  'users.actions.changeRole': '更改角色',
+  'users.actions.editDetails': '编辑邮箱或显示名称',
+  'users.actions.rename': '重命名',
+  'users.actions.disable': '禁用账户',
+  'users.actions.enable': '启用账户',
+  'users.actions.resetLink': '重置链接',
+  'users.loadError': '无法加载控制台用户：{error}',
+  'users.loadInvitesError': '无法加载邀请：{error}',
+  'users.loadTeamsError': '无法加载团队：{error}',
+  'users.roleDialogTitle': '更改 {login} 的角色',
+  'users.roleLabel': '控制台角色',
+  'users.roleHint':
+    '所有者可管理其他所有者和管理员以及安装设置。管理员可管理用户、团队和资源。成员只能访问被授予的团队。',
+  'users.roleChanged': '{login} 的角色已改为 {role}',
+  'users.changingRole': '更改中…',
+  'users.selfDemoteWarning':
+    '你正在更改自己的角色，可能会立即失去对此页面或控制台部分功能的访问权限。',
+  'users.lastOwnerBlocked':
+    '这是唯一启用的所有者。请先将其他用户提升为所有者：安装必须至少保留一位启用的所有者。',
+  'users.disableTitle': '禁用 {login}？',
+  'users.enableTitle': '启用 {login}？',
+  'users.disableWarning':
+    '禁用 {login} 会立即结束其会话和登录，撤销其 API 密钥和成员凭据，并阻止生成密码重置链接。之后可以重新启用该账户。',
+  'users.enableNote':
+    '启用 {login} 后，该用户可以重新登录。成员用户会获得新的成员凭据；之前的凭据保持失效。',
+  'users.selfDisableBlocked': '你不能禁用当前账户。',
+  'users.lastOwnerDisableBlocked':
+    '这是唯一启用的所有者。安装必须至少保留一位启用的所有者，因此不能禁用此账户。',
+  'users.disableConfirm': '禁用账户',
+  'users.enableConfirm': '启用账户',
+  'users.disabling': '禁用中…',
+  'users.enabling': '启用中…',
+  'users.disabledToast': '{login} 已禁用',
+  'users.enabledToast': '{login} 已启用',
+  'users.detailsTitle': '编辑 {login} 的资料',
+  'users.detailsHint': '留空某个字段可将其清除。',
+  'users.detailsEmail': '电子邮箱',
+  'users.detailsDisplayName': '显示名称',
+  'users.emailInvalid': '请输入有效的电子邮箱地址。',
+  'users.displayNameTooLong': '显示名称最多 100 个字符。',
+  'users.detailsSaved': '{login} 的资料已更新',
+  'users.renameTitle': '重命名 {login}',
+  'users.newLogin': '新登录名',
+  'users.newLoginHint': '小写字母、数字、下划线和连字符；必须以字母开头。旧登录名无法再次使用。',
+  'users.renameWarning':
+    '重命名会结束该用户的会话（如果重命名自己，当前会话会继续）。第二因素、团队授权、API 密钥和 MCP 授权会跟随新登录名；旧登录名将被永久停用。',
+  'users.renameSame': '请输入与当前登录名不同的登录名。',
+  'users.renameInvalid':
+    '请使用以小写字母开头的字母、数字、下划线或连字符，且不能使用保留的登录名（最多 63 个字符）。',
+  'users.renameReserved': '无法重命名 `admin` 用户。',
+  'users.renameAction': '重命名',
+  'users.renaming': '重命名中…',
+  'users.renamed': '{from} 已重命名为 {to}',
+  'users.resetConfirmTitle': '为 {login} 签发密码重置链接？',
+  'users.resetConfirmBody':
+    '创建链接不会更改密码，也不会让任何人退出登录：在链接被使用前，当前密码和现有会话仍然有效。',
+  'users.resetConfirmEffect':
+    '当用户完成重置后，其现有会话会结束，由这些会话创建的 API 密钥会被撤销；成员用户还会获得新的成员凭据。双因素认证和恢复码保持不变。',
+  'users.resetExpiry': '一次性链接有效期为 24 小时。',
+  'users.resetConfirm': '创建重置链接',
+  'users.resetCreating': '创建中…',
 
   'workers.title': 'Workers',
   'workers.subtitle':

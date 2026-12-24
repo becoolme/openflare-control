@@ -550,6 +550,68 @@ export const en = {
   'users.link.value': 'One-time link',
   'users.link.copy': 'Copy link',
   'users.link.done': 'Done',
+  'users.actions.changeRole': 'Change role',
+  'users.actions.editDetails': 'Edit email or display name',
+  'users.actions.rename': 'Rename',
+  'users.actions.disable': 'Disable account',
+  'users.actions.enable': 'Enable account',
+  'users.actions.resetLink': 'Reset link',
+  'users.loadError': 'Console users could not be loaded: {error}',
+  'users.loadInvitesError': 'Invitations could not be loaded: {error}',
+  'users.loadTeamsError': 'Teams could not be loaded: {error}',
+  'users.roleDialogTitle': 'Change role for {login}',
+  'users.roleLabel': 'Console role',
+  'users.roleHint':
+    'Owners manage other owners and admins and installation settings. Admins manage users, teams and resources. Members reach only the teams they are granted.',
+  'users.roleChanged': '{login} is now {role}',
+  'users.changingRole': 'Changing…',
+  'users.selfDemoteWarning':
+    'You are changing your own role. You may lose access to this page or parts of the console immediately.',
+  'users.lastOwnerBlocked':
+    'This is the only enabled owner. Promote another user to owner first: the installation must keep at least one enabled owner.',
+  'users.disableTitle': 'Disable {login}?',
+  'users.enableTitle': 'Enable {login}?',
+  'users.disableWarning':
+    'Disabling {login} ends their sessions and sign-in immediately, revokes API keys and member credentials and blocks password reset links. You can enable the account again later.',
+  'users.enableNote':
+    'Enabling {login} lets them sign in again. A member user receives a fresh member credential; previous credentials stay invalid.',
+  'users.selfDisableBlocked': 'You cannot disable your own account.',
+  'users.lastOwnerDisableBlocked':
+    'This is the only enabled owner. The installation must keep at least one enabled owner, so this account cannot be disabled.',
+  'users.disableConfirm': 'Disable account',
+  'users.enableConfirm': 'Enable account',
+  'users.disabling': 'Disabling…',
+  'users.enabling': 'Enabling…',
+  'users.disabledToast': '{login} disabled',
+  'users.enabledToast': '{login} enabled',
+  'users.detailsTitle': 'Edit details for {login}',
+  'users.detailsHint': 'Leave a field blank to clear it.',
+  'users.detailsEmail': 'Email address',
+  'users.detailsDisplayName': 'Display name',
+  'users.emailInvalid': 'Enter a valid email address.',
+  'users.displayNameTooLong': 'Use 100 characters or fewer for the display name.',
+  'users.detailsSaved': 'Details updated for {login}',
+  'users.renameTitle': 'Rename {login}',
+  'users.newLogin': 'New login',
+  'users.newLoginHint':
+    'Lowercase letters, digits, underscore and dash; must start with a letter. The old login cannot be reused.',
+  'users.renameWarning':
+    "Renaming ends the user's sessions (your current session continues if you rename yourself). Second factors, team grants, API keys and MCP grants follow the new login; the old login is retired for good.",
+  'users.renameSame': 'Enter a login different from the current one.',
+  'users.renameInvalid':
+    'Use lowercase letters, digits, underscore or dash, starting with a letter, and not a reserved login (up to 63 characters).',
+  'users.renameReserved': 'The `admin` user cannot be renamed.',
+  'users.renameAction': 'Rename',
+  'users.renaming': 'Renaming…',
+  'users.renamed': '{from} renamed to {to}',
+  'users.resetConfirmTitle': 'Issue a password reset link for {login}?',
+  'users.resetConfirmBody':
+    'Creating the link does not change the password or sign anyone out: the current password and existing sessions keep working until the link is used.',
+  'users.resetConfirmEffect':
+    'When the user completes the reset, their existing sessions end and API keys minted from them are revoked; a member user also gets a new member credential. Two-factor authentication and recovery codes stay in place.',
+  'users.resetExpiry': 'The single-use link is valid for 24 hours.',
+  'users.resetConfirm': 'Create reset link',
+  'users.resetCreating': 'Creating…',
 
   'workers.title': 'Workers',
   'workers.subtitle':
