@@ -293,6 +293,9 @@ function closeDeleteProject() {
   linkedResourcesSeq++
   linkedResourcesPending.value = false
 }
+watch(projectName, () => {
+  if (deleteProjectOpen.value) closeDeleteProject()
+})
 async function submitDeleteProject() {
   if (deleteProjectBlocked.value) return
   const target = projectName.value
@@ -328,6 +331,9 @@ function openDeleteEnv() {
 function closeDeleteEnv() {
   if (!deleteEnvAction.pending.value) deleteEnvOpen.value = false
 }
+watch(env, (next) => {
+  if (deleteEnvOpen.value && next !== deleteEnvName.value) deleteEnvOpen.value = false
+})
 async function retryEnvDeleteGraph() {
   deleteEnvAction.error.value = null
   deleteEnvAction.errorDetail.value = null
@@ -350,7 +356,7 @@ async function submitDeleteEnv() {
   }
   deleteEnvOpen.value = false
   await refresh()
-  const next = environments.value[0]?.name
+  const next = environments.value.map((entry) => entry.name).find((name) => name !== target)
   if (next) selectEnv(next)
   else clearEnvQuery()
 }
