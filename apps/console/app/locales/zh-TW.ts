@@ -5970,6 +5970,8 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'cellsPage.confirmClear': '確認清除端點',
   'cellsPage.activateTitle': '啟用 {cell}？',
   'cellsPage.drainTitle': '排空 {cell}？',
+  'cellsPage.activateLostBody':
+    '只有確認該單元重新處於你的控制之下時才重新啟用。系統會再次發佈真實期望狀態；已在別處還原的容器會保留為已停止的來源影子。',
   'cellsPage.activateBody': '此單元將重新接受新的 Worker 配置。',
   'cellsPage.drainBody':
     '排空會拒絕在此單元中進行{new} Worker 配置。現有 Worker 會繼續發佈與提供服務——撤離是需要維運人員刻意執行的流程，因為單元本機狀態（KV/D1/R2/佇列）不會自動移動。',

@@ -168,7 +168,8 @@ it('shows a lost cell distinctly and reactivates it rather than draining it', as
     .find((button) => button.text() === 'Activate')!
     .trigger('click')
   await flushPromises()
-  expect(wrapper.text()).toContain('The cell accepts new Worker placement again.')
+  expect(wrapper.text()).toContain('Only reactivate this cell if it is back under your control.')
+  expect(wrapper.text()).not.toContain('The cell accepts new Worker placement again.')
   await wrapper
     .findAll('.dlg-backdrop button')
     .find((button) => button.text() === 'Activate')!

@@ -61,6 +61,7 @@
         "migration.teamId",
         "migration.terminalAt",
         "migration.updatedAt",
+        "resumed",
         "recoveryPoint",
         "volumes[].backupFinishedAt",
         "volumes[].backupId",
@@ -71,7 +72,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Registered ContainerMigration response schema in apps/plane/src/openapi/registry.ts plus the operation-specific recoveryPoint and per-volume backup fields. apps/plane/src/containerRestoreElsewhere.e2e.test.ts reads back the seeded migration identity, originKind, moving-data state, automatic cutover confirmation and exact selected backup metadata."
+      "evidence": "Registered ContainerMigration response schema in apps/plane/src/openapi/registry.ts plus the operation-specific recoveryPoint, per-volume backup fields and optional resumed flag. apps/plane/src/containerRestoreElsewhere.e2e.test.ts reads back the seeded migration identity, originKind, moving-data state, automatic cutover confirmation, exact selected backup metadata, and the 200 resumed answer of an exact in-flight retry."
     }
   ]
 }

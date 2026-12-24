@@ -682,10 +682,16 @@ export const containersContracts: Record<string, OperationContract> = {
       'that point is the oldest selected backup finish time, the conservative point after which data ' +
       'may be lost. The operation seeds the durable migration workflow at moving-data, restores every ' +
       'volume through staged prepare/apply on the target, verifies the frozen deployment, and then ' +
-      'performs the same placement/publication cutover as a migration. The source volume is never ' +
-      'deleted; a stopped source shadow is retained indefinitely in case the lost cell returns.',
+      'performs the same placement/publication cutover as a migration. The target runner must ' +
+      'already hold the age identity for the first configured native backup recipient. The source ' +
+      'volume is never deleted; a stopped source shadow is retained indefinitely in case the lost cell returns. ' +
+      'Because creation quiesces the control-plane row, repeating the same request while that exact restore ' +
+      'is still active returns the in-flight migration with 200 and `resumed: true` instead of a stopped-container ' +
+      'conflict; a different active migration answers 409 `OF_CONTAINER_MIGRATION_ACTIVE_EXISTS`. Once the ' +
+      'restore is terminal, the same request is a new operation: after a rollback it re-attempts the restore.',
     body: restoreContainerElsewhereInput,
     status: 201,
+    alsoStatus: [200],
     response: z.looseObject({
       migration: ContainerMigration,
       recoveryPoint: timestamp,
@@ -697,6 +703,7 @@ export const containersContracts: Record<string, OperationContract> = {
           backupFinishedAt: timestamp,
         })
       ),
+      resumed: z.boolean().optional(),
     }),
   },
   [`GET ${C}/:name/migrations/:migrationId`]: {

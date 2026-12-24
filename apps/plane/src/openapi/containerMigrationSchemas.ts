@@ -70,7 +70,7 @@ export const ContainerMigration = named(
       .min(CONTAINER_MIGRATION_SOURCE_RETENTION_HOURS_MIN)
       .max(CONTAINER_MIGRATION_SOURCE_RETENTION_HOURS_MAX)
       .describe(
-        'Hours for which the stopped source projection and source volume data remain intact after cutover (1-168).'
+        'Hours for which an ordinary migration keeps the stopped source projection and source volume data intact after cutover (1-168); a lost-cell restore instead retains that evidence indefinitely.'
       ),
     sourceRetainUntil: timestamp,
     sourceCleanupState: z.enum(['pending', 'retained', 'cleaned', 'skipped']),

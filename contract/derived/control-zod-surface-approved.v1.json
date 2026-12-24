@@ -61871,6 +61871,13 @@
           "defaulted": false
         },
         {
+          "path": "resumed",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "volumes[].backupFinishedAt",
           "type": "string",
           "optional": false,

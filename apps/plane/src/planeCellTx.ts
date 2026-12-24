@@ -630,16 +630,38 @@ class PlaneCellTx {
     const otherEnvContainers = new Set<string>()
     if (serviceNames.length) {
       const ctrs = await this.rows(
-        `select name, environment_id from plane_containers
+        `select container_id, name, environment_id from plane_containers
           where team_id=$1 and cluster_id=$2 and deleted_at is null and name = any($3::text[])
           order by container_id for share`,
         [team, this.clusterId, serviceNames]
       )
       const sameEnv = new Set<string>()
+      const sameEnvContainerIds: string[] = []
       for (const c of ctrs) {
         const id = `${team}:${String(c.name)}`
-        if (version.environment_id && c.environment_id === version.environment_id) sameEnv.add(id)
-        else otherEnvContainers.add(id)
+        if (version.environment_id && c.environment_id === version.environment_id) {
+          sameEnv.add(id)
+          sameEnvContainerIds.push(String(c.container_id))
+        } else otherEnvContainers.add(id)
+      }
+      if (sameEnvContainerIds.length) {
+        // The container rows above are locked for share in this transaction.
+        // A migration creation holds the same row for update before it inserts
+        // its migration row, so this admission check serializes with that
+        // creation instead of racing it.
+        const [migrating] = await this.rows(
+          `select c.name from plane_container_migrations m
+             join plane_containers c on c.container_id=m.container_id
+            where m.container_id = any($1::text[]) and m.state not in ('done','rolled-back')
+            order by c.name limit 1`,
+          [sameEnvContainerIds]
+        )
+        if (migrating)
+          throw new OfControlError(
+            409,
+            'Service binding target container has an active cross-cell migration',
+            'OF_CONTAINER_MIGRATION_ACTIVE_EXISTS'
+          )
       }
       refs = refs.filter((ref) => !(ref.kind === 'service' && sameEnv.has(ref.workerId)))
       if (!refs.length) return

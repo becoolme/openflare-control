@@ -214,6 +214,21 @@ maybe('lost cells e2e', () => {
     expect(workerPlacement.status).toBe(409)
     expect(workerPlacement.body.error.code).toBe('OF_CELL_LOST')
 
+    // LOST blocks new placements, but it is not a control-plane freeze lock:
+    // the operator can still stop/start or clean up an existing incarnation.
+    // Those mutations take effect in the real projection if the cell is
+    // deliberately reactivated later.
+    const stopped = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${team}/containers/${containerName}/stop`
+    )
+    expect(stopped.status, JSON.stringify(stopped.body)).toBe(200)
+    const started = await call(
+      'POST',
+      `/api/v1/cells/${cell}/teams/${team}/containers/${containerName}/start`
+    )
+    expect(started.status, JSON.stringify(started.body)).toBe(200)
+
     const audit = await pool.query(
       `select actor_kind, actor_id, details from plane_audit_events
         where action='cell.declare_lost' and resource_id=$1 and outcome='success'`,

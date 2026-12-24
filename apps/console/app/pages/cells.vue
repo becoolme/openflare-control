@@ -382,7 +382,10 @@ async function submitToggleDrain() {
           </div>
           <div class="dlg-body">
             <p class="muted" style="font-size: 13px; margin: 0">
-              <template v-if="drainTarget && lifecycleActivation(drainTarget)">
+              <template v-if="drainTarget?.status === 'LOST'">
+                {{ t('cellsPage.activateLostBody') }}
+              </template>
+              <template v-else-if="drainTarget && lifecycleActivation(drainTarget)">
                 {{ t('cellsPage.activateBody') }}
               </template>
               <template v-else>

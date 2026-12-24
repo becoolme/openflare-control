@@ -5988,6 +5988,8 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'cellsPage.confirmClear': '确认清除端点',
   'cellsPage.activateTitle': '激活 {cell}？',
   'cellsPage.drainTitle': '排空 {cell}？',
+  'cellsPage.activateLostBody':
+    '只有确认该单元重新处于你的控制之下时才重新激活。系统会再次发布真实期望状态；已在别处恢复的容器会保留为已停止的源影子。',
   'cellsPage.activateBody': '该单元将重新接受新的 Worker 调度。',
   'cellsPage.drainBody':
     '排空会拒绝在此单元中进行{new} Worker 调度。现有 Worker 会继续发布和提供服务——迁出是需要运维人员有意执行的流程，因为单元本地状态（KV/D1/R2/队列）不会自动迁移。',

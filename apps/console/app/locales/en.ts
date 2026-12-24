@@ -6311,6 +6311,8 @@ export const en = {
   'cellsPage.confirmClear': 'Confirm clear endpoints',
   'cellsPage.activateTitle': 'Activate {cell}?',
   'cellsPage.drainTitle': 'Drain {cell}?',
+  'cellsPage.activateLostBody':
+    'Only reactivate this cell if it is back under your control. Its real desired state is published again; containers already restored elsewhere remain stopped source shadows.',
   'cellsPage.activateBody': 'The cell accepts new Worker placement again.',
   'cellsPage.drainBody':
     'Draining refuses {new} Worker placement in this cell. Existing Workers keep publishing and serving — evacuation is a deliberate operator workflow, because cell-local state (KV/D1/R2/queues) does not move automatically.',

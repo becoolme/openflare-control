@@ -28927,7 +28927,7 @@
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_restore_elsewhere",
         "summary": "Restore a volume-backed container from backups onto another cell",
-        "description": "Disaster recovery for a container whose source cell has explicitly been declared LOST. The request selects the newest completed restorable backup of every frozen volume, or pins the volume owning `backupId` to that backup while the other volumes use their newest completed backups. `confirmDataLossSince` must equal the recovery point exactly; for multiple volumes that point is the oldest selected backup finish time, the conservative point after which data may be lost. The operation seeds the durable migration workflow at moving-data, restores every volume through staged prepare/apply on the target, verifies the frozen deployment, and then performs the same placement/publication cutover as a migration. The source volume is never deleted; a stopped source shadow is retained indefinitely in case the lost cell returns.",
+        "description": "Disaster recovery for a container whose source cell has explicitly been declared LOST. The request selects the newest completed restorable backup of every frozen volume, or pins the volume owning `backupId` to that backup while the other volumes use their newest completed backups. `confirmDataLossSince` must equal the recovery point exactly; for multiple volumes that point is the oldest selected backup finish time, the conservative point after which data may be lost. The operation seeds the durable migration workflow at moving-data, restores every volume through staged prepare/apply on the target, verifies the frozen deployment, and then performs the same placement/publication cutover as a migration. The target runner must already hold the age identity for the first configured native backup recipient. The source volume is never deleted; a stopped source shadow is retained indefinitely in case the lost cell returns. Because creation quiesces the control-plane row, repeating the same request while that exact restore is still active returns the in-flight migration with 200 and `resumed: true` instead of a stopped-container conflict; a different active migration answers 409 `OF_CONTAINER_MIGRATION_ACTIVE_EXISTS`. Once the restore is terminal, the same request is a new operation: after a rollback it re-attempts the restore.",
         "tags": [
           "cells",
           "teams",
@@ -28990,6 +28990,72 @@
           }
         },
         "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "migration": {
+                          "$ref": "#/components/schemas/ContainerMigration"
+                        },
+                        "recoveryPoint": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "volumes": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "volumeId": {
+                                "type": "string"
+                              },
+                              "volumeName": {
+                                "type": "string"
+                              },
+                              "backupId": {
+                                "type": "string"
+                              },
+                              "backupFinishedAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "volumeId",
+                              "volumeName",
+                              "backupId",
+                              "backupFinishedAt"
+                            ]
+                          }
+                        },
+                        "resumed": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "migration",
+                        "recoveryPoint",
+                        "volumes"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
           "201": {
             "description": "Success",
             "content": {
@@ -29037,6 +29103,9 @@
                               "backupFinishedAt"
                             ]
                           }
+                        },
+                        "resumed": {
+                          "type": "boolean"
                         }
                       },
                       "required": [

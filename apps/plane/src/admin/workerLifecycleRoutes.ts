@@ -190,6 +190,23 @@ async function listWorkerHostnames(deps: AdminDeps, id: string) {
   )
 }
 
+function assertWorkerPlacementCellStatus(cellRow: Row | undefined): void {
+  if (cellRow && String(cellRow.status) === 'DRAINING') {
+    throw new OfControlError(
+      409,
+      'Cell is draining: new worker placement is refused until it is activated again',
+      'OF_CELL_DRAINING'
+    )
+  }
+  if (cellRow && String(cellRow.status) === 'LOST') {
+    throw new OfControlError(
+      409,
+      'Cell is lost: new worker placement is refused until it is activated again',
+      'OF_CELL_LOST'
+    )
+  }
+}
+
 export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/workers', async (c) => {
     const cell = c.req.param('cellId')
@@ -264,27 +281,12 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
     let gitDeploymentId: string | undefined
     const id = workerId(body.teamId, body.name)
     await requireTeam(deps, body.teamId)
-    // Placement lifecycle gate. A missing row is not an error: cells spring
-    // into existence lazily on first publish, so only an explicitly
-    // registered DRAINING cell refuses new workers. This is an advisory
-    // pre-check — drain is an operator workflow, so the millisecond race
-    // against a concurrent status flip carries no meaningful correctness
-    // weight and needs no row lock.
+    // Placement lifecycle fast path. A missing row is not an error: cells
+    // spring into existence lazily on first publish, so only an explicitly
+    // registered DRAINING or LOST cell refuses new workers. The creation
+    // transaction below locks the row and repeats this check before insert.
     const [cellRow] = await rows(deps, 'select status from plane_cells where cell_id=$1', [cell])
-    if (cellRow && String(cellRow.status) === 'DRAINING') {
-      throw new OfControlError(
-        409,
-        'Cell is draining: new worker placement is refused until it is activated again',
-        'OF_CELL_DRAINING'
-      )
-    }
-    if (cellRow && String(cellRow.status) === 'LOST') {
-      throw new OfControlError(
-        409,
-        'Cell is lost: new worker placement is refused until it is activated again',
-        'OF_CELL_LOST'
-      )
-    }
+    assertWorkerPlacementCellStatus(cellRow)
     // Validate before inserting the worker: a reserved label, an invalid base
     // domain, or a generated name that violates the single-label managed
     // invariant must not leave a worker row without its ingress hostname.
@@ -299,10 +301,23 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
     const client = await deps.pool.connect()
     try {
       await client.query('begin')
-      // Serialize Worker creation per team, then decide the quota before the
-      // insert. An existing id is a retry or conflict, not a new placement, so
-      // it skips the quota check and keeps its idempotent response.
+      // Serialize Worker creation per team before taking the cell row lock.
+      // Container creation uses the same order (resource/team advisory lock,
+      // then the cell lock); reversing it can deadlock the two placement
+      // paths against each other.
       await lockTeamWorkerQuota(client, body.teamId)
+      // A LOST declaration is a split-brain fence, so the placement decision
+      // cannot remain only the advisory pre-check above. Lock the cell row in
+      // the creation transaction and re-read the status before inserting.
+      // Missing rows intentionally cannot be locked: cells still spring into
+      // existence lazily, and a nonexistent cell cannot have been declared
+      // lost before this transaction started.
+      const [lockedCellRow] = await rows(
+        client,
+        'select status from plane_cells where cell_id=$1 for update',
+        [cell]
+      )
+      assertWorkerPlacementCellStatus(lockedCellRow)
       // requireTeam ran before this transaction began; a team deletion that
       // committed in between must not leave this insert orphaned into a
       // team id a different owner can later recreate. The deletion holds

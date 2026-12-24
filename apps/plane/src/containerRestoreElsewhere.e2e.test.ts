@@ -56,6 +56,9 @@ maybe('container restore elsewhere e2e', () => {
   let migrationStore: ReturnType<typeof createPostgresContainerMigrationStore>
   let missingBackupFixture: any
   let noVolumesFixture: any
+  let stoppedFixture: any
+  let errorFixture: any
+  let serviceFixture: any
   let notLostFixture: any
   let notLostBackup: any
   let multiFixture: any
@@ -175,12 +178,13 @@ maybe('container restore elsewhere e2e', () => {
     name: string,
     volumes: { name: string; mountPath: string; sizeGb: number }[] = [
       { name: 'data', mountPath: '/data', sizeGb: 1 },
-    ]
+    ],
+    ports: unknown[] = [{ name: 'http', containerPort: 8080 }]
   ) {
     const created = await call('POST', `/api/v1/cells/${source}/teams/${team}/containers`, {
       name,
       image: 'ghcr.io/acme/api:1.2.3',
-      ports: [{ name: 'http', containerPort: 8080 }],
+      ports,
       instance: 'basic',
       env: [{ name: 'MODE', value: 'prod' }],
       secrets: [{ name: 'DB_PASSWORD', value: 'restore-secret-value-0001', asFile: true }],
@@ -682,6 +686,10 @@ maybe('container restore elsewhere e2e', () => {
             containerVolumeBackup: true,
             containerStoppedVolumeArchive: true,
             containerVolumeRestore: true,
+            standaloneContainersPublicTcp:
+              cellId === source
+                ? { address: '203.0.113.20', portRange: [21000, 21000] }
+                : { address: '203.0.113.40', portRange: [22000, 22000] },
           }),
         ]
       )
@@ -728,6 +736,26 @@ maybe('container restore elsewhere e2e', () => {
     // recorded before the loss, as they would be for a real disaster.
     missingBackupFixture = await createFixture(`nobackup${suffix}`)
     noVolumesFixture = await createFixture(`novolumes${suffix}`, [])
+    stoppedFixture = await createFixture(`stopped${suffix}`)
+    // Give lifecycle-state fixtures their own restorable backups so each
+    // refusal below exercises exactly one cause: backup evidence selection
+    // necessarily runs before the locked status re-check inside creation.
+    await insertCompletedBackup(
+      stoppedFixture,
+      stoppedFixture.volumes[0],
+      '2026-01-02T03:04:05.000Z'
+    )
+    await pool.query('update plane_containers set status=$2 where container_id=$1', [
+      stoppedFixture.containerId,
+      'STOPPED',
+    ])
+    errorFixture = await createFixture(`error${suffix}`)
+    await insertCompletedBackup(errorFixture, errorFixture.volumes[0], '2026-01-02T03:04:05.000Z')
+    await pool.query('update plane_containers set status=$2 where container_id=$1', [
+      errorFixture.containerId,
+      'ERROR',
+    ])
+    serviceFixture = await createFixture(`svcbound${suffix}`)
     notLostFixture = await createFixture(`notlost${suffix}`)
     notLostBackup = await insertCompletedBackup(
       notLostFixture,
@@ -752,21 +780,35 @@ maybe('container restore elsewhere e2e', () => {
     pinOlderBackup = await insertCompletedBackup(
       pinFixture,
       pinFixture.volumes[0],
-      '2026-01-05T06:07:08.000Z'
+      '2026-01-05T06:07:08.123Z'
     )
     pinNewerBackup = await insertCompletedBackup(
       pinFixture,
       pinFixture.volumes[0],
-      '2026-01-05T07:08:09.000Z'
+      '2026-01-05T07:08:09.456Z'
     )
-    restoredFixture = await createFixture(`restored${suffix}`)
+    restoredFixture = await createFixture(
+      `restored${suffix}`,
+      [{ name: 'data', mountPath: '/data', sizeGb: 1 }],
+      [
+        { name: 'http', containerPort: 8080 },
+        { name: 'db', containerPort: 5432, protocol: 'tcp' },
+      ]
+    )
+    const exposed = await call(
+      'POST',
+      `/api/v1/cells/${source}/teams/${team}/containers/${restoredFixture.name}/public-ports`,
+      { portName: 'db', allowCidrs: ['198.51.100.7/32'] }
+    )
+    expect(exposed.status, JSON.stringify(exposed.body)).toBe(201)
+    expect(exposed.body.data.publicPort).toMatchObject({ hostPort: 21000, status: 'ACTIVE' })
     const consumerName = `svc-consumer-${suffix}`
     const consumerWorker = `${team}:${consumerName}`
     const consumerVersion = `svc-version-${suffix}`
     await pool.query(
       `insert into plane_workers (id, team_id, cluster_id, name, environment_id, active_version_id)
        values ($1,$2,$3,$4,(select environment_id from plane_containers where container_id=$5),$6)`,
-      [consumerWorker, team, source, consumerName, restoredFixture.containerId, consumerVersion]
+      [consumerWorker, team, source, consumerName, serviceFixture.containerId, consumerVersion]
     )
     await pool.query(
       `insert into plane_versions (version_id, worker_id, bundle_sha256, bindings_fingerprint, status, row)
@@ -778,7 +820,7 @@ maybe('container restore elsewhere e2e', () => {
         'e'.repeat(64),
         JSON.stringify({
           bindings: [
-            { type: 'SERVICE', name: 'BACKEND', resourceId: `${team}:${restoredFixture.name}` },
+            { type: 'SERVICE', name: 'BACKEND', resourceId: `${team}:${serviceFixture.name}` },
           ],
         }),
       ]
@@ -835,6 +877,27 @@ maybe('container restore elsewhere e2e', () => {
     expect(noVolumeRows.status).toBe(409)
     expect(noVolumeRows.body.error.code).toBe('OF_CONTAINER_RESTORE_NO_VOLUMES')
 
+    const stopped = await restoreElsewhere(stoppedFixture.name, {
+      targetCellId: target,
+      confirmDataLossSince: '2026-01-02T03:04:05.000Z',
+    })
+    expect(stopped.status).toBe(409)
+    expect(stopped.body.error.code).toBe('OF_CONTAINER_STOPPED')
+
+    const errored = await restoreElsewhere(errorFixture.name, {
+      targetCellId: target,
+      confirmDataLossSince: '2026-01-02T03:04:05.000Z',
+    })
+    expect(errored.status).toBe(409)
+    expect(errored.body.error.code).toBe('OF_CONTAINER_NOT_ACTIVE')
+
+    const serviceBound = await restoreElsewhere(serviceFixture.name, {
+      targetCellId: target,
+      confirmDataLossSince: '2026-01-02T03:04:05.000Z',
+    })
+    expect(serviceBound.status).toBe(409)
+    expect(serviceBound.body.error.code).toBe('OF_MIGRATION_SERVICE_CONSUMERS')
+
     const stale = await restoreElsewhere(notLostFixture.name, {
       targetCellId: target,
       confirmDataLossSince: '2026-01-02T03:04:04.000Z',
@@ -882,7 +945,7 @@ maybe('container restore elsewhere e2e', () => {
     await insertBackupRow(
       `vbk_orderold${suffix}`,
       '2026-01-01T00:00:00.000Z',
-      '2026-01-03T00:00:00.000Z'
+      '2026-01-03T00:00:00.479Z'
     )
     await insertBackupRow(
       `vbk_ordernew${suffix}`,
@@ -899,7 +962,7 @@ maybe('container restore elsewhere e2e', () => {
     const listed = await call('GET', '/api/v1/backups/volumes')
     expect(listed.status, JSON.stringify(listed.body)).toBe(200)
     const evidence = listed.body.data.volumes.find((row: any) => row.volumeId === volume.volume_id)
-    expect(evidence?.lastSuccessAt).toBe('2026-01-03T00:00:00.000Z')
+    expect(evidence?.lastSuccessAt).toBe('2026-01-03T00:00:00.479Z')
   })
 
   it('uses the oldest selected per-volume recovery point and refuses stale confirmation', async () => {
@@ -988,6 +1051,33 @@ maybe('container restore elsewhere e2e', () => {
         backupFinishedAt: pinOlderBackup.finishedAt,
       }),
     ])
+
+    // Creation quiesced the control-plane row, so a naive retry would look
+    // stopped. Repeating the exact confirmed request must instead return the
+    // in-flight restore: this is the response-lost-after-commit retry path.
+    const retry = await restoreElsewhere(pinFixture.name, {
+      targetCellId: target,
+      backupId: pinOlderBackup.id,
+      confirmDataLossSince: pinOlderBackup.finishedAt,
+    })
+    expect(retry.status, JSON.stringify(retry.body)).toBe(200)
+    expect(retry.body.data.resumed).toBe(true)
+    expect(retry.body.data.migration.migrationId).toBe(created.body.data.migration.migrationId)
+    const migrations = await pool.query(
+      'select migration_id from plane_container_migrations where container_id=$1',
+      [pinFixture.containerId]
+    )
+    expect(migrations.rows).toHaveLength(1)
+
+    // A retry that pins a different backup is not the same operation: it is
+    // refused until the in-flight restore finishes or rolls back.
+    const conflicting = await restoreElsewhere(pinFixture.name, {
+      targetCellId: target,
+      backupId: pinNewerBackup.id,
+      confirmDataLossSince: pinNewerBackup.finishedAt,
+    })
+    expect(conflicting.status).toBe(409)
+    expect(conflicting.body.error.code).toBe('OF_CONTAINER_MIGRATION_ACTIVE_EXISTS')
   })
 
   it('restores the exact confirmed backup onto the target and retains the lost source shadow', async () => {
@@ -1094,6 +1184,47 @@ maybe('container restore elsewhere e2e', () => {
       stopped: false,
     })
 
+    // Domains and public TCP follow the same ownership move as an ordinary
+    // migration: the target projection carries the verified route and the
+    // replacement pool allocation, while the stopped source shadow renders no
+    // listener even though its released allocation remains in cooldown.
+    const targetPublication = await latestPublication(target)
+    const targetTenant = targetPublication.envelope.payload.tenants.find(
+      (row: any) => row.tenantId === team
+    )
+    const targetEntry = targetTenant.standaloneContainers.find(
+      (row: any) => row.containerId === fixture.containerId
+    )
+    const hostnameRows = await pool.query(
+      `select hostname, container_port from plane_hostnames
+        where container_id=$1 and status='VERIFIED' and route_enabled order by hostname`,
+      [fixture.containerId]
+    )
+    expect(hostnameRows.rows).toEqual([
+      { hostname: `${fixture.name}.apps.example.test`, container_port: 'http' },
+    ])
+    expect(targetEntry.routes).toEqual([
+      { hostname: `${fixture.name}.apps.example.test`, portName: 'http' },
+    ])
+    expect(targetEntry.publicTcp).toEqual([
+      { portName: 'db', hostPort: 22000, allowCidrs: ['198.51.100.7/32'] },
+    ])
+    const sourcePort = await pool.query(
+      `select host_port, released_at, reusable_after from plane_container_public_ports
+        where container_id=$1 and cluster_id=$2`,
+      [fixture.containerId, source]
+    )
+    expect(sourcePort.rows).toHaveLength(1)
+    expect(Number(sourcePort.rows[0].host_port)).toBe(21000)
+    expect(sourcePort.rows[0].released_at).toBeTruthy()
+    expect(sourcePort.rows[0].reusable_after).toBeTruthy()
+    const targetPort = await pool.query(
+      `select host_port, released_at from plane_container_public_ports
+        where container_id=$1 and cluster_id=$2`,
+      [fixture.containerId, target]
+    )
+    expect(targetPort.rows).toEqual([{ host_port: 22000, released_at: null }])
+
     // When the operator later activates the returned cell, the migration-aware
     // projection keeps exactly the frozen source workload stopped and keeps the
     // volume identity attached. Nothing in the restore workflow tombstones or
@@ -1179,5 +1310,10 @@ maybe('container restore elsewhere e2e', () => {
       [backup.id]
     )
     expect(backupAfter.rows[0]).toMatchObject({ protected: false, protected_by: null })
+    const containerAfter = await pool.query(
+      'select status, cluster_id from plane_containers where container_id=$1',
+      [fixture.containerId]
+    )
+    expect(containerAfter.rows[0]).toMatchObject({ status: 'ACTIVE', cluster_id: source })
   })
 })

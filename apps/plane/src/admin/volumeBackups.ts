@@ -214,7 +214,9 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
          left join plane_volume_backup_policies p on p.volume_id=v.volume_id
         where v.purged_at is null
            or exists (select 1 from plane_volume_backups b
-                       where b.volume_id=v.volume_id and b.status='DONE' and b.deleted_at is null)
+                       where b.volume_id=v.volume_id and b.status='DONE' and b.deleted_at is null
+                         and b.object_key is not null and b.destination_id is not null
+                         and b.bytes is not null and b.sha256 is not null and b.finished_at is not null)
         order by v.team_id, c.name, v.name
         limit $1`,
       [VOLUME_BACKUP_LIST_LIMIT + 1]
@@ -264,7 +266,9 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
          from plane_volume_backups b
         where not (b.volume_id = any($1::text[]))
           and exists (select 1 from plane_volume_backups d
-                       where d.volume_id=b.volume_id and d.status='DONE' and d.deleted_at is null)
+                       where d.volume_id=b.volume_id and d.status='DONE' and d.deleted_at is null
+                         and d.object_key is not null and d.destination_id is not null
+                         and d.bytes is not null and d.sha256 is not null and d.finished_at is not null)
         order by b.volume_id, b.created_at desc, b.id desc
         limit $2`,
       [volumeIds, VOLUME_BACKUP_LIST_LIMIT + 1]

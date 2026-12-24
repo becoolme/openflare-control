@@ -1323,8 +1323,8 @@ describe('container volumes page', () => {
     route.params = { name: 'db' }
     route.query = { team: 'team-1' }
     cellRows.value = activeCellRows('LOST')
-    const older = '2026-12-07T10:01:00.000Z'
-    const newer = '2026-12-08T11:02:00.000Z'
+    const older = '2026-12-07T10:01:00.123Z'
+    const newer = '2026-12-08T11:02:00.456Z'
     mockVolumePage([
       volume({ volumeId: 'vol_pg', name: 'data', lastSuccessAt: older }),
       volume({

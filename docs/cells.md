@@ -80,6 +80,92 @@ secret files under the node state root (default `/var/lib/openflare-node`);
 rerunning enrollment mints a new token, so update the node with the complete
 new export set in that case.
 
+## Declare a cell lost and restore containers elsewhere
+
+Use `LOST` only when the operator has decided that the cell must no longer be
+trusted to run workloads, for example after host destruction or permanent loss
+of control. It is stronger than silence or draining: the next desired-state
+document is an empty complete replacement, new workload placement is refused,
+and the internal render-inputs projection stops carrying decrypted workload
+secrets to that cell credential. Existing control-plane rows are not deleted.
+
+Declare the cell from the Cells page or through the API:
+
+```sh
+printf 'authorization: Bearer %s\n' "$PLANE_ADMIN_TOKEN" |
+  curl -fsS -X POST -H @- \
+    -H 'content-type: application/json' \
+    -d '{"expectLastPollBefore":"2026-01-05T06:07:08.123Z","reason":"host destroyed"}' \
+    "$PLANE_URL/api/v1/cells/<cell id>/declare-lost"
+```
+
+`expectLastPollBefore` is the split-brain fence. If the cell authenticated a
+desired-state poll after that instant, the declaration is refused with
+`409 OF_CELL_LOST_FRESHNESS_MISMATCH`; choose a later fence only after deciding
+that the observed cell is still safe to abandon. The declaration is a critical
+step-up operation and is audited with the actor, reason and fence.
+
+Use the fence against the recorded poll time, not against the wall clock: the
+stored `lastPollAt` is a liveness stamp written at most once every few seconds,
+so a fence of "right now" proves nothing even for a cell that polled a second
+ago. The reliable procedure is to confirm the host is gone, note that instant
+as the fence, and keep watching the cell detail for at least half a minute. A
+live cell polls and stamps again within that window, so a refusal — or a
+visible newer `lastPollAt` — means the cell is not dead and must not be
+declared lost. Continued silence means the fence is honest and the declaration
+will pass.
+
+A volume-backed standalone container on the lost cell can then be restored
+from the container's Volumes page. The console shows the newest restorable
+backup finish time for every volume and requires the operator to copy the
+exact recovery point, including milliseconds. For several volumes the recovery
+point is the oldest selected backup finish time, because writes after that
+point may be absent from at least one volume. The equivalent API is:
+
+```sh
+printf 'authorization: Bearer %s\n' "$PLANE_ADMIN_TOKEN" |
+  curl -fsS -X POST -H @- \
+    -H 'content-type: application/json' \
+    -d '{"targetCellId":"<target cell id>","confirmDataLossSince":"<exact recovery point>"}' \
+    "$PLANE_URL/api/v1/cells/<lost cell id>/teams/<team id>/containers/<container name>/restore-elsewhere"
+```
+
+The target must be a different `ACTIVE` cell with the container, volume
+restore, exec, TCP and edge capabilities required by the frozen deployment.
+Its runner must also have an age identity for the first configured native
+volume-backup recipient (`OPENFLARE_BACKUP_AGE_RECIPIENTS`); the plane never
+stores or distributes that private identity. If recipients were rotated after
+a backup was taken, restore that archive through the operator-mediated volume
+restore flow with the matching recipient instead. The container must be
+active, must have a volume in its frozen deployment, must have a completed
+restorable backup for every frozen volume, and must not be bound by a worker
+service consumer on the source cell. `backupId` may pin the volume owning
+that backup; every other volume still uses its newest restorable backup.
+
+The operation does not copy volumes itself. It seeds the durable migration
+workflow at `moving-data`, protects the selected backups while the staged
+restore needs them, restores every volume on the target, verifies the frozen
+deployment, and then performs the normal endpoint-bound migration cutover.
+Domains and public TCP allocations move to the target at that cutover. The
+source volume is never tombstoned, purged or garbage-collected by this
+workflow. After cutover the stopped source shadow is retained indefinitely:
+if the machine returns later, writes made after the backup remain available
+for operator forensics instead of being silently discarded.
+
+Rollback is available before cutover through the normal migration rollback
+operation. While the source remains `LOST`, rollback does not wait for runtime
+evidence that cannot exist; it removes any target shadow, releases the
+migration-owned backup protection, leaves placement on the source and restores
+the container's control-plane intent to `ACTIVE`. The source still receives an
+empty desired document until the operator deliberately reactivates it.
+
+Reactivate a cell only when it is back under operator control. Setting it
+`ACTIVE` clears the loss metadata and immediately republishes the real desired
+projection. Setting it `DRAINING` also republishes that projection but refuses
+new placement and keeps the last loss metadata as diagnosis. Containers whose
+restore already cut over remain stopped source shadows on the returned cell;
+they do not move back automatically.
+
 ## Remove a cell
 
 Removing a cell is destructive and is not an evacuation by itself. The plane

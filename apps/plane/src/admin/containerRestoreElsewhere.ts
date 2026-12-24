@@ -28,8 +28,9 @@ import {
   type Row,
 } from './context.js'
 import {
+  assertNoServiceConsumers,
+  assertTargetCellCapabilities,
   assertTargetNameFree,
-  checkTargetCell,
   frozenActiveDeployment,
   mapContainerMigration,
   planMigrationPublicTcp,
@@ -245,19 +246,6 @@ export function registerContainerRestoreElsewhere(app: Hono, deps: AdminDeps): v
     const container = await loadContainerForRestore(deps, team, cell, name)
     const containerName = s(container.name)
 
-    const [sourceCell] = await rows(
-      deps,
-      'select status, capabilities from plane_cells where cluster_id=$1',
-      [cell]
-    )
-    if (s(sourceCell?.status ?? '') !== 'LOST') {
-      throw new OfControlError(
-        409,
-        'Restore elsewhere is refused until the source cell has explicitly been declared LOST',
-        'OF_CONTAINER_RESTORE_SOURCE_NOT_LOST'
-      )
-    }
-
     const frozen = await frozenActiveDeployment(deps, container)
     if (frozen.spec.volumes.length === 0) {
       throw new OfControlError(
@@ -272,50 +260,30 @@ export function registerContainerRestoreElsewhere(app: Hono, deps: AdminDeps): v
       confirm: new Date(body.confirmDataLossSince),
     })
 
-    const target = await checkTargetCell(deps, container, body.targetCellId, frozen.spec)
-    if (target.capabilities?.[VOLUME_RESTORE_CAPABILITY] !== true) {
-      throw cellCapabilityMissingError(
-        body.targetCellId,
-        [VOLUME_RESTORE_CAPABILITY],
-        target.capabilities,
-        `Target cell lacks capability: ${VOLUME_RESTORE_CAPABILITY}`
-      )
-    }
-    await assertTargetNameFree(deps, container, body.targetCellId)
-
-    const restoreRecipient = deps.backupAgeRecipients?.[0]
-    if (!restoreRecipient || !AGE_RECIPIENT_SHAPE.test(restoreRecipient)) {
-      throw new OfControlError(
-        409,
-        'Volume restore encryption is not configured: configure OPENFLARE_BACKUP_AGE_RECIPIENTS so the target cell can open the backup archive',
-        'OF_CONTAINER_MIGRATION_BACKUP_ENCRYPTION_UNSUPPORTED'
-      )
-    }
-
-    const sourceCapabilities = (sourceCell?.capabilities as OfCellCapabilities | null) ?? null
-    const sourcePool = publicTcpCapabilityOf(sourceCapabilities)
-    const publicTcpPlan = await planMigrationPublicTcp(deps, {
-      targetCellId: body.targetCellId,
-      sourceAddress: sourcePool?.address ?? null,
-      targetAddress: target.publicTcp?.address ?? null,
-      targetPoolRange: target.publicTcp?.portRange ?? null,
-      targetCapabilities: target.capabilities,
-      publicPorts: target.publicPorts,
-    })
-    const confirmationDigest = containerMigrationEndpointDigest({
-      targetCellId: body.targetCellId,
-      publicTcpPlan,
-    })
     const actor = resolveAuditActor(c)
     const migrationId = newContainerMigrationId()
     const protectionActor = `system:container-migration-driver:${migrationId}`
 
     let migrationRow: Row
+    let resumed = false
     try {
       migrationRow = await withTransaction(deps, async (db) => {
+        // Cell rows come before the container row, matching the mutation /
+        // publication path (cell lock first, then the container row). Lock the
+        // two cells in ascending id order so opposite-direction restores
+        // cannot wait on one another's second cell.
+        const cellRows: Row[] = []
+        for (const lockedCellId of [...new Set([cell, body.targetCellId])].sort()) {
+          const [lockedCell] = await rows(
+            db,
+            'select cluster_id, status, capabilities from plane_cells where cluster_id=$1 for update',
+            [lockedCellId]
+          )
+          if (lockedCell) cellRows.push(lockedCell)
+        }
         const [lockedContainer] = await rows(
           db,
-          `select container_id, team_id, cluster_id, name, active_deployment_id
+          `select container_id, team_id, cluster_id, environment_id, name, status, active_deployment_id
              from plane_containers where container_id=$1 and deleted_at is null for update`,
           [container.container_id]
         )
@@ -326,6 +294,60 @@ export function registerContainerRestoreElsewhere(app: Hono, deps: AdminDeps): v
           s(lockedContainer.name) !== containerName
         )
           throw containerNotFound()
+        // Retry safety without an input-supplied idempotency key: at most one
+        // active migration can exist per container, and creation quiesces the
+        // row. If this exact restore is already in flight — the response was
+        // lost after commit, or the operator repeated the same confirmation —
+        // return it instead of refusing merely because the row was stopped.
+        // A terminal migration never matches here, so a deliberate re-attempt
+        // after rollback creates a fresh restore.
+        const [activeMigration] = await rows(
+          db,
+          `select * from plane_container_migrations
+            where container_id=$1 and state not in ('done','rolled-back') limit 1`,
+          [container.container_id]
+        )
+        if (activeMigration) {
+          const activeVolumes = await rows(
+            db,
+            `select volume_id, backup_id from plane_container_migration_volumes
+              where migration_id=$1`,
+            [activeMigration.migration_id]
+          )
+          const activeBackups = new Map(
+            activeVolumes.map((row) => [s(row.volume_id), s(row.backup_id)])
+          )
+          const sameRestore =
+            s(activeMigration.origin_kind) === 'lost-cell-restore' &&
+            s(activeMigration.source_cell_id) === cell &&
+            s(activeMigration.target_cell_id) === body.targetCellId &&
+            s(activeMigration.deployment_id) === frozen.deploymentId &&
+            activeBackups.size === chosen.selected.length &&
+            chosen.selected.every((entry) => activeBackups.get(entry.volumeId) === entry.backupId)
+          if (sameRestore) {
+            resumed = true
+            return activeMigration
+          }
+          throw new OfControlError(
+            409,
+            'An active migration already exists for this container',
+            'OF_CONTAINER_MIGRATION_ACTIVE_EXISTS'
+          )
+        }
+        if (s(lockedContainer.status) === 'STOPPED') {
+          throw new OfControlError(
+            409,
+            'Container is stopped; start it before restoring it elsewhere',
+            'OF_CONTAINER_STOPPED'
+          )
+        }
+        if (s(lockedContainer.status) !== 'ACTIVE') {
+          throw new OfControlError(
+            409,
+            `Container is ${s(lockedContainer.status)}; only an active container can be restored elsewhere`,
+            'OF_CONTAINER_NOT_ACTIVE'
+          )
+        }
         if (s(lockedContainer.active_deployment_id) !== frozen.deploymentId) {
           throw new OfControlError(
             409,
@@ -333,6 +355,7 @@ export function registerContainerRestoreElsewhere(app: Hono, deps: AdminDeps): v
             'OF_CONTAINER_MIGRATION_DEPLOYMENT_NOT_FROZEN'
           )
         }
+        await assertNoServiceConsumers(db, lockedContainer)
         const selectedVolumeIds = chosen.selected.map((entry) => entry.volumeId).sort()
         const lockedVolumes = await rows(
           db,
@@ -353,12 +376,6 @@ export function registerContainerRestoreElsewhere(app: Hono, deps: AdminDeps): v
             'OF_CONTAINER_MIGRATION_VOLUME_MISSING'
           )
         }
-        const cellRows = await rows(
-          db,
-          `select cluster_id, status, capabilities from plane_cells
-            where cluster_id = any($1::text[]) order by cluster_id for update`,
-          [[cell, body.targetCellId]]
-        )
         const sourceNow = cellRows.find((row) => s(row.cluster_id) === cell)
         const targetNow = cellRows.find((row) => s(row.cluster_id) === body.targetCellId)
         if (s(sourceNow?.status ?? '') !== 'LOST') {
@@ -382,6 +399,75 @@ export function registerContainerRestoreElsewhere(app: Hono, deps: AdminDeps): v
             'OF_CONTAINER_MIGRATION_TARGET_NOT_ACTIVE'
           )
         }
+        const restoreRecipient = deps.backupAgeRecipients?.[0]
+        if (!restoreRecipient || !AGE_RECIPIENT_SHAPE.test(restoreRecipient)) {
+          throw new OfControlError(
+            409,
+            'Volume restore encryption is not configured: configure OPENFLARE_BACKUP_AGE_RECIPIENTS and provision its matching age identity on the target runner',
+            'OF_CONTAINER_MIGRATION_BACKUP_ENCRYPTION_UNSUPPORTED'
+          )
+        }
+        // Public exposures and verified hostnames are container mutations that
+        // take the same container row lock. Re-read them here, then bind the
+        // resulting endpoint plan into the migration row; an exposure racing
+        // creation either commits first and is represented, or blocks until
+        // the active migration exists and is refused.
+        const lockedPublicPorts = await rows(
+          db,
+          `select port_name, host_port, allow_cidrs from plane_container_public_ports
+            where container_id=$1 and released_at is null order by port_name`,
+          [container.container_id]
+        )
+        const targetCapabilities = (targetNow.capabilities as OfCellCapabilities | null) ?? null
+        assertTargetCellCapabilities(
+          body.targetCellId,
+          targetCapabilities,
+          frozen.spec,
+          lockedPublicPorts
+        )
+        if (targetCapabilities?.[VOLUME_RESTORE_CAPABILITY] !== true) {
+          throw cellCapabilityMissingError(
+            body.targetCellId,
+            [VOLUME_RESTORE_CAPABILITY],
+            targetCapabilities,
+            `Target cell lacks capability: ${VOLUME_RESTORE_CAPABILITY}`
+          )
+        }
+        const [verified] = await rows(
+          db,
+          "select 1 from plane_hostnames where container_id=$1 and status='VERIFIED' limit 1",
+          [container.container_id]
+        )
+        if (verified) {
+          const [edge] = await rows(
+            db,
+            'select endpoints from plane_cell_endpoints where cell_id=$1',
+            [body.targetCellId]
+          )
+          const endpoints = edge?.endpoints
+          if (!Array.isArray(endpoints) || endpoints.length === 0)
+            throw new OfControlError(
+              409,
+              'Target cell has no registered edge endpoint for the verified hostnames of this container',
+              'OF_CONTAINER_MIGRATION_TARGET_NO_EDGE'
+            )
+        }
+        await assertTargetNameFree(db, lockedContainer, body.targetCellId)
+        const sourceCapabilities = (sourceNow?.capabilities as OfCellCapabilities | null) ?? null
+        const sourcePool = publicTcpCapabilityOf(sourceCapabilities)
+        const targetPool = publicTcpCapabilityOf(targetCapabilities)
+        const publicTcpPlan = await planMigrationPublicTcp(db, {
+          targetCellId: body.targetCellId,
+          sourceAddress: sourcePool?.address ?? null,
+          targetAddress: targetPool?.address ?? null,
+          targetPoolRange: targetPool?.portRange ?? null,
+          targetCapabilities,
+          publicPorts: lockedPublicPorts,
+        })
+        const confirmationDigest = containerMigrationEndpointDigest({
+          targetCellId: body.targetCellId,
+          publicTcpPlan,
+        })
 
         // Re-read and lock the exact backup rows before the migration becomes
         // visible. Newest-per-volume backups are already retention anchors;
@@ -572,9 +658,10 @@ export function registerContainerRestoreElsewhere(app: Hono, deps: AdminDeps): v
             backupId: entry.backupId,
             backupFinishedAt: entry.finishedAt.toISOString(),
           })),
+          ...(resumed ? { resumed: true } : {}),
         },
       },
-      201
+      resumed ? 200 : 201
     )
   })
 }

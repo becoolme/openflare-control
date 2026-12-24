@@ -1309,6 +1309,17 @@ async function executeRollback(
     )
   }
   if (sourceLost) {
+    // Restore-elsewhere admits only an originally ACTIVE container and stops
+    // the canonical row only to prevent a returning cell from reviving it
+    // beside the in-flight restore. Rollback abandons that restore, so the
+    // control-plane intent returns to ACTIVE even though the LOST cell cannot
+    // prove runtime evidence; its desired document stays empty until the
+    // operator deliberately reactivates it.
+    await deps.pool.query(
+      `update plane_containers set status='ACTIVE', updated_at=now()
+        where container_id=$1 and status='STOPPED'`,
+      [migration.containerId]
+    )
     const releasedBackupProtections = await releaseMigrationBackupProtection(deps, migration)
     return {
       status: 'DONE',
