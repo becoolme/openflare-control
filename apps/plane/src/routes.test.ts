@@ -789,6 +789,31 @@ maybe('reference plane routes', () => {
       }),
     })
     expect(wrongType.status).toBe(400)
+
+    const wrongPlacementStore = await app.request(
+      `/api/internal/clusters/${capsCell}/of/desired/ack`,
+      {
+        method: 'POST',
+        headers: { ...auth, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          revision: envelope.revision,
+          payloadDigest: envelope.payloadDigest,
+          envelopeDigest: sha256(canonicalControlPlaneSnapshotV2(envelope)),
+          fenceRevision: envelope.revision,
+          status: 'APPLIED',
+          capabilities: {
+            cron: true,
+            assets: true,
+            doPlacementStore: {
+              fingerprint: 'not-hex',
+              snapshotsEnabled: true,
+              walEnabled: false,
+            },
+          },
+        }),
+      }
+    )
+    expect(wrongPlacementStore.status).toBe(400)
   })
 
   it('answers malformed bodies with 400, never 500', async () => {

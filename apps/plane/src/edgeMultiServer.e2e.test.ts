@@ -166,31 +166,33 @@ maybe('multi-server management e2e', () => {
       snapshotsEnabled: true,
       walEnabled: true,
     }
-    await pool.query('update plane_cells set capabilities=$2 where cell_id=$1', [
-      cell,
-      JSON.stringify({ cron: true, assets: true, doPlacementStore: store }),
-    ])
+    try {
+      await pool.query('update plane_cells set capabilities=$2 where cell_id=$1', [
+        cell,
+        JSON.stringify({ cron: true, assets: true, doPlacementStore: store }),
+      ])
 
-    const detail = await call('GET', `/api/v1/cells/${cell}`)
-    expect(detail.status).toBe(200)
-    expect(detail.body.data.doPlacementStore).toEqual(store)
+      const detail = await call('GET', `/api/v1/cells/${cell}`)
+      expect(detail.status).toBe(200)
+      expect(detail.body.data.doPlacementStore).toEqual(store)
 
-    const list = await call('GET', '/api/v1/cells')
-    const row = list.body.data.cells.find((r: any) => r.cellId === cell)
-    expect(row.doPlacementStore).toEqual(store)
+      const list = await call('GET', '/api/v1/cells')
+      const row = list.body.data.cells.find((r: any) => r.cellId === cell)
+      expect(row.doPlacementStore).toEqual(store)
 
-    await pool.query('update plane_cells set capabilities=$2 where cell_id=$1', [
-      cell,
-      JSON.stringify({
-        cron: true,
-        assets: true,
-        doPlacementStore: { ...store, fingerprint: 'not-hex' },
-      }),
-    ])
-    const malformed = await call('GET', `/api/v1/cells/${cell}`)
-    expect(malformed.body.data.doPlacementStore).toBeNull()
-
-    await pool.query('update plane_cells set capabilities=null where cell_id=$1', [cell])
+      await pool.query('update plane_cells set capabilities=$2 where cell_id=$1', [
+        cell,
+        JSON.stringify({
+          cron: true,
+          assets: true,
+          doPlacementStore: { ...store, fingerprint: 'not-hex' },
+        }),
+      ])
+      const malformed = await call('GET', `/api/v1/cells/${cell}`)
+      expect(malformed.body.data.doPlacementStore).toBeNull()
+    } finally {
+      await pool.query('update plane_cells set capabilities=null where cell_id=$1', [cell])
+    }
   })
 
   it('enforces draining placement lifecycle', async () => {
