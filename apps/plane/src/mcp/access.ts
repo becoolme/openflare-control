@@ -247,6 +247,7 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'GET /api/v1/system/settings': authzUnavailable,
   'PUT /api/v1/system/settings': authzUnavailable,
   'GET /api/v1/features': reviewedAllowed,
+  'GET /api/v1/extensions/nav': reviewedAllowed,
   'GET /api/v1/teams/:teamId/features': reviewedAllowed,
   'GET /api/v1/teams/:teamId/features/:id/impact': {
     available: false,

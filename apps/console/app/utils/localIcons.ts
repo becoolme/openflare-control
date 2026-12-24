@@ -21,6 +21,8 @@ export const LOCAL_NAV_ICONS = {
     '<path d="M4 19V5"/><path d="M4 19h16"/><path d="M7 15l4-5 3 3 5-7"/><circle cx="7" cy="15" r="1"/><circle cx="11" cy="10" r="1"/><circle cx="14" cy="13" r="1"/><circle cx="19" cy="6" r="1"/>',
   Notifications: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
   Alerts: '<path d="M12 3l10 17H2z"/><path d="M12 10v4M12 17.5v.5"/>',
+  Extension:
+    '<path d="M9 4h6v3a2 2 0 1 0 4 0V4h1a1 1 0 0 1 1 1v5h-3a2 2 0 1 0 0 4h3v5a1 1 0 0 1-1 1h-5v-3a2 2 0 1 0-4 0v3H5a1 1 0 0 1-1-1v-5h3a2 2 0 1 0 0-4H4V5a1 1 0 0 1 1-1h4Z"/>',
 } as const
 
 /** Generated design icons plus the hand-maintained ones. */

@@ -38,7 +38,7 @@ export {
   StepUpPolicy,
   User,
 } from './identitySchemas.js'
-export { Extension, ExtensionCredential } from './extensionSchemas.js'
+export { Extension, ExtensionCredential, ExtensionNav } from './extensionSchemas.js'
 
 // Large request fragments shared by several operations.
 named('WorkerBinding', bindingRecordSchema)

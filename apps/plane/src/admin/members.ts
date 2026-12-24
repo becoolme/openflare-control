@@ -168,6 +168,9 @@ export async function authorizeMemberRoute(
       '/api/v1/identity/workers',
       '/api/v1/openapi.json',
       '/api/v1/features',
+      // Extension console navigation: labels and console paths only, the
+      // same console-chrome read class as the feature list above.
+      '/api/v1/extensions/nav',
     ].includes(pathname)
   )
     return
