@@ -1,7 +1,5 @@
 <script setup lang="ts">
-import { useFormat } from '~/composables/useFormat'
 import type { R2StatsInfo } from '~/composables/useConsoleApi'
-import { formatCount } from '~/utils/format'
 import { useI18n } from '~/composables/useI18n'
 
 const props = defineProps<{
@@ -12,7 +10,6 @@ const props = defineProps<{
   changedAt?: number
 }>()
 const { t } = useI18n()
-const { formatBytes } = useFormat()
 const path = computed(
   () =>
     '/api/v1/cells/' +
@@ -67,12 +64,14 @@ const outdated = computed(
     <p v-if="error || stats?.error" role="alert">{{ error || stats?.error }}</p>
     <template v-if="stats">
       <p v-if="stats.sampledAt" class="r2s-line">
-        {{
-          t(stats.truncated ? 'r2Stats.objectsLineAtLeast' : 'r2Stats.objectsLine', {
-            count: formatCount(stats.objects),
-            size: formatBytes(stats.sizeBytes),
-          })
-        }}
+        <I18nText v-if="stats.truncated" keypath="r2Stats.objectsLineAtLeast">
+          <template #count><UiNum :value="stats.objects" /></template>
+          <template #size><UiNum :value="stats.sizeBytes" kind="bytes" /></template>
+        </I18nText>
+        <I18nText v-else keypath="r2Stats.objectsLine">
+          <template #count><UiNum :value="stats.objects" /></template>
+          <template #size><UiNum :value="stats.sizeBytes" kind="bytes" /></template>
+        </I18nText>
         ·
         <time :datetime="stats.sampledAt">{{ new Date(stats.sampledAt).toLocaleString() }}</time>
         <UiBadge v-if="stats.stale" tone="warn">{{ t('r2Stats.stale') }}</UiBadge>
