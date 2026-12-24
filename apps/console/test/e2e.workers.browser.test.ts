@@ -146,7 +146,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     const footer = page.getByText(/worker(s)? · page \d+ of \d+/)
     await expect
       .poll(() => footer.textContent())
-      .toBe('24 workers · page 1 of 2 · sorted by recently deployed')
+      .toBe('24 Workers · page 1 of 2 · sorted by recently deployed')
     const rows = page.locator('tbody tr')
     const firstName = () => rows.first().locator('.nm').textContent()
     // recently-deployed sort puts the only deployed worker first
@@ -175,7 +175,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await sort.selectOption('requests')
     await expect
       .poll(() => footer.textContent())
-      .toBe('24 workers · page 1 of 2 · sorted by requests')
+      .toBe('24 Workers · page 1 of 2 · sorted by requests')
     for (const key of ['errors', 'p99']) await sort.selectOption(key)
     await sort.selectOption('deployed')
     await expect.poll(() => footer.textContent()).toContain('sorted by recently deployed')
@@ -190,14 +190,14 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await seg('Errors').click()
     expect(await seg('Errors').getAttribute('aria-pressed')).toBe('true')
     expect(await seg('All').getAttribute('aria-pressed')).toBe('false')
-    await expect.poll(() => footer.textContent()).toContain('1 worker · page 1 of 1')
+    await expect.poll(() => footer.textContent()).toContain('1 Worker · page 1 of 1')
     expect(await rows.locator('.nm').allTextContents()).toEqual(['w-00'])
     expect(await rows.first().textContent()).toContain('Failed')
 
     await seg('Other').click()
     await expect.poll(() => rows.locator('.nm').allTextContents()).toEqual(['w-01', 'w-02'])
     await seg('Active').click()
-    await expect.poll(() => footer.textContent()).toContain('21 workers · page 1 of 2')
+    await expect.poll(() => footer.textContent()).toContain('21 Workers · page 1 of 2')
     expect(await rows.locator('.nm').allTextContents()).not.toContain('w-00')
     await seg('All').click()
     await expect.poll(() => footer.textContent()).toContain('24 workers')
@@ -423,7 +423,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await page.goto(`/workers/no-such-worker?team=${team}`, { waitUntil: 'domcontentloaded' })
     await page.getByRole('heading', { name: 'Worker not found' }).waitFor()
     expect(await page.locator('main').textContent()).toContain(
-      'No worker named no-such-worker exists'
+      'No Worker named no-such-worker exists'
     )
     await page.getByRole('link', { name: '← Back to Workers' }).click()
     await page.waitForURL('**/workers')

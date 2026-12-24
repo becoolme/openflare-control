@@ -272,7 +272,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     const page = await openPage(`/durable-objects/Cart?workerId=${encodeURIComponent(shopId)}`)
     await expect.poll(() => page.locator('h1').textContent(), T).toBe('Cart')
     const main = page.locator('.pg-durable-objects')
-    await expect.poll(() => main.textContent(), T).toMatch(/1 worker · 0 bindings/)
+    await expect.poll(() => main.textContent(), T).toMatch(/1 Worker · 0 bindings/)
     const card = (label: string) =>
       main
         .locator('div')
@@ -984,7 +984,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     expect(await form.getByLabel('Name').inputValue()).toBe('API_KEY')
     await expect
       .poll(() => form.getByRole('region', { name: 'Worker references' }).textContent(), T)
-      .toContain('No saved or selected worker versions')
+      .toContain('No saved or selected Worker versions')
     const save = form.getByRole('button', { name: 'Save' })
     const value = form.getByLabel('Value')
     // Saving without a secret value is refused on submit: the field is
@@ -1004,7 +1004,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     expect(await confirm.textContent()).toContain('Delete API_KEY?')
     await expect
       .poll(() => confirm.getByRole('region', { name: 'Worker references' }).textContent(), T)
-      .toContain('No saved or selected worker versions')
+      .toContain('No saved or selected Worker versions')
     const del = confirm.getByRole('button', { name: 'Delete' })
     await expect.poll(() => del.isDisabled(), T).toBe(true)
     await confirm.getByLabel('Confirm API_KEY').fill('API_KEY')
