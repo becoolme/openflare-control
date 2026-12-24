@@ -111,8 +111,9 @@ async function submitDelete() {
         <thead><tr><th>{{ t('kv.table.namespace') }}</th><th>{{ t('common.team') }}</th><th></th></tr></thead>
         <tbody>
           <UiSkeletonRows v-if="cellResolving || (pending && !data)" :cols="3" />
-          <tr v-else-if="error"><td colspan="3" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="refresh()">{{ t('common.retry') }}</UiButton></td></tr>
-          <tr v-else-if="filtered.length === 0"><td colspan="3" class="muted" style="padding: 18px">{{ items.length === 0 ? t('kv.empty') : t('kv.noMatches') }}</td></tr>
+          <UiListState v-else-if="error" state="error" :colspan="3" :error="error.message" :retrying="pending" @retry="refresh()" />
+          <UiListState v-else-if="items.length === 0" state="empty" :colspan="3" :message="t('kv.empty')" />
+          <UiListState v-else-if="filtered.length === 0" state="nomatch" :colspan="3" @clear="query = ''" />
           <UiLinkRow v-for="n in (error ? [] : filtered)" :key="n.namespaceId" :to="`/kv/${encodeURIComponent(n.namespaceId)}`" @contextmenu="openRowMenu($event, n)">
             <td><div class="nm"><NuxtLink :to="`/kv/${encodeURIComponent(n.namespaceId)}`">{{ n.title }}</NuxtLink></div><div class="sm">{{ n.namespaceId }}</div></td>
             <td><span class="wk">{{ n.teamId }}</span></td>

@@ -140,8 +140,6 @@ const workerLink = (id: string) => {
         </div>
       </div>
 
-      <UiError v-if="error" :message="errorMessage(error)" />
-
       <div class="do-metrics">
         <UiMetricCard :label="t('doList.classes')"
           ><template #value><UiSkeleton v-if="listLoading" width="40px" height="22px" /><template v-else>{{ classes.length }}</template></template
@@ -217,15 +215,10 @@ const workerLink = (id: string) => {
             ></thead>
             <tbody>
               <UiSkeletonRows v-if="listLoading" :cols="8" :label="t('doList.loading')" />
-              <tr v-else-if="error"
-                ><td colspan="8" class="muted" style="padding: 18px"
-                  >{{ t('doList.loadError') }}</td
-                ></tr
-              >
-              <tr v-else-if="classes.length === 0"
-                ><td colspan="8" class="muted" style="padding: 18px">{{ t('doList.empty') }}</td></tr
-              >
-              <tr v-for="c in filtered" :key="keyOf(c)">
+              <UiListState v-else-if="error" state="error" :colspan="8" :error="errorMessage(error)" :retrying="pending" @retry="refreshAll()" />
+              <UiListState v-else-if="classes.length === 0" state="empty" :colspan="8" :message="t('doList.empty')" />
+              <UiListState v-else-if="filtered.length === 0" state="nomatch" :colspan="8" @clear="query = ''" />
+              <tr v-for="c in (error ? [] : filtered)" :key="keyOf(c)">
                 <td
                   ><div class="nm"
                     ><NuxtLink :to="detailPath(c)">{{ c.className }}</NuxtLink></div

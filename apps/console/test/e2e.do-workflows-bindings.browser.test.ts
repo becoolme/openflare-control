@@ -825,19 +825,12 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
   }, 60_000)
 
   // ---------------------------------------------------------------- binding resources
-  async function bindingPage() {
+  async function bindingPage(product = 'Vectorize') {
     const page = await openPage('/binding-resources')
     await expect.poll(() => page.locator('h1').textContent(), T).toBe('Binding resources')
-    const card = page
-      .locator('section.card')
-      .filter({ has: page.locator('header h2') })
-      .first()
+    const card = page.locator(`section.binding-section[data-product="${product}"]`)
     return { page, card, rows: card.locator('table.tbl tbody tr') }
   }
-  const tab = (page: Page, name: string) =>
-    page
-      .getByRole('navigation', { name: 'Resource type' })
-      .getByRole('button', { name, exact: true })
 
   it('binding resources: Vectorize add and delete (purged through the cell)', async () => {
     const { page, card, rows } = await bindingPage()
@@ -872,9 +865,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
   }, 60_000)
 
   it('binding resources: K2 add and delete (dropped through the cell)', async () => {
-    const { page, card, rows } = await bindingPage()
-    await tab(page, 'K2').click()
-    await expect.poll(() => card.locator('h2').textContent(), T).toBe('K2')
+    const { page, card, rows } = await bindingPage('K2')
     await expect.poll(() => card.textContent(), T).toContain('No resources.')
     await card.getByRole('button', { name: 'Add' }).click()
     const form = page.locator('form.resource-form')
@@ -910,16 +901,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
   }, 60_000)
 
   it('binding resources: Flagship Refresh, Edit and Delete', async () => {
-    const { page, card, rows } = await bindingPage()
-    // useLazyAsyncData keeps the previous product's (empty) data while the
-    // flagship fetch is in flight, so 'No resources.' is visible before the
-    // real load lands — wait for the response itself, or an out-of-band row
-    // can arrive inside that first fetch
-    const flagshipLoaded = page.waitForResponse(
-      (r) => r.url().includes('/flagship/apps') && r.request().method() === 'GET' && r.ok()
-    )
-    await tab(page, 'Flagship').click()
-    await flagshipLoaded
+    const { page, card, rows } = await bindingPage('Flagship')
     await expect.poll(() => card.textContent(), T).toContain('No resources.')
     // created out-of-band; only Refresh brings it in
     await rawFetch('PUT', `${teamBase}/flagship/apps/checkout`, { config: { flags: {} } }, {})
@@ -984,8 +966,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     )
     expect(await storedPlaintext()).toBe('old-secret-value')
 
-    const { page, card, rows } = await bindingPage()
-    await tab(page, 'Secrets Store').click()
+    const { page, card, rows } = await bindingPage('Secrets Store')
     await expect.poll(() => rows.count(), T).toBe(1)
     expect(await rows.first().textContent()).toMatch(/vault \/ API_KEY.*No active references/)
 

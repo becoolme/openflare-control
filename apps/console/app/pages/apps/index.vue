@@ -81,7 +81,7 @@ const filtered = computed(() => {
     )
   })
 })
-const groups = computed(() => groupApps(filtered.value))
+const groups = computed(() => (error.value ? [] : groupApps(filtered.value)))
 const collapsed = ref(new Set<string>())
 watch([activeCell, project, query], () => collapsed.value.clear())
 function toggleStack(key: string) {
@@ -256,12 +256,7 @@ const splitImage = splitContainerImage
           >
           <tbody>
             <UiSkeletonRows v-if="loading" :cols="6" :label="t('apps.loading')" />
-            <tr v-else-if="error"
-              ><td colspan="6" role="alert" style="padding: 18px; color: var(--err)"
-                >{{ error.message }}
-                <UiButton size="sm" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton></td
-              ></tr
-            >
+            <UiListState v-else-if="error" state="error" :colspan="6" :error="error.message" :retrying="pending" @retry="refresh()" />
             <template v-for="group in groups" :key="group.key">
               <tr v-if="group.title" class="stack-heading">
                 <td colspan="6">
@@ -346,11 +341,12 @@ const splitImage = splitContainerImage
                 <td class="sm">{{ updatedLabel(c.updatedAt) }}</td>
               </tr>
             </template>
-            <tr v-if="!pending && !error && apps.length > 0 && filtered.length === 0"
-              ><td colspan="6" class="muted" style="padding: 18px">{{
-                t('apps.noMatches')
-              }}</td></tr
-            >
+            <UiListState
+              v-if="!pending && !error && apps.length > 0 && filtered.length === 0"
+              state="nomatch"
+              :colspan="6"
+              @clear="query = ''"
+            />
           </tbody>
         </table>
         <div

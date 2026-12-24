@@ -225,11 +225,11 @@ async function submitDelete() {
       <table class="tbl">
         <thead><tr><th>{{ t('hyperdrive.table.config') }}</th><th>{{ t('hyperdrive.table.origin') }}</th><th>{{ t('common.team') }}</th><th>{{ t('hyperdrive.table.credentials') }}</th><th>{{ t('hyperdrive.table.cache') }}</th><th></th></tr></thead>
         <tbody>
-          <UiSkeletonRows v-if="cellResolving || (pending && !data)" :cols="8" />
-          <tr v-else-if="error"><td colspan="8" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton></td></tr>
-          <tr v-else-if="items.length === 0"><td colspan="8" class="muted" style="padding: 18px">{{ t('hyperdrive.empty') }}</td></tr>
-          <UiNoMatchesRow v-else-if="filtered.length === 0" :colspan="8" @clear="query = ''" />
-          <UiLinkRow v-for="h in filtered" :key="h.hyperdrive_id" :to="hyperdrivePath(h)" @contextmenu="openRowMenu($event, h)">
+          <UiSkeletonRows v-if="cellResolving || (pending && !data)" :cols="6" />
+          <UiListState v-else-if="error" state="error" :colspan="6" :error="error.message" :retrying="pending" @retry="refresh()" />
+          <UiListState v-else-if="items.length === 0" state="empty" :colspan="6" :message="t('hyperdrive.empty')" />
+          <UiListState v-else-if="filtered.length === 0" state="nomatch" :colspan="6" @clear="query = ''" />
+          <UiLinkRow v-for="h in (error ? [] : filtered)" :key="h.hyperdrive_id" :to="hyperdrivePath(h)" @contextmenu="openRowMenu($event, h)">
             <td><div class="nm"><NuxtLink :to="hyperdrivePath(h)">{{ h.name }}</NuxtLink></div><div class="sm">{{ h.hyperdrive_id }}</div></td>
             <td class="mono sm" :title="elideSslRootCert(h.origin)" style="overflow-wrap: anywhere; max-width: 360px">{{ elideSslRootCert(h.origin) }}</td>
             <td><span class="wk">{{ h.team_id }}</span></td>

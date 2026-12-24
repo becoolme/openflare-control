@@ -222,6 +222,54 @@ describe('queue send op-id handling', () => {
     expect(wrapper.text()).toContain(zhCN['queueDetail.deleteBody'])
   })
 
+  it('keeps hiding pulled messages apart from the pull form', async () => {
+    queueRow.http_pull = true
+    api.mockImplementation(async (url: string) => {
+      if (url.endsWith('/queues')) return { queues: [queueRow] }
+      if (url.includes('/stats')) return { backlog: 0, consumers: 0, producers: 0 }
+      if (url.includes('/messages/pull')) return { opId: 'pull-op' }
+      return {}
+    })
+    wait.mockResolvedValueOnce({
+      id: 'pull-op',
+      status: 'DONE',
+      result: {
+        messages: [
+          {
+            id: 'm1',
+            body: 'hello',
+            lease_id: 'lease-1',
+            attempts: 1,
+            metadata: { 'CF-Content-Type': 'text' },
+          },
+        ],
+      },
+    })
+    const wrapper = mountPage()
+    await flushPromises()
+    const pullForm = wrapper
+      .findAll('form')
+      .find((form) =>
+        form.findAll('button').some((button) => button.text().trim() === 'Pull messages')
+      )!
+    expect(pullForm.findAll('button').map((button) => button.text().trim())).toEqual([
+      'Pull messages',
+    ])
+
+    await pullForm.trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Pulled messages (1)')
+    expect(pullForm.findAll('button').map((button) => button.text().trim())).toEqual([
+      'Pull messages',
+    ])
+    const hide = buttonWith(wrapper, 'Hide pulled messages')!
+    expect(hide).toBeTruthy()
+    await hide.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Hidden — unacknowledged messages return to the queue')
+  })
+
   it('re-renders pulled body labels in zh-CN instead of keeping the English cache', async () => {
     queueRow.http_pull = true
     api.mockImplementation(async (url: string) => {

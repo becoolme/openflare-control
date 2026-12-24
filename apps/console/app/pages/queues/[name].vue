@@ -1147,9 +1147,6 @@ watch(
               :disabled="action.pending.value || pulled.length > 0 || !pullValid"
               >{{ t('queueDetail.pull.pullMessages') }}</UiButton
             >
-            <UiButton v-if="pulled.length" size="sm" variant="secondary" @click="clearPulled"
-              >{{ t('common.clear') }}</UiButton
-            >
           </form>
           <p class="muted" style="margin: 6px 0 0; font-size: 12px"
             >{{ t('queueDetail.pull.leasedBefore') }}{{
@@ -1168,6 +1165,18 @@ watch(
           <p v-if="expiredNote" class="muted" style="margin: 12px 0 0; font-size: 13px">{{
             expiredNote
           }}</p>
+          <div
+            v-if="pulled.length"
+            style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px"
+          >
+            <span class="muted" style="font-size: 12.5px">{{
+              t('queueDetail.pull.pulledCount', { count: pulled.length })
+            }}</span>
+            <div style="flex: 1"></div>
+            <UiButton size="sm" variant="secondary" @click="clearPulled">{{
+              t('queueDetail.pull.hidePulled')
+            }}</UiButton>
+          </div>
           <div
             v-if="pulled.length"
             class="control-row"

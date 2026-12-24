@@ -359,11 +359,11 @@ describe('retry affordances: every audited instance wires a retry to its loader'
     ['pages/apps/registry-credentials.vue', '@click="refresh()"'],
     ['pages/projects/index.vue', '@click="refresh()"'],
     ['pages/containers/[...path].vue', 'error, refresh'],
-    ['pages/d1/index.vue', '@click="refresh()"'],
-    ['pages/r2/index.vue', '@click="refresh()"'],
-    ['pages/queues/index.vue', '@click="refresh()"'],
-    ['pages/workflows/index.vue', '@click="refresh()"'],
-    ['pages/hyperdrive/index.vue', '@click="refresh()"'],
+    ['pages/d1/index.vue', '@retry="refresh()"'],
+    ['pages/r2/index.vue', '@retry="refresh()"'],
+    ['pages/queues/index.vue', '@retry="refresh()"'],
+    ['pages/workflows/index.vue', '@retry="refresh()"'],
+    ['pages/hyperdrive/index.vue', '@retry="refresh()"'],
     ['pages/apps/[name]/deployments.vue', '@click="load()"'],
     ['pages/queues/[name].vue', '@click="refresh">{{ t(\'common.retry\') }}</UiButton>'],
     ['pages/hyperdrive/[name].vue', 'reloadWorkers'],
@@ -380,8 +380,11 @@ describe('retry affordances: every audited instance wires a retry to its loader'
     it(`${file} offers a retry wired to its loader`, () => {
       expect(existsSync(join(process.cwd(), 'app', file)), file).toBe(true)
       const src = read(file)
-      // Localized pages render t('common.retry'); the rest hard-code "Retry".
-      expect(src.includes('Retry') || src.includes('common.retry'), file).toBe(true)
+      // Localized pages render t('common.retry') or the shared list-state row.
+      expect(
+        src.includes('Retry') || src.includes('common.retry') || snippet.startsWith('@retry="'),
+        file
+      ).toBe(true)
       expect(src, file).toContain(snippet)
     })
   }
