@@ -311,6 +311,35 @@ watch(inspectId, () => { inspecting.value = null })
 
 /* instance action (pause/resume/terminate/restart — engine-defined verbs) */
 const terminateOpen = ref(false)
+const instanceActionConfirm = ref<'pause' | 'restart' | null>(null)
+/* A confirmation belongs to the exact inspected scope that armed it. Editing
+ * the instance id or changing the cell/workflow resolution disarms it rather
+ * than letting one click land on a different target. Terminate already had a
+ * dialog, but the same scope rule applies to it. */
+watch([inspectId, activeCell, wfBase], () => {
+  instanceActionConfirm.value = null
+  terminateOpen.value = false
+})
+const instanceActionConfirmCopy = computed(() => {
+  const verb = instanceActionConfirm.value
+  if (!verb) return null
+  const id = inspecting.value?.id ?? inspectId.value
+  return {
+    title: t(`workflowDetail.${verb}Title`, { id }),
+    body: t(`workflowDetail.${verb}Body`),
+    confirm: t(`workflowDetail.${verb}Confirm`),
+  }
+})
+function requestInstanceAction(verb: 'pause' | 'restart') {
+  if (action.pending.value) return
+  instanceActionConfirm.value = verb
+}
+async function confirmInstanceAction() {
+  const verb = instanceActionConfirm.value
+  if (!verb || action.pending.value) return
+  instanceActionConfirm.value = null
+  await sendAction(verb)
+}
 async function sendAction(verb: string) {
   const id = inspectId.value.trim()
   if (!id || action.pending.value) return
@@ -383,9 +412,9 @@ async function confirmTerminate() {
         <input v-model="inspectId" :placeholder="t('workflowDetail.instanceIdPlaceholder')" :aria-label="t('workflowDetail.instanceIdAria')" class="mono" style="flex: 1 1 260px; max-width: 420px" :disabled="action.pending.value" @keydown.enter="submitInspect" />
         <UiButton variant="primary" size="sm" :disabled="action.pending.value" @click="submitInspect">{{ action.pending.value ? t('workflowDetail.working') : t('workflowDetail.inspect') }}</UiButton>
         <div v-if="inspecting" class="card-h-acts">
-          <UiButton variant="secondary" size="sm" :disabled="action.pending.value" @click="sendAction('pause')">{{ t('workflowDetail.pause') }}</UiButton>
+          <UiButton variant="secondary" size="sm" :disabled="action.pending.value" @click="requestInstanceAction('pause')">{{ t('workflowDetail.pause') }}</UiButton>
           <UiButton variant="secondary" size="sm" :disabled="action.pending.value" @click="sendAction('resume')">{{ t('workflowDetail.resume') }}</UiButton>
-          <UiButton variant="secondary" size="sm" :disabled="action.pending.value" @click="sendAction('restart')">{{ t('workflowDetail.restart') }}</UiButton>
+          <UiButton variant="secondary" size="sm" :disabled="action.pending.value" @click="requestInstanceAction('restart')">{{ t('workflowDetail.restart') }}</UiButton>
           <UiButton variant="secondary" size="sm" class="danger" :disabled="action.pending.value" @click="terminateOpen = true">{{ t('workflowDetail.terminate') }}</UiButton>
         </div>
       </div>
@@ -415,6 +444,25 @@ async function confirmTerminate() {
         </form>
       </div>
     </section>
+
+    <UiDialog
+      :open="instanceActionConfirm !== null"
+      :label="t('workflowDetail.instanceActionDialogLabel')"
+      width="440px"
+      alert
+      @close="instanceActionConfirm = null"
+    >
+      <template #title>{{ instanceActionConfirmCopy?.title }}</template>
+      <div class="dlg-body">
+        <p class="muted" style="font-size: 13px; margin: 0">
+          {{ instanceActionConfirmCopy?.body }}
+        </p>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" :disabled="action.pending.value" @click="instanceActionConfirm = null">{{ t('common.cancel') }}</UiButton>
+          <UiButton variant="primary" :disabled="action.pending.value" @click="confirmInstanceAction">{{ action.pending.value ? t('workflowDetail.working') : instanceActionConfirmCopy?.confirm }}</UiButton>
+        </div>
+      </div>
+    </UiDialog>
 
     <UiDialog :open="terminateOpen" :label="t('workflowDetail.terminateDialogLabel')" width="440px" alert @close="terminateOpen = false">
       <template #title>{{ t('workflowDetail.terminateTitle', { id: inspecting?.id ?? inspectId }) }}</template>

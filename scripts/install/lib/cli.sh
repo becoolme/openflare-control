@@ -79,6 +79,17 @@ OFCTL_CONFIG_SETTABLE_KEYS=(
   OPENFLARE_SCALE_TO_ZERO
   OPENFLARE_SCALE_TO_ZERO_IDLE_MS
 )
+# Service resource limits share the same per-service override table as the
+# installer and Compose file, so a tuning change can go through config set.
+for _limit_entry in "${INSTALLER_SERVICE_LIMITS[@]}"; do
+  _limit_service=${_limit_entry%%|*}
+  OFCTL_CONFIG_SETTABLE_KEYS+=(
+    "OPENFLARE_${_limit_service}_CPUS"
+    "OPENFLARE_${_limit_service}_MEMORY"
+    "OPENFLARE_${_limit_service}_PIDS_LIMIT"
+  )
+done
+unset _limit_entry _limit_service
 
 ofctl_usage() {
   cat <<'USAGE'
@@ -380,6 +391,27 @@ ofctl_certificate_hosts() {
   done
 }
 
+# True when at least one usable public age or SSH recipient is configured.
+# Mirrors the updater/backup-runner parser closely enough for status: a blank,
+# comment-only or malformed value means pre-upgrade Postgres dumps are
+# plaintext (or the updater refuses the upgrade) and backup-runner fails
+# closed unless plaintext was explicitly accepted.
+ofctl_backup_recipients_configured() {
+  local raw=${1:-} entry
+  local -a entries=()
+  IFS=',' read -r -a entries <<<"$raw"
+  for entry in "${entries[@]}"; do
+    entry=${entry#"${entry%%[![:space:]]*}"}
+    entry=${entry%"${entry##*[![:space:]]}"}
+    [[ -n $entry && $entry != '#'* ]] || continue
+    if [[ $entry =~ ^age1[0-9a-z]{58,}$ ]] || \
+       [[ $entry =~ ^ssh-(ed25519|rsa)[[:space:]]+[A-Za-z0-9+/]+={0,2}([[:space:]].*)?$ ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 ofctl_cmd_status() {
   ofctl_parse_options "$@"
   set -- "${OFCTL_ARGS[@]}"
@@ -390,9 +422,19 @@ ofctl_cmd_status() {
   OFCTL_PLANE_CONTAINER=$(compose_container_for_service plane 2>/dev/null || true)
 
   local rows='' updater_state='' now='' host not_after expires_in
+  local backup_recipients='' backup_warning='' backups_encrypted=true
   local -a cert_hosts=() cert_values=()
   rows=$(ofctl_collect_services || true)
   updater_state=$(ofctl_updater_status_text)
+  backup_recipients=$(installation_env_value OPENFLARE_BACKUP_AGE_RECIPIENTS '')
+  if ! ofctl_backup_recipients_configured "$backup_recipients"; then
+    backups_encrypted=false
+    local backup_recipient_problem='OPENFLARE_BACKUP_AGE_RECIPIENTS is not set'
+    if [[ -n ${backup_recipients//[[:space:]]/} ]]; then
+      backup_recipient_problem='OPENFLARE_BACKUP_AGE_RECIPIENTS has no valid public age or SSH recipient'
+    fi
+    backup_warning="$backup_recipient_problem: pre-upgrade Postgres dumps are written in plaintext and backup-runner refuses unencrypted system backups unless OPENFLARE_BACKUP_ALLOW_PLAINTEXT=1. Configure a public age recipient with: ofctl config set OPENFLARE_BACKUP_AGE_RECIPIENTS age1..."
+  fi
   now=$(date -u +%s 2>/dev/null || printf '')
 
   # The stable installation id lives in the plane database, so it is only
@@ -436,9 +478,11 @@ ofctl_cmd_status() {
         "$([[ -n $health ]] && printf '"%s"' "$(ofctl_json_escape "$health")" || printf 'null')" \
         "$(ofctl_json_escape "$status")"
     done <<<"$rows"
-    printf '],"updater":{"enabled":%s,"state":"%s"},' \
+    printf '],"updater":{"enabled":%s,"state":"%s"},"backups":{"encrypted":%s,"warning":%s},' \
       "$(installation_truthy "$INSTALLATION_ENABLE_UPDATER" && printf true || printf false)" \
-      "$(ofctl_json_escape "$updater_state")"
+      "$(ofctl_json_escape "$updater_state")" \
+      "$([[ $backups_encrypted == true ]] && printf true || printf false)" \
+      "$([[ -n $backup_warning ]] && printf '"%s"' "$(ofctl_json_escape "$backup_warning")" || printf 'null')"
     if [[ -n $installation_id ]]; then
       printf '"installation":{"id":"%s","createdAt":%s,"version":%s},' \
         "$(ofctl_json_escape "$installation_id")" \
@@ -474,6 +518,12 @@ ofctl_cmd_status() {
     printf 'installation: (unavailable)\n'
   fi
   printf 'updater: %s\n' "$updater_state"
+  if [[ $backups_encrypted == true ]]; then
+    printf 'backups: encrypted\n'
+  else
+    printf 'backups: WARNING - unencrypted\n'
+    printf '  %s\n' "$backup_warning"
+  fi
   printf 'services:\n'
   if [[ -z $rows ]]; then
     printf '  (none)\n'

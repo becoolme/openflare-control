@@ -179,6 +179,12 @@ services:
   # per-environment bridges and dials container bridge IPs from the
   # per-port unix sockets.
   of-container-runner:
+    deploy:
+      resources:
+        limits:
+          cpus: '${OPENFLARE_OF_CONTAINER_RUNNER_CPUS:-1.0}'
+          memory: '${OPENFLARE_OF_CONTAINER_RUNNER_MEMORY:-512M}'
+          pids: ${OPENFLARE_OF_CONTAINER_RUNNER_PIDS_LIMIT:-512}
     <<: *of-cell-standalone
     profiles: ['containers']
     image: ${OPENFLARE_CONTAINER_AGENT_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-container-agent:${OPENFLARE_IMAGE_TAG:-v0.19.5}}
@@ -248,6 +254,12 @@ services:
   # HTTP. Same image as the runner; reads only the runner's map and connects
   # only to of-host's per-network sockets.
   of-container-gateway:
+    deploy:
+      resources:
+        limits:
+          cpus: '${OPENFLARE_OF_CONTAINER_GATEWAY_CPUS:-0.5}'
+          memory: '${OPENFLARE_OF_CONTAINER_GATEWAY_MEMORY:-256M}'
+          pids: ${OPENFLARE_OF_CONTAINER_GATEWAY_PIDS_LIMIT:-256}
     <<: *of-cell-standalone
     profiles: ['containers']
     image: ${OPENFLARE_CONTAINER_AGENT_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-container-agent:${OPENFLARE_IMAGE_TAG:-v0.19.5}}
@@ -273,6 +285,12 @@ services:
   # is read-only: connect(2) needs write permission on the socket inode,
   # not write access to the mount.
   of-tcp-ingress:
+    deploy:
+      resources:
+        limits:
+          cpus: '${OPENFLARE_OF_TCP_INGRESS_CPUS:-0.5}'
+          memory: '${OPENFLARE_OF_TCP_INGRESS_MEMORY:-256M}'
+          pids: ${OPENFLARE_OF_TCP_INGRESS_PIDS_LIMIT:-256}
     <<: *of-cell-standalone
     profiles: ['containers']
     image: ${OPENFLARE_CONTAINER_AGENT_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-container-agent:${OPENFLARE_IMAGE_TAG:-v0.19.5}}
