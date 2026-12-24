@@ -607,11 +607,13 @@ function addBinding() {
                     :key="flag"
                     :value="flag"
                     :disabled="conflicts.has(flag)"
-                    >{{ flag
-                    }}{{
+                    >{{
                       conflicts.has(flag)
-                        ? t('workerVersionSettings.conflictsWith', { flag: conflicts.get(flag)! })
-                        : ''
+                        ? t('workerVersionSettings.flagConflict', {
+                            flag,
+                            conflict: conflicts.get(flag)!,
+                          })
+                        : flag
                     }}</option
                   >
                 </UiSelect>

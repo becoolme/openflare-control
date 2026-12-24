@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDuration } from '~/utils/format'
 import { useI18n } from '~/composables/useI18n'
 import { useResourceListFilter } from '~/composables/useResourceListFilter'
 import { intInRange } from '~/utils/queueMessage'
@@ -128,7 +129,7 @@ async function submitDelete() {
           <UiLinkRow v-for="q in (error ? [] : filtered)" :key="q.queue_id" :to="`/queues/${encodeURIComponent(q.name)}?id=${encodeURIComponent(q.queue_id)}`" @contextmenu="openRowMenu($event, q)">
             <td><div class="nm"><NuxtLink :to="`/queues/${encodeURIComponent(q.name)}?id=${encodeURIComponent(q.queue_id)}`">{{ q.name }}</NuxtLink></div><div class="sm">{{ q.queue_id }}</div></td>
             <td><span class="wk">{{ q.team_id }}</span></td>
-            <td class="num">{{ q.delivery_delay_seconds ?? 0 }}s</td>
+            <td class="num">{{ formatDuration((q.delivery_delay_seconds ?? 0) * 1000) }}</td>
             <td style="text-align: right"><UiIconButton icon="more" :size="15" :label="t('common.moreActionsFor', { name: q.name })" @click.stop="openRowMenu($event, q)" /></td>
           </UiLinkRow>
         </tbody>

@@ -652,9 +652,9 @@ const label = (status: string) => {
         >
           <span>
             {{
-              t('gitPreviews.confirmSaveText', {
+              t(liveCount ? 'gitPreviews.confirmSaveTextLive' : 'gitPreviews.confirmSaveText', {
                 risk: saveRisk,
-                live: liveCount ? t('gitPreviews.liveCount', { count: liveCount }) : '',
+                count: liveCount,
               })
             }}
           </span>

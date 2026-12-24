@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import OperatorSetup from '~/components/OperatorSetup.vue'
+import I18nText from '~/components/I18nText.vue'
 import { paramText } from '~/utils/routeParam'
 import { declaredContainerClasses, workerContainersPath } from '~/utils/containers'
 import { useI18n } from '~/composables/useI18n'
@@ -43,7 +44,11 @@ const selected = computed(() => {
     </section>
     <section v-else-if="!classes.length" class="card" style="padding: 16px 18px" role="status" data-no-containers>
       <div style="font-weight: 600">{{ t('worker.containers.noContainersTitle') }}</div>
-      <p class="muted" style="margin: 6px 0 0; font-size: 13px">{{ t('worker.containers.noContainersBefore') }} <code>[[containers]]</code> {{ t('worker.containers.noContainersAfter') }}</p>
+      <p class="muted" style="margin: 6px 0 0; font-size: 13px">
+        <I18nText keypath="worker.containers.noContainers">
+          <template #manifest><code>[[containers]]</code></template>
+        </I18nText>
+      </p>
     </section>
     <template v-else-if="worker">
       <div v-if="classes.length > 1" style="display: flex; gap: 6px; flex-wrap: wrap" role="group" :aria-label="t('worker.containers.classAria')">

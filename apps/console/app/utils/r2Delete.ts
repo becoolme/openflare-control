@@ -149,7 +149,8 @@ export function r2DeleteNeedsRecovery(accounting: R2DeleteAccounting): boolean {
 export function r2DeleteAccountingSummary(
   accounting: R2DeleteAccounting,
   t: (key: string, params?: Record<string, string | number>) => string = (key, params) =>
-    translate('en', key, params)
+    translate('en', key, params),
+  locale: string = 'en'
 ): string {
   const parts: string[] = [
     t('r2Objects.deleteSummary.confirmed', {
@@ -186,7 +187,7 @@ export function r2DeleteAccountingSummary(
     parts.push(t('r2Objects.deleteSummary.rejected', { count: accounting.rejected.length }))
   if (accounting.notSubmitted.length)
     parts.push(t('r2Objects.deleteSummary.notSubmitted', { count: accounting.notSubmitted.length }))
-  return parts.join(t('r2Objects.deleteSummary.separator'))
+  return new Intl.ListFormat(locale, { style: 'narrow', type: 'conjunction' }).format(parts)
 }
 
 /** Typed confirmation for a folder delete: the operator must type the exact

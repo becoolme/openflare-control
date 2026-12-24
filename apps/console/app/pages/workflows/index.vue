@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { formatTime } from '~/utils/format'
+import I18nText from '~/components/I18nText.vue'
 import type { ServiceCatalog } from '../../composables/useConsoleApi'
 import type { WorkflowStatsInfo } from '../../composables/workflowApiTypes'
 import { useI18n } from '~/composables/useI18n'
@@ -245,12 +246,12 @@ async function submitDelete() {
     const fresh = refreshed ? (data.value?.workflows ?? []).find((w) => w.workflowId === it.workflowId) : undefined
     if (fresh) {
       rowMenu.item = fresh
-      deleteConflict.value = message + ' ' + t('workflows.deleteConflictRefreshed')
+      deleteConflict.value = t('workflows.deleteConflictRefreshed', { message })
     } else if (refreshed) {
       confirmDelete.value = false
       deleteNotice.value = t('workflows.deleteGoneNotice')
     } else {
-      deleteConflict.value = message + ' ' + t('workflows.deleteConflictRefreshFailed')
+      deleteConflict.value = t('workflows.deleteConflictRefreshFailed', { message })
     }
   }
 }
@@ -262,7 +263,13 @@ async function submitDelete() {
       <div>
         <div class="gl" style="margin-bottom: 6px">{{ t('nav.group.compute') }}</div>
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('nav.Workflows') }}</h1>
-        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">{{ t('workflows.subtitleBefore') }} <span class="mono" style="color: var(--t2)">[[workflows]]</span>{{ t('workflows.subtitleAfter') }}</p>
+        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
+          <I18nText keypath="workflows.subtitle">
+            <template #manifest
+              ><span class="mono" style="color: var(--t2)">[[workflows]]</span></template
+            >
+          </I18nText>
+        </p>
       </div>
       <UiButton variant="primary" @click="showForm(null)"><UiIcon name="plus" />{{ t('workflows.create') }}</UiButton>
     </div>

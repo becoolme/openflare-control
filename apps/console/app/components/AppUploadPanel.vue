@@ -366,9 +366,11 @@ async function pollStatus(): Promise<boolean> {
     if (disposed) return false
     pollFailures++
     const reason = error instanceof Error ? error.message : String(error)
+    const pollFailed = t('appUpload.pollFailed', { reason })
     pollError.value =
-      t('appUpload.pollFailed', { reason }) +
-      (pollFailures > 1 ? ' ' + t('appUpload.pollFailures', { count: pollFailures }) : '')
+      pollFailures > 1
+        ? t('appUpload.pollFailures', { message: pollFailed, count: pollFailures })
+        : pollFailed
     return false
   }
 }

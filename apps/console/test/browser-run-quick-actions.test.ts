@@ -101,7 +101,7 @@ describe('BrowserRunQuickActions state machine', () => {
   it('unsupported state takes precedence over setup: enabling cannot help', () => {
     const w = mountSection({ supported: false, runnerReady: false })
     expect(w.text().replace(/\s+/g, ' ')).toContain(
-      `${en['browserRun.quick.unsupportedBefore']} browserRun ${en['browserRun.quick.unsupportedAfter']}`
+      en['browserRun.quick.unsupported'].replace('{binding}', 'browserRun')
     )
     expect(w.find('form').exists()).toBe(false)
     expect(w.findAll('button').some((b) => b.text().includes('Enable runner'))).toBe(false)

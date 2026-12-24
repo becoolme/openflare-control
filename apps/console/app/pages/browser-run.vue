@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import I18nText from '~/components/I18nText.vue'
 import { useI18n } from '~/composables/useI18n'
 import {
   focusFirstInvalidControl,
@@ -237,9 +238,11 @@ const restSnippet = `# OpenFlare control-plane binding record
           t('nav.BrowserRun')
         }}</h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
-          {{ t('browserRun.subtitleBefore') }}
-          <span class="mono" style="color: var(--t2)">BROWSER</span>
-          {{ t('browserRun.subtitleAfter') }}
+          <I18nText keypath="browserRun.subtitle">
+            <template #binding
+              ><span class="mono" style="color: var(--t2)">BROWSER</span></template
+            >
+          </I18nText>
         </p>
       </div>
       <UiButton variant="secondary" :disabled="pending" @click="refresh"
@@ -262,9 +265,9 @@ const restSnippet = `# OpenFlare control-plane binding record
       <div>
         <div style="font-weight: 600">{{ t('browserRun.capabilityMissingTitle') }}</div>
         <div class="muted" style="font-size: 12.5px; margin-top: 3px">
-          {{ t('browserRun.capabilityMissingBefore') }}
-          <span class="mono">capabilities.browser=true</span
-          >{{ t('browserRun.capabilityMissingAfter') }}
+          <I18nText keypath="browserRun.capabilityMissing">
+            <template #capability><span class="mono">capabilities.browser=true</span></template>
+          </I18nText>
         </div>
       </div>
     </div>
@@ -656,9 +659,13 @@ const restSnippet = `# OpenFlare control-plane binding record
       }}</template>
       <div class="dlg-body">
         <p class="muted" style="font-size: 13px; margin: 0">
-          {{ t('browserRun.remove.bodyBefore') }}
-          <span class="mono">{{ removeTarget?.bindings.map((b) => b.name).join(', ') }}</span>
-          {{ t('browserRun.remove.bodyAfter') }}
+          <I18nText keypath="browserRun.remove.body">
+            <template #bindings
+              ><span class="mono">{{
+                removeTarget?.bindings.map((b) => b.name).join(', ')
+              }}</span></template
+            >
+          </I18nText>
         </p>
         <div class="dlg-acts">
           <UiButton

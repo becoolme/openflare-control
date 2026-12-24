@@ -141,7 +141,12 @@ describe('workers batch D localization', () => {
     await panel.get('details').trigger('toggle')
     await flushPromises()
     expect(panel.text()).toContain(zh('doMigrations.describe.delete', { name: 'Cart' }))
-    expect(panel.text()).toContain(zh('doMigrations.revision', { revision: '7' }))
+    expect(panel.text()).toContain(
+      zh('doMigrations.historyLine', {
+        description: zh('doMigrations.describe.delete', { name: 'Cart' }),
+        revision: '7',
+      })
+    )
     expect(panel.text()).toContain(zh('doMigrations.noPublication'))
 
     const preview = panel

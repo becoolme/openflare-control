@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { formatDate, formatTime } from '~/utils/format'
+import { formatDate, formatSampleInterval, formatTime } from '~/utils/format'
 import OperatorSetup from '~/components/OperatorSetup.vue'
 import { nextTick } from 'vue'
 import type { OfFeatureId } from 'openflare-control/features'

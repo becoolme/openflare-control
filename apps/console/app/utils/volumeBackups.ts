@@ -126,14 +126,23 @@ export function policySummary(policy: VolumeBackupPolicy | null, t?: MessageTran
             ? 'volumeBackups.policy.summary.beforeMajor'
             : 'volumeBackups.policy.summary.beforeDeploy'
         )
-      : ` · backup before ${policy.beforeDeployMode === 'image-major' ? 'major upgrades' : 'deploys'}`
+      : `backup before ${policy.beforeDeployMode === 'image-major' ? 'major upgrades' : 'deploys'}`
     : ''
   const stops = policy.stopContainer
     ? t
       ? t('volumeBackups.policy.stopsContainer')
-      : ' · stops container'
+      : 'stops container'
     : ''
-  return `${cadence} · ${keep}${stops}${gate}`
+  if (!t) return [cadence, keep, stops, gate].filter(Boolean).join(' · ')
+  const key =
+    stops && gate
+      ? 'volumeBackups.policy.summaryStopsGate'
+      : stops
+        ? 'volumeBackups.policy.summaryStops'
+        : gate
+          ? 'volumeBackups.policy.summaryGate'
+          : 'volumeBackups.policy.summaryBase'
+  return t(key, { cadence, keep, stops, gate })
 }
 
 /** Why a volume cannot be backed up right now, or null when it can. */

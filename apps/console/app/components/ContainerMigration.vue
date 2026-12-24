@@ -552,13 +552,17 @@ const stateLabel = (state: ContainerMigration['state']) => t(`containerMigration
           </div>
           <div class="muted" style="font-size: 12px; margin-top: 4px">
             {{
-              t('containerMigration.timestamps', {
-                created: fmtDate(migration.createdAt),
-                updated: fmtDate(migration.updatedAt),
-              })
-            }}<template v-if="migration.terminalAt">{{
-              t('containerMigration.terminalAt', { at: fmtDate(migration.terminalAt) })
-            }}</template>
+              t(
+                migration.terminalAt
+                  ? 'containerMigration.timestampsWithTerminal'
+                  : 'containerMigration.timestamps',
+                {
+                  created: fmtDate(migration.createdAt),
+                  updated: fmtDate(migration.updatedAt),
+                  at: migration.terminalAt ? fmtDate(migration.terminalAt) : '',
+                }
+              )
+            }}
           </div>
         </div>
         <div style="display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap">

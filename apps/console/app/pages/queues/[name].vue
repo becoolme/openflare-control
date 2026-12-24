@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import I18nText from '~/components/I18nText.vue'
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { useCopy } from '~/composables/useCopy'
@@ -6,7 +7,7 @@ import { useCopy } from '~/composables/useCopy'
  *  that produce to / consume from it, editable delivery delay, publish and
  *  HTTP pull consumer operations. */
 import { ConsoleApiError, OpOutcomeUnknownError } from '~/composables/useConsoleApi'
-import { formatBytes, formatSampleInterval, formatTime } from '~/utils/format'
+import { formatBytes, formatDuration, formatSampleInterval, formatTime } from '~/utils/format'
 import { paramText } from '~/utils/routeParam'
 import {
   QUEUE_MESSAGE_MAX_BYTES,
@@ -306,7 +307,7 @@ const sendError = computed(() =>
     tooLarge: t('queueDetail.send.errorTooLarge'),
     base64Only: t('queueDetail.send.errorBase64Only'),
     invalidBase64: t('queueDetail.send.errorInvalidBase64'),
-    invalidJsonPrefix: t('queueDetail.send.errorInvalidJsonPrefix'),
+    invalidJson: (error) => t('queueDetail.send.errorInvalidJson', { error }),
   })
 )
 const sendDelayValid = computed(
@@ -559,6 +560,14 @@ interface PulledMessage {
 const pulled = ref<PulledMessage[]>([])
 const batchSize = ref<number | ''>(5)
 const visibilitySeconds = ref<number | ''>(30)
+const leasedSentenceKey = computed(() =>
+  intInRange(visibilitySeconds.value, 1, 43200) && visibilitySeconds.value >= 60
+    ? 'queueDetail.pull.leasedTimed'
+    : 'queueDetail.pull.leased'
+)
+const leasedTimeout = computed(() =>
+  typeof visibilitySeconds.value === 'number' ? localizedSecondsHint(visibilitySeconds.value) : ''
+)
 const retryDelay = ref<number | ''>(0)
 const pullStatus = ref('')
 const expiredNote = ref('')
@@ -729,9 +738,11 @@ watch(
     <p v-if="loadError" role="alert">{{ loadError }} <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="refreshing" @click="refresh">{{ t('common.retry') }}</UiButton> <NuxtLink to="/queues">{{ t('nav.Queues') }}</NuxtLink></p>
     <div v-if="notFound" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('queueDetail.notFoundTitle') }}</h1>
-      <p class="muted" style="font-size: 13.5px"
-        >{{ t('queueDetail.notFoundBefore') }} <span class="mono">{{ qname }}</span> {{ t('queueDetail.notFoundAfter') }}</p
-      >
+      <p class="muted" style="font-size: 13.5px">
+        <I18nText keypath="queueDetail.notFoundBody">
+          <template #name><span class="mono">{{ qname }}</span></template>
+        </I18nText>
+      </p>
       <NuxtLink class="lnk" to="/queues" style="font-size: 13.5px"
         >{{ t('queueDetail.back') }}</NuxtLink
       >
@@ -967,14 +978,21 @@ watch(
               <div class="q-row"
                 ><NuxtLink :to="workerPath(c)" class="q-link mono">{{ c.name }}</NuxtLink
                 ><span class="muted" style="font-size: 12px"
-                  >{{ t('queueDetail.workerSettingsBefore') }}
-                  <NuxtLink :to="workerPath(c)" class="q-link">{{ t('queueDetail.editOnWorker') }}</NuxtLink></span
+                  ><I18nText keypath="queueDetail.workerSettings">
+                    <template #edit
+                      ><NuxtLink :to="workerPath(c)" class="q-link">{{
+                        t('queueDetail.editOnWorker')
+                      }}</NuxtLink></template
+                    >
+                  </I18nText></span
                 ></div
               >
               <dl class="q-dl">
                 <dt>{{ t('queueDetail.consumer.batchSize') }}</dt><dd>{{ c.maxBatchSize ?? t('queueDetail.default') }}</dd> <dt>{{ t('queueDetail.consumer.batchTimeout') }}</dt
                 ><dd>{{
-                  c.maxBatchTimeoutMs != null ? c.maxBatchTimeoutMs / 1000 + ' ' + t('queueDetail.time.second') : t('queueDetail.default')
+                  c.maxBatchTimeoutMs != null
+                    ? formatDuration(c.maxBatchTimeoutMs)
+                    : t('queueDetail.default')
                 }}</dd>
                 <dt>{{ t('queueDetail.consumer.retries') }}</dt><dd>{{ c.maxRetries ?? t('queueDetail.default') }}</dd> <dt>{{ t('queueDetail.consumer.retryDelay') }}</dt
                 ><dd>{{
@@ -1006,14 +1024,16 @@ watch(
             queue.http_pull ? t('queueDetail.pull.enabled') : t('queueDetail.pull.disabledState')
           }}</UiBadge></div
         >
-        <UiBanner v-if="pullBlocked" tone="info" icon="info" style="margin-top: 12px"
-          >{{ t('queueDetail.pull.blockedBefore') }}
-          <template v-for="(c, i) in consumerWorkers" :key="c.workerId"
-            ><template v-if="i">, </template
-            ><NuxtLink :to="workerPath(c)" class="q-link mono">{{ c.name }}</NuxtLink></template
-          >
-          {{ t('queueDetail.pull.blockedAfter') }}</UiBanner
-        >
+        <UiBanner v-if="pullBlocked" tone="info" icon="info" style="margin-top: 12px">
+          <I18nText keypath="queueDetail.pull.blocked">
+            <template #consumers>
+              <template v-for="(c, i) in consumerWorkers" :key="c.workerId"
+                ><template v-if="i">, </template
+                ><NuxtLink :to="workerPath(c)" class="q-link mono">{{ c.name }}</NuxtLink></template
+              >
+            </template>
+          </I18nText>
+        </UiBanner>
         <form
           class="control-row"
           style="margin-top: 12px; align-items: flex-end"
@@ -1077,14 +1097,20 @@ watch(
           v-else-if="dlqName && !dlqExisting"
           class="muted"
           style="margin: 6px 0 0; font-size: 12.5px"
-          >{{ t('queueDetail.pull.dlqMissingBefore') }} <span class="mono">{{ dlqName }}</span> {{ t('queueDetail.pull.dlqMissingAfter') }}</p
-        >
-        <p v-else-if="dlqExisting" class="muted" style="margin: 6px 0 0; font-size: 12.5px"
-          >{{ t('queueDetail.pull.dlqMoveBefore') }}
-          <NuxtLink :to="queuePath(dlqExisting)" class="q-link mono">{{
-            dlqExisting.name
-          }}</NuxtLink>{{ t('queueDetail.pull.dlqMoveAfter') }}</p
-        >
+          >
+          <I18nText keypath="queueDetail.pull.dlqMissing">
+            <template #name><span class="mono">{{ dlqName }}</span></template>
+          </I18nText>
+        </p>
+        <p v-else-if="dlqExisting" class="muted" style="margin: 6px 0 0; font-size: 12.5px">
+          <I18nText keypath="queueDetail.pull.dlqMove">
+            <template #queue
+              ><NuxtLink :to="queuePath(dlqExisting)" class="q-link mono">{{
+                dlqExisting.name
+              }}</NuxtLink></template
+            >
+          </I18nText>
+        </p>
         <p
           v-if="!queue.http_pull && queue.http_dead_letter_queue && !configDirty"
           class="muted"
@@ -1146,13 +1172,14 @@ watch(
               >{{ t('queueDetail.pull.pullMessages') }}</UiButton
             >
           </form>
-          <p class="muted" style="margin: 6px 0 0; font-size: 12px"
-            >{{ t('queueDetail.pull.leasedBefore') }}{{
-              intInRange(visibilitySeconds, 1, 43200) && visibilitySeconds >= 60
-                ? ' (' + localizedSecondsHint(visibilitySeconds) + ')'
-                : ''
-            }}{{ t('queueDetail.pull.leasedAfter') }}</p
-          >
+          <p class="muted" style="margin: 6px 0 0; font-size: 12px">
+            <I18nText
+              v-if="leasedSentenceKey === 'queueDetail.pull.leasedTimed'"
+              keypath="queueDetail.pull.leasedTimed"
+              :params="{ timeout: leasedTimeout }"
+            />
+            <I18nText v-else keypath="queueDetail.pull.leased" />
+          </p>
           <p
             v-if="pullStatus"
             role="status"

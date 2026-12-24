@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { formatDate } from '~/utils/format'
+import I18nText from '~/components/I18nText.vue'
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { useCopy } from '~/composables/useCopy'
@@ -274,14 +275,22 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
     <UiSkeletonPage v-if="cellResolving" :tiles="3" :cards="1" />
     <div v-else-if="!activeCell" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('hyperdrive.detail.noCellSelected') }}</h1>
-      <p class="muted" style="font-size: 13.5px">{{ t('hyperdrive.detail.noCellBodyBefore') }} <span class="mono">{{ hname }}</span>.</p>
+      <p class="muted" style="font-size: 13.5px">
+        <I18nText keypath="hyperdrive.detail.noCellBody">
+          <template #name><span class="mono">{{ hname }}</span></template>
+        </I18nText>
+      </p>
       <NuxtLink class="lnk" to="/hyperdrive" style="font-size: 13.5px">{{ t('hyperdrive.detail.back') }}</NuxtLink>
     </div>
     <template v-else>
     <p v-if="loadError" role="alert">{{ loadError }} <UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="load()">{{ t('common.retry') }}</UiButton> <NuxtLink to="/hyperdrive">{{ t('hyperdrive.title') }}</NuxtLink></p>
     <div v-if="notFound" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('hyperdrive.detail.notFoundTitle') }}</h1>
-      <p class="muted" style="font-size: 13.5px">{{ t('hyperdrive.detail.notFoundBodyBefore') }} <span class="mono">{{ hname }}</span> {{ t('hyperdrive.detail.notFoundBodyAfter') }}</p>
+      <p class="muted" style="font-size: 13.5px">
+        <I18nText keypath="hyperdrive.detail.notFoundBody">
+          <template #name><span class="mono">{{ hname }}</span></template>
+        </I18nText>
+      </p>
       <NuxtLink class="lnk" to="/hyperdrive" style="font-size: 13.5px">{{ t('hyperdrive.detail.back') }}</NuxtLink>
     </div>
     <UiSkeletonPage v-else-if="!hd && !loadError" :tiles="3" :cards="1" />
@@ -329,7 +338,11 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
         <template v-if="target">
           <UiKeyValueRow :label="t('hyperdrive.detail.scheme')" value-class="mono">{{ target.scheme }}</UiKeyValueRow>
           <UiKeyValueRow :label="t('hyperdrive.detail.host')" value-class="mono">{{ target.host }}</UiKeyValueRow>
-          <UiKeyValueRow :label="t('hyperdrive.detail.port')" value-class="mono">{{ target.effectivePort }}<span v-if="target.portIsDefault" class="muted" style="font-family: inherit"> {{ t('hyperdrive.detail.defaultSuffix') }}</span></UiKeyValueRow>
+          <UiKeyValueRow :label="t('hyperdrive.detail.port')" value-class="mono">{{
+            target.portIsDefault
+              ? t('hyperdrive.detail.portDefault', { port: target.effectivePort })
+              : target.effectivePort
+          }}</UiKeyValueRow>
           <UiKeyValueRow :label="t('hyperdrive.detail.database')" value-class="mono">{{ target.database || '—' }}</UiKeyValueRow>
           <UiKeyValueRow :label="t('hyperdrive.detail.sslMode')" value-class="mono">{{ target.sslmode ?? t('hyperdrive.detail.sslNotSet') }}</UiKeyValueRow>
           <UiKeyValueRow :label="t('hyperdrive.detail.caCertificate')"><span class="muted">{{ target.caConfigured ? t('hyperdrive.credential.configured') : t('hyperdrive.detail.caNone') }}</span></UiKeyValueRow>
@@ -343,7 +356,15 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
 
       <section class="card" style="padding: 16px">
         <div class="ch-h"><span class="t">{{ t('hyperdrive.detail.connectTitle') }}</span></div>
-        <p class="muted" style="font-size: 13px; margin: 0 0 10px">{{ t('hyperdrive.detail.connectBefore') }} <span class="mono">of</span> {{ t('hyperdrive.detail.connectMiddle') }} <span class="mono">database_tenant</span> {{ t('hyperdrive.detail.connectAfter') }} <span class="mono">env.{{ bindingName }}.connectionString</span> {{ t('hyperdrive.detail.connectEnd') }}</p>
+        <p class="muted" style="font-size: 13px; margin: 0 0 10px">
+          <I18nText keypath="hyperdrive.detail.connectParagraph">
+            <template #cli><span class="mono">of</span></template>
+            <template #database><span class="mono">database_tenant</span></template>
+            <template #binding
+              ><span class="mono">env.{{ bindingName }}.connectionString</span></template
+            >
+          </I18nText>
+        </p>
         <div class="hd-snip">
           <div class="hd-snip-h"><span>wrangler.toml</span><UiButton size="sm" variant="secondary" @click="copy('toml', tomlSnippet)">{{ copied === 'toml' ? t('common.copied') : t('common.copy') }}</UiButton></div>
           <pre class="mono">{{ tomlSnippet }}</pre>
@@ -381,8 +402,14 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
           <template #title>{{ t('hyperdrive.detail.deployTitle', { name: hd.name }) }}</template>
           <form class="dlg-body" @submit.prevent="submitDeployWorker">
             <label>{{ t('workers.workerName') }} <input v-model="deployName" class="inp mono" autocomplete="off" spellcheck="false" required maxlength="63" autofocus /></label>
-            <!-- i18n-ignore: `select now()` is the SQL query the starter runs -->
-            <p class="dlg-hint">{{ t('hyperdrive.detail.deployHintBefore') }} <span class="mono">{{ hd.team_id }}</span> {{ t('hyperdrive.detail.deployHintMiddle') }} <span class="mono">env.{{ bindingName }}</span>{{ t('hyperdrive.detail.deployHintAfter') }} <span class="mono">select now()</span>{{ t('hyperdrive.detail.deployHintEnd') }}</p>
+            <p class="dlg-hint">
+              <I18nText keypath="hyperdrive.detail.deployHint">
+                <template #team><span class="mono">{{ hd.team_id }}</span></template>
+                <template #binding><span class="mono">env.{{ bindingName }}</span></template>
+                <!-- i18n-ignore: `select now()` is the SQL query the starter runs -->
+                <template #query><span class="mono">select now()</span></template>
+              </I18nText>
+            </p>
             <p v-if="deployError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ deployError }}</p>
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" @click="deployOpen = false">{{ t('common.cancel') }}</UiButton>

@@ -277,13 +277,13 @@ async function save() {
       // A create that collided with a secret saved in the meantime becomes
       // a rotate of that secret; the typed value is kept either way.
       editingExisting.value = true
-      secretConflict.value = message + ' ' + t('bindingResources.conflict.saveRefreshed')
+      secretConflict.value = t('bindingResources.conflict.saveRefreshed', { message })
     } else if (outcome === 'gone') {
       loadedReferences('', false)
       editingExisting.value = false
-      secretConflict.value = message + ' ' + t('bindingResources.conflict.saveGone')
+      secretConflict.value = t('bindingResources.conflict.saveGone', { message })
     } else {
-      secretConflict.value = message + ' ' + t('bindingResources.conflict.saveFailed')
+      secretConflict.value = t('bindingResources.conflict.saveFailed', { message })
     }
   }
 }
@@ -336,13 +336,13 @@ async function remove() {
     if (removing.value !== row) return
     const message = conflictMessage()
     if (outcome === 'refreshed') {
-      secretConflict.value = message + ' ' + t('bindingResources.conflict.deleteRefreshed')
+      secretConflict.value = t('bindingResources.conflict.deleteRefreshed', { message })
     } else if (outcome === 'gone') {
-      notices[product] = message + ' ' + t('bindingResources.conflict.deleteGone')
+      notices[product] = t('bindingResources.conflict.deleteGone', { message })
       close(true)
       await lists[product].refresh()
     } else {
-      secretConflict.value = message + ' ' + t('bindingResources.conflict.deleteFailed')
+      secretConflict.value = t('bindingResources.conflict.deleteFailed', { message })
     }
   }
 }

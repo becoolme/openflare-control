@@ -318,8 +318,12 @@ export function tlsStateView(
       tone: expiringSoon ? 'warn' : 'ok',
       label: t('worker.hostnames.tls.active'),
       detail: host.certExpiresAt
-        ? t('worker.hostnames.tls.certExpires', { date: formatExpiry(host.certExpiresAt) }) +
-          (expiringSoon ? t('worker.hostnames.tls.renewalOverdueSuffix') : '')
+        ? t(
+            expiringSoon
+              ? 'worker.hostnames.tls.certExpiresOverdue'
+              : 'worker.hostnames.tls.certExpires',
+            { date: formatExpiry(host.certExpiresAt) }
+          )
         : undefined,
       hint: expiringSoon ? t('worker.hostnames.tls.hint.renewalOverdue') : undefined,
       ...(expiringSoon ? { expiringSoon: true } : {}),
