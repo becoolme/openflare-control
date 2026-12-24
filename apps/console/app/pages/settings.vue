@@ -40,7 +40,7 @@ function tabTo(tab: SettingsTab) {
       </div>
     </div>
 
-    <UiTabs :aria-label="t('settings.tabsAria')">
+    <UiTabs role="navigation" :aria-label="t('settings.tabsAria')">
       <UiTab
         v-for="tab in TAB_ORDER"
         :key="tab"

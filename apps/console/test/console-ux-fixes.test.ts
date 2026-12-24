@@ -266,7 +266,7 @@ describe('one-time secrets survive collapsing their panel', () => {
       attrs: { open: '' },
       global: { components: { UiButton, UiBadge, UiIcon } },
     })
-    expect(wrapper.find('[data-stub="UiSkeleton"]').exists()).toBe(true)
+    expect(wrapper.findAll('[data-stub="UiSkeleton"]')).toHaveLength(1)
     await flushPromises()
 
     expect(wrapper.find('[data-stub="UiSkeleton"]').exists()).toBe(false)

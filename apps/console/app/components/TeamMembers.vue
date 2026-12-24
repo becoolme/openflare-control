@@ -276,7 +276,6 @@ watch([team, selected], () => {
         </tbody></table
       >
       <p v-else-if="loaded" class="muted tm-empty">{{ t('teamMembers.empty') }}</p>
-      <UiSkeleton v-else-if="!error" :lines="3" />
     </div>
     <UiDialog
       :open="!!pendingChange && !!pendingChangeCopy"

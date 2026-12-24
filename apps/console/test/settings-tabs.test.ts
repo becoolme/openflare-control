@@ -40,6 +40,8 @@ describe('settings sections', () => {
     const page = mountPage()
     await flushPromises()
 
+    expect(page.get('.sub').attributes('role')).toBe('navigation')
+    expect(page.get('.sub').attributes('aria-label')).toBe('Settings sections')
     expect(page.findAll('[data-settings-tab]').map((tab) => tab.text())).toEqual([
       'Account',
       'Team',

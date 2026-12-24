@@ -183,7 +183,7 @@ function normalizeSettingsTab(value: string | null): SettingsTab | null {
 export function settingsTabFromLocation(query: Record<string, unknown>, hash: string): SettingsTab {
   const explicit = normalizeSettingsTab(firstQueryValue(query.tab))
   if (explicit) return explicit
-  if (typeof query.githubApp === 'string') return 'integrations'
+  if (firstQueryValue(query.githubApp) !== null) return 'integrations'
   if (hash === '#github' || hash === '#git-connections') return 'integrations'
   if (hash === '#security') return 'account'
   return 'account'
