@@ -1,9 +1,12 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { computed, onMounted, reactive, ref, watch, type Ref } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import CellsPage from '~/pages/cells.vue'
+import { parseCellEndpoint, validateCellEndpointEntries } from '~/utils/cellEndpoints'
 import UiButton from '~/components/ui/Button.vue'
 import { useAction } from '~/composables/useAction'
+
+enableAutoUnmount(afterEach)
 
 const api = vi.fn()
 const toastOk = vi.fn()
@@ -103,5 +106,64 @@ describe('cells endpoint clearing', () => {
 
     await submitEndpoints(wrapper)
     expect(api).toHaveBeenCalledWith('/api/v1/cells/cell-1/endpoint', { method: 'DELETE' })
+  })
+})
+
+describe('cell endpoint validation', () => {
+  it('matches the plane grammar and canonicalizes valid endpoints', () => {
+    expect(parseCellEndpoint('[FE80::1]:8080')).toEqual({ host: 'fe80::1', port: 8080 })
+    expect(validateCellEndpointEntries(['Edge-Host.example.com.:443', '[FD00::1]:8080'])).toEqual({
+      endpoints: ['edge-host.example.com:443', '[fd00::1]:8080'],
+      error: null,
+    })
+    for (const endpoint of ['010.0.0.1:8080', '[12345::]:80', 'https://10.0.0.1:8080']) {
+      expect(validateCellEndpointEntries([endpoint]).error).toEqual({ kind: 'invalid', line: 1 })
+    }
+  })
+
+  it('shows the format error beside the textarea on blur and blocks the submit', async () => {
+    const wrapper = mount(CellsPage, {
+      global: { components: { UiButton }, stubs: { teleport: true } },
+    })
+    await flushPromises()
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Endpoints')!
+      .trigger('click')
+    await flushPromises()
+    const textarea = wrapper.get('textarea')
+    await textarea.setValue('https://10.0.0.1:8080')
+    expect(wrapper.find('#cell-endpoints-error').exists()).toBe(false)
+
+    await textarea.trigger('blur')
+    expect(wrapper.get('#cell-endpoints-error').text()).toContain('Line 1 must be host:port')
+    expect(wrapper.get('textarea').attributes('aria-invalid')).toBe('true')
+    expect(wrapper.get('textarea').attributes('aria-describedby')).toContain('cell-endpoints-error')
+
+    await submitEndpoints(wrapper)
+    expect(api).not.toHaveBeenCalled()
+    await textarea.setValue('10.0.0.8:8080\n10.0.0.8:8080')
+    expect(wrapper.get('#cell-endpoints-error').text()).toContain('duplicates another endpoint')
+    await submitEndpoints(wrapper)
+    expect(api).not.toHaveBeenCalled()
+  })
+
+  it('canonicalizes valid endpoints before sending them', async () => {
+    api.mockResolvedValue({})
+    const wrapper = mount(CellsPage, {
+      global: { components: { UiButton }, stubs: { teleport: true } },
+    })
+    await flushPromises()
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Endpoints')!
+      .trigger('click')
+    await flushPromises()
+    await wrapper.get('textarea').setValue('Edge-Host.example.com.:443')
+    await submitEndpoints(wrapper)
+    expect(api).toHaveBeenCalledWith('/api/v1/cells/cell-1/endpoint', {
+      method: 'PUT',
+      body: JSON.stringify({ endpoints: ['edge-host.example.com:443'] }),
+    })
   })
 })

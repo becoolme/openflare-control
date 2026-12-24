@@ -232,18 +232,21 @@ describe('new app source chooser', () => {
     expect(w.get('[data-upload-card]').text()).toContain(translate('zh-CN', 'appsNew.uploadTitle'))
   })
 
-  it('shows the upload card with the selected cell, team and CLI fallback', async () => {
+  it('keeps the upload card concise and shows the CLI fallback inside the upload flow', async () => {
     routeQuery = { team: 'team-1' }
     const w = mountPage(NewContainerPage)
     await flushPromises()
     const card = w.get('[data-upload-card]')
     expect(card.attributes('data-builds')).toBe('enabled')
     expect(card.text()).toContain('Upload a project')
-    expect(card.get('[data-upload-command]').text()).toBe(
+    expect(card.find('[data-upload-command]').exists()).toBe(false)
+    expect(card.find('[data-upload-drop]').exists()).toBe(true)
+    await card.get('[data-upload-open-panel]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-source-chooser]').exists()).toBe(false)
+    expect(w.get('[data-upload-cli-fallback] [data-upload-command]').text()).toBe(
       'of apps deploy --cell cell-1 --team team-1 .'
     )
-    expect(card.text()).toContain('team-1')
-    expect(card.find('[data-upload-drop]').exists()).toBe(true)
   })
 
   it('shows the disabled build state when the plane has image builds off', async () => {
@@ -254,7 +257,7 @@ describe('new app source chooser', () => {
     const card = w.get('[data-upload-card]')
     expect(card.attributes('data-builds')).toBe('disabled')
     expect(card.get('[data-upload-disabled]').text()).toContain('OF_IMAGE_BUILDS_DISABLED')
-    expect(card.get('[data-upload-command]').text()).toContain('of apps deploy')
+    expect(card.find('[data-upload-command]').exists()).toBe(false)
   })
 
   it('shows an image-build settings failure with retry instead of the disabled state', async () => {

@@ -64,4 +64,15 @@ describe('page crumbs', () => {
     }
     expect(offenders).toEqual([])
   })
+
+  it('keeps the app name in every app-detail child crumb trail', () => {
+    const detailDir = join(pagesDir, 'apps', '[name]')
+    const offenders: string[] = []
+    for (const file of vueFiles(detailDir)) {
+      if (file.endsWith(join('[name]', 'index.vue'))) continue
+      const source = readFileSync(file, 'utf8')
+      if (!source.includes('paramText(r.params.name)')) offenders.push(file)
+    }
+    expect(offenders).toEqual([])
+  })
 })

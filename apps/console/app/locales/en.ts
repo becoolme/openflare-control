@@ -2131,6 +2131,39 @@ export const en = {
   'runtimeSettings.discard': 'Discard',
   'runtimeSettings.save': 'Save',
   'runtimeSettings.saved': 'Settings saved',
+  'runtimeSettings.range': 'Allowed range: {min}–{max}{unit}',
+  'runtimeSettings.help.smtp.enabled':
+    'Send alert and notification email through this SMTP server.',
+  'runtimeSettings.help.smtp.host':
+    'SMTP server hostname. Use a host reachable from the control plane.',
+  'runtimeSettings.help.smtp.port': 'SMTP server port. Common values are 25, 465, and 587.',
+  'runtimeSettings.help.smtp.from': 'Envelope and header sender shown in outgoing mail.',
+  'runtimeSettings.help.smtp.user':
+    'SMTP authentication username. Leave blank for unauthenticated relays.',
+  'runtimeSettings.help.smtp.pass':
+    'SMTP authentication password. Leave the saved value blank to keep it.',
+  'runtimeSettings.help.smtp.secure': 'Use implicit TLS from the initial connection.',
+  'runtimeSettings.help.smtp.requireTls':
+    'Require STARTTLS before authenticating when implicit TLS is off.',
+  'runtimeSettings.help.privacy.clientIpMode':
+    'Choose whether request logs keep full client addresses, truncated addresses, or none.',
+  'runtimeSettings.help.privacy.requestBodyMode':
+    'Choose whether request logs may include request bodies.',
+  'runtimeSettings.help.alerts.ratio':
+    'Alert when usage stays above this fraction for the configured duration.',
+  'runtimeSettings.help.alerts.duration':
+    'How long the threshold must be exceeded before the alert fires.',
+  'runtimeSettings.help.alerts.cellSilentPeriods':
+    'Alert after this many consecutive missed cell reports.',
+  'runtimeSettings.help.alerts.certExpiry': 'Warn this many days before a certificate expires.',
+  'runtimeSettings.help.retention.time': 'How long this data is kept before cleanup deletes it.',
+  'runtimeSettings.help.retention.count':
+    'How many recent entries are kept before cleanup deletes older ones.',
+  'runtimeSettings.help.metrics.retention':
+    'How long this metrics resolution is kept before cleanup deletes it.',
+  'runtimeSettings.help.sessions.idle': 'End a console session after this much inactivity.',
+  'runtimeSettings.help.sessions.absolute':
+    'End a console session after this much total time, even while active.',
 
   'r2PublicAccess.title': 'Public access',
   'r2PublicAccess.enabled': 'Public access enabled',
@@ -3877,6 +3910,10 @@ export const en = {
   'appBuildDetection.effectivePort': 'port {port}',
   'appBuildDetection.overrideApplied': 'override applied at build',
   'appBuildDetection.evidence': 'Evidence',
+  'appDetail.group.overview': 'Overview',
+  'appDetail.group.deploy': 'Deploy',
+  'appDetail.group.configure': 'Configure',
+  'appDetail.group.observe': 'Observe',
   'appDetail.tab.overview': 'Overview',
   'appDetail.tab.deployments': 'Deployments',
   'appDetail.tab.variables': 'Variables',
@@ -4564,11 +4601,8 @@ export const en = {
   'appsNew.operatorEnableBuilds': 'Operator command:',
   'appsNew.buildsDocsLink': 'Image build setup docs',
   'appsNew.uploadDropHint':
-    'Drop a project folder, a {zip} or a {tarGz}: the console packs the build context, uploads it with progress and shows the build logs. Larger projects can use the CLI command below.',
+    'Drop a project folder, a {zip} or a {tarGz}: the console packs the build context, uploads it with progress and shows the build logs.',
   'appsNew.uploadsClosedUntilKnown': 'Uploads stay closed until availability is known.',
-  'appsNew.uploadDisabledCommandReference':
-    'The command is shown for reference but will be refused until an operator enables builds.',
-  'appsNew.uploadRunsAgainst': 'Runs against cell {cell} and team {team}.',
   'appsNew.openUploadPanel': 'Open the upload panel',
   'appsNew.createdHeading': '{name} created',
   'appsNew.deploying': 'deploying',
@@ -4628,7 +4662,7 @@ export const en = {
   'appsNew.allTemplates': 'All templates',
   'appsNew.status.deployable': 'Deployable',
   'appsNew.statusFilter.compatibleCurrent': 'Compatible current',
-  'appsNew.status.cellGap': 'Cell gap',
+  'appsNew.status.cellGap': 'Not supported on this cell',
   'appsNew.status.platformGap': 'Platform gap',
   'appsNew.status.networkUnsupported': 'Network unsupported',
   'appsNew.status.hostAccessRequired': 'Host access required',
@@ -6071,6 +6105,11 @@ export const en = {
   'cellsPage.endpointsTitle': 'Edge endpoints — {cell}',
   'cellsPage.endpointsHint':
     "One {format} per line — the addresses the edge router dials for tenant traffic (this node's of-host ingress). Bracketed IPv6 is allowed. Clear all lines to take the cell out of the edge.",
+  'cellsPage.endpointsValidation.count':
+    'Use at most 8 endpoints. Leave the field empty only when you mean to clear them.',
+  'cellsPage.endpointsValidation.invalid':
+    'Line {line} must be host:port or [IPv6]:port, without a scheme, credentials or path.',
+  'cellsPage.endpointsValidation.duplicate': 'Line {line} duplicates another endpoint.',
   'cellsPage.confirmClearAria': 'Confirm clearing endpoints',
   'cellsPage.confirmClearBody':
     'Clear all endpoints for {cell}? The cell leaves the edge and its workers answer 503 until endpoints are registered again.',
@@ -6625,6 +6664,7 @@ export const en = {
   'backupSettings.error.retentionDays': 'Keep days must be 0–3650 (0 = no age limit).',
   'appVolumes.title': 'Volumes',
   'appVolumes.retainedHint': 'kept when the app is deleted unless you purge them',
+  'appVolumes.readOnlyHint': 'read-only; volumes are declared when creating the app',
   'appVolumes.manageBackups': 'Manage backups →',
   'appVolumes.col.name': 'Name',
   'appVolumes.col.mountPath': 'Mount path',

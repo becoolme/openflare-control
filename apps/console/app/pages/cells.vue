@@ -2,6 +2,8 @@
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { useI18n } from '~/composables/useI18n'
 import { sameVersionValue } from '~/utils/versionDiff'
+import { focusControlById } from '~/utils/formValidation'
+import { validateCellEndpointEntries } from '~/utils/cellEndpoints'
 definePageMeta({
   nav: 'Cells',
   crumbs: () => [{ label: 'cells' }],
@@ -25,12 +27,30 @@ const endpointCell = ref<CellInfo | null>(null)
 const endpointText = ref('')
 const endpointBaseline = ref<string[]>([])
 const endpointError = ref<string | null>(null)
+const endpointTouched = ref(false)
+const endpointSubmitAttempted = ref(false)
 function endpointLines(text: string) {
   return text
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => line.length > 0)
 }
+const endpointValidation = computed(() => validateCellEndpointEntries(endpointLines(endpointText.value)))
+const endpointClientError = computed(() => {
+  const error = endpointValidation.value.error
+  if (!error) return ''
+  if (error.kind === 'count') return t('cellsPage.endpointsValidation.count')
+  if (error.kind === 'duplicate')
+    return t('cellsPage.endpointsValidation.duplicate', { line: error.line })
+  return t('cellsPage.endpointsValidation.invalid', { line: error.line })
+})
+const visibleEndpointClientError = computed(() =>
+  endpointTouched.value || endpointSubmitAttempted.value ? endpointClientError.value : ''
+)
+const endpointInputInvalid = computed(() => Boolean(visibleEndpointClientError.value))
+const endpointInputDescribedBy = computed(() =>
+  visibleEndpointClientError.value ? 'cell-endpoints-hint cell-endpoints-error' : 'cell-endpoints-hint'
+)
 const endpointDirty = computed(
   () => endpointDialog.value && !sameVersionValue(endpointLines(endpointText.value), endpointBaseline.value)
 )
@@ -50,6 +70,8 @@ function openEndpoints(cell: CellInfo) {
   endpointText.value = (cell.endpoints ?? []).join('\n')
   endpointBaseline.value = [...(cell.endpoints ?? [])]
   endpointError.value = null
+  endpointTouched.value = false
+  endpointSubmitAttempted.value = false
   confirmClearEndpoints.value = false
   endpointDialog.value = true
 }
@@ -66,10 +88,12 @@ async function submitEndpoints() {
 }
 async function submitEndpointsInner(cell: CellInfo) {
   endpointError.value = null
-  const endpoints = endpointText.value
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0)
+  endpointSubmitAttempted.value = true
+  if (endpointValidation.value.error) {
+    void focusControlById('cell-endpoints-input')
+    return
+  }
+  const endpoints = endpointValidation.value.endpoints
   if (endpoints.length === 0) {
     // Clearing a cell that had endpoints unwires it from the edge, so it
     // needs an explicit second confirmation before the DELETE goes out.
@@ -244,20 +268,32 @@ async function submitToggleDrain() {
           <form class="dlg-body"
             @submit.prevent="submitEndpoints"
           >
-            <p class="dlg-hint">
+            <p id="cell-endpoints-hint" class="dlg-hint">
               <I18nText keypath="cellsPage.endpointsHint"
                 ><template #format><span class="mono">host:port</span></template></I18nText
               >
             </p>
             <textarea
+              id="cell-endpoints-input"
               v-model="endpointText"
               rows="4"
               placeholder="10.8.0.12:8080"
               autofocus
               class="inp mono"
               :aria-label="t('cellsPage.edgeEndpoints')"
+              :aria-invalid="endpointInputInvalid"
+              :aria-describedby="endpointInputDescribedBy"
               @input="confirmClearEndpoints = false"
+              @blur="endpointTouched = true"
             />
+            <p
+              v-if="visibleEndpointClientError"
+              id="cell-endpoints-error"
+              role="alert"
+              style="color: var(--err); font-size: 12.5px; margin: 0"
+            >
+              {{ visibleEndpointClientError }}
+            </p>
             <div
               v-if="confirmClearEndpoints"
               role="alertdialog"

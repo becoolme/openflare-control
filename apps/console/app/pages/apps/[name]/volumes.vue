@@ -101,6 +101,9 @@ const fmtBytes = (n: number | null | undefined) => {
       ><span class="muted" style="font-size: 12px; margin-left: 8px">{{
         t('appVolumes.retainedHint')
       }}</span
+      ><span class="muted" style="font-size: 12px; margin-left: 8px">{{
+        t('appVolumes.readOnlyHint')
+      }}</span
       ><NuxtLink to="/backups?tab=apps" class="sm" style="float: right" data-backups-link>{{
         t('appVolumes.manageBackups')
       }}</NuxtLink>
