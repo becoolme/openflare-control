@@ -178,6 +178,71 @@ validate_backup_timeout_inputs_or_die() {
   done
 }
 
+# Per-service container resource limits are deployment safety limits, not
+# console policy. Each value must be a positive decimal CPU count, a Docker
+# memory size, or a process count, and empty input falls back to the same
+# conservative default the Compose file uses. Loop through the shared table so
+# a new Compose service cannot be added without its override being checked.
+validate_service_limits_inputs_or_die() {
+  local entry service default_cpus default_memory default_pids
+  local cpus_var memory_var pids_var cpus memory pids
+  local cpus_whole cpus_fraction memory_number memory_suffix memory_max_bytes
+
+  for entry in "${INSTALLER_SERVICE_LIMITS[@]}"; do
+    IFS='|' read -r service default_cpus default_memory default_pids <<<"$entry"
+    cpus_var="OPENFLARE_${service}_CPUS"
+    memory_var="OPENFLARE_${service}_MEMORY"
+    pids_var="OPENFLARE_${service}_PIDS_LIMIT"
+    cpus=${!cpus_var:-$default_cpus}
+    memory=${!memory_var:-$default_memory}
+    pids=${!pids_var:-$default_pids}
+
+    # "0" disables the CPU or memory limit; Compose omits a zero limit.
+    if [[ $cpus != 0 ]]; then
+      [[ $cpus =~ ^([1-9][0-9]*(\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)$ ]] || \
+        die_input 'E_RESOURCE_LIMIT_INPUT' "$cpus_var must be 0 (no limit) or a positive decimal CPU count"
+      if [[ $cpus == *.* ]]; then
+        cpus_whole=${cpus%%.*}
+        cpus_fraction=${cpus#*.}
+      else
+        cpus_whole=$cpus
+        cpus_fraction=''
+      fi
+      # A three-digit whole part is already above 64; reject before arithmetic
+      # so an absurd digit count cannot overflow the shell integer.
+      ((${#cpus_whole} <= 2)) || \
+        die_input 'E_RESOURCE_LIMIT_INPUT' "$cpus_var must be no greater than 64"
+      ((10#$cpus_whole < 64)) || \
+        { ((10#$cpus_whole == 64)) && [[ $cpus_fraction != *[1-9]* ]]; } || \
+        die_input 'E_RESOURCE_LIMIT_INPUT' "$cpus_var must be no greater than 64"
+    fi
+
+    if [[ $memory != 0 ]]; then
+      [[ $memory =~ ^[1-9][0-9]*[bkmgBKMG]$ ]] || \
+        die_input 'E_RESOURCE_LIMIT_INPUT' "$memory_var must be 0 (no limit) or a Docker byte limit such as 512M or 1G"
+      memory_number=${memory%?}
+      memory_suffix=${memory: -1}
+      case $memory_suffix in
+        b|B) memory_max_bytes=$((64 * 1024 * 1024 * 1024)) ;;
+        k|K) memory_max_bytes=$((64 * 1024 * 1024)) ;;
+        m|M) memory_max_bytes=$((64 * 1024)) ;;
+        g|G) memory_max_bytes=64 ;;
+      esac
+      ((${#memory_number} <= 11)) && ((10#$memory_number <= memory_max_bytes)) || \
+        die_input 'E_RESOURCE_LIMIT_INPUT' "$memory_var must be no greater than 64G"
+    fi
+
+    [[ $pids =~ ^[1-9][0-9]{0,4}$ ]] || \
+      die_input 'E_RESOURCE_LIMIT_INPUT' "$pids_var must be a positive integer process limit"
+    ((10#$pids >= 32 && 10#$pids <= 65536)) || \
+      die_input 'E_RESOURCE_LIMIT_INPUT' "$pids_var must be between 32 and 65536"
+
+    printf -v "$cpus_var" '%s' "$cpus"
+    printf -v "$memory_var" '%s' "$memory"
+    printf -v "$pids_var" '%s' "$((10#$pids))"
+  done
+}
+
 validate_compose_wait_timeout_or_die() {
   local value=${COMPOSE_WAIT_TIMEOUT_SECONDS:-300}
   [[ $value =~ ^[0-9]{1,4}$ ]] || \
@@ -1069,6 +1134,7 @@ validate_input_configuration() {
   validate_updater_url_or_die
   validate_loopback_port_inputs_or_die
   validate_scale_zero_inputs_or_die
+  validate_service_limits_inputs_or_die
   validate_backup_timeout_inputs_or_die
   validate_compose_wait_timeout_or_die
   validate_hidden_runtime_knobs_or_die

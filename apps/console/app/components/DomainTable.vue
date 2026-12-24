@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
+import I18nText from '~/components/I18nText.vue'
 /**
  * Shared hostname/domain table for Workers and standalone apps. The page or
  * wrapper owns fetching, validation and mutations; this component renders the
@@ -13,6 +15,7 @@ import UiIconButton from './ui/IconButton.vue'
 import UiSkeleton from './ui/Skeleton.vue'
 import type { DnsProgress } from '~/composables/useCloudflareDns'
 import { useI18n } from '~/composables/useI18n'
+import { useCopy } from '~/composables/useCopy'
 import type { DomainConnectState, DomainRow } from '~/utils/hostnames'
 import {
   domainConnectApplyUrl,
@@ -53,6 +56,7 @@ const emit = defineEmits<{
   copy: [hostname: string]
 }>()
 const { t } = useI18n()
+const { copy } = useCopy()
 const draft = defineModel<string>('draft', { default: '' })
 const isApp = computed(() => props.variant === 'app')
 const columnCount = computed(() => (isApp.value ? 3 : 4))
@@ -62,15 +66,11 @@ const hostnameErrorId = `domain-error-${useId()}`
 const confirmRemove = ref<string | null>(null)
 
 async function copyText(value: string) {
-  try {
-    await navigator.clipboard.writeText(value)
-    copied.value = value
-    setTimeout(() => {
-      if (copied.value === value) copied.value = null
-    }, 1500)
-  } catch {
-    /* clipboard unavailable — value stays selectable */
-  }
+  if (!(await copy(value))) return
+  copied.value = value
+  setTimeout(() => {
+    if (copied.value === value) copied.value = null
+  }, 1500)
 }
 async function copyRecordValue(value: string) {
   if (props.copyRecord) await props.copyRecord(value)
@@ -361,18 +361,19 @@ const hasUnlistedDefault = computed(
                 }}</UiBadge>
               </div>
               <CloudflareDnsResult :state="dnsStates?.get(row.hostname)">
-                <p v-if="!isApp" class="dns-lead"
-                  >{{ t('worker.hostnames.dnsLeadBefore') }}
-                  <b>{{ t('worker.hostnames.verifyDns') }}</b>{{
-                    t('worker.hostnames.dnsLeadAfter')
-                  }}</p
-                >
+                <p v-if="!isApp" class="dns-lead">
+                  <I18nText keypath="worker.hostnames.dnsLead">
+                    <template #verify
+                      ><b>{{ t('worker.hostnames.verifyDns') }}</b></template
+                    >
+                  </I18nText>
+                </p>
                 <div v-else class="muted sm" style="margin-bottom: 6px">
                   {{ t('appDomains.dnsLead')
                   }}<template v-if="row.verificationExpiresAt">
                     {{
                       t('appDomains.validUntil', {
-                        date: new Date(row.verificationExpiresAt).toLocaleString(),
+                        date: formatDate(row.verificationExpiresAt),
                       })
                     }}</template
                   >
@@ -475,7 +476,7 @@ const hasUnlistedDefault = computed(
                         >{{ t('worker.hostnames.provesOwnership') }}
                         <template v-if="row.verificationExpiresAt">{{
                           t('worker.hostnames.validUntil', {
-                            date: new Date(row.verificationExpiresAt).toLocaleString(),
+                            date: formatDate(row.verificationExpiresAt),
                           })
                         }}</template></td
                       >
@@ -523,22 +524,27 @@ const hasUnlistedDefault = computed(
                   </tbody>
                 </table>
                 <ul v-if="!isApp" class="dns-notes">
-                  <li
-                    >{{ t('worker.hostnames.note1Before') }} <code>_openflare.api</code>
-                    {{ t('worker.hostnames.note1For') }} <code>api.example.com</code
-                    >{{ t('worker.hostnames.note1End') }}</li
-                  >
+                  <li>
+                    <I18nText keypath="worker.hostnames.note1">
+                      <template #zone><code>_openflare.api</code></template>
+                      <template #domain><code>api.example.com</code></template>
+                    </I18nText>
+                  </li>
                   <li>{{ t('worker.hostnames.note2') }}</li>
-                  <li
-                    >{{ t('worker.hostnames.note3Before') }}
-                    <b>{{ t('worker.hostnames.dnsOnly') }}</b>
-                    {{ t('worker.hostnames.note3After') }}</li
-                  >
-                  <li
-                    >{{ t('worker.hostnames.note4Before') }}
-                    <b>{{ t('worker.hostnames.refreshChallenge') }}</b>
-                    {{ t('worker.hostnames.note4After') }}</li
-                  >
+                  <li>
+                    <I18nText keypath="worker.hostnames.note3">
+                      <template #mode
+                        ><b>{{ t('worker.hostnames.dnsOnly') }}</b></template
+                      >
+                    </I18nText>
+                  </li>
+                  <li>
+                    <I18nText keypath="worker.hostnames.note4">
+                      <template #refresh
+                        ><b>{{ t('worker.hostnames.refreshChallenge') }}</b></template
+                      >
+                    </I18nText>
+                  </li>
                 </ul>
               </CloudflareDnsResult>
               <div v-if="!isApp" class="dns-actions">

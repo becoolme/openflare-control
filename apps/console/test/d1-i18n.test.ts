@@ -173,7 +173,7 @@ describe('D1 components in zh-CN', () => {
     })
     await flushPromises()
     const text = w.text()
-    expect(text).toContain(zh('d1TimeTravel.gateOne'))
+    expect(text).toContain(zh('d1TimeTravel.gateOne').replace('{ops}', 'query'))
     expect(text).toContain(zh('d1TimeTravel.currentBookmark'))
     expect(text).toContain(zh('d1TimeTravel.restoreTitle'))
     expect(text).toContain(zh('d1TimeTravel.history'))

@@ -53,6 +53,7 @@ const gitInstallationsError = ref<string | null>(null)
 const gitInstallationsActionError = ref<ActionErrorInfo | null>(null)
 const gitInstallationDialogOpen = ref(false)
 const gitInstallationEditing = ref(false)
+const gitInstallationSuspendConfirm = ref<GitInstallationInfo | null>(null)
 const gitInstallationFormActionError = ref<ActionErrorInfo | null>(null)
 const gitInstallationAction = useAction()
 const gitInstallationForm = reactive<GitInstallationDraft>({
@@ -236,7 +237,7 @@ async function saveGitInstallation() {
   }
 }
 
-async function transitionGitInstallation(
+async function runGitInstallationTransition(
   installation: GitInstallationInfo,
   target: GitInstallationStatus
 ) {
@@ -257,6 +258,36 @@ async function transitionGitInstallation(
   )
   if (updated !== undefined) await refreshGitInstallations()
   else gitInstallationsActionError.value = gitInstallationAction.errorDetail.value
+}
+
+function gitInstallationSuspendAffected(installation: GitInstallationInfo): string {
+  const count = installation.bindings
+  if (typeof count !== 'number') return t('gitInstallations.suspendAffectedUnknown')
+  return t(
+    count === 1 ? 'gitInstallations.suspendAffectedOne' : 'gitInstallations.suspendAffectedMany',
+    {
+      count,
+    }
+  )
+}
+
+function transitionGitInstallation(
+  installation: GitInstallationInfo,
+  target: GitInstallationStatus
+) {
+  if (target === 'SUSPENDED') {
+    if (gitInstallationAction.pending.value) return
+    gitInstallationSuspendConfirm.value = installation
+    return
+  }
+  void runGitInstallationTransition(installation, target)
+}
+
+async function confirmGitInstallationSuspend() {
+  const installation = gitInstallationSuspendConfirm.value
+  if (!installation || gitInstallationAction.pending.value) return
+  gitInstallationSuspendConfirm.value = null
+  await runGitInstallationTransition(installation, 'SUSPENDED')
 }
 
 /* Self-hosted forge connections. The item read is intentional: edit always
@@ -488,6 +519,13 @@ onMounted(() => {
 
 <template>
   <div class="settings-integrations" style="display: flex; flex-direction: column; gap: 20px">
+    <GitHubAppSettings
+      :apps="gitHubApps"
+      :loading="gitHubAppsLoading"
+      :error="gitHubAppsError"
+      @refresh="refreshGitHubApps"
+    />
+
     <GitConnections
       v-model:provider="gitConnectionForm.provider"
       v-model:display-name="gitConnectionForm.displayName"
@@ -545,11 +583,49 @@ onMounted(() => {
       @clear-field="gitInstallationFieldErrors[$event] = ''"
     />
 
-    <GitHubAppSettings
-      :apps="gitHubApps"
-      :loading="gitHubAppsLoading"
-      :error="gitHubAppsError"
-      @refresh="refreshGitHubApps"
-    />
+    <UiDialog
+      :open="gitInstallationSuspendConfirm !== null"
+      :label="t('gitInstallations.suspendDialogLabel')"
+      width="460px"
+      alert
+      @close="gitInstallationSuspendConfirm = null"
+    >
+      <template #title>
+        {{
+          t('gitInstallations.suspendTitle', {
+            login: gitInstallationSuspendConfirm?.accountLogin ?? '',
+          })
+        }}
+      </template>
+      <div class="dlg-body">
+        <p class="muted" style="font-size: 13px; margin: 0">
+          {{
+            gitInstallationSuspendConfirm
+              ? gitInstallationSuspendAffected(gitInstallationSuspendConfirm)
+              : ''
+          }}
+          {{ t('gitInstallations.suspendBody') }}
+        </p>
+        <div class="dlg-acts">
+          <UiButton
+            variant="secondary"
+            :disabled="gitInstallationAction.pending.value"
+            @click="gitInstallationSuspendConfirm = null"
+            >{{ t('common.cancel') }}</UiButton
+          >
+          <UiButton
+            variant="primary"
+            style="background: var(--err)"
+            :disabled="gitInstallationAction.pending.value"
+            @click="confirmGitInstallationSuspend"
+            >{{
+              gitInstallationAction.pending.value
+                ? t('gitInstallations.suspending')
+                : t('gitInstallations.suspendConfirm')
+            }}</UiButton
+          >
+        </div>
+      </div>
+    </UiDialog>
   </div>
 </template>

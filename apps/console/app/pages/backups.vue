@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { formatBytes, formatDate } from '~/utils/format'
+import I18nText from '~/components/I18nText.vue'
+import ConfirmDeleteDialog from '~/components/ConfirmDeleteDialog.vue'
 import { useVisiblePolling } from '~/composables/useVisiblePolling'
 import { useI18n } from '~/composables/useI18n'
 import { useCopy } from '~/composables/useCopy'
@@ -14,7 +17,7 @@ definePageMeta({
   crumbs: () => [{ label: 'backups' }],
 })
 
-const { t } = useI18n()
+const { t, plural } = useI18n()
 const { copy } = useCopy()
 
 interface BackupJob {
@@ -61,13 +64,7 @@ const backupsActive = computed(() =>
 )
 useVisiblePolling(() => refresh(), 3000, backupsActive)
 
-const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString() : '—')
-const fmtBytes = (n: number | null) => {
-  if (n === null || n === undefined) return '—'
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KiB`
-  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MiB`
-  return `${(n / 1024 / 1024 / 1024).toFixed(2)} GiB`
-}
+const fmtDate = (iso: string | null | undefined) => (iso ? formatDate(iso) : '—')
 
 interface Destination {
   id: string
@@ -99,7 +96,7 @@ const destForm = reactive({
   region: 'auto',
   prefix: 'openflare-backups',
 })
-const destError = ref<string | null>(null)
+const destError = ref<unknown>(null)
 const destFieldErrors = reactive({
   endpoint: '',
   name: '',
@@ -226,7 +223,7 @@ async function destinationServerError() {
     ['name', ['name']],
   ] as const)
   if (field && isFieldValidationStatus(detail?.status)) destFieldErrors[field] = message
-  else destError.value = message
+  else destError.value = action.errorDetail?.value ?? message
   await focusFirstInvalidControl(destFormEl.value)
 }
 
@@ -299,7 +296,9 @@ const removeTarget = ref<Destination | null>(null)
 function closeRemoveDestination() {
   if (!action.pending.value) removeTarget.value = null
 }
-async function removeDestination(dest: Destination) {
+async function removeDestination() {
+  const dest = removeTarget.value
+  if (!dest) return
   const done = await action.run(
     () =>
       consoleApi(`/api/v1/backup-destinations/${encodeURIComponent(dest.id)}`, {
@@ -334,7 +333,7 @@ const uploadBadge = (job: BackupJob) => {
   return { total: ups.length, failed: failed.length, entries: ups }
 }
 
-const triggerError = ref<string | null>(null)
+const triggerError = ref<unknown>(null)
 async function triggerBackup() {
   triggerError.value = null
   const done = await action.run(
@@ -343,7 +342,7 @@ async function triggerBackup() {
     { success: t('backups.jobEnqueued') }
   )
   if (done !== undefined) await refresh()
-  else triggerError.value = action.error.value
+  else triggerError.value = action.errorDetail?.value ?? action.error.value
 }
 
 function copyArtifactSha(job: BackupJob) {
@@ -364,7 +363,7 @@ async function download(job: BackupJob) {
     const name = job.artifactFile?.split('/').pop() || `backup-${job.id}`
     await stepUpDownload(downloadUrl(job), name)
   } catch (e) {
-    triggerError.value = e instanceof Error ? e.message : String(e)
+    triggerError.value = e
   } finally {
     downloadingId.value = null
   }
@@ -382,16 +381,21 @@ async function download(job: BackupJob) {
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; max-width: 720px">
           <span style="display: block; margin-bottom: 4px">{{ t('backups.subtitle') }}</span>
           <template v-if="tab === 'system'">
-            {{ t('backups.systemIntroBefore') }}
-            <span class="mono" style="color: var(--t2)">scripts/restore.sh --sha256</span>
-            {{ t('backups.systemIntroAfter') }}
+            <I18nText keypath="backups.systemIntro">
+              <template #script
+                ><span class="mono" style="color: var(--t2)">scripts/restore.sh --sha256</span></template
+              >
+            </I18nText>
           </template>
           <template v-else-if="tab === 'destinations'">
             {{ t('backups.destinationsIntro') }}
           </template>
           <template v-else>
-            {{ t('backups.appsIntroBefore') }}
-            <span class="mono" style="color: var(--t2)">scripts/restore-volume.sh</span>.
+            <I18nText keypath="backups.appsIntro">
+              <template #script
+                ><span class="mono" style="color: var(--t2)">scripts/restore-volume.sh</span></template
+              >
+            </I18nText>
           </template>
         </p>
       </div>
@@ -591,7 +595,7 @@ async function download(job: BackupJob) {
             >
           </label>
           <div class="pnl-form-acts span-all">
-            <span v-if="destError" role="alert">{{ destError }}</span>
+            <UiErrorInline v-if="destError" :error="destError" />
             <UiButton size="sm" @click="closeDestForm">{{ t('common.cancel') }}</UiButton>
             <UiButton variant="primary" size="sm" type="submit" :disabled="action.pending.value">{{
               editingDest ? t('backups.saveChanges') : t('backups.addDestination')
@@ -599,15 +603,12 @@ async function download(job: BackupJob) {
           </div>
         </form>
 
-        <div
-          v-if="destFetchError"
-          role="alert"
-          style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; color: var(--err)"
-        >
-          <span>{{ t('backups.destinationsLoadFailed', { error: destFetchError.message }) }}</span>
-          <UiButton size="sm" variant="secondary" :loading="destPending" @click="refreshDests()">{{
-            t('common.retry')
-          }}</UiButton>
+        <div v-if="destFetchError">
+          <UiErrorState
+            :error="destFetchError"
+            :retry="destPending ? undefined : refreshDests"
+            :title="t('backups.destinationsLoadFailed')"
+          />
         </div>
         <UiSkeleton
           v-else-if="destPending && !destData"
@@ -662,7 +663,7 @@ async function download(job: BackupJob) {
                 >
                 <UiButton
                   size="sm"
-                  class="danger"
+                  variant="danger"
                   :disabled="action.pending.value"
                   :aria-label="t('backups.removeDestinationAria', { name: dest.name })"
                   @click="removeTarget = dest"
@@ -679,43 +680,23 @@ async function download(job: BackupJob) {
           {{ t('backups.noDestinations') }}
         </p>
       </section>
-      <UiDialog
-        :open="removeTarget"
-        :label="t('backups.removeDestination')"
+      <ConfirmDeleteDialog
+        :open="!!removeTarget"
+        :name="removeTarget?.name ?? ''"
+        :title="t('backups.removeDestinationTitle', { name: removeTarget?.name ?? '' })"
+        :body="t('backups.removeDestinationBody')"
+        :confirm-label="t('backups.removeDestination')"
+        :deleting-label="t('backups.removing')"
+        :pending="action.pending.value"
+        :error="action.error.value"
         width="440px"
-        alert
         @close="closeRemoveDestination"
-      >
-        <template #title>{{
-          t('backups.removeDestinationTitle', { name: removeTarget?.name ?? '' })
-        }}</template>
-        <div class="dlg-body">
-          <p class="muted" style="font-size: 13px; margin: 0">
-            {{ t('backups.removeDestinationBody') }}
-          </p>
-          <div class="dlg-acts">
-            <UiButton
-              variant="secondary"
-              :disabled="action.pending.value"
-              @click="closeRemoveDestination"
-              >{{ t('common.cancel') }}</UiButton
-            >
-            <UiButton
-              variant="primary"
-              style="background: var(--err)"
-              :disabled="action.pending.value"
-              @click="removeDestination(removeTarget!)"
-              >{{
-                action.pending.value ? t('backups.removing') : t('backups.removeDestination')
-              }}</UiButton
-            >
-          </div>
-        </div>
-      </UiDialog>
+        @confirm="removeDestination"
+      />
     </template>
     <template v-else>
       <BackupSystemSettings />
-      <UiBanner v-if="triggerError" tone="err" icon="warn">{{ triggerError }}</UiBanner>
+      <UiErrorState v-if="triggerError" :error="triggerError" />
 
       <section
         v-if="latestUnencrypted"
@@ -727,13 +708,16 @@ async function download(job: BackupJob) {
           {{ t('backups.notEncryptedTitle') }}
         </div>
         <p class="muted" style="margin: 4px 0 0; font-size: 12.5px; max-width: 760px">
-          {{ t('backups.plaintextWarningBefore') }} <span class="mono">PLANE_SECRETS_KEY</span
-          >{{ t('backups.plaintextWarningMiddle') }} <span class="mono">age-keygen</span
-          >{{ t('backups.plaintextWarningRecipient') }}
-          <span class="mono">OPENFLARE_BACKUP_AGE_RECIPIENTS</span>
-          {{ t('backups.plaintextWarningAfter') }}
-          <span class="mono">scripts/restore.sh --identity</span>
-          {{ t('backups.plaintextWarningEnd') }}
+          <I18nText keypath="backups.plaintextWarning">
+            <template #secrets><span class="mono">PLANE_SECRETS_KEY</span></template>
+            <template #ageKeygen><span class="mono">age-keygen</span></template>
+            <template #recipient
+              ><span class="mono">OPENFLARE_BACKUP_AGE_RECIPIENTS</span></template
+            >
+            <template #restoreScript
+              ><span class="mono">scripts/restore.sh --identity</span></template
+            >
+          </I18nText>
         </p>
       </section>
       <section
@@ -744,12 +728,7 @@ async function download(job: BackupJob) {
       >
         <p class="muted" style="margin: 0; font-size: 12.5px; max-width: 760px">
           {{
-            t(
-              retainedUnencrypted === 1
-                ? 'backups.retainedPlaintextOne'
-                : 'backups.retainedPlaintextMany',
-              { count: retainedUnencrypted }
-            )
+            plural('backups.retainedPlaintext', retainedUnencrypted)
           }}
         </p>
       </section>
@@ -769,16 +748,8 @@ async function download(job: BackupJob) {
           <tbody>
             <UiSkeletonRows v-if="pending && !data" :cols="6" />
             <tr v-else-if="error">
-              <td colspan="6" style="padding: 18px; color: var(--err)">
-                <span role="alert">{{ error.message }}</span>
-                <UiButton
-                  variant="secondary"
-                  size="sm"
-                  style="margin-left: 10px"
-                  :disabled="pending"
-                  @click="refresh()"
-                  >{{ t('common.retry') }}</UiButton
-                >
+              <td colspan="6" style="padding: 12px 14px">
+                <UiErrorState :error="error" :retry="refresh" />
               </td>
             </tr>
             <tr v-else-if="backups.length === 0">
@@ -801,7 +772,7 @@ async function download(job: BackupJob) {
                 >
               </td>
               <td class="sm mono">
-                {{ fmtBytes(job.artifactBytes) }}
+                {{ formatBytes(job.artifactBytes) }}
                 <div
                   v-if="job.artifactFile"
                   class="sm"

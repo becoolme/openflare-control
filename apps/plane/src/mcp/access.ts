@@ -247,6 +247,7 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'GET /api/v1/system/settings': authzUnavailable,
   'PUT /api/v1/system/settings': authzUnavailable,
   'GET /api/v1/features': reviewedAllowed,
+  'GET /api/v1/extensions/nav': reviewedAllowed,
   'GET /api/v1/teams/:teamId/features': reviewedAllowed,
   'GET /api/v1/teams/:teamId/features/:id/impact': {
     available: false,
@@ -321,6 +322,12 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
     available: false,
     reason: 'installation updates run outside the management API through the console updater proxy',
   },
+
+  // Extension configuration is opaque secret material. Writes are write-only
+  // and metadata reads never decrypt or return the value.
+  'GET /api/v1/system/extensions/:id/config/:key': writeOnlySecretAllowed,
+  'PUT /api/v1/system/extensions/:id/config/:key': writeOnlySecretAllowed,
+  'DELETE /api/v1/system/extensions/:id/config/:key': writeOnlySecretAllowed,
 
   // Credential-looking operations reviewed as write-only secret configuration.
   // They neither mint a control-plane credential nor return secret material.

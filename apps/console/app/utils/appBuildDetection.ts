@@ -12,6 +12,7 @@ import {
   type AppBuildPlanResult,
   type AppBuildSettings,
 } from 'openflare-app-build'
+import { translate } from '~/composables/useI18n'
 import type {
   ContainerBuildSummary,
   ContainerUploadDetectionPreview,
@@ -86,8 +87,10 @@ export function appFrameworkLabel(
   framework: string | null | undefined,
   t?: (key: string) => string
 ): string {
-  if (!framework) return t ? t('appBuildDetection.framework.unknown') : 'Unknown framework'
-  if (framework === 'static' && t) return t('appBuildDetection.framework.static')
+  const english = (key: string) => translate('en', key)
+  const tr = t ?? english
+  if (!framework) return tr('appBuildDetection.framework.unknown')
+  if (framework === 'static') return tr('appBuildDetection.framework.static')
   return FRAMEWORK_LABELS[framework as AppFramework] ?? framework
 }
 

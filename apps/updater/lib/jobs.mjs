@@ -36,6 +36,7 @@ export function jobSummary(job) {
     sourceUpdateJobId: job.sourceUpdateJobId ?? null,
     edgeModeTarget: job.edgeModeTarget ?? null,
     scaleZeroTarget: job.scaleZeroTarget ?? null,
+    extension: job.extension ?? null,
     interruptionAcknowledgedAt: job.interruptionAcknowledgedAt ?? null,
   }
 }
@@ -271,6 +272,7 @@ export function serializeJob(job, { logTail = 200 } = {}) {
     kind: job?.kind ?? 'update',
     edgeModeTarget: job?.edgeModeTarget ?? null,
     scaleZeroTarget: job?.scaleZeroTarget ?? null,
+    extension: job?.extension ?? null,
     result: job?.result ?? null,
     imageDigests: job?.imageDigests ?? null,
     rollback: job?.rollback ?? null,

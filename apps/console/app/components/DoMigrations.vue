@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import { useI18n } from '~/composables/useI18n'
 import { workerPath } from '~/utils/workerPath'
 
@@ -99,10 +100,13 @@ const ready = computed(
 )
 // One text run, so the description and revision read as one line.
 function historyLine(entry: History) {
-  return describe(entry.changes) + ' · ' + t('doMigrations.revision', { revision: entry.revision })
+  return t('doMigrations.historyLine', {
+    description: describe(entry.changes),
+    revision: entry.revision,
+  })
 }
 function describe(c: Changes) {
-  return [
+  const parts = [
     ...(c.newSqliteClasses ?? []).map((n) => t('doMigrations.describe.createSqlite', { name: n })),
     ...(c.newClasses ?? []).map((n) => t('doMigrations.describe.createKv', { name: n })),
     ...(c.renamedClasses ?? []).map((r) =>
@@ -112,7 +116,8 @@ function describe(c: Changes) {
     ...(c.transferredClasses ?? []).map((r) =>
       t('doMigrations.describe.transfer', { script: r.fromScript, from: r.from, to: r.to })
     ),
-  ].join(t('doMigrations.listSeparator'))
+  ]
+  return new Intl.ListFormat(locale.value, { style: 'narrow', type: 'conjunction' }).format(parts)
 }
 /** Does a migration touch `cls` (as created, deleted, renamed or transferred class)? */
 function touches(c: Changes, cls: string) {
@@ -315,7 +320,7 @@ async function submit(apply: boolean) {
         ><li v-for="entry in shownHistory" :key="entry.id">
           {{ historyLine(entry) }} ·
           <UiBadge tone="neu">{{ entry.ackStatus ?? t('doMigrations.noPublication') }}</UiBadge> ·
-          {{ new Date(entry.createdAt).toLocaleString(locale) }}
+          {{ formatDate(entry.createdAt) }}
           <NuxtLink
             v-if="entry.workerId !== owner"
             :to="workerPath({ teamId: team, name: entry.workerId.split(':')[1]! }, '/settings')"

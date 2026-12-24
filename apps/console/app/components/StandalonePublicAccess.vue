@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import OperatorSetup from '~/components/OperatorSetup.vue'
 import {
   cidrError,
   opensToInternet,
@@ -11,6 +12,7 @@ import {
 } from '~/utils/standaloneContainers'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { useI18n } from '~/composables/useI18n'
+import { OPERATOR_DOCS } from '~/utils/operatorDocs'
 /**
  * Connection info (template containers) and public TCP exposure
  * (containers-public-tcp-design) for a standalone container's Overview tab.
@@ -346,14 +348,24 @@ function listenerLabel(p: ContainerPublicPort): string {
         t('publicTcp.subtitle')
       }}</span>
     </div>
-    <UiBanner v-if="!cellServes" tone="info" icon="info" style="margin: 12px 16px">
-      <I18nText keypath="publicTcp.notOffered"
-        ><template #command
-          ><span class="mono"
-            >install.sh --reconfigure --standalone-public-tcp-address &lt;address&gt;</span
-          ></template
-        ></I18nText
-      >
+    <UiBanner
+      v-if="!cellServes"
+      tone="info"
+      icon="info"
+      style="margin: 12px 16px"
+      data-public-tcp-not-offered
+    >
+      <OperatorSetup :docs="OPERATOR_DOCS.standalonePublicTcp" message-key="publicTcp.notOffered">
+        <p class="muted" style="margin: 0; font-size: 12.5px">
+          <I18nText keypath="publicTcp.notOfferedAdmin"
+            ><template #command
+              ><span class="mono"
+                >install.sh --reconfigure --standalone-public-tcp-address &lt;address&gt;</span
+              ></template
+            ></I18nText
+          >
+        </p>
+      </OperatorSetup>
     </UiBanner>
     <table class="tbl">
       <tbody>
@@ -502,13 +514,9 @@ function listenerLabel(p: ContainerPublicPort): string {
       </p>
       <div class="dlg-acts">
         <UiButton variant="secondary" @click="removing = null">{{ t('common.cancel') }}</UiButton>
-        <UiButton
-          variant="primary"
-          style="background: var(--err)"
-          :disabled="action.pending.value"
-          @click="unexpose"
-          >{{ t('publicTcp.makeInternal') }}</UiButton
-        >
+        <UiButton variant="danger" :disabled="action.pending.value" @click="unexpose">{{
+          t('publicTcp.makeInternal')
+        }}</UiButton>
       </div>
     </div>
   </UiDialog>

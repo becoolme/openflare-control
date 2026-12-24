@@ -41,6 +41,8 @@ import {
 import { alertRuleInput, alertRulePatch } from '../../metrics/userRules.js'
 import { settingsInput, settingsResponse } from '../../runtimeSettings.js'
 import { watchQuery } from '../../admin/watch.js'
+import { extensionConfigMutationQuery, extensionConfigView } from '../../admin/extensionConfigs.js'
+import { workerLabelFilterQuery } from '../../workerLabels.js'
 import {
   featureImpactResult,
   featureList,
@@ -61,6 +63,7 @@ import {
   BackupSettings,
   Extension,
   ExtensionCredential,
+  ExtensionNav,
   ListedCertificate,
   LogExport,
   MtlsCertificate,
@@ -112,6 +115,12 @@ export const platformContracts: Record<string, OperationContract> = {
       hasMore: z.boolean(),
       nextCursor: z.string().nullable(),
     }),
+  },
+  'GET /api/v1/extensions/nav': {
+    summary: 'List extension console navigation',
+    description:
+      'Any signed-in console principal may read the navigation entries of extensions that serve console pages under `/ext/<extensionId>/`. Offline extensions, extensions without a console UI and entries whose owning or route-gating feature is not on are omitted. The list is complete (at most 200 extensions) and never includes the internal UI base URL. Owned by the `extensions` feature: 404 `OF_FEATURE_DISABLED` while it is off.',
+    response: z.strictObject({ extensions: z.array(ExtensionNav) }),
   },
   'DELETE /api/v1/system/extensions/:id': {
     summary: 'Deregister an extension',
@@ -301,6 +310,30 @@ export const platformContracts: Record<string, OperationContract> = {
     summary: 'Update a system settings group (admin only)',
     body: settingsInput,
     response: settingsResponse,
+  },
+  'GET /api/v1/system/extensions/:id/config/:key': {
+    summary: 'Read extension configuration metadata (owner/admin only)',
+    description:
+      'Returns only ownership metadata for one opaque extension configuration value. The value itself is never exposed by this product API.',
+    response: extensionConfigView,
+  },
+  'PUT /api/v1/system/extensions/:id/config/:key': {
+    summary: 'Write an opaque extension configuration value (owner/admin only)',
+    description:
+      'Stores at most 64 KiB of opaque bytes, encrypted at rest. The request body is the exact value; its Content-Type is stored as metadata. `revision=0` creates only, and a nonzero revision must match the current row. A stale revision answers 409 `OF_EXTENSION_CONFIG_CONFLICT`.',
+    query: extensionConfigMutationQuery,
+    rawBody: {
+      contentType: 'application/octet-stream',
+      description: 'Exact opaque configuration bytes, at most 64 KiB.',
+    },
+    response: extensionConfigView,
+  },
+  'DELETE /api/v1/system/extensions/:id/config/:key': {
+    summary: 'Delete an extension configuration value (owner/admin only)',
+    description:
+      'Deletes one value when `revision` matches the current row. A stale revision answers 409 `OF_EXTENSION_CONFIG_CONFLICT`.',
+    query: extensionConfigMutationQuery,
+    response: deleted,
   },
   'GET /api/v1/features': {
     summary: 'Resolve installation feature state',
@@ -665,7 +698,9 @@ export const platformContracts: Record<string, OperationContract> = {
     summary: 'List the Workers and teams a member credential may see',
     description:
       'The first-union read a member credential performs after enrollment: every ACTIVE ' +
-      'Worker it may manage and every team it belongs to.',
+      'Worker it may manage and every team it belongs to. Repeated `label=key=value` ' +
+      'queries filter the Workers and combine with AND.',
+    query: workerLabelFilterQuery,
     response: z.looseObject({
       workers: z.array(
         z.looseObject({
@@ -674,6 +709,7 @@ export const platformContracts: Record<string, OperationContract> = {
           cellId: z.string(),
           teamId: z.string(),
           role: z.string(),
+          labels: z.record(z.string(), z.string()),
         })
       ),
       teams: z.array(

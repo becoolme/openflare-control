@@ -769,13 +769,9 @@ async function copyEnv() {
           @click="confirmDiscardPasteOpen = false"
           >{{ t('common.cancel') }}</UiButton
         >
-        <UiButton
-          variant="primary"
-          style="background: var(--err)"
-          :disabled="pasteBusy"
-          @click="discardPasteAndClose"
-          >{{ t('envVars.discardPaste') }}</UiButton
-        >
+        <UiButton variant="danger" :disabled="pasteBusy" @click="discardPasteAndClose">{{
+          t('envVars.discardPaste')
+        }}</UiButton>
       </div>
     </div>
   </UiDialog>

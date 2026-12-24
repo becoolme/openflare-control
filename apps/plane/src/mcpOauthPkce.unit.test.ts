@@ -97,6 +97,8 @@ function oauthFixture(storedChallenge = sha256Base64Url(VERIFIER)) {
       secrets: {
         encrypt: (value: string) => value,
         decrypt: (value: string) => value,
+        encryptBytes: (value: Uint8Array) => Buffer.from(value),
+        decryptBytes: (value: Uint8Array) => Buffer.from(value),
         decryptLegacyForMigration: (value: string) => value,
         isEncrypted: () => true,
         hmacSha256Hex: () => '',

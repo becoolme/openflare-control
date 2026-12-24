@@ -26,6 +26,11 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { startCloudflareRangeSync } from './cloudflareRanges.mjs'
 import { createProxy } from './proxy.mjs'
+import {
+  createExtensionRoute,
+  extensionRouteTarget,
+  sendExtensionBasicModeRefused,
+} from './extensionRoute.mjs'
 import { basicAuthAddress, createFailureLimiter } from './basicAuthLimiter.mjs'
 import { githubAppCallbackRelay, sendGitHubAppRelayPage } from './githubAppRelay.mjs'
 import { proxyTarget } from './proxyPath.mjs'
@@ -277,6 +282,17 @@ const sendCsrfRequired = (res) => {
     })
   )
 }
+const serveExtension = createExtensionRoute({
+  planeUrl,
+  adminToken,
+  sendJson,
+  sessionRequired,
+  sendCsrfRequired,
+  signInLocation,
+  clearSessionCookies,
+  hasConsoleRequestHeader,
+  mutationMethod,
+})
 // A password or one-time token must not cross a network in cleartext: the
 // same floor as the session cookie (cookieMode null).
 const sendInsecureOrigin = (res, action) =>
@@ -774,6 +790,9 @@ async function handleSessionRequest(req, res, url) {
   const token = readSessionToken(req.headers.cookie, mode)
   const expired = () => clearSessionCookies(mode ?? 'local')
 
+  const extension = extensionRouteTarget(url)
+  if (extension) return serveExtension(req, res, url, extension, token, mode)
+
   // GitHub's cross-site return carries no Strict session cookie; bounce it
   // once through a same-origin navigation so the browser attaches it.
   const relay = githubAppCallbackRelay(url, canonical, method)
@@ -989,6 +1008,10 @@ const server = createServer(async (req, res) => {
       return
     }
     basicFailures.succeed(basicAddress)
+    if (extensionRouteTarget(url)) {
+      sendExtensionBasicModeRefused(sendJson, res)
+      return
+    }
     const update = updateTarget(url, req.method ?? 'GET')
     const target = update ? null : proxyTarget(url)
     // Proxied API calls carry the legacy marker and the plane refuses them

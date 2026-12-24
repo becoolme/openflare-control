@@ -41,6 +41,50 @@ function select(id: string) {
   confirmRetention.value = false
 }
 const retentionChange = computed(() => ['retention', 'metrics'].includes(active.value))
+
+function fieldUnit(field: Field): string {
+  const match = field.label.match(/\s*\(([^()]+)\)\s*$/)
+  return match?.[1] ?? ''
+}
+function fieldLabel(field: Field): string {
+  return fieldUnit(field) ? field.label.replace(/\s*\([^()]+\)\s*$/, '') : field.label
+}
+function fieldHelpKey(field: Field): string {
+  if (active.value === 'smtp') return `runtimeSettings.help.smtp.${field.key}`
+  if (active.value === 'privacy') return `runtimeSettings.help.privacy.${field.key}`
+  if (active.value === 'alerts') {
+    if (field.key.endsWith('Ratio')) return 'runtimeSettings.help.alerts.ratio'
+    if (field.key.endsWith('ForMs')) return 'runtimeSettings.help.alerts.duration'
+    if (field.key === 'cellSilentPeriods') return 'runtimeSettings.help.alerts.cellSilentPeriods'
+    if (field.key === 'certExpiryWarnDays') return 'runtimeSettings.help.alerts.certExpiry'
+  }
+  if (active.value === 'retention')
+    return field.key.endsWith('Days') || field.key.endsWith('Hours')
+      ? 'runtimeSettings.help.retention.time'
+      : 'runtimeSettings.help.retention.count'
+  if (active.value === 'metrics') return 'runtimeSettings.help.metrics.retention'
+  if (active.value === 'sessions') return `runtimeSettings.help.sessions.${field.key}`
+  return ''
+}
+function fieldHelp(field: Field): string {
+  const key = fieldHelpKey(field)
+  if (!key) return ''
+  const message = t(key)
+  return message === key ? '' : message
+}
+function fieldRange(field: Field): string {
+  if (field.kind !== 'number' || field.min === undefined || field.max === undefined) return ''
+  const unit = fieldUnit(field)
+  return t('runtimeSettings.range', {
+    min: field.min,
+    max: field.max,
+    unit: unit && unit !== '0–1' ? ` ${unit}` : '',
+  })
+}
+const settingInputId = (field: Field) => `runtime-setting-${active.value}-${field.key}`
+const settingHelpId = (field: Field) => `${settingInputId(field)}-help`
+const settingDescribedBy = (field: Field) =>
+  fieldHelp(field) || fieldRange(field) ? settingHelpId(field) : undefined
 const changes = computed(() => {
   const result: Record<string, Value> = {}
   for (const f of selected.value?.fields ?? []) {
@@ -105,40 +149,64 @@ async function save() {
       <span v-if="dirty" class="muted" role="status">{{ t('runtimeSettings.saveOrDiscard') }}</span>
     </div>
     <UiSkeleton v-if="!selected && !action.error.value" :lines="4" />
-    <div v-if="action.error.value" role="alert"
-      >{{ action.error.value }}
-      <UiButton variant="secondary" size="sm" @click="load">{{
-        t('runtimeSettings.reload')
-      }}</UiButton></div
-    >
+    <UiErrorState
+      v-if="action.error.value"
+      :error="action.errorDetail?.value ?? action.error.value"
+      :retry="load"
+      :retry-label="t('runtimeSettings.reload')"
+    />
     <form v-if="selected" @submit.prevent="save">
       <fieldset :disabled="action.pending.value">
-        <label v-for="f in selected.fields" :key="active + f.key">
-          <span>{{ f.label }}</span>
-          <select v-if="f.kind === 'select'" v-model="draft[f.key]" class="inp"
-            ><option v-for="option in f.options" :key="option">{{ option }}</option></select
-          >
-          <input v-else-if="f.kind === 'checkbox'" v-model="draft[f.key]" type="checkbox" />
-          <input
-            v-else-if="f.kind === 'number'"
-            v-model.number="draft[f.key]"
-            class="inp"
-            type="number"
-            required
-            :min="f.min"
-            :max="f.max"
-            :step="f.step"
-          />
-          <input
-            v-else
-            v-model="draft[f.key]"
-            class="inp"
-            :type="f.kind"
-            :disabled="f.kind === 'password' && clearing"
-            :placeholder="f.configured ? t('runtimeSettings.savedPasswordPlaceholder') : ''"
-            :autocomplete="f.kind === 'password' ? 'new-password' : 'off'"
-          />
-        </label>
+        <div v-for="f in selected.fields" :key="active + f.key" class="setting-field">
+          <label :for="settingInputId(f)">
+            <span
+              >{{ fieldLabel(f)
+              }}<span v-if="fieldUnit(f)" class="setting-unit">{{ fieldUnit(f) }}</span></span
+            >
+            <select
+              v-if="f.kind === 'select'"
+              :id="settingInputId(f)"
+              v-model="draft[f.key]"
+              class="inp"
+              :aria-describedby="settingDescribedBy(f)"
+              ><option v-for="option in f.options" :key="option">{{ option }}</option></select
+            >
+            <input
+              v-else-if="f.kind === 'checkbox'"
+              :id="settingInputId(f)"
+              v-model="draft[f.key]"
+              type="checkbox"
+              :aria-describedby="settingDescribedBy(f)"
+            />
+            <input
+              v-else-if="f.kind === 'number'"
+              :id="settingInputId(f)"
+              v-model.number="draft[f.key]"
+              class="inp"
+              type="number"
+              required
+              :min="f.min"
+              :max="f.max"
+              :step="f.step"
+              :aria-describedby="settingDescribedBy(f)"
+            />
+            <input
+              v-else
+              :id="settingInputId(f)"
+              v-model="draft[f.key]"
+              class="inp"
+              :type="f.kind"
+              :disabled="f.kind === 'password' && clearing"
+              :placeholder="f.configured ? t('runtimeSettings.savedPasswordPlaceholder') : ''"
+              :autocomplete="f.kind === 'password' ? 'new-password' : 'off'"
+              :aria-describedby="settingDescribedBy(f)"
+            />
+          </label>
+          <p v-if="fieldHelp(f) || fieldRange(f)" :id="settingHelpId(f)" class="setting-help">
+            <span v-if="fieldHelp(f)">{{ fieldHelp(f) }}</span>
+            <span v-if="fieldRange(f)" class="mono">{{ fieldRange(f) }}</span>
+          </p>
+        </div>
         <label v-if="selected.fields.some((f) => f.kind === 'password' && f.configured)"
           >{{ t('runtimeSettings.clearSavedPassword') }}<input v-model="clearing" type="checkbox"
         /></label>
@@ -192,6 +260,23 @@ label {
 label .inp {
   width: 48%;
   min-width: 0;
+}
+.setting-field {
+  min-width: 0;
+}
+.setting-unit {
+  margin-left: 6px;
+  color: var(--t3);
+  font-size: 11.5px;
+}
+.setting-help {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 4px 0 0;
+  color: var(--t3);
+  font-size: 12px;
+  line-height: 1.4;
 }
 .actions {
   margin-top: 16px;

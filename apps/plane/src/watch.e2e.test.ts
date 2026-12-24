@@ -14,7 +14,7 @@ import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
-import { prunePlaneEvents } from './planeEvents.js'
+import { appendPlaneEvent, prunePlaneEvents } from './planeEvents.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -100,19 +100,28 @@ maybe('watch endpoint e2e', () => {
     return publication
   }
 
-  beforeAll(async () => {
-    pool = new Pool({ connectionString: url })
-    await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
-    store = createPlaneStore(pool)
-    app = createApp({
+  function buildApp(appPool: Pool) {
+    return createApp({
       metrics: testMetricsStore(),
       store,
-      pool,
+      pool: appPool,
       bundleStore: new NoBundles(),
       adminToken: ADMIN,
       signing: resolvePlaneSigningKey('watch-e2e-signing-secret-0123456789abcdef'),
       secrets: createSecretsCipher('watch-e2e-secrets-key-000000000001'),
     })
+  }
+
+  // A private schema keeps other test files' concurrent plane_events writes
+  // out of this suite, and keeps this suite's full prune out of theirs.
+  const schema = `watch_e2e_${suffix.replace(/-/g, '_')}`
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: url, options: `-c search_path=${schema},public` })
+    await pool.query(`create schema ${schema}`)
+    await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
+    store = createPlaneStore(pool)
+    app = buildApp(pool)
     await pool.query(
       'insert into plane_cells (cell_id, cluster_id) values ($1,$1) on conflict (cell_id) do nothing',
       [cell]
@@ -131,6 +140,7 @@ maybe('watch endpoint e2e', () => {
   })
 
   afterAll(async () => {
+    await pool.query(`drop schema if exists ${schema} cascade`)
     await pool.end()
   })
 
@@ -191,6 +201,48 @@ maybe('watch endpoint e2e', () => {
       payload: { status: 'REJECTED' },
     })
     expect(nextDelivered.body.data.events[0].seq).toBeGreaterThan(event.seq)
+  })
+
+  it('does not skip an event committed between an empty read and the head recheck', async () => {
+    const head = (await watch('')).body.data.cursor as number
+    const resourceId = `${cell}:race-${randomUUID()}`
+    let armed = true
+    // Commit a matching event right after the first empty page read, before
+    // the handler rechecks the head: the long poll must still deliver it.
+    const racingPool = new Proxy(pool, {
+      get(target, prop) {
+        if (prop === 'query') {
+          return async (...args: any[]) => {
+            const result = await (target.query as any)(...args)
+            if (
+              armed &&
+              typeof args[0] === 'string' &&
+              args[0].includes('order by seq asc') &&
+              result.rows.length === 0
+            ) {
+              armed = false
+              await appendPlaneEvent(target, {
+                kind: 'publication.acked',
+                resourceKind: 'publication',
+                resourceId,
+                payload: { cellId: cell },
+              })
+            }
+            return result
+          }
+        }
+        const value = Reflect.get(target, prop, target)
+        return typeof value === 'function' ? value.bind(target) : value
+      },
+    })
+    const res = await buildApp(racingPool).request(
+      `/api/v1/watch?kinds=publication.acked&since=${head}&wait=2`,
+      { headers: adminAuth }
+    )
+    const body: any = await res.json()
+    expect(res.status, JSON.stringify(body)).toBe(200)
+    expect(armed).toBe(false)
+    expect(body.data.events.map((event: any) => event.resourceId)).toEqual([resourceId])
   })
 
   it('emits cell status and capability changes only when the value changes', async () => {

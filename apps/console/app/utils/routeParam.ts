@@ -9,3 +9,10 @@
 export function paramText(value: unknown): string {
   return String(value ?? '')
 }
+
+/** A single non-empty query value from `route.query`; a repeated parameter
+ *  resolves to its first string value. */
+export function queryText(value: unknown): string | null {
+  const raw = Array.isArray(value) ? value[0] : value
+  return typeof raw === 'string' && raw.length > 0 ? raw : null
+}

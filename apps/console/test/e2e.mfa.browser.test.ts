@@ -77,6 +77,7 @@ describe.skipIf(!run)('console two-factor sign-in browser e2e', { timeout: 60_00
         .poll(() => panel.locator('[data-test="passkey-setup-line"]').textContent(), POLL)
         .toBe(line)
       if (process.env.MFA_SHOT) await panel.screenshot({ path: process.env.MFA_SHOT })
+      await panel.locator('[data-operator-admin-details] summary').click()
       await panel.locator('[data-test="passkey-setup-copy"]').click()
       await expect.poll(() => page.evaluate(() => navigator.clipboard.readText()), POLL).toBe(line)
     } finally {

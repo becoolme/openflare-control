@@ -203,6 +203,59 @@ These have no flags.
 | `OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS` | integer | `300000` | Postgres lock timeout in milliseconds. |
 | `OPENFLARE_BACKUP_JOB_TIMEOUT_MS` | integer | `28800000` | Whole local backup job bound in milliseconds. |
 
+### Service resource limits
+
+Every Compose service in the base file and the Containers/Standalone overlays
+declares a conservative `deploy.resources.limits` set (`cpus`, `memory`,
+`pids`). Each value is overridable through the matching env key:
+`OPENFLARE_<SERVICE>_{CPUS,MEMORY,PIDS_LIMIT}`, where `<SERVICE>` is the
+Compose service name uppercased with dashes replaced by underscores (for
+example `OPENFLARE_OF_HOST_MEMORY`). Supply the override in the environment or
+a `--config FILE` answer file before install/reconfigure, or change it later
+with `ofctl config set KEY VALUE`; the installer persists it in `.env` and
+Compose recreates the affected service. A CPU or memory value of `0` means no
+limit. `of-host` defaults to `0` for both: it runs every tenant Worker and
+Durable Object, so a container memory cap would OOM-kill all tenants at once
+while the host still has free memory. Set `OPENFLARE_OF_HOST_CPUS` and
+`OPENFLARE_OF_HOST_MEMORY` to cap it on a shared host. The defaults are:
+
+| Service | CPUs (`_CPUS`) | Memory (`_MEMORY`) | PIDs (`_PIDS_LIMIT`) |
+| --- | --- | --- | --- |
+| `postgres` | `1.0` | `1G` | `512` |
+| `plane` | `1.5` | `1G` | `512` |
+| `console` | `1.0` | `512M` | `256` |
+| `git-runner` | `1.0` | `512M` | `256` |
+| `build-registry-upstream` | `0.5` | `256M` | `128` |
+| `build-registry` | `1.0` | `512M` | `256` |
+| `build-runner` | `1.0` | `512M` | `256` |
+| `storage-init` | `0.5` | `256M` | `128` |
+| `updater` | `1.0` | `512M` | `256` |
+| `cell-init` | `0.5` | `512M` | `256` |
+| `of-host` | `0` (no limit) | `0` (no limit) | `1024` |
+| `cell-controller` | `1.0` | `512M` | `512` |
+| `plane-loopback` | `0.25` | `64M` | `64` |
+| `of-provider` | `1.0` | `512M` | `512` |
+| `of-sql` | `1.0` | `1G` | `512` |
+| `of-sql-follower` | `1.0` | `512M` | `512` |
+| `worker-dns` | `0.25` | `128M` | `128` |
+| `redis` | `1.0` | `512M` | `256` |
+| `silo` | `1.0` | `1G` | `512` |
+| `silo-init` | `0.5` | `256M` | `128` |
+| `cell-router` | `1.0` | `512M` | `512` |
+| `backup-runner` | `1.0` | `512M` | `256` |
+| `tls-materializer` | `0.5` | `256M` | `256` |
+| `traefik` | `1.0` | `512M` | `512` |
+| `of-ingress-loopback` | `0.25` | `64M` | `64` |
+| `of-container-agent` | `1.0` | `512M` | `512` |
+| `of-container-runner` | `1.0` | `512M` | `512` |
+| `of-container-gateway` | `0.5` | `256M` | `256` |
+| `of-tcp-ingress` | `0.5` | `256M` | `256` |
+
+These limits cover the service containers themselves. Build containers are
+separate and remain bounded by `GIT_BUILDER_CPUS`, `GIT_BUILDER_MEMORY` and
+`GIT_BUILDER_PIDS_LIMIT`; container templates have their own per-container
+limits.
+
 ## What gets written to the env file
 
 After a run, `<config-root>/.env` contains the resolved options under these names, so a later `--reconfigure` can read them back:

@@ -93,7 +93,7 @@
           "text": "export function apiGitConnection(connectionId: string)"
         },
         {
-          "file": "apps/console/app/pages/settings.vue",
+          "file": "apps/console/app/components/SettingsIntegrations.vue",
           "text": "apiGitConnection(connection.connectionId)"
         }
       ]
@@ -110,7 +110,7 @@
           "text": "export function apiPatchGitConnection(connectionId: string, input: GitConnectionPatchInput)"
         },
         {
-          "file": "apps/console/app/pages/settings.vue",
+          "file": "apps/console/app/components/SettingsIntegrations.vue",
           "text": "apiPatchGitConnection(editingId, normalizeGitConnectionPatchDraft(gitConnectionForm))"
         }
       ]

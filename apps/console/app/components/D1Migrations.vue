@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import I18nText from '~/components/I18nText.vue'
 import { useI18n } from '~/composables/useI18n'
 
@@ -158,7 +159,7 @@ const noteText = computed(() => {
           ><td class="mono">{{ m.name }}</td
           ><td
             ><UiBadge tone="ok" dot>{{ t('d1Migrations.statusApplied') }}</UiBadge></td
-          ><td class="muted">{{ new Date(m.appliedAt).toLocaleString(locale) }}</td></tr
+          ><td class="muted">{{ formatDate(m.appliedAt) }}</td></tr
         >
       </tbody></table
     >

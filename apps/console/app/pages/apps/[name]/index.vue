@@ -1,25 +1,27 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import { paramText } from '~/utils/routeParam'
 import { containerInstanceLabel } from '~/utils/containers'
-import { containerStatusTone, isInternal, standalonePath } from '~/utils/standaloneContainers'
+import { isInternal, standalonePath } from '~/utils/standaloneContainers'
+import { statusLabel } from '~/utils/statusLabel'
 import { useI18n } from '~/composables/useI18n'
 definePageMeta({
   nav: 'Apps',
   crumbs: (r) => [{ label: 'apps', to: '/apps' }, { label: paramText(r.params.name), dynamic: true }],
 })
 const route = useRoute()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const name = computed(() => String((route.params as { name?: string }).name))
 const { detail, apiPath, refresh } = useStandaloneContainer(name)
 const c = computed(() => detail.value?.container ?? null)
 const runtime = computed(() => c.value?.runtime ?? null)
 const instances = computed(() => runtime.value?.instances ?? [])
-const fmt = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString(locale.value) : '—')
+const fmt = (iso: string | null | undefined) => (iso ? formatDate(iso) : '—')
 const short = (id: string | null | undefined) => (id ? id.slice(0, 18) : '—')
 /** Templates ship database images that need a writable rootfs. */
 const rootfsWarning = computed(() => c.value?.readonlyRootfs === false && !c.value.template)
-const instanceTone = (state: string) => containerStatusTone(state === 'exited' ? 'failed' : state)
-const domainTone = (status: string | undefined) => (status === 'VERIFIED' || status === 'ACTIVE' ? 'ok' : status === 'PENDING' ? 'warn' : 'neu')
+const containerStatus = computed(() => statusLabel('app', c.value?.status))
+const domainStatus = (status: string | undefined) => statusLabel('app', status)
 
 // The runtime report trails a spec change by a few seconds; poll while the
 // cell has not converged so the page settles without a manual refresh. The
@@ -86,7 +88,7 @@ onBeforeUnmount(() => {
     <UiBanner v-if="rootfsWarning" tone="warn" icon="warn" data-warn="rootfs">{{ t('appOverview.rootfsWarning') }}</UiBanner>
 
     <div class="sc-cards">
-      <UiMetricCard :label="t('common.status')"><template #value><UiBadge :tone="containerStatusTone(c.status)" dot>{{ c.status }}</UiBadge></template><UiMetricFoot>{{ c.activeDeploymentId ? t('appOverview.deploymentId', { id: short(c.activeDeploymentId) }) : t('appOverview.noDeployment') }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('common.status')"><template #value><UiBadge :tone="containerStatus.tone" dot>{{ containerStatus.label }}</UiBadge></template><UiMetricFoot>{{ c.activeDeploymentId ? t('appOverview.deploymentId', { id: short(c.activeDeploymentId) }) : t('appOverview.noDeployment') }}</UiMetricFoot></UiMetricCard>
       <UiMetricCard :label="t('appOverview.replicas')"><template #value><span data-replicas>{{ c.readyReplicas ?? '—' }} / {{ c.replicas }}</span></template><UiMetricFoot>{{ runtime ? t('appOverview.replicasReported', { time: fmt(runtime.observedAt) }) : t('appOverview.waitingForReport') }}</UiMetricFoot></UiMetricCard>
       <UiMetricCard :label="t('appOverview.instance')"><template #value><span class="mono" style="font-size: 14px">{{ containerInstanceLabel(c.instance) }}</span></template></UiMetricCard>
       <UiMetricCard :label="t('appOverview.ports')"><template #value>{{ c.ports.length }}</template><UiMetricFoot>{{ c.ports.map((p) => `${p.name}:${p.containerPort}/${p.protocol ?? 'http'}`).join(', ') || t('appOverview.none') }}</UiMetricFoot></UiMetricCard>
@@ -102,7 +104,7 @@ onBeforeUnmount(() => {
         <tbody>
           <tr v-for="i in instances" :key="i.id" :data-instance="i.id">
             <td class="mono sm">{{ i.id }}</td>
-            <td><UiBadge :tone="instanceTone(i.state)" dot>{{ i.state }}</UiBadge></td>
+            <td><UiBadge :tone="statusLabel('app', i.state).tone" dot>{{ statusLabel('app', i.state).label }}</UiBadge></td>
             <td class="num">{{ i.restarts ?? 0 }}</td>
             <td class="sm">{{ fmt(i.startedAt) }}</td>
             <td class="sm mono">{{ i.lastExit ? `${i.lastExit.code ?? '?'}${i.lastExit.reason ? ` · ${i.lastExit.reason}` : ''}` : '—' }}</td>
@@ -134,7 +136,9 @@ onBeforeUnmount(() => {
         <p v-if="isInternal(c.hostnames)" class="muted" style="font-size: 13px; margin: 0"><UiBadge tone="neu">{{ t('apps.internal') }}</UiBadge> <I18nText keypath="appOverview.internalOnly"><template #env><span class="mono">{{ c.environmentName ?? '—' }}</span></template></I18nText></p>
         <div v-for="d in c.domains ?? []" :key="d.hostname" class="mono" style="font-size: 13px; padding: 4px 0; display: flex; justify-content: space-between; gap: 8px">
           <a :href="`https://${d.hostname}`" target="_blank" rel="noopener" style="color: inherit; overflow-wrap: anywhere">{{ d.hostname }}</a>
-          <UiBadge v-if="d.status" :tone="domainTone(d.status)">{{ d.status.toLowerCase() }}</UiBadge>
+          <UiBadge v-if="d.status" :tone="domainStatus(d.status).tone">{{
+            domainStatus(d.status).label
+          }}</UiBadge>
         </div>
       </section>
     </div>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatBytes, formatDate } from '~/utils/format'
 import { useI18n } from '~/composables/useI18n'
 import { paramText } from '~/utils/routeParam'
 import type { StandaloneVolume } from '~/utils/standaloneContainers'
@@ -21,7 +22,7 @@ definePageMeta({
   ],
 })
 const route = useRoute()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const name = computed(() => String((route.params as { name?: string }).name))
 const { apiPath } = useStandaloneContainer(name)
 const volumes = ref<StandaloneVolume[]>([])
@@ -81,17 +82,7 @@ watch(
 )
 const backupOf = (v: StandaloneVolume) => (v.volumeId ? backups.value.get(v.volumeId) : undefined)
 const fmtDate = (iso: string | null | undefined) =>
-  iso ? new Date(iso).toLocaleString(locale.value) : '—'
-const fmtBytes = (n: number | null | undefined) => {
-  if (n == null) return '—'
-  const [divisor, digits, unit]: [number, number, string] =
-    n < 1024 ** 2 ? [1024, 1, 'KiB'] : n < 1024 ** 3 ? [1024 ** 2, 1, 'MiB'] : [1024 ** 3, 2, 'GiB']
-  return `${(n / divisor).toLocaleString(locale.value, {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-    useGrouping: false,
-  })} ${unit}`
-}
+  iso ? formatDate(iso) : '—'
 </script>
 
 <template>
@@ -100,6 +91,9 @@ const fmtBytes = (n: number | null | undefined) => {
       <span class="sec-t" style="font-size: 14px">{{ t('appVolumes.title') }}</span
       ><span class="muted" style="font-size: 12px; margin-left: 8px">{{
         t('appVolumes.retainedHint')
+      }}</span
+      ><span class="muted" style="font-size: 12px; margin-left: 8px">{{
+        t('appVolumes.readOnlyHint')
       }}</span
       ><NuxtLink to="/backups?tab=apps" class="sm" style="float: right" data-backups-link>{{
         t('appVolumes.manageBackups')
@@ -145,7 +139,7 @@ const fmtBytes = (n: number | null | undefined) => {
           <td class="mono">{{ v.name }}</td>
           <td class="mono">{{ v.mountPath }}</td>
           <td class="num">{{ t('appVolumes.sizeGb', { size: v.sizeGb }) }}</td>
-          <td class="num">{{ fmtBytes(v.usedBytes) }}</td>
+          <td class="num">{{ formatBytes(v.usedBytes) }}</td>
           <td>{{ v.readOnly ? t('appVolumes.mode.readOnly') : t('appVolumes.mode.readWrite') }}</td>
           <td class="sm" data-backup-policy :title="backupsError ?? undefined">
             <UiSkeleton v-if="backupsPending && v.volumeId && !backupOf(v)" width="90px" />

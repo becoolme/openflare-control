@@ -3187,6 +3187,16 @@
       "stability": "undecided"
     },
     {
+      "code": "OF_WORKER_LABEL_INVALID",
+      "meaning": "A Worker label key, value or list filter violates the Kubernetes-style label format or reserved prefix rules.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_WORKER_LABEL_LIMIT",
+      "meaning": "A Worker would exceed the maximum of 32 labels.",
+      "stability": "contract"
+    },
+    {
       "code": "OF_WORKER_LABEL_RESERVED",
       "meaning": "",
       "stability": "undecided",
@@ -3234,6 +3244,56 @@
       "meaning": "",
       "stability": "undecided",
       "grandfathered": true
+    },
+    {
+      "code": "OF_EXTENSION_CONFIG_CONFLICT",
+      "meaning": "Extension configuration revision does not match the current database state; read the metadata again before retrying.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_EXTENSION_CONFIG_FORBIDDEN",
+      "meaning": "An extension credential attempted to read configuration owned by another extension.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_EXTENSION_CONFIG_MASTER_ONLY",
+      "meaning": "Extension configuration requires the master administrator credential or an owner/admin console session.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_EXTENSION_CONFIG_NOT_FOUND",
+      "meaning": "The requested extension configuration key does not exist.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_EXTENSION_CONFIG_UNAVAILABLE",
+      "meaning": "The stored extension configuration cannot be decrypted with the configured plane secrets key.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_EXTENSION_IDENTITY_UNAUTHORIZED",
+      "meaning": "Extension identity minting requires the console's plane service credential.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_EXTENSION_IDENTITY_UNAVAILABLE",
+      "meaning": "The plane has no signing key configured, so it cannot mint or publish extension identity tokens.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_EXTENSION_PATH_INVALID",
+      "meaning": "The console refused an extension page path with dot segments, backslashes, control characters or encoded separators.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_EXTENSION_TARGET_BLOCKED",
+      "meaning": "The extension's registered UI base URL resolves outside the loopback and private network ranges, so the console refuses to connect.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_EXTENSION_UNAVAILABLE",
+      "meaning": "The extension's console pages are unavailable: the extension is offline or unreachable, or the console runs in a mode that cannot proxy extension pages.",
+      "stability": "contract"
     }
   ]
 }

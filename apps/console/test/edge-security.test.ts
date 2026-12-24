@@ -6,7 +6,8 @@ import { it, expect, vi, afterEach } from 'vitest'
 import EdgeSecurity from '~/components/EdgeSecurity.vue'
 import { dirtyGuardActive } from '~/composables/useDirtyGuard'
 import { en } from '~/locales/en'
-import { useI18n } from '~/composables/useI18n'
+import { zhCN } from '~/locales/zh-CN'
+import { translate, useI18n } from '~/composables/useI18n'
 import Button from '~/components/ui/Button.vue'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -759,10 +760,9 @@ it('protects referenced rules from deletion or moving before a Skip', async () =
 })
 
 it('renders list entry counts through the edge.ip label and event times in the active locale', async () => {
-  const original = en['edge.ip']
-  ;(en as Record<string, string>)['edge.ip'] = 'IP / CIDR localized probe'
-  useI18n().setLocale('en')
-  const dateSpy = vi.spyOn(Date.prototype, 'toLocaleString')
+  const original = zhCN['edge.ip']
+  ;(zhCN as Record<string, string>)['edge.ip'] = 'IP probe-localized'
+  useI18n().setLocale('zh-CN')
   try {
     const view = securityView({
       lists: [{ id: 'list-1', name: 'Office', entries: ['192.0.2.5/24'] }],
@@ -788,18 +788,21 @@ it('renders list entry counts through the edge.ip label and event times in the a
     await flushPromises()
     await w
       .findAll('button')
-      .find((b) => b.text() === 'Events')!
+      .find((b) => b.text() === translate('zh-CN', 'edge.events'))!
       .trigger('click')
-    expect(dateSpy.mock.calls.some((call) => call[0] === 'en')).toBe(true)
+    const zhTime = new Intl.DateTimeFormat('zh-CN').format(1_700_000_000_000)
+    // zh-CN orders the date year-first; catching a formatter that ignores the
+    // active locale and renders the en month-first order instead.
+    expect(zhTime).not.toBe(new Intl.DateTimeFormat('en').format(1_700_000_000_000))
+    expect(w.text()).toContain(zhTime)
     await w
       .findAll('button')
-      .find((b) => b.text() === 'IP lists')!
+      .find((b) => b.text() === translate('zh-CN', 'edge.lists'))!
       .trigger('click')
-    expect(w.text()).toContain('1 IP / CIDR localized probe')
+    expect(w.text()).toContain('1 IP probe-localized')
     w.unmount()
   } finally {
-    ;(en as Record<string, string>)['edge.ip'] = original
-    dateSpy.mockRestore()
+    ;(zhCN as Record<string, string>)['edge.ip'] = original
     useI18n().setLocale('en')
   }
 })

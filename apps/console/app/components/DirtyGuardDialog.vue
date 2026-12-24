@@ -20,12 +20,9 @@ const { t } = useI18n()
         <UiButton variant="secondary" @click="answerDirtyDiscard(false)">{{
           t('common.cancel')
         }}</UiButton>
-        <UiButton
-          variant="primary"
-          style="background: var(--err)"
-          @click="answerDirtyDiscard(true)"
-          >{{ t('common.discard') }}</UiButton
-        >
+        <UiButton variant="danger" @click="answerDirtyDiscard(true)">{{
+          t('common.discard')
+        }}</UiButton>
       </div>
     </div>
   </UiDialog>

@@ -492,14 +492,13 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
       'github'
     )
     await expect.poll(() => chooser.locator('[data-source="compose"]').count(), T).toBe(1)
-    // The upload card carries a browser drop zone and the CLI command; it is
-    // not a source link, so the source count above stays at three.
+    // The upload card carries a browser drop zone; it is not a source link,
+    // so the source count above stays at three. The CLI fallback lives inside
+    // the upload flow rather than crowding the first-level chooser.
     const upload = chooser.locator('[data-upload-card]')
     await expect.poll(() => upload.count(), T).toBe(1)
     await expect.poll(() => upload.getAttribute('data-builds'), T).toBe('enabled')
-    await expect
-      .poll(() => upload.locator('[data-upload-command]').innerText(), T)
-      .toBe(`of apps deploy --cell ${cellId} --team ${team} .`)
+    await expect.poll(() => upload.locator('[data-upload-command]').count(), T).toBe(0)
     await chooser.locator('[data-source="image"]').click()
     await page.waitForURL((u) => u.searchParams.get('source') === 'image', T)
     // The form opens on the template catalog; a custom image is one click away.
@@ -845,7 +844,7 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
   it('the Container template deploys a worker whose container shows on its Containers tab', async () => {
     const page = await openPage('/workers', tplCell)
     await page.getByRole('button', { name: /^Container/ }).click()
-    const dialog = page.getByRole('dialog', { name: 'Create worker' })
+    const dialog = page.getByRole('dialog', { name: 'Create Worker' })
     expect(await dialog.getByLabel('Source', { exact: true }).inputValue()).toBe('container')
     await dialog.getByPlaceholder('my-worker').fill('box')
     await dialog.getByRole('button', { name: 'Create and deploy' }).click()
@@ -891,12 +890,14 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     // than sampling a still-loading state
     await expect
       .poll(
-        async () => (await cron.isDisabled()) && (await cron.innerText()).includes('lacks cron'),
+        async () =>
+          (await cron.isDisabled()) &&
+          (await cron.innerText()).includes('Not available on this cell'),
         T
       )
       .toBe(true)
     await page.getByRole('button', { name: /^Hello World/ }).click()
-    const dialog = page.getByRole('dialog', { name: 'Create worker' })
+    const dialog = page.getByRole('dialog', { name: 'Create Worker' })
     expect(
       await dialog.locator('select[aria-label="Source"] option[value="container"]').count()
     ).toBe(0)
@@ -940,7 +941,7 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
       .poll(() => page.getByRole('alert').filter({ hasText: 'containers' }).count(), T)
       .toBeGreaterThan(0)
     await page.getByRole('button', { name: 'Deploy', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: 'Deploy worker' })
+    const dialog = page.getByRole('dialog', { name: 'Deploy Worker' })
     await dialog.getByText('was never deployed').waitFor(T)
     await page.context().close()
   }, 60_000)

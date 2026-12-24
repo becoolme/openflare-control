@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import { formatDateOnly } from '~/utils/format'
 import { useI18n } from '~/composables/useI18n'
 import { focusControlById, isFieldValidationStatus } from '~/utils/formValidation'
 import { DNS_LABEL, projectsApiPath, type ProjectInfo } from '~/utils/standaloneContainers'
 /** Projects group a team's Workers and standalone containers into
  *  environments; each environment is its own private network. */
-const { t, locale } = useI18n()
+const { t } = useI18n()
 definePageMeta({
   nav: 'Projects',
   crumbs: () => [{ label: 'projects' }],
@@ -19,6 +20,9 @@ const { data, pending, error, refresh } = useLazyAsyncData(
   { watch: [activeTeam] }
 )
 const projects = computed(() => data.value?.projects ?? [])
+const teamLabel = computed(
+  () => teams?.value?.find((team) => team.teamId === activeTeam.value)?.name ?? activeTeam.value
+)
 const projectPath = (p: ProjectInfo) => `/projects/${encodeURIComponent(p.name)}?team=${encodeURIComponent(p.teamId ?? activeTeam.value)}`
 
 const createOpen = ref(false)
@@ -53,7 +57,7 @@ async function submitCreate() {
   <div class="wrap" style="display: flex; flex-direction: column; gap: 18px">
     <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div>
-        <div class="gl" style="margin-bottom: 6px">{{ t('projects.teamEyebrow', { team: activeTeam || '—' }) }}</div>
+        <div class="gl" style="margin-bottom: 6px">{{ t('projects.teamEyebrow', { team: activeTeam ? teamLabel : '—' }) }}</div>
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">{{ t('nav.Projects') }}</h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">{{ t('projects.subtitle') }}</p>
       </div>
@@ -71,7 +75,7 @@ async function submitCreate() {
           <tr v-for="p in projects" :key="p.name" :data-project="p.name">
             <td><NuxtLink :to="projectPath(p)" class="mono" style="color: inherit; font-weight: 500"><UiIcon name="folder" :size="13" /> {{ p.name }}</NuxtLink><div v-if="p.description" class="muted sm">{{ p.description }}</div></td>
             <td><span v-for="e in p.environments ?? []" :key="e.name" style="margin-right: 6px"><UiBadge tone="neu">{{ e.name }}</UiBadge></span><span v-if="!p.environments?.length" class="dim">—</span></td>
-            <td class="sm">{{ p.createdAt ? new Date(p.createdAt).toLocaleDateString(locale) : '—' }}</td>
+            <td class="sm">{{ p.createdAt ? formatDateOnly(p.createdAt) : '—' }}</td>
           </tr>
         </tbody>
       </table>

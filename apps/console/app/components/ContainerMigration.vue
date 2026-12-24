@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import { useI18n } from '~/composables/useI18n'
 /**
  * Cross-cell migration flow for one standalone app. The plane is the only
@@ -48,7 +49,7 @@ const props = defineProps<{
 const route = useRoute()
 const router = useRouter()
 const action = useAction()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const { cells, cellId: selectedCellId } = useCellSelection()
 
 const queryMigrationId = () =>
@@ -469,8 +470,7 @@ async function submitCutover() {
   await refreshMigration(true)
 }
 
-const fmtDate = (iso: string | null | undefined) =>
-  iso ? new Date(iso).toLocaleString(locale.value) : '—'
+const fmtDate = (iso: string | null | undefined) => (iso ? formatDate(iso) : '—')
 const stateLabel = (state: ContainerMigration['state']) => t(`containerMigration.state.${state}`)
 </script>
 
@@ -552,13 +552,17 @@ const stateLabel = (state: ContainerMigration['state']) => t(`containerMigration
           </div>
           <div class="muted" style="font-size: 12px; margin-top: 4px">
             {{
-              t('containerMigration.timestamps', {
-                created: fmtDate(migration.createdAt),
-                updated: fmtDate(migration.updatedAt),
-              })
-            }}<template v-if="migration.terminalAt">{{
-              t('containerMigration.terminalAt', { at: fmtDate(migration.terminalAt) })
-            }}</template>
+              t(
+                migration.terminalAt
+                  ? 'containerMigration.timestampsWithTerminal'
+                  : 'containerMigration.timestamps',
+                {
+                  created: fmtDate(migration.createdAt),
+                  updated: fmtDate(migration.updatedAt),
+                  at: migration.terminalAt ? fmtDate(migration.terminalAt) : '',
+                }
+              )
+            }}
           </div>
         </div>
         <div style="display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap">

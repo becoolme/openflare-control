@@ -291,13 +291,9 @@ watch([team, selected], () => {
           <UiButton variant="secondary" :disabled="busy" @click="pendingChange = null">{{
             t('common.cancel')
           }}</UiButton>
-          <UiButton
-            variant="primary"
-            style="background: var(--err)"
-            :disabled="busy"
-            @click="confirmChange"
-            >{{ pendingChangeCopy.confirm }}</UiButton
-          >
+          <UiButton variant="danger" :disabled="busy" @click="confirmChange">{{
+            pendingChangeCopy.confirm
+          }}</UiButton>
         </div>
       </div>
     </UiDialog>

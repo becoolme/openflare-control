@@ -10,7 +10,8 @@
  *
  * Intentional protocol or format literals can be suppressed with an adjacent
  * `i18n-ignore: <reason>` comment on the same or immediately preceding
- * nonblank line. Template counts are compared with the committed per-file
+ * nonblank line; on a variable declaration it covers that constant's nested
+ * technical literals. Counts are compared with the committed per-file
  * baseline and must match it exactly: fix copy or regenerate the baseline
  * after a reduction, never raise a count or add a new-file entry.
  *
@@ -21,11 +22,20 @@
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createRequire } from 'node:module'
+
+const require = createRequire(import.meta.url)
+let tsModule
+/** Load the parser only for utility scans; Vue-only lint-staged runs stay cheap. */
+function ts() {
+  tsModule ??= require('typescript')
+  return tsModule
+}
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolve(SCRIPT_DIR, '..')
 const DEFAULT_BASELINE = join(SCRIPT_DIR, 'console-i18n-baseline.json')
-const KINDS = ['template']
+const KINDS = ['template', 'utility']
 const VISIBLE_ATTRS = ['aria-label', 'placeholder', 'title', 'alt', 'label']
 const IGNORE_RE = /i18n-ignore\s*:\s*\S/
 const WORD = "[A-Za-z]+(?:['’-][A-Za-z]+)*"
@@ -63,12 +73,13 @@ function parseArgs(argv) {
 }
 
 function usage() {
-  console.log(`Usage: node scripts/check-console-i18n.mjs [--write] [--root DIR] [--baseline FILE] [vue-files...]
+  console.log(`Usage: node scripts/check-console-i18n.mjs [--write] [--root DIR] [--baseline FILE] [source-files...]
 
-Without file arguments, scan every apps/console/app/**/*.vue file, enforce
-the complete baseline, and scan every Vue/TypeScript source for browser-native
-dialogs. lint-staged passes changed Vue files as positional arguments; those
-files are checked against their own baseline entries only.`)
+Without file arguments, scan every apps/console/app/**/*.vue file and every
+apps/console/app/utils/**/*.ts file, enforce the complete baseline, and scan
+every Vue/TypeScript source for browser-native dialogs. lint-staged passes
+changed files as positional arguments; those files are checked against their
+own baseline entries only.`)
 }
 
 function extractTemplate(source) {
@@ -388,6 +399,98 @@ export function scanVueSource(source) {
   return findings.sort((a, b) => a.sortIndex - b.sortIndex)
 }
 
+function isNonCopyStringPosition(node) {
+  const parent = node.parent
+  if (!parent) return false
+  if (
+    (ts().isImportDeclaration(parent) || ts().isExportDeclaration(parent)) &&
+    parent.moduleSpecifier === node
+  )
+    return true
+  if (ts().isExternalModuleReference(parent) && parent.expression === node) return true
+  if (
+    (ts().isPropertyAssignment(parent) ||
+      ts().isPropertySignature(parent) ||
+      ts().isPropertyDeclaration(parent) ||
+      ts().isEnumMember(parent)) &&
+    parent.name === node
+  )
+    return true
+  if (ts().isComputedPropertyName(parent)) return true
+  if (ts().isLiteralTypeNode(parent)) return true
+  return false
+}
+
+function templateExpressionText(node) {
+  let text = node.head.text
+  for (const span of node.templateSpans) text += ` ${span.literal.text}`
+  return text
+}
+
+/** Syntax payloads rather than prose: markup/SVG fragments, SQL and shell or
+ * source snippets are not translatable copy even when they contain words. */
+function technicalLiteral(value) {
+  const normalized = value.trim()
+  if (/<\/?[a-z][^>]*>/i.test(normalized)) return true
+  if (/^(?:INSERT|SELECT|UPDATE|DELETE|CREATE|PRAGMA)\b/.test(normalized)) return true
+  if (/^(?:curl\s|import\s*[{a-zA-Z])/i.test(normalized)) return true
+  if (/^-{5}(?:BEGIN|END) [A-Z ]+-{5}$/.test(normalized)) return true
+  return false
+}
+
+/**
+ * Literal copy in utility modules. TypeScript's parser keeps comments,
+ * type-only literals, import paths and object keys out of the findings; the
+ * same two-word sentence shape as the template scanner keeps technical
+ * tokens exempt. Intentional protocol or documentation strings can carry an
+ * adjacent i18n-ignore reason, either at the literal or on the enclosing
+ * variable declaration for a constant table of technical values.
+ */
+function hasUtilityIgnore(source, node, sourceFile) {
+  if (hasAdjacentIgnore(source, node.getStart(sourceFile))) return true
+  let current = node.parent
+  while (current) {
+    if (ts().isVariableStatement(current))
+      return hasAdjacentIgnore(source, current.getStart(sourceFile))
+    if (ts().isFunctionLike(current)) return false
+    current = current.parent
+  }
+  return false
+}
+
+export function scanUtilitySource(source, fileName = 'utility.ts') {
+  const starts = lineStarts(source)
+  const sourceFile = ts().createSourceFile(
+    fileName,
+    source,
+    ts().ScriptTarget.Latest,
+    true,
+    ts().ScriptKind.TS
+  )
+  const findings = []
+  const add = (node, value) => {
+    if (!sentenceLike(value) || technicalLiteral(value)) return
+    const sortIndex = node.getStart(sourceFile)
+    if (hasUtilityIgnore(source, node, sourceFile)) return
+    findings.push({
+      kind: 'utility',
+      sortIndex,
+      line: lineAt(starts, sortIndex),
+      value: `literal "${value.replace(/\s+/g, ' ').trim()}"`,
+    })
+  }
+  const visit = (node) => {
+    if (ts().isStringLiteral(node) && !isNonCopyStringPosition(node)) add(node, node.text)
+    else if (ts().isNoSubstitutionTemplateLiteral(node) && !isNonCopyStringPosition(node))
+      add(node, node.text)
+    else if (ts().isTemplateExpression(node) && !isNonCopyStringPosition(node))
+      add(node, templateExpressionText(node))
+    node.forEachChild(visit)
+  }
+  visit(sourceFile)
+  return findings.sort((a, b) => a.sortIndex - b.sortIndex)
+}
+
 function countByKind(findings) {
   const counts = Object.fromEntries(KINDS.map((kind) => [kind, 0]))
   for (const finding of findings) counts[finding.kind]++
@@ -443,6 +546,24 @@ function vueFiles(dir) {
   return out.sort()
 }
 
+function utilityFiles(appRoot) {
+  const utilsRoot = join(appRoot, 'utils')
+  const out = []
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name)
+      if (entry.isDirectory()) walk(path)
+      else if (entry.isFile() && entry.name.endsWith('.ts')) out.push(path)
+    }
+  }
+  try {
+    walk(utilsRoot)
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+  }
+  return out.sort()
+}
+
 function sourceFiles(dir) {
   const out = []
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -454,13 +575,21 @@ function sourceFiles(dir) {
   return out.sort()
 }
 
+function isUtilityTypeScript(rel) {
+  return rel.startsWith('utils/') && rel.endsWith('.ts')
+}
+
 function scanFiles(files, appRoot) {
   const results = new Map()
   for (const file of files) {
     const rel = relative(appRoot, file).split(sep).join('/')
     if (rel.startsWith('locales/')) continue
     const source = readFileSync(file, 'utf8')
-    const findings = scanVueSource(source)
+    const findings = file.endsWith('.vue')
+      ? scanVueSource(source)
+      : isUtilityTypeScript(rel)
+        ? scanUtilitySource(source, rel)
+        : []
     results.set(rel, {
       file,
       findings,
@@ -473,12 +602,12 @@ function scanFiles(files, appRoot) {
 function writeBaseline(path, results) {
   const entries = {}
   for (const [rel, result] of [...results.entries()].sort(([a], [b]) => a.localeCompare(b))) {
-    if (result.counts.template) entries[rel] = result.counts
+    if (KINDS.some((kind) => result.counts[kind])) entries[rel] = result.counts
   }
   const body = {
     schemaVersion: 1,
     purpose:
-      'Shrink-only console localization baseline. Counts are per file: template is raw user-visible template copy. Do not add entries or raise counts. When copy is migrated or intentionally exempted with an adjacent i18n-ignore reason, regenerate this file with `node scripts/check-console-i18n.mjs --write`. Files absent here have zero tolerance. Browser-native confirm/alert/prompt calls are forbidden outright and are not baselined.',
+      'Shrink-only console localization baseline. Counts are per file: template is raw user-visible template copy and utility is raw user-visible copy in apps/console/app/utils TypeScript modules. Do not add entries or raise counts. When copy is migrated or intentionally exempted with an adjacent or declaration-level i18n-ignore reason, regenerate this file with `node scripts/check-console-i18n.mjs --write`. Files absent here have zero tolerance. Browser-native confirm/alert/prompt calls are forbidden outright and are not baselined.',
     files: entries,
   }
   writeFileSync(path, `${JSON.stringify(body, null, 2)}\n`)
@@ -499,6 +628,64 @@ function scanBrowserDialogs(files, appRoot) {
     }
   }
   return calls
+}
+
+const CHINESE_CATALOGS = ['zh-CN.ts', 'zh-TW.ts']
+const LOCALE_GLOSSARY_BANS = [
+  { term: 'cell', pattern: /\bcell\b/i },
+  { term: 'plane', pattern: /\bplane\b/i },
+  { term: 'node', pattern: /\bnode\b/i },
+  { term: '\u670d\u52a1\u5668', pattern: /\u670d\u52a1\u5668/ },
+  { term: '\u4f3a\u670d\u5668', pattern: /\u4f3a\u670d\u5668/ },
+  { term: '\u8282\u70b9', pattern: /\u8282\u70b9/ },
+  { term: '\u7bc0\u9ede', pattern: /\u7bc0\u9ede/ },
+  { term: '\u5de5\u4f5c\u533a', pattern: /\u5de5\u4f5c\u533a/ },
+  { term: '\u5de5\u4f5c\u5340', pattern: /\u5de5\u4f5c\u5340/ },
+]
+
+function localeEntries(source) {
+  const entries = []
+  const re =
+    /(^|\n)[ \t]*(?:'([^'\n]+)'|"([^"\n]+)")[ \t]*:[ \t]*(?:\n[ \t]*)?(?:'((?:\\'|\\.|[^'\\])*)'|"((?:\\"|\\.|[^"\\])*)")/g
+  let match
+  while ((match = re.exec(source))) {
+    const line = source.slice(0, match.index + match[1].length).split('\n').length
+    const key = match[2] ?? match[3]
+    const value = (match[4] ?? match[5]).replace(/\\'/g, "'").replace(/\\"/g, '"')
+    entries.push({ key, value, line })
+  }
+  return entries
+}
+
+function scanLocaleTerms(root) {
+  const localesDir = join(root, 'apps/console/app/locales')
+  const findings = []
+  for (const file of CHINESE_CATALOGS) {
+    const path = join(localesDir, file)
+    let source
+    try {
+      source = readFileSync(path, 'utf8')
+    } catch (error) {
+      if (error.code === 'ENOENT') continue
+      throw error
+    }
+    for (const entry of localeEntries(source)) {
+      // Placeholders and product names are technical identifiers, not prose.
+      const prose = entry.value.replace(/\{\w+\}/g, ' ').replace(/\bNode\.js\b/gi, ' ')
+      for (const ban of LOCALE_GLOSSARY_BANS) {
+        if (ban.pattern.test(prose)) {
+          findings.push({
+            file: `apps/console/app/locales/${file}`,
+            line: entry.line,
+            key: entry.key,
+            term: ban.term,
+            value: entry.value,
+          })
+        }
+      }
+    }
+  }
+  return findings
 }
 
 function formatFinding(rel, finding) {
@@ -528,7 +715,7 @@ function compareWithBaseline(results, baselineFiles, fullScan) {
     for (const [rel, expected] of Object.entries(baselineFiles)) {
       const result = results.get(rel)
       if (!result || KINDS.every((kind) => result.counts[kind] < expected[kind])) {
-        if (!result) stale.push(`${rel}: baseline entry has no matching Vue file`)
+        if (!result) stale.push(`${rel}: baseline entry has no matching source file`)
       }
     }
   }
@@ -548,15 +735,38 @@ function main() {
     process.exit(2)
   }
   const appRoot = join(args.root, 'apps/console/app')
+  if (!args.write) {
+    let localeFindings
+    try {
+      localeFindings = scanLocaleTerms(args.root)
+    } catch (error) {
+      console.error(`Could not scan console locale catalogs: ${error.message}`)
+      process.exit(2)
+    }
+    if (localeFindings.length) {
+      console.error('Console locale glossary violations:')
+      for (const finding of localeFindings) {
+        console.error(
+          `  ${finding.file}:${finding.line}: ${finding.key}: banned term ${JSON.stringify(finding.term)} in ${JSON.stringify(finding.value)}`
+        )
+      }
+      console.error('Use the glossary in docs/console-i18n.md for Chinese catalog copy.')
+      process.exit(1)
+    }
+  }
   let files
   if (args.files.length) {
     files = args.files
       .map((file) => resolve(process.cwd(), file))
-      .filter((file) => file.endsWith('.vue'))
-      .filter((file) => !relative(appRoot, file).startsWith('..'))
+      .filter((file) => {
+        if (relative(appRoot, file).startsWith('..')) return false
+        if (file.endsWith('.vue')) return true
+        const rel = relative(appRoot, file).split(sep).join('/')
+        return isUtilityTypeScript(rel)
+      })
   } else {
     try {
-      files = vueFiles(appRoot)
+      files = [...vueFiles(appRoot), ...utilityFiles(appRoot)]
     } catch (error) {
       console.error(`Console source directory not found: ${appRoot}`)
       console.error(String(error))
@@ -574,7 +784,7 @@ function main() {
     }
   }
   if (!files.length) {
-    console.log('Console i18n guard passed: no Vue files to scan.')
+    console.log('Console i18n guard passed: no source files to scan.')
     return
   }
 
@@ -621,8 +831,12 @@ function main() {
       (sum, result) => sum + result.counts.template,
       0
     )
+    const utilityCount = [...results.values()].reduce(
+      (sum, result) => sum + result.counts.utility,
+      0
+    )
     console.log(
-      `Console i18n guard passed: ${results.size} file(s), ${templateCount} baselined template finding(s), 0 browser-native dialog calls.`
+      `Console i18n guard passed: ${results.size} file(s), ${templateCount} baselined template finding(s), ${utilityCount} baselined utility finding(s), 0 browser-native dialog calls.`
     )
     return
   }
@@ -631,7 +845,7 @@ function main() {
     console.error('New hard-coded console copy exceeds the shrink-only i18n baseline:')
     for (const line of comparison.increased) console.error(`  ${line}`)
     for (const [rel, result] of [...results.entries()].sort(([a], [b]) => a.localeCompare(b))) {
-      const expected = baseline.files[rel] ?? { template: 0 }
+      const expected = baseline.files[rel] ?? Object.fromEntries(KINDS.map((kind) => [kind, 0]))
       const show = result.findings.filter((finding) => {
         const matchingBefore = result.findings.filter(
           (other) => other.kind === finding.kind && other.sortIndex <= finding.sortIndex
@@ -640,7 +854,7 @@ function main() {
       })
       for (const finding of show.slice(0, 20)) console.error(`  ${formatFinding(rel, finding)}`)
     }
-    console.error('Move the copy into both locale catalogs or add an adjacent i18n-ignore reason.')
+    console.error('Move the copy into the locale catalogs or add an adjacent i18n-ignore reason.')
   }
   if (comparison.reduced.length || comparison.stale.length) {
     console.error('The console i18n baseline is stale after reductions:')

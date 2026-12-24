@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
+import I18nText from '~/components/I18nText.vue'
 import { paramText } from '~/utils/routeParam'
 import { workerPath } from "~/utils/workerPath"
 import { useI18n } from '~/composables/useI18n'
@@ -13,7 +15,7 @@ definePageMeta({
   nav: 'Workflows',
   crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: 'workflows', to: '/workflows' }, { label: paramText(r.params.name), dynamic: true }],
 })
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const route = useRoute()
 const wfName = computed(() => String((route.params as { name?: string }).name))
 const { activeCell, resolving: cellResolving } = useCellSelection()
@@ -31,7 +33,7 @@ interface WfRow {
 }
 const wf = ref<WfRow | null>(null)
 const notFound = ref(false)
-const loadError = ref<string | null>(null)
+const loadError = ref<unknown>(null)
 const workerRef = computed(() => {
   if (!wf.value) return null
   const [teamId, ...parts] = wf.value.workerId.split(':')
@@ -61,7 +63,7 @@ async function resolveWf() {
     if (request !== lookup) return
     wf.value = null
     notFound.value = false
-    loadError.value = e instanceof Error ? e.message : String(e)
+    loadError.value = e
   }
 }
 watch([activeCell, () => cellResolving?.value], () => { void resolveWf() }, { immediate: true })
@@ -169,7 +171,7 @@ interface CreateOpState {
   status: string
 }
 const createOp = ref<CreateOpState | null>(null)
-const createOpError = ref('')
+const createOpError = ref<unknown>(null)
 const createUnresolved = computed(
   () => createOp.value?.status === 'PENDING' || createOp.value?.status === 'UNKNOWN'
 )
@@ -180,13 +182,10 @@ const createSubmitLabel = computed(() =>
       ? t('workflowDetail.resumeObservation')
       : t('workflowDetail.startInstance')
 )
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
 function markCreateUnknown(error: unknown) {
   if (!createOp.value) return
   createOp.value.status = 'UNKNOWN'
-  createOpError.value = errorMessage(error)
+  createOpError.value = error
 }
 async function finishCreate(op: OpInfo) {
   const tracked = createOp.value
@@ -199,7 +198,7 @@ async function finishCreate(op: OpInfo) {
     createOpen.value = false
     createOp.value = null
     createSeparate.value = false
-    createOpError.value = ''
+    createOpError.value = null
     if (lastCreated.value) inspectId.value = lastCreated.value
     await refreshInstances()
     instanceParams.value = '{}'
@@ -207,15 +206,16 @@ async function finishCreate(op: OpInfo) {
     return
   }
   if (op.status === 'PENDING') {
-    createOpError.value = ''
+    createOpError.value = null
     useToasts().ok(t('workflowDetail.createPending', { id: op.id }))
     return
   }
-  createOpError.value = t('workflowDetail.createFailed', {
+  const failure = t('workflowDetail.createFailed', {
     status: op.status ?? failedWord(),
     error: op.error ?? t('workflowDetail.opDidNotCompleteNoCell'),
   })
-  useToasts().err(createOpError.value)
+  createOpError.value = failure
+  useToasts().err(failure)
 }
 async function observeCreate() {
   const tracked = createOp.value
@@ -233,7 +233,7 @@ async function observeCreate() {
   )
   if (!result) {
     tracked.status = 'UNKNOWN'
-    createOpError.value = action.error.value ?? t('workflowDetail.observationFailed')
+    createOpError.value = action.errorDetail?.value ?? action.error.value ?? t('workflowDetail.observationFailed')
     return
   }
   if (result.unknown) {
@@ -245,7 +245,7 @@ async function observeCreate() {
 }
 function startSeparateCreate() {
   createSeparate.value = true
-  createOpError.value = ''
+  createOpError.value = null
   instanceParamsError.value = ''
 }
 async function submitCreate() {
@@ -278,7 +278,7 @@ async function submitCreate() {
           status: 'PENDING',
         }
         createSeparate.value = false
-        createOpError.value = ''
+        createOpError.value = null
       },
       pollError: markCreateUnknown,
     }
@@ -312,6 +312,35 @@ watch(inspectId, () => { inspecting.value = null })
 
 /* instance action (pause/resume/terminate/restart — engine-defined verbs) */
 const terminateOpen = ref(false)
+const instanceActionConfirm = ref<'pause' | 'restart' | null>(null)
+/* A confirmation belongs to the exact inspected scope that armed it. Editing
+ * the instance id or changing the cell/workflow resolution disarms it rather
+ * than letting one click land on a different target. Terminate already had a
+ * dialog, but the same scope rule applies to it. */
+watch([inspectId, activeCell, wfBase], () => {
+  instanceActionConfirm.value = null
+  terminateOpen.value = false
+})
+const instanceActionConfirmCopy = computed(() => {
+  const verb = instanceActionConfirm.value
+  if (!verb) return null
+  const id = inspecting.value?.id ?? inspectId.value
+  return {
+    title: t(`workflowDetail.${verb}Title`, { id }),
+    body: t(`workflowDetail.${verb}Body`),
+    confirm: t(`workflowDetail.${verb}Confirm`),
+  }
+})
+function requestInstanceAction(verb: 'pause' | 'restart') {
+  if (action.pending.value) return
+  instanceActionConfirm.value = verb
+}
+async function confirmInstanceAction() {
+  const verb = instanceActionConfirm.value
+  if (!verb || action.pending.value) return
+  instanceActionConfirm.value = null
+  await sendAction(verb)
+}
 async function sendAction(verb: string) {
   const id = inspectId.value.trim()
   if (!id || action.pending.value) return
@@ -335,13 +364,18 @@ async function confirmTerminate() {
 <template><div class="wrap pg-workflow" style="display: flex; flex-direction: column; gap: 18px">
     <div v-if="notFound" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('workflowDetail.notFoundTitle') }}</h1>
-      <p class="muted" style="font-size: 13.5px">{{ t('workflowDetail.notFoundBodyBefore') }} <span class="mono">{{ wfName }}</span> {{ t('workflowDetail.notFoundBodyAfter') }}</p>
+      <p class="muted" style="font-size: 13.5px">
+        <I18nText keypath="workflowDetail.notFoundBody">
+          <template #name><span class="mono">{{ wfName }}</span></template>
+        </I18nText>
+      </p>
       <NuxtLink class="lnk" to="/workflows" style="font-size: 13.5px">{{ t('workflowDetail.back') }}</NuxtLink>
     </div>
     <div v-else-if="loadError" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('workflowDetail.loadFailed') }}</h1>
-      <p role="alert" class="muted" style="font-size: 13.5px; color: var(--err)">{{ loadError }}</p>
-      <UiButton variant="secondary" size="sm" @click="resolveWf()">{{ t('common.retry') }}</UiButton>
+      <div style="margin: 0 0 12px">
+        <UiErrorState :error="loadError" :retry="resolveWf" />
+      </div>
       <NuxtLink class="lnk" to="/workflows" style="font-size: 13.5px; margin-left: 12px">{{ t('workflowDetail.back') }}</NuxtLink>
     </div>
     <template v-else-if="wf">
@@ -364,15 +398,14 @@ async function confirmTerminate() {
           <UiButton variant="secondary" size="sm" @click="refreshInstances()"><UiIcon name="redo" :size="12" />{{ t('common.refresh') }}</UiButton>
         </div>
       </div>
-      <div v-if="instancesError" role="alert" style="padding: 14px 16px; color: var(--err); font-size: 13px">
-        {{ t('workflowDetail.instancesLoadFailed', { message: instancesError.message }) }}
-        <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="instancesPending" @click="refreshInstances()">{{ t('common.retry') }}</UiButton>
+      <div v-if="instancesError" style="padding: 14px 16px">
+        <UiErrorState :error="instancesError" :retry="refreshInstances" :title="t('workflowDetail.instancesLoadFailed')" />
       </div>
       <table v-if="recent?.instances?.length" class="tbl">
         <thead><tr><th>{{ t('workflowDetail.instance') }}</th><th style="width: 140px">{{ t('common.status') }}</th><th style="width: 200px">{{ t('workflowDetail.lastSeen') }}</th></tr></thead>
         <tbody><tr v-for="instance in recent.instances" :key="instance.id">
           <td><button type="button" class="row-link wf-inst" :disabled="action.pending.value" :title="t('workflowDetail.inspectTitle', { id: instance.id })" @click="inspectId = instance.id; submitInspect()">{{ instance.id }}</button></td>
-          <td class="sm">{{ instance.status ? statusLabel(instance.status) : t('workflowDetail.unknownStatus') }}</td><td class="sm">{{ new Date(instance.lastSeen).toLocaleString(locale) }}</td>
+          <td class="sm">{{ instance.status ? statusLabel(instance.status) : t('workflowDetail.unknownStatus') }}</td><td class="sm">{{ formatDate(instance.lastSeen) }}</td>
         </tr></tbody>
       </table>
       <p v-else-if="instancesPending" class="pnl-empty" style="padding: 18px 16px">{{ t('workflowDetail.loadingInstances') }}</p>
@@ -384,9 +417,9 @@ async function confirmTerminate() {
         <input v-model="inspectId" :placeholder="t('workflowDetail.instanceIdPlaceholder')" :aria-label="t('workflowDetail.instanceIdAria')" class="mono" style="flex: 1 1 260px; max-width: 420px" :disabled="action.pending.value" @keydown.enter="submitInspect" />
         <UiButton variant="primary" size="sm" :disabled="action.pending.value" @click="submitInspect">{{ action.pending.value ? t('workflowDetail.working') : t('workflowDetail.inspect') }}</UiButton>
         <div v-if="inspecting" class="card-h-acts">
-          <UiButton variant="secondary" size="sm" :disabled="action.pending.value" @click="sendAction('pause')">{{ t('workflowDetail.pause') }}</UiButton>
+          <UiButton variant="secondary" size="sm" :disabled="action.pending.value" @click="requestInstanceAction('pause')">{{ t('workflowDetail.pause') }}</UiButton>
           <UiButton variant="secondary" size="sm" :disabled="action.pending.value" @click="sendAction('resume')">{{ t('workflowDetail.resume') }}</UiButton>
-          <UiButton variant="secondary" size="sm" :disabled="action.pending.value" @click="sendAction('restart')">{{ t('workflowDetail.restart') }}</UiButton>
+          <UiButton variant="secondary" size="sm" :disabled="action.pending.value" @click="requestInstanceAction('restart')">{{ t('workflowDetail.restart') }}</UiButton>
           <UiButton variant="secondary" size="sm" class="danger" :disabled="action.pending.value" @click="terminateOpen = true">{{ t('workflowDetail.terminate') }}</UiButton>
         </div>
       </div>
@@ -417,6 +450,25 @@ async function confirmTerminate() {
       </div>
     </section>
 
+    <UiDialog
+      :open="instanceActionConfirm !== null"
+      :label="t('workflowDetail.instanceActionDialogLabel')"
+      width="440px"
+      alert
+      @close="instanceActionConfirm = null"
+    >
+      <template #title>{{ instanceActionConfirmCopy?.title }}</template>
+      <div class="dlg-body">
+        <p class="muted" style="font-size: 13px; margin: 0">
+          {{ instanceActionConfirmCopy?.body }}
+        </p>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" :disabled="action.pending.value" @click="instanceActionConfirm = null">{{ t('common.cancel') }}</UiButton>
+          <UiButton variant="primary" :disabled="action.pending.value" @click="confirmInstanceAction">{{ action.pending.value ? t('workflowDetail.working') : instanceActionConfirmCopy?.confirm }}</UiButton>
+        </div>
+      </div>
+    </UiDialog>
+
     <UiDialog :open="terminateOpen" :label="t('workflowDetail.terminateDialogLabel')" width="440px" alert @close="terminateOpen = false">
       <template #title>{{ t('workflowDetail.terminateTitle', { id: inspecting?.id ?? inspectId }) }}</template>
       <div class="dlg-body">
@@ -425,7 +477,7 @@ async function confirmTerminate() {
         </p>
         <div class="dlg-acts">
           <UiButton variant="secondary" @click="terminateOpen = false">{{ t('common.cancel') }}</UiButton>
-          <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="confirmTerminate">{{ action.pending.value ? t('workflowDetail.terminating') : t('workflowDetail.terminateConfirm') }}</UiButton>
+          <UiButton variant="danger" :disabled="action.pending.value" @click="confirmTerminate">{{ action.pending.value ? t('workflowDetail.terminating') : t('workflowDetail.terminateConfirm') }}</UiButton>
         </div>
       </div>
     </UiDialog>
@@ -458,7 +510,7 @@ async function confirmTerminate() {
               <a class="lnk" :href="createOp.statusUrl" target="_blank" rel="noopener noreferrer">{{ t('workflowDetail.operationStatus') }}</a>
             </div>
             <p v-if="createSeparate && createOp" class="muted">{{ t('workflowDetail.separateStartNotice') }}</p>
-            <p v-if="createOpError" class="wf-error" role="alert">{{ createOpError }}</p>
+            <UiErrorInline v-if="createOpError" :error="createOpError" />
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" :disabled="action.pending.value" @click="closeCreate">{{ t('common.cancel') }}</UiButton>
               <UiButton v-if="createUnresolved && !createSeparate" variant="secondary" type="button" :disabled="action.pending.value" @click="startSeparateCreate">{{ t('workflowDetail.startSeparate') }}</UiButton>

@@ -143,10 +143,10 @@ describe.skipIf(!run)('workers browser e2e', () => {
     )
 
     const page = await openPage('/workers')
-    const footer = page.getByText(/worker(s)? · page \d+ of \d+/)
+    const footer = page.getByText(/Worker(s)? · page \d+ of \d+/)
     await expect
       .poll(() => footer.textContent())
-      .toBe('24 workers · page 1 of 2 · sorted by recently deployed')
+      .toBe('24 Workers · page 1 of 2 · sorted by recently deployed')
     const rows = page.locator('tbody tr')
     const firstName = () => rows.first().locator('.nm').textContent()
     // recently-deployed sort puts the only deployed worker first
@@ -164,7 +164,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await expect.poll(() => footer.textContent()).toContain('page 1 of 2')
 
     // sort is a dropdown: pick any order directly
-    const sort = page.getByLabel('Sort workers')
+    const sort = page.getByLabel('Sort Workers')
     await sort.selectOption('name')
     await expect.poll(() => footer.textContent()).toContain('sorted by name')
     expect(await firstName()).toBe(main) // "alpha-main" < "w-00"
@@ -175,7 +175,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await sort.selectOption('requests')
     await expect
       .poll(() => footer.textContent())
-      .toBe('24 workers · page 1 of 2 · sorted by requests')
+      .toBe('24 Workers · page 1 of 2 · sorted by requests')
     for (const key of ['errors', 'p99']) await sort.selectOption(key)
     await sort.selectOption('deployed')
     await expect.poll(() => footer.textContent()).toContain('sorted by recently deployed')
@@ -190,17 +190,17 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await seg('Errors').click()
     expect(await seg('Errors').getAttribute('aria-pressed')).toBe('true')
     expect(await seg('All').getAttribute('aria-pressed')).toBe('false')
-    await expect.poll(() => footer.textContent()).toContain('1 worker · page 1 of 1')
+    await expect.poll(() => footer.textContent()).toContain('1 Worker · page 1 of 1')
     expect(await rows.locator('.nm').allTextContents()).toEqual(['w-00'])
-    expect(await rows.first().textContent()).toContain('FAILED')
+    expect(await rows.first().textContent()).toContain('Failed')
 
     await seg('Other').click()
     await expect.poll(() => rows.locator('.nm').allTextContents()).toEqual(['w-01', 'w-02'])
     await seg('Active').click()
-    await expect.poll(() => footer.textContent()).toContain('21 workers · page 1 of 2')
+    await expect.poll(() => footer.textContent()).toContain('21 Workers · page 1 of 2')
     expect(await rows.locator('.nm').allTextContents()).not.toContain('w-00')
     await seg('All').click()
-    await expect.poll(() => footer.textContent()).toContain('24 workers')
+    await expect.poll(() => footer.textContent()).toContain('24 Workers')
     await page.context().close()
   }, 90_000)
 
@@ -214,7 +214,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     expect(await menu.getByRole('menuitem').allTextContents()).toEqual([
       'Open details',
       'Copy URL',
-      'Delete worker',
+      'Delete Worker',
     ])
     // The menu is teleported outside `.app`; its items must not be underlined.
     expect(
@@ -237,18 +237,18 @@ describe.skipIf(!run)('workers browser e2e', () => {
 
   it('list: create dialog validates the name, cancels, and creates from a template card', async () => {
     const page = await openPage('/workers')
-    await page.getByRole('button', { name: 'Create worker', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: 'Create worker' })
+    await page.getByRole('button', { name: 'Create Worker', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Create Worker' })
     await dialog.getByPlaceholder('my-worker').fill('Bad_Name')
     await dialog.getByRole('button', { name: 'Create and deploy' }).click()
-    await dialog.getByRole('alert').filter({ hasText: 'Invalid worker name.' }).waitFor()
+    await dialog.getByRole('alert').filter({ hasText: 'Invalid Worker name.' }).waitFor()
     expect(await dialog.getByPlaceholder('my-worker').getAttribute('aria-invalid')).toBe('true')
     expect((await detail('Bad_Name')).status).toBe(404)
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
     await dialog.waitFor({ state: 'detached' })
 
     // reopening resets the form
-    await page.getByRole('button', { name: 'Create worker', exact: true }).click()
+    await page.getByRole('button', { name: 'Create Worker', exact: true }).click()
     expect(await dialog.getByPlaceholder('my-worker').inputValue()).toBe('')
     expect(await dialog.getByRole('alert').count()).toBe(0)
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
@@ -299,7 +299,8 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await expect
       .poll(
         async () =>
-          (await bareCron.isDisabled()) && (await bareCron.innerText()).includes('lacks cron')
+          (await bareCron.isDisabled()) &&
+          (await bareCron.innerText()).includes('Not available on this cell')
       )
       .toBe(true)
     await expect.poll(() => bare.getByRole('button', { name: /^KV \+ D1/ }).isDisabled()).toBe(true)
@@ -316,23 +317,20 @@ describe.skipIf(!run)('workers browser e2e', () => {
     const card = page.getByRole('button', { name: /^Container/ })
     await card.waitFor()
     expect(await card.isDisabled()).toBe(false)
-    const cron = page.getByRole('button', { name: /^Cron job/ })
-    expect(await cron.isDisabled()).toBe(true)
-    expect(await cron.innerText()).toContain('lacks cron')
-    const analytics = page.getByRole('button', { name: /^Analytics Engine/ })
-    expect(await analytics.isDisabled()).toBe(true)
-    expect(await analytics.innerText()).toContain('lacks analyticsEngine')
-    const r2 = page.getByRole('button', { name: /^R2 object storage/ })
-    expect(await r2.isDisabled()).toBe(true)
-    expect(await r2.innerText()).toContain('lacks r2')
-    const workflow = page.getByRole('button', { name: /^Workflow/ })
-    expect(await workflow.isDisabled()).toBe(true)
-    expect(await workflow.innerText()).toContain('lacks workflows')
-    const queue = page.getByRole('button', { name: /^Queue/ })
-    expect(await queue.isDisabled()).toBe(true)
-    expect(await queue.innerText()).toContain('lacks d1, queue')
+    for (const name of [
+      /^Cron job/,
+      /^Analytics Engine/,
+      /^R2 object storage/,
+      /^Workflow/,
+      /^Queue/,
+    ]) {
+      const gated = page.getByRole('button', { name })
+      expect(await gated.isDisabled()).toBe(true)
+      expect(await gated.innerText()).toContain('Not available on this cell')
+    }
+    expect(await page.locator('[data-operator-docs-link]').count()).toBeGreaterThan(0)
     await card.click()
-    const dialog = page.getByRole('dialog', { name: 'Create worker' })
+    const dialog = page.getByRole('dialog', { name: 'Create Worker' })
     expect(await dialog.getByLabel('Source', { exact: true }).inputValue()).toBe('container')
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
     await dialog.waitFor({ state: 'detached' })
@@ -350,11 +348,11 @@ describe.skipIf(!run)('workers browser e2e', () => {
         body: JSON.stringify({ error: { message: 'installations exploded' } }),
       })
     })
-    await page.getByRole('button', { name: 'Create worker', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: 'Create worker' })
+    await page.getByRole('button', { name: 'Create Worker', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Create Worker' })
     await dialog.getByLabel('Source', { exact: true }).selectOption('git')
-    const alert = dialog.getByRole('alert')
-    await alert.filter({ hasText: 'installations exploded' }).waitFor()
+    const alert = dialog.getByRole('alert').filter({ hasText: 'installations exploded' })
+    await alert.waitFor()
     expect(await dialog.getByRole('button', { name: 'Create and queue build' }).isDisabled()).toBe(
       true
     )
@@ -425,9 +423,9 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await page.goto(`/workers/no-such-worker?team=${team}`, { waitUntil: 'domcontentloaded' })
     await page.getByRole('heading', { name: 'Worker not found' }).waitFor()
     expect(await page.locator('main').textContent()).toContain(
-      'No worker named no-such-worker exists'
+      'No Worker named no-such-worker exists'
     )
-    await page.getByRole('link', { name: '← Back to workers' }).click()
+    await page.getByRole('link', { name: '← Back to Workers' }).click()
     await page.waitForURL('**/workers')
     await page.context().close()
   }, 60_000)
@@ -439,7 +437,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     const before = (await activeVersion(name)).worker.activeVersionId
     const page = await openPage(`/workers/${name}?team=${team}`)
     await page.getByRole('button', { name: 'Deploy', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: 'Deploy worker' })
+    const dialog = page.getByRole('dialog', { name: 'Deploy Worker' })
     const editor = dialog.locator('textarea.mono:not(.inp)')
     await expect.poll(() => editor.inputValue()).toContain('"v1"')
     await editor.fill(
@@ -517,17 +515,16 @@ describe.skipIf(!run)('workers browser e2e', () => {
     const versionsBefore = (await activeVersion(name)).versions.length
     const page = await openPage(`/workers/${name}?team=${team}`)
     await page.getByRole('button', { name: 'Deploy', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: 'Deploy worker' })
+    const dialog = page.getByRole('dialog', { name: 'Deploy Worker' })
     const editor = dialog.locator('textarea.mono:not(.inp)')
     await expect.poll(() => editor.inputValue()).toContain('"v1"')
-    const error = dialog.locator('p[style*="var(--err)"]')
+    const error = dialog.locator('[data-deploy-error]')
+    const errorLength = async () => ((await error.textContent().catch(() => '')) ?? '').length
 
     // empty ES module source: the plane rejects it, the dialog stays open
     await editor.fill('')
     await dialog.getByRole('button', { name: 'Save and deploy', exact: true }).click()
-    await expect
-      .poll(async () => ((await error.textContent().catch(() => '')) ?? '').length)
-      .toBeGreaterThan(0)
+    await expect.poll(errorLength).toBeGreaterThan(0)
     expect(await dialog.isVisible()).toBe(true)
 
     // fix main.js, but add an invalid (empty) JS module → also rejected
@@ -540,9 +537,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
       .poll(() => dialog.getByLabel('Module', { exact: true }).inputValue())
       .toBe('empty.js')
     await dialog.getByRole('button', { name: 'Save and deploy', exact: true }).click()
-    await expect
-      .poll(async () => ((await error.textContent().catch(() => '')) ?? '').length)
-      .toBeGreaterThan(0)
+    await expect.poll(errorLength).toBeGreaterThan(0)
     // client-side module path validation
     await mods.getByLabel('Module path').fill('../escape.js')
     await mods.getByRole('button', { name: 'Add module' }).click()
@@ -592,7 +587,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await setCaps({ jsonBindings: false })
     const page = await openPage(`/workers/${name}?team=${team}`, jsonCell)
     await page.getByRole('button', { name: 'Deploy', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: 'Deploy worker' })
+    const dialog = page.getByRole('dialog', { name: 'Deploy Worker' })
     await dialog
       .getByText('This cell supports saving JSON variables as a candidate only.')
       .waitFor()
@@ -614,7 +609,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await createWorker(name)
     const page = await openPage(`/workers/${name}?team=${team}`)
     expect(await page.getByRole('button', { name: 'More', exact: true }).count()).toBe(0)
-    const directDelete = page.getByRole('button', { name: 'Delete worker', exact: true })
+    const directDelete = page.getByRole('button', { name: 'Delete Worker', exact: true })
     await directDelete.click()
     const confirm = page.getByRole('alertdialog', { name: `Delete ${name}?` })
     await confirm.getByText(`Delete ${name}?`).waitFor()
@@ -623,7 +618,8 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await confirm.waitFor({ state: 'detached' })
     expect((await detail(name)).status).toBe(200)
     await directDelete.click()
-    await confirm.getByRole('button', { name: 'Delete worker' }).click()
+    await confirm.getByLabel(`Confirm ${name}`).fill(name)
+    await confirm.getByRole('button', { name: 'Delete Worker' }).click()
     await page.waitForURL((u) => u.pathname === '/workers')
     await expect.poll(async () => (await detail(name)).status).toBe(404)
     await page.getByRole('heading', { name: 'Workers', level: 1 }).waitFor()
@@ -654,6 +650,45 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await git.getByText('Not configured').waitFor()
     await git.getByRole('link', { name: 'manage →' }).click()
     await page.waitForURL(`**/workers/${main}/settings?team=${team}`)
+    await page.context().close()
+  }, 60_000)
+
+  it('overview: shows and edits Worker labels', async () => {
+    const name = 'label-w'
+    await createWorker(name)
+    const page = await openPage(`/workers/${name}?team=${team}`)
+    const section = page.locator('[data-test="worker-labels"]')
+    await section.getByText('No labels on this Worker yet.').waitFor()
+
+    await section.getByRole('button', { name: 'Edit', exact: true }).click()
+    await section.getByRole('button', { name: 'Add label', exact: true }).click()
+    await section.getByLabel('Label key').fill('env')
+    await section.getByLabel('Label value').fill('prod')
+    const saved = page.waitForResponse(
+      (r) => r.url().includes('/labels') && r.request().method() === 'PATCH',
+      { timeout: 15_000 }
+    )
+    await section.getByRole('button', { name: 'Save', exact: true }).click()
+    expect((await saved).status()).toBe(200)
+    await section.getByText('env=prod', { exact: true }).waitFor()
+    const afterSet = await detail(name)
+    expect(
+      (afterSet.body.data as { worker: { labels: Record<string, string> } }).worker.labels
+    ).toEqual({ env: 'prod' })
+
+    await section.getByRole('button', { name: 'Edit', exact: true }).click()
+    await section.getByRole('button', { name: 'Remove label', exact: true }).click()
+    const removed = page.waitForResponse(
+      (r) => r.url().includes('/labels') && r.request().method() === 'PATCH',
+      { timeout: 15_000 }
+    )
+    await section.getByRole('button', { name: 'Save', exact: true }).click()
+    expect((await removed).status()).toBe(200)
+    await section.getByText('No labels on this Worker yet.').waitFor()
+    const afterRemove = await detail(name)
+    expect(
+      (afterRemove.body.data as { worker: { labels: Record<string, string> } }).worker.labels
+    ).toEqual({})
     await page.context().close()
   }, 60_000)
 
@@ -746,11 +781,15 @@ describe.skipIf(!run)('workers browser e2e', () => {
     const banner = bannerBox.getByText(/^Rollout rejected/)
     await banner.waitFor()
     await page.getByText('Live on all cells').first().waitFor()
-    // the banner states the cell's reason exactly once, plus the tenant's own
-    // error and what to do next (the inline history may repeat the reason)
-    expect(await bannerBox.getByText('tenant boot failed', { exact: true }).count()).toBe(1)
-    await bannerBox.getByText('ReferenceError: x is not defined').waitFor()
+    // Localized summary first; raw cell and tenant diagnostics stay behind Details.
     await bannerBox.getByText(/^Review the cell-reported error/).waitFor()
+    const rawDetails = bannerBox.locator('details pre')
+    expect(await rawDetails.isVisible()).toBe(false)
+    await bannerBox.locator('details summary').click()
+    await rawDetails.waitFor({ state: 'visible' })
+    expect(await rawDetails.textContent()).toMatch(
+      /tenant boot failed[\s\S]*BOOT[\s\S]*ReferenceError: x is not defined/
+    )
     expect(await bannerBox.isVisible()).toBe(true)
 
     // REJECTED is terminal, so that banner does not poll. A rollout still in
@@ -796,7 +835,10 @@ describe.skipIf(!run)('workers browser e2e', () => {
     const to = diff.getByLabel(/^To\b/)
     expect(await from.inputValue()).toBe(v3)
     expect(await to.inputValue()).toBe(v1)
-    const fieldRows = () => diff.locator('tbody th .vd-key').allTextContents()
+    const fieldRows = () =>
+      diff
+        .locator('tbody th[data-field-key]')
+        .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-field-key') ?? ''))
     await expect.poll(fieldRows).toContain('bundleSha256')
     await to.selectOption(v3)
     await diff.getByText('No configuration or bundle changes').waitFor()
@@ -1141,22 +1183,13 @@ describe.skipIf(!run)('workers browser e2e', () => {
     // the cell executes CRON_RUN ops: five succeeds, hourly's handler throws,
     // and the adhoc expression run succeeds — all through the real op channel.
     fakeCell.on('CRON_RUN', (op) => {
-      if (op.payload.scheduleId === 'hourly')
-        return {
-          status: 'DONE',
-          result: {
-            delivered: true,
-            outcome: 'exception',
-            cron: '0 * * * *',
-            scheduledTime: '2026-12-05T10:23:41.000Z',
-          },
-        }
+      const hourly = op.payload.scheduleId === 'hourly'
       return {
         status: 'DONE',
         result: {
           delivered: true,
-          outcome: 'ok',
-          cron: op.payload.expression ?? '*/5 * * * *',
+          outcome: hourly ? 'exception' : 'ok',
+          cron: hourly ? '0 * * * *' : (op.payload.expression ?? '*/5 * * * *'),
           scheduledTime: '2026-12-05T10:23:41.000Z',
         },
       }
@@ -1168,6 +1201,9 @@ describe.skipIf(!run)('workers browser e2e', () => {
 
       // configured trigger, happy path — feedback lands in the row expansion
       await page.getByRole('button', { name: 'Run five now' }).click()
+      await page.getByText('This runs the handler against production data.').waitFor()
+      expect(fakeCell.seen.filter((o) => o.kind === 'CRON_RUN')).toHaveLength(0)
+      await page.getByRole('button', { name: 'Confirm running five now' }).click()
       await page.getByText('executed — outcome: ok').waitFor()
       const op = await fakeCell.waitFor(
         (o) => o.kind === 'CRON_RUN' && o.payload.scheduleId === 'five'
@@ -1182,11 +1218,13 @@ describe.skipIf(!run)('workers browser e2e', () => {
       // a throwing scheduled() handler is still a delivered trigger — the
       // outcome is reported, not hidden behind a generic success
       await page.getByRole('button', { name: 'Run hourly now' }).click()
+      await page.getByRole('button', { name: 'Confirm running hourly now' }).click()
       await page.getByText('executed — outcome: exception').waitFor()
 
       // adhoc expression run (test-scheduled): payload is the expression only
       await page.getByLabel('Test cron expression').fill('15 3 * * MON-FRI')
       await page.getByRole('button', { name: 'Run expression' }).click()
+      await page.getByRole('button', { name: 'Confirm production run' }).click()
       const adhocOp = await fakeCell.waitFor(
         (o) => o.kind === 'CRON_RUN' && o.payload.expression !== undefined
       )
@@ -1201,6 +1239,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
       const before = fakeCell.seen.filter((o) => o.kind === 'CRON_RUN').length
       await page.getByLabel('Test cron expression').fill('not a cron')
       await page.getByRole('button', { name: 'Run expression' }).click()
+      await page.getByRole('button', { name: 'Confirm production run' }).click()
       await page
         .getByText(/execution failed|Invalid cron expression/)
         .first()
@@ -1225,6 +1264,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     try {
       await page.getByText('1 schedule').waitFor()
       await page.getByRole('button', { name: 'Run five now' }).click()
+      await page.getByRole('button', { name: 'Confirm running five now' }).click()
       // immediate honest feedback: queued, not a fake success
       await page.getByText('trigger queued — waiting for the cell…').waitFor()
       // after the poll budget the still-queued truth replaces it
@@ -1248,6 +1288,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     try {
       await page.getByText('1 schedule').waitFor()
       await page.getByRole('button', { name: 'Run five now' }).click()
+      await page.getByRole('button', { name: 'Confirm running five now' }).click()
       await page.getByText('execution failed — worker.undeployed').waitFor()
 
       // a cell whose runtime predates manual triggers acks 'unknown op kind' —
@@ -1255,6 +1296,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
       fakeCell.on('CRON_RUN', () => ({ status: 'FAILED', error: 'unknown op kind' }))
       await page.getByLabel('Test cron expression').fill('*/5 * * * *')
       await page.getByRole('button', { name: 'Run expression' }).click()
+      await page.getByRole('button', { name: 'Confirm production run' }).click()
       await page
         .getByText(
           'execution failed — this cell’s runtime does not support manual cron triggers yet'
@@ -1311,7 +1353,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
       ],
     })
     const page = await openPage(`/workers/${name}/bindings?team=${team}`)
-    await page.getByText('5 on the active version').waitFor()
+    await page.getByText('5 on this version').waitFor()
     const targets: [string, string, RegExp][] = [
       ['KV', kv.namespace.namespaceId, new RegExp(`/kv/${kv.namespace.namespaceId}$`)],
       ['BUCKET', 'bind-bucket', /\/r2\/bind-bucket\/objects$/],
@@ -1325,7 +1367,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
       await page.waitForURL((u) => dest.test(u.pathname))
       await page.getByRole('main').first().waitFor()
       await page.goBack({ waitUntil: 'domcontentloaded' })
-      await page.getByText('5 on the active version').waitFor()
+      await page.getByText('5 on this version').waitFor()
     }
     await page.context().close()
   }, 90_000)
@@ -1438,7 +1480,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     )
 
     const page = await openPage(`/workers/${name}/bindings?team=${team}`)
-    await page.getByText('6 on the active version').waitFor()
+    await page.getByText('6 on this version').waitFor()
     const row = (binding: string) =>
       page.getByRole('row').filter({ has: page.getByText(binding, { exact: true }) })
     const size = async (binding: string, label: string, title: string) => {

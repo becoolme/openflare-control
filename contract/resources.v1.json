@@ -410,6 +410,7 @@
         "DELETE /api/v1/system/extensions/{id}",
         "DELETE /api/v1/system/extensions/{id}/credentials/{credentialId}",
         "GET /api/internal/extensions/features",
+        "GET /api/v1/extensions/nav",
         "GET /api/v1/system/extensions",
         "GET /api/v1/system/extensions/{id}/credentials",
         "POST /api/internal/extensions/heartbeat",
@@ -950,6 +951,20 @@
       "runtimeSchemas": []
     },
     {
+      "id": "extension-configs",
+      "owner": "extension-configs",
+      "api": [
+        "GET /api/v1/system/extensions/{id}/config/{key}",
+        "PUT /api/v1/system/extensions/{id}/config/{key}",
+        "DELETE /api/v1/system/extensions/{id}/config/{key}",
+        "GET /api/internal/extensions/config"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
       "id": "runtime-settings",
       "owner": "runtime-settings",
       "api": ["GET /api/v1/system/settings", "PUT /api/v1/system/settings"],
@@ -1136,6 +1151,7 @@
         "GET /api/v1/worker-compatibility",
         "GET /api/v1/worker-moves/{moveId}",
         "PATCH /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+        "PATCH /api/v1/workers/{workerId}/labels",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/api-tokens",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-source",
@@ -1244,6 +1260,7 @@
         "workflows"
       ],
       "features": ["features"],
+      "extension-configs": ["extension-configs", "extensions"],
       "integrated-metrics": ["r2", "usage"],
       "r2-public-domains": ["r2"],
       "r2-s3-compatible-api": ["r2"],
@@ -1324,6 +1341,7 @@
       "team-config-typed": ["flagship", "secrets-store", "containers", "domains-tls"],
       "worker-admin-typed": ["workers", "durable-objects", "browser", "workflows", "projects"],
       "worker-version-previews": ["workers", "teams"],
+      "worker-labels": ["workers"],
       "worker-moves": ["workers"],
       "worker-traffic-splits": ["workers"],
       "cli-auth-typed": ["cli-auth"],

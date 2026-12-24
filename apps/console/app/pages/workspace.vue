@@ -93,7 +93,7 @@ function guardWorkerSelection(value: unknown) {
         >
       </div>
     </div>
-    <UiBanner v-if="error" tone="err" icon="warn">{{ error.message }}</UiBanner>
+    <UiErrorState v-if="error" :error="error" :retry="refresh" />
     <UiSkeleton v-else-if="pending && !data" :lines="2" />
     <section v-else-if="!data?.workers.length" class="card pnl">
       <p class="pnl-empty">{{ t('workspace.noWorkers') }}</p>

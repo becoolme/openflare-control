@@ -243,14 +243,38 @@
       "source": "default",
       "reason": "Compose falls back to the same value a fresh install writes."
     },
+    "OPENFLARE_BACKUP_RUNNER_CPUS": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_BACKUP_RUNNER_MEMORY": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_BACKUP_RUNNER_PIDS_LIMIT": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
     "OPENFLARE_BASE_DOMAIN": {
       "source": "required",
       "reason": "Deployment identity written by every supported install; the manifest preflight is the safety net."
+    },
+    "OPENFLARE_BUILD_REGISTRY_CPUS": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
     },
     "OPENFLARE_BUILD_REGISTRY_CREDENTIAL_SECRET_SOURCE": {
       "source": "feature",
       "reason": "Written only when image builds are enabled; enabling them on an existing install goes through reconfigure, which writes it.",
       "enabledBy": "OPENFLARE_ENABLE_BUILDS"
+    },
+    "OPENFLARE_BUILD_REGISTRY_MEMORY": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_BUILD_REGISTRY_PIDS_LIMIT": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
     },
     "OPENFLARE_BUILD_REGISTRY_TLS_CERT_SOURCE": {
       "source": "feature",
@@ -262,10 +286,70 @@
       "reason": "Written only when image builds are enabled; enabling them on an existing install goes through reconfigure, which writes it.",
       "enabledBy": "OPENFLARE_ENABLE_BUILDS"
     },
+    "OPENFLARE_BUILD_REGISTRY_UPSTREAM_CPUS": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_BUILD_REGISTRY_UPSTREAM_MEMORY": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_BUILD_REGISTRY_UPSTREAM_PIDS_LIMIT": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_BUILD_RUNNER_CPUS": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_BUILD_RUNNER_MEMORY": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_BUILD_RUNNER_PIDS_LIMIT": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
     "OPENFLARE_BUILD_RUNNER_TOKEN_SOURCE": {
       "source": "feature",
       "reason": "Written only when image builds are enabled; enabling them on an existing install goes through reconfigure, which writes it.",
       "enabledBy": "OPENFLARE_ENABLE_BUILDS"
+    },
+    "OPENFLARE_CELL_CONTROLLER_CPUS": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_CELL_CONTROLLER_MEMORY": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_CELL_CONTROLLER_PIDS_LIMIT": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_CELL_INIT_CPUS": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_CELL_INIT_MEMORY": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_CELL_INIT_PIDS_LIMIT": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_CELL_ROUTER_CPUS": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_CELL_ROUTER_MEMORY": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_CELL_ROUTER_PIDS_LIMIT": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
     },
     "OPENFLARE_CLOUDFLARE_EDGE_MODE": {
       "source": "required",
@@ -275,9 +359,21 @@
       "source": "required",
       "reason": "Deployment identity written by every supported install; the manifest preflight is the safety net."
     },
+    "OPENFLARE_CONSOLE_CPUS": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
     "OPENFLARE_CONSOLE_HOST": {
       "source": "required",
       "reason": "Deployment identity written by every supported install; the manifest preflight is the safety net."
+    },
+    "OPENFLARE_CONSOLE_MEMORY": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_CONSOLE_PIDS_LIMIT": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
     },
     "OPENFLARE_COSIGN_BIN": {
       "source": "default",
@@ -358,6 +454,18 @@
       "source": "installer",
       "reason": "Installer input name that is translated into the GIT_BUILDER_* / GIT_RUNNER_* runtime key."
     },
+    "OPENFLARE_GIT_RUNNER_CPUS": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_GIT_RUNNER_MEMORY": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_GIT_RUNNER_PIDS_LIMIT": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
     "OPENFLARE_GIT_RUNNER_TOKEN_SOURCE": {
       "source": "required",
       "reason": "Written by every git-deploy install; required only while the gitdeploy profile is active."
@@ -382,9 +490,165 @@
       "source": "installer",
       "reason": "Installer and ofctl bookkeeping, re-derived on every install or reconfigure; no runtime service reads it."
     },
+    "OPENFLARE_OF_CONTAINER_AGENT_CPUS": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_OF_CONTAINER_AGENT_MEMORY": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_OF_CONTAINER_AGENT_PIDS_LIMIT": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_OF_CONTAINER_GATEWAY_CPUS": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_OF_CONTAINER_GATEWAY_MEMORY": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_OF_CONTAINER_GATEWAY_PIDS_LIMIT": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_OF_CONTAINER_RUNNER_CPUS": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_OF_CONTAINER_RUNNER_MEMORY": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_OF_CONTAINER_RUNNER_PIDS_LIMIT": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_OF_HOST_CPUS": {
+      "source": "default",
+      "reason": "Compose falls back to 0 (no limit), the same value a fresh install writes; absent keeps of-host uncapped."
+    },
+    "OPENFLARE_OF_HOST_MEMORY": {
+      "source": "default",
+      "reason": "Compose falls back to 0 (no limit), the same value a fresh install writes; absent keeps of-host uncapped."
+    },
+    "OPENFLARE_OF_HOST_PIDS_LIMIT": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_OF_INGRESS_LOOPBACK_CPUS": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_OF_INGRESS_LOOPBACK_MEMORY": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_OF_INGRESS_LOOPBACK_PIDS_LIMIT": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_OF_PROVIDER_CPUS": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_OF_PROVIDER_MEMORY": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_OF_PROVIDER_PIDS_LIMIT": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_OF_SQL_CPUS": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_OF_SQL_FOLLOWER_CPUS": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_OF_SQL_FOLLOWER_MEMORY": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_OF_SQL_FOLLOWER_PIDS_LIMIT": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_OF_SQL_MEMORY": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_OF_SQL_PIDS_LIMIT": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_OF_TCP_INGRESS_CPUS": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_OF_TCP_INGRESS_MEMORY": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_OF_TCP_INGRESS_PIDS_LIMIT": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_PLANE_CPUS": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_PLANE_LOOPBACK_CPUS": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_PLANE_LOOPBACK_MEMORY": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_PLANE_LOOPBACK_PIDS_LIMIT": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_PLANE_MEMORY": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_PLANE_PIDS_LIMIT": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_POSTGRES_CPUS": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_POSTGRES_MEMORY": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_POSTGRES_PIDS_LIMIT": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
     "OPENFLARE_PUBLIC_IPV4": {
       "source": "installer",
       "reason": "Installer and ofctl bookkeeping, re-derived on every install or reconfigure; no runtime service reads it."
+    },
+    "OPENFLARE_REDIS_CPUS": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_REDIS_MEMORY": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_REDIS_PIDS_LIMIT": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
     },
     "OPENFLARE_REGISTRY": {
       "source": "default",
@@ -402,9 +666,69 @@
       "source": "default",
       "reason": "Release-verification override; absent means the built-in trust root and signature enforcement."
     },
+    "OPENFLARE_SILO_CPUS": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_SILO_INIT_CPUS": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_SILO_INIT_MEMORY": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_SILO_INIT_PIDS_LIMIT": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_SILO_MEMORY": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_SILO_PIDS_LIMIT": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_STORAGE_INIT_CPUS": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_STORAGE_INIT_MEMORY": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_STORAGE_INIT_PIDS_LIMIT": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_TLS_MATERIALIZER_CPUS": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_TLS_MATERIALIZER_MEMORY": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_TLS_MATERIALIZER_PIDS_LIMIT": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_TRAEFIK_CPUS": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
     "OPENFLARE_TRAEFIK_DYNAMIC_DIR": {
       "source": "required",
       "reason": "Deployment identity written by every supported install; the manifest preflight is the safety net."
+    },
+    "OPENFLARE_TRAEFIK_MEMORY": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_TRAEFIK_PIDS_LIMIT": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
     },
     "OPENFLARE_TRAEFIK_STATIC_CONFIG": {
       "source": "required",
@@ -417,6 +741,18 @@
     "OPENFLARE_TRUST_MODE": {
       "source": "default",
       "reason": "Compose falls back to the same value a fresh install writes."
+    },
+    "OPENFLARE_UPDATER_CPUS": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_UPDATER_MEMORY": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_UPDATER_PIDS_LIMIT": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
     },
     "OPENFLARE_UPDATER_TOKEN": {
       "source": "generated",
@@ -437,6 +773,18 @@
     "OPENFLARE_WORKER_BASE_DOMAIN": {
       "source": "required",
       "reason": "Deployment identity written by every supported install; the manifest preflight is the safety net."
+    },
+    "OPENFLARE_WORKER_DNS_CPUS": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_WORKER_DNS_MEMORY": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
+    },
+    "OPENFLARE_WORKER_DNS_PIDS_LIMIT": {
+      "source": "default",
+      "reason": "Compose falls back to the same conservative limit a fresh install writes; absent keeps the default."
     },
     "PLANE_ADMIN_TOKEN": {
       "source": "generated",

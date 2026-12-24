@@ -341,14 +341,14 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     const row = page.locator('tbody tr', { hasText: remoteName })
     await expect
       .poll(() => row.textContent(), { timeout: 15_000 })
-      .toMatch(/Cloudflare R2.*upstream-bucket\/e2e\/ · ready/)
+      .toMatch(/Cloudflare R2.*upstream-bucket\/e2e\/ · Ready/)
     await page.context().close()
   }, 90_000)
 
   it('/r2 row menu: Test connection (probe) and Rotate credentials', async () => {
     const page = await openPage('/r2')
     const row = page.locator('tbody tr', { hasText: remoteName })
-    await expect.poll(() => row.textContent()).toContain('· ready')
+    await expect.poll(() => row.textContent()).toContain('· Ready')
 
     // Probe: the cell now fails → row reports the failed probe honestly
     probeReply = () => ({ status: 'FAILED', error: 'remote unreachable' })
@@ -362,7 +362,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
       .poll(async () => (await bucketRow(remoteName))?.last_probe, { timeout: 15_000 })
       .toBe('failed')
     await page.reload({ waitUntil: 'domcontentloaded' })
-    await expect.poll(() => row.textContent()).toContain('· ready · failed')
+    await expect.poll(() => row.textContent()).toContain('· Ready · Failed')
 
     // Rotate credentials: test-and-rotate probe with write test, then swap
     probeReply = () => ({
@@ -465,10 +465,9 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
 
   it('/r2 Delete (cell default bucket) and Detach (remote-backed bucket)', async () => {
     const page = await openPage('/r2')
-    // Delete
     await rowMenu(page, pubName, 'Delete')
-    const confirm = page.getByRole('alertdialog')
-    await expect.poll(() => confirm.textContent()).toContain(`Delete ${pubName}?`)
+    const confirm = page.getByRole('alertdialog', { name: `Delete ${pubName}?` })
+    await confirm.getByLabel(`Confirm ${pubName}`).fill(pubName)
     await confirm.getByRole('button', { name: 'Delete', exact: true }).click()
     await expect.poll(() => toast(page, 'bucket deletion started').isVisible(), T).toBe(true)
     // The row stays until the cell acks the async purge; the list keeps
@@ -479,12 +478,13 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     // Detach: the remote-backed bucket asks the cell to verify no unfinished
     // uploads before retiring the row.
     await rowMenu(page, remoteName, 'Detach')
-    await expect.poll(() => confirm.textContent()).toContain(`Detach ${remoteName}?`)
-    await expect.poll(() => confirm.textContent()).toContain('keep the remote objects')
-    await confirm.getByRole('button', { name: 'Detach', exact: true }).click()
+    const detach = page.getByRole('alertdialog', { name: `Detach ${remoteName}?` })
+    await expect.poll(() => detach.textContent()).toContain('keep the remote objects')
+    await detach.getByLabel(`Confirm ${remoteName}`).fill(remoteName)
+    await detach.getByRole('button', { name: 'Detach', exact: true }).click()
     await expect.poll(() => toast(page, 'Detach requested').isVisible(), T).toBe(true)
     const row = page.locator('tbody tr', { hasText: remoteName })
-    await expect.poll(() => row.textContent()).toContain('· detaching')
+    await expect.poll(() => row.textContent()).toContain('· Detaching')
     // The plane holds R2_PROXY_DETACH back from the cell for 35s (in-flight
     // grace window). Age the op instead of sleeping through it.
     await h.pool.query(
@@ -939,7 +939,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     const banner = page.locator('[role="alert"]', { hasText: 'Delete outcome unresolved.' })
     await expect
       .poll(() => banner.textContent())
-      .toContain('0 of 3 confirmed deleted; 3 outcome unknown')
+      .toContain('0 of 3 confirmed deleted, 3 outcome unknown')
     await dismissErrorToasts()
 
     // An object recreated under a deleted key must not fall to a stale retry.
@@ -1044,8 +1044,8 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
 
     // delete q2 from the list → DROP op acked by the cell → row removed
     await rowMenu(page, q2, 'Delete')
-    const confirm = page.getByRole('alertdialog')
-    await expect.poll(() => confirm.textContent()).toContain(`Delete ${q2}?`)
+    const confirm = page.getByRole('alertdialog', { name: `Delete ${q2}?` })
+    await confirm.getByLabel(`Confirm ${q2}`).fill(q2)
     await confirm.getByRole('button', { name: 'Delete', exact: true }).click()
     await expect.poll(() => toast(page, 'queue deleted').isVisible(), T).toBe(true)
     await cell.waitFor((o) => o.kind === 'DROP' && o.payload.kind === 'queue')
@@ -1376,8 +1376,8 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
 
     // delete
     await rowMenu(page, hd1, 'Delete')
-    const confirm = page.getByRole('alertdialog')
-    await expect.poll(() => confirm.textContent()).toContain(`Delete ${hd1}?`)
+    const confirm = page.getByRole('alertdialog', { name: `Delete ${hd1}?` })
+    await confirm.getByLabel(`Confirm ${hd1}`).fill(hd1)
     await confirm.getByRole('button', { name: 'Delete', exact: true }).click()
     await expect.poll(() => toast(page, 'config deleted').isVisible(), T).toBe(true)
     await expect.poll(() => row1.count()).toBe(0)
@@ -1536,7 +1536,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     // the delete confirm refuses while versions still bind the config and lists them
     await page.getByRole('button', { name: 'Delete', exact: true }).first().click()
     const delDlg = page.getByRole('alertdialog')
-    await expect.poll(() => delDlg.textContent()).toContain("can't be deleted while")
+    await expect.poll(() => delDlg.textContent()).toContain('cannot be deleted while')
     expect(await delDlg.textContent()).toContain(bw)
     expect(await delDlg.getByRole('button', { name: 'Delete', exact: true }).isDisabled()).toBe(
       true
@@ -1558,7 +1558,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await expect.poll(() => del.locator('h1').first().textContent()).toBe(delme)
     await del.getByRole('button', { name: 'Delete', exact: true }).first().click()
     const confirm = del.getByRole('alertdialog')
-    await expect.poll(() => confirm.textContent()).toContain('No Worker binds this config')
+    await confirm.getByLabel(`Confirm ${delme}`).fill(delme)
     await confirm.getByRole('button', { name: 'Delete', exact: true }).click()
     await expect.poll(() => new URL(del.url()).pathname).toBe('/hyperdrive')
     await expect.poll(() => toast(del, `config ${delme} deleted`).isVisible(), T).toBe(true)

@@ -415,7 +415,10 @@ export type Cell = {
   clusterId: string
   revision: number
   capabilities: Record<string, unknown> | null
+  enrolledAt?: string
   lastPollAt: string | null
+  health: 'healthy' | 'stale' | 'silent'
+  lastHeartbeatAt: string | null
   status?: 'ACTIVE' | 'DRAINING'
   endpoints?: Array<string> | null
   endpointsUpdatedAt?: string | null
@@ -1448,6 +1451,7 @@ export type Extension = {
     }>
     ui?: {
       basePath: string
+      baseUrl?: string
     }
   }
   status: 'healthy' | 'degraded' | 'unhealthy' | 'offline'
@@ -1466,6 +1470,17 @@ export type ExtensionCredential = {
   revoked: boolean
   revokedAt: string | null
   lastUsedAt: string | null
+}
+
+export type ExtensionNav = {
+  id: string
+  displayName: string
+  navItems: Array<{
+    id: string
+    label: string
+    path: string
+    icon?: string
+  }>
 }
 
 export type GitCommitStatus = {
@@ -2426,6 +2441,9 @@ export type Worker = {
   compatibilityDate: string
   statusReason: string | null
   deployedAt: string | null
+  labels: {
+    [key: string]: string
+  }
   pendingTemplate?: WorkerPendingTemplate
 }
 

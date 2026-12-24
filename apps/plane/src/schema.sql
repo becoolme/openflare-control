@@ -3,7 +3,8 @@ create table if not exists plane_cells (
   cell_id text primary key,
   cluster_id text not null unique,
   revision bigint not null default 0 check (revision >= 0),
-  capabilities jsonb
+  capabilities jsonb,
+  created_at timestamptz not null default now()
 );
 
 -- Per-cell pull credentials. The plaintext token is returned exactly once by
@@ -674,6 +675,10 @@ alter table plane_workers add column if not exists vars_revision bigint not null
 -- the snapshot renders. Write-side validation lives in the activation
 -- transaction (sum/unique/membership), atomically with publication.
 alter table plane_workers add column if not exists traffic_split jsonb;
+-- Operator-defined labels on a Worker. Plane-only metadata: never included in
+-- cell snapshots or routing. Validation lives in workerLabels.ts; the default
+-- backfills existing rows on upgrade.
+alter table plane_workers add column if not exists labels jsonb not null default '{}'::jsonb;
 -- The legacy plane_workers_project_environment index is dropped by the
 -- projects block below (names are now unique per environment); never recreate it.
 alter table plane_workers alter column compatibility_date set default '2025-01-01';
@@ -783,6 +788,25 @@ alter table plane_publications add column if not exists scoped_worker_env boolea
 -- plane_publication_assets. Rows written before that side table existed start
 -- false, are extracted once by the post-commit backfill, then never expanded again.
 alter table plane_publications add column if not exists assets_indexed boolean not null default false;
+-- Enrollment time was added after cells already existed. Add it nullable first
+-- so existing rows can be backfilled from evidence instead of the ADD COLUMN
+-- default, then enforce the same shape a fresh install gets.
+alter table plane_cells add column if not exists created_at timestamptz;
+-- Approximate enrollment time for cells that predate this column: the earliest
+-- of the first cell token and the first publication, or now() when no evidence
+-- remains. Only null rows are touched, so re-applying the schema preserves
+-- recorded enrollment times.
+update plane_cells c
+   set created_at = coalesce(
+         least(
+           (select min(t.created_at) from plane_cell_tokens t where t.cell_id = c.cell_id),
+           (select min(p.issued_at) from plane_publications p where p.cell_id = c.cell_id)
+         ),
+         now()
+       )
+ where c.created_at is null;
+alter table plane_cells alter column created_at set default now();
+alter table plane_cells alter column created_at set not null;
 create index if not exists plane_publications_legacy_env on plane_publications (cell_id,revision) where not scoped_worker_env;
 create index if not exists plane_publications_applied on plane_publications (cell_id,revision desc) where ack_status='APPLIED';
 create index if not exists plane_publications_cell_rev on plane_publications (cell_id, revision desc);
@@ -5843,6 +5867,24 @@ create table if not exists plane_runtime_settings (
   name text primary key,
   revision integer not null check (revision > 0),
   payload text not null
+);
+
+-- Opaque per-extension configuration values. `value` is the ASCII enc:v2
+-- envelope stored in bytea so arbitrary plaintext bytes survive without a
+-- UTF-8 round trip; the secret cipher additionally binds the ciphertext to
+-- the composite (extension_id, key) row coordinates. Values are write-only
+-- over the product API: reads expose metadata, never this column.
+create table if not exists plane_extension_configs (
+  extension_id text not null,
+  key text not null,
+  value bytea not null check (substring(value from 1 for 7) = 'enc:v2:'::bytea),
+  size_bytes integer not null check (size_bytes >= 0 and size_bytes <= 65536),
+  sha256 text not null check (sha256 ~ '^[0-9a-f]{64}$'),
+  content_type text not null,
+  revision integer not null check (revision > 0),
+  updated_by text not null,
+  updated_at timestamptz not null default now(),
+  primary key (extension_id, key)
 );
 
 -- Persisted operator overrides for the control-plane feature registry. The

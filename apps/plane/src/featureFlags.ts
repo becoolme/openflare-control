@@ -4,6 +4,7 @@ import {
   extensionFeatureDefinitions,
   resolveFeatureStates,
   resolveTeamFeatureStates,
+  ofExtensionManifestInput,
   type OfExtensionAvailability,
   type OfExtensionFeatureDeclaration,
   type OfExtensionStatus,
@@ -15,7 +16,7 @@ import {
 import type { Pool, PoolClient } from 'pg'
 import { z } from 'zod'
 import { insertAuditEvent, type AuditActorKind } from './audit.js'
-import { EXTENSION_OFFLINE_AFTER_MS, extensionManifestInput } from './admin/extensions.js'
+import { EXTENSION_OFFLINE_AFTER_MS } from './admin/extensions.js'
 import { canManageTeamWithRole, lockedActiveTeamRole } from './teamRoles.js'
 
 export const FEATURE_OVERRIDE_SCOPE = 'instance'
@@ -74,6 +75,7 @@ export const featureImpactSummary = z.strictObject({
     existingDurableObjectClasses: z.number().int().nonnegative().optional(),
     publicR2Buckets: z.number().int().nonnegative().optional(),
     existingD1Databases: z.number().int().nonnegative().optional(),
+    existingExtensions: z.number().int().nonnegative().optional(),
   }),
 })
 export const featureUpdateResult = z.strictObject({
@@ -382,7 +384,7 @@ export class FeatureFlags {
     this.cells = nextCells
     const registered = (extensionRows as Record<string, unknown>[]).flatMap((row) => {
       if (typeof row.id !== 'string') return []
-      const parsed = extensionManifestInput.safeParse(row.manifest)
+      const parsed = ofExtensionManifestInput.safeParse(row.manifest)
       const status = (row.offline === true ? 'offline' : row.status) as OfExtensionStatus
       if (
         status !== 'healthy' &&
@@ -664,6 +666,11 @@ export class FeatureFlags {
         client,
         'select count(*)::int as count from plane_d1_databases where ($1::text is null or team_id=$1)',
         [teamId ?? null]
+      )
+    } else if (featureId === 'extensions') {
+      counts.existingExtensions = await this.count(
+        client,
+        'select count(*)::int as count from plane_extensions'
       )
     }
     return {

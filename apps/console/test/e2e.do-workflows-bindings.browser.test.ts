@@ -256,8 +256,10 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     await expect.poll(() => rows.first().textContent(), T).toContain('Cart')
     expect(await rows.count()).toBe(1)
     await filter.fill('no-such-class')
-    await expect.poll(() => rows.count(), T).toBe(0)
-    await filter.fill('')
+    await expect.poll(() => rows.count(), T).toBe(1)
+    expect(await rows.first().textContent()).toContain('No matches.')
+    await page.locator('tbody').getByRole('button', { name: 'Clear filters' }).click()
+    await expect.poll(() => filter.inputValue(), T).toBe('')
     await expect.poll(() => rows.count(), T).toBe(2)
 
     await rows.filter({ hasText: 'Cart' }).getByRole('link', { name: 'Cart' }).click()
@@ -270,7 +272,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     const page = await openPage(`/durable-objects/Cart?workerId=${encodeURIComponent(shopId)}`)
     await expect.poll(() => page.locator('h1').textContent(), T).toBe('Cart')
     const main = page.locator('.pg-durable-objects')
-    await expect.poll(() => main.textContent(), T).toMatch(/1 worker\(s\) · 0 binding\(s\)/)
+    await expect.poll(() => main.textContent(), T).toMatch(/1 Worker · 0 bindings/)
     const card = (label: string) =>
       main
         .locator('div')
@@ -290,9 +292,9 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     seedResourceSample(cellId, 'do', `${shopId}/Cart`, ms, { instances: 2, storageBytes: 6144 })
     await history.getByRole('button', { name: 'Refresh' }).click()
     // Storage is the default DO metric; Instances is one switch away
-    await expect.poll(() => history.textContent(), T).toMatch(/6\.0 KiB\s*Last sample · [^·]* UTC/)
+    await expect.poll(() => history.textContent(), T).toMatch(/6\.0 KiB\s*Last sample · \d/)
     await history.getByRole('combobox', { name: 'History metric' }).selectOption('instances')
-    await expect.poll(() => history.textContent(), T).toMatch(/\b2\s*Last sample · [^·]* UTC/)
+    await expect.poll(() => history.textContent(), T).toMatch(/\b2\s*Last sample · \d/)
 
     // Worker settings link
     await main.getByRole('link', { name: 'Worker settings' }).click()
@@ -448,6 +450,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     await page.getByRole('menuitem', { name: 'Delete workflow' }).click()
     const confirm = page.getByRole('alertdialog')
     expect(await confirm.textContent()).toContain('Delete temp-flow?')
+    await confirm.getByLabel('Confirm temp-flow').fill('temp-flow')
     await confirm.getByRole('button', { name: 'Delete' }).click()
     await expect.poll(() => rows.count(), T).toBe(1)
     expect(await rows.first().textContent()).toContain('order-flow')
@@ -661,13 +664,18 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
       ['Restart', 'queued'],
       ['Terminate', 'terminated'],
     ] as const) {
+      const actionsBefore = cell.seen.filter((op) => op.kind === 'WF_ACTION').length
       await page.getByRole('button', { name: verb, exact: true }).click()
-      if (verb === 'Terminate') {
-        // terminate confirms in a dialog naming the instance first
-        const term = page.getByRole('alertdialog')
-        await expect.poll(() => term.textContent(), T).toContain('Terminate instance inst-1?')
-        expect(instances.get('inst-1')).toBe('queued')
-        await term.getByRole('button', { name: 'Terminate instance' }).click()
+      if (verb === 'Pause' || verb === 'Restart' || verb === 'Terminate') {
+        // production actions confirm in a dialog naming the instance first
+        const confirm = page.getByRole('alertdialog')
+        await expect.poll(() => confirm.textContent(), T).toContain(`${verb} instance inst-1?`)
+        if (verb === 'Pause')
+          expect(await confirm.textContent()).toContain('A step already in flight can finish')
+        if (verb === 'Restart')
+          expect(await confirm.textContent()).toContain('instead of resuming current progress')
+        expect(cell.seen.filter((op) => op.kind === 'WF_ACTION')).toHaveLength(actionsBefore)
+        await confirm.getByRole('button', { name: `${verb} instance` }).click()
       }
       await expect.poll(() => pre.textContent(), T).toContain(`"status": "${status}"`)
       expect(instances.get('inst-1')).toBe(status)
@@ -825,19 +833,12 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
   }, 60_000)
 
   // ---------------------------------------------------------------- binding resources
-  async function bindingPage() {
+  async function bindingPage(product = 'Vectorize') {
     const page = await openPage('/binding-resources')
     await expect.poll(() => page.locator('h1').textContent(), T).toBe('Binding resources')
-    const card = page
-      .locator('section.card')
-      .filter({ has: page.locator('header h2') })
-      .first()
+    const card = page.locator(`section.binding-section[data-product="${product}"]`)
     return { page, card, rows: card.locator('table.tbl tbody tr') }
   }
-  const tab = (page: Page, name: string) =>
-    page
-      .getByRole('navigation', { name: 'Resource type' })
-      .getByRole('button', { name, exact: true })
 
   it('binding resources: Vectorize add and delete (purged through the cell)', async () => {
     const { page, card, rows } = await bindingPage()
@@ -858,8 +859,9 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     await rows.first().getByRole('button', { name: 'Delete' }).click()
     const confirm = page.getByRole('alertdialog')
     expect(await confirm.textContent()).toContain('Delete embeddings?')
+    await confirm.getByLabel('Confirm embeddings').fill('embeddings')
     await confirm.getByRole('button', { name: 'Delete' }).click()
-    await expect.poll(() => card.getByRole('status').textContent(), T).toMatch(/^DONE · /)
+    await expect.poll(() => card.getByRole('status').textContent(), T).toMatch(/^Done · /)
     await expect.poll(() => card.textContent(), T).toContain('No resources.')
     const purge = await cell.waitFor((op) => op.kind === 'STORAGE_PURGE')
     expect(purge.payload).toMatchObject({
@@ -872,9 +874,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
   }, 60_000)
 
   it('binding resources: K2 add and delete (dropped through the cell)', async () => {
-    const { page, card, rows } = await bindingPage()
-    await tab(page, 'K2').click()
-    await expect.poll(() => card.locator('h2').textContent(), T).toBe('K2')
+    const { page, card, rows } = await bindingPage('K2')
     await expect.poll(() => card.textContent(), T).toContain('No resources.')
     await card.getByRole('button', { name: 'Add' }).click()
     const form = page.locator('form.resource-form')
@@ -898,8 +898,10 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     expect(renamedStream!.stream_id).toBe(stream!.stream_id)
 
     await rows.first().getByRole('button', { name: 'Delete' }).click()
-    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click()
-    await expect.poll(() => card.getByRole('status').textContent(), T).toMatch(/^DONE · /)
+    const k2Confirm = page.getByRole('alertdialog')
+    await k2Confirm.getByLabel('Confirm clicks_renamed').fill('clicks_renamed')
+    await k2Confirm.getByRole('button', { name: 'Delete' }).click()
+    await expect.poll(() => card.getByRole('status').textContent(), T).toMatch(/^Done · /)
     await expect.poll(() => card.textContent(), T).toContain('No resources.')
     const drop = await cell.waitFor(
       (op) => op.kind === 'DROP' && op.resourceKey === stream!.stream_id
@@ -910,16 +912,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
   }, 60_000)
 
   it('binding resources: Flagship Refresh, Edit and Delete', async () => {
-    const { page, card, rows } = await bindingPage()
-    // useLazyAsyncData keeps the previous product's (empty) data while the
-    // flagship fetch is in flight, so 'No resources.' is visible before the
-    // real load lands — wait for the response itself, or an out-of-band row
-    // can arrive inside that first fetch
-    const flagshipLoaded = page.waitForResponse(
-      (r) => r.url().includes('/flagship/apps') && r.request().method() === 'GET' && r.ok()
-    )
-    await tab(page, 'Flagship').click()
-    await flagshipLoaded
+    const { page, card, rows } = await bindingPage('Flagship')
     await expect.poll(() => card.textContent(), T).toContain('No resources.')
     // created out-of-band; only Refresh brings it in
     await rawFetch('PUT', `${teamBase}/flagship/apps/checkout`, { config: { flags: {} } }, {})
@@ -954,7 +947,9 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     expect(JSON.parse(app!.config)).toEqual({ appId: 'checkout', ...config })
 
     await rows.first().getByRole('button', { name: 'Delete' }).click()
-    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click()
+    const flagshipConfirm = page.getByRole('alertdialog')
+    await flagshipConfirm.getByLabel('Confirm checkout').fill('checkout')
+    await flagshipConfirm.getByRole('button', { name: 'Delete' }).click()
     await expect.poll(() => card.textContent(), T).toContain('No resources.')
     expect(await card.getByRole('status').textContent()).toBe('Deleted')
     expect(await q("select 1 from plane_flagship_apps where app_id='checkout'")).toHaveLength(0)
@@ -984,8 +979,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     )
     expect(await storedPlaintext()).toBe('old-secret-value')
 
-    const { page, card, rows } = await bindingPage()
-    await tab(page, 'Secrets Store').click()
+    const { page, card, rows } = await bindingPage('Secrets Store')
     await expect.poll(() => rows.count(), T).toBe(1)
     expect(await rows.first().textContent()).toMatch(/vault \/ API_KEY.*No active references/)
 
@@ -995,7 +989,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     expect(await form.getByLabel('Name').inputValue()).toBe('API_KEY')
     await expect
       .poll(() => form.getByRole('region', { name: 'Worker references' }).textContent(), T)
-      .toContain('No saved or selected worker versions')
+      .toContain('No saved or selected Worker versions')
     const save = form.getByRole('button', { name: 'Save' })
     const value = form.getByLabel('Value')
     // Saving without a secret value is refused on submit: the field is
@@ -1015,8 +1009,10 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     expect(await confirm.textContent()).toContain('Delete API_KEY?')
     await expect
       .poll(() => confirm.getByRole('region', { name: 'Worker references' }).textContent(), T)
-      .toContain('No saved or selected worker versions')
+      .toContain('No saved or selected Worker versions')
     const del = confirm.getByRole('button', { name: 'Delete' })
+    await expect.poll(() => del.isDisabled(), T).toBe(true)
+    await confirm.getByLabel('Confirm API_KEY').fill('API_KEY')
     await expect.poll(() => del.isEnabled(), T).toBe(true)
     await del.click()
     await expect.poll(() => card.textContent(), T).toContain('No resources.')
@@ -1055,7 +1051,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     // d1
     let page = await openPage(`/d1/${d1Name}?tab=metrics`)
     let history = page.getByRole('region', { name: 'Resource history' })
-    await expect.poll(() => history.textContent(), T).toMatch(/12\.0 KiB\s*Last sample · [^·]* UTC/)
+    await expect.poll(() => history.textContent(), T).toMatch(/12\.0 KiB\s*Last sample · \d/)
     const metric = history.getByRole('combobox', { name: 'History metric' })
     expect(await metric.locator('option').allTextContents()).toEqual([
       'Size',
@@ -1065,7 +1061,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
       'Page size',
     ])
     await metric.selectOption('tableCount')
-    await expect.poll(() => history.textContent(), T).toMatch(/\b3\s*Last sample · [^·]* UTC/)
+    await expect.poll(() => history.textContent(), T).toMatch(/\b3\s*Last sample · \d/)
     // a newer sample in the same bucket replaces the older one; Refresh shows it
     seedResourceSample(cellId, 'd1', db!.database_id, ms + 1000, {
       sizeBytes: 16384,
@@ -1075,7 +1071,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
       pageSize: 4096,
     })
     await history.getByRole('button', { name: 'Refresh' }).click()
-    await expect.poll(() => history.textContent(), T).toMatch(/\b4\s*Last sample · [^·]* UTC/)
+    await expect.poll(() => history.textContent(), T).toMatch(/\b4\s*Last sample · \d/)
     await history.getByRole('combobox', { name: 'History period' }).selectOption('1h')
     // 24h = hourly rows; 1h = 5-minute rows
     await expect.poll(() => history.locator('tbody tr').count(), T).toBeLessThan(14)
@@ -1085,9 +1081,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     // workflow (partial sample is labelled)
     page = await openPage(`/workflows/order-flow?workerId=${encodeURIComponent(shopId)}`)
     history = page.getByRole('region', { name: 'Resource history' })
-    await expect
-      .poll(() => history.textContent(), T)
-      .toMatch(/\b5 · partial\s*Last sample · [^·]* UTC/)
+    await expect.poll(() => history.textContent(), T).toMatch(/\b5 · partial\s*Last sample · \d/)
     await history.getByRole('combobox', { name: 'History metric' }).selectOption('storageBytes')
     await expect.poll(() => history.textContent(), T).toMatch(/8\.8 KiB · partial/)
     await page.context().close()
@@ -1102,7 +1096,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     await expect.poll(() => stats.textContent(), T).toMatch(/7 objects\s*·\s*2\.0 KiB/)
     const scan = await cell.waitFor((op) => op.kind === 'R2_STATS')
     expect(scan.payload).toMatchObject({ tenantId: team })
-    await expect.poll(() => history.textContent(), T).toMatch(/\b7\s*Last sample · [^·]* UTC/)
+    await expect.poll(() => history.textContent(), T).toMatch(/\b7\s*Last sample · \d/)
     await history.getByRole('combobox', { name: 'History metric' }).selectOption('sizeBytes')
     await expect.poll(() => history.textContent(), T).toMatch(/2\.0 KiB\s*Last sample/)
     await history.getByRole('button', { name: 'Refresh' }).click()

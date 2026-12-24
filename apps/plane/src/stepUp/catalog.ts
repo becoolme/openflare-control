@@ -25,11 +25,12 @@ import {
   STEP_UP_D1_ROUTE as D1,
   STEP_UP_TEAM_ROUTE as TEAM,
   STEP_UP_WORKER_ROUTE as WORKER,
+  STEP_UP_WORKER_LABELS_ROUTE as WORKER_LABELS,
   type StepUpCatalogEntry,
   type StepUpRisk,
 } from './catalogCommon.js'
 import { DO_CLASS_DESTRUCTIVE_ENTRIES, DO_CLASS_WORKER_ENTRIES } from './catalogDurableObjects.js'
-import { EXTENSION_INSTALLATION_ENTRIES } from './catalogExtensions.js'
+import { EXTENSION_CONFIG_ENTRIES, EXTENSION_INSTALLATION_ENTRIES } from './catalogExtensions.js'
 
 export { STEP_UP_RISKS } from './catalogCommon.js'
 export type { StepUpRisk } from './catalogCommon.js'
@@ -446,6 +447,7 @@ const ENTRIES: Record<StepUpCategory, readonly StepUpCatalogEntry[]> = {
       'Set a secrets-store secret',
       [`PUT ${TEAM}/secrets-store/:storeId/:secretName`],
     ],
+    ...EXTENSION_CONFIG_ENTRIES,
     [
       'secrets_store.secret.delete',
       'medium',
@@ -807,6 +809,7 @@ const ENTRIES: Record<StepUpCategory, readonly StepUpCatalogEntry[]> = {
   workers: [
     ['workers.create', 'low', 'Create a worker', [`POST ${CELL}/workers`]],
     ['workers.update', 'medium', 'Change worker settings', [`PATCH ${WORKER}`]],
+    ['workers.labels.update', 'low', 'Change worker labels', [`PATCH ${WORKER_LABELS}`]],
     ['workers.move', 'high', 'Move a worker to another cell', [`POST ${WORKER}/move`]],
     ['workers.deploy', 'medium', 'Deploy a worker', [`POST ${WORKER}/deploy`]],
     [

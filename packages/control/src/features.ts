@@ -49,7 +49,9 @@ export interface OfFeatureBackgroundJob {
 }
 
 export interface OfFeatureOwnership {
-  /** Keys used by the console side navigation. */
+  /** Keys used by the console side navigation. A key ending in `:*`
+   * owns a dynamic navigation namespace whose concrete entries carry that
+   * prefix (extension manifests, for example). */
   readonly navItems: readonly string[]
   /** Console page templates such as `/apps/:name/deployments`. */
   readonly consoleRoutes: readonly string[]
@@ -704,6 +706,19 @@ export const OF_FEATURE_DEFINITIONS = [
       mcpTools: ['search', 'execute', 'access-request'],
     }),
   },
+  {
+    id: 'extensions',
+    stage: 'stable',
+    default: true,
+    scopes: ['instance'],
+    dependsOn: [],
+    requires: {},
+    owns: owns({
+      navItems: ['Extension:*'],
+      consoleRoutes: ['/ext/:path*'],
+      apiRoutes: ['GET /api/v1/extensions/nav'],
+    }),
+  },
 
   {
     id: 'queues',
@@ -1034,30 +1049,59 @@ export interface ResolveOfTeamFeaturesInput extends ResolveOfFeaturesInput {
 /** Resolve the effective state inside one team. The instance result is the
  * ceiling: instance `off` and `unavailable` pass through unchanged no matter
  * what the team row says. When the instance is on, a team override wins over
- * the registry default. Beta and labs entries cannot default on, so their
- * instance enable is the administrator's opt-in permission and each team
- * still needs its own `true` row before the feature turns on there. */
+ * the registry default. Dependencies are re-resolved inside that ceiling: a
+ * feature whose direct dependency is not on for the team is unavailable with
+ * `dependency_off`. Instance-only dependency nodes have no team override, but
+ * their own dependencies still propagate a team-effective block. Beta and
+ * labs entries cannot default on, so their instance enable is the
+ * administrator's opt-in permission and each team still needs its own `true`
+ * row before the feature turns on there. */
 export function resolveTeamFeatureStates(
   input: ResolveOfTeamFeaturesInput
 ): Record<string, OfFeatureState> {
   const instanceStates = resolveFeatureStates(input)
+  const byId = new Map(input.definitions.map((definition) => [definition.id, definition]))
+  const effectiveStates = new Map<string, OfFeatureState>()
+
+  const resolveOne = (definition: OfFeatureDefinition): OfFeatureState => {
+    const memo = effectiveStates.get(definition.id)
+    if (memo) return memo
+
+    const instance = instanceStates[definition.id]!
+    const teamScoped = definition.scopes.includes('team')
+    const override = teamScoped ? ownEntry(input.teamOverrides, definition.id) : undefined
+    const overridden = teamScoped ? typeof override === 'boolean' : instance.overridden
+    const finish = (state: OfFeatureState): OfFeatureState => {
+      effectiveStates.set(definition.id, state)
+      return state
+    }
+
+    if (instance.status !== 'on') {
+      return finish(teamScoped ? { ...instance, overridden } : instance)
+    }
+
+    const enabled = teamScoped ? (overridden ? override : definition.default) : true
+    const base = { overridden, default: definition.default, stage: definition.stage }
+    if (!enabled) return finish({ ...base, status: 'off' })
+
+    const blockedDependencies = definition.dependsOn.filter((dependency) => {
+      const dependencyDefinition = byId.get(dependency)!
+      return resolveOne(dependencyDefinition).status !== 'on'
+    })
+    if (blockedDependencies.length > 0) {
+      return finish({
+        ...base,
+        status: 'unavailable',
+        reason: { code: 'dependency_off', featureIds: blockedDependencies },
+      })
+    }
+
+    return finish({ ...base, status: 'on' })
+  }
+
   const states: Record<string, OfFeatureState> = {}
   for (const definition of input.definitions) {
-    if (!definition.scopes.includes('team')) continue
-    const instance = instanceStates[definition.id]!
-    const override = ownEntry(input.teamOverrides, definition.id)
-    const overridden = typeof override === 'boolean'
-    if (instance.status !== 'on') {
-      states[definition.id] = { ...instance, overridden }
-      continue
-    }
-    const enabled = overridden ? override : definition.default
-    states[definition.id] = {
-      status: enabled ? 'on' : 'off',
-      overridden,
-      default: definition.default,
-      stage: definition.stage,
-    }
+    if (definition.scopes.includes('team')) states[definition.id] = resolveOne(definition)
   }
   return states
 }

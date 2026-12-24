@@ -7,6 +7,9 @@
  *  plane binary against a database the newer release already migrated.
  */
 
+import { lstat } from 'node:fs/promises'
+import { join } from 'node:path'
+
 /** The plane applies apps/plane/src/schema.sql idempotently at every boot.
  *  Comparing that file between two release tags therefore tells whether the
  *  newer release could have applied DDL that the older release does not know
@@ -164,4 +167,57 @@ export function schemaMigrationRefusalMessage({
     `so the plane applied database migrations after ${toVersion} was running and the older release may not be schema-compatible. ` +
     `Data is never restored automatically: restore ${backup} only into a database of the matching version and repair the deployment manually`
   )
+}
+
+/** Shared schema gate for the automatic rollback after a failed upgrade. It
+ *  refuses on a changed schema or when evidence cannot be gathered, matching
+ *  the operator-triggered path instead of rolling the old plane back blindly. */
+export async function automaticRollbackSchemaGate({
+  git,
+  fromVersion,
+  toVersion,
+  jobId,
+  backupFile = null,
+}) {
+  try {
+    const schema = await planeSchemaChangedBetweenReleases({ git, fromVersion, toVersion })
+    if (!schema.changed) {
+      return {
+        refused: false,
+        logLine: `rollback: plane schema is unchanged between ${toVersion} and ${fromVersion}`,
+      }
+    }
+    return {
+      refused: true,
+      message: schemaMigrationRefusalMessage({
+        fromVersion,
+        toVersion,
+        sourceJobId: jobId,
+        backupFile,
+      }),
+    }
+  } catch (error) {
+    const backup = backupFile
+      ? `The pre-upgrade backup for update job ${jobId} is at ${backupFile}.`
+      : `The pre-upgrade backup for update job ${jobId} is in the updater-state volume.`
+    return {
+      refused: true,
+      message: `${
+        error instanceof Error ? error.message : String(error)
+      }; refusing to roll back without schema evidence. ${backup}`,
+    }
+  }
+}
+
+const STORAGE_INIT_RELATIVE_PATH = join('deploy', 'docker', 'all-in-one', 'storage-init.mjs')
+
+/** Whether the checked-out release ships storage-init (#2000), whose reconcile
+ *  hook accepts the state-group config modes. */
+export async function releaseShipsStorageInit(repo) {
+  try {
+    return (await lstat(join(repo, STORAGE_INIT_RELATIVE_PATH))).isFile()
+  } catch (error) {
+    if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return false
+    throw error
+  }
 }

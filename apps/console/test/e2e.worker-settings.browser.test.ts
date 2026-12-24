@@ -108,7 +108,7 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
 
   async function openDeploy(page: Page): Promise<Locator> {
     await page.getByRole('button', { name: 'Deploy', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: 'Deploy worker' })
+    const dialog = page.getByRole('dialog', { name: 'Deploy Worker' })
     await dialog.locator('summary', { hasText: 'Version settings' }).waitFor()
     return dialog
   }
@@ -546,7 +546,8 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
         .toEqual(['cpu 0', 'cpu 1', 'request ok'])
       expect(new URL(page.url()).searchParams.get('kind')).toBe('outcome')
 
-      // outcome (as a where clause, combined with kind)
+      // outcome (as an advanced where clause, combined with kind)
+      await page.locator('details.logs-advanced summary').click()
       await page.getByLabel('Where clause').fill('outcome = exceededCpu')
       await apply()
       await expect.poll(async () => (await messages()).sort()).toEqual(['cpu 0', 'cpu 1'])

@@ -189,7 +189,7 @@ describe('Worker settings panels', () => {
         ([_, call]) => (call as { method?: string } | undefined)?.method === 'DELETE'
       )
     ).toBe(false)
-    expect(panel.text()).toContain('Unlink this worker from shop/staging?')
+    expect(panel.text()).toContain('Unlink this Worker from shop/staging?')
     await button('Confirm unlink').trigger('click')
     await flushPromises()
     expect(api).toHaveBeenCalledWith(base + '/workers/shop/environment', { method: 'DELETE' })

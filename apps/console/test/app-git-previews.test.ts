@@ -276,7 +276,17 @@ describe('app pull request previews panel', () => {
     expect(active.text()).toContain('active')
     expect(active.get('a').attributes('href')).toBe('https://pr-7--shop.preview.test/')
     expect(active.text()).toContain('pr-7--shop.preview.test')
-    expect(active.text()).toContain('2999-01-01 00:00 UTC')
+    // Expiry renders in the browser's local time zone, formatted for the
+    // active locale — compute the expectation the same way.
+    const expectedExpiry = new Intl.DateTimeFormat('en', {
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      second: '2-digit',
+    }).format(new Date('2999-01-01T00:00:00Z'))
+    expect(active.text()).toContain(expectedExpiry)
     expect(panel.get('tr[data-preview="8"]').text()).toContain('quota blocked')
     expect(panel.get('tr[data-preview="8"]').text()).toContain('App preview quota reached (3/3)')
     const quotaText = panel.get('[data-quota-usage]').text().replace(/\s+/g, ' ')
@@ -284,7 +294,7 @@ describe('app pull request previews panel', () => {
     expect(quotaText).toContain('3 app / 10 total per team')
     const count = panel.get('[data-preview-count]').text().replace(/\s+/g, ' ')
     expect(count).toContain('2 shown · 3 fetched')
-    expect(count).not.toContain('server limit')
+    expect(count).not.toContain('limit is reached')
 
     await panel.get('input[name="showClosed"]').setValue(true)
     expect(panel.findAll('tr[data-preview]')).toHaveLength(3)
@@ -353,7 +363,7 @@ describe('app pull request previews panel', () => {
 
     const count = panel.get('[data-preview-count]').text().replace(/\s+/g, ' ')
     expect(count).toContain('200 shown · 200 fetched')
-    expect(count).toContain('200-preview server limit is reached')
+    expect(count).toContain('200-preview limit is reached')
     expect(count).toContain('older previews may be missing')
   })
 

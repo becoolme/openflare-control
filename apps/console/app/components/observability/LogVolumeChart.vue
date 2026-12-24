@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from '../../composables/useI18n'
+import { formatCount, formatDate, formatNumber, formatUnit } from '../../utils/format'
 import {
   logVolumeAxisMax,
   logVolumeIntervalUnit,
@@ -16,7 +17,7 @@ const props = defineProps<{
   window: LogVolumeWindow | null
   pending: boolean
 }>()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 
 const slots = computed(() => (props.window ? logVolumeSlots(props.buckets, props.window) : []))
 const total = computed(() => slots.value.reduce((sum, slot) => sum + slot.total, 0))
@@ -25,19 +26,14 @@ const axisMax = computed(() => logVolumeAxisMax(Math.max(0, ...slots.value.map((
 const yTicks = computed(() =>
   axisMax.value > 1 ? [axisMax.value, axisMax.value / 2, 0] : [axisMax.value, 0]
 )
-const num = (value: number) => value.toLocaleString(locale.value)
-const compact = (value: number) =>
-  new Intl.NumberFormat(locale.value, { notation: 'compact' }).format(value)
+const num = (value: number) => formatNumber(value)
+const compact = (value: number) => formatCount(value)
 const pct = (value: number) => `${(value / axisMax.value) * 100}%`
 
 const intervalText = computed(() => {
   if (!props.window) return ''
   const [value, unit] = logVolumeIntervalUnit(props.window.intervalMs)
-  return new Intl.NumberFormat(locale.value, {
-    style: 'unit',
-    unit,
-    unitDisplay: 'long',
-  }).format(value)
+  return formatUnit(value, unit, { unitDisplay: 'long' })
 })
 
 /* ---- time labels ---- */
@@ -47,7 +43,7 @@ const multiDay = computed(
   () => new Date(axisStart.value).toDateString() !== new Date(axisEnd.value).toDateString()
 )
 const time = (ms: number, withDate: boolean) =>
-  new Date(ms).toLocaleString(locale.value, {
+  formatDate(ms, {
     ...(withDate ? { month: 'numeric', day: 'numeric' } : {}),
     hour: '2-digit',
     minute: '2-digit',

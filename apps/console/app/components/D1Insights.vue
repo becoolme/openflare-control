@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatNumber } from '~/utils/format'
 /** D1 Query Insights: operator-opted-in, literal-free normalized query shape
  *  aggregation. The pane deliberately distinguishes "disabled", "enabled but
  *  waiting for the signed desired state/data-plane renewal", and "no matching
@@ -38,7 +39,7 @@ interface InsightsResponse {
   queries: InsightRow[]
 }
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const window = ref<'1h' | '24h' | '7d'>('24h')
 const sort = ref<'duration' | 'rows_read' | 'count' | 'rows_written'>('duration')
 const source = ref<'' | Source>('')
@@ -124,7 +125,7 @@ const fmtP99 = (row: InsightRow) => {
   if (row.p99Ms !== null) return fmtMs(row.p99Ms)
   return row.count - row.errors > 0 ? '>5s' : '—'
 }
-const num = (value: number) => value.toLocaleString(locale.value)
+const num = (value: number) => formatNumber(value)
 const ago = (ms: number) => {
   const seconds = Math.max(0, Math.round((Date.now() - ms) / 1000))
   if (seconds < 60) return t('d1db.ago.s', { count: seconds })

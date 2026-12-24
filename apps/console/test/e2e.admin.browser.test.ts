@@ -17,7 +17,7 @@ import { createServer, type IncomingMessage, type Server } from 'node:http'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { chromium, type Browser, type Page } from 'playwright'
-import { api, bootHarness, type Harness, signedInContext } from './harness.js'
+import { api, bootHarness, type Harness, ingestPodReport, signedInContext } from './harness.js'
 
 const run =
   !!process.env.DATABASE_URL && existsSync(join(process.cwd(), '.output/public/index.html'))
@@ -628,9 +628,12 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
 
   // ---------------------------------------------------------------- cells
   it('cells: endpoints save / cancel / clear, drain and activate with confirmation', async () => {
+    ingestPodReport(cell, Date.now(), [])
     const page = await openPage('/cells')
     const row = page.locator('tbody tr', { hasText: cell })
     await expect.poll(() => row.textContent()).toContain('not registered')
+    await expect.poll(() => row.textContent()).toContain('healthy')
+    expect(await row.textContent()).toContain('last report')
     const dialog = page.getByRole('dialog')
     const endpointsRow = async () =>
       (await h.pool.query('select endpoints from plane_cell_endpoints where cell_id=$1', [cell]))
@@ -646,11 +649,12 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     expect(await row.textContent()).toContain('10.8.0.12:8080')
     expect(await endpointsRow()).toEqual(['10.8.0.12:8080', '10.8.0.13:8080'])
 
-    // invalid input keeps the dialog open with the plane's error
+    // invalid input is rejected in the dialog before a mutation request
     await row.getByRole('button', { name: 'Endpoints' }).click()
     await dialog.locator('textarea').fill('http://bad/path')
     await dialog.getByRole('button', { name: 'Save' }).click()
-    await expect.poll(() => dialog.textContent()).toMatch(/Invalid endpoints/)
+    await expect.poll(() => dialog.textContent()).toContain('Line 1 is not a valid endpoint')
+    expect(await endpointsRow()).toEqual(['10.8.0.12:8080', '10.8.0.13:8080'])
 
     // cancel discards the edit
     await dialog.locator('textarea').fill('10.9.9.9:1')
@@ -677,7 +681,7 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     const cellStatus = async () =>
       (await h.pool.query('select status from plane_cells where cell_id=$1', [cell])).rows[0]
         ?.status
-    expect(await row.locator('.st').textContent()).toContain('active')
+    expect(await row.locator('td').nth(1).locator('.st').textContent()).toContain('active')
     await row.getByRole('button', { name: 'Drain' }).click()
     await expect.poll(() => confirm.textContent()).toContain(`Drain ${cell}?`)
     await confirm.getByRole('button', { name: 'Cancel' }).click()
@@ -688,7 +692,9 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     await expect.poll(() => confirm.textContent()).toContain('refuses')
     await confirm.getByRole('button', { name: 'Drain' }).click()
     await expect.poll(() => confirm.count()).toBe(0)
-    await expect.poll(() => row.locator('.st').textContent()).toContain('draining')
+    await expect
+      .poll(() => row.locator('td').nth(1).locator('.st').textContent())
+      .toContain('draining')
     expect(await cellStatus()).toBe('DRAINING')
 
     // ---- activate
@@ -696,7 +702,9 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     await expect.poll(() => confirm.textContent()).toContain(`Activate ${cell}?`)
     await confirm.getByRole('button', { name: 'Activate' }).click()
     await expect.poll(() => confirm.count()).toBe(0)
-    await expect.poll(() => row.locator('.st').textContent()).toContain('active')
+    await expect
+      .poll(() => row.locator('td').nth(1).locator('.st').textContent())
+      .toContain('active')
     expect(await cellStatus()).toBe('ACTIVE')
     await expect.poll(() => row.getByRole('button', { name: 'Drain' }).isVisible()).toBe(true)
     await page.context().close()
@@ -825,6 +833,7 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     const removeDialog = page2.getByRole('alertdialog')
     await expect.poll(() => removeDialog.textContent()).toContain(`offsite-${suffix}`)
     expect((await destDb()).enabled).toBe(true)
+    await removeDialog.getByLabel(`Confirm offsite-${suffix}`).fill(`offsite-${suffix}`)
     await removeDialog.getByRole('button', { name: 'Remove destination' }).click()
     await expect.poll(() => destRow.count()).toBe(0)
     await expect.poll(() => page2.getByText('No offsite destinations').isVisible()).toBe(true)
@@ -1169,7 +1178,7 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     let dlg = page.getByRole('alertdialog', { name: 'Switch edge mode' })
     await expect.poll(() => dlg.textContent()).toContain('Switch edge mode to dns-only?')
     // the dns-only warning copy is the one shown for this direction
-    expect(await dlg.textContent()).toContain("this server's public IP")
+    expect(await dlg.textContent()).toContain("this host's public IP")
     const submit = dlg.getByRole('button', { name: 'Switch edge mode' })
     expect(await submit.isDisabled()).toBe(true)
     await dlg.locator('input').fill('dns')

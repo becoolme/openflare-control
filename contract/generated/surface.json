@@ -212,6 +212,10 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/v1/system/extensions/{id}/config/{key}"
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v1/system/extensions/{id}/credentials/{credentialId}"
     },
     {
@@ -253,6 +257,10 @@
     {
       "method": "DELETE",
       "path": "/api/v1/teams/{teamId}/registry-credentials/{ref}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/internal/extensions/config"
     },
     {
       "method": "GET",
@@ -896,6 +904,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/extensions/nav"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/features"
     },
     {
@@ -1037,6 +1049,10 @@
     {
       "method": "GET",
       "path": "/api/v1/system/extensions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/system/extensions/{id}/config/{key}"
     },
     {
       "method": "GET",
@@ -1257,6 +1273,10 @@
     {
       "method": "PATCH",
       "path": "/api/v1/users/{login}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/workers/{workerId}/labels"
     },
     {
       "method": "POST",
@@ -2089,6 +2109,10 @@
     {
       "method": "PUT",
       "path": "/api/v1/member-api-keys/policy"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/system/extensions/{id}/config/{key}"
     },
     {
       "method": "PUT",
@@ -6720,6 +6744,42 @@
       ]
     },
     {
+      "key": "DELETE /api/v1/system/extensions/{id}/config/{key}",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [
+        {
+          "path": "revision",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^(0|[1-9][0-9]{0,9})$",
+            "check:custom": true
+          }
+        }
+      ],
+      "responseFields": [
+        {
+          "path": "deleted",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [
+              true
+            ]
+          },
+          "values": [
+            true
+          ]
+        }
+      ]
+    },
+    {
       "key": "DELETE /api/v1/system/extensions/{id}/credentials/{credentialId}",
       "typed": true,
       "bodyFields": [],
@@ -9921,6 +9981,39 @@
           "defaulted": false
         },
         {
+          "path": "cells[].enrolledAt",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "cells[].health",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "healthy",
+              "stale",
+              "silent"
+            ]
+          },
+          "values": [
+            "healthy",
+            "stale",
+            "silent"
+          ]
+        },
+        {
+          "path": "cells[].lastHeartbeatAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "cells[].lastPollAt",
           "type": "string",
           "optional": false,
@@ -10042,6 +10135,39 @@
           "path": "endpointsUpdatedAt",
           "type": "string",
           "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "enrolledAt",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "health",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "healthy",
+              "stale",
+              "silent"
+            ]
+          },
+          "values": [
+            "healthy",
+            "stale",
+            "silent"
+          ]
+        },
+        {
+          "path": "lastHeartbeatAt",
+          "type": "string",
+          "optional": false,
           "nullable": true,
           "defaulted": false
         },
@@ -23799,6 +23925,13 @@
           "defaulted": false
         },
         {
+          "path": "worker.labels.*",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "worker.name",
           "type": "string",
           "optional": false,
@@ -29141,6 +29274,20 @@
       "bodyFields": [],
       "queryFields": [
         {
+          "path": "label[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "label[]",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "teamId",
           "type": "string",
           "optional": true,
@@ -29189,6 +29336,13 @@
           "type": "string",
           "optional": false,
           "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "workers[].labels.*",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
           "defaulted": false
         },
         {
@@ -29600,6 +29754,56 @@
         },
         {
           "path": "signingPublicKey",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/extensions/nav",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "extensions[].displayName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "extensions[].id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "extensions[].navItems[].icon",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "extensions[].navItems[].id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "extensions[].navItems[].label",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "extensions[].navItems[].path",
           "type": "string",
           "optional": false,
           "nullable": false,
@@ -30795,7 +30999,22 @@
       "key": "GET /api/v1/identity/workers",
       "typed": true,
       "bodyFields": [],
-      "queryFields": [],
+      "queryFields": [
+        {
+          "path": "label[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "label[]",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ],
       "responseFields": [
         {
           "path": "teams[].role",
@@ -30813,6 +31032,13 @@
         },
         {
           "path": "workers[].cellId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "workers[].labels.*",
           "type": "string",
           "optional": false,
           "nullable": false,
@@ -32081,6 +32307,17 @@
           }
         },
         {
+          "path": "path",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        {
           "path": "q",
           "type": "string",
           "optional": true,
@@ -32315,6 +32552,17 @@
           }
         },
         {
+          "path": "path",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        {
           "path": "q",
           "type": "string",
           "optional": true,
@@ -32545,6 +32793,17 @@
             "minimumInclusive": true,
             "maximum": 1000,
             "maximumInclusive": true
+          }
+        },
+        {
+          "path": "path",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512
           }
         },
         {
@@ -33518,6 +33777,19 @@
           }
         },
         {
+          "path": "extensions[].manifest.ui.baseUrl",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 2048,
+            "stringFormat": "regex",
+            "pattern": "^https?:\\/\\/[^\\s?#]+$"
+          }
+        },
+        {
           "path": "extensions[].registeredAt",
           "type": "string",
           "optional": false,
@@ -33571,6 +33843,88 @@
           "type": "string",
           "optional": false,
           "nullable": true,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/system/extensions/{id}/config/{key}",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "config.contentType",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "config.extensionId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "config.key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "config.revision",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": false
+          }
+        },
+        {
+          "path": "config.sha256",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        {
+          "path": "config.sizeBytes",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true,
+            "maximum": 65536,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "config.updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "config.updatedBy",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
           "defaulted": false
         }
       ]
@@ -33919,6 +34273,19 @@
         },
         {
           "path": "impact.counts.existingDurableObjectClasses",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true
+          }
+        },
+        {
+          "path": "impact.counts.existingExtensions",
           "type": "number",
           "optional": true,
           "nullable": false,
@@ -36202,6 +36569,19 @@
         },
         {
           "path": "impact.counts.existingDurableObjectClasses",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true
+          }
+        },
+        {
+          "path": "impact.counts.existingExtensions",
           "type": "number",
           "optional": true,
           "nullable": false,
@@ -41139,6 +41519,13 @@
           "defaulted": false
         },
         {
+          "path": "worker.labels.*",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "worker.name",
           "type": "string",
           "optional": false,
@@ -43198,6 +43585,220 @@
             "admin",
             "member"
           ]
+        }
+      ]
+    },
+    {
+      "key": "PATCH /api/v1/workers/{workerId}/labels",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "remove[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "remove[]",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "set.*",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "labels.*",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.activeVersionId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "worker.clusterId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.compatibilityDate",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.deployedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "worker.entrypoint",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.environmentName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "worker.labels.*",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.pendingTemplate.attemptId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.pendingTemplate.deploy.body.attemptId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.pendingTemplate.deploy.method",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [
+              "POST"
+            ]
+          },
+          "values": [
+            "POST"
+          ]
+        },
+        {
+          "path": "worker.pendingTemplate.deploy.path",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.pendingTemplate.name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.projectName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "worker.runtime",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "ACTIVE",
+              "PENDING_TEMPLATE",
+              "SUSPENDED",
+              "DELETED"
+            ]
+          },
+          "values": [
+            "ACTIVE",
+            "PENDING_TEMPLATE",
+            "SUSPENDED",
+            "DELETED"
+          ]
+        },
+        {
+          "path": "worker.statusReason",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "worker.teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.trafficSplit[].percentage",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 100,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "worker.trafficSplit[].versionId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "worker.workerId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -74689,6 +75290,13 @@
           "defaulted": false
         },
         {
+          "path": "worker.labels.*",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "worker.name",
           "type": "string",
           "optional": false,
@@ -87326,6 +87934,101 @@
       ]
     },
     {
+      "key": "PUT /api/v1/system/extensions/{id}/config/{key}",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [
+        {
+          "path": "revision",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^(0|[1-9][0-9]{0,9})$",
+            "check:custom": true
+          }
+        }
+      ],
+      "responseFields": [
+        {
+          "path": "config.contentType",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "config.extensionId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "config.key",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "config.revision",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": false
+          }
+        },
+        {
+          "path": "config.sha256",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        {
+          "path": "config.sizeBytes",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true,
+            "maximum": 65536,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "config.updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "config.updatedBy",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
       "key": "PUT /api/v1/system/features/{id}",
       "typed": true,
       "bodyFields": [
@@ -87612,6 +88315,19 @@
         },
         {
           "path": "impact.counts.existingDurableObjectClasses",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true
+          }
+        },
+        {
+          "path": "impact.counts.existingExtensions",
           "type": "number",
           "optional": true,
           "nullable": false,
@@ -88552,6 +89268,19 @@
         },
         {
           "path": "impact.counts.existingDurableObjectClasses",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true
+          }
+        },
+        {
+          "path": "impact.counts.existingExtensions",
           "type": "number",
           "optional": true,
           "nullable": false,

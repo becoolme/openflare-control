@@ -8,10 +8,12 @@
  * sending anything, uploads with progress, starts the build, and renders the
  * build's stage logs while it runs.
  */
+import { onBeforeUnmount, onMounted } from 'vue'
 import GitStageLogs from '~/components/GitStageLogs.vue'
 import AppUploadDropZone from '~/components/AppUploadDropZone.vue'
 import AppBuildDetection from '~/components/AppBuildDetection.vue'
 import { uploadAppBuildContext } from '~/composables/useAppUpload'
+import { statusLabel } from '~/utils/statusLabel'
 import {
   planPackedBuildContext,
   type AppBuildDetectionPreview,
@@ -42,12 +44,13 @@ import {
   type StandaloneContainer,
   type StandaloneDeployment,
 } from '~/utils/standaloneContainers'
-import { formatBytes } from '~/utils/format'
+import { formatBytes, formatTime } from '~/utils/format'
 import { focusControlById, isFieldValidationStatus, serverErrorField } from '~/utils/formValidation'
 import I18nText from '~/components/I18nText.vue'
 import { useI18n } from '~/composables/useI18n'
 
-const { t, locale } = useI18n()
+const { t, plural } = useI18n()
+const { copy } = useCopy()
 
 function oversizeMessage(bytes: number, maxBytes: number): string {
   return buildContextOversizeMessage(bytes, maxBytes, cliCommand.value, t)
@@ -365,9 +368,11 @@ async function pollStatus(): Promise<boolean> {
     if (disposed) return false
     pollFailures++
     const reason = error instanceof Error ? error.message : String(error)
+    const pollFailed = t('appUpload.pollFailed', { reason })
     pollError.value =
-      t('appUpload.pollFailed', { reason }) +
-      (pollFailures > 1 ? ' ' + t('appUpload.pollFailures', { count: pollFailures }) : '')
+      pollFailures > 1
+        ? t('appUpload.pollFailures', { message: pollFailed, count: pollFailures })
+        : pollFailed
     return false
   }
 }
@@ -561,6 +566,23 @@ const secretLabel = computed(
       @files="onFiles"
     />
 
+    <p v-if="!result" class="csf-hint" data-upload-cli-fallback>
+      <I18nText keypath="appUpload.cliHint">
+        <template #command
+          ><span class="mono" data-upload-command>{{ cliCommand }}</span></template
+        >
+      </I18nText>
+      <UiButton
+        variant="secondary"
+        size="sm"
+        type="button"
+        style="margin-left: 8px"
+        data-upload-copy-cli
+        @click="copy(cliCommand)"
+        >{{ t('common.copy') }}</UiButton
+      >
+    </p>
+
     <p v-if="packing" class="muted" data-upload-packing style="font-size: 13px; margin: 0">
       {{ t('appUpload.packing') }}
     </p>
@@ -607,7 +629,7 @@ const secretLabel = computed(
           <I18nText
             v-if="includeSecrets"
             keypath="appUpload.secretsIncluded"
-            :params="{ count: packed.secretFiles.length }"
+            :params="{ secretFiles: plural('appUpload.secretFiles', packed.secretFiles.length) }"
           >
             <template #files
               ><span class="mono">{{ secretLabel }}</span></template
@@ -616,7 +638,7 @@ const secretLabel = computed(
           <I18nText
             v-else
             keypath="appUpload.secretsExcluded"
-            :params="{ count: packed.secretFiles.length }"
+            :params="{ secretFiles: plural('appUpload.secretFiles', packed.secretFiles.length) }"
           >
             <template #files
               ><span class="mono">{{ secretLabel }}</span></template
@@ -759,24 +781,13 @@ const secretLabel = computed(
           }}
         </UiButton>
       </div>
-      <p class="csf-hint">
-        <I18nText keypath="appUpload.cliHint">
-          <template #command
-            ><span class="mono">{{ cliCommand }}</span></template
-          >
-        </I18nText>
-      </p>
     </template>
 
     <section v-if="result" class="aup-result" data-upload-result>
       <div class="aup-result-head">
         <span style="font-weight: 600">{{ result.name }}</span>
-        <UiBadge
-          :tone="result.status === 'ACTIVE' ? 'ok' : result.status === 'FAILED' ? 'err' : 'info'"
-          dot
-          data-upload-status
-        >
-          {{ result.status }}
+        <UiBadge :tone="statusLabel('app', result.status).tone" dot data-upload-status>
+          {{ statusLabel('app', result.status).label }}
         </UiBadge>
         <UiButton variant="secondary" size="sm" :to="result.link" data-upload-open>
           {{ mode === 'create' ? t('appUpload.openApp') : t('appUpload.viewDeployments') }}
@@ -806,7 +817,7 @@ const secretLabel = computed(
         <span>
           {{ pollError }}
           <span v-if="lastPollOkAt" class="muted">{{
-            t('appUpload.lastCheck', { time: new Date(lastPollOkAt).toLocaleTimeString(locale) })
+            t('appUpload.lastCheck', { time: formatTime(lastPollOkAt) })
           }}</span>
         </span>
         <UiButton

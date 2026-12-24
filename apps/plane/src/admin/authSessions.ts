@@ -306,16 +306,15 @@ export async function revokePrincipalSessions(
   return revoked.length
 }
 
-/**
- * `Authorization: Session <token>` branch of the management middleware.
- * Expired, idle-expired and revoked sessions (and member sessions whose
- * member was revoked) are a 401. Mutations also need the console request
- * header — the cookie is ambient in the browser, so the plane re-checks the
- * console's CSRF defense.
- */
-export async function authorizeSession(c: Context, deps: AdminDeps, token: string): Promise<void> {
-  if (!SESSION_TOKEN.test(token))
-    throw new OfControlError(401, 'Session expired or revoked', 'OF_SESSION_INVALID')
+/** Read a syntactically valid, unexpired console session and apply the same
+ * backing-credential liveness rule as the management middleware. The row is
+ * deliberately returned without touching it: callers decide whether this is
+ * request activity (the management middleware) or a one-shot internal lookup. */
+export async function readLiveConsoleSession(
+  deps: AdminDeps,
+  token: string
+): Promise<Record<string, unknown> | null> {
+  if (!SESSION_TOKEN.test(token)) return null
   const idHash = sha256(token)
   const [session] = await rows(
     deps,
@@ -344,8 +343,20 @@ export async function authorizeSession(c: Context, deps: AdminDeps, token: strin
     (session.principal_kind === 'member'
       ? Boolean(session.credential_hash)
       : session.principal_kind === 'admin' && adminSessionLive(deps, session))
-  if (!session || !valid)
-    throw new OfControlError(401, 'Session expired or revoked', 'OF_SESSION_INVALID')
+  return session && valid ? session : null
+}
+
+/**
+ * `Authorization: Session <token>` branch of the management middleware.
+ * Expired, idle-expired and revoked sessions (and member sessions whose
+ * member was revoked) are a 401. Mutations also need the console request
+ * header — the cookie is ambient in the browser, so the plane re-checks the
+ * console's CSRF defense.
+ */
+export async function authorizeSession(c: Context, deps: AdminDeps, token: string): Promise<void> {
+  const session = await readLiveConsoleSession(deps, token)
+  if (!session) throw new OfControlError(401, 'Session expired or revoked', 'OF_SESSION_INVALID')
+  const idHash = String(session.id_hash)
   if (!['GET', 'HEAD'].includes(c.req.method) && c.req.header(CONSOLE_REQUEST_HEADER) !== '1')
     throw new OfControlError(403, 'Missing console request header')
   if (Date.now() - new Date(session.last_seen_at as string).getTime() >= TOUCH_INTERVAL_MS) {

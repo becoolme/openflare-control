@@ -12,8 +12,9 @@ import {
   toCsv,
   unwrapD1Statements,
 } from '../app/utils/d1'
+import { inspectD1SqlSafety } from '../app/utils/d1SqlSafety'
 import { ConsoleApiError } from '../app/composables/useConsoleApi'
-import { translate, type InterpolationParams } from '../app/composables/useI18n'
+import { translate, useI18n, type InterpolationParams } from '../app/composables/useI18n'
 
 const zh = (key: string, params?: InterpolationParams) => translate('zh-CN', key, params)
 
@@ -100,9 +101,14 @@ describe('d1 utils', () => {
       rows: [{ id: 1 }],
       meta: { changes: 1, rows_read: 2, duration: 1.4 },
     }
-    expect(statementSummary(statement, zh)).toBe(
-      '1 \u884c \u00b7 1 \u5904\u53d8\u66f4 \u00b7 \u8bfb\u53d6 2 \u884c \u00b7 1 ms'
-    )
+    useI18n().setLocale('zh-CN')
+    try {
+      expect(statementSummary(statement)).toBe(
+        '1 \u884c \u00b7 1 \u5904\u53d8\u66f4 \u00b7 \u8bfb\u53d6 2 \u884c \u00b7 1 ms'
+      )
+    } finally {
+      useI18n().setLocale('en')
+    }
     expect(opFailure({ status: 'PENDING' }, zh)).toBe(
       '\u67e5\u8be2\u64cd\u4f5c\u4ecd\u5904\u4e8e PENDING \u2014 \u6ca1\u6709\u5df2\u8fde\u63a5\u7684\u5355\u5143\u53ef\u6267\u884c\u5b83'
     )
@@ -110,6 +116,52 @@ describe('d1 utils', () => {
       '\u67e5\u8be2\u64cd\u4f5c\u5728\u5355\u5143\u6536\u5230\u5b83\u4e4b\u524d\u5df2\u8fc7\u671f \u2014 \u672a\u6267\u884c\u4efb\u4f55\u5185\u5bb9\uff1b\u53ef\u91cd\u65b0\u53d1\u9001\u91cd\u8bd5'
     )
     expect(opFailure({ status: 'FAILED', error: 'no such table: t' }, zh)).toBe('no such table: t')
+  })
+})
+
+describe('inspectD1SqlSafety', () => {
+  it('detects destructive statements across comments, case and multiple statements', () => {
+    for (const [sql, kinds] of [
+      ['DROP TABLE users', ['drop']],
+      ['ALTER TABLE users DROP COLUMN secret', ['drop']],
+      ['-- drop is not enough in a comment\n  DrOp InDeX idx', ['drop']],
+      ['delete from users where id = 1', ['delete']],
+      ['TRUNCATE TABLE users', ['truncate']],
+      ['update users set admin = 1', ['updateWithoutWhere']],
+      ['SELECT 1; DELETE FROM users; UPDATE users SET admin = 1', ['delete', 'updateWithoutWhere']],
+    ] as const) {
+      expect(inspectD1SqlSafety(sql).destructiveKinds, sql).toEqual(kinds)
+    }
+  })
+
+  it('does not treat strings, quoted identifiers or comments as statements', () => {
+    const safety = inspectD1SqlSafety(`
+      SELECT 'DROP TABLE users', "delete" FROM [truncate];
+      /* UPDATE users SET admin = 1 */
+    `)
+    expect(safety.destructiveKinds).toEqual([])
+    expect(safety.readOnly).toBe(true)
+  })
+
+  it('requires a top-level WHERE for UPDATE and ignores WHERE inside a subquery', () => {
+    expect(inspectD1SqlSafety('UPDATE users SET admin = 1 WHERE id = 2').destructiveKinds).toEqual(
+      []
+    )
+    expect(
+      inspectD1SqlSafety('UPDATE users SET seen = (SELECT 1 WHERE 1)').destructiveKinds
+    ).toEqual(['updateWithoutWhere'])
+    expect(
+      inspectD1SqlSafety('WITH x AS (SELECT 1) UPDATE users SET admin = 1').destructiveKinds
+    ).toEqual(['updateWithoutWhere'])
+  })
+
+  it('only marks plainly read-only statements as safe to auto-run', () => {
+    expect(inspectD1SqlSafety('SELECT * FROM users').readOnly).toBe(true)
+    expect(inspectD1SqlSafety('WITH x AS (SELECT 1) SELECT * FROM x').readOnly).toBe(true)
+    expect(inspectD1SqlSafety('EXPLAIN UPDATE users SET admin = 1').readOnly).toBe(true)
+    expect(inspectD1SqlSafety('INSERT INTO users VALUES (1)').readOnly).toBe(false)
+    expect(inspectD1SqlSafety('PRAGMA table_info(users)').readOnly).toBe(false)
+    expect(inspectD1SqlSafety('SELECT 1; UPDATE users SET admin = 1').readOnly).toBe(false)
   })
 })
 

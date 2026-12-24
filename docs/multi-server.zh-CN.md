@@ -295,6 +295,8 @@ cell id / 签名公钥 / trusted CIDR 渲染进四个 TOML）。trusted CIDR 在
 ### 7.3 升级
 
 - 第一期：**手动**。节点升级 = 重跑安装脚本（pin 新的 `OPENFLARE_IMAGE_TAG`）。
+  安装脚本在拉取前下载并用 cosign 校验该版本签名的 `image-digests.txt`，把四个
+  cell 镜像写成 `tag@sha256` 引用；证据缺失或校验失败即中止（见 `docs/image-pinning.md` 的 Worker nodes 一节）。
   管理节点仍由现有 updater 负责，updater 的作用域明确只有管理节点自己。
 - 版本偏斜策略：plane 先升，cell 允许落后一个 minor（N-1）。signed snapshot
   的 wire format 演进必须遵守既有 fence/兼容承诺；cell 的能力位

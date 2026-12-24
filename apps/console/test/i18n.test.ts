@@ -21,6 +21,7 @@ import {
   detectLocale,
   resolveLocale,
   translate,
+  translatePlural,
   useI18n,
 } from '~/composables/useI18n'
 
@@ -41,6 +42,40 @@ describe('console locale catalogs', () => {
     expect(Object.keys(zhTW).sort()).toEqual(Object.keys(en).sort())
   })
 
+  it('keeps console glossary terms consistent across catalogs', () => {
+    expect(en['edge.rate']).not.toMatch(/\bnode\b/i)
+    expect(zhCN['edge.rate']).not.toContain('\u8282\u70b9')
+    expect(zhTW['edge.rate']).not.toContain('\u7bc0\u9ede')
+    expect(zhCN['nav.Operations']).toBe('\u8fd0\u7ef4')
+    expect(zhTW['nav.Operations']).toBe('\u7dad\u904b')
+    expect(zhCN['nav.Tail']).toBe('\u5b9e\u65f6\u65e5\u5fd7')
+    expect(zhTW['nav.Tail']).toBe('\u5373\u6642\u65e5\u8a8c')
+    expect(en['signIn.login']).toBe('Login name')
+    expect(zhCN['signIn.login']).toBe('\u767b\u5f55\u540d')
+    expect(zhTW['signIn.login']).toBe('\u767b\u5165\u540d\u7a31')
+    expect(zhCN['audit.action']).toBe('\u52a8\u4f5c')
+    expect(zhTW['audit.action']).toBe('\u52d5\u4f5c')
+    expect(en['hosts.node']).toBe('Host')
+  })
+
+  it('keeps composed sentences free of leading or trailing separator fragments', () => {
+    const fragmented = Object.entries(en).filter(
+      ([, value]) => /^\s|\s$/.test(value) || /^[·—,;:]|·$|—$/.test(value)
+    )
+    expect(fragmented).toEqual([])
+  })
+
+  it('composes message-order-sensitive sentences in one catalog entry', () => {
+    expect(translate('zh-CN', 'gitBuild.conflictKeptEdits', { message: 'M' })).toMatch(/^M/)
+    expect(translate('zh-CN', 'queueDetail.pull.leasedTimed', { timeout: '90 \u79d2' })).toContain(
+      '90 \u79d2'
+    )
+    expect(translate('zh-CN', 'r2Objects.delete.counting', { folder: 'docs/' })).toBe(
+      '\u6b63\u5728\u7edf\u8ba1 docs/ \u4e0b\u7684\u5bf9\u8c61\u2026'
+    )
+    expect(en['edge.loading']).toBe('Loading…')
+  })
+
   it('has no empty messages', () => {
     for (const catalog of [en, zhCN, zhTW]) {
       for (const [key, value] of Object.entries(catalog)) {
@@ -56,6 +91,25 @@ describe('console locale catalogs', () => {
       expect(placeholders(zhCN[key]), key).toEqual(placeholders(en[key]))
       expect(placeholders(zhTW[key]), key).toEqual(placeholders(en[key]))
     }
+  })
+
+  it('rewrites D1 promote and ledger copy in user terms', () => {
+    for (const key of [
+      'd1db.opLedger',
+      'd1Settings.writerHint',
+      'd1Settings.promoteHintEpoch',
+      'd1Settings.promoteHintLsn',
+      'd1Settings.promoteHintRefused',
+    ] as const) {
+      for (const catalog of [en, zhCN, zhTW]) {
+        const text = catalog[key].replace(/\{\w+\}/g, '')
+        expect(text, key).not.toMatch(
+          /\bPROMOTE\b|\bepoch\b|\bLSN\b|op ledger|\u64cd\u4f5c\u8d26\u672c|\u64cd\u4f5c\u5e33\u672c/
+        )
+      }
+    }
+    expect(en['d1Settings.promoteHintEpoch']).toContain('{epoch}')
+    expect(en['d1Settings.promoteHintLsn']).toContain('{lsn}')
   })
 
   it('recognizes catalog keys in multiline translation calls', () => {
@@ -120,6 +174,96 @@ describe('console locale catalogs', () => {
       if (!(key in en)) missing.push(key)
     }
     expect(missing).toEqual([])
+  })
+
+  it('keeps operational copy in catalog keys at the converted call sites', () => {
+    const cases: {
+      file: string
+      uses: RegExp[]
+      absent: RegExp[]
+    }[] = [
+      {
+        file: 'pages/queues/index.vue',
+        uses: [
+          /\bt\(\s*'queues\.nameHint'/,
+          /\bt\(\s*'queues\.created'/,
+          /\bt\(\s*'queues\.deleted'/,
+          /\bt\(\s*'queues\.open'/,
+          /\bt\(\s*'queues\.filteredCount'/,
+        ],
+        absent: [
+          /success:\s*`queue created`/,
+          /success:\s*`queue deleted`/,
+          /label:\s*'Open'/,
+          /label:\s*'Delete'/,
+          /\{\{\s*filtered\.length\s*\}\}\s+of\s+\{\{\s*items\.length\s*\}\}/,
+          /createError\.value\s*=\s*'Lowercase letters, digits and dashes\.'/,
+        ],
+      },
+      {
+        file: 'pages/kv/index.vue',
+        uses: [/\bt\(\s*'kv\.filteredCount'/],
+        absent: [/\{\{\s*filtered\.length\s*\}\}\s+of\s+\{\{\s*items\.length\s*\}\}/],
+      },
+      {
+        file: 'pages/kv/[namespace].vue',
+        uses: [/copyText\(viewing\.base64!,\s*true\)/],
+        absent: [
+          /copyText\(viewing\.base64!,\s*'base64 value'\)/,
+          /copyText\(viewing\.text!,\s*'value'\)/,
+        ],
+      },
+      {
+        file: 'pages/hosts.vue',
+        uses: [/\bt\(\s*'hosts\.cpu'/],
+        absent: [/\(\)\s*=>\s*'CPU'/, /title="CPU"/],
+      },
+      {
+        file: 'components/SettingsPlatform.vue',
+        uses: [
+          /\bt\(\s*'settings\.unknownWord'/,
+          /\bt\(\s*'settings\.edgeTlsModeFull'/,
+          /\bt\(\s*'settings\.edgeTlsModeFullStrict'/,
+        ],
+        absent: [/\?\?\s*'unknown'/, /<strong>Full<\/strong>/, /<strong>Full \(strict\)<\/strong>/],
+      },
+      {
+        file: 'pages/workers/[name].vue',
+        uses: [/\bt\(\s*'workerSettings\.deploymentCanceled'/],
+        absent: [/new Error\('Deployment canceled'\)/],
+      },
+      {
+        file: 'pages/workers/[name]/index.vue',
+        uses: [
+          /\bt\(\s*'workerSettings\.deploymentCanceled'/,
+          /\bt\(\s*'workerSettings\.cancellationRequested'/,
+          /\bt\(\s*'worker\.hostnames\.copyUrlAria'/,
+          /\bt\(\s*'domainStatus\.DISABLED'/,
+        ],
+        absent: [/`Copy \$\{h\.hostname\} URL`/, /\?\s*'DISABLED'\s*:/],
+      },
+      {
+        file: 'pages/workers/[name]/bindings.vue',
+        uses: [/\bt\(\s*'common\.unavailable'/],
+        absent: [/—\s*unavailable<\//],
+      },
+      {
+        file: 'pages/workers/[name]/cron.vue',
+        uses: [/\bt\(\s*'worker\.cron\.run\.outcome\.ok'/],
+        absent: [/typeof outcome === 'string' \? outcome : 'ok'/],
+      },
+      {
+        file: 'components/observability/LogsExplorer.vue',
+        uses: [/\bt\(\s*'logsExplorer\.wherePlaceholder'/],
+        absent: [/placeholder="where: fields\.cacheStatus = HIT"/],
+      },
+    ]
+    for (const item of cases) {
+      const source = readFileSync(join(process.cwd(), 'app', item.file), 'utf8')
+      for (const pattern of item.uses) expect(source, `${item.file}: ${pattern}`).toMatch(pattern)
+      for (const pattern of item.absent)
+        expect(source, `${item.file}: unexpected ${pattern}`).not.toMatch(pattern)
+    }
   })
 
   it('resolves every static breadcrumb label while dynamic names pass through', () => {
@@ -198,7 +342,7 @@ describe('translate and useI18n', () => {
 
   it('interpolates parameters and falls back to the key', () => {
     expect(translate('en', 'workers.emptyCell', { cell: 'cell-a', team: 'team-a' })).toBe(
-      'Team team-a has no workers on cell-a — create one above.'
+      'Team team-a has no Workers on cell-a — create one above.'
     )
     expect(translate('zh-CN', 'workers.emptyCell', { cell: 'cell-a', team: 'team-a' })).toBe(
       '\u56e2\u961f team-a \u5728 cell-a \u4e0a\u8fd8\u6ca1\u6709 Worker — \u53ef\u5728\u4e0a\u65b9\u521b\u5efa\u3002'
@@ -288,16 +432,16 @@ describe('translate and useI18n', () => {
       'r2.testAndRotate',
       'registryCredentials.deleteBody',
       'settings.channelDialogHeading',
-      'settings.edgePreflightAfter',
+      'settings.edgePreflight',
       'settings.scaleDialogHeadingEnable',
       'signIn.passkey.wrongOrigin',
       'worker.analytics.topPaths',
-      'worker.bindings.onActiveVersion',
+      'worker.bindings.onShownVersion',
       'worker.containers.noContainersTitle',
       'worker.cron.run.stillQueued',
       'worker.domains.attached',
       'worker.files.saveDeploy',
-      'worker.hostnames.dnsLeadAfter',
+      'worker.hostnames.dnsLead',
       'workerSettings.redeploymentQueued',
       'teamMembers.confirmRevokeBody',
       'workflows.deleteTitle',
@@ -342,6 +486,8 @@ const LOCALIZED_SOURCES = [
   'app/pages/notifications.vue',
   'app/pages/r2/index.vue',
   'app/pages/settings.vue',
+  'app/components/SettingsPlatform.vue',
+  'app/components/SettingsIntegrations.vue',
   'app/pages/sign-in.vue',
   'app/pages/setup.vue',
   'app/pages/forgot-password.vue',
@@ -473,6 +619,18 @@ describe('localized page sources', () => {
         ],
       ],
       ['workflowDetail.verb', ['pause', 'resume', 'restart', 'terminate']],
+      ['d1db.destructive.kind', ['drop', 'delete', 'truncate', 'updateWithoutWhere']],
+      [
+        'workflowDetail',
+        [
+          'pauseTitle',
+          'pauseBody',
+          'pauseConfirm',
+          'restartTitle',
+          'restartBody',
+          'restartConfirm',
+        ],
+      ],
       ['kvDetail.count.written', ['one', 'many']],
       ['kvDetail.count.deleted', ['one', 'many']],
       ['users.roles', ['owner', 'admin', 'member']],
@@ -517,5 +675,51 @@ describe('localized page sources', () => {
       expect(en, key).toHaveProperty(key)
       expect(zhCN, key).toHaveProperty(key)
     }
+  })
+})
+
+describe('translatePlural', () => {
+  it('selects the en singular for one and the plural for other counts', () => {
+    expect(translatePlural('en', 'd1db.summary.row', 1)).toBe('1 row')
+    expect(translatePlural('en', 'd1db.summary.row', 2)).toBe('2 rows')
+    expect(translatePlural('en', 'd1db.summary.row', 0)).toBe('0 rows')
+  })
+
+  it('zh-CN has no singular category, so even one takes the other form', () => {
+    expect(translatePlural('zh-CN', 'd1db.summary.row', 1)).toBe(
+      translate('zh-CN', 'd1db.summary.rowMany', { count: '1' })
+    )
+    expect(translatePlural('zh-CN', 'd1db.summary.row', 5)).toBe(
+      translate('zh-CN', 'd1db.summary.rowMany', { count: '5' })
+    )
+  })
+
+  it('resolves legacy One/Many suffixes and dotted one/other keys', () => {
+    expect(translatePlural('en', 'd1Insert.inserted', 1)).toBe('1 row inserted')
+    expect(translatePlural('en', 'd1Insert.inserted', 3)).toBe('3 rows inserted')
+    expect(translatePlural('en', 'sessions.signedOutOthers', 1)).toBe(
+      translate('en', 'sessions.signedOutOthers.one', { count: '1' })
+    )
+  })
+
+  it('falls back to the bare stem when only the plural pair uses it', () => {
+    // doList.footerCountOne / doList.footerCount have no shared Many key:
+    // the bare stem is the plural form.
+    expect(translatePlural('en', 'doList.footerCount', 2)).toBe(
+      translate('en', 'doList.footerCount', { count: '2' })
+    )
+  })
+
+  it('supports explicit irregular forms and locale-formatted counts', () => {
+    expect(
+      translatePlural('en', { one: 'ops.target.tableOne', other: 'ops.target.tables' }, 1)
+    ).toBe(translate('en', 'ops.target.tableOne', { count: '1' }))
+    expect(translatePlural('en', 'kvDetail.count.written', 12345)).toContain('12,345')
+  })
+
+  it('lets params override the interpolated count', () => {
+    expect(translatePlural('en', 'd1db.errorsCount', 12_345, { count: '12.3K' })).toBe(
+      '12.3K errors'
+    )
   })
 })

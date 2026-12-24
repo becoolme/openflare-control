@@ -1,7 +1,15 @@
 import { randomBytes } from 'node:crypto'
 import type { Context, Hono } from 'hono'
 import { z } from 'zod'
-import { OF_FEATURE_DEFINITIONS, OfControlError } from 'openflare-control'
+import {
+  OF_EXTENSION_OFFLINE_AFTER_MS,
+  OF_FEATURE_DEFINITIONS,
+  OfControlError,
+  ofExtensionHeartbeatInput,
+  ofExtensionIdSchema,
+  ofExtensionManifestInput,
+  ofExtensionRegisterInput,
+} from 'openflare-control'
 import { auditHint, recordAudit } from '../audit.js'
 import {
   type AdminDeps,
@@ -13,6 +21,14 @@ import {
   withAdvisoryLocks,
 } from './context.js'
 import {
+  extensionFeatureRegistryId,
+  extensionNavPathAllowed,
+  featuresCoveringConsolePath,
+  normalizeExtensionUiManifest,
+  storedExtensionUiBaseUrl,
+  withoutExtensionUiBaseUrl,
+} from '../extensionUi.js'
+import {
   createApiKeyInput,
   shouldTouchApiKeyLastUsed,
   API_KEY_TOUCH_INTERVAL_MS,
@@ -22,127 +38,21 @@ import {
  * is a range so future minors do not force extensions to guess versions. */
 export const EXTENSION_API_MIN_MAJOR = 1
 export const EXTENSION_API_MAX_MAJOR = 1
-export const EXTENSION_OFFLINE_AFTER_MS = 90_000
 
-const extensionIdSchema = z
-  .string()
-  .min(1)
-  .max(64)
-  .regex(/^[a-z0-9][a-z0-9-]*$/, 'extension id must be a lowercase slug')
-
-/** A manifest feature id is either its local name or the fully namespaced
- * `ext.<extensionId>.<name>` form; validation normalizes it to one registry id. */
-const extensionFeatureIdSchema = z
-  .string()
-  .min(1)
-  .max(150)
-  .regex(
-    /^(?:ext\.[a-z0-9][a-z0-9-]*\.)?[a-z0-9][a-z0-9-]*$/,
-    'feature id must be a lowercase slug or ext.<extensionId>.<name>'
-  )
+// The v1 wire schemas (manifest, register, heartbeat) live in
+// openflare-control so extensions validate and type their requests against
+// exactly what this plane enforces.
+export const EXTENSION_OFFLINE_AFTER_MS = OF_EXTENSION_OFFLINE_AFTER_MS
 
 function extensionFeatureLocalId(extensionId: string, id: string): string {
   const prefix = `ext.${extensionId}.`
   return id.startsWith(prefix) ? id.slice(prefix.length) : id
 }
 
-const extensionPathSchema = z
-  .string()
-  .min(1)
-  .max(200)
-  .regex(/^\/[A-Za-z0-9._~/-]*$/, 'path must be an absolute URL path')
-  .refine((value) => !value.includes('//') && !value.split('/').includes('..'), {
-    message: 'path must not contain empty or parent-directory segments',
-  })
-
-/** Console route templates may use vue-router parameters and a trailing
- * catch-all segment, while remaining absolute paths without `..` segments. */
-const extensionConsoleRouteSchema = z
-  .string()
-  .min(1)
-  .max(200)
-  .regex(
-    /^\/[A-Za-z0-9._~:*-]+(?:\/[A-Za-z0-9._~:*-]+)*\/?$/,
-    'route must be an absolute path template'
-  )
-  .refine((value) => !value.includes('//') && !value.split('/').includes('..'), {
-    message: 'path must not contain empty or parent-directory segments',
-  })
-
-const localeTagSchema = z
-  .string()
-  .regex(/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/, 'locale must be a language tag')
-
-function localizedTextSchema(maxLength: number) {
-  return z
-    .record(localeTagSchema, z.string().min(1).max(maxLength))
-    .refine((value) => Object.keys(value).length > 0 && Object.keys(value).length <= 20, {
-      message: 'localized text must have between 1 and 20 locales',
-    })
-}
-
-/** v1 manifest. The object is strict at every level: adding a field is a
- * new extension manifest version, not something this plane silently drops. */
-export const extensionManifestInput = z
-  .object({
-    features: z
-      .array(
-        z
-          .object({
-            id: extensionFeatureIdSchema,
-            stage: z.enum(['beta', 'labs']),
-            name: localizedTextSchema(80),
-            description: localizedTextSchema(500),
-            navItems: z.array(extensionIdSchema).max(100).default([]),
-            consoleRoutes: z.array(extensionConsoleRouteSchema).max(100).default([]),
-          })
-          .strict()
-      )
-      .max(100)
-      .default([]),
-    navItems: z
-      .array(
-        z
-          .object({
-            id: extensionIdSchema,
-            label: z.string().min(1).max(80),
-            path: extensionPathSchema,
-            icon: z.string().min(1).max(80).optional(),
-          })
-          .strict()
-      )
-      .max(100)
-      .default([]),
-    ui: z
-      .object({
-        basePath: extensionPathSchema,
-      })
-      .strict()
-      .optional(),
-  })
-  .strict()
-
-export const extensionRegisterInput = z
-  .object({
-    id: extensionIdSchema,
-    displayName: z.string().min(1).max(120),
-    version: z.string().min(1).max(80),
-    extensionApi: z.number().int().min(0),
-    manifest: extensionManifestInput,
-  })
-  .strict()
-
-export const extensionHeartbeatInput = z
-  .object({
-    status: z.enum(['healthy', 'degraded', 'unhealthy', 'offline']),
-    statusReason: z.string().max(500).nullable().optional(),
-  })
-  .strict()
-
 export const extensionListQuery = z
   .object({
     limit: z.coerce.number().int().min(1).max(500).default(100),
-    cursor: extensionIdSchema.optional(),
+    cursor: ofExtensionIdSchema.optional(),
   })
   .strict()
 
@@ -178,7 +88,7 @@ const CORE_FEATURE_SLUGS = coreFeatureSlugs()
 
 export function validateExtensionManifestIds(
   extensionId: string,
-  manifest: z.infer<typeof extensionManifestInput>
+  manifest: z.infer<typeof ofExtensionManifestInput>
 ) {
   const prefix = `ext.${extensionId}.`
   for (const feature of manifest.features) {
@@ -275,12 +185,18 @@ async function refreshFeatureState(deps: AdminDeps): Promise<void> {
   }
 }
 
-const mapExtension = (row: Record<string, unknown>) => ({
+/** One registry row. `ui.baseUrl` is an internal routing detail: only the
+ * master-gated inventory returns it; responses to the extension's own
+ * credential (register, heartbeat) omit it like every API-key read. */
+const mapExtension = (
+  row: Record<string, unknown>,
+  options: { includeUiBaseUrl?: boolean } = {}
+) => ({
   id: row.id,
   displayName: row.display_name,
   version: row.version,
   extensionApi: Number(row.extension_api_version),
-  manifest: row.manifest,
+  manifest: options.includeUiBaseUrl ? row.manifest : withoutExtensionUiBaseUrl(row.manifest),
   status: row.offline === true ? 'offline' : row.status,
   statusReason: row.status_reason,
   registeredAt: row.registered_at,
@@ -290,6 +206,9 @@ const mapExtension = (row: Record<string, unknown>) => ({
 /** Revoked credentials are kept for audit, so one extension's history grows;
  * the inventory read is capped and signals truncation. */
 export const EXTENSION_CREDENTIAL_LIST_CAP = 200
+
+/** Console navigation reads at most this many registered extensions. */
+export const EXTENSION_NAV_LIST_CAP = 200
 
 const extensionLockKey = (extensionId: string) => `plane-extension:${extensionId}`
 
@@ -363,7 +282,7 @@ export function registerExtensions(app: Hono, deps: AdminDeps): void {
   app.post('/api/internal/extensions/register', async (c) => {
     // 256 KiB fits a worst-case schema-valid manifest (100 features plus
     // 100 nav items at their length caps, roughly 120 KiB) with headroom.
-    const body = parse(extensionRegisterInput, await readJson(c, 256 * 1024))
+    const body = parse(ofExtensionRegisterInput, await readJson(c, 256 * 1024))
     const credentialExtensionId = c.get('apiKey')?.extensionId
     if (body.id !== credentialExtensionId) {
       auditHint(c, { resourceId: body.id })
@@ -371,6 +290,7 @@ export function registerExtensions(app: Hono, deps: AdminDeps): void {
     }
     assertSupportedExtensionApi(body.extensionApi)
     validateExtensionManifestIds(body.id, body.manifest)
+    const manifest = normalizeExtensionUiManifest(body.manifest)
     // Serialize the upsert with deregistration. Authentication can happen
     // just before the owner revokes this credential, so re-check the same key
     // while the extension lock is held: without that check a registration
@@ -398,7 +318,7 @@ export function registerExtensions(app: Hono, deps: AdminDeps): void {
            manifest=excluded.manifest,
            last_seen_at=now()
          returning *, false as offline`,
-        [body.id, body.displayName, body.version, body.extensionApi, JSON.stringify(body.manifest)]
+        [body.id, body.displayName, body.version, body.extensionApi, JSON.stringify(manifest)]
       )
       return result.rows[0] as Record<string, unknown>
     })
@@ -422,7 +342,7 @@ export function registerExtensions(app: Hono, deps: AdminDeps): void {
   })
 
   app.post('/api/internal/extensions/heartbeat', async (c) => {
-    const body = parse(extensionHeartbeatInput, await readJson(c, 8 * 1024))
+    const body = parse(ofExtensionHeartbeatInput, await readJson(c, 8 * 1024))
     const extensionId = c.get('apiKey')?.extensionId
     if (!extensionId) throw new OfControlError(401, 'Invalid extension credential')
     const result = await deps.pool.query(
@@ -450,6 +370,51 @@ export function registerExtensions(app: Hono, deps: AdminDeps): void {
       throw new OfControlError(503, 'Features unavailable', 'OF_FEATURES_UNAVAILABLE')
     }
     return c.json({ data: deps.featureFlags.extensionView(extensionId) })
+  })
+
+  // Console navigation for extension pages. Any signed-in console principal
+  // may read it (the member allowlist names it), so it carries only what the
+  // side navigation renders: never `ui.baseUrl`, health detail or features.
+  // Offline extensions, extensions without a console UI and entries whose
+  // owning or route-gating feature is not on are left out; the route itself
+  // is owned by the core `extensions` feature and 404s while that is off.
+  app.get('/api/v1/extensions/nav', async (c) => {
+    const list = await rows(
+      deps,
+      `select id, display_name, status, manifest,
+              (last_seen_at is null or last_seen_at < now() - make_interval(secs => $1::double precision)) as offline
+         from plane_extensions
+        order by id asc
+        limit $2`,
+      [EXTENSION_OFFLINE_AFTER_MS / 1000, EXTENSION_NAV_LIST_CAP]
+    )
+    const featureOn = (id: string) => deps.featureFlags?.isOn(id) === true
+    const extensions = list.flatMap((row) => {
+      if (row.offline === true || row.status === 'offline') return []
+      const parsed = ofExtensionManifestInput.safeParse(row.manifest)
+      if (!parsed.success || !storedExtensionUiBaseUrl(parsed.data)) return []
+      const id = String(row.id)
+      const manifest = parsed.data
+      const navItems = manifest.navItems.flatMap((item) => {
+        if (!extensionNavPathAllowed(id, item.path)) return []
+        const owners = manifest.features
+          .filter((feature) => feature.navItems.includes(item.id))
+          .map((feature) => extensionFeatureRegistryId(id, feature.id))
+        const gates = featuresCoveringConsolePath(id, manifest, item.path)
+        if (![...owners, ...gates].every(featureOn)) return []
+        return [
+          {
+            id: item.id,
+            label: item.label,
+            path: item.path,
+            ...(item.icon === undefined ? {} : { icon: item.icon }),
+          },
+        ]
+      })
+      if (navItems.length === 0) return []
+      return [{ id, displayName: String(row.display_name), navItems }]
+    })
+    return c.json({ data: { extensions } })
   })
 
   // The inventory and credential lifecycle are installation governance. The
@@ -488,7 +453,7 @@ export function registerExtensions(app: Hono, deps: AdminDeps): void {
     const hasMore = list.length > query.limit
     return c.json({
       data: {
-        extensions: page.map(mapExtension),
+        extensions: page.map((row) => mapExtension(row, { includeUiBaseUrl: true })),
         hasMore,
         nextCursor: hasMore ? page[page.length - 1]?.id : null,
       },
@@ -500,7 +465,7 @@ export function registerExtensions(app: Hono, deps: AdminDeps): void {
   // database. An id that never registered still lists its credentials,
   // because credentials are provisioned before the first registration.
   app.get('/api/v1/system/extensions/:id/credentials', async (c) => {
-    const extensionId = parse(extensionIdSchema, c.req.param('id'))
+    const extensionId = parse(ofExtensionIdSchema, c.req.param('id'))
     const list = await rows(
       deps,
       `select id,extension_id,label,scopes,created_at,expires_at,revoked_at,last_used_at
@@ -519,7 +484,7 @@ export function registerExtensions(app: Hono, deps: AdminDeps): void {
   })
 
   app.post('/api/v1/system/extensions/:id/credentials', async (c) => {
-    const extensionId = parse(extensionIdSchema, c.req.param('id'))
+    const extensionId = parse(ofExtensionIdSchema, c.req.param('id'))
     const body = parse(createApiKeyInput, await readJson(c))
     if (body.expiresAt !== undefined && Date.parse(body.expiresAt) <= Date.now()) {
       throw new OfControlError(400, 'API key expiry must be in the future')
@@ -563,7 +528,7 @@ export function registerExtensions(app: Hono, deps: AdminDeps): void {
   })
 
   app.delete('/api/v1/system/extensions/:id/credentials/:credentialId', async (c) => {
-    const extensionId = parse(extensionIdSchema, c.req.param('id'))
+    const extensionId = parse(ofExtensionIdSchema, c.req.param('id'))
     const credentialId = c.req.param('credentialId')
     const result = await deps.pool.query(
       `update plane_api_keys set revoked_at=now()
@@ -587,7 +552,7 @@ export function registerExtensions(app: Hono, deps: AdminDeps): void {
   })
 
   app.delete('/api/v1/system/extensions/:id', async (c) => {
-    const extensionId = parse(extensionIdSchema, c.req.param('id'))
+    const extensionId = parse(ofExtensionIdSchema, c.req.param('id'))
     // Credentials are minted before the first registration, so an id with no
     // registry row may still own live credentials. Revoke them regardless of
     // whether a row existed: answering 404 first would leave a leaked

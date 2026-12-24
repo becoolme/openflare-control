@@ -15,7 +15,11 @@ import SettingsIntegrations from '~/components/SettingsIntegrations.vue'
 import GitConnections from '~/components/GitConnections.vue'
 import GitInstallations from '~/components/GitInstallations.vue'
 import { useAction } from '~/composables/useAction'
-import { ConsoleApiError, type GitConnectionInfo } from '~/composables/useConsoleApi'
+import {
+  ConsoleApiError,
+  type GitConnectionInfo,
+  type GitInstallationInfo,
+} from '~/composables/useConsoleApi'
 
 const mocks = vi.hoisted(() => ({
   ConsoleApiError: class ConsoleApiError extends Error {
@@ -75,6 +79,19 @@ const connection: GitConnectionInfo = {
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-02T00:00:00.000Z',
   bindings: 0,
+}
+
+const installation: GitInstallationInfo = {
+  installationId: '12345',
+  appId: '777',
+  accountLogin: 'openflare-test',
+  accountType: 'Organization',
+  status: 'ACTIVE',
+  privateKeySecretRef: 'file:/run/secrets/github_app_private_key',
+  webhookSecretRef: 'env-file:GITHUB_WEBHOOK_SECRET_FILE',
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-02T00:00:00.000Z',
+  bindings: 2,
 }
 
 function status() {
@@ -330,6 +347,49 @@ describe('settings git connection management', () => {
     await flushPromises()
     expect(mocks.gitConnection).toHaveBeenCalledTimes(1)
     expect(page.get('section.git-connections').text()).toContain('Edit connection')
+  })
+
+  it('confirms installation suspension with the affected binding count', async () => {
+    mocks.gitInstallations.mockResolvedValue({ installations: [installation] })
+    const page = mountPage()
+    await flushPromises()
+
+    const section = page.get('section.git-installations')
+    await section
+      .findAll('button')
+      .find((button) => button.text() === 'Suspend')!
+      .trigger('click')
+    await flushPromises()
+
+    expect(mocks.putGitInstallation).not.toHaveBeenCalled()
+    expect(page.text()).toContain('Suspend installation for openflare-test?')
+    expect(page.text()).toContain('2 bound projects are affected.')
+    expect(page.text()).toContain('stops new automatic deployments')
+
+    const cancel = page.findAll('button').find((button) => button.text() === 'Cancel')!
+    await cancel.trigger('click')
+    await flushPromises()
+    expect(mocks.putGitInstallation).not.toHaveBeenCalled()
+
+    await section
+      .findAll('button')
+      .find((button) => button.text() === 'Suspend')!
+      .trigger('click')
+    await flushPromises()
+    await page
+      .findAll('button')
+      .find((button) => button.text() === 'Suspend installation')!
+      .trigger('click')
+    await flushPromises()
+
+    expect(mocks.putGitInstallation).toHaveBeenCalledWith('12345', {
+      appId: '777',
+      accountLogin: 'openflare-test',
+      accountType: 'Organization',
+      status: 'SUSPENDED',
+      privateKeySecretRef: 'file:/run/secrets/github_app_private_key',
+      webhookSecretRef: 'env-file:GITHUB_WEBHOOK_SECRET_FILE',
+    })
   })
 
   it('shows a GitHub-installations outage with retry instead of Not configured', async () => {

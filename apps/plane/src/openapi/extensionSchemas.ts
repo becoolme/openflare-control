@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { extensionManifestInput } from '../admin/extensions.js'
+import { ofExtensionManifestInput } from 'openflare-control'
 import { named, timestamp } from './schemaSupport.js'
 
 export const Extension = named(
@@ -9,7 +9,7 @@ export const Extension = named(
     displayName: z.string(),
     version: z.string(),
     extensionApi: z.number().int(),
-    manifest: extensionManifestInput,
+    manifest: ofExtensionManifestInput,
     status: z.enum(['healthy', 'degraded', 'unhealthy', 'offline']),
     statusReason: z.string().nullable(),
     registeredAt: timestamp,
@@ -17,6 +17,23 @@ export const Extension = named(
   }),
   'Registered out-of-process plane extension metadata and derived health. ' +
     '`status` becomes `offline` in reads when no heartbeat arrived for 90 seconds.'
+)
+
+export const ExtensionNav = named(
+  'ExtensionNav',
+  z.strictObject({
+    id: z.string(),
+    displayName: z.string(),
+    navItems: z.array(
+      z.strictObject({
+        id: z.string(),
+        label: z.string(),
+        path: z.string(),
+        icon: z.string().optional(),
+      })
+    ),
+  }),
+  'Console navigation entries of one online extension with a console UI. Internal routing facts such as `ui.baseUrl` are never included.'
 )
 
 export const ExtensionCredential = named(
