@@ -77,6 +77,12 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'POST /api/v1/cli-auth/requests/:id/approve': authUnavailable,
   'DELETE /api/v1/cli-auth/pending': authUnavailable,
 
+  // Extension inventory and extension-bound operator credentials.
+  'GET /api/v1/system/extensions': authUnavailable,
+  'DELETE /api/v1/system/extensions/:id': authUnavailable,
+  'POST /api/v1/system/extensions/:id/credentials': authUnavailable,
+  'DELETE /api/v1/system/extensions/:id/credentials/:credentialId': authUnavailable,
+
   // Cell, edge-router and per-worker control-plane credentials.
   'POST /api/v1/cells/:cellId/token': authUnavailable,
   'GET /api/v1/edge/tokens': authUnavailable,

@@ -172,6 +172,7 @@ the OpenAPI document nor explicitly excluded.
 | `GET /api/v1/cells/{cell}/teams/{team}/workers/{name}/git-deploy/jobs`                                                                                                                                    | `limit` (1–100), `before`, filters `commit`, `status` | 20 / 100                              | `data.nextCursor` (deployment id)                                                                                      |
 | `GET /api/v1/cells/{cell}/teams/{team}/workers/{name}/durable-object-classes/migrations`                                                                                                                  | `before`                                              | 50 / 50                               | `data.nextCursor` (migration id)                                                                                       |
 | `GET /api/v1/backups/volumes/{volumeId}/history`                                                                                                                                                          | `limit` (1–1000), `cursor`, `filter`                  | 100 / 1000                            | `data.nextCursor` (stable `(created_at desc, id desc)` cursor; `null` at end)                                          |
+| `GET /api/v1/system/extensions`                                                                                                                                                                           | `limit` (1–500), `cursor`                             | 100 / 500                             | `data.hasMore`, `data.nextCursor` (extension id; `null` at end)                                                        |
 | `GET /api/v1/git-deploy/available-installations`, `GET /api/v1/git-deploy/installations/{installationId}/catalog`, and the two team-scoped `.../containers/git-deploy/installations[/.../catalog]` routes | `page`                                                | page 1; 100 rows per page             | `data.nextPage` (`null` at end)                                                                                        |
 
 ### Capped collections with a truncation signal
@@ -580,7 +581,8 @@ token, including for a key with `*` scope. The same holds for every other
 credential-issuing route: the cell pull token (`POST /api/v1/cells/{cellId}/token`),
 edge-router tokens (`/api/v1/edge/tokens*`) and per-worker `ofw_` tokens
 (`.../workers/{name}/api-tokens*`) answer 403 `OF_CREDENTIAL_MASTER_ONLY` to
-any API key, member or worker token. Plaintext is returned only by the
+any API key, member or worker token. Extension credential administration
+(`/api/v1/system/extensions*`) is likewise master-only. Plaintext is returned only by the
 create call; the plane stores only its SHA-256. Keys can carry any combination
 of `<resource>:read` and `<resource>:write` scopes for `workers`, `kv`, `d1`,
 `r2`, `queues`, `k2`, `hyperdrive`, `pg`, `workflows`, `durable-objects`,
@@ -601,6 +603,50 @@ are installation policy and stay master-only even for `features:write` or `*`.
 also uses `features:read`; its impact preview and override write are team
 governance, not API-key operations. The master-only set and its classification are in
 [security/authorization-inventory.md](security/authorization-inventory.md#master-only-classification).
+
+### Extension credentials and registry
+
+Out-of-process plane extensions authenticate with ordinary `ofk_` API keys
+that are bound to one extension id. The binding is attribution, not extra
+power: on `/api/v1` the key passes the same resource-scope matrix above, it
+cannot use credential-issuing or master-only routes even with `*`, and it is
+never shown or mutable through `/api/v1/api-keys*`. The two registration
+channel endpoints under `/api/internal/extensions` accept only a bound
+credential for the same extension id.
+
+| Method | Path                                                        | Purpose                                                               |
+| ------ | ----------------------------------------------------------- | --------------------------------------------------------------------- |
+| GET    | `/api/v1/system/extensions`                                 | master-only inventory, cursor-paginated by extension id               |
+| DELETE | `/api/v1/system/extensions/{id}`                            | master-only deregistration; revokes every bound credential atomically |
+| POST   | `/api/v1/system/extensions/{id}/credentials`                | master-only credential mint; plaintext `token` is returned once       |
+| DELETE | `/api/v1/system/extensions/{id}/credentials/{credentialId}` | master-only revocation of one credential                              |
+
+Credential creation uses the operator-key input `{label, scopes, expiresAt?}`;
+`scopes` are chosen from the `<resource>:read` / `<resource>:write` values
+listed above (or `*` for ordinary resource access). Creation and revocation
+are the high-risk step-up action `system.extensions.credentials`;
+deregistration is `system.extensions.deregister`. Extension credentials do
+not themselves receive step-up challenges because machine credentials are
+outside interactive step-up enforcement.
+
+`POST /api/internal/extensions/register` is idempotent. Its strict v1 body is
+`{id, displayName, version, extensionApi, manifest}`; `manifest` may declare
+`features`, `navItems` and `ui.basePath`, rejects unknown fields at every
+level, and rejects ids reserved by core features. The credential
+must belong to `id`. An unsupported extension API major answers `409
+OF_EXTENSION_API_UNSUPPORTED` with `details.supportedRange` (`minMajor` and
+`maxMajor`). A successful response returns `{installationId, extensionApi}`
+plus the stored extension record, so the extension does not need an owner-only
+installation read.
+
+`POST /api/internal/extensions/heartbeat` accepts `{status, statusReason?}`
+where status is `healthy`, `degraded`, `unhealthy` or `offline`, and updates
+`lastSeenAt`. Inventory reads derive `offline` when no heartbeat or
+registration arrived for 90 seconds, regardless of the last stored status.
+Registration, deregistration and credential create/revoke are audited as
+`extension.register`, `extension.deregister`, `extension.credential.create`
+and `extension.credential.revoke`; audited requests made with an extension
+credential use actor kind `extension` and the extension id as actor id.
 
 ### Member API keys
 

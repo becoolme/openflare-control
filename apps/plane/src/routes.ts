@@ -7,6 +7,7 @@ import { OfControlError, type BundleStore, type OfControlStore } from 'openflare
 import type { Pool } from 'pg'
 import type { SnapshotSigningContext } from 'openflare-control'
 import { createAdminApp } from './admin/index.js'
+import { ExtensionApiUnsupportedError } from './admin/extensions.js'
 import { D1TransferQuota } from './d1TransferArtifacts.js'
 import {
   createRouteIndexCache,
@@ -254,6 +255,7 @@ export function errorResponse(c: Context, error: unknown, exporter?: ErrorExport
           ...(error instanceof CellCapabilityMissingError ? error.responseFields : {}),
           ...(error instanceof FeatureDisabledError ? error.responseFields : {}),
           ...(error instanceof WatchCursorExpiredError ? error.responseFields : {}),
+          ...(error instanceof ExtensionApiUnsupportedError ? error.responseFields : {}),
         },
         errorId: report.errorId,
       },
