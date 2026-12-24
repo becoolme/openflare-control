@@ -73,14 +73,34 @@ async function latestPublicationRevision(deps: AppDeps, cellId: string): Promise
 /** Minimum interval between stored desired-poll timestamps for one cell. */
 export const CELL_POLL_RECORD_INTERVAL_MS = 5_000
 
+/**
+ * Best-effort liveness stamp for a desired poll. Publishes hold the cell row
+ * lock for their whole transaction, so the update skips a locked row instead
+ * of waiting on it (the next poll records it), and a failed write is logged
+ * rather than failing the poll: liveness must never stop a cell from reading
+ * its desired state.
+ */
 async function recordCellPoll(deps: AppDeps, cellId: string): Promise<void> {
-  await deps.pool.query(
-    `update plane_cells
-        set last_poll_at = now()
-      where cell_id = $1
-        and (last_poll_at is null or last_poll_at <= now() - $2::int * interval '1 millisecond')`,
-    [cellId, CELL_POLL_RECORD_INTERVAL_MS]
-  )
+  try {
+    await deps.pool.query(
+      `update plane_cells
+          set last_poll_at = now()
+        where cell_id = (
+          select cell_id
+            from plane_cells
+           where cell_id = $1
+             and (last_poll_at is null
+                  or last_poll_at <= now() - $2::int * interval '1 millisecond')
+           for update skip locked
+        )`,
+      [cellId, CELL_POLL_RECORD_INTERVAL_MS]
+    )
+  } catch (error) {
+    console.warn('[openflare-plane] recording cell desired poll failed', {
+      cellId,
+      error: error instanceof Error ? error.message : String(error),
+    })
+  }
 }
 
 function parsePromotionResult(

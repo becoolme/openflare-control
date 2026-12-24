@@ -7,6 +7,8 @@ import MetricAlertBanner from '~/components/MetricAlertBanner.vue'
 import MetricChart from '~/components/MetricChart.vue'
 import MetricRangePicker from '~/components/MetricRangePicker.vue'
 import NavIcon from '~/components/ui/NavIcon.vue'
+import UiErrorState from '~/components/ui/ErrorState.vue'
+import UiErrorInline from '~/components/ui/ErrorInline.vue'
 import HostsPage from '~/pages/hosts.vue'
 import ContainerMetricsPage from '~/pages/apps/[name]/metrics.vue'
 import { NAV_FOOTER, NAV_GROUPS, NAV_SETTINGS } from '~/utils/nav'
@@ -18,7 +20,9 @@ import { alertValue, sinceLabel } from '~/utils/metricAlerts'
 enableAutoUnmount(afterEach)
 
 // The page tests read what the real chart draws.
-const global = { components: { MetricChart, MetricRangePicker } }
+const global = {
+  components: { MetricChart, MetricRangePicker, UiErrorState, UiErrorInline },
+}
 
 vi.stubGlobal('computed', computed)
 vi.stubGlobal('ref', ref)
@@ -309,8 +313,6 @@ describe('MetricChart', () => {
 
   it('localizes chart copy and formats dates and numbers in the active locale', async () => {
     useI18n().setLocale('zh-CN')
-    const numberSpy = vi.spyOn(Number.prototype, 'toLocaleString')
-    const dateSpy = vi.spyOn(Date.prototype, 'toLocaleString')
     try {
       const points = [
         { t: 0, v: 1 },
@@ -338,11 +340,20 @@ describe('MetricChart', () => {
       )
       await nextTick()
       expect(w.get(`#${valuesId}`).text()).toContain(translate('zh-CN', 'chart.noSample'))
-      expect(numberSpy).toHaveBeenCalledWith('zh-CN')
-      expect(dateSpy.mock.calls.some((call) => call[0] === 'zh-CN')).toBe(true)
+      // The window spans two days, so bucket times carry month and day. zh-CN
+      // orders and spells them differently from en, which catches a formatter
+      // that ignores the active locale.
+      const spanOpts: Intl.DateTimeFormatOptions = {
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      }
+      const zhTime = new Intl.DateTimeFormat('zh-CN', spanOpts).format(60_000)
+      expect(zhTime).not.toBe(new Intl.DateTimeFormat('en', spanOpts).format(60_000))
+      expect(w.get(`#${valuesId}`).text()).toContain(zhTime)
+      expect(w.get('[data-timezone]').text().length).toBeGreaterThan(0)
     } finally {
-      numberSpy.mockRestore()
-      dateSpy.mockRestore()
       useI18n().setLocale('en')
     }
   })

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 /** Notification channels: signed webhooks, Slack, Discord, Gotify, Telegram, ntfy,
@@ -329,7 +330,7 @@ async function showDeliveries(channel: Channel) {
   openDeliveries.value = channel.id
 }
 
-const fmtDate = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : '—')
+const fmtDate = (iso: string | null) => (iso ? formatDate(iso) : '—')
 const copied = ref(false)
 async function copySecret(secret: string) {
   try {

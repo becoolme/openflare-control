@@ -37,7 +37,7 @@ const createRetentionValid = computed(
   () => createRetention.value === '' || intInRange(createRetention.value, 60, 1_209_600)
 )
 
-const createError = ref<string | null>(null)
+const createError = ref<unknown>(null)
 async function submitCreate() {
   createError.value = null
   const name = createName.value.trim()
@@ -63,7 +63,7 @@ async function submitCreate() {
     createRetention.value = ''
 
     await refresh()
-  } else createError.value = action.error.value ?? t('queues.createFailed')
+  } else createError.value = action.errorDetail?.value ?? action.error.value ?? t('queues.createFailed')
 }
 
 const rowMenu = reactive<{ open: boolean; x: number; y: number; item: QueueInfo | null }>({ open: false, x: 0, y: 0, item: null })
@@ -122,7 +122,7 @@ async function submitDelete() {
         <thead><tr><th>{{ t('queues.table.queue') }}</th><th>{{ t('common.team') }}</th><th>{{ t('queues.table.delay') }}</th><th></th></tr></thead>
         <tbody>
           <UiSkeletonRows v-if="cellResolving || (pending && !data)" :cols="4" />
-          <UiListState v-else-if="error" state="error" :colspan="4" :error="error.message" :retrying="pending" @retry="refresh()" />
+          <UiListState v-else-if="error" state="error" :colspan="4" :error="error" @retry="refresh()" />
           <UiListState v-else-if="items.length === 0" state="empty" :colspan="4" :message="t('queues.empty')" />
           <UiListState v-else-if="filtered.length === 0" state="nomatch" :colspan="4" @clear="query = ''" />
           <UiLinkRow v-for="q in (error ? [] : filtered)" :key="q.queue_id" :to="`/queues/${encodeURIComponent(q.name)}?id=${encodeURIComponent(q.queue_id)}`" @contextmenu="openRowMenu($event, q)">
@@ -153,7 +153,7 @@ async function submitDelete() {
             /></label>
             <p class="muted" style="font-size: 12px; margin: 0">{{ t('queues.retentionHint') }}</p>
             <p v-if="!createRetentionValid" class="q-err" style="font-size: 12.5px; margin: 0">{{ t('queues.retentionRange') }}</p>
-            <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
+            <UiErrorInline v-if="createError" :error="createError" />
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" @click="createOpen = false">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ t('common.create') }}</UiButton>

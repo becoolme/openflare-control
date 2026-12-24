@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import type {
   GitConnectionInfo,
   GitInstallationStatus,
@@ -60,10 +61,10 @@ function tone(connectionStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' {
 
 const providerLabel = (id: string) => (id === 'gitlab' ? 'GitLab' : 'Gitea')
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 
 function formatTimestamp(value: string | null | undefined): string {
-  return value ? new Date(value).toLocaleString(locale.value) : '—'
+  return value ? formatDate(value) : '—'
 }
 </script>
 

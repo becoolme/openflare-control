@@ -8,6 +8,7 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { z } from 'zod'
 import { DEFAULT_ADVISORY_LOCK_TIMEOUT_MS } from '../dbPool.js'
+import { parseWorkerLabels } from '../workerLabels.js'
 import {
   OfControlError,
   parseStoredTrafficSplit,
@@ -28,6 +29,9 @@ export interface AdminDeps {
   advisoryLockTimeoutMs?: number
   store: OfControlStore
   metrics: import('../metrics/store.js').MetricsStore
+  /** Mutable built-in alert thresholds; cell health uses the same
+      missed-report count as the `cell_silent` alert. */
+  alertConfig?: Pick<import('../metrics/alerts.js').AlertConfig, 'cellSilentPeriods'>
   /** Plane-local observability log store. */
   logstore?: import('../logstore/index.js').LogStore
   /** In-process live-log fanout fed by successful ingest. */
@@ -618,6 +622,9 @@ export const mapCell = (r: Row) => ({
   clusterId: s(r.cluster_id),
   revision: n(r.revision),
   capabilities: r.capabilities ?? null,
+  // Keep sub-second precision: iso() formats dates through String() at
+  // whole-second resolution, which cannot order cells that enrolled together.
+  enrolledAt: r.created_at instanceof Date ? r.created_at.toISOString() : iso(r.created_at),
   // pg returns timestamptz as a Date, and `iso` stringifies Date values
   // through their second-precision string form; keep the stored sub-second
   // precision for this liveness timestamp.
@@ -758,6 +765,7 @@ export const mapWorker = (r: Row) => {
     compatibilityDate: s(r.compatibility_date),
     statusReason: nullableString(r.status_reason),
     deployedAt: iso(r.deployed_at),
+    labels: parseWorkerLabels(r.labels),
     // Gradual deployment: the weighted versions sharing this worker's
     // traffic; null in the single-active-version model. Write paths
     // validate the shape inside the activation transaction, so an

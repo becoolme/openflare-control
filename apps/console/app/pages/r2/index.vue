@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import { usePendingPurges } from '~/composables/usePendingPurges'
 import { useVisiblePolling } from '~/composables/useVisiblePolling'
 import { useI18n } from '~/composables/useI18n'
@@ -10,7 +11,7 @@ definePageMeta({
   nav: 'R2',
   crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'r2' }],
 })
-const { t, locale } = useI18n()
+const { t } = useI18n()
 // i18n-ignore: provider product names stay untranslated
 const BACKEND_NAMES = { 'cloudflare-r2': 'Cloudflare R2', s3: 'Amazon S3' } as const
 const { activeCell, resolving: cellResolving } = useCellSelection()
@@ -199,7 +200,7 @@ async function testDraft() {
     if (generation === testGeneration) testing.value = false
   }
 }
-const createError = ref<string | null>(null)
+const createError = ref<unknown>(null)
 async function submitCreate() {
   createError.value = null
   const name = createName.value.trim()
@@ -217,7 +218,7 @@ async function submitCreate() {
     createOpen.value = false
 
     await refresh()
-  } else createError.value = action.error.value ?? t('r2.createFailed')
+  } else createError.value = action.errorDetail?.value ?? action.error.value ?? t('r2.createFailed')
 }
 
 const rowMenu = reactive<{ open: boolean; x: number; y: number; item: R2BucketInfo | null }>({
@@ -316,12 +317,12 @@ function syncPublicAccess(updated: R2BucketInfo) {
         <thead><tr><th>{{ t('r2.table.bucket') }}</th><th>{{ t('r2.table.backend') }}</th><th>{{ t('common.team') }}</th><th></th></tr></thead>
         <tbody>
           <UiSkeletonRows v-if="cellResolving || (pending && !data)" :cols="4" />
-          <UiListState v-else-if="error" state="error" :colspan="4" :error="error.message" :retrying="pending" @retry="refresh()" />
+          <UiListState v-else-if="error" state="error" :colspan="4" :error="error" @retry="refresh()" />
           <UiListState v-else-if="items.length === 0" state="empty" :colspan="4" :message="t('r2.empty')" />
           <UiListState v-else-if="filtered.length === 0" state="nomatch" :colspan="4" @clear="query = ''" />
           <UiLinkRow v-for="b in (error ? [] : filtered)" :key="b.bucket_name" :to="`/r2/${encodeURIComponent(b.bucket_name)}/objects`" @contextmenu="openRowMenu($event, b)">
             <td><div class="nm"><NuxtLink :to="`/r2/${encodeURIComponent(b.bucket_name)}/objects`">{{ b.bucket_name }}</NuxtLink></div><div class="sm">{{ b.bucket_id }}</div><div v-if="b.shared_storage === false" class="sm">{{ t('r2.legacy') }}</div></td>
-            <td><span>{{ b.backend ? BACKEND_NAMES[b.backend.type === 's3' ? 's3' : 'cloudflare-r2'] : t('r2.cellDefault') }}</span><div v-if="b.backend" class="sm" :title="b.checked_at ? new Date(b.checked_at).toLocaleString(locale) : undefined">{{ b.backend.bucket }}/{{ b.backend.prefix }} · {{ b.backend_state }}<span v-if="b.last_probe && b.last_probe!=='connected'"> · {{ b.last_probe }}</span></div></td>
+            <td><span>{{ b.backend ? BACKEND_NAMES[b.backend.type === 's3' ? 's3' : 'cloudflare-r2'] : t('r2.cellDefault') }}</span><div v-if="b.backend" class="sm" :title="b.checked_at ? formatDate(b.checked_at) : undefined">{{ b.backend.bucket }}/{{ b.backend.prefix }} · {{ b.backend_state }}<span v-if="b.last_probe && b.last_probe!=='connected'"> · {{ b.last_probe }}</span></div></td>
             <td><span class="wk">{{ b.team_id }}</span></td>
             <td style="text-align: right"><UiIconButton icon="more" :size="15" :label="t('common.moreActionsFor', { name: b.bucket_name })" @click.stop="openRowMenu($event, b)" /></td>
           </UiLinkRow>
@@ -353,7 +354,7 @@ function syncPublicAccess(updated: R2BucketInfo) {
               </div>
               <output v-if="probeMessage" role="status" class="probe-out">{{ probeMessage }}</output>
             </template>
-            <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
+            <UiErrorInline v-if="createError" :error="createError" />
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" :disabled="action.pending.value || testing" @click="closeCreate">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value || testing">{{ t('common.create') }}</UiButton>
@@ -376,7 +377,7 @@ function syncPublicAccess(updated: R2BucketInfo) {
             <label>{{ t('r2.accessKeyId') }} <input v-model="remote.accessKeyId" class="inp mono" required autocomplete="off"></label>
             <label>{{ t('r2.secretAccessKey') }} <input v-model="remote.secretAccessKey" class="inp" required type="password" autocomplete="new-password"></label>
             <p class="dlg-hint">{{ t('r2.rotateHint') }}</p>
-            <p v-if="action.error.value" style="color: var(--err); font-size: 12.5px">{{ action.error.value }}</p>
+            <UiErrorInline v-if="action.error.value" :error="action.errorDetail?.value ?? action.error.value" />
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" :disabled="action.pending.value" @click="closeRotate">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ t('r2.testAndRotate') }}</UiButton>

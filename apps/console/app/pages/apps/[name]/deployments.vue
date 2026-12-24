@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import { paramText } from '~/utils/routeParam'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import GitStageLogs from '~/components/GitStageLogs.vue'
@@ -22,7 +23,7 @@ const name = computed(() => String((route.params as { name?: string }).name))
 const { detail, apiPath, teamId, refresh } = useStandaloneContainer(name)
 const { activeCell } = useCellSelection()
 const action = useAction()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 
 /* Upload deployments are gated by the plane-wide build flag, not by a per-cell
  * capability: read the limits once so the panel can refuse an oversized pack
@@ -198,7 +199,7 @@ const deploymentLogsPath = (d: StandaloneDeployment) =>
   `${apiPath.value}/deployments/${encodeURIComponent(d.deploymentId)}/logs`
 
 const keyList = (keys: string[] | undefined) => (keys?.length ? keys.join(', ') : t('appOverview.none'))
-const fmt = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString(locale.value) : '—')
+const fmt = (iso: string | null | undefined) => (iso ? formatDate(iso) : '—')
 
 /* Generated builds report the framework, template and evidence the runner
  * detected. The effective Dockerfile is downloaded from the plane, never

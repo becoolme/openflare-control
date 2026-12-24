@@ -1,7 +1,7 @@
 /** Display helpers shared by the alerts page and the firing-alert banner. */
 import type { MetricAlert } from '~/composables/useConsoleApi'
 import type { InterpolationParams } from '~/composables/useI18n'
-import { durationParts, type DurationUnit } from './format'
+import { durationParts, type DurationUnit, formatDateOnly, formatNumber } from './format'
 
 type Translate = (key: string, params?: InterpolationParams) => string
 
@@ -62,7 +62,7 @@ const conciseDuration = (ms: number, translate?: Translate, trimDecimal = false)
 const pct = (v: number) => `${(v * 100).toFixed(v < 0.1 ? 1 : 0)}%`
 const short = (v: number) =>
   Math.abs(v) >= 1000 || Number.isInteger(v)
-    ? v.toLocaleString(undefined, { maximumFractionDigits: 0 })
+    ? formatNumber(v, { maximumFractionDigits: 0 })
     : String(Number(v.toPrecision(3)))
 
 /** Last observed value against the threshold, e.g. `97% / 95%`; '' when the
@@ -91,7 +91,7 @@ export function alertValue(alert: MetricAlert, translate?: Translate): string {
 export function sinceLabel(epochMs: number, now = Date.now(), translate?: Translate): string {
   const diff = Math.max(0, now - epochMs)
   if (diff < 60_000) return translate?.('metricAlerts.justNow') ?? 'just now'
-  if (diff > 7 * 86_400_000) return new Date(epochMs).toLocaleDateString()
+  if (diff > 7 * 86_400_000) return formatDateOnly(epochMs)
   const duration = conciseDuration(diff, translate, true)
   return translate ? translate('metricAlerts.durationAgo', { duration }) : `${duration} ago`
 }

@@ -17,6 +17,8 @@ import UiButton from '~/components/ui/Button.vue'
 import UiIcon from '~/components/ui/Icon.vue'
 import UiIconButton from '~/components/ui/IconButton.vue'
 import UiListState from '~/components/ui/ListState.vue'
+import UiErrorState from '~/components/ui/ErrorState.vue'
+import UiErrorInline from '~/components/ui/ErrorInline.vue'
 import { useAction } from '~/composables/useAction'
 import { useI18n } from '~/composables/useI18n'
 import { dirtyGuardActive } from '~/composables/useDirtyGuard'
@@ -81,7 +83,15 @@ function mountPage() {
     }),
     {
       global: {
-        components: { UiBadge, UiButton, UiIcon, UiIconButton, UiListState },
+        components: {
+          UiBadge,
+          UiButton,
+          UiErrorState,
+          UiErrorInline,
+          UiIcon,
+          UiIconButton,
+          UiListState,
+        },
         stubs: { teleport: true, RowMenu: true },
       },
     }

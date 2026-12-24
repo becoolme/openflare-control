@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import { useI18n } from '~/composables/useI18n'
 import { workerPath } from '~/utils/workerPath'
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const props = defineProps<{
   cell: string
   team: string
@@ -315,7 +316,7 @@ async function submit(apply: boolean) {
         ><li v-for="entry in shownHistory" :key="entry.id">
           {{ historyLine(entry) }} ·
           <UiBadge tone="neu">{{ entry.ackStatus ?? t('doMigrations.noPublication') }}</UiBadge> ·
-          {{ new Date(entry.createdAt).toLocaleString(locale) }}
+          {{ formatDate(entry.createdAt) }}
           <NuxtLink
             v-if="entry.workerId !== owner"
             :to="workerPath({ teamId: team, name: entry.workerId.split(':')[1]! }, '/settings')"

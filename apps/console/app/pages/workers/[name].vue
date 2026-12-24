@@ -74,7 +74,7 @@ function visit() {
 const pendingTemplate = computed(() =>
   worker.value && !worker.value.activeVersionId ? (worker.value.pendingTemplate ?? null) : null
 )
-const resumeError = ref<string | null>(null)
+const resumeError = ref<unknown>(null)
 async function resumeTemplate() {
   const w = worker.value
   const attempt = pendingTemplate.value
@@ -84,7 +84,8 @@ async function resumeTemplate() {
     () => apiDeployTemplate(activeCell.value, w.teamId, w.name, attempt.attemptId),
     { success: t('worker.deployed', { name: w.name }) }
   )
-  if (!deployed) resumeError.value = action.error.value ?? t('workers.templateFailed')
+  if (!deployed)
+    resumeError.value = action.errorDetail.value ?? action.error.value ?? t('workers.templateFailed')
   await refresh()
 }
 
@@ -138,7 +139,7 @@ watch([name, activeCell, () => route.query.team], () => {
   editorGeneration++
   deployOpen.value = false
 })
-const deployError = ref<string | null>(null)
+const deployError = ref<unknown>(null)
 const DEFAULT_SOURCE =
   'export default {\n  fetch(req) {\n    return new Response(`hello from ${req.headers.get("host")}\\n`)\n  },\n}\n'
 /** Version-settings section to open first (e.g. `?configure=observability` from the logs drawer). */
@@ -159,12 +160,13 @@ async function openDeploy(field?: string) {
   initialModulesJson.value = null
   initialMainModule.value = null
   deployOpen.value = true
-  baseVersion.value = w.activeVersionId
+  const sourceVersionId = w.activeVersionId ?? detail.value?.versions[0]?.versionId ?? null
+  baseVersion.value = sourceVersionId
   loadingSource.value = true
   try {
-    const source = w.activeVersionId
+    const source = sourceVersionId
       ? await consoleApi<Pick<DeploySourceInput, 'modules'> & { mainModule: string; config: Record<string, unknown> }>(
-        `/api/v1/cells/${encodeURIComponent(activeCell.value)}/teams/${encodeURIComponent(w.teamId)}/workers/${encodeURIComponent(w.name)}/versions/${encodeURIComponent(w.activeVersionId)}/source`)
+        `/api/v1/cells/${encodeURIComponent(activeCell.value)}/teams/${encodeURIComponent(w.teamId)}/workers/${encodeURIComponent(w.name)}/versions/${encodeURIComponent(sourceVersionId)}/source`)
       : { config: { compatibilityDate: w.compatibilityDate }, mainModule: 'main.js', modules: [{ name: 'main.js', type: 'esModule' as const, text: DEFAULT_SOURCE }] }
     if (generation !== editorGeneration) return
     currentConfig.value = source.config
@@ -174,7 +176,7 @@ async function openDeploy(field?: string) {
     initialModulesJson.value = JSON.stringify(source.modules)
     initialMainModule.value = source.mainModule
   } catch (error) {
-    if (generation === editorGeneration) deployError.value = error instanceof Error ? error.message : String(error)
+    if (generation === editorGeneration) deployError.value = error
   } finally { if (generation === editorGeneration) loadingSource.value = false }
 }
 /* deep link: `?configure=<field>` opens the deploy dialog on that version setting, then drops the query */
@@ -220,7 +222,7 @@ async function submitDeploy(deploy: boolean) {
     deployOpen.value = false
     await refresh()
   } else {
-    deployError.value = action.error.value ?? t('worker.deployFailed')
+    deployError.value = action.errorDetail.value ?? action.error.value ?? t('worker.deployFailed')
   }
 }
 
@@ -250,8 +252,9 @@ async function submitDelete() {
     </div>
     <div v-else-if="error" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('worker.loadFailed') }}</h1>
-      <p role="alert" style="color: var(--err); font-size: 13.5px; margin: 0 0 12px">{{ error }}</p>
-      <UiButton variant="secondary" size="sm" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton>
+      <div style="margin: 0 0 12px">
+        <UiErrorState :error="error" :retry="refresh" />
+      </div>
       <NuxtLink class="lnk" to="/workers" style="font-size: 13.5px; margin-left: 12px">{{ t('worker.back') }}</NuxtLink>
     </div>
 
@@ -286,7 +289,7 @@ async function submitDelete() {
     <div v-if="pendingTemplate" class="card" role="status" style="padding: 12px 14px; display: flex; align-items: center; gap: 12px; justify-content: space-between">
       <div style="font-size: 13px; min-width: 0">
         <div>{{ t('worker.pendingTemplate', { name: pendingTemplate.name }) }}</div>
-        <div v-if="resumeError" role="alert" style="color: var(--err); font-size: 12.5px; margin-top: 4px">{{ resumeError }}</div>
+        <UiErrorInline v-if="resumeError" :error="resumeError" />
       </div>
       <UiButton size="sm" :disabled="action.pending.value" @click="resumeTemplate">{{ t('worker.resumeTemplate') }}</UiButton>
     </div>
@@ -300,6 +303,12 @@ async function submitDelete() {
           <div class="dd-h">{{ t('worker.deployTitle', { name: worker.name }) }}</div>
           <form class="dd-f" @submit.prevent="submitDeploy(true)">
             <div class="dd-body">
+            <WorkerVersionContext
+              :version-id="baseVersion"
+              :active-version-id="worker.activeVersionId"
+              :has-saved-version="(detail?.versions.length ?? 0) > 0"
+              save-effect="optional"
+            />
             <p v-if="pendingTemplate" role="status" class="muted" style="font-size: 12.5px; margin: 0">
               {{ t('worker.templateReplaced', { name: pendingTemplate.name }) }}
             </p>
@@ -322,7 +331,7 @@ async function submitDelete() {
             <WorkerVersionSettings v-if="modules.length" v-model="configEdits" v-model:invalid="invalidConfig" :worker="worker.name" :current="currentConfig" :cell="activeCell" :team="worker.teamId" :worker-id="worker.workerId" :initial-field="deployField" @dirty="versionSettingsDirty = $event" />
             <WorkerAssetDirectory v-if="modules.length" ref="assetDirectory" :cell="activeCell" :team="worker.teamId" :worker="worker.name" :config="{ ...currentConfig, ...configEdits }" :busy="action.pending.value" @dirty="assetDirectoryDirty = $event" />
             <p v-if="unsupportedJson" role="status" class="pnl-note">{{ t('worker.jsonCandidate') }}</p>
-            <p v-if="deployError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ deployError }}</p>
+            <UiErrorInline v-if="deployError" :error="deployError" data-deploy-error />
             </div>
             <div class="dd-foot">
               <p class="dd-hint">{{ t('worker.deployHint') }}</p>

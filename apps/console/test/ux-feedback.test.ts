@@ -84,7 +84,7 @@ describe('ux feedback: components', () => {
   it('reports hidden files excluded from an asset directory', () => {
     const s = src('app/components/WorkerAssetDirectory.vue')
     expect(s).toContain('excludedPaths')
-    expect(s).toContain('workerAssets.excludedMany')
+    expect(s).toContain('workerAssets.excluded')
     expect(s).toContain('.well-known')
   })
 
@@ -122,7 +122,7 @@ describe('ux feedback: components', () => {
     expect(s).toContain('paletteLoading')
     expect(s).toContain('paletteError')
     expect(s).toContain("t('topbar.loadingWorkers')")
-    expect(s).toContain("t('topbar.workersLoadFailed')")
+    expect(s).toContain('UiErrorInline')
     expect(en['topbar.loadingWorkers']).toBe('Loading workers…')
     expect(en['topbar.workersLoadFailed']).toContain(
       "Couldn't load workers — pages are still available"
@@ -274,7 +274,7 @@ describe('ux feedback: pages', () => {
     const s = src('app/pages/audit.vue')
     expect(s).toContain('const exportError = ref')
     expect(s).toContain('const exportPending = ref(false)')
-    expect(s).toContain('exportError.value = e instanceof Error')
+    expect(s).toContain('exportError.value = e')
     expect(s).toContain(':disabled="exportPending"')
     expect(s).not.toContain(
       "async function exportAudit(format: 'csv' | 'json') {\n  error.value = null"
@@ -291,7 +291,7 @@ describe('ux feedback: pages', () => {
       s.indexOf('async function refreshRuns'),
       s.indexOf('[activeCell, activeTeam],')
     )
-    expect(refreshRuns).toContain('runsError.value = e instanceof Error')
+    expect(refreshRuns).toContain('runsError.value = e')
     expect(refreshRuns).not.toContain('browserRuns.value = []')
   })
 

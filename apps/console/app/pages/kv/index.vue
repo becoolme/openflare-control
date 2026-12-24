@@ -37,7 +37,7 @@ const filtered = computed(() => {
 /* create */
 const createOpen = ref(false)
 const createName = ref('')
-const createError = ref<string | null>(null)
+const createError = ref<unknown>(null)
 async function submitCreate() {
   createError.value = null
   const title = createName.value.trim()
@@ -50,7 +50,7 @@ async function submitCreate() {
     createOpen.value = false
     createName.value = ''
     await refresh()
-  } else createError.value = action.error.value || t('kv.createFailed')
+  } else createError.value = action.errorDetail?.value ?? action.error.value ?? t('kv.createFailed')
 }
 
 /* row menu + delete */
@@ -111,7 +111,7 @@ async function submitDelete() {
         <thead><tr><th>{{ t('kv.table.namespace') }}</th><th>{{ t('common.team') }}</th><th></th></tr></thead>
         <tbody>
           <UiSkeletonRows v-if="cellResolving || (pending && !data)" :cols="3" />
-          <UiListState v-else-if="error" state="error" :colspan="3" :error="error.message" :retrying="pending" @retry="refresh()" />
+          <UiListState v-else-if="error" state="error" :colspan="3" :error="error" @retry="refresh()" />
           <UiListState v-else-if="items.length === 0" state="empty" :colspan="3" :message="t('kv.empty')" />
           <UiListState v-else-if="filtered.length === 0" state="nomatch" :colspan="3" @clear="query = ''" />
           <UiLinkRow v-for="n in (error ? [] : filtered)" :key="n.namespaceId" :to="`/kv/${encodeURIComponent(n.namespaceId)}`" @contextmenu="openRowMenu($event, n)">
@@ -127,7 +127,7 @@ async function submitDelete() {
       <template #title>{{ t('kv.createTitle') }}</template>
       <form class="dlg-body" @submit.prevent="submitCreate">
             <label>{{ t('kv.titleLabel') }} <input v-model="createName" class="inp" :placeholder="t('kv.titlePlaceholder')" autofocus /></label>
-            <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
+            <UiErrorInline v-if="createError" :error="createError" />
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" @click="createOpen = false">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ t('common.create') }}</UiButton>

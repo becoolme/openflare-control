@@ -20,7 +20,12 @@ import {
 import { publishCellInput } from '../../admin/publications.js'
 import { analyticsQueryInput } from '../../admin/services/analytics.js'
 import { versionPreviewCreateInput, versionPreviewListQuery } from '../../admin/versionPreviews.js'
-import { createWorkerInput, patchWorkerInput } from '../../admin/workerLifecycleRoutes.js'
+import {
+  createWorkerInput,
+  patchWorkerInput,
+  workerLabelsPatchInput,
+  workerListQuery,
+} from '../../admin/workerLifecycleRoutes.js'
 import {
   deployBody,
   templateDeploymentBody,
@@ -109,7 +114,9 @@ export const workersContracts: Record<string, OperationContract> = {
   // -------------------------------------------------------------- workers
   'GET /api/v1/cells/:cellId/workers': {
     summary: 'List workers in a cell',
-    query: teamQuery,
+    description:
+      'Each repeated `label=key=value` query narrows the list to Workers carrying that label; filters combine with AND.',
+    query: workerListQuery,
     response: z.looseObject({ workers: z.array(Worker) }),
   },
   'POST /api/v1/cells/:cellId/workers': {
@@ -159,6 +166,16 @@ export const workersContracts: Record<string, OperationContract> = {
     summary: 'Update worker settings',
     body: patchWorkerInput,
     response: z.looseObject({ worker: Worker, revision }),
+  },
+  'PATCH /api/v1/workers/:workerId/labels': {
+    summary: 'Update operator-defined Worker labels',
+    description:
+      'Applies `set` and `remove` idempotently to the Worker identified by `workerId` (`team:name`). ' +
+      'Keys use Kubernetes-style names with an optional `prefix/`; the `openflare.app/` prefix is reserved for the system. ' +
+      'A Worker has at most 32 labels, keys and values are at most 63 characters, and invalid keys or values return 400 naming the offending key. ' +
+      'Labels are plane-only metadata: they are not published to cells and do not change routing.',
+    body: workerLabelsPatchInput,
+    response: z.looseObject({ worker: Worker, labels: z.record(z.string(), z.string()) }),
   },
   [`DELETE ${W}`]: {
     summary: 'Delete a worker',

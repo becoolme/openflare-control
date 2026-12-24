@@ -17,6 +17,8 @@ import UiIconButton from '~/components/ui/IconButton.vue'
 import UiKeyValueRow from '~/components/ui/KeyValueRow.vue'
 import UiSkeleton from '~/components/ui/Skeleton.vue'
 import UiSkeletonRows from '~/components/ui/SkeletonRows.vue'
+import UiErrorState from '~/components/ui/ErrorState.vue'
+import UiErrorInline from '~/components/ui/ErrorInline.vue'
 
 enableAutoUnmount(afterEach)
 afterEach(() => {
@@ -155,6 +157,8 @@ describe('retry affordances: D1Settings writer and workers sub-probes', () => {
   const ui = {
     UiBadge,
     UiButton,
+    UiErrorState,
+    UiErrorInline,
     UiIcon,
     UiIconButton,
     UiKeyValueRow,
@@ -220,7 +224,7 @@ describe('retry affordances: WorkerEnvironments fetch failure', () => {
     vi.stubGlobal('useAsyncData', () => ({ data, error, refresh }))
     const w = mount(WorkerEnvironments, {
       props: { cell: 'cell-1', team: 'team-1', worker: 'shop' },
-      global: { components: { UiButton, UiSkeleton } },
+      global: { components: { UiButton, UiErrorState, UiErrorInline, UiSkeleton } },
     })
     expect(w.text()).toContain('environment endpoint down')
     await retryButton(w).trigger('click')
@@ -349,14 +353,14 @@ describe('retry affordances: every audited instance wires a retry to its loader'
   // control wired to that section's existing loader/refresh.
   const cases: ReadonlyArray<readonly [string, string]> = [
     ['pages/cells.vue', '@click="refresh()"'],
-    ['pages/backups.vue', '@click="refresh()"'],
+    ['pages/backups.vue', ':retry="refresh"'],
     ['components/VolumeBackups.vue', '@click="refresh()"'],
-    ['pages/workers/index.vue', '@click="refreshWorkersPage">{{ t(\'common.retry\') }}'],
+    ['pages/workers/index.vue', ':retry="refreshWorkersPage"'],
     ['pages/workers/[name]/analytics.vue', '@click="load()"'],
     ['pages/apps/[name]/metrics.vue', '@click="load()"'],
     ['pages/apps/[name]/domains.vue', '@click="load()"'],
     ['pages/apps/[name]/volumes.vue', ':label="t(\'appVolumes.loading\')"'],
-    ['pages/apps/registry-credentials.vue', '@click="refresh()"'],
+    ['pages/apps/registry-credentials.vue', ':retry="refresh"'],
     ['pages/projects/index.vue', '@click="refresh()"'],
     ['pages/containers/[...path].vue', 'error, refresh'],
     ['pages/d1/index.vue', '@retry="refresh()"'],
@@ -369,7 +373,7 @@ describe('retry affordances: every audited instance wires a retry to its loader'
     ['pages/hyperdrive/[name].vue', 'reloadWorkers'],
     ['components/D1Settings.vue', "emit('retryWorkers')"],
     ['pages/d1/[db].vue', '@retry-workers="loadWorkers"'],
-    ['components/WorkerEnvironments.vue', '@click="refresh()"'],
+    ['components/WorkerEnvironments.vue', ':retry="refresh"'],
     ['components/WorkerVersionSettings.vue', '@click="loadResources"'],
     ['components/GitHubAppSettings.vue', "emit('refresh')"],
     ['components/SecuritySessions.vue', '@click="loadInitial"'],
@@ -380,9 +384,15 @@ describe('retry affordances: every audited instance wires a retry to its loader'
     it(`${file} offers a retry wired to its loader`, () => {
       expect(existsSync(join(process.cwd(), 'app', file)), file).toBe(true)
       const src = read(file)
-      // Localized pages render t('common.retry') or the shared list-state row.
+      // Shared error states render their own retry button; direct banners use
+      // t('common.retry') or a hard-coded "Retry"; list pages use the shared
+      // list-state row.
       expect(
-        src.includes('Retry') || src.includes('common.retry') || snippet.startsWith('@retry="'),
+        src.includes('Retry') ||
+          src.includes('common.retry') ||
+          src.includes('UiErrorState') ||
+          src.includes('UiErrorInline') ||
+          snippet.startsWith('@retry="'),
         file
       ).toBe(true)
       expect(src, file).toContain(snippet)

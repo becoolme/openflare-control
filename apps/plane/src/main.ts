@@ -786,6 +786,7 @@ const app = createApp({
   runtimeSettings,
   featureFlags,
   metrics,
+  alertConfig: alerts,
   logstore,
   tailHub,
   ...(prometheusToken

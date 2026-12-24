@@ -153,15 +153,14 @@ describe('small explanatory empty states', () => {
     expect(empty.find('button').exists()).toBe(false)
 
     const error = mount(ListState, {
-      props: { colspan: 4, state: 'error', error: 'network down', retrying: true },
+      props: { colspan: 4, state: 'error', error: new Error('network down') },
       global,
     })
     expect(error.attributes('data-list-state')).toBe('error')
-    expect(error.get('[role="alert"]').text()).toBe('network down')
-    const retry = error.get('button')
+    expect(error.find('.error-state').exists()).toBe(true)
+    expect(error.get('[role="alert"]').text()).toContain('network down')
+    const retry = error.get('.error-state-retry')
     expect(retry.text()).toBe('Retry')
-    expect(retry.attributes('disabled')).toBeDefined()
-    await error.setProps({ retrying: false })
     await retry.trigger('click')
     expect(error.emitted('retry')).toHaveLength(1)
   })

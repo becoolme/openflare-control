@@ -66,8 +66,7 @@ onMounted(() => {
 <template>
   <div v-if="error && !feedErrorDismissed" class="advisories" data-advisory-feed-error>
     <UiBanner tone="warn" icon="warn" role="status">
-      <span>{{ t('advisory.feedFailed', { error: String(error) }) }}</span>
-      <UiButton size="sm" @click="retryFeed">{{ t('common.retry') }}</UiButton>
+      <UiErrorInline :error="error" :retry="retryFeed" role="status" />
       <UiButton
         size="sm"
         :aria-label="t('advisory.dismissFeedError')"
