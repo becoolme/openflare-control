@@ -69,6 +69,7 @@ import { registerTrafficRoutes } from '../traffic/routes.js'
 import { registerTeamUsage } from './teamUsage.js'
 import { registerTeams } from './teams.js'
 import { registerWorkers } from './workers.js'
+import { registerWorkerMoves } from './workerMoves.js'
 import { registerGitDeployments } from './gitDeployments.js'
 import { registerVersionPreviews } from './versionPreviews.js'
 import { registerGitHubApps } from './githubApps.js'
@@ -260,6 +261,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerTeams(app, normalizedDeps)
   registerTeamUsage(app, normalizedDeps)
   registerWorkers(app, normalizedDeps)
+  registerWorkerMoves(app, normalizedDeps)
   registerBindingSizes(app, normalizedDeps)
   registerBrowserRun(app, normalizedDeps)
   registerCronRun(app, normalizedDeps)

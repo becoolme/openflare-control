@@ -498,6 +498,19 @@ export function staticScopeRequirement(
   const cellPath =
     segments.length >= 4 && segments[0] === 'api' && segments[1] === 'v1' && segments[2] === 'cells'
 
+  // Top-level worker move status route. Nested worker move/transferability
+  // routes derive their `workers` resource from their path segment; this
+  // top-level route shape does not contain that literal.
+  if (
+    segments.length === 4 &&
+    segments[0] === 'api' &&
+    segments[1] === 'v1' &&
+    segments[2] === 'worker-moves'
+  ) {
+    if (method === 'GET' || method === 'HEAD') return anyOf(['workers:read'])
+    return none
+  }
+
   // Read-only worker utilities carry no tenant state and follow the workers
   // resource: cron expression preview and the static compatibility policy.
   if (

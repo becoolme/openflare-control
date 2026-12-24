@@ -2338,6 +2338,40 @@ drop trigger if exists plane_worker_placements_immutable on plane_worker_placeme
 create trigger plane_worker_placements_immutable before update or delete on plane_worker_placements
   for each row execute function plane_worker_placements_guard();
 
+-- Worker moves between cells. The move row is the make-before-break
+-- ledger: while it is PENDING the target cell's desired projection includes
+-- the worker (with cron triggers suppressed), and only after the target
+-- acknowledges that revision as APPLIED does cutover change plane_workers
+-- placement and the edge route index. The target re-publishes with cron
+-- triggers enabled and the source drops the worker from desired state.
+-- History rows survive the worker row like placement history.
+create table if not exists plane_worker_moves (
+  move_id text primary key,
+  worker_id text not null,
+  team_id text not null,
+  worker_name text not null,
+  source_cell_id text not null,
+  target_cell_id text not null,
+  state text not null default 'PENDING'
+    check (state in ('PENDING','TARGET_APPLIED','DONE','FAILED')),
+  reason text,
+  idempotency_key text,
+  target_publication_revision bigint,
+  source_publication_revision bigint,
+  actor_kind text,
+  actor_id text,
+  report jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  finished_at timestamptz
+);
+create unique index if not exists plane_worker_moves_one_active
+  on plane_worker_moves (worker_id) where state in ('PENDING','TARGET_APPLIED');
+create unique index if not exists plane_worker_moves_worker_idempotency
+  on plane_worker_moves (worker_id, idempotency_key) where idempotency_key is not null;
+create index if not exists plane_worker_moves_active
+  on plane_worker_moves (state, created_at) where state in ('PENDING','TARGET_APPLIED');
+
 create table if not exists plane_cell_resources (
   cell_id text primary key,
   sampled_at timestamptz not null,
@@ -5969,7 +6003,7 @@ update plane_deploy_hooks h
 -- plane_container_deployments, plane_container_env_snapshots,
 -- plane_container_migrations, plane_publications, plane_secrets_store,
 -- plane_hyperdrives, plane_pg_tenants, plane_registry_credentials and
--- plane_cells (delete). The pull path compares the watermark against its
+-- plane_worker_moves, plane_cells (delete). The pull path compares the watermark against its
 -- in-memory snapshot and recomputes on mismatch, so a new or direct SQL write
 -- path cannot silently serve stale decrypted secrets. The version comes from
 -- a global sequence so deleting and recreating a cell or its dirty row can
@@ -5995,6 +6029,21 @@ begin
   insert into plane_render_inputs_dirty (cell_id, version)
   values (p_cell, nextval('plane_render_inputs_version_seq'))
   on conflict (cell_id) do update set version = excluded.version;
+end
+$$;
+
+create or replace function plane_render_inputs_worker_moves_touch() returns trigger
+language plpgsql as $$
+begin
+  if tg_op in ('UPDATE','DELETE') then
+    perform plane_render_inputs_mark(old.source_cell_id);
+    perform plane_render_inputs_mark(old.target_cell_id);
+  end if;
+  if tg_op in ('INSERT','UPDATE') then
+    perform plane_render_inputs_mark(new.source_cell_id);
+    perform plane_render_inputs_mark(new.target_cell_id);
+  end if;
+  return null;
 end
 $$;
 
@@ -6395,6 +6444,9 @@ begin
 end
 $$;
 
+drop trigger if exists plane_render_inputs_worker_moves on plane_worker_moves;
+create trigger plane_render_inputs_worker_moves after insert or update or delete on plane_worker_moves
+  for each row execute function plane_render_inputs_worker_moves_touch();
 drop trigger if exists plane_render_inputs_workers on plane_workers;
 create trigger plane_render_inputs_workers after insert or update or delete on plane_workers
   for each row execute function plane_render_inputs_cluster_touch();
