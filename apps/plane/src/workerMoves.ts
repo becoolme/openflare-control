@@ -29,6 +29,7 @@ import {
 } from 'openflare-control'
 import { quotaNeeds } from './workerLimits.js'
 import { createPlaneCellTx } from './planeCellTx.js'
+import { logPlaneEvent } from './observability.js'
 import { publishCellInTransaction } from './publish.js'
 import { mapPublication, type Row } from './storeRows.js'
 
@@ -387,6 +388,55 @@ export async function computeWorkerTransferability(
       `Worker declares cell-local Durable Object classes: ${doClasses
         .map((row) => String(row.class_name))
         .join(', ')}`
+    )
+  }
+
+  // Git bindings and their deployment history are keyed by
+  // (team_id, cell_id, worker_name) with a non-updatable foreign key to
+  // plane_workers(team_id, cluster_id, name): cutover cannot change the
+  // Worker's placement while any such row exists, so fail closed here
+  // instead of letting the cutover transaction roll back forever.
+  const [gitRepository] = await queryRows(
+    db,
+    `select binding_id from plane_git_repositories
+      where worker_id=$1 order by binding_id limit 1`,
+    [workerId]
+  )
+  if (gitRepository) {
+    addBlocker(
+      'GIT_BINDING_CELL_LOCAL',
+      `Worker has a cell-scoped Git repository binding ${String(gitRepository.binding_id)}`
+    )
+  }
+  const [gitDeployments] = await queryRows(
+    db,
+    'select count(*)::int as n from plane_git_deployments where worker_id=$1',
+    [workerId]
+  )
+  if (Number(gitDeployments?.n ?? 0) > 0) {
+    addBlocker(
+      'GIT_BINDING_CELL_LOCAL',
+      `Worker has ${Number(gitDeployments?.n)} cell-scoped Git deployment record(s)`
+    )
+  }
+  // Live previews pin the base Worker and the preview Worker to the cell the
+  // preview row names; their teardown and routing read that cell id.
+  const livePreviews = await queryRows(
+    db,
+    `select 'git' as kind, preview_id from plane_git_previews
+      where (base_worker_id=$1 or worker_id=$1)
+        and status not in ('CLOSED','EXPIRED','DELETED','ORPHANED')
+     union all
+     select 'version' as kind, preview_id from plane_version_previews
+      where (base_worker_id=$1 or preview_worker_id=$1)
+        and status in ('ACTIVE','TEARDOWN_PENDING')
+     order by kind, preview_id`,
+    [workerId]
+  )
+  for (const preview of livePreviews) {
+    addBlocker(
+      'PREVIEW_CELL_LOCAL',
+      `Worker is part of live ${String(preview.kind)} preview ${String(preview.preview_id)}`
     )
   }
 
@@ -949,18 +999,39 @@ async function markPublicationExpired(
   )
 }
 
+/**
+ * Fail an active move and, in the same transaction, publish a cleanup revision
+ * to the target cell. While the move was active the target projection carried
+ * the Worker (cron-suppressed); once the row is FAILED the projection no longer
+ * includes it, so the abort revision removes that replica instead of leaving it
+ * until an unrelated publish. Without a signing context the failure is
+ * deferred (the move is returned unchanged) so a caller or sweep that can sign
+ * performs both steps atomically; a vanished target cell needs no cleanup.
+ */
 async function markMoveFailed(
   client: PoolClient,
-  moveId: string,
+  context: LockedMoveContext,
+  signing: SnapshotSigningContext | null | undefined,
   reason: string
 ): Promise<WorkerMoveRow> {
+  const move = context.move
+  const targetCellExists = context.cells.has(move.targetCellId)
+  if (targetCellExists && !signing) return move
   const clean = reason.replace(/\s+/g, ' ').trim().slice(0, 1024)
   const updated = await client.query(
     `update plane_worker_moves
         set state='FAILED', reason=$2, finished_at=now(), updated_at=now()
       where move_id=$1 returning *`,
-    [moveId, clean]
+    [move.moveId, clean]
   )
+  if (targetCellExists && signing) {
+    await publishCellInTransaction(createPlaneCellTx(client, move.targetCellId), {
+      cellId: move.targetCellId,
+      signing,
+      cause: `WORKER_MOVE_ABORT:${move.moveId}`,
+      publishedById: WORKER_MOVE_DRIVER_ACTOR,
+    })
+  }
   return parseMoveRow(updated.rows[0] as Row)
 }
 
@@ -1036,18 +1107,24 @@ async function reconcilePendingStep(
     if (move.state !== 'PENDING') return move
     const worker = context.worker
     if (!worker || String(worker.id) !== move.workerId) {
-      return markMoveFailed(client, moveId, 'Worker no longer exists in the source cell')
+      return markMoveFailed(client, context, signing, 'Worker no longer exists in the source cell')
     }
     if (String(worker.cluster_id) !== move.sourceCellId) {
       return markMoveFailed(
         client,
-        moveId,
+        context,
+        signing,
         `Worker placement changed to ${String(worker.cluster_id)} before cutover`
       )
     }
     const targetCell = context.cells.get(move.targetCellId)
     if (!targetCell) {
-      return markMoveFailed(client, moveId, `Target cell ${move.targetCellId} no longer exists`)
+      return markMoveFailed(
+        client,
+        context,
+        signing,
+        `Target cell ${move.targetCellId} no longer exists`
+      )
     }
 
     const stored =
@@ -1057,14 +1134,16 @@ async function reconcilePendingStep(
     if (!stored) {
       return markMoveFailed(
         client,
-        moveId,
+        context,
+        signing,
         `Target publication revision ${String(move.targetPublicationRevision)} is missing`
       )
     }
     if (stored.ackStatus === 'REJECTED' || stored.ackStatus === 'EXPIRED') {
       return markMoveFailed(
         client,
-        moveId,
+        context,
+        signing,
         publicationFailureReason(stored, move.targetCellId, now) ??
           `Target publication revision ${stored.revision} failed`
       )
@@ -1072,12 +1151,18 @@ async function reconcilePendingStep(
 
     const latest = await latestPublicationForCell(client, move.targetCellId)
     if (!latest) {
-      return markMoveFailed(client, moveId, `Target cell ${move.targetCellId} has no publication`)
+      return markMoveFailed(
+        client,
+        context,
+        signing,
+        `Target cell ${move.targetCellId} has no publication`
+      )
     }
     if (latest.ackStatus === 'REJECTED' || latest.ackStatus === 'EXPIRED') {
       return markMoveFailed(
         client,
-        moveId,
+        context,
+        signing,
         publicationFailureReason(latest, move.targetCellId, now) ??
           `Target publication revision ${latest.revision} failed`
       )
@@ -1120,7 +1205,8 @@ async function reconcilePendingStep(
       await markPublicationExpired(client, latest)
       return markMoveFailed(
         client,
-        moveId,
+        context,
+        signing,
         publicationFailureReason(latest, move.targetCellId, now) ??
           `Target publication revision ${latest.revision} expired`
       )
@@ -1149,19 +1235,25 @@ async function reconcileTargetAppliedStep(
     if (move.state !== 'TARGET_APPLIED') return move
     const worker = context.worker
     if (!worker || String(worker.id) !== move.workerId) {
-      return markMoveFailed(client, moveId, 'Worker no longer exists in the source cell')
+      return markMoveFailed(client, context, signing, 'Worker no longer exists in the source cell')
     }
     const currentClusterId = String(worker.cluster_id)
     if (currentClusterId !== move.sourceCellId && currentClusterId !== move.targetCellId) {
       return markMoveFailed(
         client,
-        moveId,
+        context,
+        signing,
         `Worker placement changed to ${currentClusterId} before cutover`
       )
     }
     const targetCell = context.cells.get(move.targetCellId)
     if (!targetCell) {
-      return markMoveFailed(client, moveId, `Target cell ${move.targetCellId} no longer exists`)
+      return markMoveFailed(
+        client,
+        context,
+        signing,
+        `Target cell ${move.targetCellId} no longer exists`
+      )
     }
     if (!signing) {
       // Leave the move waiting for a caller/sweep that has the signing
@@ -1176,17 +1268,23 @@ async function reconcileTargetAppliedStep(
     })
     if (!report.transferable) {
       const codes = [...new Set(report.blockers.map((blocker) => blocker.code))].join(', ')
-      return markMoveFailed(client, moveId, `Worker is no longer transferable: ${codes}`)
+      return markMoveFailed(client, context, signing, `Worker is no longer transferable: ${codes}`)
     }
 
     const latest = await latestPublicationForCell(client, move.targetCellId)
     if (!latest) {
-      return markMoveFailed(client, moveId, `Target cell ${move.targetCellId} has no publication`)
+      return markMoveFailed(
+        client,
+        context,
+        signing,
+        `Target cell ${move.targetCellId} has no publication`
+      )
     }
     if (latest.ackStatus === 'REJECTED' || latest.ackStatus === 'EXPIRED') {
       return markMoveFailed(
         client,
-        moveId,
+        context,
+        signing,
         publicationFailureReason(latest, move.targetCellId, now) ??
           `Target publication revision ${latest.revision} failed`
       )
@@ -1216,7 +1314,8 @@ async function reconcileTargetAppliedStep(
         await markPublicationExpired(client, latest)
         return markMoveFailed(
           client,
-          moveId,
+          context,
+          signing,
           publicationFailureReason(latest, move.targetCellId, now) ??
             `Target publication revision ${latest.revision} expired`
         )
@@ -1239,7 +1338,7 @@ async function reconcileTargetAppliedStep(
         [move.workerId, move.sourceCellId, move.targetCellId]
       )
       if ((moved.rowCount ?? 0) === 0) {
-        return markMoveFailed(client, moveId, 'Worker placement changed during cutover')
+        return markMoveFailed(client, context, signing, 'Worker placement changed during cutover')
       }
       await client.query('update plane_worker_tokens set cell_id=$2 where worker_id=$1', [
         move.workerId,
@@ -1360,11 +1459,14 @@ export async function reconcileActiveWorkerMoves(
       else if (result.state === 'FAILED') report.failed += 1
       else report.active += 1
     } catch (error) {
-      // ignore: collected in report.errors (counted in the sweep log); the next sweep retries the move
-      report.errors.push({
-        moveId,
-        error: error instanceof Error ? error.message : String(error),
+      // The next sweep retries the move; log each failure so a move that keeps
+      // failing (for example a cutover the database rejects) is visible
+      // instead of only counted in the sweep summary.
+      const message = error instanceof Error ? error.message : String(error)
+      logPlaneEvent('error', 'worker move reconcile failed', {
+        details: { moveId, error: message },
       })
+      report.errors.push({ moveId, error: message })
     }
   }
   return report

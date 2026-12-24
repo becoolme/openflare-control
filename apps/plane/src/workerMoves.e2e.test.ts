@@ -228,6 +228,30 @@ maybe('worker moves between cells e2e', () => {
     return Number(rows[0].n)
   }
 
+  async function bindGitRepository(cellId: string, name: string): Promise<string> {
+    const installationId = `77${sha256(`${suffix}:installation`)
+      .replace(/[^0-9]/g, '')
+      .slice(0, 9)}`
+    await pool.query(
+      `insert into plane_github_installations
+         (installation_id, app_id, account_login, account_type, status,
+          private_key_secret_ref, webhook_secret_ref)
+       values ($1, '5001', 'wm-acct', 'Organization', 'ACTIVE',
+          'file:/run/secrets/wm-private.pem', 'env-file:WM_WEBHOOK_SECRET')
+       on conflict (installation_id) do nothing`,
+      [installationId]
+    )
+    const bindingId = sha256(`${suffix}:${name}:binding`).slice(0, 26)
+    await pool.query(
+      `insert into plane_git_repositories
+         (binding_id, installation_id, team_id, cell_id, worker_id, worker_name,
+          repo_owner, repo_name, branch)
+       values ($1, $2, $3, $4, $5, $6, 'acme', $7, 'main')`,
+      [bindingId, installationId, team, cellId, `${team}:${name}`, name, `wm-${name}-${suffix}`]
+    )
+    return bindingId
+  }
+
   beforeAll(async () => {
     pool = new Pool({ connectionString: url })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
@@ -607,6 +631,11 @@ maybe('worker moves between cells e2e', () => {
       rejectedId
     )
     expect(sourceStillHas).not.toBeNull()
+    // The failed move publishes a target cleanup revision so the cron-suppressed
+    // overlap replica does not linger on the target cell.
+    const rejectedCleanup = await latestPublication(cellB)
+    expect(rejectedCleanup.cause).toBe(`WORKER_MOVE_ABORT:${rejectedMoveId}`)
+    expect(desiredWorkerFromEnvelope(rejectedCleanup.envelope, rejectedId)).toBeNull()
 
     const expiredName = 'expired'
     const expiredId = await createWorker(cellA, expiredName)
@@ -632,6 +661,119 @@ maybe('worker moves between cells e2e', () => {
       (await pool.query('select cluster_id from plane_workers where id=$1', [expiredId])).rows[0]
         .cluster_id
     ).toBe(cellA)
+    const expiredCleanup = await latestPublication(cellB)
+    expect(expiredCleanup.cause).toBe(`WORKER_MOVE_ABORT:${expiredMoveId}`)
+    expect(desiredWorkerFromEnvelope(expiredCleanup.envelope, expiredId)).toBeNull()
+  })
+
+  it('blocks Git-bound and previewed workers and fails a move that gains a Git binding before cutover', async () => {
+    // A Git binding (and its deployment history) references
+    // plane_workers(team_id, cluster_id, name) without ON UPDATE, so the
+    // Worker must not be transferable while it exists.
+    const gitBoundId = await createWorker(cellA, 'git-bound')
+    await deployWorker(cellA, 'git-bound')
+    await bindGitRepository(cellA, 'git-bound')
+    const gitReport = await call(
+      'GET',
+      `/api/v1/cells/${cellA}/teams/${team}/workers/git-bound/transferability?target=${cellB}`
+    )
+    expect(gitReport.status).toBe(200)
+    expect(gitReport.body.data.transferable).toBe(false)
+    expect(gitReport.body.data.blockers).toContainEqual(
+      expect.objectContaining({ code: 'GIT_BINDING_CELL_LOCAL' })
+    )
+    const gitMove = await call(
+      'POST',
+      `/api/v1/cells/${cellA}/teams/${team}/workers/git-bound/move`,
+      { targetCellId: cellB }
+    )
+    expect(gitMove.status).toBe(409)
+    expect(gitMove.body.error.blockers).toContainEqual(
+      expect.objectContaining({ code: 'GIT_BINDING_CELL_LOCAL' })
+    )
+    expect(await moveRowCount(gitBoundId)).toBe(0)
+
+    // A live version preview pins its base Worker to the preview's cell.
+    const previewedId = await createWorker(cellA, 'previewed')
+    const { versionId: previewedVersion } = await deployWorker(cellA, 'previewed')
+    const previewId = `pv${sha256(`${suffix}:preview`).slice(0, 24)}`
+    await pool.query(
+      `insert into plane_version_previews
+         (preview_id, team_id, cell_id, base_worker_id, base_worker_name, version_id,
+          preview_worker_id, preview_worker_name, preview_version_id, hostname,
+          access_mode, status, expires_at)
+       values ($1,$2,$3,$4,'previewed',$5,$6,$7,$5,$8,'PUBLIC','ACTIVE',now() + interval '1 hour')`,
+      [
+        previewId,
+        team,
+        cellA,
+        previewedId,
+        previewedVersion,
+        `${team}:previewed-pv`,
+        'previewed-pv',
+        `previewed-pv-${suffix}.example.test`,
+      ]
+    )
+    const previewReport = await call(
+      'GET',
+      `/api/v1/cells/${cellA}/teams/${team}/workers/previewed/transferability`
+    )
+    expect(previewReport.body.data.blockers).toContainEqual(
+      expect.objectContaining({ code: 'PREVIEW_CELL_LOCAL' })
+    )
+    await pool.query(`update plane_version_previews set status='DELETED' where preview_id=$1`, [
+      previewId,
+    ])
+    const afterPreview = await call(
+      'GET',
+      `/api/v1/cells/${cellA}/teams/${team}/workers/previewed/transferability`
+    )
+    expect(afterPreview.body.data).toEqual({ transferable: true, blockers: [] })
+
+    // A binding created while the move is in flight fails the move at the
+    // cutover re-check (instead of a cutover transaction the foreign key
+    // rolls back forever) and removes the target overlap replica.
+    const name = 'git-late'
+    const workerId = await createWorker(cellA, name)
+    const hostname = `git-late-${suffix}.example.test`
+    await addVerifiedHostname(cellA, name, hostname)
+    await deployWorker(cellA, name, {
+      crons: [{ scheduleId: 'every-5', expression: '*/5 * * * *' }],
+    })
+    const workerPath = `/api/v1/cells/${cellA}/teams/${team}/workers/${name}`
+    const started = await call('POST', `${workerPath}/move`, { targetCellId: cellB })
+    expect(started.status, JSON.stringify(started.body)).toBe(200)
+    const moveId = started.body.data.moveId as string
+    const overlap = await latestPublication(cellB)
+    expect(overlap.cause).toBe(`WORKER_MOVE_TARGET:${moveId}`)
+    expect(desiredWorkerFromEnvelope(overlap.envelope, workerId)).not.toBeNull()
+
+    await bindGitRepository(cellA, name)
+    await ackPublication(cellB, overlap, 'APPLIED')
+    const failed = await call('GET', `/api/v1/worker-moves/${moveId}`)
+    expect(failed.status, JSON.stringify(failed.body)).toBe(200)
+    expect(failed.body.data.state).toBe('FAILED')
+    expect(failed.body.data.reason).toContain('GIT_BINDING_CELL_LOCAL')
+
+    expect(
+      (await pool.query('select cluster_id from plane_workers where id=$1', [workerId])).rows[0]
+        .cluster_id
+    ).toBe(cellA)
+    expect(await routeIndexCell(hostname)).toBe(cellA)
+    const cleanup = await latestPublication(cellB)
+    expect(cleanup.cause).toBe(`WORKER_MOVE_ABORT:${moveId}`)
+    expect(desiredWorkerFromEnvelope(cleanup.envelope, workerId)).toBeNull()
+    const source = desiredWorkerFromEnvelope((await latestPublication(cellA)).envelope, workerId)
+    expect(source).not.toBeNull()
+    expect(source.crons).toHaveLength(1)
+
+    // A later sweep leaves the finished move alone.
+    const swept = await sweepStuckJobs(pool, { workerMoveSigning: signing })
+    expect(swept.workerMoves.errors.filter((entry) => entry.moveId === moveId)).toEqual([])
+    expect(
+      (await pool.query('select state from plane_worker_moves where move_id=$1', [moveId])).rows[0]
+        .state
+    ).toBe('FAILED')
   })
 
   it('switches routing when the source never acknowledges its removal publication', async () => {

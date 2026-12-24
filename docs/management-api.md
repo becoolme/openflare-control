@@ -995,7 +995,10 @@ cell capabilities as version creation, including `cron`, `assets`, `jsonBindings
 `CONTAINER_CELL_LOCAL`, `VOLUME_CELL_LOCAL`, `SERVICE_CELL_LOCAL`,
 `TAIL_CONSUMER_CELL_LOCAL`, `WORKFLOW_CELL_LOCAL`, `PG_CELL_LOCAL`,
 `HYPERDRIVE_CELL_LOCAL`, `VECTORIZE_CELL_LOCAL`, `ANALYTICS_ENGINE_CELL_LOCAL`,
-`K2_CELL_LOCAL` and `CROSS_WORKER_DEPENDENCY_CELL_LOCAL`. Unknown binding types
+`K2_CELL_LOCAL` and `CROSS_WORKER_DEPENDENCY_CELL_LOCAL`. A Git repository
+binding or any Git deployment record (both are keyed to the Worker's cell)
+blocks with `GIT_BINDING_CELL_LOCAL`, and a live Git or version preview that
+uses the Worker as base or preview blocks with `PREVIEW_CELL_LOCAL`. Unknown binding types
 fail closed with `UNKNOWN_BINDING_CELL_LOCAL`; a Worker with no active version
 is blocked by `NO_ACTIVE_VERSION` (or `WORKER_NOT_ACTIVE` when suspended; a non-OF
 runtime is blocked by `WORKER_RUNTIME_UNSUPPORTED`), and
@@ -1023,7 +1026,8 @@ Cutover is **make-before-break**:
 2. The target cell acknowledges that publication as `APPLIED` (`TARGET_APPLIED`);
    if it rejects, the publication expires, or the Worker is no longer
    transferable, the move ends `FAILED` with `reason` and routing never leaves
-   the source.
+   the source. The same transaction publishes a target cleanup revision (cause
+   `WORKER_MOVE_ABORT:{moveId}`) that drops the overlap replica from the target.
 3. `DONE`: the plane atomically moves `plane_workers.cluster_id` (which also
    updates the edge route index, placement history and Worker tokens/deploy
    hooks), publishes source removal, and publishes a target revision with

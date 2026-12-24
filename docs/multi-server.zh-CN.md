@@ -150,6 +150,7 @@ all-in-one 只是把所有角色恰好放在了同一台机器上。以下机制
    常见 blocker：`KV_CELL_LOCAL`、`D1_CELL_LOCAL`、`R2_CELL_LOCAL`、
    `QUEUE_CELL_LOCAL`、`DO_CELL_LOCAL`、`CONTAINER_CELL_LOCAL`、
    `VOLUME_CELL_LOCAL`、`SERVICE_CELL_LOCAL`、`WORKFLOW_CELL_LOCAL`、
+   `GIT_BINDING_CELL_LOCAL`（Git 仓库绑定或 Git 部署记录）、`PREVIEW_CELL_LOCAL`（进行中的预览）、
    `TARGET_NOT_ACTIVE`、`TARGET_CAPABILITY_MISSING`、`NAME_TAKEN`。有 blocker 的
    worker 需要先移除对应绑定或按业务重建。
 3. 先 dry-run 看计划发布：`POST .../workers/$NAME/move` body
@@ -166,7 +167,7 @@ all-in-one 只是把所有角色恰好放在了同一台机器上。以下机制
    成功返回 `{"moveId","state":"PENDING","sourceCellId","targetCellId","reason"}`。
 5. 轮询 `GET /api/v1/worker-moves/$MOVE_ID` 直到 `DONE`（目标 cell 未 ack 前
    路由仍在源 cell；目标 reject 或 publication 过期会结束为 `FAILED` 并在
-   `reason` 说明，路由不会离开源 cell）。迁移期间流量始终有可用 cell：
+   `reason` 说明，路由不会离开源 cell，同时向目标 cell 发布一次清理 revision，移除迁移期间的副本）。迁移期间流量始终有可用 cell：
    目标 cell 先应用包含该 worker 的 desired state（此时 cron 触发在目标侧
    关闭，仍由源 cell 触发），目标 ack `APPLIED` 后再切路由、把 cron 交给目标，
    并让源 cell 在下次 pull 时移除该 worker。源 cell 暂时不可达也不会卡住切换。
