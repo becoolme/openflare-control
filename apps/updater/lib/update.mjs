@@ -1642,7 +1642,7 @@ export async function performUpdate(job, store, config) {
       dumpBytes = result?.bytes ?? 0
     } else {
       await log(
-        `backup: WARNING ${AGE_RECIPIENTS_ENV} is not set; writing an unencrypted (0600) dump to updater volume (${backupFile})`
+        `backup: WARNING ${AGE_RECIPIENTS_ENV} is not set; writing an unencrypted (0600) plaintext Postgres dump to updater volume (${backupFile}). Configure a public age recipient with 'ofctl config set ${AGE_RECIPIENTS_ENV} age1...' (or 'ofctl install --reconfigure --backup-age-recipients age1...') so pre-upgrade dumps and system backups are encrypted`
       )
       await execToFileImpl('docker', pgDumpArgv, backupFile, {
         env: composeEnv,

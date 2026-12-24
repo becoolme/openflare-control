@@ -2869,6 +2869,13 @@ test_env_rendering() {
   OPENFLARE_OFCTL_PATH=$saved_ofctl_path
   assert_content_line "$content" 'OPENFLARE_SCALE_TO_ZERO=1' || return 1
   assert_content_line "$content" 'OPENFLARE_SCALE_TO_ZERO_IDLE_MS=600000' || return 1
+  assert_content_line "$content" 'OPENFLARE_PLANE_CPUS=1.5' || return 1
+  assert_content_line "$content" 'OPENFLARE_PLANE_MEMORY=1G' || return 1
+  assert_content_line "$content" 'OPENFLARE_PLANE_PIDS_LIMIT=512' || return 1
+  assert_content_line "$content" 'OPENFLARE_POSTGRES_CPUS=1.0' || return 1
+  assert_content_line "$content" 'OPENFLARE_POSTGRES_MEMORY=1G' || return 1
+  assert_content_line "$content" 'OPENFLARE_OF_HOST_MEMORY=2G' || return 1
+  assert_content_line "$content" 'OPENFLARE_OF_CONTAINER_AGENT_MEMORY=512M' || return 1
   assert_content_line "$content" "OPENFLARE_BACKUP_AGE_RECIPIENTS=''" || return 1
   assert_content_line "$content" 'OPENFLARE_BACKUP_ALLOW_PLAINTEXT=0' || return 1
   assert_content_line "$content" 'OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS=3600000' || return 1
@@ -2932,6 +2939,29 @@ test_env_rendering() {
   OPENFLARE_SCALE_TO_ZERO_IDLE_MS=999
   expect_failure_with 'OPENFLARE_SCALE_TO_ZERO_IDLE_MS must be 1000..604800000' render_env_content || return 1
   OPENFLARE_SCALE_TO_ZERO_IDLE_MS=600000
+
+  # Compose service resource limits are durable deployment policy: explicit
+  # per-service values render and invalid values fail before the env write.
+  local saved_plane_cpus=$OPENFLARE_PLANE_CPUS saved_plane_memory=$OPENFLARE_PLANE_MEMORY
+  local saved_plane_pids=$OPENFLARE_PLANE_PIDS_LIMIT
+  OPENFLARE_PLANE_CPUS=2.5
+  OPENFLARE_PLANE_MEMORY=2G
+  OPENFLARE_PLANE_PIDS_LIMIT=1024
+  content=$(render_env_content)
+  assert_content_line "$content" 'OPENFLARE_PLANE_CPUS=2.5' || return 1
+  assert_content_line "$content" 'OPENFLARE_PLANE_MEMORY=2G' || return 1
+  assert_content_line "$content" 'OPENFLARE_PLANE_PIDS_LIMIT=1024' || return 1
+  OPENFLARE_PLANE_MEMORY=bad
+  expect_failure_with 'OPENFLARE_PLANE_MEMORY must be a Docker byte limit' render_env_content || return 1
+  OPENFLARE_PLANE_MEMORY=2G
+  OPENFLARE_PLANE_PIDS_LIMIT=16
+  expect_failure_with 'OPENFLARE_PLANE_PIDS_LIMIT must be between 32 and 65536' render_env_content || return 1
+  OPENFLARE_PLANE_PIDS_LIMIT=1024
+  OPENFLARE_PLANE_CPUS=0
+  expect_failure_with 'OPENFLARE_PLANE_CPUS must be a positive decimal' render_env_content || return 1
+  OPENFLARE_PLANE_CPUS=$saved_plane_cpus
+  OPENFLARE_PLANE_MEMORY=$saved_plane_memory
+  OPENFLARE_PLANE_PIDS_LIMIT=$saved_plane_pids
 
   # Backup execution wedge bounds are durable deployment policy too: custom
   # values render canonically and invalid values fail before the env write.
@@ -10341,18 +10371,20 @@ OPENFLARE_ENABLE_UPDATER=1
 OPENFLARE_ENABLE_CONTAINERS=0
 OPENFLARE_TRUST_MODE=shared
 OPENFLARE_CONFIG_ROOT=/srv/openflare
+OPENFLARE_PLANE_MEMORY=2G
 EOF
   local out
   out=$(
-    unset OPENFLARE_CONFIG_ROOT OPENFLARE_ENV_FILE OPENFLARE_INSTALL_DIR
+    unset OPENFLARE_CONFIG_ROOT OPENFLARE_ENV_FILE OPENFLARE_INSTALL_DIR OPENFLARE_PLANE_MEMORY
     installer_init_defaults
     installer_parse_args --config "$answer" --non-interactive
     installer_resolve_derived_paths
-    printf '%s|%s|%s|%s|%s|%s|%s' \
+    printf '%s|%s|%s|%s|%s|%s|%s|%s' \
       "$OPENFLARE_VERSION" "$OPENFLARE_BASE_DOMAIN" "$OPENFLARE_CONSOLE_HOST" \
-      "$OPENFLARE_ENABLE_UPDATER" "$OPENFLARE_TRUST_MODE" "$OPENFLARE_CONFIG_ROOT" "$OPENFLARE_ENV_FILE"
+      "$OPENFLARE_ENABLE_UPDATER" "$OPENFLARE_TRUST_MODE" "$OPENFLARE_CONFIG_ROOT" "$OPENFLARE_ENV_FILE" \
+      "$OPENFLARE_PLANE_MEMORY"
   )
-  assert_eq 'v1.2.3|example.com|console.example.com|1|shared|/srv/openflare|/srv/openflare/.env' "$out" \
+  assert_eq 'v1.2.3|example.com|console.example.com|1|shared|/srv/openflare|/srv/openflare/.env|2G' "$out" \
     'answer file values were not applied'
 
   printf 'OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN=fixture-token\n' >"$answer"
@@ -10508,8 +10540,75 @@ test_ofctl_status_json_and_shim() {
     test_fail "status JSON is incomplete: $out"
     return 1
   fi
+  if [[ $out != *'"backups":{"encrypted":false'* || $out != *'OPENFLARE_BACKUP_AGE_RECIPIENTS is not set'* ]]; then
+    test_fail "status JSON does not warn about unencrypted backups: $out"
+    return 1
+  fi
   if [[ $out == *fixture-secret* ]]; then
     test_fail 'status leaked a secret value'
+    return 1
+  fi
+  local text_out
+  text_out=$(
+    installer_controlled_docker() {
+      case $1 in
+        ps)
+          if printf '%s\n' "$@" | grep -q 'com.docker.compose.service=updater'; then
+            return 0
+          fi
+          printf 'plane|ctr-plane|running|Up 1 minute (healthy)\n'
+          ;;
+        *) return 0 ;;
+      esac
+    }
+    ofctl_certificate_not_after() { printf 'Jan  1 00:00:00 2030 GMT'; }
+    installer_main status --config-root "$ofctl_test_root/config" --env-file "$ofctl_test_root/config/.env"
+  )
+  if [[ $text_out != *'backups: WARNING - unencrypted'* || $text_out != *'OPENFLARE_BACKUP_AGE_RECIPIENTS is not set'* ]]; then
+    test_fail "status text does not warn about unencrypted backups: $text_out"
+    return 1
+  fi
+
+  # Once a public recipient is configured, status reports encrypted backups
+  # and no warning in both formats.
+  printf "OPENFLARE_BACKUP_AGE_RECIPIENTS='age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p'\n" \
+    >>"$ofctl_test_root/config/.env"
+  out=$(
+    installer_controlled_docker() {
+      case $1 in
+        ps)
+          if printf '%s\n' "$@" | grep -q 'com.docker.compose.service=updater'; then
+            return 0
+          fi
+          printf 'plane|ctr-plane|running|Up 1 minute (healthy)\n'
+          ;;
+        *) return 0 ;;
+      esac
+    }
+    ofctl_certificate_not_after() { printf 'Jan  1 00:00:00 2030 GMT'; }
+    installer_main status --json --config-root "$ofctl_test_root/config" --env-file "$ofctl_test_root/config/.env"
+  )
+  if [[ $out != *'"backups":{"encrypted":true,"warning":null}'* ]]; then
+    test_fail "status JSON with recipients does not report encrypted backups: $out"
+    return 1
+  fi
+  text_out=$(
+    installer_controlled_docker() {
+      case $1 in
+        ps)
+          if printf '%s\n' "$@" | grep -q 'com.docker.compose.service=updater'; then
+            return 0
+          fi
+          printf 'plane|ctr-plane|running|Up 1 minute (healthy)\n'
+          ;;
+        *) return 0 ;;
+      esac
+    }
+    ofctl_certificate_not_after() { printf 'Jan  1 00:00:00 2030 GMT'; }
+    installer_main status --config-root "$ofctl_test_root/config" --env-file "$ofctl_test_root/config/.env"
+  )
+  if [[ $text_out != *'backups: encrypted'* || $text_out == *'WARNING - unencrypted'* ]]; then
+    test_fail "status text with recipients does not report encrypted backups: $text_out"
     return 1
   fi
 }

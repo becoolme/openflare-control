@@ -96,6 +96,56 @@ Binding `PLANE_BIND`, `CONSOLE_BIND` or `OF_BIND` to a non-loopback address expo
 
 The installer's env file does not contain the bind, port, subnet or Traefik IP variables; they are optional overrides you can add yourself. If you change `OF_TRAEFIK_IP`, `OF_CELL_ROUTER_IP` or `OF_NET_SUBNET`, also review `OF_TRUSTED_CIDR` (below), whose default is the default Traefik address — `cell-init` always adds the cell-router address alongside it.
 
+## Service resource limits
+
+Every Compose service caps its own CPU, memory and process count with
+`deploy.resources.limits`. Override a limit with
+`OPENFLARE_<SERVICE>_{CPUS,MEMORY,PIDS_LIMIT}` in `.env` (or through
+`ofctl config set KEY VALUE` / an installer `--config` answer file), using the
+Compose service name uppercased with dashes replaced by underscores. For
+example `OPENFLARE_PLANE_MEMORY=2G` raises the plane to 2 GiB and
+`OPENFLARE_OF_HOST_PIDS_LIMIT=1024` changes the runtime process limit. The
+defaults are deliberately conservative so one runaway service cannot starve
+the host:
+
+| Service | CPUs | Memory | PIDs |
+| --- | --- | --- | --- |
+| `postgres` | `1.0` | `1G` | `512` |
+| `plane` | `1.5` | `1G` | `512` |
+| `console` | `1.0` | `512M` | `256` |
+| `git-runner` | `1.0` | `512M` | `256` |
+| `build-registry-upstream` | `0.5` | `256M` | `128` |
+| `build-registry` | `1.0` | `512M` | `256` |
+| `build-runner` | `1.0` | `512M` | `256` |
+| `storage-init` | `0.5` | `256M` | `128` |
+| `updater` | `1.0` | `512M` | `256` |
+| `cell-init` | `0.5` | `512M` | `256` |
+| `of-host` | `2.0` | `2G` | `1024` |
+| `cell-controller` | `1.0` | `512M` | `512` |
+| `plane-loopback` | `0.25` | `64M` | `64` |
+| `of-provider` | `1.0` | `512M` | `512` |
+| `of-sql` | `1.0` | `1G` | `512` |
+| `of-sql-follower` | `1.0` | `512M` | `512` |
+| `worker-dns` | `0.25` | `128M` | `128` |
+| `redis` | `1.0` | `512M` | `256` |
+| `silo` | `1.0` | `1G` | `512` |
+| `silo-init` | `0.5` | `256M` | `128` |
+| `cell-router` | `1.0` | `512M` | `512` |
+| `backup-runner` | `1.0` | `512M` | `256` |
+| `tls-materializer` | `0.5` | `256M` | `256` |
+| `traefik` | `1.0` | `512M` | `512` |
+| `of-ingress-loopback` | `0.25` | `64M` | `64` |
+| `of-container-agent` | `1.0` | `512M` | `512` |
+| `of-container-runner` | `1.0` | `512M` | `512` |
+| `of-container-gateway` | `0.5` | `256M` | `256` |
+| `of-tcp-ingress` | `0.5` | `256M` | `256` |
+
+These are container limits, not tenant quotas: build containers use the
+`GIT_BUILDER_*` limits described under [Git push deploy](/docker/git-push-deploy/),
+and each app/container template sets its own limits. After changing a value,
+recreate the affected service (`docker compose up -d <service>` or the
+installer/`ofctl` reconfigure path).
+
 ## Database and queue (postgres, redis)
 
 | Variable | Required | Description |
@@ -242,7 +292,7 @@ The updater changes only the `OPENFLARE_IMAGE_TAG` key, atomically. Because of t
 | `GIT_RUNNER_CATALOG_PORT` | `8791` | Internal catalog port. |
 | `CONSOLE_BASE_URL` | `https://<console-host>` | Link target used in status reports. |
 
-The runner container itself is capped at 1 CPU, 512 MB of memory and 256 processes. Build containers are separate and use the `GIT_BUILDER_*` limits. See [Git push deploy](/docker/git-push-deploy/).
+The runner container itself defaults to 1 CPU, 512 MB of memory and 256 processes (`OPENFLARE_GIT_RUNNER_CPUS`, `OPENFLARE_GIT_RUNNER_MEMORY`, `OPENFLARE_GIT_RUNNER_PIDS_LIMIT`). Build containers are separate and use the `GIT_BUILDER_*` limits. See [Git push deploy](/docker/git-push-deploy/).
 
 ## Related pages
 

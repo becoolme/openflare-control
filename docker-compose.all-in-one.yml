@@ -53,6 +53,12 @@ x-of-cell: &of-cell
 
 services:
   postgres:
+    deploy:
+      resources:
+        limits:
+          cpus: '${OPENFLARE_POSTGRES_CPUS:-1.0}'
+          memory: '${OPENFLARE_POSTGRES_MEMORY:-1G}'
+          pids: ${OPENFLARE_POSTGRES_PIDS_LIMIT:-512}
     <<: *hardened
     image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
     restart: unless-stopped
@@ -74,6 +80,12 @@ services:
       retries: 30
 
   plane:
+    deploy:
+      resources:
+        limits:
+          cpus: '${OPENFLARE_PLANE_CPUS:-1.5}'
+          memory: '${OPENFLARE_PLANE_MEMORY:-1G}'
+          pids: ${OPENFLARE_PLANE_PIDS_LIMIT:-512}
     <<: *hardened
     image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.19.5}
     restart: unless-stopped
@@ -244,6 +256,12 @@ services:
     # proxy in front.
 
   console:
+    deploy:
+      resources:
+        limits:
+          cpus: '${OPENFLARE_CONSOLE_CPUS:-1.0}'
+          memory: '${OPENFLARE_CONSOLE_MEMORY:-512M}'
+          pids: ${OPENFLARE_CONSOLE_PIDS_LIMIT:-256}
     <<: *hardened
     image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-console:${OPENFLARE_IMAGE_TAG:-v0.19.5}
     restart: unless-stopped
@@ -405,9 +423,9 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '1.0'
-          memory: 512M
-          pids: 256
+          cpus: '${OPENFLARE_GIT_RUNNER_CPUS:-1.0}'
+          memory: '${OPENFLARE_GIT_RUNNER_MEMORY:-512M}'
+          pids: ${OPENFLARE_GIT_RUNNER_PIDS_LIMIT:-256}
 
   # First-party build registry upstream (profile `builds`, explicitly
   # enabled in .env). This is the digest-pinned OCI Distribution registry
@@ -419,6 +437,12 @@ services:
   # dedicated build-registry-data volume, separate from plane bundles and
   # assets (§7.5).
   build-registry-upstream:
+    deploy:
+      resources:
+        limits:
+          cpus: '${OPENFLARE_BUILD_REGISTRY_UPSTREAM_CPUS:-0.5}'
+          memory: '${OPENFLARE_BUILD_REGISTRY_UPSTREAM_MEMORY:-256M}'
+          pids: ${OPENFLARE_BUILD_REGISTRY_UPSTREAM_PIDS_LIMIT:-128}
     <<: *hardened
     profiles: ['builds']
     image: distribution/distribution:3.0.0@sha256:4ba3adf47f5c866e9a29288c758c5328ef03396cb8f5f6454463655fa8bc83e2
@@ -445,6 +469,12 @@ services:
   # build registry"); with the placeholder TLS/credential secret files it
   # fails closed at startup instead of serving an unauthenticated registry.
   build-registry:
+    deploy:
+      resources:
+        limits:
+          cpus: '${OPENFLARE_BUILD_REGISTRY_CPUS:-1.0}'
+          memory: '${OPENFLARE_BUILD_REGISTRY_MEMORY:-512M}'
+          pids: ${OPENFLARE_BUILD_REGISTRY_PIDS_LIMIT:-256}
     <<: *hardened
     profiles: ['builds']
     image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.19.5}
@@ -535,6 +565,12 @@ services:
   # build containers never see it, the Docker socket, or per-push registry
   # credentials (§5.1).
   build-runner:
+    deploy:
+      resources:
+        limits:
+          cpus: '${OPENFLARE_BUILD_RUNNER_CPUS:-1.0}'
+          memory: '${OPENFLARE_BUILD_RUNNER_MEMORY:-512M}'
+          pids: ${OPENFLARE_BUILD_RUNNER_PIDS_LIMIT:-256}
     <<: *hardened
     profiles: ['builds']
     image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-build-runner:${OPENFLARE_IMAGE_TAG:-v0.19.5}
@@ -600,6 +636,12 @@ services:
   # ownership/modes on upgrades and fresh installs; it never reads or writes
   # file contents. See deploy/docker/all-in-one/storage-init.mjs.
   storage-init:
+    deploy:
+      resources:
+        limits:
+          cpus: '${OPENFLARE_STORAGE_INIT_CPUS:-0.5}'
+          memory: '${OPENFLARE_STORAGE_INIT_MEMORY:-256M}'
+          pids: ${OPENFLARE_STORAGE_INIT_PIDS_LIMIT:-128}
     <<: *hardened
     image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-updater:${OPENFLARE_IMAGE_TAG:-v0.19.5}
     user: '0:0'
@@ -632,6 +674,12 @@ services:
   # excludes this service itself so the actor is not recreated halfway through
   # its own job.
   updater:
+    deploy:
+      resources:
+        limits:
+          cpus: '${OPENFLARE_UPDATER_CPUS:-1.0}'
+          memory: '${OPENFLARE_UPDATER_MEMORY:-512M}'
+          pids: ${OPENFLARE_UPDATER_PIDS_LIMIT:-256}
     <<: *hardened
     profiles: ['update']
     image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-updater:${OPENFLARE_IMAGE_TAG:-v0.19.5}
@@ -706,6 +754,12 @@ services:
   # One-shot bootstrap: cell row + pull token + signing key + secrets +
   # rendered configs. Idempotent — never rotates existing files.
   cell-init:
+    deploy:
+      resources:
+        limits:
+          cpus: '${OPENFLARE_CELL_INIT_CPUS:-0.5}'
+          memory: '${OPENFLARE_CELL_INIT_MEMORY:-512M}'
+          pids: ${OPENFLARE_CELL_INIT_PIDS_LIMIT:-256}
     <<: *hardened
     # The init tooling ships inside the plane image; only the entrypoint
     # differs (overridden below).
@@ -760,6 +814,12 @@ services:
   #      per workload; cell-controller shares of-host's netns because
   #      the FileEnvelopePodChannel contract requires loopback readyz) ----
   of-host:
+    deploy:
+      resources:
+        limits:
+          cpus: '${OPENFLARE_OF_HOST_CPUS:-2.0}'
+          memory: '${OPENFLARE_OF_HOST_MEMORY:-2G}'
+          pids: ${OPENFLARE_OF_HOST_PIDS_LIMIT:-1024}
     <<: *of-cell
     image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-host:${OPENFLARE_IMAGE_TAG:-v0.19.5}
     # The provider opens this store on a read-only mount as soon as the first
@@ -819,6 +879,12 @@ services:
       start_period: 20s
 
   cell-controller:
+    deploy:
+      resources:
+        limits:
+          cpus: '${OPENFLARE_CELL_CONTROLLER_CPUS:-1.0}'
+          memory: '${OPENFLARE_CELL_CONTROLLER_MEMORY:-512M}'
+          pids: ${OPENFLARE_CELL_CONTROLLER_PIDS_LIMIT:-512}
     <<: *of-cell
     image: ${OPENFLARE_CELL_CONTROLLER_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-cell-controller:${OPENFLARE_IMAGE_TAG:-v0.19.5}}
     # Shares of-host's netns: [[pods]].readyz is loopback-only and the
@@ -868,6 +934,12 @@ services:
   # http://plane is neither https nor loopback. socat forwards
   # 127.0.0.1:8787 (inside of-host's netns) to the plane service.
   plane-loopback:
+    deploy:
+      resources:
+        limits:
+          cpus: '${OPENFLARE_PLANE_LOOPBACK_CPUS:-0.25}'
+          memory: '${OPENFLARE_PLANE_LOOPBACK_MEMORY:-64M}'
+          pids: ${OPENFLARE_PLANE_LOOPBACK_PIDS_LIMIT:-64}
     <<: *of-cell
     image: alpine/socat:1.8.0.3@sha256:beb4a68d9e4fe6b0f21ea774a0fde6c31f580dde6368939ed70100c5385b015e
     network_mode: 'service:of-host'
@@ -895,6 +967,12 @@ services:
       start_period: 5s
 
   of-provider:
+    deploy:
+      resources:
+        limits:
+          cpus: '${OPENFLARE_OF_PROVIDER_CPUS:-1.0}'
+          memory: '${OPENFLARE_OF_PROVIDER_MEMORY:-512M}'
+          pids: ${OPENFLARE_OF_PROVIDER_PIDS_LIMIT:-512}
     <<: *of-cell
     image: ${OPENFLARE_PROVIDER_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-provider:${OPENFLARE_IMAGE_TAG:-v0.19.5}}
     entrypoint: ['/usr/local/bin/of-provider', '--config', '/etc/of/of-provider.toml']
@@ -932,6 +1010,12 @@ services:
       start_period: 10s
 
   of-sql:
+    deploy:
+      resources:
+        limits:
+          cpus: '${OPENFLARE_OF_SQL_CPUS:-1.0}'
+          memory: '${OPENFLARE_OF_SQL_MEMORY:-1G}'
+          pids: ${OPENFLARE_OF_SQL_PIDS_LIMIT:-512}
     <<: *of-cell
     image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-sql:${OPENFLARE_IMAGE_TAG:-v0.19.5}
     entrypoint: ['/usr/local/bin/of-sql', '--config', '/etc/of/of-sql.toml']
@@ -958,6 +1042,12 @@ services:
   # config is written by scripts/e2e-d1-failover-docker.mjs after the
   # database id exists; starting it without that file exits closed.
   of-sql-follower:
+    deploy:
+      resources:
+        limits:
+          cpus: '${OPENFLARE_OF_SQL_FOLLOWER_CPUS:-1.0}'
+          memory: '${OPENFLARE_OF_SQL_FOLLOWER_MEMORY:-512M}'
+          pids: ${OPENFLARE_OF_SQL_FOLLOWER_PIDS_LIMIT:-512}
     <<: *of-cell
     profiles: ['failover']
     image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-sql:${OPENFLARE_IMAGE_TAG:-v0.19.5}
@@ -990,6 +1080,12 @@ services:
   # /etc/resolver/<domain> — run `node scripts/all-in-one-local-dns.mjs` once.
   # UDP 15353, NOT 5353: macOS mDNSResponder owns udp/5353 and blackholes it.
   worker-dns:
+    deploy:
+      resources:
+        limits:
+          cpus: '${OPENFLARE_WORKER_DNS_CPUS:-0.25}'
+          memory: '${OPENFLARE_WORKER_DNS_MEMORY:-128M}'
+          pids: ${OPENFLARE_WORKER_DNS_PIDS_LIMIT:-128}
     <<: *hardened
     image: coredns/coredns:1.12.2@sha256:af8c8d35a5d184b386c4a6d1a012c8b218d40d1376474c7d071bb6c07201f47d
     restart: unless-stopped
@@ -1014,6 +1110,12 @@ services:
       - '127.0.0.1:${WORKERS_DNS_PORT:-15353}:5353/tcp'
 
   redis:
+    deploy:
+      resources:
+        limits:
+          cpus: '${OPENFLARE_REDIS_CPUS:-1.0}'
+          memory: '${OPENFLARE_REDIS_MEMORY:-512M}'
+          pids: ${OPENFLARE_REDIS_PIDS_LIMIT:-256}
     <<: *hardened
     # RESP store backing the KV binding + purge ops (kvrocks-shaped).
     # M10: password-protected — every tenant KV lives here and the data-plane
@@ -1070,6 +1172,12 @@ services:
   #      satisfies the cluster-internal-http rule — no TLS inside the
   #      compose net. Swap envs + endpoint for a real S3 in production.
   silo:
+    deploy:
+      resources:
+        limits:
+          cpus: '${OPENFLARE_SILO_CPUS:-1.0}'
+          memory: '${OPENFLARE_SILO_MEMORY:-1G}'
+          pids: ${OPENFLARE_SILO_PIDS_LIMIT:-512}
     <<: *hardened
     image: ${S3_IMAGE:-pgsty/silo:RELEASE.2026-11-12T00-00-00Z@sha256:c20d112390b9a9ce8c11b8af95ad35bcaa62f4759663c09c936cd8d2b511f329}
     restart: unless-stopped
@@ -1096,6 +1204,12 @@ services:
   # silo-init so a leaked binding credential cannot list or delete other
   # tenants' buckets.
   silo-init:
+    deploy:
+      resources:
+        limits:
+          cpus: '${OPENFLARE_SILO_INIT_CPUS:-0.5}'
+          memory: '${OPENFLARE_SILO_INIT_MEMORY:-256M}'
+          pids: ${OPENFLARE_SILO_INIT_PIDS_LIMIT:-128}
     <<: *hardened
     image: ${S3_IMAGE:-pgsty/silo:RELEASE.2026-11-12T00-00-00Z@sha256:c20d112390b9a9ce8c11b8af95ad35bcaa62f4759663c09c936cd8d2b511f329}
     restart: 'no'
@@ -1128,6 +1242,12 @@ services:
   # Joins `default` only: plane is reachable there, of-host endpoints are
   # there, and the C1 backend network must never see tenant-path traffic.
   cell-router:
+    deploy:
+      resources:
+        limits:
+          cpus: '${OPENFLARE_CELL_ROUTER_CPUS:-1.0}'
+          memory: '${OPENFLARE_CELL_ROUTER_MEMORY:-512M}'
+          pids: ${OPENFLARE_CELL_ROUTER_PIDS_LIMIT:-512}
     <<: *hardened
     image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-cell-router:${OPENFLARE_IMAGE_TAG:-v0.19.5}
     read_only: true
@@ -1175,6 +1295,12 @@ services:
   # legitimately a database client. It has no docker socket: unlike the
   # updater there is nothing here that needs to drive the host.
   backup-runner:
+    deploy:
+      resources:
+        limits:
+          cpus: '${OPENFLARE_BACKUP_RUNNER_CPUS:-1.0}'
+          memory: '${OPENFLARE_BACKUP_RUNNER_MEMORY:-512M}'
+          pids: ${OPENFLARE_BACKUP_RUNNER_PIDS_LIMIT:-256}
     <<: *hardened
     image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-backup-runner:${OPENFLARE_IMAGE_TAG:-v0.19.5}
     # Root runner archives plane-owned volumes and shares artifacts with the
@@ -1265,6 +1391,12 @@ services:
   # deploy/docker/all-in-one/traefik/ (the one-click installer does this):
   #   static config  -> $OPENFLARE_TRAEFIK_STATIC_CONFIG
   tls-materializer:
+    deploy:
+      resources:
+        limits:
+          cpus: '${OPENFLARE_TLS_MATERIALIZER_CPUS:-0.5}'
+          memory: '${OPENFLARE_TLS_MATERIALIZER_MEMORY:-256M}'
+          pids: ${OPENFLARE_TLS_MATERIALIZER_PIDS_LIMIT:-256}
     <<: *hardened
     profiles: ['tls']
     image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.19.5}
@@ -1352,6 +1484,12 @@ services:
   # silently creating empty host directories. Honoring that flag needs
   # Docker Engine v23+; the one-click installer installs a current engine.
   traefik:
+    deploy:
+      resources:
+        limits:
+          cpus: '${OPENFLARE_TRAEFIK_CPUS:-1.0}'
+          memory: '${OPENFLARE_TRAEFIK_MEMORY:-512M}'
+          pids: ${OPENFLARE_TRAEFIK_PIDS_LIMIT:-512}
     <<: *hardened
     profiles: ['tls']
     # v3.7.0 is the first release whose Host() matcher supports the
