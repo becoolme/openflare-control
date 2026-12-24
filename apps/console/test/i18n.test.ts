@@ -504,6 +504,18 @@ describe('localized page sources', () => {
         ],
       ],
       ['workflowDetail.verb', ['pause', 'resume', 'restart', 'terminate']],
+      ['d1db.destructive.kind', ['drop', 'delete', 'truncate', 'updateWithoutWhere']],
+      [
+        'workflowDetail',
+        [
+          'pauseTitle',
+          'pauseBody',
+          'pauseConfirm',
+          'restartTitle',
+          'restartBody',
+          'restartConfirm',
+        ],
+      ],
       ['kvDetail.count.written', ['one', 'many']],
       ['kvDetail.count.deleted', ['one', 'many']],
       ['users.roles', ['owner', 'admin', 'member']],

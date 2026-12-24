@@ -1183,22 +1183,13 @@ describe.skipIf(!run)('workers browser e2e', () => {
     // the cell executes CRON_RUN ops: five succeeds, hourly's handler throws,
     // and the adhoc expression run succeeds — all through the real op channel.
     fakeCell.on('CRON_RUN', (op) => {
-      if (op.payload.scheduleId === 'hourly')
-        return {
-          status: 'DONE',
-          result: {
-            delivered: true,
-            outcome: 'exception',
-            cron: '0 * * * *',
-            scheduledTime: '2026-12-05T10:23:41.000Z',
-          },
-        }
+      const hourly = op.payload.scheduleId === 'hourly'
       return {
         status: 'DONE',
         result: {
           delivered: true,
-          outcome: 'ok',
-          cron: op.payload.expression ?? '*/5 * * * *',
+          outcome: hourly ? 'exception' : 'ok',
+          cron: hourly ? '0 * * * *' : (op.payload.expression ?? '*/5 * * * *'),
           scheduledTime: '2026-12-05T10:23:41.000Z',
         },
       }
@@ -1210,6 +1201,9 @@ describe.skipIf(!run)('workers browser e2e', () => {
 
       // configured trigger, happy path — feedback lands in the row expansion
       await page.getByRole('button', { name: 'Run five now' }).click()
+      await page.getByText('This runs the handler against production data.').waitFor()
+      expect(fakeCell.seen.filter((o) => o.kind === 'CRON_RUN')).toHaveLength(0)
+      await page.getByRole('button', { name: 'Confirm running five now' }).click()
       await page.getByText('executed — outcome: ok').waitFor()
       const op = await fakeCell.waitFor(
         (o) => o.kind === 'CRON_RUN' && o.payload.scheduleId === 'five'
@@ -1224,11 +1218,13 @@ describe.skipIf(!run)('workers browser e2e', () => {
       // a throwing scheduled() handler is still a delivered trigger — the
       // outcome is reported, not hidden behind a generic success
       await page.getByRole('button', { name: 'Run hourly now' }).click()
+      await page.getByRole('button', { name: 'Confirm running hourly now' }).click()
       await page.getByText('executed — outcome: exception').waitFor()
 
       // adhoc expression run (test-scheduled): payload is the expression only
       await page.getByLabel('Test cron expression').fill('15 3 * * MON-FRI')
       await page.getByRole('button', { name: 'Run expression' }).click()
+      await page.getByRole('button', { name: 'Confirm production run' }).click()
       const adhocOp = await fakeCell.waitFor(
         (o) => o.kind === 'CRON_RUN' && o.payload.expression !== undefined
       )
@@ -1243,6 +1239,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
       const before = fakeCell.seen.filter((o) => o.kind === 'CRON_RUN').length
       await page.getByLabel('Test cron expression').fill('not a cron')
       await page.getByRole('button', { name: 'Run expression' }).click()
+      await page.getByRole('button', { name: 'Confirm production run' }).click()
       await page
         .getByText(/execution failed|Invalid cron expression/)
         .first()
@@ -1267,6 +1264,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     try {
       await page.getByText('1 schedule').waitFor()
       await page.getByRole('button', { name: 'Run five now' }).click()
+      await page.getByRole('button', { name: 'Confirm running five now' }).click()
       // immediate honest feedback: queued, not a fake success
       await page.getByText('trigger queued — waiting for the cell…').waitFor()
       // after the poll budget the still-queued truth replaces it
@@ -1290,6 +1288,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     try {
       await page.getByText('1 schedule').waitFor()
       await page.getByRole('button', { name: 'Run five now' }).click()
+      await page.getByRole('button', { name: 'Confirm running five now' }).click()
       await page.getByText('execution failed — worker.undeployed').waitFor()
 
       // a cell whose runtime predates manual triggers acks 'unknown op kind' —
@@ -1297,6 +1296,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
       fakeCell.on('CRON_RUN', () => ({ status: 'FAILED', error: 'unknown op kind' }))
       await page.getByLabel('Test cron expression').fill('*/5 * * * *')
       await page.getByRole('button', { name: 'Run expression' }).click()
+      await page.getByRole('button', { name: 'Confirm production run' }).click()
       await page
         .getByText(
           'execution failed — this cell’s runtime does not support manual cron triggers yet'

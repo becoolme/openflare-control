@@ -194,7 +194,7 @@ describe('responsive layouts stack on narrow viewports', () => {
     expect(read.cronPage).toContain('class="sm inline-row cron-status-text"')
     expect(read.cronPage).toContain('class="sm cron-status-text"')
     expect(read.cronPage).toMatch(
-      /\.cron-adhoc-hint,\s*\.cron-status-text \{\s*white-space: normal;\s*overflow-wrap: anywhere;/
+      /\.cron-adhoc-hint,\s*\.cron-adhoc-confirm,\s*\.cron-status-text \{\s*white-space: normal;\s*overflow-wrap: anywhere;/
     )
     expect(read.cronPage).toContain('class="cron-table-wrap"')
     expect(read.cronPage).toMatch(/\.cron-table-wrap \{\s*overflow-x: auto;/)
