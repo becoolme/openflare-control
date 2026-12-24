@@ -24,7 +24,7 @@ Pick the first translation and do not introduce the banned variant:
 | Secret                    | 密钥         | 機密         | `机密`, non-passkey `密鑰`                              |
 | API key                   | 密钥         | 金鑰         | `密鑰`                                                  |
 | Map/object key            | 键           | 鍵           |                                                         |
-| Cron                      | 定时任务     | 排程工作     | `Cron` as a label                                       |
+| Cron                      | 定时任务     | 排程工作     | `Cron` as a label (keep `Cron` in syntax names)         |
 | Cron triggers             | 定时触发器   | 排程觸發器   |                                                         |
 | Account                   | 账户         | 帳戶         | `账号`, `帳號`                                          |
 | User                      | 用户         | 使用者       | `用戶端` for a user in zh-TW (reserve for Client)       |

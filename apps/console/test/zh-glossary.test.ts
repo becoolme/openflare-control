@@ -10,59 +10,59 @@ function keysWithEnglishLabel(label: string): CatalogKey[] {
 }
 
 const CN_GLOSSARY: Record<string, string> = {
-  'Audit log': '审计日志',
-  'Two-factor authentication': '双重验证',
-  Disconnect: '断开连接',
-  'Confirm disconnect': '确认断开连接',
-  'Saving…': '保存中…',
-  'Checking…': '检查中…',
-  'Deleting…': '删除中…',
-  'Creating…': '创建中…',
-  'Deploying…': '部署中…',
-  'Running…': '正在运行…',
-  Hostname: '主机名',
-  Remove: '移除',
-  Secret: '密钥',
-  Cron: '定时任务',
-  'Cron triggers': '定时触发器',
-  Cell: '单元',
-  Team: '团队',
-  Host: '主机',
-  Deploy: '部署',
-  'Pull request': '拉取请求',
-  'Service props': '服务属性',
-  'Hook URL': 'Hook 地址',
-  'Class A': 'A 类',
-  'Class B': 'B 类',
-  fork: '分叉',
+  'Audit log': '\u5ba1\u8ba1\u65e5\u5fd7',
+  'Two-factor authentication': '\u53cc\u91cd\u9a8c\u8bc1',
+  Disconnect: '\u65ad\u5f00\u8fde\u63a5',
+  'Confirm disconnect': '\u786e\u8ba4\u65ad\u5f00\u8fde\u63a5',
+  'Saving\u2026': '\u4fdd\u5b58\u4e2d\u2026',
+  'Checking\u2026': '\u68c0\u67e5\u4e2d\u2026',
+  'Deleting\u2026': '\u5220\u9664\u4e2d\u2026',
+  'Creating\u2026': '\u521b\u5efa\u4e2d\u2026',
+  'Deploying\u2026': '\u90e8\u7f72\u4e2d\u2026',
+  'Running\u2026': '\u6b63\u5728\u8fd0\u884c\u2026',
+  Hostname: '\u4e3b\u673a\u540d',
+  Remove: '\u79fb\u9664',
+  Secret: '\u5bc6\u94a5',
+  Cron: '\u5b9a\u65f6\u4efb\u52a1',
+  'Cron triggers': '\u5b9a\u65f6\u89e6\u53d1\u5668',
+  Cell: '\u5355\u5143',
+  Team: '\u56e2\u961f',
+  Host: '\u4e3b\u673a',
+  Deploy: '\u90e8\u7f72',
+  'Pull request': '\u62c9\u53d6\u8bf7\u6c42',
+  'Service props': '\u670d\u52a1\u5c5e\u6027',
+  'Hook URL': 'Hook \u5730\u5740',
+  'Class A': 'A \u7c7b',
+  'Class B': 'B \u7c7b',
+  fork: '\u5206\u53c9',
 }
 
 const TW_GLOSSARY: Record<string, string> = {
-  'Audit log': '稽核日誌',
-  'Two-factor authentication': '雙重驗證',
-  Disconnect: '中斷連線',
-  'Confirm disconnect': '確認中斷連線',
-  'Saving…': '儲存中…',
-  'Checking…': '檢查中…',
-  'Deleting…': '刪除中…',
-  'Creating…': '建立中…',
-  'Deploying…': '部署中…',
-  'Running…': '正在執行…',
-  Hostname: '主機名稱',
-  Remove: '移除',
-  Secret: '機密',
-  Cron: '排程工作',
-  'Cron triggers': '排程觸發器',
-  Cell: '單元',
-  Team: '團隊',
-  Host: '主機',
-  Deploy: '部署',
-  'Pull request': '拉取請求',
-  'Service props': '服務屬性',
-  'Hook URL': 'Hook 網址',
-  'Class A': 'A 類',
-  'Class B': 'B 類',
-  fork: '分叉',
+  'Audit log': '\u7a3d\u6838\u65e5\u8a8c',
+  'Two-factor authentication': '\u96d9\u91cd\u9a57\u8b49',
+  Disconnect: '\u4e2d\u65b7\u9023\u7dda',
+  'Confirm disconnect': '\u78ba\u8a8d\u4e2d\u65b7\u9023\u7dda',
+  'Saving\u2026': '\u5132\u5b58\u4e2d\u2026',
+  'Checking\u2026': '\u6aa2\u67e5\u4e2d\u2026',
+  'Deleting\u2026': '\u522a\u9664\u4e2d\u2026',
+  'Creating\u2026': '\u5efa\u7acb\u4e2d\u2026',
+  'Deploying\u2026': '\u90e8\u7f72\u4e2d\u2026',
+  'Running\u2026': '\u6b63\u5728\u57f7\u884c\u2026',
+  Hostname: '\u4e3b\u6a5f\u540d\u7a31',
+  Remove: '\u79fb\u9664',
+  Secret: '\u6a5f\u5bc6',
+  Cron: '\u6392\u7a0b\u5de5\u4f5c',
+  'Cron triggers': '\u6392\u7a0b\u89f8\u767c\u5668',
+  Cell: '\u55ae\u5143',
+  Team: '\u5718\u968a',
+  Host: '\u4e3b\u6a5f',
+  Deploy: '\u90e8\u7f72',
+  'Pull request': '\u62c9\u53d6\u8acb\u6c42',
+  'Service props': '\u670d\u52d9\u5c6c\u6027',
+  'Hook URL': 'Hook \u7db2\u5740',
+  'Class A': 'A \u985e',
+  'Class B': 'B \u985e',
+  fork: '\u5206\u53c9',
 }
 
 // A repeated English label normally has one translation. These keys are the
@@ -192,16 +192,16 @@ describe('Chinese catalog glossary', () => {
 
   it('does not use banned glossary variants', () => {
     for (const [key, value] of Object.entries(zhCN)) {
-      expect(value, key).not.toContain('审计记录')
-      expect(value, key).not.toContain('双因素认证')
-      expect(value, key).not.toContain('账号')
-      expect(value, key).not.toContain('机密')
+      expect(value, key).not.toContain('\u5ba1\u8ba1\u8bb0\u5f55')
+      expect(value, key).not.toContain('\u53cc\u56e0\u7d20\u8ba4\u8bc1')
+      expect(value, key).not.toContain('\u8d26\u53f7')
+      expect(value, key).not.toContain('\u673a\u5bc6')
     }
     for (const [key, value] of Object.entries(zhTW)) {
-      expect(value, key).not.toContain('稽核記錄')
-      expect(value, key).not.toContain('帳號')
-      // Passkey is the one accepted use of 密鑰 in Traditional Chinese.
-      expect(value.replaceAll('通行密鑰', ''), key).not.toContain('密鑰')
+      expect(value, key).not.toContain('\u7a3d\u6838\u8a18\u9304')
+      expect(value, key).not.toContain('\u5e33\u865f')
+      // Passkey is the one accepted use of \u5bc6\u9470 in Traditional Chinese.
+      expect(value.replaceAll('\u901a\u884c\u5bc6\u9470', ''), key).not.toContain('\u5bc6\u9470')
     }
   })
 
@@ -239,6 +239,19 @@ describe('Chinese catalog glossary', () => {
   it('keeps the documented homonym exceptions justified', () => {
     for (const key of REPEATED_LABEL_EXCEPTIONS.keys()) {
       expect(key in en, key).toBe(true)
+      const label = en[key as CatalogKey]
+      const siblings = keysWithEnglishLabel(label).filter(
+        (other) => other !== key && !REPEATED_LABEL_EXCEPTIONS.has(other)
+      )
+      if (!siblings.length) continue
+      expect(
+        siblings.some((other) => zhCN[other] !== zhCN[key as CatalogKey]),
+        `zh-CN ${key}`
+      ).toBe(true)
+      expect(
+        siblings.some((other) => zhTW[other] !== zhTW[key as CatalogKey]),
+        `zh-TW ${key}`
+      ).toBe(true)
     }
   })
 
@@ -273,21 +286,21 @@ describe('Chinese catalog glossary', () => {
 
   it('keeps relative time units spaced consistently', () => {
     for (const [keys, expectedCN, expectedTW] of [
-      [['d1db.ago.s', 'doClass.time.ago.s'], '{count} 秒前', '{count} 秒前'],
+      [['d1db.ago.s', 'doClass.time.ago.s'], '{count} \u79d2\u524d', '{count} \u79d2\u524d'],
       [
         ['d1db.ago.m', 'doClass.time.ago.m', 'worker.hostnames.tls.ageMinutes'],
-        '{count} 分钟前',
-        '{count} 分鐘前',
+        '{count} \u5206\u949f\u524d',
+        '{count} \u5206\u9418\u524d',
       ],
       [
         ['d1db.ago.h', 'doClass.time.ago.h', 'worker.hostnames.tls.ageHours'],
-        '{count} 小时前',
-        '{count} 小時前',
+        '{count} \u5c0f\u65f6\u524d',
+        '{count} \u5c0f\u6642\u524d',
       ],
       [
         ['d1db.ago.d', 'doClass.time.ago.d', 'worker.hostnames.tls.ageDays'],
-        '{count} 天前',
-        '{count} 天前',
+        '{count} \u5929\u524d',
+        '{count} \u5929\u524d',
       ],
     ] as const) {
       for (const key of keys) {
@@ -297,15 +310,15 @@ describe('Chinese catalog glossary', () => {
     }
   })
 
-  it('uses 使用者 for users in Traditional Chinese', () => {
+  it('uses \u4f7f\u7528\u8005 for users in Traditional Chinese', () => {
     for (const [key, value] of Object.entries(en) as [CatalogKey, string][]) {
       if (!/\busers?\b/i.test(value)) continue
       if (key === 'edge.agent') continue
       if (key === 'd1Transfer.tablesPlaceholder' || key === 'd1Transfer.targetTablePlaceholder')
         continue
       if (/user:pass|@userinfobot/.test(value)) continue
-      expect(zhTW[key], key).toContain('使用者')
-      expect(zhTW[key], key).not.toContain('用戶端')
+      expect(zhTW[key], key).toContain('\u4f7f\u7528\u8005')
+      expect(zhTW[key], key).not.toContain('\u7528\u6236\u7aef')
     }
   })
 
