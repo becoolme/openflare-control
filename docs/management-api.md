@@ -997,7 +997,8 @@ cell capabilities as version creation, including `cron`, `assets`, `jsonBindings
 `HYPERDRIVE_CELL_LOCAL`, `VECTORIZE_CELL_LOCAL`, `ANALYTICS_ENGINE_CELL_LOCAL`,
 `K2_CELL_LOCAL` and `CROSS_WORKER_DEPENDENCY_CELL_LOCAL`. Unknown binding types
 fail closed with `UNKNOWN_BINDING_CELL_LOCAL`; a Worker with no active version
-is blocked by `NO_ACTIVE_VERSION` (or `WORKER_NOT_ACTIVE` when suspended), and
+is blocked by `NO_ACTIVE_VERSION` (or `WORKER_NOT_ACTIVE` when suspended; a non-OF
+runtime is blocked by `WORKER_RUNTIME_UNSUPPORTED`), and
 a second concurrent move is blocked by `MOVE_IN_PROGRESS`.
 
 `POST .../move` runs the same transferability check in the same transaction as

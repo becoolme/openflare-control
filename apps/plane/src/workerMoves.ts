@@ -335,6 +335,12 @@ export async function computeWorkerTransferability(
   if (String(worker.status) !== 'ACTIVE') {
     addBlocker('WORKER_NOT_ACTIVE', `Worker status is ${String(worker.status)}, not ACTIVE`)
   }
+  if (String(worker.runtime ?? 'OF') !== 'OF') {
+    addBlocker(
+      'WORKER_RUNTIME_UNSUPPORTED',
+      `Worker runtime ${String(worker.runtime)} is not projected as an OF runtime`
+    )
+  }
   const activeVersionId = worker.active_version_id == null ? null : String(worker.active_version_id)
   if (!activeVersionId) {
     addBlocker('NO_ACTIVE_VERSION', 'Worker has no active version')
@@ -1158,11 +1164,9 @@ async function reconcileTargetAppliedStep(
       return markMoveFailed(client, moveId, `Target cell ${move.targetCellId} no longer exists`)
     }
     if (!signing) {
-      return markMoveFailed(
-        client,
-        moveId,
-        'Signing is unavailable; the move cannot publish cutover desired state'
-      )
+      // Leave the move waiting for a caller/sweep that has the signing
+      // context; a read without signing must never permanently fail it.
+      return move
     }
 
     const report = await computeWorkerTransferability(client, {

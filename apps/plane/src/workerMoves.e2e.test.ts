@@ -20,6 +20,7 @@ import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
+import { sweepStuckJobs } from './jobSweeper.js'
 import { workerEnvRef } from './workerEnvRefs.js'
 
 const url = process.env.DATABASE_URL
@@ -658,6 +659,34 @@ maybe('worker moves between cells e2e', () => {
     expect(sourceLatest.cause).toBe(`WORKER_MOVE_SOURCE:${moveId}`)
     expect(sourceLatest.ack_status).toBe('PENDING')
     expect(desiredWorkerFromEnvelope(sourceLatest.envelope, workerId)).toBeNull()
+  })
+
+  it('advances active moves through the job sweeper and never fails on a signing-less sweep', async () => {
+    const name = 'sweeper-moved'
+    const workerId = await createWorker(cellA, name)
+    await deployWorker(cellA, name)
+    const workerPath = `/api/v1/cells/${cellA}/teams/${team}/workers/${name}`
+    const started = await call('POST', `${workerPath}/move`, { targetCellId: cellB })
+    expect(started.status, JSON.stringify(started.body)).toBe(200)
+    const moveId = started.body.data.moveId as string
+    const targetPub = await latestPublication(cellB)
+    await ackPublication(cellB, targetPub, 'APPLIED')
+
+    // A sweep without signing advances PENDING -> TARGET_APPLIED and stops
+    // there instead of failing the move.
+    await sweepStuckJobs(pool)
+    const waiting = await pool.query('select state from plane_worker_moves where move_id=$1', [
+      moveId,
+    ])
+    expect(waiting.rows[0].state).toBe('TARGET_APPLIED')
+
+    await sweepStuckJobs(pool, { workerMoveSigning: signing })
+    const done = await pool.query('select state from plane_worker_moves where move_id=$1', [moveId])
+    expect(done.rows[0].state).toBe('DONE')
+    expect(
+      (await pool.query('select cluster_id from plane_workers where id=$1', [workerId])).rows[0]
+        .cluster_id
+    ).toBe(cellB)
   })
 
   it('enforces workers API-key scopes on move endpoints', async () => {
