@@ -184,6 +184,9 @@ export interface AdminDeps {
   /** Signed release-advisory feed. Absent in tests that do not exercise it;
       the route then reports a neutral 503 instead of inventing advisories. */
   advisories?: import('../advisories.js').AdvisoryService
+  /** Running plane release reported by the installation identity endpoint.
+      Null in source-tree development when no release version was injected. */
+  installationVersion?: string | null
   /** Honor X-Forwarded-For for audit source addresses (PLANE_TRUST_PROXY=1).
       Only safe when every request reaches the plane through a proxy that
       overwrites the header. */

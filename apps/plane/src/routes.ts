@@ -206,6 +206,8 @@ export interface AppDeps {
   browserRunDnsLookup?: import('./outboundUrl.js').OutboundDnsLookup
   /** Signed release-advisory feed; undefined leaves the route with a neutral 503. */
   advisories?: import('./advisories.js').AdvisoryService
+  /** Running plane release reported by the installation identity endpoint. */
+  installationVersion?: string | null
   /** Honor X-Forwarded-For for audit source addresses. */
   trustProxy?: boolean
   /** Tag → digest resolution for standalone container images. Defaults to

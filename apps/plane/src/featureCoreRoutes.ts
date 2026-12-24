@@ -327,6 +327,7 @@ export const FEATURE_CORE_API_ROUTES = [
   'GET /api/v1/auth/step-up/actions',
   'GET /api/v1/auth/step-up/policy',
   'PUT /api/v1/auth/step-up/policy',
+  'GET /api/v1/system/installation',
   'GET /api/v1/system/advisories',
   'POST /api/v1/system/advisories/:id/dismiss',
   'DELETE /api/v1/system/advisories/:id/dismiss',

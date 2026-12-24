@@ -92,6 +92,7 @@ import { registerStepUp } from './stepUp.js'
 import { stepUpMiddleware } from '../stepUp/enforce.js'
 import { featureMiddleware, featureRouteVisible, featureVisibilityKey } from '../featureGates.js'
 import { registerSystemAdvisories } from './systemAdvisories.js'
+import { registerInstallation } from './installation.js'
 import { registerInstallationUpdate } from './installationUpdate.js'
 import {
   OPENAPI_PATH,
@@ -312,6 +313,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerAudit(app, normalizedDeps)
   registerStepUp(app, normalizedDeps)
   registerSystemAdvisories(app, normalizedDeps)
+  registerInstallation(app, normalizedDeps)
   registerInstallationUpdate(app)
   // Machine-readable description of this surface, behind the same /api/v1
   // auth as everything it describes (any master, API-key or member

@@ -52,7 +52,7 @@ import { mcpConfigFromEnv } from './mcp/config.js'
 import { applySchema } from './applySchema.js'
 import { rotateRouteIndexEpoch } from './edgeRouteIndex.js'
 import { importLegacyGitHubApp } from './githubAppImport.js'
-import { AdvisoryService, advisoryConfigFromEnv } from './advisories.js'
+import { AdvisoryService, advisoryConfigFromEnv, installedVersionFromEnv } from './advisories.js'
 import { attachPoolErrorHandler, dbPoolConfigFromEnv, dbPoolOptions } from './dbPool.js'
 import { envSecret, requireEnvSecret } from './envSecret.js'
 import { warnIfGitRunnerAdminFallbackActive } from './gitRunnerAuth.js'
@@ -861,6 +861,7 @@ const app = createApp({
   },
   mcp: mcpConfigFromEnv(),
   advisories,
+  installationVersion: installedVersionFromEnv(),
 })
 
 const sweepR2PublicDomains = async (): Promise<void> => {

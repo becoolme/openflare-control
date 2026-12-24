@@ -735,6 +735,10 @@ The approval is only as live as the principal that granted it. A code approved t
 
 `GET /api/v1/audit-events` (master token only) lists audit events newest first, filtered by `since`, `until`, `team`, `action` (exact or `prefix.*`), `actor` (`kind:id`, kind, or id), `actorKind`, `resource` (`kind` or `kind:id`) and `outcome`, paginated with `limit` (max 1000) and `cursor` (`data.nextCursor`); `format=csv|json` streams an export of every match. `POST /api/v1/audit-events {action, outcome?, actorId?, sourceIp?, details?}` records console-side events (`console.*` / `update.*` only; master bearer token only — console sessions are refused). Every `/api/v1` response carries `x-request-id`. See [security/audit-log.md](security/audit-log.md).
 
+### Installation identity
+
+`GET /api/v1/system/installation` (platform owner/admin principals only; 403 `OF_INSTALLATION_ADMIN_ONLY`) returns the stable installation identity `{id, createdAt, version}`. The id is an `inst_`-prefixed random UUID minted once by the schema migration in the single-row `plane_installation` table; it never changes afterwards, a backup restore carries it forward, and a fresh install mints a new one. `version` is the running plane release, or null in source-tree development. Scoped API keys, member credentials and member sessions are refused, and console sessions answer the `installation.identity.read` step-up challenge for this sensitive read.
+
 ### Release advisories
 
 `GET /api/v1/system/advisories` evaluates the signed release-advisory feed against the installed version and optional image digests and returns `status: "ok" | "unavailable"`, the accepted feed metadata and affecting advisories. `POST`/`DELETE /api/v1/system/advisories/:id/dismiss` record or clear an acknowledgement for the acting administrator only. A stale, expired or invalid feed is neutral and never blocks other operations; see [security/release-advisories.md](security/release-advisories.md).

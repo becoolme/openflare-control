@@ -542,9 +542,10 @@ log redaction are part of the isolation boundary.
      `POST /maintenance/prune` needs `system:write`.
    - `/system/settings` uses the `system` resource (`system:read` for
      GET/HEAD, `system:write` for PUT). Before that generic lookup,
-     `/system/update/*` (console updater-proxy step-up hooks) and
+     `/system/update/*` (console updater-proxy step-up hooks),
      `/system/advisories*` (member-allow-listed per-actor acknowledgements)
-     are kept master-only for API keys. `/system/features/:id` is likewise
+     and `/system/installation` (owner/admin-only installation identity) are
+     kept master-only for API keys. `/system/features/:id` is likewise
      master-only even for `features:write` or `*`; `features:read` covers the
      separate authenticated `GET /features` read.
 6. Templates with no resource segment and no explicit mapping (API key
@@ -554,13 +555,13 @@ log redaction are part of the isolation boundary.
 ## Master-only classification
 
 Every operation that was master-only for API keys (the
-`x-openflare-master-only` set in `docs/openapi.json`; 104 operations) is
-listed here with its class and decision: 76 deliberate credential or security
+`x-openflare-master-only` set in `docs/openapi.json`; 105 operations) is
+listed here with its class and decision: 77 deliberate credential or security
 administration operations and 28 member self-service operations. The 11
 fallout operations are now mapped to resource scopes instead. Add a row here
 when a new master-only operation is introduced.
 
-### Deliberate master-only (credential or security administration) (76)
+### Deliberate master-only (credential or security administration) (77)
 
 | Method | Path                                                                                    | Reason / decision                                                                               |
 | ------ | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
@@ -613,6 +614,7 @@ when a new master-only operation is introduced.
 | POST   | `/api/v1/system/update/channel`                                                         | Console updater proxy step-up hooks; interactive admin session only, not management API keys.   |
 | GET    | `/api/v1/system/features/{id}/impact`                                                   | Installation feature switching preview; installation policy.                                    |
 | PUT    | `/api/v1/system/features/{id}`                                                          | Installation feature policy; master-only even for `features:write` or `*`.                      |
+| GET    | `/api/v1/system/installation`                                                           | Stable installation identity; owner/admin-only platform identity, never key automation.         |
 | GET    | `/api/v1/teams/{teamId}/features/{id}/impact`                                           | Team feature switching preview; team-owner governance, not key automation.                      |
 | PUT    | `/api/v1/teams/{teamId}/features/{id}`                                                  | Team feature switches change authorization-relevant capabilities; interactive owner governance. |
 | POST   | `/api/v1/system/update/edge-mode`                                                       | Console updater proxy step-up hooks; interactive admin session only, not management API keys.   |

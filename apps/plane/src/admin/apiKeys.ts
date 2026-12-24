@@ -449,12 +449,15 @@ export function staticScopeRequirement(
   //   operations for API keys, even with `system:write`.
   // - `system/advisories*` are per-actor console acknowledgements already
   //   open through the member allow-list; operator keys stay out.
+  // - `system/installation` is owner/admin-only by contract: the handler
+  //   re-checks the master principal, and scoped keys stay out here too so
+  //   the published scope documentation never suggests otherwise.
   if (
     segments.length >= 4 &&
     segments[0] === 'api' &&
     segments[1] === 'v1' &&
     segments[2] === 'system' &&
-    (segments[3] === 'update' || segments[3] === 'advisories')
+    (segments[3] === 'update' || segments[3] === 'advisories' || segments[3] === 'installation')
   ) {
     return none
   }

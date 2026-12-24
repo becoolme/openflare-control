@@ -1032,6 +1032,7 @@ onBeforeUnmount(() => {
       </UiButton>
     </div>
 
+    <InstallationAbout />
     <TeamMembers />
     <SecurityTwoFactor />
     <SecurityStepUp />
