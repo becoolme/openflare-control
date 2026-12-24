@@ -556,6 +556,22 @@ describe('team feature resolution', () => {
     })
   })
 
+  it('keeps an explicit team off state ahead of dependency evaluation', () => {
+    const dependency = definition({ id: 'dependency', scopes: ['instance', 'team'] })
+    const target = definition({
+      id: 'target',
+      scopes: ['instance', 'team'],
+      dependsOn: ['dependency'],
+    })
+    const states = resolveTeamFeatureStates({
+      definitions: [target, dependency],
+      cells: [capableCell],
+      teamOverrides: { dependency: false, target: false },
+    })
+    expect(states.target).toMatchObject({ status: 'off', overridden: true })
+    expect(states.target?.reason).toBeUndefined()
+  })
+
   it('propagates team dependency blocks through transitive chains in dependency order', () => {
     const root = definition({ id: 'root', scopes: ['instance', 'team'] })
     const middle = definition({
@@ -581,6 +597,26 @@ describe('team feature resolution', () => {
       status: 'unavailable',
       reason: { code: 'dependency_off', featureIds: ['middle'] },
     })
+  })
+
+  it('propagates team dependency blocks through instance-only intermediaries', () => {
+    const root = definition({ id: 'root', scopes: ['instance', 'team'] })
+    const middle = definition({ id: 'middle', dependsOn: ['root'] })
+    const leaf = definition({
+      id: 'leaf',
+      scopes: ['instance', 'team'],
+      dependsOn: ['middle'],
+    })
+    const states = resolveTeamFeatureStates({
+      definitions: [leaf, middle, root],
+      cells: [capableCell],
+      teamOverrides: { root: false },
+    })
+    expect(states.leaf).toMatchObject({
+      status: 'unavailable',
+      reason: { code: 'dependency_off', featureIds: ['middle'] },
+    })
+    expect(states.middle).toBeUndefined()
   })
 
   it('does not let team rows weaken an instance-only dependency', () => {

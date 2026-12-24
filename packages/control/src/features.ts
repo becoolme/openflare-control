@@ -834,33 +834,38 @@ export interface ResolveOfTeamFeaturesInput extends ResolveOfFeaturesInput {
 /** Resolve the effective state inside one team. The instance result is the
  * ceiling: instance `off` and `unavailable` pass through unchanged no matter
  * what the team row says. When the instance is on, a team override wins over
- * the registry default. Beta and labs entries cannot default on, so their
- * instance enable is the administrator's opt-in permission and each team
- * still needs its own `true` row before the feature turns on there. */
+ * the registry default. Dependencies are re-resolved inside that ceiling: a
+ * feature whose direct dependency is not on for the team is unavailable with
+ * `dependency_off`. Instance-only dependency nodes have no team override, but
+ * their own dependencies still propagate a team-effective block. Beta and
+ * labs entries cannot default on, so their instance enable is the
+ * administrator's opt-in permission and each team still needs its own `true`
+ * row before the feature turns on there. */
 export function resolveTeamFeatureStates(
   input: ResolveOfTeamFeaturesInput
 ): Record<string, OfFeatureState> {
   const instanceStates = resolveFeatureStates(input)
   const byId = new Map(input.definitions.map((definition) => [definition.id, definition]))
-  const teamStates = new Map<string, OfFeatureState>()
+  const effectiveStates = new Map<string, OfFeatureState>()
 
   const resolveOne = (definition: OfFeatureDefinition): OfFeatureState => {
-    const instance = instanceStates[definition.id]!
-    if (!definition.scopes.includes('team')) return instance
-
-    const memo = teamStates.get(definition.id)
+    const memo = effectiveStates.get(definition.id)
     if (memo) return memo
 
-    const override = ownEntry(input.teamOverrides, definition.id)
-    const overridden = typeof override === 'boolean'
+    const instance = instanceStates[definition.id]!
+    const teamScoped = definition.scopes.includes('team')
+    const override = teamScoped ? ownEntry(input.teamOverrides, definition.id) : undefined
+    const overridden = teamScoped ? typeof override === 'boolean' : instance.overridden
     const finish = (state: OfFeatureState): OfFeatureState => {
-      teamStates.set(definition.id, state)
+      effectiveStates.set(definition.id, state)
       return state
     }
 
-    if (instance.status !== 'on') return finish({ ...instance, overridden })
+    if (instance.status !== 'on') {
+      return finish(teamScoped ? { ...instance, overridden } : instance)
+    }
 
-    const enabled = overridden ? override : definition.default
+    const enabled = teamScoped ? (overridden ? override : definition.default) : true
     const base = { overridden, default: definition.default, stage: definition.stage }
     if (!enabled) return finish({ ...base, status: 'off' })
 
