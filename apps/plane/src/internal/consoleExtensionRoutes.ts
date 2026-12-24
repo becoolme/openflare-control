@@ -102,6 +102,7 @@ function assertConsolePath(extensionId: string, path: string): void {
     try {
       decoded = decodeURIComponent(segment)
     } catch {
+      // ignore: an undecodable segment makes the path invalid (400 below)
       return false
     }
     return decoded !== '.' && decoded !== '..' && !/[/\\?#]/.test(decoded)

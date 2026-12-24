@@ -72,6 +72,7 @@ export function storedExtensionUiBaseUrl(manifest: unknown): string | null {
   try {
     return normalizeExtensionUiBaseUrl(value)
   } catch {
+    // ignore: a stored URL that no longer validates means no console UI
     return null
   }
 }
@@ -95,6 +96,7 @@ export function consoleRouteCovers(template: string, path: string): boolean {
       .filter(Boolean)
       .map((segment) => decodeURIComponent(segment))
   } catch {
+    // ignore: an undecodable path is treated as covered, so it stays gated
     return true
   }
   for (let index = 0; index < wanted.length; index++) {
