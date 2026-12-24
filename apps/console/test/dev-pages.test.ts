@@ -16,7 +16,7 @@ function pagesExtendHook(dev: boolean) {
 }
 
 describe('development-only console pages', () => {
-  it('leaves the scanned API coverage route registered in development', () => {
+  it('does not remove the API coverage page in development', () => {
     const pages: NuxtPage[] = [{ name: 'kit-api', path: '/kit/api', file: kitApiPage }]
     pagesExtendHook(true)?.(pages)
     expect(pages).toEqual([{ name: 'kit-api', path: '/kit/api', file: kitApiPage }])
@@ -29,6 +29,7 @@ describe('development-only console pages', () => {
     const pages: NuxtPage[] = [
       { path: '/workers' },
       { name: 'kit-api', path: '/prefixed/kit/api', file: kitApiPage },
+      { path: '/windows/kit/api', file: kitApiPage.replaceAll('/', '\\') },
       { path: '/kit/api', file: hostPage },
     ]
     extend!(pages)
