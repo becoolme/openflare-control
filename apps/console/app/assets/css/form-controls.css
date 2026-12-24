@@ -369,6 +369,12 @@ details.card.pnl[open] > summary {
   text-underline-offset: 3px;
   cursor: pointer;
 }
+button.lnk {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+}
 .lnk:hover {
   text-decoration-color: currentColor;
 }

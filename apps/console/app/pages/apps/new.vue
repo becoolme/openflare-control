@@ -4,6 +4,7 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { sameVersionValue } from '~/utils/versionDiff'
+import { createRowKeyer } from '~/utils/rowKeys'
 import { isMissingCellCapability } from '~/composables/useStandaloneContainer'
 import { retryKeepingFocus } from '~/utils/retryFocus'
 import type { BuildContextFileInput, DataTransferItemLike } from '~/utils/buildContext'
@@ -64,6 +65,7 @@ const route = useRoute()
 const router = useRouter()
 const { activeCell, resolving: cellResolving } = useCellSelection()
 const { t, t: tr, plural } = useI18n()
+const rowKey = createRowKeyer()
 
 /* ---------- source ----------
  * The chooser comes first. GitHub is recommended only when the plane reports
@@ -2304,7 +2306,7 @@ async function focusFirstInvalid() {
             <p v-if="submitted && !draft.domains.length" class="csf-error" role="alert">
               {{ tr('appsNew.addDomainOrPick') }}
             </p>
-            <div v-for="(d, i) in draft.domains" :key="i" class="csf-row">
+            <div v-for="(d, i) in draft.domains" :key="rowKey(d)" class="csf-row">
               <label class="csf-f"
                 >{{ tr('appsNew.hostname')
                 }}<input
@@ -2374,7 +2376,7 @@ async function focusFirstInvalid() {
           </p>
           <div
             v-for="(e, i) in draft.env"
-            :key="i"
+            :key="rowKey(e)"
             class="csf-row"
             :data-env-row="e.secret ? 'secret' : 'var'"
           >
@@ -2446,7 +2448,7 @@ async function focusFirstInvalid() {
               tr('appsNew.volumesRetainedHint')
             }}</span></div
           >
-          <div v-for="(v, i) in draft.volumes" :key="i" class="csf-row" data-volume-row>
+          <div v-for="(v, i) in draft.volumes" :key="rowKey(v)" class="csf-row" data-volume-row>
             <label class="csf-f"
               >{{ tr('common.name')
               }}<input

@@ -4,6 +4,7 @@ import { useId } from 'vue'
 import { containerInstanceLabel, type ContainerInstanceType } from '~/utils/containers'
 import { INSTANCE_PRESETS, type ContainerSpecDraft } from '~/utils/standaloneContainers'
 import { specFieldErrors } from '~/utils/containerSpecFieldErrors'
+import { createRowKeyer } from '~/utils/rowKeys'
 import {
   REGISTRY_CREDENTIALS_PAGE,
   registryCredentialsPath,
@@ -33,6 +34,7 @@ function fieldError(error: string): string {
   return props.showErrors ? error : ''
 }
 const uid = useId()
+const rowKey = createRowKeyer()
 const fieldId = (name: string) => `${uid}-${name}`
 
 watch(
@@ -181,7 +183,7 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
         ><span class="t">{{ t('containerSpec.ports') }}</span
         ><span class="muted" style="font-size: 12px">{{ t('containerSpec.portsHint') }}</span></div
       >
-      <div v-for="(p, i) in spec.ports" :key="i" class="csf-row csf-port" data-port-row>
+      <div v-for="(p, i) in spec.ports" :key="rowKey(p)" class="csf-row csf-port" data-port-row>
         <label class="csf-f"
           >{{ t('containerSpec.portName')
           }}<input
