@@ -9905,6 +9905,13 @@
           "defaulted": false
         },
         {
+          "path": "cells[].lastPollAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "cells[].latestRevision",
           "type": "number",
           "optional": true,
@@ -10019,6 +10026,13 @@
           "path": "endpointsUpdatedAt",
           "type": "string",
           "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "lastPollAt",
+          "type": "string",
+          "optional": false,
           "nullable": true,
           "defaulted": false
         },

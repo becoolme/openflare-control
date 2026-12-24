@@ -27,6 +27,7 @@ function cell(cellId: string, overrides: Partial<CellInfo> = {}): CellInfo {
     clusterId: 'cluster-1',
     revision: 1,
     capabilities: null,
+    lastPollAt: null,
     workerCount: 0,
     status: 'ACTIVE',
     ...overrides,

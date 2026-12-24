@@ -46,6 +46,9 @@ export interface CellInfo {
   revision: number
   /** Mostly boolean feature bits; public TCP is the one structured capability. */
   capabilities: Record<string, boolean | CellPublicTcpCapability> | null
+  /** Last successful authenticated desired-state poll by the cell controller;
+   *  null before the first poll. */
+  lastPollAt: string | null
   workerCount?: number
   publicationCount?: number
   /** Placement lifecycle: ACTIVE accepts new workers, DRAINING refuses them

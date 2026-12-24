@@ -615,6 +615,10 @@ export const mapCell = (r: Row) => ({
   clusterId: s(r.cluster_id),
   revision: n(r.revision),
   capabilities: r.capabilities ?? null,
+  // pg returns timestamptz as a Date, and `iso` stringifies Date values
+  // through their second-precision string form; keep the stored sub-second
+  // precision for this liveness timestamp.
+  lastPollAt: r.last_poll_at instanceof Date ? r.last_poll_at.toISOString() : iso(r.last_poll_at),
   ...(r.status === undefined ? {} : { status: s(r.status) }),
   ...(r.endpoints === undefined
     ? {}
