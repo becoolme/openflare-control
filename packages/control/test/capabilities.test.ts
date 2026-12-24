@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   missingCapabilities,
+  normalizeOfCellCapabilities,
   ofCellCapabilitiesSchema,
   requiredCapabilities,
+  storageDomainOf,
   OF_CELL_CAPABILITY_KEYS,
   type OfCapabilityNeeds,
 } from '../src/index.js'
@@ -191,5 +193,53 @@ describe('capability requirements', () => {
       missingCapabilities(required, { containers: true, containerRegistryCredentials: true })
     ).toEqual([])
     expect(requiredCapabilities(needs({ containerRegistryCredentialsDeclared: false }))).toEqual([])
+  })
+})
+
+describe('storageDomain capability', () => {
+  const domain = 'a'.repeat(64)
+
+  it('keeps a well-formed fingerprint on the ACK', () => {
+    const parsed = ofCellCapabilitiesSchema.parse({
+      cron: true,
+      assets: true,
+      storageDomain: domain,
+    })
+    expect(parsed.storageDomain).toBe(domain)
+    expect(storageDomainOf(parsed)).toBe(domain)
+  })
+
+  it('accepts an ACK without it (local storage)', () => {
+    const parsed = ofCellCapabilitiesSchema.parse({ cron: true, assets: true })
+    expect(parsed).not.toHaveProperty('storageDomain')
+    expect(storageDomainOf(parsed)).toBeNull()
+  })
+
+  it('rejects a malformed fingerprint like any other known field', () => {
+    for (const bad of [
+      '',
+      'ABCDEF0123456789',
+      'a'.repeat(15),
+      'a'.repeat(65),
+      'zz'.repeat(10),
+      1,
+    ]) {
+      expect(
+        ofCellCapabilitiesSchema.safeParse({ cron: true, assets: true, storageDomain: bad })
+          .success,
+        String(bad)
+      ).toBe(false)
+    }
+  })
+
+  it('survives normalisation of a stored capability object', () => {
+    expect(normalizeOfCellCapabilities({ cron: true, storageDomain: domain })?.storageDomain).toBe(
+      domain
+    )
+    expect(
+      normalizeOfCellCapabilities({ cron: true, storageDomain: 'not-hex' })
+    ).not.toHaveProperty('storageDomain')
+    expect(storageDomainOf({ storageDomain: null })).toBeNull()
+    expect(storageDomainOf(null)).toBeNull()
   })
 })
