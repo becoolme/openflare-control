@@ -92,12 +92,37 @@ describe('ConfirmDeleteDialog', () => {
   })
 
   it('shows mutation errors inside the dialog and stays inert while pending', async () => {
-    const wrapper = mountDialog({ error: 'resource is referenced', pending: true })
+    const wrapper = mountDialog()
+    await wrapper.setProps({ error: 'resource is referenced', pending: true })
     expect(wrapper.text()).toContain('resource is referenced')
     await wrapper.find('input').setValue('shop-db')
     expect(confirmButton(wrapper).attributes('disabled')).toBeDefined()
     await wrapper.find('form').trigger('submit')
     await flushPromises()
+    expect(wrapper.emitted('confirm')).toBeUndefined()
+  })
+
+  it('hides an error that was already set before the dialog opened', async () => {
+    const wrapper = mountDialog({ open: false, error: 'unrelated earlier failure' })
+    await wrapper.setProps({ open: true })
+    expect(wrapper.text()).not.toContain('unrelated earlier failure')
+
+    // A failure of this delete is a fresh transition while the dialog is
+    // open (useAction clears the error before each attempt) and does show.
+    await wrapper.setProps({ error: null })
+    await wrapper.setProps({ error: 'delete is refused' })
+    expect(wrapper.text()).toContain('delete is refused')
+
+    // Closing and reopening without a new attempt hides the leftover error.
+    await wrapper.setProps({ open: false })
+    await wrapper.setProps({ open: true })
+    expect(wrapper.text()).not.toContain('delete is refused')
+  })
+
+  it('never confirms on an empty typed value when the name is empty', async () => {
+    const wrapper = mountDialog({ name: '' })
+    expect(confirmButton(wrapper).attributes('disabled')).toBeDefined()
+    await wrapper.find('form').trigger('submit')
     expect(wrapper.emitted('confirm')).toBeUndefined()
   })
 })

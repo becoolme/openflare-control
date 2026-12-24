@@ -1509,7 +1509,6 @@ export const en = {
   'queues.nameHint': 'Lowercase letters, digits and dashes.',
   'queues.createFailed': 'Create failed — the name may already exist in this team.',
   'queues.deleteTitle': 'Delete {name}?',
-  'queues.deleteBody': 'Undelivered messages are lost. This cannot be undone.',
 
   'doUsage.title': 'Durable Object usage',
   'doUsage.aria.metrics': 'Durable Object usage metrics',
@@ -1768,7 +1767,6 @@ export const en = {
   'd1Settings.promote': 'Promote',
   'd1Settings.deleteTitle': 'Delete {name}?',
   'd1Settings.deleteBody': 'All tables and data are dropped on the cell. This cannot be undone.',
-  'd1Settings.typeToConfirm': 'Type {name} to confirm',
   'd1Settings.deleting': 'Deleting…',
   'd1Insights.title': 'Query Insights',
   'd1Insights.subtitle':
@@ -3996,7 +3994,6 @@ export const en = {
   'appSettings.purgeVolumesAria': 'Also purge volumes',
   'appSettings.purgeVolumesLabel': 'Also {purge} — their data is erased permanently',
   'appSettings.purgeVolumes': 'purge volumes',
-  'appSettings.typeToConfirm': 'Type {name} to confirm',
   'appSettings.confirmNameAria': 'Confirm app name',
   'appSettings.deleteAndPurge': 'Delete and purge',
   'registryCredentials.nameInvalid':
@@ -4150,19 +4147,9 @@ export const en = {
   'gitConnections.secretBodyWithPath':
     'This value is shown exactly once. Save it as the webhook secret for {path} in the forge before closing this dialog.',
   'gitConnections.savedIt': 'I saved it',
-  'hyperdrive.deleteBoundBody':
-    "This config can't be deleted while Worker versions bind it. Remove the binding from {target} (including older versions) first:",
-  'hyperdrive.thisWorker': 'this Worker',
-  'hyperdrive.theseWorkers': 'these {count} Workers',
-  'hyperdrive.activeVersion': 'active version',
   'hyperdrive.active': 'active',
   'hyperdrive.detail.binding': 'Binding',
   'hyperdrive.olderVersion': 'older version',
-  'hyperdrive.noWorkerBinds': 'No Worker binds this config.',
-  'hyperdrive.boundWorkersUnknown':
-    'Bound Workers unknown ({error}) — the delete is refused if any Worker version still binds this config.',
-  'hyperdrive.checkingBoundWorkers': 'Checking bound Workers…',
-  'hyperdrive.cannotUndo': 'This cannot be undone.',
   'hyperdrive.connection.title': 'Edit connection · {name}',
   'hyperdrive.connection.pasteLabel': 'Paste a connection URL (optional)',
   'hyperdrive.connection.error.notPostgresUrl':
@@ -5542,8 +5529,6 @@ export const en = {
   'r2Objects.delete.typeFolderAfter': 'to confirm deleting the folder',
   'r2Objects.delete.folderPrefixAria': 'Folder prefix',
   'r2Objects.deleteBucketBody': 'Delete this bucket and all of its objects. This cannot be undone.',
-  'r2Objects.typeBucketBefore': 'Type',
-  'r2Objects.typeBucketAfter': 'to confirm',
   'r2Objects.bucketNameAria': 'Bucket name',
   'r2Objects.opDidNotComplete': 'op did not complete',
   'r2Objects.opIncomplete': '{kind} {status}: {error}',
@@ -5742,9 +5727,6 @@ export const en = {
   'queueDetail.send.publish': 'Publish',
   'queueDetail.deleteBody':
     'Undelivered messages are purged. This cannot be undone. Deletion is refused while a Worker version binds or consumes the queue, or another queue uses it as its dead-letter queue.',
-  'queueDetail.deleteInUse': 'In use by',
-  'queueDetail.typeQueueBefore': 'Type',
-  'queueDetail.typeQueueAfter': 'to confirm',
   'queueDetail.confirmQueueName': 'Confirm queue name',
   'queueDetail.error.chooseFromList': 'Choose the queue from the list to identify its team.',
   'queueDetail.sample.notReportedEvery': 'not reported yet · cell reports every {interval}',

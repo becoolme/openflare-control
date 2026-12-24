@@ -1450,7 +1450,6 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'queues.nameHint': '小写字母、数字和短横线。',
   'queues.createFailed': '创建失败 — 该名称可能已在此团队中存在。',
   'queues.deleteTitle': '删除 {name}？',
-  'queues.deleteBody': '未投递的消息会丢失。此操作无法撤销。',
 
   'doUsage.title': 'Durable Object 用量',
   'doUsage.aria.metrics': 'Durable Object 用量指标',
@@ -1697,7 +1696,6 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'd1Settings.promote': '提升',
   'd1Settings.deleteTitle': '删除 {name}？',
   'd1Settings.deleteBody': 'cell 上的所有表和数据都将被删除。此操作无法撤销。',
-  'd1Settings.typeToConfirm': '输入 {name} 以确认',
   'd1Settings.deleting': '正在删除…',
   'd1Insights.title': '查询洞察',
   'd1Insights.subtitle':
@@ -3830,7 +3828,6 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'appSettings.purgeVolumesAria': '同时清除存储卷',
   'appSettings.purgeVolumesLabel': '同时{purge} — 其中的数据将被永久擦除',
   'appSettings.purgeVolumes': '清除存储卷',
-  'appSettings.typeToConfirm': '输入 {name} 以确认',
   'appSettings.confirmNameAria': '确认应用名称',
   'appSettings.deleteAndPurge': '删除并清除',
   'registryCredentials.nameInvalid': '请使用小写字母、数字及 . _ -，并以字母或数字开头。',
@@ -3973,19 +3970,9 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'gitConnections.secretBodyWithPath':
     '此值仅显示一次。请在关闭此对话框前，将其保存为代码托管平台中 {path} 的 Webhook 密钥。',
   'gitConnections.savedIt': '我已保存',
-  'hyperdrive.deleteBoundBody':
-    '仍有 Worker 版本绑定此配置，因此无法删除。请先从{target}移除绑定（包括旧版本）：',
-  'hyperdrive.thisWorker': '此 Worker',
-  'hyperdrive.theseWorkers': '以下 {count} 个 Worker',
-  'hyperdrive.activeVersion': '活跃版本',
   'hyperdrive.active': '活跃',
   'hyperdrive.detail.binding': '绑定',
   'hyperdrive.olderVersion': '旧版本',
-  'hyperdrive.noWorkerBinds': '没有 Worker 绑定此配置。',
-  'hyperdrive.boundWorkersUnknown':
-    '尚不清楚绑定此配置的 Worker（{error}）— 若仍有 Worker 版本绑定，删除会被拒绝。',
-  'hyperdrive.checkingBoundWorkers': '正在检查绑定的 Worker…',
-  'hyperdrive.cannotUndo': '此操作无法撤销。',
   'hyperdrive.connection.title': '编辑连接 · {name}',
   'hyperdrive.connection.pasteLabel': '粘贴连接 URL（可选）',
   'hyperdrive.connection.error.notPostgresUrl':
@@ -5289,8 +5276,6 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'r2Objects.delete.typeFolderAfter': '以确认删除该文件夹',
   'r2Objects.delete.folderPrefixAria': '文件夹前缀',
   'r2Objects.deleteBucketBody': '删除此存储桶及其所有对象。此操作无法撤销。',
-  'r2Objects.typeBucketBefore': '输入',
-  'r2Objects.typeBucketAfter': '以确认',
   'r2Objects.bucketNameAria': '存储桶名称',
   'r2Objects.opDidNotComplete': '操作未完成',
   'r2Objects.opIncomplete': '{kind} {status}：{error}',
@@ -5480,9 +5465,6 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'queueDetail.send.publish': '发布',
   'queueDetail.deleteBody':
     '未投递的消息会被清除。此操作无法撤销。当 Worker 版本绑定或消费该队列，或其他队列将其用作死信队列时，删除会被拒绝。',
-  'queueDetail.deleteInUse': '正在使用：',
-  'queueDetail.typeQueueBefore': '输入',
-  'queueDetail.typeQueueAfter': '以确认',
   'queueDetail.confirmQueueName': '确认队列名称',
   'queueDetail.error.chooseFromList': '请从列表中选择队列以识别其团队。',
   'queueDetail.sample.notReportedEvery': '尚未报告 · 单元每 {interval} 报告一次',

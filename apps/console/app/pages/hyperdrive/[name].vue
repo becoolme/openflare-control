@@ -486,13 +486,6 @@ const activeCount = computed(() => workers.value?.filter((w) => w.active).length
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.hd-bound-list {
-  margin: 0;
-  padding-left: 18px;
-  font-size: 13px;
-  max-height: 180px;
-  overflow-y: auto;
-}
 .hd-snip pre {
   margin: 0;
   padding: 10px 12px;

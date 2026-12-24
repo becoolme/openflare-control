@@ -1449,7 +1449,6 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'queues.nameHint': '小寫字母、數字和短橫線。',
   'queues.createFailed': '建立失敗 — 該名稱可能已在此團隊中存在。',
   'queues.deleteTitle': '刪除 {name}？',
-  'queues.deleteBody': '未投遞的訊息會遺失。此操作無法復原。',
 
   'doUsage.title': 'Durable Object 用量',
   'doUsage.aria.metrics': 'Durable Object 用量指標',
@@ -1696,7 +1695,6 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'd1Settings.promote': '提升',
   'd1Settings.deleteTitle': '刪除 {name}？',
   'd1Settings.deleteBody': 'cell 上的所有資料表和資料都將被刪除。此操作無法復原。',
-  'd1Settings.typeToConfirm': '輸入 {name} 以確認',
   'd1Settings.deleting': '正在刪除…',
   'd1Insights.title': '查詢洞察',
   'd1Insights.subtitle':
@@ -3833,7 +3831,6 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'appSettings.purgeVolumesAria': '同時清除儲存磁碟區',
   'appSettings.purgeVolumesLabel': '同時{purge} — 其中的資料將被永久清除',
   'appSettings.purgeVolumes': '清除儲存磁碟區',
-  'appSettings.typeToConfirm': '輸入 {name} 以確認',
   'appSettings.confirmNameAria': '確認應用程式名稱',
   'appSettings.deleteAndPurge': '刪除並清除',
   'registryCredentials.nameInvalid': '請使用小寫字母、數字及 . _ -，並以字母或數字開頭。',
@@ -3976,19 +3973,9 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'gitConnections.secretBodyWithPath':
     '此值只會顯示一次。請在關閉此對話框前，將其儲存為程式碼託管平台中 {path} 的 Webhook 密鑰。',
   'gitConnections.savedIt': '我已儲存',
-  'hyperdrive.deleteBoundBody':
-    '仍有 Worker 版本繫結此設定，因此無法刪除。請先從 {target} 移除繫結（包括舊版本）：',
-  'hyperdrive.thisWorker': '此 Worker',
-  'hyperdrive.theseWorkers': '以下 {count} 個 Worker',
-  'hyperdrive.activeVersion': '活躍版本',
   'hyperdrive.active': '活躍',
   'hyperdrive.detail.binding': '繫結',
   'hyperdrive.olderVersion': '舊版本',
-  'hyperdrive.noWorkerBinds': '沒有 Worker 繫結此設定。',
-  'hyperdrive.boundWorkersUnknown':
-    '尚不清楚繫結此設定的 Worker（{error}）— 若仍有 Worker 版本繫結，刪除會被拒絕。',
-  'hyperdrive.checkingBoundWorkers': '正在檢查繫結的 Worker…',
-  'hyperdrive.cannotUndo': '此操作無法復原。',
   'hyperdrive.connection.title': '編輯連線 · {name}',
   'hyperdrive.connection.pasteLabel': '貼上連線 URL（可選）',
   'hyperdrive.connection.error.notPostgresUrl':
@@ -5269,8 +5256,6 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'r2Objects.delete.typeFolderAfter': '以確認刪除該資料夾',
   'r2Objects.delete.folderPrefixAria': '資料夾字首',
   'r2Objects.deleteBucketBody': '刪除此儲存桶及其所有物件。此操作無法復原。',
-  'r2Objects.typeBucketBefore': '輸入',
-  'r2Objects.typeBucketAfter': '以確認',
   'r2Objects.bucketNameAria': '儲存桶名稱',
   'r2Objects.opDidNotComplete': '操作未完成',
   'r2Objects.opIncomplete': '{kind} {status}：{error}',
@@ -5461,9 +5446,6 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'queueDetail.send.publish': '發佈',
   'queueDetail.deleteBody':
     '未投遞的訊息會被清除。此操作無法復原。當 Worker 版本繫結或消費該佇列，或其他佇列將其用作死信佇列時，刪除會被拒絕。',
-  'queueDetail.deleteInUse': '正在使用：',
-  'queueDetail.typeQueueBefore': '輸入',
-  'queueDetail.typeQueueAfter': '以確認',
   'queueDetail.confirmQueueName': '確認佇列名稱',
   'queueDetail.error.chooseFromList': '請從清單中選擇佇列以識別其團隊。',
   'queueDetail.sample.notReportedEvery': '尚未報告 · 單元每 {interval} 報告一次',

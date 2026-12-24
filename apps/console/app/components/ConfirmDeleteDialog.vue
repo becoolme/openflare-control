@@ -56,17 +56,35 @@ const emit = defineEmits<{ close: []; confirm: [] }>()
 const { t } = useI18n()
 
 const typed = ref('')
+/** The mutation error a page passes in is shared with every other operation
+ *  on that page, so a value already set when the dialog opens is stale and
+ *  stays hidden. useAction clears the error at the start of each attempt, so
+ *  a failure of this delete always arrives as a fresh transition while open. */
+const errorCurrent = ref(false)
 watch(
   () => [Boolean(props.open), props.name] as const,
   ([open]) => {
-    if (open) typed.value = ''
+    if (open) {
+      typed.value = ''
+      errorCurrent.value = false
+    }
+  }
+)
+watch(
+  () => props.error,
+  (value) => {
+    if (value && Boolean(props.open)) errorCurrent.value = true
   }
 )
 
 const referencesChecking = computed(() => props.references === null && !props.referencesError)
 const referencesUnknown = computed(() => props.references === null && !!props.referencesError)
 const referenceCount = computed(() => props.references?.length ?? 0)
-const nameMatches = computed(() => !props.requireName || typed.value === props.name)
+/** An empty name must never satisfy the check: callers fall back to '' when
+ *  their row state is missing, and typing nothing cannot confirm a delete. */
+const nameMatches = computed(
+  () => !props.requireName || (props.name.length > 0 && typed.value === props.name)
+)
 const canConfirm = computed(
   () =>
     nameMatches.value &&
@@ -144,7 +162,7 @@ function submit() {
           :aria-label="inputAriaLabel ?? t('confirmDelete.inputAria', { name })"
         />
       </label>
-      <p v-if="error" class="confirm-delete-error" role="alert">{{ error }}</p>
+      <p v-if="error && errorCurrent" class="confirm-delete-error" role="alert">{{ error }}</p>
       <div class="dlg-acts">
         <UiButton variant="secondary" type="button" :disabled="pending" @click="close">{{
           t('common.cancel')
