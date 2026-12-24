@@ -143,7 +143,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     )
 
     const page = await openPage('/workers')
-    const footer = page.getByText(/worker(s)? · page \d+ of \d+/)
+    const footer = page.getByText(/Worker(s)? · page \d+ of \d+/)
     await expect
       .poll(() => footer.textContent())
       .toBe('24 Workers · page 1 of 2 · sorted by recently deployed')
@@ -200,7 +200,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
     await expect.poll(() => footer.textContent()).toContain('21 Workers · page 1 of 2')
     expect(await rows.locator('.nm').allTextContents()).not.toContain('w-00')
     await seg('All').click()
-    await expect.poll(() => footer.textContent()).toContain('24 workers')
+    await expect.poll(() => footer.textContent()).toContain('24 Workers')
     await page.context().close()
   }, 90_000)
 
