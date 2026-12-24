@@ -29,6 +29,7 @@ function cell(cellId: string, workerCount: number): CellInfo {
     clusterId: 'cluster-1',
     revision: 1,
     capabilities: {},
+    lastPollAt: null,
     workerCount,
     status: 'ACTIVE',
   }

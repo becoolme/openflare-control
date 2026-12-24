@@ -46,6 +46,9 @@ export interface CellInfo {
   revision: number
   /** Mostly boolean feature bits; public TCP is the one structured capability. */
   capabilities: Record<string, boolean | CellPublicTcpCapability> | null
+  /** Last successful authenticated desired-state poll by the cell controller;
+   *  null before the first poll. */
+  lastPollAt: string | null
   workerCount?: number
   publicationCount?: number
   /** Placement lifecycle: ACTIVE accepts new workers, DRAINING refuses them
@@ -901,6 +904,8 @@ export interface UpdateStatus {
   incompleteVersion: string | null
   checkedAt: string | null
   support: { supported: boolean; reason: string | null }
+  /** How long cell-router holds tenant requests during the runtime restart. */
+  edgeUpstreamHoldMs?: number
   edgeMode?: { mode: string | null; baseDomain: string | null; available: boolean } | null
   scaleZero?: {
     enabled: boolean | null
