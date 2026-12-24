@@ -67,6 +67,7 @@ export const FEATURE_CORE_API_ROUTES = [
   'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/move',
   'GET /api/v1/worker-moves/:moveId',
   'PATCH /api/v1/cells/:cellId/teams/:teamId/workers/:name',
+  'PATCH /api/v1/workers/:workerId/labels',
   'DELETE /api/v1/cells/:cellId/teams/:teamId/workers/:name',
   'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/versions/:versionId/source',
   'GET /api/v1/cells/:cellId/teams/:teamId/workers/:name/versions',

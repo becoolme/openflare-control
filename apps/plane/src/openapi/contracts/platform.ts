@@ -42,6 +42,7 @@ import { alertRuleInput, alertRulePatch } from '../../metrics/userRules.js'
 import { settingsInput, settingsResponse } from '../../runtimeSettings.js'
 import { watchQuery } from '../../admin/watch.js'
 import { extensionConfigMutationQuery, extensionConfigView } from '../../admin/extensionConfigs.js'
+import { workerLabelFilterQuery } from '../../workerLabels.js'
 import {
   featureImpactResult,
   featureList,
@@ -690,7 +691,9 @@ export const platformContracts: Record<string, OperationContract> = {
     summary: 'List the Workers and teams a member credential may see',
     description:
       'The first-union read a member credential performs after enrollment: every ACTIVE ' +
-      'Worker it may manage and every team it belongs to.',
+      'Worker it may manage and every team it belongs to. Repeated `label=key=value` ' +
+      'queries filter the Workers and combine with AND.',
+    query: workerLabelFilterQuery,
     response: z.looseObject({
       workers: z.array(
         z.looseObject({
@@ -699,6 +702,7 @@ export const platformContracts: Record<string, OperationContract> = {
           cellId: z.string(),
           teamId: z.string(),
           role: z.string(),
+          labels: z.record(z.string(), z.string()),
         })
       ),
       teams: z.array(

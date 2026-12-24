@@ -944,19 +944,26 @@ request previews per team (default 10).
 ### Workers and versions
 
 Workers are addressed by `(teamId, name)`; the stored id is `teamId:name`.
+Workers may carry up to 32 plane-only `labels` (`key=value` strings) that are
+returned by detail and list reads and never sent to cells. Update them with
+`PATCH /api/v1/workers/{workerId}/labels` (`{set?,remove?}`); keys are
+Kubernetes-style with an optional `prefix/`, values are at most 63 characters,
+and the `openflare.app/` prefix is reserved for the system. Lists accept
+repeatable `label=key=value` filters combined with AND.
 
-| Method | Path                                               | Purpose                                                                           |
-| ------ | -------------------------------------------------- | --------------------------------------------------------------------------------- |
-| GET    | `/api/v1/cells/{cell}/workers?teamId=`             | list workers                                                                      |
-| POST   | `/api/v1/cells/{cell}/workers`                     | `{teamId,name,entrypoint?,compatibilityDate?}`                                    |
-| GET    | `/api/v1/cells/{cell}/teams/{team}/workers/{name}` | worker + versions + vars + secret keys + hostnames                                |
-| GET    | `.../workers/{name}/durable-objects`               | active version's exported classes + `DO` bindings                                 |
-| PATCH  | `.../workers/{name}`                               | `{entrypoint?,compatibilityDate?,status?}`                                        |
-| DELETE | `/api/v1/cells/{cell}/teams/{team}/workers/{name}` | delete worker (cascades versions/vars/secrets/hostnames; purges logs and metrics) |
-| GET    | `.../versions`                                     | version history                                                                   |
-| POST   | `.../versions`                                     | create a version (see below)                                                      |
-| POST   | `.../versions/{versionId}/activate`                | activate (rollback = activate an older version)                                   |
-| POST   | `.../workers/{name}/deploy`                        | create version + optional activate/publish in one call                            |
+| Method | Path                                               | Purpose                                                                                          |
+| ------ | -------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| GET    | `/api/v1/cells/{cell}/workers?teamId=`             | list workers                                                                                     |
+| POST   | `/api/v1/cells/{cell}/workers`                     | `{teamId,name,entrypoint?,compatibilityDate?}`                                                   |
+| GET    | `/api/v1/cells/{cell}/teams/{team}/workers/{name}` | worker + versions + vars + secret keys + hostnames                                               |
+| GET    | `.../workers/{name}/durable-objects`               | active version's exported classes + `DO` bindings                                                |
+| PATCH  | `.../workers/{name}`                               | `{entrypoint?,compatibilityDate?,status?}`                                                       |
+| PATCH  | `/api/v1/workers/{workerId}/labels`                | `{set?,remove?}` operator labels (`workerId` is `team:name`; audited as `worker.labels.updated`) |
+| DELETE | `/api/v1/cells/{cell}/teams/{team}/workers/{name}` | delete worker (cascades versions/vars/secrets/hostnames; purges logs and metrics)                |
+| GET    | `.../versions`                                     | version history                                                                                  |
+| POST   | `.../versions`                                     | create a version (see below)                                                                     |
+| POST   | `.../versions/{versionId}/activate`                | activate (rollback = activate an older version)                                                  |
+| POST   | `.../workers/{name}/deploy`                        | create version + optional activate/publish in one call                                           |
 
 Version rows expose two immutable identifiers: `versionId` is the user-visible
 identifier normally generated as `v-<hex>`, while `rowId` is the UUID row

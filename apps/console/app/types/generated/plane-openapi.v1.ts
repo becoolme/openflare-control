@@ -2429,6 +2429,9 @@ export type Worker = {
   compatibilityDate: string
   statusReason: string | null
   deployedAt: string | null
+  labels: {
+    [key: string]: string
+  }
   pendingTemplate?: WorkerPendingTemplate
 }
 
