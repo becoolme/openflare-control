@@ -249,6 +249,10 @@ describe('worker files page', () => {
 
   it('can save a version without deploying from the review dialog', async () => {
     apiDeploySource.mockResolvedValue({ revision: null, activated: false })
+    // The real refresh replaces the worker detail; the active version stays.
+    refresh.mockImplementation(async () => {
+      detail.value = { ...(detail.value as Record<string, unknown>) }
+    })
     const wrapper = mount(FilesPage, {
       global: {
         stubs: {
@@ -266,6 +270,9 @@ describe('worker files page', () => {
     await flushPromises()
     await buttonContaining(wrapper, 'Save & deploy')!.trigger('click')
     await flushPromises()
+    const sourceCalls = () =>
+      consoleApi.mock.calls.filter(([path]) => String(path).includes('/source')).length
+    const sourceCallsBeforeSave = sourceCalls()
     await wrapper.get('[data-save-version]').trigger('click')
     await flushPromises()
 
@@ -281,6 +288,11 @@ describe('worker files page', () => {
     expect(refresh).toHaveBeenCalled()
     expect(dirtyGuardActive.value).toBe(false)
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+    // The editor keeps the saved edits instead of reloading the live source.
+    expect(sourceCalls()).toBe(sourceCallsBeforeSave)
+    expect((wrapper.get('textarea.editor-stub').element as HTMLTextAreaElement).value).toBe(
+      'export default { edited: true }\n'
+    )
   })
 
   it('registers unsaved file edits with the shared dirty guard', async () => {

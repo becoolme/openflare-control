@@ -301,7 +301,10 @@ async function save(deploy: boolean) {
   // the later detail refresh only confirms normalization/convergence and may
   // lag behind the successful write.
   rememberSaved()
-  loadedVersionId.value = null
+  // Only a deploy changes the active version. A version-only save must keep
+  // the editor as is: reloading the unchanged active version's source would
+  // replace the saved edits with the live text.
+  if (deploy) loadedVersionId.value = null
   reviewOpen.value = false
   await refresh()
   if (filesDisposed) return
