@@ -1,5 +1,15 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { computed, defineComponent, h, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import {
+  computed,
+  defineComponent,
+  h,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  reactive,
+  ref,
+  watch,
+} from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
@@ -28,6 +38,12 @@ const principal = ref<{ kind: 'admin' | 'member'; login: string } | null>({
   kind: 'admin',
   login: 'alice',
 })
+const routeState = {
+  params: { db: 'mydb' },
+  query: { tab: 'console', table: undefined as string | undefined },
+  path: '/d1/mydb',
+}
+const tableExplorerRecallSql = ref<string | null>(null)
 
 const ButtonStub = defineComponent({
   props: {
@@ -72,6 +88,16 @@ const DialogStub = defineComponent({
   },
 })
 
+const D1TableExplorerStub = defineComponent({
+  emits: ['query'],
+  setup(_, { emit }) {
+    onMounted(() => {
+      if (tableExplorerRecallSql.value) emit('query', tableExplorerRecallSql.value)
+    })
+    return () => h('div')
+  },
+})
+
 const stats = {
   sizeBytes: 1,
   tableCount: 0,
@@ -90,6 +116,8 @@ beforeEach(() => {
   mocks.waitForOp.mockClear()
   activeCell.value = 'cell-a'
   principal.value = { kind: 'admin', login: 'alice' }
+  routeState.query = { tab: 'console', table: undefined }
+  tableExplorerRecallSql.value = null
   for (const [name, value] of Object.entries({
     computed,
     onBeforeUnmount,
@@ -98,11 +126,8 @@ beforeEach(() => {
     watch,
     definePageMeta: () => undefined,
     consoleApi: mocks.consoleApi,
-    useRoute: () => ({
-      params: { db: 'mydb' },
-      query: { tab: 'console' },
-      path: '/d1/mydb',
-    }),
+    waitForOp: mocks.waitForOp,
+    useRoute: () => routeState,
     useCellSelection: () => ({ activeCell }),
     useConsoleAuth: () => ({ principal, legacyBasicAuth: ref(false) }),
     useToasts: () => ({ ok: vi.fn(), err: vi.fn() }),
@@ -119,8 +144,36 @@ beforeEach(() => {
     }
     if (path.endsWith('/stats')) return stats
     if (path.endsWith('/workers')) return { workers: [] }
+    if (call.method === 'POST' && path.endsWith('/time-travel')) return { opId: 'tt-op' }
     if (call.method === 'POST' && path.endsWith('/query')) return { opId: 'op-1' }
     throw new Error('unexpected ' + path)
+  })
+  mocks.waitForOp.mockImplementation(async (_cell: string, opId: string) => {
+    if (opId === 'tt-op') {
+      return {
+        status: 'DONE',
+        result: {
+          databaseId: 'db-a',
+          targetMs: 1,
+          resolvedEpoch: 0,
+          resolvedLsn: 1,
+          resolvedAtMs: 1,
+          snapshotLsn: null,
+          segmentsReplayed: 0,
+          previousEpoch: 0,
+          previousLsn: 1,
+          newEpoch: 0,
+          newLsn: 0,
+          previousBookmark: 'bm-current',
+          newBookmark: null,
+          dryRun: true,
+        },
+      }
+    }
+    return {
+      status: 'DONE',
+      result: { results: [{ success: true, meta: {}, results: [] }] },
+    }
   })
 })
 afterEach(() => vi.unstubAllGlobals())
@@ -129,11 +182,13 @@ function mountPage() {
   return mount(D1DetailPage, {
     global: {
       config: { globalProperties: { workerPath } },
+      components: { D1TableExplorer: D1TableExplorerStub },
       stubs: {
         UiButton: ButtonStub,
         UiIconButton: IconButtonStub,
         UiMetricCard: MetricCardStub,
         UiMetricFoot: DivSlot,
+        UiBadge: DivSlot,
         UiNum: NumStub,
         UiTabs: DivSlot,
         UiTab: LinkStub,
@@ -172,6 +227,128 @@ describe('D1 SQL query history privacy', () => {
     expect(wrapper.findAll('.d1-hist-i')).toHaveLength(0)
     // Alice's entry is untouched and only the principal-scoped key holds it.
     expect(localStorage.getItem(aliceKey)).toBe(JSON.stringify(['SELECT secret FROM users']))
+  })
+
+  it('recalling read-only SQL in the console runs it as before', async () => {
+    routeState.query = { tab: 'tables', table: 'users' }
+    tableExplorerRecallSql.value = 'SELECT id FROM users'
+    mountPage()
+    await flushPromises()
+
+    expect(
+      mocks.consoleApi.mock.calls.some(
+        ([path, call]) =>
+          String(path).endsWith('/query') &&
+          (call as { body?: { sql?: string } } | undefined)?.body?.sql === 'SELECT id FROM users'
+      )
+    ).toBe(true)
+  })
+
+  it('recalling write SQL in the console never runs it automatically', async () => {
+    routeState.query = { tab: 'tables', table: 'users' }
+    const writeSql = 'UPDATE users SET admin = 1 WHERE id = 2'
+    tableExplorerRecallSql.value = writeSql
+    mountPage()
+    await flushPromises()
+
+    expect(
+      mocks.consoleApi.mock.calls.some(
+        ([path, call]) =>
+          String(path).endsWith('/query') &&
+          (call as { body?: { sql?: string } } | undefined)?.body?.sql === writeSql
+      )
+    ).toBe(false)
+  })
+
+  it('confirms destructive SQL, offers a Time Travel bookmark, and only then runs it', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const destructiveSql = 'DELETE FROM users'
+    await wrapper.get('textarea[aria-label="SQL"]').setValue(destructiveSql)
+    const queryPostsFor = (sql: string) =>
+      mocks.consoleApi.mock.calls.filter(
+        ([path, call]) =>
+          String(path).endsWith('/query') &&
+          (call as { body?: { sql?: string } } | undefined)?.body?.sql === sql
+      )
+
+    const run = wrapper.findAll('button').find((button) => button.text() === 'Run query')!
+    await run.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Run destructive SQL?')
+    expect(wrapper.text()).toContain('This SQL can remove or overwrite production data')
+    expect(wrapper.text()).toContain('DELETE')
+    expect(wrapper.text()).toContain(destructiveSql)
+    expect(wrapper.text()).toContain('Create a bookmark of the current state first')
+    expect(queryPostsFor(destructiveSql)).toHaveLength(0)
+
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Create bookmark first')!
+      .trigger('click')
+    await flushPromises()
+
+    expect(mocks.consoleApi).toHaveBeenCalledWith(
+      '/api/v1/cells/cell-a/d1/databases/db-a/time-travel',
+      expect.objectContaining({
+        method: 'POST',
+        body: expect.objectContaining({ dryRun: true }),
+      })
+    )
+    expect(wrapper.text()).toContain('bm-current')
+    expect(queryPostsFor(destructiveSql)).toHaveLength(0)
+
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Run destructive SQL')!
+      .trigger('click')
+    await flushPromises()
+
+    expect(queryPostsFor(destructiveSql)).toHaveLength(1)
+    expect(queryPostsFor(destructiveSql)[0]![1]).toEqual(
+      expect.objectContaining({
+        method: 'POST',
+        body: expect.objectContaining({ sql: destructiveSql, params: [] }),
+      })
+    )
+  })
+
+  it('cancelling destructive SQL submits nothing', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const destructiveSql = 'UPDATE users SET admin = 1'
+    await wrapper.get('textarea[aria-label="SQL"]').setValue(destructiveSql)
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Run query')!
+      .trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('UPDATE without WHERE')
+    expect(
+      mocks.consoleApi.mock.calls.some(
+        ([, call]) =>
+          (call as { body?: { sql?: string } } | undefined)?.body?.sql === destructiveSql
+      )
+    ).toBe(false)
+
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Cancel')!
+      .trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).not.toContain('Run destructive SQL?')
+    expect(
+      mocks.consoleApi.mock.calls.some(
+        ([, call]) =>
+          (call as { body?: { sql?: string } } | undefined)?.body?.sql === destructiveSql
+      )
+    ).toBe(false)
+    wrapper.unmount()
   })
 
   it('registers unsubmitted SQL edits and marks submitted SQL clean', async () => {

@@ -759,8 +759,8 @@ describe('worker cron tab feedback', () => {
     expect(runButton().attributes('disabled')).toBeUndefined()
     await runButton().trigger('click')
     await flushPromises()
-    const runCalls = () =>
-      api.mock.calls.filter(([url]) => String(url).includes('/cron/run')).length
+    const runCalls = () => api.mock.calls.filter(([u]) => String(u).includes('/cron/run')).length
+    await buttonWith(wrapper, 'Confirm production run')!.trigger('click')
     expect(runCalls()).toBe(1)
     expect(runButton().attributes('disabled')).toBeDefined()
     await runButton().trigger('click')

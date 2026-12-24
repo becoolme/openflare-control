@@ -293,15 +293,20 @@ export async function executeRolloutStages({
       }
     }
     try {
-      // --no-deps on every staged up, matching the edge-mode and scale-to-zero
-      // restarts: the stage's up set is explicit and complete, so compose must
-      // never expand it through depends_on to containers outside the stage.
-      // Expansion is what pulled console (via traefik) and the plane health
-      // gate into the runtime stage in issue #805. Dependencies *within* the
-      // named set still order the starts — one-shot init services complete
-      // before their dependents run — and health is enforced by the polling
-      // convergence gate below, not by compose's dependency snapshot.
-      await compose(['up', '-d', '--no-deps', ...stage.upServices], {
+      // --pull never makes the rollout reuse the immutable local images the
+      // pull stage or rollback point already verified. Without it a missing
+      // tag on the rollback path would be fetched again from the registry
+      // instead of failing fast, silently defeating the recorded digest
+      // evidence. --no-deps on every staged up, matching the edge-mode and
+      // scale-to-zero restarts: the stage's up set is explicit and complete,
+      // so compose must never expand it through depends_on to containers
+      // outside the stage. Expansion is what pulled console (via traefik) and
+      // the plane health gate into the runtime stage in issue #805.
+      // Dependencies *within* the named set still order the starts — one-shot
+      // init services complete before their dependents run — and health is
+      // enforced by the polling convergence gate below, not by compose's
+      // dependency snapshot.
+      await compose(['up', '-d', '--pull', 'never', '--no-deps', ...stage.upServices], {
         env: composeEnv,
         timeoutMs: COMPOSE_UP_TIMEOUT_MS,
       })

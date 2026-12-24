@@ -63,6 +63,42 @@ ls -l openflare-config-*.tar.gz   # you should see the new archive listed, mode 
 
 Treat this archive like a credential store. It contains the master secrets and the Cloudflare API tokens.
 
+## Configure backup encryption
+
+Generate an age key pair somewhere safe. The private identity must stay off
+the backup host; only the public recipient goes into the installation:
+
+```bash
+age-keygen -o openflare-backup.agekey
+# The output lines start with:
+#   Public key: age1...
+```
+
+Configure one or more comma-separated public recipients (`age1...` or, for
+system backups only, an `ssh-ed25519`/`ssh-rsa` public key). The installer
+route persists the value in `.env`, re-renders the stack and recreates the
+services:
+
+```bash
+sudo ofctl config set OPENFLARE_BACKUP_AGE_RECIPIENTS age1...
+# or on the installer path:
+sudo ./scripts/install.sh --reconfigure --backup-age-recipients age1...
+```
+
+You can also edit `OPENFLARE_BACKUP_AGE_RECIPIENTS` directly in the env file
+and recreate `plane` and `backup-runner` with `docker compose ... up -d`; the
+updater reads the env file for each job. After that, `ofctl status` reports
+`backups: encrypted`, new system backup archives are sealed to the
+recipients, and pre-upgrade Postgres dumps are written as
+`<job-id>-postgres.sql.age`. An age identity (`AGE-SECRET-KEY-...`) is refused
+in the env file and in `--backup-age-recipients`.
+
+Without recipients, pre-upgrade dumps are written in plaintext (mode `0600`)
+and both the update job and `ofctl status` warn about it. `backup-runner`
+refuses to write a plaintext system backup at all; `OPENFLARE_BACKUP_ALLOW_PLAINTEXT=1`
+is only a deliberate, risk-accepted opt-out for those archives and does not
+make the pre-upgrade dump encrypted.
+
 ## Postgres
 
 ### Back up
@@ -98,7 +134,7 @@ $DC up -d plane console
 
 After a restore, the plane's revision fence stops the restored database from re-signing a revision that a cell has already applied, so cells that are ahead of the backup are never forced backwards. Publish a new revision from the console to bring everything forward.
 
-If you use the in-panel updater, every upgrade also writes a Postgres dump into the `updater-state` volume: `<job-id>-postgres.sql` in plaintext, or `<job-id>-postgres.sql.age` (streamed through age, mode 0600) when `OPENFLARE_BACKUP_AGE_RECIPIENTS` is configured. To copy one out:
+If you use the in-panel updater, every upgrade also writes a Postgres dump into the `updater-state` volume: `<job-id>-postgres.sql` in plaintext, or `<job-id>-postgres.sql.age` (streamed through age, mode 0600) when `OPENFLARE_BACKUP_AGE_RECIPIENTS` is configured. When recipients are not configured, the updater job log and `ofctl status` both warn that the pre-upgrade dump is unencrypted; configure recipients as described in [Configure backup encryption](#configure-backup-encryption) before relying on the dump. To copy one out:
 
 ```bash
 docker run --rm -v openflare-all-in-one_updater-state:/state -v "$PWD":/out alpine \

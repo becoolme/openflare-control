@@ -26,6 +26,8 @@ import {
   type D1Statement,
 } from '~/utils/d1'
 import { d1HistoryKey, legacyD1HistoryKey } from '~/utils/d1History'
+import { inspectD1SqlSafety, type D1DestructiveKind } from '~/utils/d1SqlSafety'
+import { parseTimeTravelOutcome } from '~/utils/d1TimeTravel'
 
 definePageMeta({
   // switching tabs / tables only changes the query: keep the page mounted
@@ -319,9 +321,95 @@ function showQueryResult(result: unknown) {
   lastRawResult.value = result
   statements.value = unwrapD1Statements(result).map((s) => ({ ...s, cols: columnsOf(s.rows) }))
 }
-async function execute() {
+
+/* ---------- destructive SQL confirmation ---------- */
+const destructiveSql = ref<string | null>(null)
+const destructiveKinds = ref<D1DestructiveKind[]>([])
+const destructiveBookmark = ref<string | null>(null)
+const destructiveBookmarkBusy = ref(false)
+const destructiveBookmarkError = ref('')
+let destructiveBookmarkGen = 0
+
+function destructiveKindLabel(kind: D1DestructiveKind): string {
+  return t(`d1db.destructive.kind.${kind}`)
+}
+function openDestructiveConfirm(text: string, kinds: D1DestructiveKind[]) {
+  destructiveBookmarkGen += 1
+  destructiveSql.value = text
+  destructiveKinds.value = kinds
+  destructiveBookmark.value = null
+  destructiveBookmarkBusy.value = false
+  destructiveBookmarkError.value = ''
+}
+function closeDestructiveConfirm() {
+  if (running.value || destructiveBookmarkBusy.value) return
+  destructiveBookmarkGen += 1
+  destructiveSql.value = null
+  destructiveKinds.value = []
+  destructiveBookmark.value = null
+  destructiveBookmarkError.value = ''
+}
+async function confirmDestructiveRun() {
+  const text = destructiveSql.value
+  if (!text || running.value) return
+  destructiveBookmarkGen += 1
+  destructiveSql.value = null
+  destructiveKinds.value = []
+  // Never execute a stale captured statement. The modal normally prevents
+  // edits, but a cell/database switch or programmatic recall can replace the
+  // editor text while the op is being chosen.
+  if (sql.value.trim() !== text) return
+  await execute(true)
+}
+async function createDestructiveBookmark() {
+  const database = db.value
+  const cell = activeCell.value
+  if (!database || destructiveBookmarkBusy.value) return
+  const gen = ++destructiveBookmarkGen
+  destructiveBookmarkBusy.value = true
+  destructiveBookmarkError.value = ''
+  try {
+    // A dry run aimed at now mutates nothing; its previousBookmark is the
+    // signed current-head position the operator can restore to later.
+    const { opId } = await consoleApi<{ opId: string }>(`${dbPath.value}/time-travel`, {
+      method: 'POST',
+      body: { atMs: Date.now(), dryRun: true },
+    })
+    const op = await waitForOp(cell, opId, 15_000)
+    if (gen !== destructiveBookmarkGen) return
+    if (op.status === 'DONE') {
+      const outcome = parseTimeTravelOutcome(op.result)
+      if (outcome?.previousBookmark) {
+        destructiveBookmark.value = outcome.previousBookmark
+      } else {
+        destructiveBookmarkError.value = t('d1TimeTravel.noSignedBookmark')
+      }
+    } else if (op.status === 'PENDING') {
+      destructiveBookmarkError.value = t('d1TimeTravel.readQueued')
+    } else {
+      destructiveBookmarkError.value =
+        op.error ?? t('d1TimeTravel.opStatus', { status: op.status })
+    }
+  } catch (e) {
+    if (gen === destructiveBookmarkGen)
+      destructiveBookmarkError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    if (gen === destructiveBookmarkGen) destructiveBookmarkBusy.value = false
+  }
+}
+async function copyDestructiveBookmark() {
+  if (!destructiveBookmark.value) return
+  await copy(destructiveBookmark.value, { success: t('d1TimeTravel.bookmarkCopied') })
+}
+
+async function execute(destructiveConfirmed = false) {
   const text = sql.value.trim()
   if (!text || !db.value || running.value) return
+  const safety = inspectD1SqlSafety(text)
+  if (!destructiveConfirmed && safety.destructiveKinds.length) {
+    openDestructiveConfirm(text, safety.destructiveKinds)
+    return
+  }
   if (pendingQuery.value) {
     // Same SQL still in flight: resending would duplicate it. Different
     // SQL (e.g. opened from the table explorer) abandons the follow and
@@ -398,7 +486,9 @@ function openInConsole(text: string, executeNow = true) {
   sql.value = text
   sqlBaseline.value = text
   void navigateTo(tabTo('console'))
-  if (executeNow) void execute()
+  // Programmatic recall may run a plain read immediately. Writes always wait
+  // for the operator's explicit Run (and destructive SQL for its confirm).
+  if (executeNow && inspectD1SqlSafety(text).readOnly) void execute()
 }
 
 /* query history: per database and signed-in principal, this browser only */
@@ -597,6 +687,12 @@ watch(activeCell, () => {
   pendingQuery.value = null
   submittedNotice.value = null
   consoleKey.value = null
+  destructiveBookmarkGen += 1
+  destructiveSql.value = null
+  destructiveKinds.value = []
+  destructiveBookmark.value = null
+  destructiveBookmarkBusy.value = false
+  destructiveBookmarkError.value = ''
   creating.value = false
   createPending.value = null
   createKey.value = null
@@ -762,11 +858,11 @@ watch(activeCell, () => {
           spellcheck="false"
           class="mono"
           :aria-label="t('d1db.sql')"
-          @keydown.meta.enter="execute"
-          @keydown.ctrl.enter="execute"
+          @keydown.meta.enter="execute()"
+          @keydown.ctrl.enter="execute()"
         />
         <div style="display: flex; align-items: center; gap: 10px">
-          <UiButton variant="primary" size="sm" :disabled="running || !!pendingQuery" @click="execute">{{ running || pendingQuery ? t('d1db.running') : t('d1db.runQuery') }}</UiButton>
+          <UiButton variant="primary" size="sm" :disabled="running || !!pendingQuery" @click="execute()">{{ running || pendingQuery ? t('d1db.running') : t('d1db.runQuery') }}</UiButton>
           <span class="muted" style="font-size: 12px"
             ><I18nText keypath="d1db.runShortcut"
               ><template #semicolon><span class="mono">;</span></template></I18nText
@@ -837,6 +933,81 @@ watch(activeCell, () => {
     <!-- ============ settings ============ -->
     <D1Settings v-else-if="tab === 'settings'" :cell="activeCell" :db="db" :workers="workers" :workers-error="workersError" @deleted="navigateTo('/d1')" @retry-workers="loadWorkers" />
     </template>
+
+    <!-- destructive SQL confirmation -->
+    <UiDialog
+      :open="destructiveSql !== null"
+      :label="t('d1db.destructive.dialogLabel')"
+      width="520px"
+      alert
+      :static="running || destructiveBookmarkBusy"
+      @close="closeDestructiveConfirm"
+    >
+      <template #title>{{ t('d1db.destructive.title') }}</template>
+      <div class="dlg-body" style="display: grid; gap: 12px">
+        <p class="muted" style="font-size: 13px; margin: 0">
+          {{ t('d1db.destructive.body', { name: db?.name ?? dbName }) }}
+        </p>
+        <div style="display: flex; flex-wrap: wrap; gap: 6px">
+          <UiBadge v-for="kind in destructiveKinds" :key="kind" tone="err" dot>{{
+            destructiveKindLabel(kind)
+          }}</UiBadge>
+        </div>
+        <pre
+          class="mono"
+          style="margin: 0; max-height: 160px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px"
+        >{{ destructiveSql }}</pre>
+        <div
+          v-if="features.on('d1TimeTravel')"
+          style="border: 1px solid var(--b1); border-radius: 8px; padding: 10px; display: grid; gap: 8px"
+        >
+          <strong style="font-size: 12.5px">{{ t('d1db.destructive.bookmarkTitle') }}</strong>
+          <p class="muted" style="font-size: 12.5px; margin: 0">
+            {{ t('d1db.destructive.bookmarkBody') }}
+          </p>
+          <div v-if="destructiveBookmark" style="display: grid; gap: 6px">
+            <code class="mono" style="overflow-wrap: anywhere">{{ destructiveBookmark }}</code>
+            <div>
+              <UiButton variant="secondary" size="sm" @click="copyDestructiveBookmark">{{
+                t('d1TimeTravel.copyCurrentBookmark')
+              }}</UiButton>
+            </div>
+          </div>
+          <div v-if="destructiveBookmarkError" role="alert" style="color: var(--err); font-size: 12.5px">
+            {{ destructiveBookmarkError }}
+          </div>
+          <div>
+            <UiButton
+              variant="secondary"
+              size="sm"
+              :disabled="destructiveBookmarkBusy"
+              :loading="destructiveBookmarkBusy"
+              @click="createDestructiveBookmark"
+            >
+              {{
+                destructiveBookmarkBusy
+                  ? t('d1db.destructive.bookmarkCreating')
+                  : destructiveBookmark
+                    ? t('d1db.destructive.bookmarkCreateAgain')
+                    : t('d1db.destructive.bookmarkCreate')
+              }}
+            </UiButton>
+          </div>
+        </div>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" :disabled="running || destructiveBookmarkBusy" @click="closeDestructiveConfirm">{{
+            t('common.cancel')
+          }}</UiButton>
+          <UiButton
+            variant="primary"
+            style="background: var(--err)"
+            :disabled="running || destructiveBookmarkBusy"
+            @click="confirmDestructiveRun"
+            >{{ running ? t('d1db.running') : t('d1db.destructive.confirm') }}</UiButton
+          >
+        </div>
+      </div>
+    </UiDialog>
 
     <!-- cell / raw json viewer -->
     <UiDialog :open="viewerOpen" :label="t('d1db.valueViewer')" width="560px" @close="viewerOpen = false">

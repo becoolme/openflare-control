@@ -1183,9 +1183,13 @@ docker compose \
 The database backup lives in the `updater-state` volume as
 `<job-id>-postgres.sql.age` when `OPENFLARE_BACKUP_AGE_RECIPIENTS` is set
 (the same public recipients that seal backup-runner artifacts), or as a
-plaintext `<job-id>-postgres.sql` (mode 0600) when it is not. Restore it only
-into a consistent database of the matching version. An encrypted dump needs
-the offline identity:
+plaintext `<job-id>-postgres.sql` (mode 0600) when it is not. Without
+recipients the update job log and `ofctl status` warn that the dump is
+unencrypted; configure public recipients with
+`sudo ofctl config set OPENFLARE_BACKUP_AGE_RECIPIENTS age1...` (or
+`install.sh --reconfigure --backup-age-recipients age1...`) and keep the
+identity offline. Restore it only into a consistent database of the matching
+version. An encrypted dump needs the offline identity:
 
 ```sh
 age -d -i openflare-backup.agekey <job-id>-postgres.sql.age \

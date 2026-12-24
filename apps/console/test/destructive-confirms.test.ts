@@ -1086,6 +1086,71 @@ describe('destructive confirmations', () => {
     expect(setBinding).toHaveBeenCalledTimes(2)
   })
 
+  it('workflow action confirmations disarm when the inspected instance or cell scope changes', async () => {
+    vi.stubGlobal('definePageMeta', () => undefined)
+    vi.stubGlobal('useRoute', () => ({ params: { name: 'order-flow' }, query: {} }))
+    const activeCell = ref('cell-1')
+    vi.stubGlobal('useCellSelection', () => ({ activeCell }))
+    vi.stubGlobal('useLazyAsyncData', () => ({
+      data: ref({ instances: [] }),
+      refresh: vi.fn(async () => undefined),
+    }))
+    vi.stubGlobal('waitForOp', async () => ({
+      status: 'DONE',
+      result: { status: 'queued', instanceId: 'inst-1' },
+    }))
+    api.mockImplementation(async (path: string, options: { method?: string } = {}) => {
+      if (path.endsWith('/services') && !options.method)
+        return {
+          workflows: [
+            {
+              workflowId: 'wf1',
+              workerId: 'team-1:shop',
+              name: 'order-flow',
+              className: 'OrderFlow',
+              teamId: 'team-1',
+            },
+          ],
+        }
+      if (options.method === 'POST') return { opId: 'op-1' }
+      throw new Error('unexpected ' + path)
+    })
+    const wrapper = mount(WorkflowPage, {
+      global: { components: global.components, stubs: { teleport: true } },
+    })
+    const actionOps = () =>
+      api.mock.calls.filter(
+        ([, o]) =>
+          (o as { method?: string; body?: { kind?: string } } | undefined)?.method === 'POST' &&
+          (o as { body?: { kind?: string } }).body?.kind === 'WF_ACTION'
+      )
+    const inspect = async () => {
+      await wrapper.get('input[aria-label="Instance id"]').setValue('inst-1')
+      await button(wrapper, 'Inspect').trigger('click')
+      await flushPromises()
+    }
+
+    await flushPromises()
+    await inspect()
+    await button(wrapper, 'Pause').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Pause instance inst-1?')
+    await wrapper.get('input[aria-label="Instance id"]').setValue('inst-2')
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('Pause instance inst-1?')
+    expect(actionOps()).toHaveLength(0)
+
+    await inspect()
+    await button(wrapper, 'Pause').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Pause instance inst-1?')
+    activeCell.value = 'cell-2'
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('Pause instance inst-1?')
+    expect(actionOps()).toHaveLength(0)
+    wrapper.unmount()
+  })
+
   it('workflow page confirms terminate and stays quiet on a pending-blocked inspect', async () => {
     vi.stubGlobal('definePageMeta', () => undefined)
     vi.stubGlobal('useRoute', () => ({ params: { name: 'order-flow' }, query: {} }))
@@ -1162,14 +1227,37 @@ describe('destructive confirmations', () => {
     await flushPromises()
     expect(actionOps()).toHaveLength(1)
     toastErr.mockClear()
+    // Pause is a two-step production action: the first click only explains
+    // what happens to in-flight work, and cancelling submits nothing.
     await button(wrapper, 'Pause').trigger('click')
     await flushPromises()
+    expect(wrapper.text()).toContain('Pause instance inst-1?')
+    expect(wrapper.text()).toContain('A step already in flight can finish')
+    expect(actionOps()).toHaveLength(1)
+    await button(wrapper, 'Cancel').trigger('click')
+    await flushPromises()
+    expect(actionOps()).toHaveLength(1)
+    await button(wrapper, 'Pause').trigger('click')
+    await button(wrapper, 'Pause instance').trigger('click')
+    await flushPromises()
+    expect(actionOps()).toHaveLength(2)
     expect(button(wrapper, 'Working…').attributes('disabled')).toBeDefined()
     await wrapper.get('input[aria-label="Instance id"]').trigger('keydown.enter')
     await flushPromises()
     expect(toastErr).not.toHaveBeenCalledWith(expect.stringContaining('op did not complete'))
     resolveOp({ status: 'DONE', result: { status: 'paused', instanceId: 'inst-1' } })
     await flushPromises()
+    // Restart likewise explains that current progress is not resumed before
+    // the operator confirms it.
+    const actionsBeforeRestart = actionOps().length
+    await button(wrapper, 'Restart').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Restart instance inst-1?')
+    expect(wrapper.text()).toContain('instead of resuming current progress')
+    expect(actionOps()).toHaveLength(actionsBeforeRestart)
+    await button(wrapper, 'Restart instance').trigger('click')
+    await flushPromises()
+    expect(actionOps()).toHaveLength(actionsBeforeRestart + 1)
     // A duplicate create submit while one is in flight is likewise quiet:
     // the pending guard adds no misleading "create failed" toast.
     toastErr.mockClear()

@@ -80,6 +80,39 @@ INSTALLER_ENV_KNOWN_KEY_LIST=(
   OPENFLARE_BACKUP_ALLOW_PLAINTEXT OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS
   OPENFLARE_BACKUP_ARCHIVE_TIMEOUT_MS OPENFLARE_BACKUP_PG_CONNECT_TIMEOUT_MS
   OPENFLARE_BACKUP_PG_LOCK_TIMEOUT_MS OPENFLARE_BACKUP_JOB_TIMEOUT_MS
+  OPENFLARE_POSTGRES_CPUS OPENFLARE_POSTGRES_MEMORY OPENFLARE_POSTGRES_PIDS_LIMIT
+  OPENFLARE_PLANE_CPUS OPENFLARE_PLANE_MEMORY OPENFLARE_PLANE_PIDS_LIMIT OPENFLARE_CONSOLE_CPUS
+  OPENFLARE_CONSOLE_MEMORY OPENFLARE_CONSOLE_PIDS_LIMIT OPENFLARE_GIT_RUNNER_CPUS
+  OPENFLARE_GIT_RUNNER_MEMORY OPENFLARE_GIT_RUNNER_PIDS_LIMIT
+  OPENFLARE_BUILD_REGISTRY_UPSTREAM_CPUS OPENFLARE_BUILD_REGISTRY_UPSTREAM_MEMORY
+  OPENFLARE_BUILD_REGISTRY_UPSTREAM_PIDS_LIMIT OPENFLARE_BUILD_REGISTRY_CPUS
+  OPENFLARE_BUILD_REGISTRY_MEMORY OPENFLARE_BUILD_REGISTRY_PIDS_LIMIT OPENFLARE_BUILD_RUNNER_CPUS
+  OPENFLARE_BUILD_RUNNER_MEMORY OPENFLARE_BUILD_RUNNER_PIDS_LIMIT OPENFLARE_STORAGE_INIT_CPUS
+  OPENFLARE_STORAGE_INIT_MEMORY OPENFLARE_STORAGE_INIT_PIDS_LIMIT OPENFLARE_UPDATER_CPUS
+  OPENFLARE_UPDATER_MEMORY OPENFLARE_UPDATER_PIDS_LIMIT OPENFLARE_CELL_INIT_CPUS
+  OPENFLARE_CELL_INIT_MEMORY OPENFLARE_CELL_INIT_PIDS_LIMIT OPENFLARE_OF_HOST_CPUS
+  OPENFLARE_OF_HOST_MEMORY OPENFLARE_OF_HOST_PIDS_LIMIT OPENFLARE_CELL_CONTROLLER_CPUS
+  OPENFLARE_CELL_CONTROLLER_MEMORY OPENFLARE_CELL_CONTROLLER_PIDS_LIMIT
+  OPENFLARE_PLANE_LOOPBACK_CPUS OPENFLARE_PLANE_LOOPBACK_MEMORY OPENFLARE_PLANE_LOOPBACK_PIDS_LIMIT
+  OPENFLARE_OF_PROVIDER_CPUS OPENFLARE_OF_PROVIDER_MEMORY OPENFLARE_OF_PROVIDER_PIDS_LIMIT
+  OPENFLARE_OF_SQL_CPUS OPENFLARE_OF_SQL_MEMORY OPENFLARE_OF_SQL_PIDS_LIMIT
+  OPENFLARE_OF_SQL_FOLLOWER_CPUS OPENFLARE_OF_SQL_FOLLOWER_MEMORY
+  OPENFLARE_OF_SQL_FOLLOWER_PIDS_LIMIT OPENFLARE_WORKER_DNS_CPUS OPENFLARE_WORKER_DNS_MEMORY
+  OPENFLARE_WORKER_DNS_PIDS_LIMIT OPENFLARE_REDIS_CPUS OPENFLARE_REDIS_MEMORY
+  OPENFLARE_REDIS_PIDS_LIMIT OPENFLARE_SILO_CPUS OPENFLARE_SILO_MEMORY OPENFLARE_SILO_PIDS_LIMIT
+  OPENFLARE_SILO_INIT_CPUS OPENFLARE_SILO_INIT_MEMORY OPENFLARE_SILO_INIT_PIDS_LIMIT
+  OPENFLARE_CELL_ROUTER_CPUS OPENFLARE_CELL_ROUTER_MEMORY OPENFLARE_CELL_ROUTER_PIDS_LIMIT
+  OPENFLARE_BACKUP_RUNNER_CPUS OPENFLARE_BACKUP_RUNNER_MEMORY OPENFLARE_BACKUP_RUNNER_PIDS_LIMIT
+  OPENFLARE_TLS_MATERIALIZER_CPUS OPENFLARE_TLS_MATERIALIZER_MEMORY
+  OPENFLARE_TLS_MATERIALIZER_PIDS_LIMIT OPENFLARE_TRAEFIK_CPUS OPENFLARE_TRAEFIK_MEMORY
+  OPENFLARE_TRAEFIK_PIDS_LIMIT OPENFLARE_OF_INGRESS_LOOPBACK_CPUS
+  OPENFLARE_OF_INGRESS_LOOPBACK_MEMORY OPENFLARE_OF_INGRESS_LOOPBACK_PIDS_LIMIT
+  OPENFLARE_OF_CONTAINER_AGENT_CPUS OPENFLARE_OF_CONTAINER_AGENT_MEMORY
+  OPENFLARE_OF_CONTAINER_AGENT_PIDS_LIMIT OPENFLARE_OF_CONTAINER_RUNNER_CPUS
+  OPENFLARE_OF_CONTAINER_RUNNER_MEMORY OPENFLARE_OF_CONTAINER_RUNNER_PIDS_LIMIT
+  OPENFLARE_OF_CONTAINER_GATEWAY_CPUS OPENFLARE_OF_CONTAINER_GATEWAY_MEMORY
+  OPENFLARE_OF_CONTAINER_GATEWAY_PIDS_LIMIT OPENFLARE_OF_TCP_INGRESS_CPUS
+  OPENFLARE_OF_TCP_INGRESS_MEMORY OPENFLARE_OF_TCP_INGRESS_PIDS_LIMIT
 )
 
 # Keys the installer can translate into the external one-click env without
@@ -118,7 +151,13 @@ LEGACY_MIGRATION_PROFILE_GITDEPLOY_ENABLED=0
 # channel deliberately switched in the console is not silently reset.
 
 trim_dotenv_whitespace() {
-  sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'
+  local value=${1-}
+  if (($# == 0)); then
+    value=$(cat)
+  fi
+  value=${value#"${value%%[![:space:]]*}"}
+  value=${value%"${value##*[![:space:]]}"}
+  printf '%s' "$value"
 }
 
 # Compose dotenv permits an inline comment after whitespace for unquoted
@@ -163,7 +202,7 @@ strip_dotenv_inline_comment() {
 
   if ((closing >= 0)); then
     rest=${value:closing+1}
-    rest=$(printf '%s' "$rest" | trim_dotenv_whitespace)
+    rest=$(trim_dotenv_whitespace "$rest")
     if [[ -z $rest || $rest == '#'* ]]; then
       printf '%s' "${value:0:closing+1}"
       return 0
@@ -185,17 +224,19 @@ dotenv_get() {
     [[ $line =~ ^[[:space:]]*$ ]] && continue
     [[ $line =~ ^[[:space:]]*# ]] && continue
     if [[ $line =~ ^[[:space:]]*export[[:space:]]+ ]]; then
-      line=$(printf '%s' "$line" | trim_dotenv_whitespace)
+      line=$(trim_dotenv_whitespace "$line")
       line=${line#export}
-      line=$(printf '%s' "$line" | trim_dotenv_whitespace)
+      line=$(trim_dotenv_whitespace "$line")
     fi
     [[ $line == *=* ]] || continue
     key=${line%%=*}
     value=${line#*=}
-    key=$(printf '%s' "$key" | tr -d '[:space:]')
-    value=$(printf '%s' "$value" | trim_dotenv_whitespace)
+    key=${key//[[:space:]]/}
+    value=${value#"${value%%[![:space:]]*}"}
+    value=${value%"${value##*[![:space:]]}"}
     value=$(strip_dotenv_inline_comment "$value")
-    value=$(printf '%s' "$value" | trim_dotenv_whitespace)
+    value=${value#"${value%%[![:space:]]*}"}
+    value=${value%"${value##*[![:space:]]}"}
     [[ $key == "$wanted_key" ]] || continue
     count=$((count + 1))
     found_value=$value
@@ -229,6 +270,48 @@ reconfigure_load_env_key() {
   if dotenv_get "$OPENFLARE_ENV_FILE" "$env_key"; then
     printf -v "$var_name" '%s' "$DOTENV_VALUE"
   fi
+}
+
+# Service resource limits add up to dozens of keys to every managed env file.
+# Reading them through per-key dotenv_get calls would rescan the whole file for
+# each key; parse the file once instead, keeping the same quoting, inline
+# comment and duplicate-key rules as dotenv_get.
+reconfigure_load_service_limits() {
+  local line key value explicit_var
+  local -A seen=()
+
+  [[ -f $OPENFLARE_ENV_FILE && -r $OPENFLARE_ENV_FILE ]] || return 0
+  while IFS= read -r line || [[ -n $line ]]; do
+    line=${line%$'\r'}
+    [[ $line =~ ^[[:space:]]*$ ]] && continue
+    [[ $line =~ ^[[:space:]]*# ]] && continue
+    if [[ $line =~ ^[[:space:]]*export[[:space:]]+ ]]; then
+      line=$(trim_dotenv_whitespace "$line")
+      line=${line#export}
+      line=$(trim_dotenv_whitespace "$line")
+    fi
+    [[ $line == *=* ]] || continue
+    key=${line%%=*}
+    value=${line#*=}
+    key=${key//[[:space:]]/}
+    installer_service_limit_key_is_known "$key" || continue
+    value=${value#"${value%%[![:space:]]*}"}
+    value=${value%"${value##*[![:space:]]}"}
+    value=$(strip_dotenv_inline_comment "$value")
+    value=${value#"${value%%[![:space:]]*}"}
+    value=${value%"${value##*[![:space:]]}"}
+    [[ -z ${seen[$key]:-} ]] || \
+      die_input 'E_ENV_FILE' "$OPENFLARE_ENV_FILE contains duplicate active $key entries"
+    seen[$key]=1
+    explicit_var="INPUT_EXPLICIT_$key"
+    [[ ${!explicit_var:-0} == 1 ]] && continue
+    if [[ ${#value} -ge 2 && ${value:0:1} == '"' && ${value: -1} == '"' ]]; then
+      value=${value:1:${#value}-2}
+    elif [[ ${#value} -ge 2 && ${value:0:1} == "'" && ${value: -1} == "'" ]]; then
+      value=${value:1:${#value}-2}
+    fi
+    printf -v "$key" '%s' "$value"
+  done <"$OPENFLARE_ENV_FILE"
 }
 
 # The stored release pin is installation identity in every mode, not just
@@ -385,6 +468,7 @@ reconfigure_load_existing_nonsecrets() {
   reconfigure_load_env_key OPENFLARE_GIT_VERIFY_PROBE GIT_RUNNER_VERIFY_PROBE
   reconfigure_load_env_key OPENFLARE_SCALE_TO_ZERO OPENFLARE_SCALE_TO_ZERO
   reconfigure_load_env_key OPENFLARE_SCALE_TO_ZERO_IDLE_MS OPENFLARE_SCALE_TO_ZERO_IDLE_MS
+  reconfigure_load_service_limits
   reconfigure_load_env_key OF_PORT OF_PORT
   reconfigure_load_env_key WORKERS_DNS_PORT WORKERS_DNS_PORT
   reconfigure_load_env_key OF_TLS_BIND OF_TLS_BIND
@@ -429,14 +513,14 @@ validate_legacy_checkout_env_or_die() {
     [[ $line =~ ^[[:space:]]*$ ]] && continue
     [[ $line =~ ^[[:space:]]*# ]] && continue
     if [[ $line =~ ^[[:space:]]*export[[:space:]]+ ]]; then
-      line=$(printf '%s' "$line" | trim_dotenv_whitespace)
+      line=$(trim_dotenv_whitespace "$line")
       line=${line#export}
-      line=$(printf '%s' "$line" | trim_dotenv_whitespace)
+      line=$(trim_dotenv_whitespace "$line")
     fi
     [[ $line == *=* ]] || \
       die_input 'E_LEGACY_ENV' "unsupported dotenv line in $file; use plain KEY=value lines or reconcile it manually"
     key=${line%%=*}
-    key=$(printf '%s' "$key" | tr -d '[:space:]')
+    key=${key//[[:space:]]/}
     [[ $key =~ ^[A-Z][A-Z0-9_]*$ ]] || \
       die_input 'E_LEGACY_ENV' "unsupported dotenv key in $file: $key"
     case $seen in
@@ -773,13 +857,13 @@ validate_existing_env_keys_or_die() {
     [[ $line =~ ^[[:space:]]*$ ]] && continue
     [[ $line =~ ^[[:space:]]*# ]] && continue
     if [[ $line =~ ^[[:space:]]*export[[:space:]]+ ]]; then
-      line=$(printf '%s' "$line" | trim_dotenv_whitespace)
+      line=$(trim_dotenv_whitespace "$line")
       line=${line#export}
-      line=$(printf '%s' "$line" | trim_dotenv_whitespace)
+      line=$(trim_dotenv_whitespace "$line")
     fi
     [[ $line == *=* ]] || die_input 'E_ENV_FILE' "unsupported dotenv line in $file"
     key=${line%%=*}
-    key=$(printf '%s' "$key" | tr -d '[:space:]')
+    key=${key//[[:space:]]/}
     [[ $key =~ ^[A-Z][A-Z0-9_]*$ ]] || die_input 'E_ENV_FILE' "unsupported dotenv key in $file: $key"
     case $seen in
       *"|$key|"*) die_input 'E_ENV_FILE' "$file contains duplicate $key entries" ;;
@@ -1323,6 +1407,24 @@ render_env_content() {
   fi
   content+="OPENFLARE_SCALE_TO_ZERO=$scale_to_zero"$'\n'
   content+="OPENFLARE_SCALE_TO_ZERO_IDLE_MS=$scale_to_zero_idle_ms"$'\n'
+  # Container resource limits are durable deployment policy: the Compose file
+  # repeats these same fallbacks, so an older env file without them upgrades
+  # unchanged, while a reconfigured or operator-supplied override is persisted.
+  validate_service_limits_inputs_or_die
+  local limit_entry limit_service limit_cpus_default limit_memory_default limit_pids_default
+  local limit_cpus_var limit_memory_var limit_pids_var limit_cpus_value limit_memory_value limit_pids_value
+  for limit_entry in "${INSTALLER_SERVICE_LIMITS[@]}"; do
+    IFS='|' read -r limit_service limit_cpus_default limit_memory_default limit_pids_default <<<"$limit_entry"
+    limit_cpus_var="OPENFLARE_${limit_service}_CPUS"
+    limit_memory_var="OPENFLARE_${limit_service}_MEMORY"
+    limit_pids_var="OPENFLARE_${limit_service}_PIDS_LIMIT"
+    limit_cpus_value=${!limit_cpus_var:-$limit_cpus_default}
+    limit_memory_value=${!limit_memory_var:-$limit_memory_default}
+    limit_pids_value=${!limit_pids_var:-$limit_pids_default}
+    content+="$limit_cpus_var=$limit_cpus_value"$'\n'
+    content+="$limit_memory_var=$limit_memory_value"$'\n'
+    content+="$limit_pids_var=$limit_pids_value"$'\n'
+  done
   content+="WORKERS_DOMAIN=$OPENFLARE_WORKER_BASE_DOMAIN"$'\n'
   content+="OPENFLARE_CONSOLE_HOST=$OPENFLARE_CONSOLE_HOST"$'\n'
   content+="CONSOLE_HOST=$OPENFLARE_CONSOLE_HOST"$'\n'
