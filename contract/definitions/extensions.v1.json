@@ -129,7 +129,7 @@
       },
       "evidence": [
         "apps/plane/src/consoleExtensionIdentity.e2e.test.ts",
-        "apps/console/test/extension.e2e.test.ts"
+        "apps/console/test/e2e.extensions.test.ts"
       ],
       "description": "Member-readable console navigation for registered extension UIs. Lists only extensions that are not offline and registered a ui.baseUrl, and only nav items whose owning and route-gating features are on; never includes the internal base URL. Owned by the core extensions feature."
     }

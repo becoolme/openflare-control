@@ -51,6 +51,12 @@
       "reason": "requires the real browser/SPA/fake-cell integration environment; unit-only lanes must not silently pretend this coverage ran"
     },
     {
+      "file": "apps/console/test/e2e.extensions.test.ts",
+      "owner": "console",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database plus the real Console server process and a loopback extension server; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
       "file": "apps/console/test/e2e.features.browser.test.ts",
       "owner": "console",
       "environment": "browser-e2e",

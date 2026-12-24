@@ -2,14 +2,22 @@ import type { OfFeatureId } from 'openflare-control/features'
 import type { RouteLocationRaw } from 'vue-router'
 import type { NavIconKey } from './localIcons'
 
-export type NavKey = NavIconKey
+export type NavKey = NavIconKey | `Extension:${string}`
 
 export interface NavItem {
   key: NavKey
   label: string
+  /** Dynamic entries carry a display string rather than a locale key. */
+  literalLabel?: boolean
+  /** Dynamic entries use a fixed icon independent of their unique key. */
+  icon?: NavIconKey
   count?: number
   /** Undefined when the design has no page for this section yet. */
   to?: RouteLocationRaw
+  /** Hard browser navigation instead of client-side routing. Required for
+   *  destinations the console server proxies outside the SPA (extension UIs):
+   *  a client-side route would never reach the proxy. */
+  hardNav?: boolean
   /** Optional installation feature owning this entry. Absent means core
    *  navigation; capability prerequisites stay in the feature registry. */
   feature?: OfFeatureId
@@ -18,7 +26,8 @@ export interface NavItem {
 export interface NavGroup {
   heading?: string
   /** Catalog key for the translated group heading. */
-  headingKey?: 'nav.group.compute' | 'nav.group.storage' | 'nav.group.observability'
+  headingKey?:
+    'nav.group.compute' | 'nav.group.storage' | 'nav.group.observability' | 'nav.group.extensions'
   items: NavItem[]
 }
 
