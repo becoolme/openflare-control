@@ -182,11 +182,11 @@ describe('D1 components in zh-CN', () => {
   })
 
   it('labels the D1 list team and query columns in Chinese', () => {
-    expect(zh('d1.table.team')).toBe('团队')
-    expect(zh('d1.table.queries')).toBe('24 小时查询数')
+    expect(zh('d1.table.team')).toBe('\u56e2\u961f')
+    expect(zh('d1.table.queries')).toBe('24 \u5c0f\u65f6\u67e5\u8be2\u6570')
     expect(zh('d1.table.boundBy')).toBe('d1.table.boundBy')
     expect(zh('d1.table.rows')).toBe('d1.table.rows')
-    expect(translate('zh-TW', 'd1.table.team')).toBe('團隊')
-    expect(translate('zh-TW', 'd1.table.queries')).toBe('24 小時查詢數')
+    expect(translate('zh-TW', 'd1.table.team')).toBe('\u5718\u968a')
+    expect(translate('zh-TW', 'd1.table.queries')).toBe('24 \u5c0f\u6642\u67e5\u8a62\u6578')
   })
 })
