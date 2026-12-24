@@ -6,6 +6,7 @@ import { OfControlError } from 'openflare-control'
 import { collectRenderInputs } from '../renderInputs.js'
 import { deleteBatched, RETENTION_DELETE_BATCH_SIZE } from '../retentionBatch.js'
 import { validateCellEndpoints } from '../cellEndpoints.js'
+import { appendPlaneEvent } from '../planeEvents.js'
 import {
   type AdminDeps,
   cellId,
@@ -14,6 +15,7 @@ import {
   readJson,
   requireMasterToken,
   rows,
+  withTransaction,
 } from './context.js'
 
 export const CELL_DELETE_LOCK_TIMEOUT_MS = 5_000
@@ -147,11 +149,28 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
     const cell = c.req.param('cellId')
     parse(cellId, cell)
     const body = parse(cellStatusInput, await readJson(c))
-    const updated = await deps.pool.query('update plane_cells set status=$2 where cell_id=$1', [
-      cell,
-      body.status,
-    ])
-    if ((updated.rowCount ?? 0) === 0) {
+    const updated = await withTransaction(deps, async (db) => {
+      const [current] = await rows(
+        db,
+        'select status from plane_cells where cell_id=$1 for update',
+        [cell]
+      )
+      if (!current) return false
+      if (String(current.status) === body.status) return true
+      await db.query('update plane_cells set status=$2 where cell_id=$1', [cell, body.status])
+      await appendPlaneEvent(db, {
+        kind: 'cell.status.changed',
+        resourceKind: 'cell',
+        resourceId: cell,
+        payload: {
+          cellId: cell,
+          status: body.status,
+          previousStatus: String(current.status),
+        },
+      })
+      return true
+    })
+    if (!updated) {
       throw new OfControlError(404, 'Cell not found', 'OF_CELL_NOT_FOUND')
     }
     return c.json({ data: { cellId: cell, status: body.status } })

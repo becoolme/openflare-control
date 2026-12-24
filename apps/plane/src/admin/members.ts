@@ -170,6 +170,9 @@ export async function authorizeMemberRoute(
     ].includes(pathname)
   )
     return
+  // Cursor watch: the handler filters to the member's current team grants
+  // (and member API key team subset) and excludes platform-wide events.
+  if (read && pathname === '/api/v1/watch') return
   // The report query checks the current team grant in its own snapshot.
   if (read && /^\/api\/v1\/teams\/[a-z0-9-]+\/usage$/.test(pathname)) return
   // Team-owner governance reaches only the narrow team-policy patch. The

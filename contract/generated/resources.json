@@ -5089,6 +5089,48 @@
       "parserCases": []
     },
     {
+      "id": "events",
+      "owner": "events",
+      "api": [
+        {
+          "key": "GET /api/v1/watch",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        }
+      ],
+      "bindings": [],
+      "runtime": [],
+      "runtimeSchemas": [],
+      "inventory": [],
+      "conformance": [],
+      "metrics": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "watch-events",
+          "source": "contract/definitions/watch-events.v1.json"
+        }
+      ],
+      "bindingScenarios": [],
+      "parserCases": [
+        "derived.operation.GET_api_v1_watch.query.kinds.above-max-length",
+        "derived.operation.GET_api_v1_watch.query.kinds.below-min-length",
+        "derived.operation.GET_api_v1_watch.query.kinds.max-length",
+        "derived.operation.GET_api_v1_watch.query.kinds.min-length",
+        "derived.operation.GET_api_v1_watch.query.kinds.null",
+        "derived.operation.GET_api_v1_watch.query.kinds.omit",
+        "derived.operation.GET_api_v1_watch.query.kinds.wrong-type",
+        "derived.operation.GET_api_v1_watch.query.since.null",
+        "derived.operation.GET_api_v1_watch.query.since.omit",
+        "derived.operation.GET_api_v1_watch.query.since.pattern-negative",
+        "derived.operation.GET_api_v1_watch.query.since.wrong-type",
+        "derived.operation.GET_api_v1_watch.query.wait.null",
+        "derived.operation.GET_api_v1_watch.query.wait.omit",
+        "derived.operation.GET_api_v1_watch.query.wait.pattern-negative",
+        "derived.operation.GET_api_v1_watch.query.wait.wrong-type"
+      ]
+    },
+    {
       "id": "features",
       "owner": "features",
       "api": [

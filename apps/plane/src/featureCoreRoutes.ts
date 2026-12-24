@@ -19,6 +19,7 @@ export const FEATURE_CORE_API_ROUTES = [
   'GET /api/v1/cells/:cellId',
   'GET /api/v1/cells/:cellId/render-inputs',
   'DELETE /api/v1/cells/:cellId',
+  'GET /api/v1/watch',
   'GET /api/v1/identity',
   'GET /api/v1/identity/workers',
   'GET /api/v1/members',

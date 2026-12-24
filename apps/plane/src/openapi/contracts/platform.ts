@@ -38,6 +38,7 @@ import {
 } from '../../admin/volumeBackups.js'
 import { alertRuleInput, alertRulePatch } from '../../metrics/userRules.js'
 import { settingsInput, settingsResponse } from '../../runtimeSettings.js'
+import { watchQuery } from '../../admin/watch.js'
 import {
   featureImpactResult,
   featureList,
@@ -76,6 +77,26 @@ const installationUpdateAuthorized = z.looseObject({ authorized: z.literal(true)
 const memberCredentialView = z.looseObject({ login: z.string(), credential: z.string() })
 
 export const platformContracts: Record<string, OperationContract> = {
+  'GET /api/v1/watch': {
+    summary: 'Long-poll plane events',
+    description:
+      'Returns events with `seq` greater than `since` readable by the principal, plus the next cursor. `wait` long-polls up to 30 seconds. Team-scoped principals only read events owned by one of their teams; an expired cursor answers 410 `OF_WATCH_CURSOR_EXPIRED` with `error.cursor` and `error.headCursor` set to the current head cursor. Retained events cover the last 24 hours or the newest 1,000,000 rows, whichever is smaller.',
+    query: watchQuery,
+    response: z.looseObject({
+      events: z.array(
+        z.looseObject({
+          seq: z.number().int(),
+          kind: z.string(),
+          resourceKind: z.string(),
+          resourceId: z.string(),
+          teamId: z.string().nullable(),
+          payload: z.unknown(),
+          createdAt: z.string(),
+        })
+      ),
+      cursor: z.number().int(),
+    }),
+  },
   // ------------------------------------------------------- observability
   'GET /api/v1/observability/logs': {
     summary: 'Query observability logs',

@@ -23,6 +23,7 @@ describe('member API key scope vocabulary', () => {
       'log-exports:read',
       'log-exports:write',
       'observability:read',
+      'events:read',
     ])
     for (const scope of MEMBER_API_KEY_SCOPES) {
       const [resource] = scope.split(':')

@@ -1136,6 +1136,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/watch"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/worker-compatibility"
     },
     {
@@ -35710,6 +35714,113 @@
       ]
     },
     {
+      "key": "GET /api/v1/watch",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [
+        {
+          "path": "kinds",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 1024
+          }
+        },
+        {
+          "path": "since",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^(0|[1-9][0-9]{0,15})$",
+            "check:custom": true
+          }
+        },
+        {
+          "path": "wait",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^(0|[1-9][0-9]{0,2})(\\.[0-9]{1,3})?$"
+          }
+        }
+      ],
+      "responseFields": [
+        {
+          "path": "cursor",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "events[].createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "events[].kind",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "events[].payload",
+          "type": "unknown",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "events[].resourceId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "events[].resourceKind",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "events[].seq",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "events[].teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        }
+      ]
+    },
+    {
       "key": "GET /api/v1/worker-compatibility",
       "typed": true,
       "bodyFields": [],
@@ -35851,7 +35962,9 @@
               "system:read",
               "system:write",
               "features:read",
-              "features:write"
+              "features:write",
+              "events:read",
+              "events:write"
             ]
           },
           "values": [
@@ -35909,7 +36022,9 @@
             "system:read",
             "system:write",
             "features:read",
-            "features:write"
+            "features:write",
+            "events:read",
+            "events:write"
           ]
         },
         {
@@ -35974,7 +36089,9 @@
               "system:read",
               "system:write",
               "features:read",
-              "features:write"
+              "features:write",
+              "events:read",
+              "events:write"
             ]
           },
           "values": [
@@ -36032,7 +36149,9 @@
             "system:read",
             "system:write",
             "features:read",
-            "features:write"
+            "features:write",
+            "events:read",
+            "events:write"
           ]
         }
       ],
@@ -40056,7 +40175,9 @@
               "system:read",
               "system:write",
               "features:read",
-              "features:write"
+              "features:write",
+              "events:read",
+              "events:write"
             ]
           },
           "values": [
@@ -40114,7 +40235,9 @@
             "system:read",
             "system:write",
             "features:read",
-            "features:write"
+            "features:write",
+            "events:read",
+            "events:write"
           ]
         }
       ],
@@ -40347,7 +40470,8 @@
               "notifications:write",
               "log-exports:read",
               "log-exports:write",
-              "observability:read"
+              "observability:read",
+              "events:read"
             ]
           },
           "values": [
@@ -40364,7 +40488,8 @@
             "notifications:write",
             "log-exports:read",
             "log-exports:write",
-            "observability:read"
+            "observability:read",
+            "events:read"
           ]
         },
         {
@@ -40388,7 +40513,8 @@
               "notifications:write",
               "log-exports:read",
               "log-exports:write",
-              "observability:read"
+              "observability:read",
+              "events:read"
             ]
           },
           "values": [
@@ -40405,7 +40531,8 @@
             "notifications:write",
             "log-exports:read",
             "log-exports:write",
-            "observability:read"
+            "observability:read",
+            "events:read"
           ]
         },
         {
