@@ -71,5 +71,8 @@ it('shows a retryable error when the first read fails', async () => {
   expect(wrapper.get('[data-test="installation-id"]').text()).toBe(
     'inst_00000000-1111-4222-8333-444444444444'
   )
+  // A null release (source-tree development) renders the fallback, not "null".
+  expect(wrapper.text()).toContain('\u2014')
+  expect(wrapper.text()).not.toContain('null')
   wrapper.unmount()
 })
