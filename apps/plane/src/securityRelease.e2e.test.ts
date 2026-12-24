@@ -82,6 +82,9 @@ const PUBLIC_ROUTES = new Set([
   'GET /api/v1/setup',
   'POST /api/v1/setup/verify',
   'POST /api/v1/setup/complete',
+  // Extension identity verification keys are public key material by design:
+  // an extension verifies the plane's signatures without any plane credential.
+  'GET /api/internal/extension-identity/keys',
 ])
 
 function concretePath(template: string): string {

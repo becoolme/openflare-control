@@ -171,6 +171,7 @@
         "impact.counts.existingApps",
         "impact.counts.existingD1Databases",
         "impact.counts.existingDurableObjectClasses",
+        "impact.counts.existingExtensions",
         "impact.counts.existingHyperdrives",
         "impact.counts.existingQueues",
         "impact.counts.existingWorkflows",
@@ -212,6 +213,7 @@
         "impact.counts.existingApps",
         "impact.counts.existingD1Databases",
         "impact.counts.existingDurableObjectClasses",
+        "impact.counts.existingExtensions",
         "impact.counts.existingHyperdrives",
         "impact.counts.existingQueues",
         "impact.counts.existingWorkflows",
@@ -266,6 +268,7 @@
         "impact.counts.existingHyperdrives",
         "impact.counts.existingWorkflows",
         "impact.counts.existingDurableObjectClasses",
+        "impact.counts.existingExtensions",
         "impact.counts.publicR2Buckets",
         "impact.counts.existingD1Databases"
       ],
@@ -304,6 +307,7 @@
         "impact.counts.existingHyperdrives",
         "impact.counts.existingWorkflows",
         "impact.counts.existingDurableObjectClasses",
+        "impact.counts.existingExtensions",
         "impact.counts.publicR2Buckets",
         "impact.counts.existingD1Databases"
       ],

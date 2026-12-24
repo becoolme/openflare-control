@@ -21,6 +21,14 @@ import {
   withAdvisoryLocks,
 } from './context.js'
 import {
+  extensionFeatureRegistryId,
+  extensionNavPathAllowed,
+  featuresCoveringConsolePath,
+  normalizeExtensionUiManifest,
+  storedExtensionUiBaseUrl,
+  withoutExtensionUiBaseUrl,
+} from '../extensionUi.js'
+import {
   createApiKeyInput,
   shouldTouchApiKeyLastUsed,
   API_KEY_TOUCH_INTERVAL_MS,
@@ -177,12 +185,18 @@ async function refreshFeatureState(deps: AdminDeps): Promise<void> {
   }
 }
 
-const mapExtension = (row: Record<string, unknown>) => ({
+/** One registry row. `ui.baseUrl` is an internal routing detail: only the
+ * master-gated inventory returns it; responses to the extension's own
+ * credential (register, heartbeat) omit it like every API-key read. */
+const mapExtension = (
+  row: Record<string, unknown>,
+  options: { includeUiBaseUrl?: boolean } = {}
+) => ({
   id: row.id,
   displayName: row.display_name,
   version: row.version,
   extensionApi: Number(row.extension_api_version),
-  manifest: row.manifest,
+  manifest: options.includeUiBaseUrl ? row.manifest : withoutExtensionUiBaseUrl(row.manifest),
   status: row.offline === true ? 'offline' : row.status,
   statusReason: row.status_reason,
   registeredAt: row.registered_at,
@@ -192,6 +206,9 @@ const mapExtension = (row: Record<string, unknown>) => ({
 /** Revoked credentials are kept for audit, so one extension's history grows;
  * the inventory read is capped and signals truncation. */
 export const EXTENSION_CREDENTIAL_LIST_CAP = 200
+
+/** Console navigation reads at most this many registered extensions. */
+export const EXTENSION_NAV_LIST_CAP = 200
 
 const extensionLockKey = (extensionId: string) => `plane-extension:${extensionId}`
 
@@ -273,6 +290,7 @@ export function registerExtensions(app: Hono, deps: AdminDeps): void {
     }
     assertSupportedExtensionApi(body.extensionApi)
     validateExtensionManifestIds(body.id, body.manifest)
+    const manifest = normalizeExtensionUiManifest(body.manifest)
     // Serialize the upsert with deregistration. Authentication can happen
     // just before the owner revokes this credential, so re-check the same key
     // while the extension lock is held: without that check a registration
@@ -300,7 +318,7 @@ export function registerExtensions(app: Hono, deps: AdminDeps): void {
            manifest=excluded.manifest,
            last_seen_at=now()
          returning *, false as offline`,
-        [body.id, body.displayName, body.version, body.extensionApi, JSON.stringify(body.manifest)]
+        [body.id, body.displayName, body.version, body.extensionApi, JSON.stringify(manifest)]
       )
       return result.rows[0] as Record<string, unknown>
     })
@@ -354,6 +372,51 @@ export function registerExtensions(app: Hono, deps: AdminDeps): void {
     return c.json({ data: deps.featureFlags.extensionView(extensionId) })
   })
 
+  // Console navigation for extension pages. Any signed-in console principal
+  // may read it (the member allowlist names it), so it carries only what the
+  // side navigation renders: never `ui.baseUrl`, health detail or features.
+  // Offline extensions, extensions without a console UI and entries whose
+  // owning or route-gating feature is not on are left out; the route itself
+  // is owned by the core `extensions` feature and 404s while that is off.
+  app.get('/api/v1/extensions/nav', async (c) => {
+    const list = await rows(
+      deps,
+      `select id, display_name, status, manifest,
+              (last_seen_at is null or last_seen_at < now() - make_interval(secs => $1::double precision)) as offline
+         from plane_extensions
+        order by id asc
+        limit $2`,
+      [EXTENSION_OFFLINE_AFTER_MS / 1000, EXTENSION_NAV_LIST_CAP]
+    )
+    const featureOn = (id: string) => deps.featureFlags?.isOn(id) === true
+    const extensions = list.flatMap((row) => {
+      if (row.offline === true || row.status === 'offline') return []
+      const parsed = ofExtensionManifestInput.safeParse(row.manifest)
+      if (!parsed.success || !storedExtensionUiBaseUrl(parsed.data)) return []
+      const id = String(row.id)
+      const manifest = parsed.data
+      const navItems = manifest.navItems.flatMap((item) => {
+        if (!extensionNavPathAllowed(id, item.path)) return []
+        const owners = manifest.features
+          .filter((feature) => feature.navItems.includes(item.id))
+          .map((feature) => extensionFeatureRegistryId(id, feature.id))
+        const gates = featuresCoveringConsolePath(id, manifest, item.path)
+        if (![...owners, ...gates].every(featureOn)) return []
+        return [
+          {
+            id: item.id,
+            label: item.label,
+            path: item.path,
+            ...(item.icon === undefined ? {} : { icon: item.icon }),
+          },
+        ]
+      })
+      if (navItems.length === 0) return []
+      return [{ id, displayName: String(row.display_name), navItems }]
+    })
+    return c.json({ data: { extensions } })
+  })
+
   // The inventory and credential lifecycle are installation governance. The
   // master gate is independent of the API-key scope matrix, which also marks
   // the literal `extensions` segment master-only.
@@ -390,7 +453,7 @@ export function registerExtensions(app: Hono, deps: AdminDeps): void {
     const hasMore = list.length > query.limit
     return c.json({
       data: {
-        extensions: page.map(mapExtension),
+        extensions: page.map((row) => mapExtension(row, { includeUiBaseUrl: true })),
         hasMore,
         nextCursor: hasMore ? page[page.length - 1]?.id : null,
       },

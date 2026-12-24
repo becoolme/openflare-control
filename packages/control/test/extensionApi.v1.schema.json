@@ -136,6 +136,12 @@
               "minLength": 1,
               "maxLength": 200,
               "pattern": "^\\/[A-Za-z0-9._~/-]*$"
+            },
+            "baseUrl": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048,
+              "pattern": "^https?:\\/\\/[^\\s?#]+$"
             }
           },
           "required": ["basePath"],

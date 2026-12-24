@@ -90,6 +90,26 @@ describe('extension API v1 schemas', () => {
     }
   })
 
+  it('accepts an optional http(s) UI base URL and rejects other shapes', () => {
+    const withBase = (baseUrl: string) => ({
+      ...request,
+      manifest: { ...request.manifest, ui: { basePath: '/ext/hello', baseUrl } },
+    })
+    for (const ok of ['http://hello:8080/', 'https://hello.internal/ui/', 'http://10.0.0.5:9000']) {
+      expect(ofExtensionRegisterInput.safeParse(withBase(ok)).success).toBe(true)
+    }
+    for (const bad of [
+      'ftp://hello/',
+      'hello:8080',
+      'http://hello/?x=1',
+      'http://hello/#top',
+      'http://hel lo/',
+      `http://hello/${'a'.repeat(2048)}`,
+    ]) {
+      expect(ofExtensionRegisterInput.safeParse(withBase(bad)).success).toBe(false)
+    }
+  })
+
   it('accepts exactly the v1 heartbeat statuses', () => {
     for (const status of ['healthy', 'degraded', 'unhealthy', 'offline']) {
       expect(ofExtensionHeartbeatInput.safeParse({ status }).success).toBe(true)

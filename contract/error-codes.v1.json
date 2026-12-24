@@ -3269,6 +3269,21 @@
       "code": "OF_EXTENSION_CONFIG_UNAVAILABLE",
       "meaning": "The stored extension configuration cannot be decrypted with the configured plane secrets key.",
       "stability": "contract"
+    },
+    {
+      "code": "OF_EXTENSION_IDENTITY_UNAUTHORIZED",
+      "meaning": "Extension identity minting requires the console's plane service credential.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_EXTENSION_IDENTITY_UNAVAILABLE",
+      "meaning": "The plane has no signing key configured, so it cannot mint or publish extension identity tokens.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_EXTENSION_UNAVAILABLE",
+      "meaning": "The extension's console pages are unavailable: the extension is offline, or the console runs in a mode that cannot proxy extension pages.",
+      "stability": "contract"
     }
   ]
 }
