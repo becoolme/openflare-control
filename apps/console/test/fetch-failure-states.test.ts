@@ -437,4 +437,35 @@ describe('D1 list stats failures', () => {
     expect(wrapper.text()).toContain('partial — stats reported for 100 of 101 databases')
     expect(wrapper.text()).toContain('Stats shown for the first 100 databases.')
   })
+
+  it('labels the team name and operation count with matching column headers', async () => {
+    databaseCount = 2
+    failStats = false
+    const wrapper = mountPage(D1ListPage)
+    await flushPromises()
+    await nextTick()
+    await flushPromises()
+    await nextTick()
+
+    const headers = wrapper.findAll('thead th').map((cell) => cell.text())
+    expect(headers).toEqual([
+      'Database',
+      'Team',
+      'Size',
+      'Tables',
+      'Migrations',
+      'Node',
+      'Queries (24h)',
+      '',
+    ])
+    expect(headers).not.toContain('Bound by')
+    expect(headers).not.toContain('Rows read 24h')
+    const row = wrapper
+      .findAll('tbody tr')
+      .find((candidate) => candidate.text().includes('database-1'))!
+    const cells = row.findAll('td').map((cell) => cell.text())
+    expect(cells[1]).toBe('Team 1')
+    expect(cells[6]).toBe('1 ops')
+    expect(row.text()).not.toContain('team-1')
+  })
 })
