@@ -28,11 +28,16 @@ export async function buildPlaneCellView(
             ) as moving_to_cell
      from plane_workers w join plane_cells c on c.cluster_id=$1
      join plane_versions v on v.worker_id = w.id and v.version_id = w.active_version_id
-     where (w.cluster_id=$1 or exists(
-             select 1 from plane_worker_moves m
-              where m.worker_id=w.id and m.target_cell_id=$1
-                and m.state in ('PENDING','TARGET_APPLIED')
-           ))
+     -- Two index-backed id sets (plane_workers_cluster and the partial
+     -- plane_worker_moves_active) instead of an OR with a correlated
+     -- EXISTS, which would scan every worker row on each render.
+     where w.id in (
+             select id from plane_workers
+              where cluster_id=$1 and runtime='OF' and status='ACTIVE'
+             union all
+             select worker_id from plane_worker_moves
+              where target_cell_id=$1 and state in ('PENDING','TARGET_APPLIED')
+           )
        and w.runtime='OF' and w.status='ACTIVE'`,
     [clusterId]
   )
