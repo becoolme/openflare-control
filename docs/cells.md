@@ -42,13 +42,15 @@ Run these steps from a checkout or release bundle of this repository.
    export OF_SIGNING_KEY_ID='<signing key id>'
    export OF_SIGNING_PUBLIC_KEY='<signing public key>'
 
-   sudo bash ./scripts/install-node.sh \
+   sudo -E bash ./scripts/install-node.sh \
      --plane-url 'https://<plane internal API host>' \
      --trusted-cidr '<management/edge egress cidr>' \
      --bind '<node interface facing the management node>'
    ```
 
-   `--plane-url` is the plane internal API as the node reaches it and must be
+   The `-E` is required: sudo resets the environment by default, and the
+   installer reads the four exports above. `--plane-url` is the plane
+   internal API as the node reaches it and must be
    HTTPS for a remote cell. `--trusted-cidr` is the management/edge egress
    address as this node sees it. `--bind` is the node's interface facing the
    management node; the installer can normally detect it from the route to
