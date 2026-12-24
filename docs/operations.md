@@ -1202,12 +1202,12 @@ instead of hiding behind a single progress bar.
 
 If any post-checkout stage fails, the updater attempts **one automatic
 rollback**: it first compares the plane schema between the two releases and
-refuses — leaving the deployment untouched and pointing at the pre-upgrade
-backup — when the schema changed or cannot be compared; otherwise it checks
-out the previous release tag, re-pins `OPENFLARE_IMAGE_TAG`, and reconciles
-back to the previous (still local, immutable) images. Rollback is symmetric
-because the git checkout restore covers compose file, config templates and
-image pin together. Two honest caveats:
+refuses — without changing the deployment further and pointing at the
+pre-upgrade backup — when the schema changed or cannot be compared; otherwise
+it checks out the previous release tag, re-pins `OPENFLARE_IMAGE_TAG`, and
+reconciles back to the previous (still local, immutable) images. Rollback is
+symmetric because the git checkout restore covers compose file, config
+templates and image pin together. Two honest caveats:
 
 - rollback of the plane relies on the project's additive-only schema
   convention (old binary tolerates a newer, strictly additive schema).

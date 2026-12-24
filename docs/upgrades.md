@@ -757,8 +757,9 @@ and log state explicitly whether the rollback completed:
 - `rollback to vX.Y.Z requested` — services are back on the old release;
   verify health before resuming normal use;
 - `ROLLBACK REFUSED` — the plane schema changed or could not be compared, so
-  the deployment was left untouched; restore the pre-upgrade backup only into
-  a database of the matching version and repair the deployment manually;
+  no rollback was attempted and the deployment remains at the failed target
+  state; restore the pre-upgrade backup only into a database of the matching
+  version and repair the deployment manually;
 - `ROLLBACK FAILED` — manual intervention required; the Postgres backup in
   the `updater-state` volume is the data recovery point.
 
