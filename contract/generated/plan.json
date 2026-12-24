@@ -8721,6 +8721,21 @@
             "apps/plane/src/extensions.e2e.test.ts"
           ],
           "description": "Master-principal extension deregistration. Deletes the registry row and revokes all credentials bound to that extension."
+        },
+        {
+          "id": "extensions.features",
+          "method": "GET",
+          "path": "/api/internal/extensions/features",
+          "source": "admin/extensions.ts#registerExtensions",
+          "input": [],
+          "owner": "extensions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/extensions.e2e.test.ts"
+          ],
+          "description": "Extension credential-scoped read of the effective state of features declared by that extension. The extension id comes from the bound credential; feature states include off, on, unavailable with reason, and the extension health status and status reason."
         }
       ],
       "inputCoverage": [
@@ -8733,9 +8748,14 @@
             "displayName",
             "extensionApi",
             "id",
+            "manifest.features[].consoleRoutes[]",
             "manifest.features[].description",
+            "manifest.features[].description.*",
             "manifest.features[].id",
-            "manifest.features[].label",
+            "manifest.features[].name",
+            "manifest.features[].name.*",
+            "manifest.features[].navItems[]",
+            "manifest.features[].stage",
             "manifest.navItems[].icon",
             "manifest.navItems[].id",
             "manifest.navItems[].label",
@@ -8747,7 +8767,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production strict zod schemas extensionRegisterInput and extensionManifestInput in apps/plane/src/admin/extensions.ts; apps/plane/src/extensions.e2e.test.ts exercises valid input, unknown-field rejection, core-id collisions and unsupported extensionApi majors."
+          "evidence": "Production strict zod schemas extensionRegisterInput and extensionManifestInput in apps/plane/src/admin/extensions.ts; apps/plane/src/extensions.unit.test.ts and apps/plane/src/extensions.e2e.test.ts exercise localized names, beta/labs stages, console route scoping, nav references, unknown-field rejection, core-id collisions and unsupported extensionApi majors."
         },
         {
           "operation": "extensions.heartbeat",
@@ -8806,9 +8826,14 @@
             "extension.extensionApi",
             "extension.id",
             "extension.lastSeenAt",
+            "extension.manifest.features[].consoleRoutes[]",
             "extension.manifest.features[].description",
+            "extension.manifest.features[].description.*",
             "extension.manifest.features[].id",
-            "extension.manifest.features[].label",
+            "extension.manifest.features[].name",
+            "extension.manifest.features[].name.*",
+            "extension.manifest.features[].navItems[]",
+            "extension.manifest.features[].stage",
             "extension.manifest.navItems[].icon",
             "extension.manifest.navItems[].id",
             "extension.manifest.navItems[].label",
@@ -8836,9 +8861,14 @@
             "extension.extensionApi",
             "extension.id",
             "extension.lastSeenAt",
+            "extension.manifest.features[].consoleRoutes[]",
             "extension.manifest.features[].description",
+            "extension.manifest.features[].description.*",
             "extension.manifest.features[].id",
-            "extension.manifest.features[].label",
+            "extension.manifest.features[].name",
+            "extension.manifest.features[].name.*",
+            "extension.manifest.features[].navItems[]",
+            "extension.manifest.features[].stage",
             "extension.manifest.navItems[].icon",
             "extension.manifest.navItems[].id",
             "extension.manifest.navItems[].label",
@@ -8864,9 +8894,14 @@
             "extensions[].extensionApi",
             "extensions[].id",
             "extensions[].lastSeenAt",
+            "extensions[].manifest.features[].consoleRoutes[]",
             "extensions[].manifest.features[].description",
+            "extensions[].manifest.features[].description.*",
             "extensions[].manifest.features[].id",
-            "extensions[].manifest.features[].label",
+            "extensions[].manifest.features[].name",
+            "extensions[].manifest.features[].name.*",
+            "extensions[].manifest.features[].navItems[]",
+            "extensions[].manifest.features[].stage",
             "extensions[].manifest.navItems[].icon",
             "extensions[].manifest.navItems[].id",
             "extensions[].manifest.navItems[].label",
@@ -8932,6 +8967,32 @@
             "kind": "status-quo"
           },
           "evidence": "The deregister handler and OpenAPI contract return the acknowledgement and count of credentials revoked in the same transaction; apps/plane/src/extensions.e2e.test.ts verifies subsequent credential authentication fails."
+        },
+        {
+          "operation": "extensions.features",
+          "method": "GET",
+          "path": "/api/internal/extensions/features",
+          "fields": [
+            "<root>",
+            "features[].default",
+            "features[].extension.description",
+            "features[].extension.displayName",
+            "features[].extension.id",
+            "features[].extension.name",
+            "features[].extension.status",
+            "features[].extension.statusReason",
+            "features[].id",
+            "features[].overridden",
+            "features[].reason.code",
+            "features[].revision",
+            "features[].stage",
+            "features[].status"
+          ],
+          "owner": "extensions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The features handler in apps/plane/src/admin/extensions.ts returns FeatureFlags.extensionView(extensionId) filtered to ext.<extensionId>.*; apps/plane/src/extensions.e2e.test.ts reads healthy, degraded and unhealthy states through real extension HTTP credentials."
         }
       ],
       "file": "extensions.v1.json"
@@ -9076,17 +9137,23 @@
           },
           "fields": [
             "<root>",
+            "features[].default",
+            "features[].extension.description.*",
+            "features[].extension.displayName",
+            "features[].extension.id",
+            "features[].extension.name.*",
+            "features[].extension.status",
+            "features[].extension.statusReason",
             "features[].id",
-            "features[].status",
+            "features[].overridden",
+            "features[].reason.cells[]",
+            "features[].reason.check",
             "features[].reason.code",
             "features[].reason.featureIds[]",
-            "features[].reason.check",
             "features[].reason.missingKeys[]",
-            "features[].reason.cells[]",
-            "features[].overridden",
-            "features[].default",
+            "features[].revision",
             "features[].stage",
-            "features[].revision"
+            "features[].status"
           ],
           "evidence": "apps/plane/src/featureFlags.e2e.test.ts"
         },
@@ -9099,29 +9166,35 @@
             "kind": "status-quo"
           },
           "fields": [
+            "feature.default",
+            "feature.extension.description.*",
+            "feature.extension.displayName",
+            "feature.extension.id",
+            "feature.extension.name.*",
+            "feature.extension.status",
+            "feature.extension.statusReason",
             "feature.id",
-            "feature.status",
+            "feature.overridden",
+            "feature.reason.cells[]",
+            "feature.reason.check",
             "feature.reason.code",
             "feature.reason.featureIds[]",
-            "feature.reason.check",
             "feature.reason.missingKeys[]",
-            "feature.reason.cells[]",
-            "feature.overridden",
-            "feature.default",
-            "feature.stage",
             "feature.revision",
-            "impact.message",
-            "impact.counts.existingApps",
-            "impact.counts.activeBuilds",
+            "feature.stage",
+            "feature.status",
             "impact.counts.activeBindings",
-            "impact.counts.livePreviews",
-            "impact.counts.registeredClients",
-            "impact.counts.existingQueues",
-            "impact.counts.existingHyperdrives",
-            "impact.counts.existingWorkflows",
+            "impact.counts.activeBuilds",
+            "impact.counts.existingApps",
+            "impact.counts.existingD1Databases",
             "impact.counts.existingDurableObjectClasses",
+            "impact.counts.existingHyperdrives",
+            "impact.counts.existingQueues",
+            "impact.counts.existingWorkflows",
+            "impact.counts.livePreviews",
             "impact.counts.publicR2Buckets",
-            "impact.counts.existingD1Databases"
+            "impact.counts.registeredClients",
+            "impact.message"
           ],
           "evidence": "apps/plane/src/featureFlags.e2e.test.ts"
         },
@@ -9134,29 +9207,35 @@
             "kind": "status-quo"
           },
           "fields": [
+            "feature.default",
+            "feature.extension.description.*",
+            "feature.extension.displayName",
+            "feature.extension.id",
+            "feature.extension.name.*",
+            "feature.extension.status",
+            "feature.extension.statusReason",
             "feature.id",
-            "feature.status",
+            "feature.overridden",
+            "feature.reason.cells[]",
+            "feature.reason.check",
             "feature.reason.code",
             "feature.reason.featureIds[]",
-            "feature.reason.check",
             "feature.reason.missingKeys[]",
-            "feature.reason.cells[]",
-            "feature.overridden",
-            "feature.default",
-            "feature.stage",
             "feature.revision",
-            "impact.message",
-            "impact.counts.existingApps",
-            "impact.counts.activeBuilds",
+            "feature.stage",
+            "feature.status",
             "impact.counts.activeBindings",
-            "impact.counts.livePreviews",
-            "impact.counts.registeredClients",
-            "impact.counts.existingQueues",
-            "impact.counts.existingHyperdrives",
-            "impact.counts.existingWorkflows",
+            "impact.counts.activeBuilds",
+            "impact.counts.existingApps",
+            "impact.counts.existingD1Databases",
             "impact.counts.existingDurableObjectClasses",
+            "impact.counts.existingHyperdrives",
+            "impact.counts.existingQueues",
+            "impact.counts.existingWorkflows",
+            "impact.counts.livePreviews",
             "impact.counts.publicR2Buckets",
-            "impact.counts.existingD1Databases"
+            "impact.counts.registeredClients",
+            "impact.message"
           ],
           "evidence": "apps/plane/src/featureFlags.e2e.test.ts"
         },
@@ -22577,6 +22656,21 @@
         "apps/plane/src/extensions.e2e.test.ts"
       ],
       "description": "Master-principal extension deregistration. Deletes the registry row and revokes all credentials bound to that extension."
+    },
+    {
+      "id": "extensions.features",
+      "method": "GET",
+      "path": "/api/internal/extensions/features",
+      "source": "admin/extensions.ts#registerExtensions",
+      "input": [],
+      "owner": "extensions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/extensions.e2e.test.ts"
+      ],
+      "description": "Extension credential-scoped read of the effective state of features declared by that extension. The extension id comes from the bound credential; feature states include off, on, unavailable with reason, and the extension health status and status reason."
     },
     {
       "id": "system.features.get",
@@ -492980,7 +493074,9 @@
             "system:read",
             "system:write",
             "features:read",
-            "features:write"
+            "features:write",
+            "events:read",
+            "events:write"
           ]
         },
         "values": [
@@ -493038,7 +493134,9 @@
           "system:read",
           "system:write",
           "features:read",
-          "features:write"
+          "features:write",
+          "events:read",
+          "events:write"
         ]
       },
       "base": {
@@ -493137,7 +493235,9 @@
             "system:read",
             "system:write",
             "features:read",
-            "features:write"
+            "features:write",
+            "events:read",
+            "events:write"
           ]
         },
         "values": [
@@ -493195,7 +493295,9 @@
           "system:read",
           "system:write",
           "features:read",
-          "features:write"
+          "features:write",
+          "events:read",
+          "events:write"
         ]
       },
       "base": {
@@ -493291,7 +493393,9 @@
             "system:read",
             "system:write",
             "features:read",
-            "features:write"
+            "features:write",
+            "events:read",
+            "events:write"
           ]
         },
         "values": [
@@ -493349,7 +493453,9 @@
           "system:read",
           "system:write",
           "features:read",
-          "features:write"
+          "features:write",
+          "events:read",
+          "events:write"
         ]
       },
       "base": {
@@ -493445,7 +493551,9 @@
             "system:read",
             "system:write",
             "features:read",
-            "features:write"
+            "features:write",
+            "events:read",
+            "events:write"
           ]
         },
         "values": [
@@ -493503,7 +493611,9 @@
           "system:read",
           "system:write",
           "features:read",
-          "features:write"
+          "features:write",
+          "events:read",
+          "events:write"
         ]
       },
       "base": {

@@ -8,19 +8,41 @@ import {
 import { stepUpAction } from './stepUp/catalog.js'
 
 const manifest = {
-  features: [{ id: 'usage-insights', label: 'Usage insights' }],
-  navItems: [{ id: 'usage-nav', label: 'Usage', path: '/extensions/usage' }],
-  ui: { basePath: '/extensions/usage' },
+  features: [
+    {
+      id: 'usage-insights',
+      stage: 'beta' as const,
+      name: { en: 'Usage insights', 'zh-CN': '使用洞察' },
+      description: { en: 'Usage analytics for the extension.', 'zh-CN': '扩展的使用分析。' },
+      navItems: ['usage-insights'],
+      consoleRoutes: ['/ext/usage/insights'],
+    },
+  ],
+  navItems: [{ id: 'usage-insights', label: 'Usage', path: '/ext/usage' }],
+  ui: { basePath: '/ext/usage' },
 }
 
 describe('extension manifest schema', () => {
   it('accepts a complete v1 manifest and fills empty collections', () => {
     const parsed = extensionManifestInput.parse({
-      features: [{ id: 'usage-insights' }],
+      features: [
+        {
+          id: 'usage-insights',
+          stage: 'labs',
+          name: { en: 'Usage insights' },
+          description: { en: 'Usage analytics for the extension.' },
+        },
+      ],
       navItems: [],
-      ui: { basePath: '/extensions/usage' },
+      ui: { basePath: '/ext/usage' },
     })
     expect(parsed.features).toHaveLength(1)
+    expect(parsed.features[0]).toMatchObject({
+      id: 'usage-insights',
+      stage: 'labs',
+      navItems: [],
+      consoleRoutes: [],
+    })
     expect(parsed.navItems).toEqual([])
   })
 
@@ -31,7 +53,7 @@ describe('extension manifest schema', () => {
     expect(
       extensionManifestInput.safeParse({
         ...manifest,
-        features: [{ id: 'usage-insights', executable: 'node server.js' }],
+        features: [{ ...manifest.features[0], executable: 'node server.js' }],
       }).success
     ).toBe(false)
     expect(
@@ -46,24 +68,42 @@ describe('extension manifest schema', () => {
     ).toBe(false)
   })
 
-  it('rejects core feature id collisions, including slug-normalized camel-case ids', () => {
-    for (const id of ['analytics', 'worker-containers']) {
-      expect(() =>
-        validateExtensionManifestIds(
-          'usage',
-          extensionManifestInput.parse({ ...manifest, features: [{ id }] })
-        )
-      ).toThrowError(expect.objectContaining({ errorCode: 'OF_EXTENSION_MANIFEST_INVALID' }))
+  it('accepts only beta or labs extension feature stages and per-locale text maps', () => {
+    for (const stage of ['beta', 'labs'] as const) {
+      expect(
+        extensionManifestInput.parse({
+          ...manifest,
+          features: [{ ...manifest.features[0], stage }],
+        }).features[0]?.stage
+      ).toBe(stage)
     }
+    expect(
+      extensionManifestInput.safeParse({
+        ...manifest,
+        features: [{ ...manifest.features[0], stage: 'stable' }],
+      }).success
+    ).toBe(false)
+    expect(
+      extensionManifestInput.safeParse({
+        ...manifest,
+        features: [{ ...manifest.features[0], name: 'Usage insights' }],
+      }).success
+    ).toBe(false)
+    expect(
+      extensionManifestInput.safeParse({
+        ...manifest,
+        features: [{ ...manifest.features[0], name: {} }],
+      }).success
+    ).toBe(false)
   })
 
-  it('rejects duplicate feature ids while allowing a matching nav item id', () => {
+  it('accepts a fully namespaced feature id for the declaring extension only', () => {
     expect(() =>
       validateExtensionManifestIds(
         'usage',
         extensionManifestInput.parse({
           ...manifest,
-          navItems: [{ id: 'usage-insights', label: 'Usage', path: '/extensions/usage' }],
+          features: [{ ...manifest.features[0], id: 'ext.usage.usage-insights' }],
         })
       )
     ).not.toThrow()
@@ -72,7 +112,87 @@ describe('extension manifest schema', () => {
         'usage',
         extensionManifestInput.parse({
           ...manifest,
-          features: [{ id: 'usage-insights' }, { id: 'usage-insights' }],
+          features: [{ ...manifest.features[0], id: 'ext.other.usage-insights' }],
+        })
+      )
+    ).toThrowError(/must be namespaced under ext\.usage\./)
+    expect(() =>
+      validateExtensionManifestIds(
+        'usage',
+        extensionManifestInput.parse({
+          ...manifest,
+          features: [
+            manifest.features[0],
+            { ...manifest.features[0], id: 'ext.usage.usage-insights' },
+          ],
+        })
+      )
+    ).toThrowError(expect.objectContaining({ errorCode: 'OF_EXTENSION_MANIFEST_INVALID' }))
+  })
+
+  it('rejects core feature id collisions, including slug-normalized camel-case ids', () => {
+    for (const id of ['analytics', 'worker-containers']) {
+      expect(() =>
+        validateExtensionManifestIds(
+          'usage',
+          extensionManifestInput.parse({
+            ...manifest,
+            features: [{ ...manifest.features[0], id }],
+          })
+        )
+      ).toThrowError(expect.objectContaining({ errorCode: 'OF_EXTENSION_MANIFEST_INVALID' }))
+    }
+  })
+
+  it('requires console routes to live under the extension prefix and nav refs to resolve', () => {
+    expect(() =>
+      validateExtensionManifestIds(
+        'usage',
+        extensionManifestInput.parse({
+          ...manifest,
+          features: [{ ...manifest.features[0], consoleRoutes: ['/apps/usage'] }],
+        })
+      )
+    ).toThrowError(/must live under \/ext\/usage\//)
+    expect(() =>
+      validateExtensionManifestIds(
+        'usage',
+        extensionManifestInput.parse({
+          ...manifest,
+          features: [{ ...manifest.features[0], consoleRoutes: ['/ext/other/usage'] }],
+        })
+      )
+    ).toThrowError(expect.objectContaining({ errorCode: 'OF_EXTENSION_MANIFEST_INVALID' }))
+    expect(() =>
+      validateExtensionManifestIds(
+        'usage',
+        extensionManifestInput.parse({
+          ...manifest,
+          features: [{ ...manifest.features[0], navItems: ['missing-nav'] }],
+        })
+      )
+    ).toThrowError(/unknown nav item 'missing-nav'/)
+    expect(() =>
+      validateExtensionManifestIds('usage', extensionManifestInput.parse(manifest))
+    ).not.toThrow()
+  })
+
+  it('rejects duplicate feature ids while allowing a matching nav item id', () => {
+    expect(() =>
+      validateExtensionManifestIds(
+        'usage',
+        extensionManifestInput.parse({
+          ...manifest,
+          navItems: [{ id: 'usage-insights', label: 'Usage', path: '/ext/usage' }],
+        })
+      )
+    ).not.toThrow()
+    expect(() =>
+      validateExtensionManifestIds(
+        'usage',
+        extensionManifestInput.parse({
+          ...manifest,
+          features: [manifest.features[0], manifest.features[0]],
         })
       )
     ).toThrowError(expect.objectContaining({ errorCode: 'OF_EXTENSION_MANIFEST_INVALID' }))

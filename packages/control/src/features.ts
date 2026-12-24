@@ -61,6 +61,37 @@ export interface OfFeatureOwnership {
   readonly mcpTools: readonly string[]
 }
 
+export const OF_EXTENSION_FEATURE_STAGES = ['beta', 'labs'] as const
+export type OfExtensionFeatureStage = (typeof OF_EXTENSION_FEATURE_STAGES)[number]
+
+export const OF_EXTENSION_STATUSES = ['healthy', 'degraded', 'unhealthy', 'offline'] as const
+export type OfExtensionStatus = (typeof OF_EXTENSION_STATUSES)[number]
+
+/** Localized strings keyed by locale tag (`en`, `zh-CN`, `zh-TW`, ...). */
+export type OfLocalizedText = Readonly<Record<string, string>>
+
+export interface OfFeatureExtensionDescriptor {
+  readonly extensionId: string
+  readonly displayName: string
+  readonly name: OfLocalizedText
+  readonly description: OfLocalizedText
+}
+
+export interface OfExtensionAvailability {
+  readonly id: string
+  readonly status: OfExtensionStatus
+  readonly statusReason?: string | null
+}
+
+export interface OfFeatureExtensionState {
+  readonly id: string
+  readonly displayName: string
+  readonly status: OfExtensionStatus | 'unregistered'
+  readonly statusReason: string | null
+  readonly name: OfLocalizedText
+  readonly description: OfLocalizedText
+}
+
 export interface OfFeatureDefinition {
   /** Stable machine id. Once released, an id is never reused for another feature. */
   readonly id: string
@@ -71,6 +102,8 @@ export interface OfFeatureDefinition {
   readonly dependsOn: readonly string[]
   readonly requires: OfFeatureRequirements
   readonly owns: OfFeatureOwnership
+  /** Present only on feature definitions declared by a registered extension. */
+  readonly extension?: OfFeatureExtensionDescriptor
 }
 
 export class OfFeatureRegistryError extends Error {
@@ -99,6 +132,72 @@ function validateStringList(
     if (typeof entry !== 'string' || entry.length === 0) {
       fail(`feature ${featureId}: ${field} entries must be non-empty strings`)
     }
+  }
+}
+
+function validateLocalizedText(
+  value: OfLocalizedText | undefined,
+  field: string,
+  featureId: string
+): void {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    fail(`feature ${featureId}: ${field} must be a locale map`)
+  }
+  const entries = Object.entries(value)
+  if (entries.length === 0) fail(`feature ${featureId}: ${field} must not be empty`)
+  for (const [locale, text] of entries) {
+    if (!/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(locale)) {
+      fail(`feature ${featureId}: ${field} locale ${locale} is invalid`)
+    }
+    if (typeof text !== 'string' || text.length === 0) {
+      fail(`feature ${featureId}: ${field}.${locale} must be a non-empty string`)
+    }
+  }
+}
+
+function validateExtensionDescriptor(definition: OfFeatureDefinition, featureId: string): void {
+  const extension = definition.extension
+  if (!extension || typeof extension !== 'object' || Array.isArray(extension)) {
+    fail(`feature ${featureId}: extension must be an object`)
+  }
+  if (typeof extension.extensionId !== 'string' || extension.extensionId.length === 0) {
+    fail(`feature ${featureId}: extension.extensionId must be a non-empty string`)
+  }
+  if (typeof extension.displayName !== 'string' || extension.displayName.length === 0) {
+    fail(`feature ${featureId}: extension.displayName must be a non-empty string`)
+  }
+  const prefix = `ext.${extension.extensionId}.`
+  if (!featureId.startsWith(prefix) || featureId.length === prefix.length) {
+    fail(`feature ${featureId}: extension feature id must start with ${prefix}`)
+  }
+  if (!OF_EXTENSION_FEATURE_STAGES.includes(definition.stage as OfExtensionFeatureStage)) {
+    fail(`feature ${featureId}: extension features must be beta or labs`)
+  }
+  if (definition.default !== false) {
+    fail(`feature ${featureId}: extension features must default to false`)
+  }
+  if (definition.scopes.length !== 1 || definition.scopes[0] !== 'instance') {
+    fail(`feature ${featureId}: extension features must be instance-scoped`)
+  }
+  if (definition.dependsOn.length > 0) {
+    fail(`feature ${featureId}: extension features cannot depend on other features`)
+  }
+  validateLocalizedText(extension.name, 'extension.name', featureId)
+  validateLocalizedText(extension.description, 'extension.description', featureId)
+  const routePrefix = `/ext/${extension.extensionId}/`
+  for (const route of definition.owns.consoleRoutes) {
+    if (!route.startsWith(routePrefix)) {
+      fail(`feature ${featureId}: console route ${route} must live under ${routePrefix}`)
+    }
+  }
+  if (definition.owns.apiRoutes.length > 0) {
+    fail(`feature ${featureId}: extension features cannot own API routes`)
+  }
+  if (definition.owns.backgroundJobs.length > 0) {
+    fail(`feature ${featureId}: extension features cannot own background jobs`)
+  }
+  if (definition.owns.mcpTools.length > 0) {
+    fail(`feature ${featureId}: extension features cannot own MCP tools`)
   }
 }
 
@@ -216,6 +315,7 @@ export function validateFeatureDefinitions(definitions: readonly OfFeatureDefini
       if (owner) fail(`background job ${job.id} is owned by both ${owner} and ${id}`)
       backgroundJobOwners.set(job.id, id)
     }
+    if (definition.extension !== undefined) validateExtensionDescriptor(definition, id)
   }
 
   for (const definition of definitions) {
@@ -249,6 +349,63 @@ function owns(ownership: Partial<OfFeatureOwnership>): OfFeatureOwnership {
     backgroundJobs: ownership.backgroundJobs ?? [],
     mcpTools: ownership.mcpTools ?? [],
   }
+}
+
+export interface OfExtensionFeatureDeclaration {
+  /** Local feature name inside the extension manifest. */
+  readonly id: string
+  readonly stage: OfExtensionFeatureStage
+  readonly name: OfLocalizedText
+  readonly description: OfLocalizedText
+  readonly navItems: readonly string[]
+  readonly consoleRoutes: readonly string[]
+}
+
+export interface OfExtensionDefinitionSource {
+  readonly id: string
+  readonly displayName: string
+  readonly features: readonly OfExtensionFeatureDeclaration[]
+}
+
+export function extensionFeatureId(extensionId: string, name: string): string {
+  return `ext.${extensionId}.${name}`
+}
+
+function extensionFeatureLocalName(extensionId: string, id: string): string {
+  const prefix = `ext.${extensionId}.`
+  return id.startsWith(prefix) ? id.slice(prefix.length) : id
+}
+
+/** Build registry definitions for the manifest-declared features of all
+ * registered extensions. Extension features are instance-scoped, default off
+ * and limited to beta or labs stage in v1. */
+export function extensionFeatureDefinitions(
+  extensions: readonly OfExtensionDefinitionSource[]
+): OfFeatureDefinition[] {
+  const definitions: OfFeatureDefinition[] = []
+  for (const extension of extensions) {
+    for (const feature of extension.features) {
+      definitions.push({
+        id: extensionFeatureId(extension.id, extensionFeatureLocalName(extension.id, feature.id)),
+        stage: feature.stage,
+        default: false,
+        scopes: ['instance'],
+        dependsOn: [],
+        requires: {},
+        owns: owns({
+          navItems: feature.navItems,
+          consoleRoutes: feature.consoleRoutes,
+        }),
+        extension: {
+          extensionId: extension.id,
+          displayName: extension.displayName,
+          name: feature.name,
+          description: feature.description,
+        },
+      })
+    }
+  }
+  return definitions
 }
 
 /**
@@ -687,6 +844,7 @@ export type OfFeatureUnavailableReason =
     }
   | { readonly code: 'dependency_off'; readonly featureIds: readonly string[] }
   | { readonly code: 'capability_unknown'; readonly cells: readonly string[] }
+  | { readonly code: 'extension_missing' }
 
 export interface OfFeatureState {
   readonly status: 'on' | 'off' | 'unavailable'
@@ -694,6 +852,8 @@ export interface OfFeatureState {
   readonly overridden: boolean
   readonly default: boolean
   readonly stage: OfFeatureStage
+  /** Extension metadata, present for extension-declared features. */
+  readonly extension?: OfFeatureExtensionState
 }
 
 export interface OfFeatureCellCapabilityInput {
@@ -710,6 +870,8 @@ export interface ResolveOfFeaturesInput {
   /** Named provisioning check results; exactly true means installed. */
   readonly provisioning?: Readonly<Record<string, boolean>>
   readonly cells?: readonly OfFeatureCellCapabilityInput[]
+  /** Registered extension health. Missing entries resolve as unregistered. */
+  readonly extensions?: readonly OfExtensionAvailability[]
 }
 
 function ownEntry(record: Readonly<Record<string, boolean>> | undefined, key: string): unknown {
@@ -776,6 +938,9 @@ export function resolveFeatureStates(
   const byId = new Map(input.definitions.map((definition) => [definition.id, definition]))
   const states = new Map<string, OfFeatureState>()
   const cells = input.cells ?? []
+  const extensionAvailability = new Map(
+    (input.extensions ?? []).map((extension) => [extension.id, extension])
+  )
 
   const resolveOne = (definition: OfFeatureDefinition): OfFeatureState => {
     const memo = states.get(definition.id)
@@ -784,13 +949,48 @@ export function resolveFeatureStates(
     const override = ownEntry(input.overrides, definition.id)
     const overridden = typeof override === 'boolean'
     const enabled = overridden ? override : definition.default
-    const base = { overridden, default: definition.default, stage: definition.stage }
+    const descriptor = definition.extension
+    const availability = descriptor ? extensionAvailability.get(descriptor.extensionId) : undefined
+    const extension: OfFeatureExtensionState | undefined = descriptor
+      ? {
+          id: descriptor.extensionId,
+          displayName: descriptor.displayName,
+          status: availability?.status ?? 'unregistered',
+          statusReason: availability?.statusReason ?? null,
+          name: descriptor.name,
+          description: descriptor.description,
+        }
+      : undefined
+    const base = {
+      overridden,
+      default: definition.default,
+      stage: definition.stage,
+      ...(extension ? { extension } : {}),
+    }
     const finish = (state: OfFeatureState): OfFeatureState => {
       states.set(definition.id, state)
       return state
     }
 
     if (!enabled) return finish({ ...base, status: 'off' })
+
+    if (extension) {
+      if (extension.status === 'unregistered') {
+        return finish({
+          ...base,
+          status: 'unavailable',
+          reason: { code: 'extension_missing' },
+        })
+      }
+      if (extension.status === 'offline' || extension.status === 'unhealthy') {
+        return finish({
+          ...base,
+          status: 'unavailable',
+          reason: { code: 'extension_missing' },
+        })
+      }
+      return finish({ ...base, status: 'on' })
+    }
 
     const blockedDependencies = definition.dependsOn.filter((dependency) => {
       const dependencyDefinition = byId.get(dependency)!
