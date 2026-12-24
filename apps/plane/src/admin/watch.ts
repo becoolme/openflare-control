@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { type AdminDeps, parse, rows } from './context.js'
 import { reauthorizeApiKeyAfterWait } from './apiKeys.js'
 import { mapPlaneEvent, readPlaneEventHead, type PlaneEventRow } from '../planeEvents.js'
+import { sqlFragment } from '../sqlFragment.js'
 
 export const WATCH_PAGE_LIMIT = 200
 export const WATCH_MAX_WAIT_SECONDS = 30
@@ -162,9 +163,9 @@ async function fetchWatchEvents(
   const { rows: events } = await deps.pool.query<PlaneEventRow>(
     `select seq, kind, resource_kind, resource_id, team_id, payload, created_at
        from plane_events
-      where ${where.join(' and ')}
+      where ${sqlFragment(where.join(' and '))}
       order by seq asc
-      limit $${values.length}`,
+      limit $${sqlFragment(values.length)}`,
     values
   )
   return events

@@ -9,6 +9,7 @@
  */
 import type { Pool, PoolClient } from 'pg'
 import { resolveBatchedDeleteOptions, type BatchedDeleteResult } from './retentionBatch.js'
+import { sqlFragment } from './sqlFragment.js'
 
 export const PLANE_EVENT_KINDS = [
   'cell.status.changed',
@@ -118,7 +119,7 @@ async function pruneEventBatch(
     await client.query("select set_config('openflare.events_prune', 'on', true)")
     const res = await client.query<{ deleted: number | string }>(
       `with removed as (
-         ${query.text} returning seq
+         ${sqlFragment(query.text)} returning seq
        ), summary as (
          select coalesce(max(seq), 0) as max_seq, count(*)::int as deleted from removed
        ), advance as (
