@@ -415,6 +415,7 @@ export type Cell = {
   clusterId: string
   revision: number
   capabilities: Record<string, unknown> | null
+  doPlacementStore: DoPlacementStore | null
   enrolledAt?: string
   lastPollAt: string | null
   health: 'healthy' | 'stale' | 'silent'
@@ -1397,6 +1398,12 @@ export type DeployHookToken = {
 export type DeploymentStatePointer = {
   revision: number
   path: string
+}
+
+export type DoPlacementStore = {
+  fingerprint: string
+  snapshotsEnabled: boolean
+  walEnabled: boolean
 }
 
 export type Environment = {

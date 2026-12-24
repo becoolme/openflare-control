@@ -36,6 +36,7 @@ import {
   AppGitSourceJob,
   Cell,
   D1OperationRecord,
+  DoPlacementStore,
   LogPage,
   MetricSeries,
   OperationRecord,
@@ -713,6 +714,7 @@ export const containersContracts: Record<string, OperationContract> = {
       clusterId: z.string(),
       revision: z.number(),
       capabilities: z.looseObject({}).nullable(),
+      doPlacementStore: DoPlacementStore.nullable(),
       enrolledAt: z
         .string()
         .optional()

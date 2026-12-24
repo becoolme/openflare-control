@@ -160,6 +160,39 @@ maybe('multi-server management e2e', () => {
     await call('PUT', `/api/v1/cells/${cellB}/endpoint`, { endpoints: ['10.8.0.99:8080'] })
   })
 
+  it('exposes the reported Durable Object placement store on cell reads', async () => {
+    const store = {
+      fingerprint: 'c'.repeat(64),
+      snapshotsEnabled: true,
+      walEnabled: true,
+    }
+    await pool.query('update plane_cells set capabilities=$2 where cell_id=$1', [
+      cell,
+      JSON.stringify({ cron: true, assets: true, doPlacementStore: store }),
+    ])
+
+    const detail = await call('GET', `/api/v1/cells/${cell}`)
+    expect(detail.status).toBe(200)
+    expect(detail.body.data.doPlacementStore).toEqual(store)
+
+    const list = await call('GET', '/api/v1/cells')
+    const row = list.body.data.cells.find((r: any) => r.cellId === cell)
+    expect(row.doPlacementStore).toEqual(store)
+
+    await pool.query('update plane_cells set capabilities=$2 where cell_id=$1', [
+      cell,
+      JSON.stringify({
+        cron: true,
+        assets: true,
+        doPlacementStore: { ...store, fingerprint: 'not-hex' },
+      }),
+    ])
+    const malformed = await call('GET', `/api/v1/cells/${cell}`)
+    expect(malformed.body.data.doPlacementStore).toBeNull()
+
+    await pool.query('update plane_cells set capabilities=null where cell_id=$1', [cell])
+  })
+
   it('enforces draining placement lifecycle', async () => {
     const worker = { teamId: team, name: `w${suffix.slice(-8)}` }
     const create = () => call('POST', `/api/v1/cells/${cell}/workers`, worker)

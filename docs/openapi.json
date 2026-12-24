@@ -6509,6 +6509,16 @@
                             }
                           ]
                         },
+                        "doPlacementStore": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/DoPlacementStore"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "enrolledAt": {
                           "type": "string"
                         },
@@ -6616,6 +6626,7 @@
                         "clusterId",
                         "revision",
                         "capabilities",
+                        "doPlacementStore",
                         "lastPollAt",
                         "health",
                         "lastHeartbeatAt",
@@ -68225,6 +68236,16 @@
               }
             ]
           },
+          "doPlacementStore": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DoPlacementStore"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "enrolledAt": {
             "type": "string"
           },
@@ -68306,6 +68327,7 @@
           "clusterId",
           "revision",
           "capabilities",
+          "doPlacementStore",
           "lastPollAt",
           "health",
           "lastHeartbeatAt"
@@ -73295,6 +73317,27 @@
           "path"
         ],
         "description": "Pointer to the publication/readiness poll for a deployment mutation."
+      },
+      "DoPlacementStore": {
+        "type": "object",
+        "properties": {
+          "fingerprint": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{16,64}$"
+          },
+          "snapshotsEnabled": {
+            "type": "boolean"
+          },
+          "walEnabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "fingerprint",
+          "snapshotsEnabled",
+          "walEnabled"
+        ],
+        "description": "Durable Object placement-store identity and durability posture reported by a cell. Equal fingerprints mean two cells share the same placement authority."
       },
       "Environment": {
         "type": "object",

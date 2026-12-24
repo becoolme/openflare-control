@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import WorkersPage from '~/pages/workers/index.vue'
 import { useAction } from '~/composables/useAction'
 import { useI18n } from '~/composables/useI18n'
-import type { CellInfo } from '~/composables/useConsoleApi'
+import type { CellInfo } from '~/composables/cellApiTypes'
 
 let activeCell: Ref<string>
 let cells: Ref<CellInfo[]>

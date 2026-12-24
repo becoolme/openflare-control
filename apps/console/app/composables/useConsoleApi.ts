@@ -34,31 +34,7 @@ import type {
   AppGitSourceInstallation,
   AppGitSourceJobInfo,
 } from '~/utils/appGitSource'
-
-export interface CellPublicTcpCapability {
-  address: string
-  portRange: [number, number]
-}
-
-export interface CellInfo {
-  cellId: string
-  clusterId: string
-  revision: number
-  /** Mostly boolean feature bits; public TCP is the one structured capability. */
-  capabilities: Record<string, boolean | CellPublicTcpCapability> | null
-  /** Last successful authenticated desired-state poll; null before the first. */
-  lastPollAt: string | null
-  /** Report liveness; lastHeartbeatAt is the newest report sample time or null. */
-  health: 'healthy' | 'stale' | 'silent'
-  lastHeartbeatAt: string | null
-  workerCount?: number
-  publicationCount?: number
-  /** Placement lifecycle; absent on old planes. DRAINING refuses new workers only. */
-  status?: 'ACTIVE' | 'DRAINING'
-  /** Edge `host:port` entries for cell ingress; null when not edge-registered. */
-  endpoints?: string[] | null
-  endpointsUpdatedAt?: string | null
-}
+import type { CellInfo } from './cellApiTypes'
 
 export type WorkerInfo = import('~/types/worker').WorkerInfo
 

@@ -4,6 +4,7 @@ import {
   normalizeOfCellCapabilities,
   ofCellCapabilitiesSchema,
   requiredCapabilities,
+  doPlacementStoreOf,
   storageDomainOf,
   OF_CELL_CAPABILITY_KEYS,
   type OfCapabilityNeeds,
@@ -241,5 +242,63 @@ describe('storageDomain capability', () => {
     ).not.toHaveProperty('storageDomain')
     expect(storageDomainOf({ storageDomain: null })).toBeNull()
     expect(storageDomainOf(null)).toBeNull()
+  })
+})
+
+describe('doPlacementStore capability', () => {
+  const store = {
+    fingerprint: 'b'.repeat(64),
+    snapshotsEnabled: true,
+    walEnabled: false,
+  }
+
+  it('keeps a well-formed placement-store descriptor on the ACK', () => {
+    const parsed = ofCellCapabilitiesSchema.parse({
+      cron: true,
+      assets: true,
+      doPlacementStore: { ...store, someFutureField: 'ignored' },
+    })
+    expect(parsed.doPlacementStore).toEqual(store)
+    expect(doPlacementStoreOf(parsed)).toEqual(store)
+  })
+
+  it('accepts an ACK without it (local placement)', () => {
+    const parsed = ofCellCapabilitiesSchema.parse({ cron: true, assets: true })
+    expect(parsed).not.toHaveProperty('doPlacementStore')
+    expect(doPlacementStoreOf(parsed)).toBeNull()
+  })
+
+  it('rejects malformed descriptors like any other known field', () => {
+    for (const bad of [
+      {},
+      { ...store, fingerprint: '' },
+      { ...store, fingerprint: 'ABCDEF0123456789' },
+      { ...store, fingerprint: 'b'.repeat(15) },
+      { ...store, fingerprint: 'b'.repeat(65) },
+      { ...store, fingerprint: 'zz'.repeat(10) },
+      { ...store, snapshotsEnabled: 'yes' },
+      { ...store, walEnabled: 0 },
+      'not-an-object',
+    ]) {
+      expect(
+        ofCellCapabilitiesSchema.safeParse({ cron: true, assets: true, doPlacementStore: bad })
+          .success,
+        JSON.stringify(bad)
+      ).toBe(false)
+    }
+  })
+
+  it('survives normalisation of a stored capability object', () => {
+    expect(
+      normalizeOfCellCapabilities({ cron: true, doPlacementStore: store })?.doPlacementStore
+    ).toEqual(store)
+    expect(
+      normalizeOfCellCapabilities({
+        cron: true,
+        doPlacementStore: { ...store, fingerprint: 'not-hex' },
+      })
+    ).not.toHaveProperty('doPlacementStore')
+    expect(doPlacementStoreOf({ doPlacementStore: null })).toBeNull()
+    expect(doPlacementStoreOf(null)).toBeNull()
   })
 })

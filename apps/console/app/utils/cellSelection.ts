@@ -1,4 +1,4 @@
-import type { CellInfo } from '~/composables/useConsoleApi'
+import type { CellInfo } from '~/composables/cellApiTypes'
 
 /** Default cell for a session with no valid saved choice. The API returns
  *  cells in insertion order, not by relevance, so prefer one that already

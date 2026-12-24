@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { computed, ref } from 'vue'
-import type { CellInfo } from '~/composables/useConsoleApi'
+import type { CellInfo } from '~/composables/cellApiTypes'
 import { defaultCellId } from '~/utils/cellSelection'
 
 const stateStore = new Map<string, ReturnType<typeof ref>>()

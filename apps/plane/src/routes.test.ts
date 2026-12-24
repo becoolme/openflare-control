@@ -751,6 +751,12 @@ maybe('reference plane routes', () => {
             portRange: [20000, 20999],
             someFutureField: true,
           },
+          doPlacementStore: {
+            fingerprint: 'b'.repeat(64),
+            snapshotsEnabled: true,
+            walEnabled: false,
+            someFutureField: true,
+          },
         },
       }),
     })
@@ -760,9 +766,15 @@ maybe('reference plane routes', () => {
       cron: true,
       assets: true,
       standaloneContainersPublicTcp: { address: '203.0.113.10', portRange: [20000, 20999] },
+      doPlacementStore: {
+        fingerprint: 'b'.repeat(64),
+        snapshotsEnabled: true,
+        walEnabled: false,
+      },
     })
     expect(capabilities).not.toHaveProperty('someFutureBit')
     expect(capabilities?.standaloneContainersPublicTcp).not.toHaveProperty('someFutureField')
+    expect(capabilities?.doPlacementStore).not.toHaveProperty('someFutureField')
 
     const wrongType = await app.request(`/api/internal/clusters/${capsCell}/of/desired/ack`, {
       method: 'POST',
