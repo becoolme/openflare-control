@@ -756,6 +756,11 @@ maybe('container restore elsewhere e2e', () => {
       'ERROR',
     ])
     serviceFixture = await createFixture(`svcbound${suffix}`)
+    await insertCompletedBackup(
+      serviceFixture,
+      serviceFixture.volumes[0],
+      '2026-01-02T03:04:05.000Z'
+    )
     notLostFixture = await createFixture(`notlost${suffix}`)
     notLostBackup = await insertCompletedBackup(
       notLostFixture,
