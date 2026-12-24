@@ -65,7 +65,7 @@ watch(
       <span class="cfgpub-txt">{{
         t('configPublication.revision', { revision, state: stateText })
       }}</span>
-      <UiErrorInline v-if="error" :error="error" />
+      <UiErrorInline v-if="error" :error="error" role="status" />
       <div v-if="error || ['PENDING', 'PARTIAL'].includes(status)" class="pnl-acts">
         <UiButton variant="secondary" size="sm" @click="refreshKey++"
           ><UiIcon name="redo" :size="12" />{{ t('common.refresh') }}</UiButton

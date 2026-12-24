@@ -72,6 +72,13 @@ describe('console error description', () => {
     expect(text).not.toContain('(errorId:')
   })
 
+  it('recovers a stable error code embedded in a string message', () => {
+    const info = normalizeConsoleError('D1 query: OF_D1_WRITER_FENCED: database is fenced')!
+    expect(info.code).toBe('OF_D1_WRITER_FENCED')
+    expect(consoleErrorSummaryKey(info)).toBe('errorState.code.d1WriterFenced')
+    expect(consoleErrorDetailText(info)).toContain('database is fenced')
+  })
+
   it('accepts ActionErrorInfo-shaped objects and plain strings', () => {
     const info = normalizeConsoleError({
       message: 'Worker already exists',

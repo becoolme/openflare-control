@@ -234,7 +234,11 @@ const diff = computed(() => {
       ></header
     >
     <UiErrorState v-if="error" :error="error" :retry="refresh" />
-    <UiErrorInline v-else-if="projectsError" :error="projectsError" />
+    <UiErrorInline
+      v-else-if="projectsError"
+      :error="projectsError"
+      :retry="projectsPending ? undefined : () => void loadProjects()"
+    />
     <UiErrorInline
       v-else-if="action.error.value"
       :error="action.errorDetail?.value ?? action.error.value"
