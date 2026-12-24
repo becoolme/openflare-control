@@ -542,9 +542,11 @@ maybe('applySchema', () => {
       await insertPublication(publicationCell, 1, publicationAt)
       await insertPublication(mixedCell, 1, publicationAt)
 
-      const beforeBoot = Date.now()
+      const dbTime = async () =>
+        new Date((await pool.query('select now() as at')).rows[0].at as Date)
+      const beforeBoot = await dbTime()
       await applySchema(pool)
-      const afterBoot = Date.now()
+      const afterBoot = await dbTime()
 
       const rows = await pool.query(
         'select cell_id, created_at from plane_cells where cell_id = any($1::text[])',
@@ -557,8 +559,8 @@ maybe('applySchema', () => {
       expect(byCell.get(publicationCell)).toBe(publicationAt.getTime())
       // The earliest available evidence wins over a later source.
       expect(byCell.get(mixedCell)).toBe(publicationAt.getTime())
-      expect(byCell.get(bareCell)).toBeGreaterThanOrEqual(beforeBoot - 5_000)
-      expect(byCell.get(bareCell)).toBeLessThanOrEqual(afterBoot + 5_000)
+      expect(byCell.get(bareCell)).toBeGreaterThanOrEqual(beforeBoot.getTime())
+      expect(byCell.get(bareCell)).toBeLessThanOrEqual(afterBoot.getTime())
 
       const column = await pool.query(
         `select is_nullable, column_default
@@ -570,7 +572,7 @@ maybe('applySchema', () => {
 
       // A second boot keeps recorded enrollment times instead of re-stamping
       // them, and new rows inherit the default.
-      const beforeSecondBoot = Date.now()
+      const beforeSecondBoot = await dbTime()
       await applySchema(pool)
       const again = await pool.query(
         'select cell_id, created_at from plane_cells where cell_id = any($1::text[])',
@@ -585,12 +587,13 @@ maybe('applySchema', () => {
       expect(againByCell.get(bareCell)).toBe(byCell.get(bareCell))
 
       await pool.query('insert into plane_cells (cell_id, cluster_id) values ($1,$1)', [freshCell])
+      const afterFresh = await dbTime()
       const fresh = await pool.query('select created_at from plane_cells where cell_id=$1', [
         freshCell,
       ])
-      expect((fresh.rows[0]?.created_at as Date).getTime()).toBeGreaterThanOrEqual(
-        beforeSecondBoot - 5_000
-      )
+      const freshAt = (fresh.rows[0]?.created_at as Date).getTime()
+      expect(freshAt).toBeGreaterThanOrEqual(beforeSecondBoot.getTime())
+      expect(freshAt).toBeLessThanOrEqual(afterFresh.getTime())
     } finally {
       await pool.query('delete from plane_publications where cell_id = any($1::text[])', [cells])
       await pool.query('delete from plane_cells where cell_id = any($1::text[])', [cells])
