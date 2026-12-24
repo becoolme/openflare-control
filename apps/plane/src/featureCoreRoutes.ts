@@ -339,6 +339,7 @@ export const FEATURE_CORE_API_ROUTES = [
   'GET /api/v1/system/advisories',
   'POST /api/v1/system/advisories/:id/dismiss',
   'DELETE /api/v1/system/advisories/:id/dismiss',
+  'GET /api/v1/system/installation',
   'POST /api/v1/system/update/start',
   'POST /api/v1/system/update/channel',
   'POST /api/v1/system/update/edge-mode',

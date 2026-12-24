@@ -92,6 +92,10 @@ create table if not exists plane_installation (
   id text primary key check (id ~ '^inst_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'),
   created_at timestamptz not null default now()
 );
+-- The constant-expression unique index enforces the singleton without a
+-- discriminator column in the wire-visible table shape.
+create unique index if not exists plane_installation_singleton
+  on plane_installation ((true));
 -- The advisory lock serializes concurrent first boots: a bare
 -- `where not exists` insert can produce two different ids when two plane
 -- instances race against a fresh database (the generated ids never conflict,

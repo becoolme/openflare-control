@@ -10154,6 +10154,47 @@
     },
     {
       "schemaVersion": 1,
+      "id": "installation",
+      "version": 1,
+      "owner": "installation",
+      "operations": [
+        {
+          "id": "installation.identity.get",
+          "method": "GET",
+          "path": "/api/v1/system/installation",
+          "source": "admin/installation.ts#registerInstallation",
+          "input": [],
+          "owner": "installation",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/installation.e2e.test.ts"
+          ],
+          "description": "Stable control-plane installation identity. The id is minted once by the schema migration, survives backup restore, and never changes afterwards. Only platform owner/admin principals and the master credential may read it; scoped API keys, member credentials and member sessions are refused."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "installation.identity.get",
+          "method": "GET",
+          "path": "/api/v1/system/installation",
+          "fields": [
+            "createdAt",
+            "id",
+            "version"
+          ],
+          "owner": "installation",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/installation.e2e.test.ts asserts the exact id, creation timestamp and injected version over real HTTP; apps/plane/src/applySchema.test.ts covers one-time generation and backup/restore survival."
+        }
+      ],
+      "file": "installation.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "integrated-metrics",
       "version": 1,
       "owner": "metrics",
@@ -22873,6 +22914,21 @@
         "apps/console/test/e2e.backend.test.ts"
       ],
       "description": "Step-up hook for the console's in-panel updater proxy. The console calls it with the admin session before asking the privileged updater sidecar to enable or disable tenant scale-to-zero. The step-up middleware resolves installation.scale_zero.set and refuses with 403 OF_STEP_UP_REQUIRED unless the session proved a second factor within the grace window or presents a single-use token bound to this session, action and path."
+    },
+    {
+      "id": "installation.identity.get",
+      "method": "GET",
+      "path": "/api/v1/system/installation",
+      "source": "admin/installation.ts#registerInstallation",
+      "input": [],
+      "owner": "installation",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/installation.e2e.test.ts"
+      ],
+      "description": "Stable control-plane installation identity. The id is minted once by the schema migration, survives backup restore, and never changes afterwards. Only platform owner/admin principals and the master credential may read it; scoped API keys, member credentials and member sessions are refused."
     },
     {
       "id": "member-api-keys.self.list",

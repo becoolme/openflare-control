@@ -6220,6 +6220,11 @@
       "owner": "installation",
       "api": [
         {
+          "key": "GET /api/v1/system/installation",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "POST /api/v1/system/update/channel",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -6251,6 +6256,11 @@
           "repo": "control",
           "id": "installation-update",
           "source": "contract/definitions/installation-update.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "installation",
+          "source": "contract/definitions/installation.v1.json"
         }
       ],
       "bindingScenarios": [],
