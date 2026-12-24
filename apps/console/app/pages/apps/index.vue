@@ -263,9 +263,8 @@ const splitImage = splitContainerImage
           <tbody>
             <UiSkeletonRows v-if="loading" :cols="6" :label="t('apps.loading')" />
             <tr v-else-if="error"
-              ><td colspan="6" role="alert" style="padding: 18px; color: var(--err)"
-                >{{ error.message }}
-                <UiButton size="sm" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton></td
+              ><td colspan="6" style="padding: 12px 14px"
+                ><UiErrorState :error="error" :retry="refresh" /></td
               ></tr
             >
             <template v-for="group in groups" :key="group.key">

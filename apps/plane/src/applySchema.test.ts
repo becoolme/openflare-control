@@ -513,6 +513,100 @@ maybe('applySchema', () => {
     }
   })
 
+  it('backfills cell enrollment times once on an existing install', async () => {
+    const suffix = Math.random().toString(16).slice(2, 10)
+    const tokenCell = `enroll-token-${suffix}`
+    const publicationCell = `enroll-publication-${suffix}`
+    const mixedCell = `enroll-mixed-${suffix}`
+    const bareCell = `enroll-bare-${suffix}`
+    const freshCell = `enroll-fresh-${suffix}`
+    const cells: string[] = [tokenCell, publicationCell, mixedCell, bareCell, freshCell]
+    const tokenAt = new Date('2024-01-02T03:04:05.000Z')
+    const publicationAt = new Date('2024-02-03T04:05:06.000Z')
+    const laterPublicationAt = new Date('2024-03-04T05:06:07.000Z')
+    const laterTokenAt = new Date('2024-04-05T06:07:08.000Z')
+    const insertPublication = (cell: string, revision: number, issuedAt: Date) =>
+      pool.query(
+        `insert into plane_publications
+           (cell_id, revision, envelope, payload_digest, envelope_digest, cause, issued_at, expires_at)
+         values ($1,$2,'{}'::jsonb,$3,$3,'BACKFILL',$4::timestamptz,$4::timestamptz + interval '1 hour')`,
+        [cell, revision, 'a'.repeat(64), issuedAt]
+      )
+    try {
+      await applySchema(pool)
+      // Simulate a database created before plane_cells.created_at existed.
+      await pool.query('alter table plane_cells drop column if exists created_at')
+      for (const cell of cells.slice(0, 4))
+        await pool.query('insert into plane_cells (cell_id, cluster_id) values ($1,$1)', [cell])
+      await pool.query(
+        `insert into plane_cell_tokens (cell_id, token_hash, created_at)
+         values ($1,$2,$3), ($4,$5,$6)`,
+        [tokenCell, `hash-${suffix}-1`, tokenAt, mixedCell, `hash-${suffix}-2`, laterTokenAt]
+      )
+      await insertPublication(tokenCell, 1, laterPublicationAt)
+      await insertPublication(publicationCell, 1, publicationAt)
+      await insertPublication(mixedCell, 1, publicationAt)
+
+      const dbTime = async () =>
+        new Date((await pool.query('select now() as at')).rows[0].at as Date)
+      const beforeBoot = await dbTime()
+      await applySchema(pool)
+      const afterBoot = await dbTime()
+
+      const rows = await pool.query(
+        'select cell_id, created_at from plane_cells where cell_id = any($1::text[])',
+        [[tokenCell, publicationCell, mixedCell, bareCell]]
+      )
+      const byCell = new Map(
+        rows.rows.map((row) => [String(row.cell_id), (row.created_at as Date).getTime()])
+      )
+      expect(byCell.get(tokenCell)).toBe(tokenAt.getTime())
+      expect(byCell.get(publicationCell)).toBe(publicationAt.getTime())
+      // The earliest available evidence wins over a later source.
+      expect(byCell.get(mixedCell)).toBe(publicationAt.getTime())
+      expect(byCell.get(bareCell)).toBeGreaterThanOrEqual(beforeBoot.getTime())
+      expect(byCell.get(bareCell)).toBeLessThanOrEqual(afterBoot.getTime())
+
+      const column = await pool.query(
+        `select is_nullable, column_default
+           from information_schema.columns
+          where table_name='plane_cells' and column_name='created_at'`
+      )
+      expect(column.rows[0]?.is_nullable).toBe('NO')
+      expect(column.rows[0]?.column_default).toContain('now()')
+
+      // A second boot keeps recorded enrollment times instead of re-stamping
+      // them, and new rows inherit the default.
+      const beforeSecondBoot = await dbTime()
+      await applySchema(pool)
+      const again = await pool.query(
+        'select cell_id, created_at from plane_cells where cell_id = any($1::text[])',
+        [[tokenCell, publicationCell, mixedCell, bareCell]]
+      )
+      const againByCell = new Map(
+        again.rows.map((row) => [String(row.cell_id), (row.created_at as Date).getTime()])
+      )
+      expect(againByCell.get(tokenCell)).toBe(tokenAt.getTime())
+      expect(againByCell.get(publicationCell)).toBe(publicationAt.getTime())
+      expect(againByCell.get(mixedCell)).toBe(publicationAt.getTime())
+      expect(againByCell.get(bareCell)).toBe(byCell.get(bareCell))
+
+      await pool.query('insert into plane_cells (cell_id, cluster_id) values ($1,$1)', [freshCell])
+      const afterFresh = await dbTime()
+      const fresh = await pool.query('select created_at from plane_cells where cell_id=$1', [
+        freshCell,
+      ])
+      const freshAt = (fresh.rows[0]?.created_at as Date).getTime()
+      expect(freshAt).toBeGreaterThanOrEqual(beforeSecondBoot.getTime())
+      expect(freshAt).toBeLessThanOrEqual(afterFresh.getTime())
+    } finally {
+      await pool.query('delete from plane_publications where cell_id = any($1::text[])', [cells])
+      await pool.query('delete from plane_cells where cell_id = any($1::text[])', [cells])
+      // Restore the column even if an assertion failed before applySchema ran.
+      await applySchema(pool).catch(() => undefined)
+    }
+  })
+
   it('keeps the same installation id when the schema is applied twice', async () => {
     await applySchema(pool)
     const first = await pool.query('select id, created_at from plane_installation')

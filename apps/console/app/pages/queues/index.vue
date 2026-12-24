@@ -39,7 +39,7 @@ const createRetentionValid = computed(
   () => createRetention.value === '' || intInRange(createRetention.value, 60, 1_209_600)
 )
 
-const createError = ref<string | null>(null)
+const createError = ref<unknown>(null)
 async function submitCreate() {
   createError.value = null
   const name = createName.value.trim()
@@ -65,7 +65,7 @@ async function submitCreate() {
     createRetention.value = ''
 
     await refresh()
-  } else createError.value = action.error.value ?? t('queues.createFailed')
+  } else createError.value = action.errorDetail?.value ?? action.error.value ?? t('queues.createFailed')
 }
 
 const rowMenu = reactive<{ open: boolean; x: number; y: number; item: QueueInfo | null }>({ open: false, x: 0, y: 0, item: null })
@@ -124,7 +124,7 @@ async function submitDelete() {
         <thead><tr><th>{{ t('queues.table.queue') }}</th><th>{{ t('common.team') }}</th><th>{{ t('queues.table.delay') }}</th><th></th></tr></thead>
         <tbody>
           <UiSkeletonRows v-if="cellResolving || (pending && !data)" :cols="4" />
-          <tr v-else-if="error"><td colspan="4" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton></td></tr>
+          <tr v-else-if="error"><td colspan="4" style="padding: 12px 14px"><UiErrorState :error="error" :retry="refresh" /></td></tr>
           <tr v-else-if="items.length === 0"><td colspan="4" class="muted" style="padding: 18px">{{ t('queues.empty') }}</td></tr>
           <UiNoMatchesRow v-else-if="filtered.length === 0" :colspan="4" @clear="query = ''" />
           <UiLinkRow v-for="q in filtered" :key="q.queue_id" :to="`/queues/${encodeURIComponent(q.name)}?id=${encodeURIComponent(q.queue_id)}`" @contextmenu="openRowMenu($event, q)">
@@ -155,7 +155,7 @@ async function submitDelete() {
             /></label>
             <p class="muted" style="font-size: 12px; margin: 0">{{ t('queues.retentionHint') }}</p>
             <p v-if="!createRetentionValid" class="q-err" style="font-size: 12.5px; margin: 0">{{ t('queues.retentionRange') }}</p>
-            <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
+            <UiErrorInline v-if="createError" :error="createError" />
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" @click="createOpen = false">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ t('common.create') }}</UiButton>

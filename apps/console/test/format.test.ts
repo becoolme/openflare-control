@@ -87,22 +87,30 @@ describe('formatDuration', () => {
 
 describe('localized formatter units', () => {
   it('accepts localized unit labels', () => {
-    expect(formatDuration(90_000, { ms: '毫秒', s: '秒', min: '分钟', h: '小时', d: '天' })).toBe(
-      '1.5 分钟'
-    )
+    expect(
+      formatDuration(90_000, {
+        ms: '\u6beb\u79d2',
+        s: '\u79d2',
+        min: '\u5206\u949f',
+        h: '\u5c0f\u65f6',
+        d: '\u5929',
+      })
+    ).toBe('1.5 \u5206\u949f')
     expect(
       formatBytes(2048, {
-        B: '字节',
-        KiB: '千字节',
-        MiB: '兆字节',
-        GiB: '吉字节',
-        TiB: '太字节',
-        PiB: '拍字节',
-        byteOne: '字节',
-        byteMany: '字节',
+        B: '\u5b57\u8282',
+        KiB: '\u5343\u5b57\u8282',
+        MiB: '\u5146\u5b57\u8282',
+        GiB: '\u5409\u5b57\u8282',
+        TiB: '\u592a\u5b57\u8282',
+        PiB: '\u62cd\u5b57\u8282',
+        byteOne: '\u5b57\u8282',
+        byteMany: '\u5b57\u8282',
       })
-    ).toBe('2.0 千字节')
-    expect(formatSampleInterval(30_000, { second: '秒', minute: '分钟' })).toBe('30秒')
+    ).toBe('2.0 \u5343\u5b57\u8282')
+    expect(formatSampleInterval(30_000, { second: '\u79d2', minute: '\u5206\u949f' })).toBe(
+      '30\u79d2'
+    )
   })
 })
 
@@ -146,13 +154,13 @@ describe('UiNum', () => {
   it('uses the active locale for compact and exact unit labels', () => {
     useI18n().setLocale('zh-CN')
     const duration = mount(Num, { props: { value: 600_000, kind: 'duration' } })
-    expect(duration.text()).toBe('10.0 分钟')
-    expect(duration.attributes('title')).toBe('600,000 毫秒')
+    expect(duration.text()).toBe('10.0 \u5206\u949f')
+    expect(duration.attributes('title')).toBe('600,000 \u6beb\u79d2')
     const bytes = mount(Num, { props: { value: 512, kind: 'bytes' } })
-    expect(bytes.text()).toBe('512 字节')
+    expect(bytes.text()).toBe('512 \u5b57\u8282')
     const kib = mount(Num, { props: { value: 2048, kind: 'bytes' } })
     expect(kib.text()).toBe('2.0 KiB')
-    expect(kib.attributes('title')).toBe('2,048 字节')
+    expect(kib.attributes('title')).toBe('2,048 \u5b57\u8282')
   })
 
   it('shows the compact value with the exact one as a tooltip', () => {

@@ -611,8 +611,8 @@ Out-of-process plane extensions authenticate with ordinary `ofk_` API keys
 that are bound to one extension id. The binding is attribution, not extra
 power: on `/api/v1` the key passes the same resource-scope matrix above, it
 cannot use credential-issuing or master-only routes even with `*`, and it is
-never shown or mutable through `/api/v1/api-keys*`. The two registration
-channel endpoints under `/api/internal/extensions` accept only a bound
+never shown or mutable through `/api/v1/api-keys*`. Every registration
+channel endpoint under `/api/internal/extensions` accepts only a bound
 credential for the same extension id.
 
 | Method | Path                                                        | Purpose                                                                      |
@@ -650,12 +650,29 @@ a step-up action.
 `POST /api/internal/extensions/register` is idempotent. Its strict v1 body is
 `{id, displayName, version, extensionApi, manifest}`; `manifest` may declare
 `features`, `navItems` and `ui.basePath`, rejects unknown fields at every
-level, and rejects ids reserved by core features. The credential
+level, and rejects ids reserved by core features. Each feature is
+`{id, stage, name, description, navItems?, consoleRoutes?}`: `id` is the local
+feature name, exposed in the feature registry as `ext.<extensionId>.<id>`;
+`stage` is `beta` or `labs`; `name` and `description` are maps from locale tag
+to non-empty text; `navItems` references manifest nav item ids; and every
+`consoleRoutes` entry must live under `/ext/<extensionId>/`. The credential
 must belong to `id`. An unsupported extension API major answers `409
 OF_EXTENSION_API_UNSUPPORTED` with `details.supportedRange` (`minMajor` and
 `maxMajor`). A successful response returns `{installationId, extensionApi}`
 plus the stored extension record, so the extension does not need an owner-only
 installation read.
+
+Extension features are merged into the resolved feature list at read time,
+default off, and use the unchanged `plane_feature_overrides` table for
+instance overrides. They are beta or labs, instance-scoped, and cannot shadow
+core feature ids. An enabled extension feature is `unavailable` with reason
+`extension_missing` when the extension is not registered, `offline` or
+`unhealthy`; a `degraded` extension keeps its features available and exposes
+its `statusReason` alongside the extension metadata. Extensions read the
+effective state of their own features with `GET /api/internal/extensions/features`,
+which is scoped by the bound credential. Removing an extension drops its
+features from resolution but keeps override rows, so re-registering the same
+extension restores the previous overrides.
 
 `POST /api/internal/extensions/heartbeat` accepts `{status, statusReason?}`
 where status is `healthy`, `degraded`, `unhealthy` or `offline`, and updates
@@ -850,6 +867,8 @@ The approval is only as live as the principal that granted it. A code approved t
 | PUT    | `/api/v1/cells/{cellId}/status`        | `{status: "ACTIVE" \| "DRAINING"}` — DRAINING refuses new worker placement (409 `OF_CELL_DRAINING`)   |
 | GET    | `/api/v1/cells/{cellId}/render-inputs` | vars/secret values for the cell (management view)                                                     |
 | DELETE | `/api/v1/cells/{cellId}`               | delete the cell and all cell-scoped rows                                                              |
+
+`GET /api/v1/cells` and `GET /api/v1/cells/{cellId}` include `enrolledAt` (ISO 8601), the time the cell first enrolled. For cells that already existed when the column was introduced, the backfill is approximate: it uses the earliest available evidence (the cell token, the first publication, or upgrade time).
 
 `GET /api/v1/cells` and `GET /api/v1/cells/{cellId}` include `lastPollAt`, the
 ISO 8601 time of the cell controller's last successful authenticated desired

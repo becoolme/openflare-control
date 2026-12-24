@@ -333,4 +333,32 @@ maybe('multi-server management e2e', () => {
     })
     expect(stale.status).toBe(200)
   })
+
+  it('returns ordered cell enrollment times from cell list and detail', async () => {
+    // Creation order and cell_id order disagree on purpose: enrolledAt must
+    // report when each cell joined, not derive from its identifier.
+    const first = `enroll-z-${suffix}`.slice(0, 60)
+    const second = `enroll-a-${suffix}`.slice(0, 60)
+    try {
+      expect((await call('POST', '/api/v1/cells', { cellId: first })).status).toBe(201)
+      // Ensure the two enrollments land in distinct milliseconds.
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      expect((await call('POST', '/api/v1/cells', { cellId: second })).status).toBe(201)
+
+      const list = await call('GET', '/api/v1/cells')
+      const firstRow = list.body.data.cells.find((r: any) => r.cellId === first)
+      const secondRow = list.body.data.cells.find((r: any) => r.cellId === second)
+      expect(typeof firstRow.enrolledAt).toBe('string')
+      expect(typeof secondRow.enrolledAt).toBe('string')
+      expect(new Date(firstRow.enrolledAt).toISOString()).toBe(firstRow.enrolledAt)
+      expect(new Date(secondRow.enrolledAt).toISOString()).toBe(secondRow.enrolledAt)
+      expect(Date.parse(firstRow.enrolledAt)).toBeLessThan(Date.parse(secondRow.enrolledAt))
+
+      const detail = await call('GET', `/api/v1/cells/${first}`)
+      expect(detail.status).toBe(200)
+      expect(detail.body.data.enrolledAt).toBe(firstRow.enrolledAt)
+    } finally {
+      await pool.query('delete from plane_cells where cell_id = any($1::text[])', [[first, second]])
+    }
+  })
 })

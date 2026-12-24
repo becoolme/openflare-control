@@ -8,7 +8,6 @@
  *  CLI releases that predate request registration still open the URL-only
  *  form. It keeps working behind a visible deprecation notice until those
  *  clients register. */
-import { ConsoleApiError } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
 
 definePageMeta({
@@ -51,24 +50,26 @@ const pending = ref<PendingRequest | null>(null)
 // A registered request is fetched before its values can be shown; start in
 // the loading state so the first paint never renders placeholder values.
 const loading = ref(registered && stateValid)
-const loadError = ref<string | null>(null)
+const loadError = ref<unknown>(null)
 const finished = ref<'approved' | 'denied' | null>(null)
 const port = computed(() => pending.value?.port ?? legacyPort)
 const label = computed(() => pending.value?.label ?? legacyLabel)
 
-onMounted(async () => {
+async function loadRequest() {
   if (!registered || !stateValid) return
+  loading.value = true
+  loadError.value = null
   try {
     pending.value = await consoleApi<PendingRequest>(
       `/api/v1/cli-auth/requests/${encodeURIComponent(requestId)}`
     )
   } catch (e) {
-    loadError.value =
-      e instanceof ConsoleApiError ? e.serverMessage : e instanceof Error ? e.message : String(e)
+    loadError.value = e
   } finally {
     loading.value = false
   }
-})
+}
+onMounted(loadRequest)
 
 function back(params: Record<string, string>) {
   const qs = new URLSearchParams({ ...params, state }).toString()
@@ -122,8 +123,8 @@ function deny() {
     <section v-else-if="loading" class="card" style="padding: 16px 18px">
       <UiSkeleton :lines="3" :label="t('cliAuth.loading')" />
     </section>
-    <section v-else-if="loadError" class="card" style="padding: 16px 18px; border-color: var(--err)">
-      <p style="margin: 0; font-size: 14px">{{ loadError }}</p>
+    <section v-else-if="loadError" class="card" style="padding: 16px 18px">
+      <UiErrorState :error="loadError" :retry="loadRequest" />
     </section>
     <template v-else>
       <section v-if="legacy" class="card" style="padding: 12px 16px; border-color: var(--warn)">
@@ -146,7 +147,7 @@ function deny() {
             ></I18nText
           >
         </p>
-        <p v-if="action.error.value" role="status" style="margin: 0; color: var(--err)">{{ action.error.value }}</p>
+        <UiErrorInline v-if="action.error.value" :error="action.errorDetail.value ?? action.error.value" />
         <div style="display: flex; gap: 10px">
           <UiButton variant="primary" :disabled="action.pending.value || !!finished" @click="approve">{{ t('cliAuth.approve') }}</UiButton>
           <UiButton variant="secondary" :disabled="action.pending.value || !!finished" @click="deny">{{ t('cliAuth.deny') }}</UiButton>

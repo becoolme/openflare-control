@@ -10,6 +10,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { Pool } from 'pg'
 import type { BundleStore } from 'openflare-control'
 import { createApp } from './routes.js'
+import { FeatureFlags } from './featureFlags.js'
 import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
@@ -31,6 +32,7 @@ class NoBundles implements BundleStore {
 maybe('extensions e2e', () => {
   let pool: Pool
   let app: ReturnType<typeof createApp>
+  let features: FeatureFlags
   const master = { authorization: `Bearer ${ADMIN}`, 'content-type': 'application/json' }
 
   async function call(
@@ -53,15 +55,27 @@ maybe('extensions e2e', () => {
 
   function manifest(extensionId: string, extra: Record<string, unknown> = {}) {
     return {
-      features: [{ id: `${extensionId}-feature`, label: 'Lifecycle feature' }],
+      features: [
+        {
+          id: 'lifecycle',
+          stage: 'beta',
+          name: { en: 'Lifecycle feature', 'zh-CN': '生命周期功能' },
+          description: {
+            en: 'Lifecycle feature description.',
+            'zh-CN': '生命周期功能描述。',
+          },
+          navItems: [`${extensionId}-nav`],
+          consoleRoutes: [`/ext/${extensionId}/lifecycle`],
+        },
+      ],
       navItems: [
         {
           id: `${extensionId}-nav`,
           label: 'Lifecycle',
-          path: `/extensions/${extensionId}`,
+          path: `/ext/${extensionId}`,
         },
       ],
-      ui: { basePath: `/extensions/${extensionId}` },
+      ui: { basePath: `/ext/${extensionId}` },
       ...extra,
     }
   }
@@ -98,7 +112,10 @@ maybe('extensions e2e', () => {
   beforeAll(async () => {
     pool = new Pool({ connectionString: url })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
+    features = new FeatureFlags(pool)
+    await features.refresh()
     app = createApp({
+      featureFlags: features,
       metrics: testMetricsStore(),
       store: createPlaneStore(pool),
       pool,
@@ -136,7 +153,15 @@ maybe('extensions e2e', () => {
       'POST',
       '/api/internal/extensions/register',
       registration(extensionId, {
-        manifest: { ...manifest(extensionId), features: [{ id: 'analytics' }] },
+        manifest: {
+          ...manifest(extensionId),
+          features: [
+            {
+              ...manifest(extensionId).features[0],
+              id: 'analytics',
+            },
+          ],
+        },
       }),
       auth
     )
@@ -613,5 +638,172 @@ maybe('extensions e2e', () => {
 
     await call('DELETE', `/api/v1/system/extensions/${extensionId}/credentials/${narrow.id}`)
     await call('DELETE', `/api/v1/system/extensions/${extensionId}/credentials/${wildcard.id}`)
+  })
+  it('merges extension features into the registry, scopes reads and preserves overrides on removal', async () => {
+    const extensionId = `ext-${randomBytes(4).toString('hex')}`
+    const featureId = `ext.${extensionId}.lifecycle`
+    const credential = await createCredential(extensionId, ['workers:read'])
+    const auth = extensionAuth(credential.token)
+    expect(
+      (await call('POST', '/api/internal/extensions/register', registration(extensionId), auth))
+        .status
+    ).toBe(200)
+
+    const ownerView = async () => {
+      const listed = await call('GET', '/api/v1/features')
+      expect(listed.status).toBe(200)
+      return listed.body.data.features.find((feature: any) => feature.id === featureId)
+    }
+    const extensionView = async () => {
+      const listed = await call('GET', '/api/internal/extensions/features', undefined, auth)
+      expect(listed.status, listed.body?.error?.message).toBe(200)
+      return listed.body.data.features.find((feature: any) => feature.id === featureId)
+    }
+
+    const registered = await ownerView()
+    expect(registered).toMatchObject({
+      id: featureId,
+      status: 'off',
+      overridden: false,
+      default: false,
+      stage: 'beta',
+      extension: {
+        id: extensionId,
+        displayName: 'Lifecycle extension',
+        status: 'offline',
+      },
+    })
+    expect((await extensionView()).status).toBe('off')
+
+    const rejected = await call('PUT', `/api/v1/system/features/${featureId}`, {
+      enabled: true,
+      revision: 0,
+    })
+    expect(rejected.status).toBe(409)
+    expect(rejected.body.error).toMatchObject({
+      code: 'OF_FEATURE_UNAVAILABLE',
+      reason: { code: 'extension_missing' },
+    })
+
+    await call(
+      'POST',
+      '/api/internal/extensions/heartbeat',
+      { status: 'healthy', statusReason: null },
+      auth
+    )
+    expect((await ownerView()).extension).toMatchObject({ status: 'healthy' })
+    const enabled = await call('PUT', `/api/v1/system/features/${featureId}`, {
+      enabled: true,
+      revision: 0,
+    })
+    expect(enabled.status, enabled.body?.error?.message).toBe(200)
+    expect(enabled.body.data.feature).toMatchObject({
+      id: featureId,
+      status: 'on',
+      overridden: true,
+      extension: { status: 'healthy' },
+    })
+    const extensionEffective = await extensionView()
+    expect(extensionEffective).toMatchObject({
+      id: featureId,
+      status: 'on',
+      extension: { status: 'healthy' },
+    })
+    expect(extensionEffective.reason).toBeUndefined()
+
+    const otherId = `ext-${randomBytes(4).toString('hex')}`
+    const otherCredential = await createCredential(otherId, ['workers:read'])
+    const otherAuth = extensionAuth(otherCredential.token)
+    expect(
+      (await call('POST', '/api/internal/extensions/register', registration(otherId), otherAuth))
+        .status
+    ).toBe(200)
+    const ownList = await call('GET', '/api/internal/extensions/features', undefined, auth)
+    expect(ownList.status).toBe(200)
+    expect(ownList.body.data.features.map((entry: any) => entry.id)).toEqual([featureId])
+    const otherList = await call('GET', '/api/internal/extensions/features', undefined, otherAuth)
+    expect(otherList.status).toBe(200)
+    expect(otherList.body.data.features.map((entry: any) => entry.id)).toEqual([
+      `ext.${otherId}.lifecycle`,
+    ])
+    expect((await call('GET', '/api/internal/extensions/features')).status).toBe(401)
+    await call('DELETE', `/api/v1/system/extensions/${otherId}`)
+
+    await call(
+      'POST',
+      '/api/internal/extensions/heartbeat',
+      { status: 'degraded', statusReason: 'one replica is behind' },
+      auth
+    )
+    expect(await extensionView()).toMatchObject({
+      id: featureId,
+      status: 'on',
+      extension: { status: 'degraded', statusReason: 'one replica is behind' },
+    })
+
+    await call(
+      'POST',
+      '/api/internal/extensions/heartbeat',
+      { status: 'unhealthy', statusReason: 'probe failed' },
+      auth
+    )
+    expect(await ownerView()).toMatchObject({
+      status: 'unavailable',
+      reason: { code: 'extension_missing' },
+      extension: { status: 'unhealthy', statusReason: 'probe failed' },
+    })
+    expect(await extensionView()).toMatchObject({
+      status: 'unavailable',
+      reason: { code: 'extension_missing' },
+    })
+
+    await call(
+      'POST',
+      '/api/internal/extensions/heartbeat',
+      { status: 'healthy', statusReason: null },
+      auth
+    )
+    expect((await extensionView()).status).toBe('on')
+
+    const deregistered = await call('DELETE', `/api/v1/system/extensions/${extensionId}`)
+    expect(deregistered.status).toBe(200)
+    expect(await ownerView()).toBeUndefined()
+    const stored = await pool.query('select * from plane_feature_overrides where feature_id=$1', [
+      featureId,
+    ])
+    expect(stored.rowCount).toBe(1)
+
+    const replacement = await createCredential(extensionId, ['workers:read'])
+    const replacementAuth = extensionAuth(replacement.token)
+    expect(
+      (
+        await call(
+          'POST',
+          '/api/internal/extensions/register',
+          registration(extensionId),
+          replacementAuth
+        )
+      ).status
+    ).toBe(200)
+    expect(await ownerView()).toMatchObject({
+      id: featureId,
+      status: 'unavailable',
+      overridden: true,
+      reason: { code: 'extension_missing' },
+    })
+    await call(
+      'POST',
+      '/api/internal/extensions/heartbeat',
+      { status: 'healthy', statusReason: null },
+      replacementAuth
+    )
+    expect(await ownerView()).toMatchObject({
+      id: featureId,
+      status: 'on',
+      overridden: true,
+      extension: { status: 'healthy' },
+    })
+
+    await call('DELETE', `/api/v1/system/extensions/${extensionId}`)
   })
 })

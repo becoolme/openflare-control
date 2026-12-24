@@ -19,8 +19,8 @@ useDirtyGuard(dirty)
 const revision = ref('')
 const confirmReloadOpen = ref(false)
 const pending = ref(false)
-const error = ref('')
-const conflict = ref('')
+const error = ref<unknown>(null)
+const conflict = ref<unknown>(null)
 const saved = ref(false)
 const path = computed(
   () =>
@@ -36,8 +36,8 @@ let generation = 0
 async function request(write = false) {
   const seq = ++generation
   pending.value = true
-  error.value = ''
-  if (!write) conflict.value = ''
+  error.value = null
+  if (!write) conflict.value = null
   saved.value = false
   try {
     const result = await consoleApi<{ revision: string; variables: GitBuildVariable[] }>(
@@ -55,7 +55,7 @@ async function request(write = false) {
     savedVariables.value = result.variables.map((v) => ({ ...v }))
     revision.value = result.revision
     saved.value = write
-    conflict.value = ''
+    conflict.value = null
     if (write) emit('saved')
   } catch (e) {
     if (seq !== generation) return
@@ -72,18 +72,24 @@ async function request(write = false) {
         )
         if (seq !== generation) return
         revision.value = typeof latest?.revision === 'string' ? latest.revision : ''
-        conflict.value = t(
-          revision.value ? 'gitBuild.conflictKeptEdits' : 'gitBuild.conflictRefreshFailed',
-          { message }
-        )
+        conflict.value = {
+          message: t(
+            revision.value ? 'gitBuild.conflictKeptEdits' : 'gitBuild.conflictRefreshFailed',
+            { message }
+          ),
+          status: e.status,
+        }
       } catch {
         if (seq !== generation) return
         revision.value = ''
-        conflict.value = t('gitBuild.conflictRefreshFailed', { message })
+        conflict.value = {
+          message: t('gitBuild.conflictRefreshFailed', { message }),
+          status: e.status,
+        }
       }
       return
     }
-    error.value = message
+    error.value = e
   } finally {
     if (seq === generation) pending.value = false
   }
@@ -137,11 +143,11 @@ watch(
           @update:model-value="saved = false"
       /></fieldset>
       <div class="gbs-foot">
-        <span v-if="conflict" role="alert" data-test="git-build-conflict">{{ conflict }}</span><span
-          v-else-if="error"
-          role="alert"
-          >{{ error }}</span
-        ><span v-else-if="saved" class="pnl-note" role="status">{{
+        <div v-if="conflict" data-test="git-build-conflict">
+          <UiErrorInline :error="conflict" />
+        </div>
+        <UiErrorInline v-else-if="error" :error="error" :retry="reload" />
+        <span v-else-if="saved" class="pnl-note" role="status">{{
           t('gitBuild.savedForNewBuilds')
         }}</span>
         <div class="pnl-acts">

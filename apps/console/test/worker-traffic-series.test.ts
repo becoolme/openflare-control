@@ -96,7 +96,7 @@ describe('WorkerTrafficSeries', () => {
     useI18n().setLocale('zh-CN')
     await flushPromises()
     expect(wrapper.text()).toContain(translate('zh-CN', 'workerTraffic.start'))
-    expect(wrapper.text()).toContain('150 毫秒')
+    expect(wrapper.text()).toContain('150 \u6beb\u79d2')
     useI18n().setLocale('en')
   })
 })

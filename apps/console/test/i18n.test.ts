@@ -49,11 +49,11 @@ describe('console locale catalogs', () => {
 
   it('composes message-order-sensitive sentences in one catalog entry', () => {
     expect(translate('zh-CN', 'gitBuild.conflictKeptEdits', { message: 'M' })).toMatch(/^M/)
-    expect(translate('zh-CN', 'queueDetail.pull.leasedTimed', { timeout: '90 秒' })).toContain(
-      '90 秒'
+    expect(translate('zh-CN', 'queueDetail.pull.leasedTimed', { timeout: '90 \u79d2' })).toContain(
+      '90 \u79d2'
     )
     expect(translate('zh-CN', 'r2Objects.delete.counting', { folder: 'docs/' })).toBe(
-      '正在统计 docs/ 下的对象…'
+      '\u6b63\u5728\u7edf\u8ba1 docs/ \u4e0b\u7684\u5bf9\u8c61\u2026'
     )
     expect(en['edge.loading']).toBe('Loading…')
   })

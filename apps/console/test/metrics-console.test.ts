@@ -7,6 +7,8 @@ import MetricAlertBanner from '~/components/MetricAlertBanner.vue'
 import MetricChart from '~/components/MetricChart.vue'
 import MetricRangePicker from '~/components/MetricRangePicker.vue'
 import NavIcon from '~/components/ui/NavIcon.vue'
+import UiErrorState from '~/components/ui/ErrorState.vue'
+import UiErrorInline from '~/components/ui/ErrorInline.vue'
 import HostsPage from '~/pages/hosts.vue'
 import ContainerMetricsPage from '~/pages/apps/[name]/metrics.vue'
 import { NAV_FOOTER, NAV_GROUPS, NAV_SETTINGS } from '~/utils/nav'
@@ -18,7 +20,9 @@ import { alertValue, sinceLabel } from '~/utils/metricAlerts'
 enableAutoUnmount(afterEach)
 
 // The page tests read what the real chart draws.
-const global = { components: { MetricChart, MetricRangePicker } }
+const global = {
+  components: { MetricChart, MetricRangePicker, UiErrorState, UiErrorInline },
+}
 
 vi.stubGlobal('computed', computed)
 vi.stubGlobal('ref', ref)
