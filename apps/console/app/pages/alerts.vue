@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 /** User-defined metric alert rules plus the firing/resolved alert state.
  *  Team rules (container/tenant buckets) are written by team deployers;
  *  platform-global rules need the master admin token. Rules evaluate on the
@@ -42,7 +43,7 @@ onMounted(() => {
 })
 
 const action = useAction()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const translate = t
 const removingRule = ref<AlertRule | null>(null)
 const {
@@ -449,7 +450,7 @@ const matchText = (rule: AlertRule) =>
             </td>
             <td class="sm mono subj">{{ a.subject }}</td>
             <td class="sm mono" style="white-space: nowrap">{{ alertValue(a) || '—' }}</td>
-            <td class="al-sub" style="white-space: nowrap" :title="new Date(a.startedAt).toLocaleString(locale)">{{ sinceLabel(a.startedAt) }}</td>
+            <td class="al-sub" style="white-space: nowrap" :title="formatDate(a.startedAt)">{{ sinceLabel(a.startedAt) }}</td>
           </tr>
         </tbody>
       </table>

@@ -443,6 +443,7 @@ export function makeExecMock(
     dockerRuntimes = '{"runsc":{},"runc":{}}',
     initiallyMissingImages = [],
     schemaChanges = [],
+    schemaCompareError = null,
     stampedComposeImages = false,
     // Optional observer invoked before every mocked command, e.g. to inspect
     // the env file exactly when compose is about to recreate services.
@@ -606,6 +607,7 @@ export function makeExecMock(
       if (args.includes('cat-file')) return { stdout: '', stderr: '' }
       if (args.includes('show')) return { stdout: requirements ?? '', stderr: '' }
       if (args.includes('diff')) {
+        if (schemaCompareError) throw new Error(schemaCompareError)
         return {
           stdout: schemaChanges.length ? `${schemaChanges.join('\n')}\n` : '',
           stderr: '',

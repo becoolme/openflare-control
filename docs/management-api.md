@@ -868,6 +868,8 @@ The approval is only as live as the principal that granted it. A code approved t
 | GET    | `/api/v1/cells/{cellId}/render-inputs` | vars/secret values for the cell (management view)                                                     |
 | DELETE | `/api/v1/cells/{cellId}`               | delete the cell and all cell-scoped rows                                                              |
 
+`GET /api/v1/cells` and `GET /api/v1/cells/{cellId}` include `enrolledAt` (ISO 8601), the time the cell first enrolled. For cells that already existed when the column was introduced, the backfill is approximate: it uses the earliest available evidence (the cell token, the first publication, or upgrade time).
+
 `GET /api/v1/cells` and `GET /api/v1/cells/{cellId}` include `lastPollAt`, the
 ISO 8601 time of the cell controller's last successful authenticated desired
 state poll (`GET /api/internal/clusters/{cellId}/of/desired`, counting both
