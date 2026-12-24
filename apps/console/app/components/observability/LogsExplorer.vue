@@ -1017,10 +1017,10 @@ const timelineMetaOf = (row: LogRow) => {
                     >{{ row.status ?? row.outcome ?? t('logsExplorer.running') }}</UiBadge
                   ></td
                 >
-                <td class="mono"
-                  >{{ formatDuration(row.cpuMs) }} / {{ formatDuration(row.wallMs) }}</td
-                >
-                ><td class="mono">{{ row.logCount }}</td>
+                <td class="mono">
+                  {{ formatDuration(row.cpuMs) }} / {{ formatDuration(row.wallMs) }}
+                </td>
+                <td class="mono">{{ row.logCount }}</td>
               </tr>
               <UiSkeletonRows v-if="pending && !invocations.length" :cols="7" :rows="8" />
               <tr v-else-if="!invocations.length"
@@ -1149,7 +1149,6 @@ const timelineMetaOf = (row: LogRow) => {
           <div v-if="summary.cpu != null" class="inv-kv"
             ><dt>{{ t('logsExplorer.fields.cpu') }}</dt
             ><dd class="mono">{{ formatDuration(summary.cpu) }}</dd></div
-          >
           >
           <div v-if="summary.version" class="inv-kv"
             ><dt>{{ t('logsExplorer.fields.version') }}</dt
