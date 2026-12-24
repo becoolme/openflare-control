@@ -1769,7 +1769,7 @@ export interface WorkerDetail {
 interface WorkerDetailState {
   detail: WorkerDetail | null
   pending: boolean
-  error: string | null
+  error: unknown
   notFound: boolean
   /** Generation within this cell/worker scope; stale same-scope reads never commit. */
   seq: number
@@ -1855,7 +1855,7 @@ export function useWorkerDetail(name: Ref<string>) {
       commit({
         detail: null,
         notFound: e instanceof ConsoleApiError && e.status === 404,
-        error: e instanceof Error ? e.message : String(e),
+        error: e,
         pending: false,
       })
     }

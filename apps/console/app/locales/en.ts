@@ -91,6 +91,93 @@ export const en = {
   'consoleApi.containerAmbiguousTeam':
     'Multiple teams have this container. Select it from Containers.',
   'consoleApi.containerInvalidTeam': 'Invalid container team.',
+  'errorState.generic': 'Something went wrong. Try again.',
+  'errorState.network': 'Network error — check your connection and try again.',
+  'errorState.signInAgain': 'Your session has ended. Sign in again.',
+  'errorState.forbidden': 'You do not have permission to do this.',
+  'errorState.notFound':
+    'This item could not be found. It may have been removed — reload to check.',
+  'errorState.conflict': 'Someone else changed this. Reload to see the latest state.',
+  'errorState.timeout': 'The request timed out. Try again.',
+  'errorState.rateLimited': 'Too many requests. Wait a moment and try again.',
+  'errorState.server': 'The server had a problem. Try again shortly.',
+  'errorState.requestFailed': 'The request failed. Check the details and try again.',
+  'errorState.copyDetails': 'Copy error details',
+  'errorState.code.featureUnavailable':
+    'This feature is unavailable on the current host. Check host capabilities or choose another cell.',
+  'errorState.code.featureDisabled':
+    'This feature is turned off. An administrator can enable it under Features.',
+  'errorState.code.featureConflict':
+    'The feature state changed elsewhere. Reload before applying your change.',
+  'errorState.code.cellCapabilityMissing':
+    'The selected cell does not support this operation. Choose another cell or update the cell.',
+  'errorState.code.cellDraining':
+    'The selected cell is draining and does not accept new work. Choose another cell.',
+  'errorState.code.workerConflict':
+    'A Worker with this name already exists in this team. Choose another name.',
+  'errorState.code.hostnameTaken':
+    'This hostname is already assigned to another Worker. Choose a different hostname.',
+  'errorState.code.containerExists':
+    'A container with this name already exists in this team. Choose another name.',
+  'errorState.code.buildContextTooLarge':
+    'The build upload is too large. Reduce the upload size and try again.',
+  'errorState.code.buildArgSecretCollision':
+    'A build variable name collides with a secret. Rename one of them and try again.',
+  'errorState.code.imageBuildsDisabled':
+    'Image builds are disabled on this installation. Use a prebuilt image or upload source instead.',
+  'errorState.code.composeRevisionMismatch':
+    'Someone else changed this compose stack. Reload before saving.',
+  'errorState.code.gitBindingNotFound':
+    'No Git repository is connected to this workload. Connect one first.',
+  'errorState.code.gitBindingDisabled':
+    'This Git binding is disabled. Enable it before redeploying.',
+  'errorState.code.gitRepositoryBound': 'This repository is already bound to another workload.',
+  'errorState.code.gitInstallationNotOwned':
+    'This Git installation belongs to another account. Choose an installation you manage.',
+  'errorState.code.githubInstallationCredentialConflict':
+    'This GitHub installation is already connected with different credentials. Review it in Settings before retrying.',
+  'errorState.code.consoleInsecureOrigin':
+    'Open the console over HTTPS or localhost to use this security feature.',
+  'errorState.code.passkeysUnavailable':
+    'Passkeys are unavailable because the console origin is not configured for them.',
+  'errorState.code.passwordWeak':
+    'That password does not meet the password policy. Choose a stronger password.',
+  'errorState.code.passwordResetInvalid':
+    'This password reset link is invalid or expired. Request a new one.',
+  'errorState.code.signInFailed':
+    'The login name or password is incorrect. Check them and try again.',
+  'errorState.code.secondFactorRequired': 'Finish two-factor verification to continue.',
+  'errorState.code.secondFactorInvalid': 'That verification code is not valid. Try again.',
+  'errorState.code.stepUpRequired': "Confirm it's you to continue.",
+  'errorState.code.stepUpCancelled': 'Confirmation was cancelled. Nothing was changed.',
+  'errorState.code.userExists': 'A user with this login already exists.',
+  'errorState.code.userEmailTaken': 'An account already uses this email address.',
+  'errorState.code.teamExists': 'A team with this ID already exists. Choose another ID.',
+  'errorState.code.lastOwner':
+    'The installation must keep at least one enabled owner. Add another owner before changing this one.',
+  'errorState.code.teamLastOwner':
+    'A team must keep at least one owner. Make another member an owner first.',
+  'errorState.code.rateLimited': 'Too many requests. Wait a moment and try again.',
+  'errorState.code.d1OpsPending':
+    'Previous database operations are still running. Wait for them to finish and retry.',
+  'errorState.code.d1WriterFenced':
+    'This database is fenced while it is restored or moved. Reload and check its state before retrying.',
+  'errorState.code.volumeBackupBusy':
+    'A backup is already running for this volume. Wait for it to finish.',
+  'errorState.code.containerMigrationUnavailable':
+    'Container migration is unavailable for this app. Check the source and target cell.',
+  'errorState.code.setupClosed': 'Setup is already complete. Sign in instead.',
+  'errorState.code.setupTokenInvalid':
+    'The setup token is missing or invalid. Check the installation output for the current token.',
+  'errorState.code.inviteInvalid': 'This invitation is invalid or expired.',
+  'errorState.code.inviteEmailMismatch':
+    'Sign in with the email address this invitation was sent to.',
+  'errorState.code.workerEnvNameConflict':
+    'An environment variable or secret with this name already exists. Choose another name.',
+  'errorState.code.workerVarsRevisionConflict':
+    'Someone else changed this Worker environment. Reload before saving.',
+  'errorState.code.reauthRequired': 'Confirm your identity again to continue.',
+  'errorState.code.reauthFailed': 'Your current password or credential did not match. Try again.',
   'deployments.rolloutStatus': 'Rollout status',
   'locale.label': 'Language',
   'locale.en': 'English',

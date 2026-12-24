@@ -1,0 +1,162 @@
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
+import ErrorState from '~/components/ui/ErrorState.vue'
+import ErrorInline from '~/components/ui/ErrorInline.vue'
+import { ConsoleApiError } from '~/composables/useConsoleApi'
+import { useI18n } from '~/composables/useI18n'
+import {
+  CONSOLE_ERROR_CODE_KEYS,
+  consoleErrorDetailText,
+  consoleErrorSummaryKey,
+  normalizeConsoleError,
+} from '~/utils/consoleError'
+
+enableAutoUnmount(afterEach)
+
+describe('console error description', () => {
+  it('maps HTTP statuses to localized actionable summaries', () => {
+    expect(consoleErrorSummaryKey(normalizeConsoleError(new ConsoleApiError(0, 'offline'))!)).toBe(
+      'errorState.network'
+    )
+    expect(consoleErrorSummaryKey(normalizeConsoleError(new ConsoleApiError(401, 'no'))!)).toBe(
+      'errorState.signInAgain'
+    )
+    expect(consoleErrorSummaryKey(normalizeConsoleError(new ConsoleApiError(403, 'no'))!)).toBe(
+      'errorState.forbidden'
+    )
+    expect(consoleErrorSummaryKey(normalizeConsoleError(new ConsoleApiError(404, 'no'))!)).toBe(
+      'errorState.notFound'
+    )
+    expect(consoleErrorSummaryKey(normalizeConsoleError(new ConsoleApiError(409, 'no'))!)).toBe(
+      'errorState.conflict'
+    )
+    expect(consoleErrorSummaryKey(normalizeConsoleError(new ConsoleApiError(412, 'no'))!)).toBe(
+      'errorState.conflict'
+    )
+    expect(consoleErrorSummaryKey(normalizeConsoleError(new ConsoleApiError(502, 'no'))!)).toBe(
+      'errorState.server'
+    )
+  })
+
+  it('prefers a known server error code over the status fallback', () => {
+    const failure = new ConsoleApiError(409, 'Cell edge-1 is draining', 'OF_CELL_DRAINING')
+    const info = normalizeConsoleError(failure)!
+    expect(info.rawMessage).toBe('Cell edge-1 is draining')
+    expect(consoleErrorSummaryKey(info)).toBe('errorState.code.cellDraining')
+  })
+
+  it('resolves every mapped code key in all locale catalogs', () => {
+    const { setLocale, t } = useI18n()
+    for (const locale of ['en', 'zh-CN', 'zh-TW'] as const) {
+      setLocale(locale)
+      for (const [code, key] of Object.entries(CONSOLE_ERROR_CODE_KEYS)) {
+        expect(t(key), `${locale} ${code}`).not.toBe(key)
+      }
+    }
+    setLocale('en')
+  })
+
+  it('keeps raw message, errorId and code in the copyable detail text', () => {
+    const failure = new ConsoleApiError(
+      500,
+      'database connection refused',
+      'OF_CONFLICT',
+      'err_123'
+    )
+    const text = consoleErrorDetailText(normalizeConsoleError(failure)!)
+    expect(text).toContain('database connection refused')
+    expect(text).toContain('errorId: err_123')
+    expect(text).toContain('code: OF_CONFLICT')
+    expect(text).toContain('status: 500')
+    expect(text).not.toContain('(errorId:')
+  })
+
+  it('accepts ActionErrorInfo-shaped objects and plain strings', () => {
+    const info = normalizeConsoleError({
+      message: 'Worker already exists',
+      status: 409,
+      code: 'OF_WORKER_CONFLICT',
+      errorId: 'err_9',
+    })!
+    expect(consoleErrorSummaryKey(info)).toBe('errorState.code.workerConflict')
+    expect(consoleErrorDetailText(info)).toContain('errorId: err_9')
+    expect(normalizeConsoleError('plain failure')?.rawMessage).toBe('plain failure')
+  })
+})
+
+describe('UiErrorState', () => {
+  const writeText = vi.fn()
+
+  beforeEach(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+    writeText.mockReset()
+    writeText.mockResolvedValue(undefined)
+    useI18n().setLocale('en')
+  })
+
+  afterEach(() => {
+    useI18n().setLocale('en')
+  })
+
+  it('shows a localized summary with Details and calls retry', async () => {
+    const retry = vi.fn()
+    const wrapper = mount(ErrorState, {
+      props: {
+        error: new ConsoleApiError(409, 'row revision 3 does not match', 'OF_CONFLICT', 'err_1'),
+        retry,
+      },
+    })
+    expect(wrapper.text()).toContain('Someone else changed this. Reload')
+    const details = wrapper.get('details')
+    expect(details.find('summary').text()).toBe('Details')
+    expect(details.get('pre').text()).toContain('row revision 3 does not match')
+    expect(details.get('pre').text()).toContain('errorId: err_1')
+
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text() === 'Retry')!
+      .trigger('click')
+    expect(retry).toHaveBeenCalledTimes(1)
+  })
+
+  it('localizes the summary and copies the raw details from the disclosure', async () => {
+    useI18n().setLocale('zh-CN')
+    const wrapper = mount(ErrorState, {
+      props: {
+        error: new ConsoleApiError(409, '版本冲突', 'OF_FEATURE_CONFLICT', 'err_cn'),
+      },
+    })
+    expect(wrapper.text()).toContain('功能状态已在别处更改')
+    await wrapper.get('[data-error-copy]').trigger('click')
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('版本冲突'))
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('errorId: err_cn'))
+    expect(wrapper.get('[data-error-copy]').text()).toBe('已复制')
+  })
+
+  it('shows a plain message directly instead of hiding it behind Details', () => {
+    const wrapper = mount(ErrorState, { props: { error: 'Name is required.' } })
+    expect(wrapper.text()).toContain('Name is required.')
+    expect(wrapper.find('details').exists()).toBe(false)
+  })
+
+  it('renders the inline variant without a banner and retries', async () => {
+    const retry = vi.fn()
+    const wrapper = mount(ErrorInline, {
+      props: { error: new ConsoleApiError(403, 'nope'), retry },
+    })
+    expect(wrapper.classes()).toContain('error-state-inline')
+    expect(wrapper.classes()).not.toContain('bn')
+    expect(wrapper.text()).toContain('You do not have permission')
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text() === 'Retry')!
+      .trigger('click')
+    await nextTick()
+    expect(retry).toHaveBeenCalledTimes(1)
+  })
+})

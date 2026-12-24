@@ -35,7 +35,7 @@ const { data, pending, error, refresh } = useAsyncData(
 
 const CREATE_NEW = '__create_new__'
 const projects = ref<ProjectInfo[]>([])
-const projectsError = ref<string | null>(null)
+const projectsError = ref<unknown>(null)
 const projectsPending = ref(false)
 async function loadProjects() {
   projectsPending.value = true
@@ -45,7 +45,7 @@ async function loadProjects() {
     projects.value = result.projects ?? []
     return true
   } catch (loadError) {
-    projectsError.value = loadError instanceof Error ? loadError.message : String(loadError)
+    projectsError.value = loadError
     return false
   } finally {
     projectsPending.value = false
@@ -233,17 +233,12 @@ const diff = computed(() => {
         }}</UiButton></div
       ></header
     >
-    <p v-if="error || action.error.value || projectsError" role="alert"
-      >{{ error?.message || projectsError || action.error.value }}
-      <UiButton
-        v-if="error"
-        variant="secondary"
-        size="sm"
-        style="margin-left: 10px"
-        @click="refresh()"
-        >{{ t('common.retry') }}</UiButton
-      ></p
-    >
+    <UiErrorState v-if="error" :error="error" :retry="refresh" />
+    <UiErrorInline v-else-if="projectsError" :error="projectsError" />
+    <UiErrorInline
+      v-else-if="action.error.value"
+      :error="action.errorDetail?.value ?? action.error.value"
+    />
     <form v-if="editing" class="pnl-form control-row" @submit.prevent="save()">
       <label class="control-field"
         >{{ t('workerEnvironments.project') }}
@@ -347,13 +342,10 @@ const diff = computed(() => {
             })
           }}
         </p>
-        <p
+        <UiErrorInline
           v-if="action.error.value"
-          role="alert"
-          style="color: var(--err); font-size: 13px; margin: 0"
-        >
-          {{ action.error.value }}
-        </p>
+          :error="action.errorDetail?.value ?? action.error.value"
+        />
         <div class="dlg-acts">
           <UiButton
             variant="secondary"

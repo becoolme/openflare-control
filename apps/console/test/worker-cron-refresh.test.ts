@@ -3,6 +3,8 @@ import { computed, defineComponent, h, onBeforeUnmount, onMounted, reactive, ref
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import CronPage from '~/pages/workers/[name]/cron.vue'
 import { workerPath } from '~/utils/workerPath'
+import UiErrorInline from '~/components/ui/ErrorInline.vue'
+import UiErrorState from '~/components/ui/ErrorState.vue'
 
 const ButtonStub = defineComponent({
   props: {
@@ -25,7 +27,13 @@ const LinkStub = defineComponent({
     return () => h('a', {}, slots.default?.())
   },
 })
-const stubs = { UiButton: ButtonStub, UiBadge: BadgeStub, NuxtLink: LinkStub }
+const stubs = {
+  UiButton: ButtonStub,
+  UiBadge: BadgeStub,
+  NuxtLink: LinkStub,
+  UiErrorInline,
+  UiErrorState,
+}
 
 function buttonWith(wrapper: ReturnType<typeof mount>, text: string) {
   return wrapper.findAll('button').find((b) => b.text().includes(text))

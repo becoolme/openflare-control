@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GitBuildSettings from '~/components/GitBuildSettings.vue'
 import GitBuildVariables from '~/components/GitBuildVariables.vue'
 import UiButton from '~/components/ui/Button.vue'
+import UiErrorState from '~/components/ui/ErrorState.vue'
+import UiErrorInline from '~/components/ui/ErrorInline.vue'
 import { ConsoleApiError, type GitBuildVariable } from '~/composables/useConsoleApi'
 
 const PATH = '/api/v1/cells/cell-1/teams/team-1/workers/api/git-deploy/build-environment'
@@ -19,7 +21,7 @@ function mountSettings(expand = false) {
   return mount(GitBuildSettings, {
     props: { cell: 'cell-1', team: 'team-1', worker: 'api', expand },
     global: {
-      components: { UiButton, GitBuildVariables },
+      components: { UiButton, UiErrorState, UiErrorInline, GitBuildVariables },
       stubs: { UiIcon: true, teleport: true },
     },
   })

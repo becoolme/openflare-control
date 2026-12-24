@@ -36,7 +36,7 @@ const filters = reactive<AuditFilters>({
 const events = ref<AuditEvent[]>([])
 const nextCursor = ref<string | null>(null)
 const pending = ref(false)
-const error = ref<string | null>(null)
+const error = ref<unknown>(null)
 const expanded = ref<string | null>(null)
 
 let loadSeq = 0
@@ -53,7 +53,7 @@ async function load(append = false) {
     events.value = append ? [...events.value, ...page.events] : page.events
     nextCursor.value = page.nextCursor
   } catch (e) {
-    if (seq === loadSeq) error.value = e instanceof Error ? e.message : String(e)
+    if (seq === loadSeq) error.value = e
   } finally {
     if (seq === loadSeq) pending.value = false
   }
@@ -69,18 +69,20 @@ const exportHref = (format: 'csv' | 'json') =>
 
 // Reading the audit log is a step-up action: a plain download link cannot
 // carry the confirmation, so the export goes through stepUpDownload.
-const exportError = ref<string | null>(null)
+const exportError = ref<unknown>(null)
 const exportPending = ref(false)
+const exportFormat = ref<'csv' | 'json' | null>(null)
 async function exportAudit(format: 'csv' | 'json') {
   if (exportPending.value) return
   exportPending.value = true
   exportError.value = null
+  exportFormat.value = format
   try {
     await stepUpDownload(exportHref(format), `audit-events.${format}`)
   } catch (e) {
     // Kept separate from the list error so a failed export never hides the
     // events already on screen.
-    exportError.value = e instanceof Error ? e.message : String(e)
+    exportError.value = e
   } finally {
     exportPending.value = false
   }
@@ -107,7 +109,11 @@ onMounted(() => load())
         <UiButton size="sm" data-export="json" :disabled="exportPending" @click="exportAudit('json')">{{ t('audit.exportJson') }}</UiButton>
       </div>
     </div>
-    <p v-if="exportError" role="alert" style="color: var(--err); margin: 0">{{ t('audit.exportFailed', { error: exportError }) }}</p>
+    <UiErrorInline
+      v-if="exportError"
+      :error="exportError"
+      :retry="exportFormat ? () => exportAudit(exportFormat!) : undefined"
+    />
 
     <section class="card pnl">
       <form class="pnl-form pnl-grid audit-filters" @submit.prevent="load()">
@@ -146,7 +152,11 @@ onMounted(() => load())
           <UiSkeletonRows :cols="7" />
         </tbody>
         <tbody v-else-if="events.length === 0">
-          <tr v-if="error"><td colspan="7" role="alert" style="padding: 18px; color: var(--err)">{{ error }}</td></tr>
+          <tr v-if="error">
+            <td colspan="7" style="padding: 12px 14px">
+              <UiErrorState :error="error" :retry="() => load()" />
+            </td>
+          </tr>
           <tr v-else>
             <td colspan="7" class="muted" style="padding: 18px">{{ t('audit.empty') }}</td>
           </tr>
@@ -180,7 +190,11 @@ onMounted(() => load())
           </tbody>
         </template>
         <tbody v-if="error && events.length">
-          <tr><td colspan="7" role="alert" style="padding: 18px; color: var(--err)">{{ error }}</td></tr>
+          <tr>
+            <td colspan="7" style="padding: 12px 14px">
+              <UiErrorState :error="error" :retry="() => load(true)" />
+            </td>
+          </tr>
         </tbody>
       </table>
     </section>

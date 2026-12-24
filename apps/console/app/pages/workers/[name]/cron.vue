@@ -39,9 +39,9 @@ function logsLink(expression?: string) {
 const nextRun = ref<Record<string, string | null>>({})
 /* Per-expression preview failures, kept apart from a genuine "no upcoming
  * run" (null) so a failed lookup reads as unknown, not as no schedule. */
-const nextRunError = ref<Record<string, string>>({})
+const nextRunError = ref<Record<string, unknown>>({})
 const lastRun = ref<Record<string, LastRun>>({})
-const loadError = ref('')
+const loadError = ref<unknown>(null)
 /* Until a lookup answers, "never" and "—" would be claims we cannot make. */
 const nextRunPending = ref(false)
 const lastRunPending = ref(false)
@@ -52,14 +52,14 @@ async function loadNext(list: Trigger[]) {
   const seq = ++nextRunSeq
   nextRunPending.value = true
   const out: Record<string, string | null> = {}
-  const errors: Record<string, string> = {}
+  const errors: Record<string, unknown> = {}
   await Promise.all([...new Set(list.map((t) => t.expression))].map(async (expression) => {
     try {
       const { times } = await consoleApi<{ times: string[] }>('/api/v1/cron/preview?expression=' + encodeURIComponent(expression))
       out[expression] = times[0] ?? null
     } catch (e) {
       out[expression] = null
-      errors[expression] = e instanceof Error ? e.message : String(e)
+      errors[expression] = e
     }
   }))
   if (seq !== nextRunSeq) return
@@ -86,9 +86,9 @@ async function loadLast() {
       if (expression && !out[expression]) out[expression] = { at: r.tsMs, outcome: r.outcome }
     }
     lastRun.value = out
-    loadError.value = ''
+    loadError.value = null
   } catch (e) {
-    if (seq === lastRunSeq) loadError.value = e instanceof Error ? e.message : String(e)
+    if (seq === lastRunSeq) loadError.value = e
   } finally {
     if (seq === lastRunSeq) lastRunPending.value = false
   }
@@ -242,7 +242,7 @@ async function runAdhoc() {
             <td class="mono sm">{{ trig.scheduleId }}</td>
             <td class="mono sm">{{ trig.expression }}</td>
             <td class="mono sm">
-              <template v-if="nextRunError[trig.expression]"><span :title="nextRunError[trig.expression]">{{ t('worker.cron.nextRunUnknown') }}</span><UiButton variant="secondary" size="sm" style="margin-left: 8px" @click="loadNext(triggers)">{{ t('common.retry') }}</UiButton></template>
+              <UiErrorInline v-if="nextRunError[trig.expression]" :error="nextRunError[trig.expression]" :retry="() => loadNext(triggers)" />
               <UiSkeleton v-else-if="nextRunPending && !(trig.expression in nextRun)" width="120px" />
               <template v-else>{{ fmt(nextRun[trig.expression]) }}</template>
             </td>
@@ -299,7 +299,9 @@ async function runAdhoc() {
         <NuxtLink v-if="runs['adhoc']!.phase === 'done'" :to="logsLink()" class="lnk">{{ t('worker.cron.viewInLogsLink') }}</NuxtLink>
       </div>
     </div>
-    <div v-if="loadError" role="status" class="sm cron-status-text" style="padding: 8px 16px; color: var(--err)">{{ t('worker.cron.loadError', { error: loadError }) }}</div>
+    <div v-if="loadError" class="sm cron-status-text" style="padding: 8px 16px">
+      <UiErrorState :error="loadError" :retry="loadLast" />
+    </div>
   </section>
 </template>
 

@@ -105,12 +105,11 @@ async function save() {
       <span v-if="dirty" class="muted" role="status">{{ t('runtimeSettings.saveOrDiscard') }}</span>
     </div>
     <UiSkeleton v-if="!selected && !action.error.value" :lines="4" />
-    <div v-if="action.error.value" role="alert"
-      >{{ action.error.value }}
-      <UiButton variant="secondary" size="sm" @click="load">{{
-        t('runtimeSettings.reload')
-      }}</UiButton></div
-    >
+    <UiErrorState
+      v-if="action.error.value"
+      :error="action.errorDetail?.value ?? action.error.value"
+      :retry="load"
+    />
     <form v-if="selected" @submit.prevent="save">
       <fieldset :disabled="action.pending.value">
         <label v-for="f in selected.fields" :key="active + f.key">

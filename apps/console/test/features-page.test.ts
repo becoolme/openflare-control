@@ -6,6 +6,8 @@ import UiBadge from '~/components/ui/Badge.vue'
 import UiButton from '~/components/ui/Button.vue'
 import UiSkeleton from '~/components/ui/Skeleton.vue'
 import UiSwitch from '~/components/ui/Switch.vue'
+import UiErrorState from '~/components/ui/ErrorState.vue'
+import UiErrorInline from '~/components/ui/ErrorInline.vue'
 import { useConsoleAuth } from '~/composables/useConsoleAuth'
 import { en } from '~/locales/en'
 import { zhCN } from '~/locales/zh-CN'
@@ -116,7 +118,7 @@ function installApi(rows: FeatureRow[] = [mcpOn(), browserUnavailable()]) {
 async function mountPage() {
   const wrapper = mount(FeaturesPage, {
     global: {
-      components: { UiBadge, UiButton, UiSkeleton, UiSwitch },
+      components: { UiBadge, UiButton, UiSkeleton, UiSwitch, UiErrorState, UiErrorInline },
       stubs: { teleport: true },
     },
   })

@@ -2,7 +2,7 @@
 import { useI18n } from '~/composables/useI18n'
 const props = defineProps<{ cell: string; revision: number | null }>()
 const status = ref('')
-const error = ref('')
+const error = ref<unknown>(null)
 const checking = ref(false)
 const refreshKey = ref(0)
 const { t } = useI18n()
@@ -14,7 +14,7 @@ const STATUS_KEYS: Record<string, string> = {
   SUPERSEDED: 'configPublication.status.superseded',
 }
 const stateText = computed(() => {
-  if (error.value) return error.value
+  if (error.value) return t('configPublication.statusUnavailable')
   if (checking.value) return t('configPublication.checking')
   if (!status.value) return t('configPublication.status.unknown')
   const key = STATUS_KEYS[status.value]
@@ -30,7 +30,7 @@ watch(
       clearTimeout(timer)
     })
     status.value = ''
-    error.value = ''
+    error.value = null
     checking.value = revision !== null && !!cell
     if (revision === null || !cell) return
     async function read(attempt: number) {
@@ -46,7 +46,7 @@ watch(
       } catch (e) {
         if (!stopped) {
           checking.value = false
-          error.value = e instanceof Error ? e.message : t('configPublication.statusUnavailable')
+          error.value = e
         }
       }
     }
@@ -65,6 +65,7 @@ watch(
       <span class="cfgpub-txt">{{
         t('configPublication.revision', { revision, state: stateText })
       }}</span>
+      <UiErrorInline v-if="error" :error="error" />
       <div v-if="error || ['PENDING', 'PARTIAL'].includes(status)" class="pnl-acts">
         <UiButton variant="secondary" size="sm" @click="refreshKey++"
           ><UiIcon name="redo" :size="12" />{{ t('common.refresh') }}</UiButton
