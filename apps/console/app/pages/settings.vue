@@ -865,8 +865,8 @@ async function refreshStatus() {
       job.value = { ...summary, log: [] }
       maybeCelebrateUpdate(summary)
     }
-  } catch (error) {
-    loadError.value = error instanceof Error ? error.message : String(error)
+  } catch {
+    loadError.value = t('settings.updaterUnreachable')
   } finally {
     loading.value = false
   }

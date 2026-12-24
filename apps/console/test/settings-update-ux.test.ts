@@ -296,6 +296,31 @@ describe('platform update UX', () => {
     expect(cardText).toContain('up to date')
   })
 
+  it('explains an unreachable updater when status cannot be loaded', async () => {
+    mocks.status.mockRejectedValue(
+      Object.assign(new Error('updater container is down'), { code: 'UPDATER_UNAVAILABLE' })
+    )
+    const page = mountPage()
+    await flushPromises()
+
+    const text = page.text()
+    expect(text).toContain('The updater service cannot be reached')
+    expect(text).toContain('Check that the updater container is running')
+  })
+
+  it('tracks repeated failures locally with a partial update-state double', async () => {
+    vi.stubGlobal('useUpdateAvailable', () => ({ latest: ref<string | null>(null) }))
+    mocks.check.mockRejectedValue(
+      Object.assign(new Error('registry down'), { code: 'REGISTRY_UNAVAILABLE' })
+    )
+    const page = mountPage()
+    await flushPromises()
+    await page.get('[data-check-updates]').trigger('click')
+    await flushPromises()
+
+    expect(page.get('[data-platform-update]').text()).toContain('last check failed')
+  })
+
   it('names an unreachable updater service instead of blaming the registry', async () => {
     mocks.check.mockRejectedValue(
       Object.assign(new Error('updater service is unavailable'), { code: 'UPDATER_UNAVAILABLE' })
