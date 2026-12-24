@@ -343,10 +343,11 @@ async function confirmScheduleRun(trigger: Trigger) {
                   :disabled="runBusy(trig.scheduleId)"
                   :aria-label="t('worker.cron.confirmRunNowAria', { id: trig.scheduleId })"
                   data-test="confirm-cron-run"
+                  aria-describedby="cron-production-run-warning"
                   @click="confirmScheduleRun(trig)"
-                  @keydown.esc="cancelRunConfirmation"
+                  @keydown.esc.prevent="cancelRunConfirmation"
                 >{{ t('worker.cron.confirmRunNow') }}</UiButton>
-                <UiButton variant="secondary" size="sm" :disabled="runBusy(trig.scheduleId)" @click="cancelRunConfirmation" @keydown.esc="cancelRunConfirmation">{{ t('common.cancel') }}</UiButton>
+                <UiButton variant="secondary" size="sm" :disabled="runBusy(trig.scheduleId)" @click="cancelRunConfirmation" @keydown.esc.prevent="cancelRunConfirmation">{{ t('common.cancel') }}</UiButton>
               </template>
               <UiButton
                 v-else
@@ -365,7 +366,7 @@ async function confirmScheduleRun(trigger: Trigger) {
             <td colspan="5" class="sm">
               <span class="inline-row cron-status-text">
                 <UiBadge tone="warn" dot>{{ t('worker.cron.productionRun') }}</UiBadge>
-                <span class="muted">{{ t('worker.cron.productionRunWarning') }}</span>
+                <span id="cron-production-run-warning" class="muted">{{ t('worker.cron.productionRunWarning') }}</span>
               </span>
             </td>
           </tr>
@@ -394,7 +395,7 @@ async function confirmScheduleRun(trigger: Trigger) {
           style="flex: 0 1 320px"
         />
         <template v-if="runConfirmation === 'adhoc'">
-          <span class="sm muted cron-adhoc-confirm">{{ t('worker.cron.productionRunWarning') }}</span>
+          <span id="cron-production-run-warning" class="sm muted cron-adhoc-confirm">{{ t('worker.cron.productionRunWarning') }}</span>
           <UiButton
             variant="secondary"
             type="button"
@@ -402,10 +403,11 @@ async function confirmScheduleRun(trigger: Trigger) {
             :disabled="adhocBusy || runBusy('adhoc')"
             :loading="adhocBusy"
             data-test="confirm-cron-run"
+            aria-describedby="cron-production-run-warning"
             @click="confirmAdhocRun"
-            @keydown.esc="cancelRunConfirmation"
+            @keydown.esc.prevent="cancelRunConfirmation"
           >{{ t('worker.cron.confirmRunNow') }}</UiButton>
-          <UiButton variant="secondary" type="button" :disabled="adhocBusy" @click="cancelRunConfirmation" @keydown.esc="cancelRunConfirmation">{{ t('common.cancel') }}</UiButton>
+          <UiButton variant="secondary" type="button" :disabled="adhocBusy" @click="cancelRunConfirmation" @keydown.esc.prevent="cancelRunConfirmation">{{ t('common.cancel') }}</UiButton>
         </template>
         <UiButton v-else variant="secondary" type="submit" data-test="arm-cron-run" :disabled="!adhocExpression.trim() || adhocBusy || runBusy('adhoc')" :loading="adhocBusy">{{ t('worker.cron.runExpression') }}</UiButton>
       </form>

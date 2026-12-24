@@ -139,6 +139,10 @@ describe('worker cron manual run refresh', () => {
     await runButton().trigger('click')
     await flushPromises()
     expect(document.activeElement).toBe(confirmButton().element)
+    expect(confirmButton().attributes('aria-describedby')).toBe('cron-production-run-warning')
+    expect(wrapper.get('#cron-production-run-warning').text()).toContain(
+      'This runs the handler against production data.'
+    )
 
     await buttonWith(wrapper, 'Cancel')!.trigger('click')
     await flushPromises()
