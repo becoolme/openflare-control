@@ -56,6 +56,7 @@ import {
   BackupableVolume,
   BackupDestination,
   BackupSettings,
+  InstallationIdentity,
   ListedCertificate,
   LogExport,
   MtlsCertificate,
@@ -855,6 +856,14 @@ export const platformContracts: Record<string, OperationContract> = {
     },
   },
   // --------------------------------------------------------- system reads
+  'GET /api/v1/system/installation': {
+    summary: 'Read the stable installation identity',
+    description:
+      'Returns the random installation id generated once when the database was initialized ' +
+      'or upgraded. The singleton row is immutable, so every plane replica reports the same ' +
+      'value across restarts and backup restores.',
+    response: InstallationIdentity,
+  },
   'GET /api/v1/system/advisories': {
     summary: 'Read operator advisories for the installed revision',
     description:

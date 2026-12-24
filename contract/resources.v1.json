@@ -512,6 +512,7 @@
       "id": "installation",
       "owner": "installation",
       "api": [
+        "GET /api/v1/system/installation",
         "POST /api/v1/system/update/channel",
         "POST /api/v1/system/update/edge-mode",
         "POST /api/v1/system/update/scale-zero",
@@ -1270,6 +1271,7 @@
       "traffic-analytics": ["traffic-analytics"],
       "observability-api": ["observability"],
       "log-exports-typed": ["log-exports"],
+      "installation-identity": ["installation"],
       "installation-update": ["installation"],
       "cli-auth-pending-revoke": ["cli-auth"],
       "worker-deploy-assets": ["assets", "workers"],

@@ -64,6 +64,7 @@ export {
   Environment,
   Hyperdrive,
   Identity,
+  InstallationIdentity,
   K2Batch,
   K2Stream,
   K2Subscription,

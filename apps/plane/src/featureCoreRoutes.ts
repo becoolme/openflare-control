@@ -264,6 +264,7 @@ export const FEATURE_CORE_API_ROUTES = [
   'PUT /api/v1/teams/:teamId/features/:id',
   'GET /api/v1/system/features/:id/impact',
   'PUT /api/v1/system/features/:id',
+  'GET /api/v1/system/installation',
   'GET /api/v1/system/settings',
   'PUT /api/v1/system/settings',
   'GET /api/v1/backups/settings',

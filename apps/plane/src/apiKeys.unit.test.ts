@@ -413,11 +413,15 @@ describe('master-only fallout scope mappings', () => {
     }
   })
 
-  it('is its own system resource for runtime settings, prune and enrollment info', () => {
+  it('maps system administration routes to the system resource', () => {
     expect(API_KEY_RESOURCES).toContain('system')
     expect(apiKeyScopeShape.safeParse(['system:read', 'system:write']).success).toBe(true)
     for (const method of ['GET', 'HEAD']) {
       expect(staticScopeRequirement(method, ['api', 'v1', 'system', 'settings'])).toEqual({
+        type: 'anyOf',
+        scopes: ['system:read'],
+      })
+      expect(staticScopeRequirement(method, ['api', 'v1', 'system', 'installation'])).toEqual({
         type: 'anyOf',
         scopes: ['system:read'],
       })

@@ -531,6 +531,7 @@ maybe('member api keys e2e', () => {
       ['PUT', '/api/v1/member-api-keys/policy', { enabled: false }],
       // Newly scoped operator-key routes remain outside the member allow-list.
       ['GET', '/api/v1/system/settings', undefined],
+      ['GET', '/api/v1/system/installation', undefined],
       ['PUT', '/api/v1/system/settings', { group: 'alerts', revision: 0, changes: {} }],
       ['GET', '/api/v1/metrics/host', undefined],
       ['POST', '/api/v1/maintenance/prune', {}],

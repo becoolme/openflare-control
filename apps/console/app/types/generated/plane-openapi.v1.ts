@@ -1600,6 +1600,11 @@ export type Identity = {
   }
 }
 
+export type InstallationIdentity = {
+  installationId: string
+  createdAt: string
+}
+
 export type K2Batch = {
   batchId: string | null
   leasedUntilMs: number | null

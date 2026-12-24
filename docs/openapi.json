@@ -56014,6 +56014,58 @@
         "x-mcp": false
       }
     },
+    "/api/v1/system/installation": {
+      "get": {
+        "operationId": "get_system_installation",
+        "summary": "Read the stable installation identity",
+        "description": "Returns the random installation id generated once when the database was initialized or upgraded. The singleton row is immutable, so every plane replica reports the same value across restarts and backup restores.",
+        "tags": [
+          "management"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/InstallationIdentity"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "system:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "system:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        },
+        "x-mcp": true
+      }
+    },
     "/api/v1/system/settings": {
       "get": {
         "operationId": "get_system_settings",
@@ -72550,6 +72602,24 @@
           "authType"
         ],
         "description": "The authenticated principal. `key` is present only for API-key callers."
+      },
+      "InstallationIdentity": {
+        "type": "object",
+        "properties": {
+          "installationId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "createdAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "installationId",
+          "createdAt"
+        ],
+        "description": "Stable identity of this control-plane installation. The id is generated once when the database is initialized or upgraded and is immutable across restarts and backup restores."
       },
       "K2Batch": {
         "type": "object",

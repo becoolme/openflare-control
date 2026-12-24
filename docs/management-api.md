@@ -559,8 +559,9 @@ of `<resource>:read` and `<resource>:write` scopes for `workers`, `kv`, `d1`,
 `features` and `system`, or `*`
 for full resource access. The scope each operation needs is published per
 operation in the [OpenAPI document](#openapi-document) as `x-openflare-scope`. Write does not imply read.
-`system` covers plane-wide system administration (`/api/v1/system/settings` and
-`/api/v1/maintenance/prune`); read-only helpers map to the resource they serve
+`system` covers plane-wide system administration (`/api/v1/system/settings`,
+`/api/v1/system/installation` and `/api/v1/maintenance/prune`); read-only helpers map to the
+resource they serve
 (`/api/v1/cron/preview` and `/api/v1/worker-compatibility` need `workers:read`,
 `/api/v1/metrics/host` needs `observability:read`, and
 `/api/v1/enrollment-info` needs `system:read`), and
@@ -738,6 +739,17 @@ The approval is only as live as the principal that granted it. A code approved t
 ### Release advisories
 
 `GET /api/v1/system/advisories` evaluates the signed release-advisory feed against the installed version and optional image digests and returns `status: "ok" | "unavailable"`, the accepted feed metadata and affecting advisories. `POST`/`DELETE /api/v1/system/advisories/:id/dismiss` record or clear an acknowledgement for the acting administrator only. A stale, expired or invalid feed is neutral and never blocks other operations; see [security/release-advisories.md](security/release-advisories.md).
+
+### Installation identity
+
+`GET /api/v1/system/installation` returns the stable control-plane installation identity as
+`data.installationId` (a UUID) plus `data.createdAt` (when the identity row was initialized — the
+upgrade time for an existing install). Bootstrapping a fresh database or upgrading an existing one
+creates the singleton row automatically; concurrent plane replicas converge on that row
+and database triggers make it immutable. The id therefore stays stable across restarts, replica
+replacement and backup restores, and is the value extensions and support tooling use when they need
+to correlate state with one installation. The read requires the master principal or an operator API
+key with `system:read`; members and worker tokens are not admitted.
 
 ### Cells
 

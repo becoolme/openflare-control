@@ -540,8 +540,9 @@ log redaction are part of the isolation boundary.
      `workers:read`; `GET /metrics/host` needs `observability:read`;
      `GET /enrollment-info` needs `system:read`;
      `POST /maintenance/prune` needs `system:write`.
-   - `/system/settings` uses the `system` resource (`system:read` for
-     GET/HEAD, `system:write` for PUT). Before that generic lookup,
+   - `/system/settings` and `/system/installation` use the `system`
+     resource (`system:read` for GET/HEAD; settings writes need
+     `system:write`). Before that generic lookup,
      `/system/update/*` (console updater-proxy step-up hooks) and
      `/system/advisories*` (member-allow-listed per-actor acknowledgements)
      are kept master-only for API keys. `/system/features/:id` is likewise

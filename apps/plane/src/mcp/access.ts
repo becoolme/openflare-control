@@ -276,6 +276,8 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   // former master-only fallout now covered by resource scopes).
   // `enrollment-info` returns the plane's public verification key only.
   'GET /api/v1/enrollment-info': reviewedAllowed,
+  // The stable installation id is read-only correlation metadata, not a credential.
+  'GET /api/v1/system/installation': reviewedAllowed,
   'GET /api/v1/worker-compatibility': reviewedAllowed,
   'GET /api/v1/observability/settings': reviewedAllowed,
   'GET /api/v1/cron/preview': reviewedAllowed,

@@ -37,6 +37,7 @@ export {
   StepUpPolicy,
   User,
 } from './identitySchemas.js'
+export { BackupSettings, InstallationIdentity } from './systemSchemas.js'
 
 // Large request fragments shared by several operations.
 named('WorkerBinding', bindingRecordSchema)
@@ -122,18 +123,6 @@ export const AlertRule = named(
   'User-defined metric alert rule. `teamId: null` marks a platform-global rule ' +
     '(admin token only); team rules are constrained to the container/tenant buckets ' +
     'with the team label forced into `match`.'
-)
-
-export const BackupSettings = named(
-  'BackupSettings',
-  z.looseObject({
-    scheduleHours: z.number().int().nullable(),
-    retentionCount: z.number().int().nullable(),
-    retentionDays: z.number().int().nullable(),
-    updatedAt: timestamp,
-  }),
-  'System (control-plane) backup settings. `null` falls back to the backup-runner env defaults; ' +
-    '`scheduleHours: 0` and `retentionDays: 0` turn the schedule / age rule off.'
 )
 
 export const BackupDestination = named(

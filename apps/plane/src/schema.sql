@@ -6,6 +6,37 @@ create table if not exists plane_cells (
   capabilities jsonb
 );
 
+-- Stable identity of this control-plane installation. The row is created
+-- automatically by bootstrapping a fresh database or upgrading an existing
+-- one; random UUID generation is a database default so concurrent plane
+-- replicas converge on the same single row instead of minting competing ids.
+-- Extensions and support tooling use this value to correlate state with one
+-- installation across restarts and backup restores.
+create table if not exists plane_installation_identity (
+  id smallint primary key default 1 check (id = 1),
+  installation_id uuid not null default gen_random_uuid(),
+  created_at timestamptz not null default now()
+);
+insert into plane_installation_identity (id) values (1)
+on conflict (id) do nothing;
+
+-- There is no legitimate operational update or deletion (including TRUNCATE)
+-- for the singleton identity row. Enforcement belongs in the database because
+-- every replica and maintenance path shares this invariant; direct superuser DDL can still
+-- rebuild the table deliberately in disaster recovery.
+create or replace function plane_installation_identity_guard() returns trigger
+language plpgsql as $$
+begin
+  raise exception 'plane_installation_identity is immutable' using errcode = '42501';
+end
+$$;
+drop trigger if exists plane_installation_identity_immutable on plane_installation_identity;
+create trigger plane_installation_identity_immutable before update or delete on plane_installation_identity
+  for each row execute function plane_installation_identity_guard();
+drop trigger if exists plane_installation_identity_immutable_truncate on plane_installation_identity;
+create trigger plane_installation_identity_immutable_truncate before truncate on plane_installation_identity
+  for each statement execute function plane_installation_identity_guard();
+
 -- Per-cell pull credentials. The plaintext token is returned exactly once by
 -- POST /api/v1/cells/:cellId/token; only the sha256 lives here, so a database
 -- read cannot mint a credential and one leaked token cannot reach another
