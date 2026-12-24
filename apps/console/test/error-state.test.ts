@@ -134,15 +134,20 @@ describe('UiErrorState', () => {
     useI18n().setLocale('zh-CN')
     const wrapper = mount(ErrorState, {
       props: {
-        error: new ConsoleApiError(409, '版本冲突', 'OF_FEATURE_CONFLICT', 'err_cn'),
+        error: new ConsoleApiError(
+          409,
+          '\u7248\u672c\u51b2\u7a81',
+          'OF_FEATURE_CONFLICT',
+          'err_cn'
+        ),
       },
     })
-    expect(wrapper.text()).toContain('功能状态已在别处更改')
+    expect(wrapper.text()).toContain('\u529f\u80fd\u72b6\u6001\u5df2\u5728\u522b\u5904\u66f4\u6539')
     await wrapper.get('[data-error-copy]').trigger('click')
     await flushPromises()
-    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('版本冲突'))
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('\u7248\u672c\u51b2\u7a81'))
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining('errorId: err_cn'))
-    expect(wrapper.get('[data-error-copy]').text()).toBe('已复制')
+    expect(wrapper.get('[data-error-copy]').text()).toBe('\u5df2\u590d\u5236')
   })
 
   it('shows a plain message directly instead of hiding it behind Details', () => {
