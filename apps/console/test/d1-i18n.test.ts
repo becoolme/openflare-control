@@ -180,4 +180,13 @@ describe('D1 components in zh-CN', () => {
     expect(text).not.toContain('Restore history')
     expect(w.find(`[aria-label="${zh('d1TimeTravel.targetTimeAria')}"]`).exists()).toBe(true)
   })
+
+  it('labels the D1 list team and query columns in Chinese', () => {
+    expect(zh('d1.table.team')).toBe('团队')
+    expect(zh('d1.table.queries')).toBe('24 小时查询数')
+    expect(zh('d1.table.boundBy')).toBe('d1.table.boundBy')
+    expect(zh('d1.table.rows')).toBe('d1.table.rows')
+    expect(translate('zh-TW', 'd1.table.team')).toBe('團隊')
+    expect(translate('zh-TW', 'd1.table.queries')).toBe('24 小時查詢數')
+  })
 })
