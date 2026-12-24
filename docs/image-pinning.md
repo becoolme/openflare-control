@@ -363,6 +363,28 @@ The digest evidence URL remains the canonical GitHub release asset. This is
 intentional: a registry mirror must not become the authority for what the
 release means.
 
+## Worker nodes
+
+`scripts/install-node.sh` applies the same evidence to the cell stack of a
+worker node. Before pulling, it resolves the release tag (`OPENFLARE_IMAGE_TAG`
+from the environment, then the node's persisted `.env`, then the checkout's
+compose default), downloads and sigstore-verifies that release's
+`image-digests.txt` through `scripts/install/node-release-digests.sh` (which
+sources the installer's own `core.sh`, `sigstore.sh` and `compose.sh`), checks
+that its `# tag:` header names the requested release, and writes the node's
+compose project with `openflare-<name>:<tag>@sha256:<digest>` references for
+`openflare-host`, `openflare-cell-controller`, `openflare-provider` and
+`openflare-sql` (`scripts/install-node-pin-images.mjs`). A missing, unsigned,
+mismatched or incomplete record stops the install before the node is touched;
+no first-party image is ever pulled by tag alone. The registry prefix stays
+`${OPENFLARE_REGISTRY:-ghcr.io/becoolme}`, so a mirror that copies manifests
+unchanged keeps working. A node install runs from an arbitrary checkout, so
+the evidence is not bound to the checkout commit there; the image digests are
+what the node consumes. Upgrading a node means re-running the installer with
+the new tag. The verifier knobs and the
+`OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS=1` escape hatch below apply unchanged
+(the hatch skips the signature check, never the digest pin).
+
 ## Signature verification
 
 `install.sh.sha256` and `ofctl.sha256` remain transport/TOFU integrity checks

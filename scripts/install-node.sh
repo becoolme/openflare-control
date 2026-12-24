@@ -34,6 +34,19 @@
 # edge (TLS termination, path sanitization, host exclusions) entirely,
 # so it requires the explicit --allow-wildcard-bind opt-in plus a
 # firewall restricting the port to --trusted-cidr.
+#
+# Release images: the cell runs the release named by OPENFLARE_IMAGE_TAG
+# (environment, then the persisted .env, then the checkout's compose
+# default). Before anything is pulled, the installer downloads that
+# release's signed image-digests.txt, verifies it with the pinned cosign
+# (scripts/install/node-release-digests.sh, shared with install.sh), and
+# writes the compose project with tag@digest references, so the node only
+# ever runs the exact artifacts the release recorded. It fails closed when
+# the evidence is missing or does not verify. Upgrading a node means
+# re-running this script with the new OPENFLARE_IMAGE_TAG. The verifier
+# knobs and the emergency OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS=1 hatch
+# behave as documented in docs/image-pinning.md; OPENFLARE_REGISTRY mirrors
+# must copy manifests unchanged.
 set -euo pipefail
 
 die() { echo "install-node: error: $*" >&2; exit 1; }
@@ -225,6 +238,32 @@ case "$PROBE" in
   *) die "plane answered HTTP ${PROBE} — neither an auth failure nor a healthy answer; check the plane before installing" ;;
 esac
 
+# ---------- release image evidence ----------
+# The cell images are pinned to the exact digests recorded in the signed
+# release evidence before anything is pulled: a tag is a mutable pointer, a
+# digest is the artifact. The tag is resolved exactly as compose would
+# interpolate it (environment, then the persisted .env, then the checkout's
+# compose default), the evidence is sigstore-verified by the same code the
+# all-in-one installer uses, and the compose project is written with
+# tag@digest references. Any failure stops here, before the node is touched.
+IMAGE_TAG="${OPENFLARE_IMAGE_TAG:-}"
+if [ -z "$IMAGE_TAG" ] && [ -f "${CONFIG_ROOT}/.env" ]; then
+  IMAGE_TAG="$(sed -n 's/^OPENFLARE_IMAGE_TAG=//p' "${CONFIG_ROOT}/.env" | tail -1 | tr -d "\"'")"
+fi
+if [ -z "$IMAGE_TAG" ]; then
+  IMAGE_TAG="$(sed -n 's/.*openflare-host:${OPENFLARE_IMAGE_TAG:-\([^}]*\)}.*/\1/p' "$NODE_COMPOSE" | head -1)"
+fi
+[ -n "$IMAGE_TAG" ] || die "unable to determine the release image tag from ${NODE_COMPOSE}"
+NODE_WORK="$(mktemp -d "${TMPDIR:-/tmp}/openflare-node.XXXXXX")"
+trap 'rm -rf -- "$NODE_WORK"' EXIT
+info "verifying the signed release image digests for ${IMAGE_TAG}"
+bash "${SCRIPT_DIR}/install/node-release-digests.sh" "$IMAGE_TAG" "${NODE_WORK}/image-digests.txt" ||
+  die "release image digests for ${IMAGE_TAG} could not be verified — refusing to pull unpinned images (see docs/image-pinning.md)"
+node "${SCRIPT_DIR}/install-node-pin-images.mjs" \
+  --digests "${NODE_WORK}/image-digests.txt" --tag "$IMAGE_TAG" \
+  --compose "$NODE_COMPOSE" --out "${NODE_WORK}/docker-compose.yml" ||
+  die "unable to pin the cell images to the ${IMAGE_TAG} release digests"
+
 # ---------- layout ----------
 info "preparing ${CONFIG_ROOT}"
 mkdir -p "${CONFIG_ROOT}"/{run,config,data,cc-data,sql-data,kv-data,r2-data}
@@ -334,7 +373,10 @@ OF_R2_BUCKET="${OF_R2_BUCKET:-of-r2}" \
 node "${SCRIPT_DIR}/install-node-render.mjs"
 
 # ---------- compose project ----------
-cp "$NODE_COMPOSE" "${CONFIG_ROOT}/docker-compose.yml"
+# The digest-pinned copy, never the checkout file: a bare `docker compose
+# up` in the state root later must resolve the same verified artifacts.
+cp "${NODE_WORK}/docker-compose.yml" "${CONFIG_ROOT}/docker-compose.yml"
+chmod 644 "${CONFIG_ROOT}/docker-compose.yml"
 chown -R 10001:10001 "${CONFIG_ROOT}/run" "${CONFIG_ROOT}/data" "${CONFIG_ROOT}/cc-data" "${CONFIG_ROOT}/sql-data" "${CONFIG_ROOT}/vectorize-data" 2>/dev/null || true
 
 info 'starting the cell stack'
