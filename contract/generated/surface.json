@@ -32147,6 +32147,17 @@
           }
         },
         {
+          "path": "path",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        {
           "path": "q",
           "type": "string",
           "optional": true,
@@ -32381,6 +32392,17 @@
           }
         },
         {
+          "path": "path",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        {
           "path": "q",
           "type": "string",
           "optional": true,
@@ -32611,6 +32633,17 @@
             "minimumInclusive": true,
             "maximum": 1000,
             "maximumInclusive": true
+          }
+        },
+        {
+          "path": "path",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512
           }
         },
         {

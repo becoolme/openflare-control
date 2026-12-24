@@ -220,7 +220,7 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
       for (const [label, path, marksActive] of [
         ['KV', '/kv', true],
         ['Queues', '/queues', true],
-        ['Metrics', '/observability/metrics', true],
+        ['Usage & metering', '/observability/metrics', true],
         ['Workers', '/workers', true],
       ] as const) {
         const link = nav.getByRole('link', { name: label, exact: true })
@@ -255,14 +255,14 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
     }
   })
 
-  // Regression: the metrics page must declare `nav: 'Metrics'` (app/utils/nav.ts key)
-  // or the side nav's Metrics entry is never marked current after the /usage redirect.
-  it('side nav marks Metrics as the current section on /usage', async () => {
+  // Regression: the usage page must declare `nav: 'Metrics'` (app/utils/nav.ts key)
+  // or the side nav's Usage & metering entry is never marked current after the /usage redirect.
+  it('side nav marks Usage & metering as the current section on /usage', async () => {
     const page = await openPage('/usage')
     try {
       const link = page
         .getByRole('navigation', { name: 'Sections' })
-        .getByRole('link', { name: 'Metrics', exact: true })
+        .getByRole('link', { name: 'Usage & metering', exact: true })
       await expect.poll(() => link.getAttribute('aria-current'), { timeout: 2_000 }).toBe('page')
     } finally {
       await page.context().close()

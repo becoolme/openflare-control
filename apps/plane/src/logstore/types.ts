@@ -76,6 +76,8 @@ export interface LogQueryInput {
   version?: string
   country?: string
   clientIp?: string
+  /** Case-insensitive substring matched against the request URL. */
+  path?: string
   since?: number
   until?: number
   before?: string

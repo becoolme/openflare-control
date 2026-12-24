@@ -26,7 +26,10 @@ watch(() => route.query, () => {
 }, { immediate: true, deep: true })
 const rows = ref<TailRow[]>([])
 const dropped = ref(0)
-const pausedSkipped = ref(0)
+const LOG_LEVELS = ['debug', 'info', 'warn', 'error'] as const
+const MAX_ROWS = 300
+const paused = ref(false)
+const pausedBuffer = ref<TailRow[]>([])
 type ConnectionState = 'connecting' | 'connected' | 'retrying' | 'stopped'
 const connection = ref<ConnectionState>('connecting')
 const connectionLabel = computed(() => t(`tail.connection.${connection.value}`))
@@ -45,15 +48,20 @@ const emptyMessage = computed(() => {
   return t('tail.waiting')
 })
 const error = ref('')
-const paused = ref(false)
+function resumeFromBuffer() {
+  if (pausedBuffer.value.length)
+    rows.value = [...pausedBuffer.value, ...rows.value].slice(0, MAX_ROWS)
+  pausedBuffer.value = []
+}
 function togglePause() {
   paused.value = !paused.value
-  if (paused.value) pausedSkipped.value = 0
+  if (paused.value) pausedBuffer.value = []
+  else resumeFromBuffer()
 }
 function clearRows() {
   rows.value = []
   dropped.value = 0
-  pausedSkipped.value = 0
+  pausedBuffer.value = []
 }
 let source: EventSource | null = null
 const params = computed(() => {
@@ -76,23 +84,23 @@ function start() {
   rows.value = []
   dropped.value = 0
   error.value = ''
-  pausedSkipped.value = 0
+  pausedBuffer.value = []
   connection.value = 'connecting'
   const es = new EventSource(`/api/v1/observability/tail?${params.value}`)
   source = es
   es.addEventListener('log', (event) => {
     if (source !== es) return
-    if (paused.value) {
-      pausedSkipped.value++
-      return
-    }
     let row: TailRow
     try {
       row = JSON.parse((event as MessageEvent).data) as TailRow
     } catch {
       return
     }
-    rows.value = [row, ...rows.value].slice(0, 300)
+    if (paused.value) {
+      pausedBuffer.value = [row, ...pausedBuffer.value].slice(0, MAX_ROWS)
+      return
+    }
+    rows.value = [row, ...rows.value].slice(0, MAX_ROWS)
   })
   es.addEventListener('dropped', (event) => {
     if (source !== es) return
@@ -141,7 +149,7 @@ const fmt = (ms:number)=>formatTime(ms)
     </div>
     <form class="card" style="padding:12px;display:flex;gap:8px;flex-wrap:wrap" @submit.prevent="apply">
       <input v-model="form.workers" :aria-label="t('tail.workerIdsAria')" :placeholder="t('tail.workerIdsPlaceholder')" style="min-width:280px;flex:1">
-      <UiSelect v-model="form.level" :aria-label="t('common.level')"><option value="">{{ t('tail.allLevels') }}</option><option>debug</option><option>info</option><option>warn</option><option>error</option></UiSelect>
+      <UiSelect v-model="form.level" :aria-label="t('common.level')"><option value="">{{ t('tail.allLevels') }}</option><option v-for="level in LOG_LEVELS" :key="level" :value="level">{{ t('common.logLevel.' + level) }}</option></UiSelect>
       <input v-model="form.q" :aria-label="t('tail.messageContainsAria')" :placeholder="t('tail.messageContainsAria')">
       <UiButton type="submit">{{ t('common.apply') }}</UiButton>
     </form>
@@ -150,7 +158,7 @@ const fmt = (ms:number)=>formatTime(ms)
         <UiBadge :tone="connectionTone" data-testid="tail-connection-badge">{{ connectionLabel }}</UiBadge>
         <span class="sr-only" role="status" data-testid="tail-connection-status">{{ connectionAnnouncement }}</span>
         <span v-if="dropped" class="muted" style="font-size:12px">{{ t('tail.recordsDropped', { count: dropped }) }}</span>
-        <span v-if="pausedSkipped" class="muted" style="font-size:12px" data-testid="tail-paused-skipped">{{ plural('tail.recordsSkipped', pausedSkipped) }}</span>
+        <span v-if="pausedBuffer.length" class="muted" style="font-size:12px" data-testid="tail-paused-buffered">{{ plural('tail.recordsBuffered', pausedBuffer.length) }}</span>
         <span v-if="error" data-testid="tail-error" style="color:var(--err);font-size:12px">{{ error }}</span>
       </div>
       <div style="max-height:680px;overflow:auto"><table class="tbl" style="width:100%"><tbody>
