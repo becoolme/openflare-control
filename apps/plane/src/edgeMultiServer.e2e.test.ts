@@ -341,8 +341,7 @@ maybe('multi-server management e2e', () => {
     const second = `enroll-a-${suffix}`.slice(0, 60)
     try {
       expect((await call('POST', '/api/v1/cells', { cellId: first })).status).toBe(201)
-      // Timestamps returned by the API carry whole seconds; wait long enough
-      // for the second cell to land in a later second.
+      // Ensure the two enrollments land in distinct milliseconds.
       await new Promise((resolve) => setTimeout(resolve, 10))
       expect((await call('POST', '/api/v1/cells', { cellId: second })).status).toBe(201)
 
