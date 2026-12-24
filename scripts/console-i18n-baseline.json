@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "purpose": "Shrink-only console localization baseline. Counts are per file: template is raw user-visible template copy and utility is raw user-visible copy in apps/console/app/utils TypeScript modules. Do not add entries or raise counts. When copy is migrated or intentionally exempted with an adjacent i18n-ignore reason, regenerate this file with `node scripts/check-console-i18n.mjs --write`. Files absent here have zero tolerance. Browser-native confirm/alert/prompt calls are forbidden outright and are not baselined.",
+  "purpose": "Shrink-only console localization baseline. Counts are per file: template is raw user-visible template copy and utility is raw user-visible copy in apps/console/app/utils TypeScript modules. Do not add entries or raise counts. When copy is migrated or intentionally exempted with an adjacent or declaration-level i18n-ignore reason, regenerate this file with `node scripts/check-console-i18n.mjs --write`. Files absent here have zero tolerance. Browser-native confirm/alert/prompt calls are forbidden outright and are not baselined.",
   "files": {
     "utils/buildContext.ts": {
       "template": 0,

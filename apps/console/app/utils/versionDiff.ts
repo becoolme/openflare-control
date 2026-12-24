@@ -168,7 +168,7 @@ function publicationRawDetails(publication: {
   return details
 }
 
-/** Explain a non-applied publication without repeating a secret or raw JSON. */
+/** Explain a non-applied publication while keeping cell diagnostics out of the summary. */
 export function publicationFailure(
   publication: {
     ackStatus?: string
@@ -209,12 +209,20 @@ export function publicationFailure(
       rawDetails,
     }
   }
+  if (status === 'EXPIRED') {
+    return {
+      title: tr('deployments.rolloutFailure.expired.title'),
+      detail: tr('deployments.rolloutFailure.expired.detail'),
+      next: tr('deployments.rolloutFailure.expired.next'),
+      rawDetails,
+    }
+  }
   return {
     title: tr('deployments.rolloutFailure.pending.title'),
     detail:
-      status === 'PENDING' || rawDetails.length
+      status === 'PENDING'
         ? tr('deployments.rolloutFailure.pending.detail')
-        : tr('deployments.rolloutFailure.noReason'),
+        : tr('deployments.rolloutFailure.notApplied'),
     next: tr('deployments.rolloutFailure.pending.next'),
     rawDetails,
   }

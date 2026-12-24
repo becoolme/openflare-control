@@ -161,7 +161,10 @@ async function runNow(target: string, body: Record<string, unknown>) {
     const op = await waitForOp(cell, opId, 15_000)
     if (op.status === 'DONE') {
       const outcome = (op.result as { outcome?: unknown } | null)?.outcome
-      const text = typeof outcome === 'string' ? outcome : t('worker.cron.run.outcome.ok')
+      const text =
+        outcome === 'ok' || typeof outcome !== 'string'
+          ? t('worker.cron.run.outcome.ok')
+          : outcome
       setRun(target, {
         phase: 'done',
         tone: typeof outcome !== 'string' || outcome === 'ok' ? 'ok' : 'err',

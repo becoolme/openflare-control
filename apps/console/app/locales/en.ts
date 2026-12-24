@@ -4827,6 +4827,12 @@ export const en = {
     'The cell has not pulled or acknowledged this publication yet.',
   'deployments.rolloutFailure.pending.next':
     'Wait for the cell to pull and apply the snapshot; check the cell logs if it stays pending.',
+  'deployments.rolloutFailure.expired.title': 'Rollout expired',
+  'deployments.rolloutFailure.expired.detail':
+    'The cell did not acknowledge this publication before it expired.',
+  'deployments.rolloutFailure.expired.next':
+    'Check the cell connection and logs, then retry the deployment or activation.',
+  'deployments.rolloutFailure.notApplied': 'The cell has not applied this revision yet.',
   'deployments.rolloutFailure.noReason': 'The cell reported a rollout failure without a reason.',
   'versionDiff.none': 'none',
   'versionDiff.yes': 'yes',

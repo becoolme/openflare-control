@@ -2,6 +2,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { computed, defineComponent, h, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import CronPage from '~/pages/workers/[name]/cron.vue'
+import { translate, useI18n } from '~/composables/useI18n'
 import { workerPath } from '~/utils/workerPath'
 
 const ButtonStub = defineComponent({
@@ -73,7 +74,10 @@ describe('worker cron manual run refresh', () => {
       return {}
     })
   })
-  afterEach(() => vi.unstubAllGlobals())
+  afterEach(() => {
+    useI18n().setLocale('en')
+    vi.unstubAllGlobals()
+  })
 
   it('refreshes last runs shortly after a manual run and cancels the timer on unmount', async () => {
     vi.useFakeTimers()
@@ -104,6 +108,19 @@ describe('worker cron manual run refresh', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('localizes the ok outcome reported by the cell', async () => {
+    useI18n().setLocale('zh-CN')
+    const wrapper = mount(CronPage, { global: { stubs } })
+    await flushPromises()
+    await buttonWith(wrapper, translate('zh-CN', 'worker.cron.runNow'))!.trigger('click')
+    await flushPromises()
+    releaseOp({ status: 'DONE', result: { outcome: 'ok' } })
+    await flushPromises()
+    const outcome = translate('zh-CN', 'worker.cron.run.outcome.ok')
+    expect(wrapper.text()).toContain(translate('zh-CN', 'worker.cron.run.executed', { outcome }))
+    wrapper.unmount()
   })
 
   it('does not refresh when a manual run finishes after unmount', async () => {

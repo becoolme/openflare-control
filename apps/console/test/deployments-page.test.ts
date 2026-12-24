@@ -202,6 +202,23 @@ describe('worker deployments publications', () => {
     }
   })
 
+  it('does not warn for a superseded latest rollout', async () => {
+    consoleApiMock.mockImplementation((path: string) => {
+      if (path.includes('/publications')) {
+        return Promise.resolve({
+          publications: [{ ...publication, ackStatus: 'SUPERSEDED', ackReason: null }],
+        })
+      }
+      return Promise.reject(new Error(`unexpected ${path}`))
+    })
+    detail.value = workerDetail
+    const wrapper = mountPage()
+    await flush()
+    expect(
+      wrapper.find(`[aria-label="${translate('en', 'deployments.rolloutStatus')}"]`).exists()
+    ).toBe(false)
+  })
+
   it('surfaces publication fetch failure instead of silently rendering an empty list', async () => {
     consoleApiMock.mockImplementation((path: string) => {
       if (path.includes('/publications')) return Promise.reject(new Error('plane unavailable'))

@@ -4584,6 +4584,10 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'deployments.rolloutFailure.pending.detail': '單元尚未拉取或確認此發佈。',
   'deployments.rolloutFailure.pending.next':
     '等待單元拉取並套用快照；如果一直處於待處理狀態，請檢查單元日誌。',
+  'deployments.rolloutFailure.expired.title': '發佈已過期',
+  'deployments.rolloutFailure.expired.detail': '單元在此發佈過期前未確認它。',
+  'deployments.rolloutFailure.expired.next': '檢查單元連線和日誌，然後重試部署或啟用。',
+  'deployments.rolloutFailure.notApplied': '單元尚未套用此修訂版本。',
   'deployments.rolloutFailure.noReason': '單元報告了發佈失敗，但未提供原因。',
   'versionDiff.none': '無',
   'versionDiff.yes': '是',

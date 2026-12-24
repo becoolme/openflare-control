@@ -10,7 +10,8 @@
  *
  * Intentional protocol or format literals can be suppressed with an adjacent
  * `i18n-ignore: <reason>` comment on the same or immediately preceding
- * nonblank line. Template counts are compared with the committed per-file
+ * nonblank line; on a variable declaration it covers that constant's nested
+ * technical literals. Counts are compared with the committed per-file
  * baseline and must match it exactly: fix copy or regenerate the baseline
  * after a reduction, never raise a count or add a new-file entry.
  *
@@ -442,7 +443,8 @@ function technicalLiteral(value) {
  * type-only literals, import paths and object keys out of the findings; the
  * same two-word sentence shape as the template scanner keeps technical
  * tokens exempt. Intentional protocol or documentation strings can carry an
- * adjacent i18n-ignore reason.
+ * adjacent i18n-ignore reason, either at the literal or on the enclosing
+ * variable declaration for a constant table of technical values.
  */
 function hasUtilityIgnore(source, node, sourceFile) {
   if (hasAdjacentIgnore(source, node.getStart(sourceFile))) return true
@@ -605,7 +607,7 @@ function writeBaseline(path, results) {
   const body = {
     schemaVersion: 1,
     purpose:
-      'Shrink-only console localization baseline. Counts are per file: template is raw user-visible template copy and utility is raw user-visible copy in apps/console/app/utils TypeScript modules. Do not add entries or raise counts. When copy is migrated or intentionally exempted with an adjacent i18n-ignore reason, regenerate this file with `node scripts/check-console-i18n.mjs --write`. Files absent here have zero tolerance. Browser-native confirm/alert/prompt calls are forbidden outright and are not baselined.',
+      'Shrink-only console localization baseline. Counts are per file: template is raw user-visible template copy and utility is raw user-visible copy in apps/console/app/utils TypeScript modules. Do not add entries or raise counts. When copy is migrated or intentionally exempted with an adjacent or declaration-level i18n-ignore reason, regenerate this file with `node scripts/check-console-i18n.mjs --write`. Files absent here have zero tolerance. Browser-native confirm/alert/prompt calls are forbidden outright and are not baselined.',
     files: entries,
   }
   writeFileSync(path, `${JSON.stringify(body, null, 2)}\n`)

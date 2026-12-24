@@ -273,6 +273,44 @@ export const alertText = confirmValue ? 'yes' : 'no'
     expect(increasedResult.stderr).toContain('template count 2 exceeds baseline 1')
   })
 
+  it('checks positional utility files against only their own baseline entries', () => {
+    const copy = `export const message = 'Save draft now'
+`
+    const root = fixture({
+      'utils/Staged.ts': copy,
+      'utils/Unrelated.ts': `export const message = 'Unrelated copy'
+`,
+    })
+    const baseline = writeBaseline(root, {
+      'utils/Staged.ts': { utility: 1 },
+      'utils/Unrelated.ts': { utility: 0 },
+    })
+    const result = runGuard([
+      '--root',
+      root,
+      '--baseline',
+      baseline,
+      join(root, 'apps/console/app/utils/Staged.ts'),
+    ])
+    expect(result.status, result.stderr).toBe(0)
+
+    const increased = fixture({
+      'utils/Staged.ts': `${copy}export const more = 'More copy'
+`,
+    })
+    const increasedResult = runGuard([
+      '--root',
+      increased,
+      '--baseline',
+      writeBaseline(increased, {
+        'utils/Staged.ts': { utility: 1 },
+      }),
+      join(increased, 'apps/console/app/utils/Staged.ts'),
+    ])
+    expect(increasedResult.status).toBe(1)
+    expect(increasedResult.stderr).toContain('utility count 2 exceeds baseline 1')
+  })
+
   it('gives files absent from the baseline zero tolerance', () => {
     const root = fixture({
       'components/New.vue': `<template><h2>New hardcoded copy</h2></template>`,

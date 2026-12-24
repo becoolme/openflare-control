@@ -4603,6 +4603,10 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'deployments.rolloutFailure.pending.detail': '单元尚未拉取或确认此发布。',
   'deployments.rolloutFailure.pending.next':
     '等待单元拉取并应用快照；如果一直处于待处理状态，请检查单元日志。',
+  'deployments.rolloutFailure.expired.title': '发布已过期',
+  'deployments.rolloutFailure.expired.detail': '单元在此发布过期前未确认它。',
+  'deployments.rolloutFailure.expired.next': '检查单元连接和日志，然后重试部署或激活。',
+  'deployments.rolloutFailure.notApplied': '单元尚未应用此修订版本。',
   'deployments.rolloutFailure.noReason': '单元报告了发布失败，但未提供原因。',
   'versionDiff.none': '无',
   'versionDiff.yes': '是',

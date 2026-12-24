@@ -1,6 +1,6 @@
 /** Client-side presentation helpers for cross-cell standalone-container
- * migrations. Pure (no Nuxt/runtime imports) so the migration console tests
- * exercise the same state and endpoint rules the component renders. */
+ * migrations, shared so the migration console tests exercise the same state
+ * and endpoint rules the component renders. */
 import { translate } from '~/composables/useI18n'
 import type {
   ContainerMigration,

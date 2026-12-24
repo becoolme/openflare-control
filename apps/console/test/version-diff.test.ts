@@ -74,6 +74,33 @@ describe('versionDiff', () => {
     expect(partial?.rawDetails).toEqual(['acme: OF_APPLY_FAILED'])
   })
 
+  it('explains a superseded rollout as needing no action', () => {
+    expect(publicationFailure({ ackStatus: 'SUPERSEDED' })).toEqual({
+      title: 'Superseded',
+      detail: 'A newer publication replaced this revision before it was applied.',
+      next: 'No action is needed; the newer revision is the current rollout.',
+      rawDetails: [],
+    })
+  })
+
+  it('distinguishes an expired rollout from a still-pending one', () => {
+    expect(
+      publicationFailure({
+        ackStatus: 'EXPIRED',
+        ackReason: 'no acknowledgement before expiry',
+        ackTenantFailures: [],
+      })
+    ).toEqual({
+      title: 'Rollout expired',
+      detail: 'The cell did not acknowledge this publication before it expired.',
+      next: 'Check the cell connection and logs, then retry the deployment or activation.',
+      rawDetails: ['no acknowledgement before expiry'],
+    })
+    expect(publicationFailure({ ackStatus: 'ACKED' })?.detail).toBe(
+      'The cell has not applied this revision yet.'
+    )
+  })
+
   it('localizes rollout failure copy while keeping cell diagnostics raw', () => {
     const zh = (key: string) => translate('zh-CN', key)
     const failure = publicationFailure(
