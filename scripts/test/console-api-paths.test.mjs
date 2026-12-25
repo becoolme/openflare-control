@@ -49,6 +49,10 @@ consoleApi('/api/update/start', { method: 'POST' })
 consoleApi('/api/update/edge-mode', { method: 'POST' })
 consoleApi('/api/update/scale-zero', { method: 'POST' })
 consoleApi('/api/update/channel', { method: 'POST' })
+consoleApi('/api/update/extensions')
+consoleApi('/api/update/extensions/install', { method: 'POST' })
+consoleApi('/api/update/extensions/upgrade', { method: 'POST' })
+consoleApi('/api/update/extensions/remove', { method: 'POST' })
 consoleApi(\`/api/update/jobs/\${encodeURIComponent('job_1')}\`)
 const displayedApiRow = { endpoint: '/api/v1/me' }
 `
