@@ -145,6 +145,7 @@ function migrationFixture(state: ContainerMigrationState = 'planned'): Container
     conflict: null,
     retryCount: 0,
     rollbackOriginState: null,
+    originKind: 'migration',
     actorKind: 'member',
     actorId: 'operator',
     createdAt: now,

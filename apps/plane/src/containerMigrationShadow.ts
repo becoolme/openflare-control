@@ -20,9 +20,9 @@ export const CONTAINER_MIGRATION_TARGET_SHADOW_STATES = [
 /** States in which a retained stopped source shadow may still render after
  * placement has moved. The SQL projection additionally requires the armed
  * retention window (`source_cleanup_state='retained' and
- * `source_retain_until > now`) and excludes the canonical placement cell, so
- * a crash before the placement commit never duplicates the ordinary source
- * entry. */
+ * `source_retain_until > now`, or the indefinite null window of a lost-cell
+ * restore) and excludes the canonical placement cell, so a crash before the
+ * placement commit never duplicates the ordinary source entry. */
 export const CONTAINER_MIGRATION_SOURCE_SHADOW_STATES = ['cutover', 'done'] as const
 
 /** States in which target-cell runtime/report evidence still belongs to the

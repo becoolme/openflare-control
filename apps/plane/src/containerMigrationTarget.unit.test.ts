@@ -41,6 +41,7 @@ const migration = (): ContainerMigrationRecord => ({
   conflict: null,
   retryCount: 0,
   rollbackOriginState: null,
+  originKind: 'migration',
   actorKind: 'member',
   actorId: 'member-a',
   createdAt: new Date(0),

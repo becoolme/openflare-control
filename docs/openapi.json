@@ -11185,6 +11185,138 @@
         }
       }
     },
+    "/api/v1/cells/{cellId}/declare-lost": {
+      "post": {
+        "operationId": "post_cells_by_cellId_declare_lost",
+        "summary": "Declare a cell lost and publish an empty desired document",
+        "description": "Explicit disaster declaration. `expectLastPollBefore` is the split-brain fence: the request is refused (409 `OF_CELL_LOST_FRESHNESS_MISMATCH`) while the cell has authenticated a desired-state poll after that instant, and a fence later than the control plane clock is refused (400 `OF_CELL_LOST_FENCE_IN_FUTURE`). The fence is advisory: `last_poll_at` is throttled and best-effort, so passing it does not prove the cell is down; the operator must confirm the loss out of band. On success the cell becomes LOST, the operator principal and reason are recorded, and the same transaction publishes an empty complete replacement desired document. The mutation fails closed when publication signing is unavailable. A LOST cell receives no workloads or decrypted render-input secrets, and its cell credential is refused (403 `OF_CELL_LOST`) on every internal cell route except the desired-state poll, its ack and the empty render inputs. Setting the cell ACTIVE again clears the declaration, republishes its real projection and restores render inputs.",
+        "tags": [
+          "cells"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "expectLastPollBefore": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  }
+                },
+                "required": [
+                  "expectLastPollBefore",
+                  "reason"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "cellId": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "const": "LOST"
+                        },
+                        "lostReason": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "lostDeclaredBy": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "lostDeclaredAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "publicationRevision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "cellId",
+                        "status",
+                        "lostReason",
+                        "lostDeclaredBy",
+                        "lostDeclaredAt",
+                        "publicationRevision"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "cells:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "cells:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
     "/api/v1/cells/{cellId}/do-alarms": {
       "get": {
         "operationId": "get_cells_by_cellId_do_alarms",
@@ -20060,11 +20192,24 @@
                             "ACTIVE",
                             "DRAINING"
                           ]
+                        },
+                        "publicationRevision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
                         }
                       },
                       "required": [
                         "cellId",
-                        "status"
+                        "status",
+                        "publicationRevision"
                       ]
                     }
                   },
@@ -28845,6 +28990,226 @@
                         "container",
                         "deployment",
                         "revision"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere": {
+      "post": {
+        "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_restore_elsewhere",
+        "summary": "Restore a volume-backed container from backups onto another cell",
+        "description": "Disaster recovery for a container whose source cell has explicitly been declared LOST. The request selects the newest completed restorable backup of every frozen volume, or pins the volume owning `backupId` to that backup while the other volumes use their newest completed backups. `confirmDataLossSince` must equal the recovery point exactly; for multiple volumes that point is the oldest selected backup finish time, the conservative point after which data may be lost. The operation seeds the durable migration workflow at moving-data, restores every volume through staged prepare/apply on the target, verifies the frozen deployment, and then performs the same placement/publication cutover as a migration. The target runner must already hold the age identity for the first configured native backup recipient. The source volume is never deleted; a stopped source shadow is retained indefinitely in case the lost cell returns. Because creation quiesces the control-plane row, repeating the same request while that exact restore is still active returns the in-flight migration with 200 and `resumed: true` instead of a stopped-container conflict; a different active migration answers 409 `OF_CONTAINER_MIGRATION_ACTIVE_EXISTS`. Once the restore is terminal, the same request is a new operation: after a rollback it re-attempts the restore.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "targetCellId": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                  },
+                  "backupId": {
+                    "type": "string",
+                    "pattern": "^vbk_[0-9a-z]{1,64}$"
+                  },
+                  "confirmDataLossSince": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                  }
+                },
+                "required": [
+                  "targetCellId",
+                  "confirmDataLossSince"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "migration": {
+                          "$ref": "#/components/schemas/ContainerMigration"
+                        },
+                        "recoveryPoint": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "volumes": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "volumeId": {
+                                "type": "string"
+                              },
+                              "volumeName": {
+                                "type": "string"
+                              },
+                              "backupId": {
+                                "type": "string"
+                              },
+                              "backupFinishedAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "volumeId",
+                              "volumeName",
+                              "backupId",
+                              "backupFinishedAt"
+                            ]
+                          }
+                        },
+                        "resumed": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "migration",
+                        "recoveryPoint",
+                        "volumes"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "migration": {
+                          "$ref": "#/components/schemas/ContainerMigration"
+                        },
+                        "recoveryPoint": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "volumes": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "volumeId": {
+                                "type": "string"
+                              },
+                              "volumeName": {
+                                "type": "string"
+                              },
+                              "backupId": {
+                                "type": "string"
+                              },
+                              "backupFinishedAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "volumeId",
+                              "volumeName",
+                              "backupId",
+                              "backupFinishedAt"
+                            ]
+                          }
+                        },
+                        "resumed": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "migration",
+                        "recoveryPoint",
+                        "volumes"
                       ]
                     }
                   },
@@ -68476,7 +68841,26 @@
             "type": "string",
             "enum": [
               "ACTIVE",
-              "DRAINING"
+              "DRAINING",
+              "LOST"
+            ]
+          },
+          "lostReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lostDeclaredBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lostDeclaredAt": {
+            "type": [
+              "string",
+              "null"
             ]
           },
           "endpoints": {
@@ -71705,6 +72089,13 @@
               }
             ]
           },
+          "originKind": {
+            "type": "string",
+            "enum": [
+              "migration",
+              "lost-cell-restore"
+            ]
+          },
           "actorKind": {
             "type": "string"
           },
@@ -71757,6 +72148,7 @@
           "conflict",
           "retryCount",
           "rollbackOriginState",
+          "originKind",
           "actorKind",
           "actorId",
           "createdAt",

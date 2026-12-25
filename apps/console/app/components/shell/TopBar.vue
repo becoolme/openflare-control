@@ -117,12 +117,14 @@ const navOpen = useState('nav-open', () => false)
 const activeCellInfo = computed(() => cells.value.find((c) => c.cellId === activeCell.value))
 const cellStatusTone = computed(() => {
   const status = activeCellInfo.value?.status
+  if (status === 'LOST') return 'err'
   if (status === 'DRAINING') return 'warn'
   if (status === 'ACTIVE') return 'ok'
   return 'neu'
 })
 const cellStatusText = computed(() => {
   const status = activeCellInfo.value?.status
+  if (status === 'LOST') return t('cellsPage.status.lost')
   if (status === 'DRAINING') return t('topbar.cellDraining')
   if (status === 'ACTIVE') return t('topbar.cellActive')
   if (cellsPending.value && !cells.value.length) return t('topbar.cellChecking')

@@ -21,6 +21,7 @@ import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
 import { publishCell } from './publish.js'
 import { r2PublicWorkerId, sweepLegacyR2PublicDomainClaims } from './admin/r2Public.js'
+import { databaseNow } from './testing/databaseNow.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -631,5 +632,43 @@ maybe('R2 public bucket domain ownership', () => {
       victimHostname,
     ])
     expect(rows).toEqual([{ worker_id: `${teamB}:${victimName}` }])
+  })
+
+  it('refuses first public-access worker placement on a lost cell', async () => {
+    const lostCell = `r2pub-lost-${suffix}`
+    const bucket = `lost-${suffix}`.slice(0, 55)
+    await pool.query(
+      `insert into plane_cells (cell_id, cluster_id, capabilities) values ($1,$1,$2)
+         on conflict (cell_id) do nothing`,
+      [lostCell, { cron: true, assets: true, r2: true }]
+    )
+    const created = await call('POST', `/api/v1/cells/${lostCell}/r2/buckets`, {
+      teamId: teamB,
+      bucketName: bucket,
+    })
+    expect(created.status, JSON.stringify(created.body)).toBe(201)
+    const declared = await call('POST', `/api/v1/cells/${lostCell}/declare-lost`, {
+      expectLastPollBefore: await databaseNow(pool),
+      reason: 'r2 public worker placement test',
+    })
+    expect(declared.status, JSON.stringify(declared.body)).toBe(200)
+
+    const denied = await call(
+      'PUT',
+      `/api/v1/cells/${lostCell}/r2/buckets/${bucket}/public-access`,
+      {
+        enabled: true,
+      }
+    )
+    expect(denied.status, JSON.stringify(denied.body)).toBe(409)
+    expect(denied.body.error.code).toBe('OF_CELL_LOST')
+    const bucketRow = await pool.query(
+      'select bucket_id from plane_r2_buckets where bucket_name=$1',
+      [bucket]
+    )
+    const worker = await pool.query('select 1 from plane_workers where id=$1', [
+      r2PublicWorkerId({ team_id: teamB, bucket_id: String(bucketRow.rows[0]!.bucket_id) }),
+    ])
+    expect(worker.rows).toEqual([])
   })
 })

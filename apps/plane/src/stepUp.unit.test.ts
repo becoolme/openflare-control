@@ -217,6 +217,43 @@ describe('step-up action catalog', () => {
     }
   })
 
+  it('classifies lost-cell disaster actions and binds them to route templates', () => {
+    expect(
+      stepUpActionForRoute(
+        'POST',
+        '/api/v1/cells/:cellId/teams/:teamId/containers/:name/restore-elsewhere'
+      )
+    ).toMatchObject({
+      id: 'containers.restore_elsewhere',
+      category: 'destructive',
+      risk: 'critical',
+      recommended: 'grace',
+      mutation: true,
+    })
+    expect(requiredStepUp('containers.restore_elsewhere', recommendedPolicy())).toEqual({
+      action: 'containers.restore_elsewhere',
+      mode: 'grace',
+      graceMinutes: 5,
+    })
+    expect(stepUpActionForRoute('POST', '/api/v1/cells/:cellId/declare-lost')).toMatchObject({
+      id: 'cells.declare_lost',
+      category: 'destructive',
+      risk: 'critical',
+      recommended: 'grace',
+      mutation: true,
+    })
+    expect(requiredStepUp('cells.declare_lost', recommendedPolicy())).toEqual({
+      action: 'cells.declare_lost',
+      mode: 'grace',
+      graceMinutes: 5,
+    })
+    // Reactivation (LOST -> ACTIVE/DRAINING) stays on the generic status action.
+    expect(stepUpActionForRoute('PUT', '/api/v1/cells/:cellId/status')).toMatchObject({
+      id: 'cells.status.set',
+      category: 'operations',
+    })
+  })
+
   it('protects the secret-returning team notification routes like the installation siblings', () => {
     // Create returns a generated signing secret once and rotate-secret
     // replaces it, in both scopes: every one of these routes must resolve

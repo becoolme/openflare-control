@@ -20,6 +20,7 @@ import {
   updatePublicPortInput,
 } from '../../admin/standaloneContainers.js'
 import { moveContainerInput } from '../../admin/containerMove.js'
+import { restoreContainerElsewhereInput } from '../../admin/containerRestoreElsewhere.js'
 import { createFromCatalogTemplateInput } from '../../appCatalog.js'
 import { containerExecInput } from '../../containerExec.js'
 import { rollbackContainerInput, rollbackRetentionInput } from '../../containerRollbackPlanner.js'
@@ -663,6 +664,40 @@ export const containersContracts: Record<string, OperationContract> = {
     alsoStatus: [200],
     response: z.looseObject({
       migration: ContainerMigration,
+      resumed: z.boolean().optional(),
+    }),
+  },
+  [`POST ${C}/:name/restore-elsewhere`]: {
+    summary: 'Restore a volume-backed container from backups onto another cell',
+    description:
+      'Disaster recovery for a container whose source cell has explicitly been declared LOST. ' +
+      'The request selects the newest completed restorable backup of every frozen volume, or pins ' +
+      'the volume owning `backupId` to that backup while the other volumes use their newest completed ' +
+      'backups. `confirmDataLossSince` must equal the recovery point exactly; for multiple volumes ' +
+      'that point is the oldest selected backup finish time, the conservative point after which data ' +
+      'may be lost. The operation seeds the durable migration workflow at moving-data, restores every ' +
+      'volume through staged prepare/apply on the target, verifies the frozen deployment, and then ' +
+      'performs the same placement/publication cutover as a migration. The target runner must ' +
+      'already hold the age identity for the first configured native backup recipient. The source ' +
+      'volume is never deleted; a stopped source shadow is retained indefinitely in case the lost cell returns. ' +
+      'Because creation quiesces the control-plane row, repeating the same request while that exact restore ' +
+      'is still active returns the in-flight migration with 200 and `resumed: true` instead of a stopped-container ' +
+      'conflict; a different active migration answers 409 `OF_CONTAINER_MIGRATION_ACTIVE_EXISTS`. Once the ' +
+      'restore is terminal, the same request is a new operation: after a rollback it re-attempts the restore.',
+    body: restoreContainerElsewhereInput,
+    status: 201,
+    alsoStatus: [200],
+    response: z.looseObject({
+      migration: ContainerMigration,
+      recoveryPoint: timestamp,
+      volumes: z.array(
+        z.looseObject({
+          volumeId: z.string(),
+          volumeName: z.string(),
+          backupId: z.string(),
+          backupFinishedAt: timestamp,
+        })
+      ),
       resumed: z.boolean().optional(),
     }),
   },

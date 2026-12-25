@@ -503,6 +503,7 @@ export const OF_FEATURE_DEFINITIONS = [
         'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/migrations/:migrationId/confirm-cutover',
         'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/migrations/:migrationId/rollback',
         'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/move',
+        'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/restore-elsewhere',
         'GET /api/v1/teams/:teamId/projects',
         'POST /api/v1/teams/:teamId/projects',
         'GET /api/v1/teams/:teamId/projects/:project',

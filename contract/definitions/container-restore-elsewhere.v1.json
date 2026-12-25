@@ -1,0 +1,78 @@
+{
+  "schemaVersion": 1,
+  "id": "container-restore-elsewhere",
+  "version": 1,
+  "owner": "containers",
+  "inputCoverage": [
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere",
+      "io": "body",
+      "fields": ["backupId", "confirmDataLossSince", "targetCellId"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod schema restoreContainerElsewhereInput in apps/plane/src/admin/containerRestoreElsewhere.ts, imported by both the route and the OpenAPI registry. apps/plane/src/containerRestoreElsewhere.e2e.test.ts covers strict unknown-key refusal, target/source validation, backup selection, exact confirmDataLossSince matching, stale confirmation refusal and missing-completed-backup refusal."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere",
+      "fields": [
+        "migration.actorId",
+        "migration.actorKind",
+        "migration.callerKey",
+        "migration.confirmationDigest",
+        "migration.conflict",
+        "migration.containerId",
+        "migration.containerName",
+        "migration.createdAt",
+        "migration.cutoverMode",
+        "migration.deploymentId",
+        "migration.endpointDiffDigest",
+        "migration.envSnapshotId",
+        "migration.environmentId",
+        "migration.errorCode",
+        "migration.errorMessage",
+        "migration.imageDigest",
+        "migration.migrationId",
+        "migration.originKind",
+        "migration.publicTcpPlan",
+        "migration.publicTcpPlan.ports[].allowCidrs[]",
+        "migration.publicTcpPlan.ports[].portName",
+        "migration.publicTcpPlan.ports[].sourceHostPort",
+        "migration.publicTcpPlan.ports[].targetHostPort",
+        "migration.publicTcpPlan.sourceAddress",
+        "migration.publicTcpPlan.targetAddress",
+        "migration.retryCount",
+        "migration.rollbackOriginState",
+        "migration.sourceCellId",
+        "migration.sourceCleanupState",
+        "migration.sourceCommit",
+        "migration.sourceRetainUntil",
+        "migration.sourceRetentionHours",
+        "migration.specSha256",
+        "migration.state",
+        "migration.targetCellId",
+        "migration.teamId",
+        "migration.terminalAt",
+        "migration.updatedAt",
+        "resumed",
+        "recoveryPoint",
+        "volumes[].backupFinishedAt",
+        "volumes[].backupId",
+        "volumes[].volumeId",
+        "volumes[].volumeName"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered ContainerMigration response schema in apps/plane/src/openapi/registry.ts plus the operation-specific recoveryPoint, per-volume backup fields and optional resumed flag. apps/plane/src/containerRestoreElsewhere.e2e.test.ts reads back the seeded migration identity, originKind, moving-data state, automatic cutover confirmation, exact selected backup metadata, and the 200 resumed answer of an exact in-flight retry."
+    }
+  ]
+}

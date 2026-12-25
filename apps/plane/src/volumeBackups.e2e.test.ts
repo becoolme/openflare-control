@@ -594,9 +594,9 @@ maybe('container volume backups e2e', () => {
       `update plane_container_volumes set deleted_at=now(), purged_at=now() where volume_id='vol_app'`
     )
     await pool.query(
-      `insert into plane_volume_backups (id, volume_id, team_id, cluster_id, container_id, volume_name, container_name, kind, status, sha256, bytes, finished_at)
-       values ('vbk_a','vol_app','vbteam',$1,'ctr_app','data','ctr_app','manual','DONE',$2,1,now()),
-              ('vbk_b','vol_gone','vbteam',$1,'ctr_gone','data','ctr_gone','manual','DONE',$2,1,now())`,
+      `insert into plane_volume_backups (id, volume_id, team_id, cluster_id, container_id, volume_name, container_name, kind, status, destination_id, object_key, sha256, bytes, finished_at)
+       values ('vbk_a','vol_app','vbteam',$1,'ctr_app','data','ctr_app','manual','DONE','dest1','volumes/vbk_a.tar.zst.age',$2,1,now()),
+              ('vbk_b','vol_gone','vbteam',$1,'ctr_gone','data','ctr_gone','manual','DONE','dest1','volumes/vbk_b.tar.zst.age',$2,1,now())`,
       [CELL, SHA]
     )
     const after = await call('GET', '/api/v1/backups/volumes')
@@ -616,9 +616,9 @@ maybe('container volume backups e2e', () => {
     await pool.query(
       `insert into plane_volume_backups
          (id, volume_id, team_id, cluster_id, container_id, volume_name, container_name,
-          kind, status, sha256, bytes, finished_at)
+          kind, status, destination_id, object_key, sha256, bytes, finished_at)
        select 'vbko_' || $2 || '_' || n, 'volo_' || $2 || '_' || n, 'vbteam', $1,
-              'ctro_' || n, 'data', $2, 'manual', 'DONE', $3, 1, now()
+              'ctro_' || n, 'data', $2, 'manual', 'DONE', 'dest1', 'volumes/vbko_' || n, $3, 1, now()
          from generate_series(1, $4) n`,
       [CELL, marker, SHA, orphanCount]
     )

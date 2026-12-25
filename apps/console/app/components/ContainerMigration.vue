@@ -261,7 +261,7 @@ const acknowledgeAutomaticEndpointChange = ref(false)
 const planError = ref<string | null>(null)
 
 const targetCells = computed(() =>
-  cells.value.filter((cell) => cell.cellId !== props.cell && cell.status !== 'DRAINING')
+  cells.value.filter((cell) => cell.cellId !== props.cell && cell.status === 'ACTIVE')
 )
 watch(
   targetCells,

@@ -76,6 +76,17 @@ class PlaneCellTx {
     return res.rows as Row[]
   }
 
+  /** A LOST cell must receive an empty complete replacement document. Query
+   * the row at projection time rather than caching it at lock time: declare-
+   * lost and clearing the loss intentionally republish inside the same cell
+   * transaction that changed the status. */
+  private async cellIsLost(): Promise<boolean> {
+    const rows = await this.rows('select status from plane_cells where cluster_id=$1', [
+      this.clusterId,
+    ])
+    return rows[0]?.status === 'LOST'
+  }
+
   async lockCell(): Promise<boolean> {
     const rows = await this.rows('select 1 from plane_cells where cluster_id=$1 for update', [
       this.clusterId,
@@ -160,6 +171,7 @@ class PlaneCellTx {
   }
 
   async flagshipApps(): Promise<readonly { tenantId: string; appId: string; config: string }[]> {
+    if (await this.cellIsLost()) return []
     return (
       await this.rows(
         `select a.team_id, a.app_id, a.config
@@ -547,6 +559,7 @@ class PlaneCellTx {
   async pendingDoTombstones(
     now: Date
   ): Promise<readonly import('openflare-control').OfDoTombstoneView[]> {
+    if (await this.cellIsLost()) return []
     await this.client.query(
       'delete from plane_do_tombstones where cell_id=$1 and created_at < $2',
       [this.clusterId, new Date(now.getTime() - OF_DO_TOMBSTONE_RETENTION_MS)]
@@ -567,6 +580,9 @@ class PlaneCellTx {
     }))
   }
   async standaloneState(now: Date): Promise<OfStandaloneState> {
+    if (await this.cellIsLost()) {
+      return { networks: [], workerNetworks: {}, containers: [], containerDeletions: [] }
+    }
     return planeCellStandaloneState(this.client, this.clusterId, now)
   }
 
@@ -590,7 +606,12 @@ class PlaneCellTx {
     return planeCellStandaloneCapabilities(this.client, this.clusterId)
   }
 
-  async assertServiceTargetsInTx(workerId: string, versionId: string): Promise<void> {
+  async assertServiceTargetsInTx(
+    workerId: string,
+    versionId: string,
+    opts: { validateCrossWorkerTargets?: boolean } = {}
+  ): Promise<void> {
+    const validateCrossWorkerTargets = opts.validateCrossWorkerTargets !== false
     const [version] = await this.rows(
       `select w.team_id,w.environment_id,v.row->'bindings' as bindings,
       array(select service_worker_id from plane_workflows where worker_id=w.id and service_worker_id is not null) as workflows
@@ -614,20 +635,47 @@ class PlaneCellTx {
     const otherEnvContainers = new Set<string>()
     if (serviceNames.length) {
       const ctrs = await this.rows(
-        `select name, environment_id from plane_containers
+        `select container_id, name, environment_id from plane_containers
           where team_id=$1 and cluster_id=$2 and deleted_at is null and name = any($3::text[])
           order by container_id for share`,
         [team, this.clusterId, serviceNames]
       )
       const sameEnv = new Set<string>()
+      const sameEnvContainerIds: string[] = []
       for (const c of ctrs) {
         const id = `${team}:${String(c.name)}`
-        if (version.environment_id && c.environment_id === version.environment_id) sameEnv.add(id)
-        else otherEnvContainers.add(id)
+        if (version.environment_id && c.environment_id === version.environment_id) {
+          sameEnv.add(id)
+          sameEnvContainerIds.push(String(c.container_id))
+        } else otherEnvContainers.add(id)
+      }
+      if (sameEnvContainerIds.length) {
+        // The container rows above are locked for share in this transaction.
+        // A migration creation holds the same row for update before it inserts
+        // its migration row, so this admission check serializes with that
+        // creation instead of racing it.
+        const [migrating] = await this.rows(
+          `select c.name from plane_container_migrations m
+             join plane_containers c on c.container_id=m.container_id
+            where m.container_id = any($1::text[]) and m.state not in ('done','rolled-back')
+            order by c.name limit 1`,
+          [sameEnvContainerIds]
+        )
+        if (migrating)
+          throw new OfControlError(
+            409,
+            'Service binding target container has an active cross-cell migration',
+            'OF_CONTAINER_MIGRATION_ACTIVE_EXISTS'
+          )
       }
       refs = refs.filter((ref) => !(ref.kind === 'service' && sameEnv.has(ref.workerId)))
       if (!refs.length) return
     }
+    // Unpublished activations may stage a worker before its cross-worker
+    // peers serve, but they still change the active version row. Container
+    // migration exclusion above therefore always applies; only the serving
+    // target census is optional.
+    if (!validateCrossWorkerTargets) return
     const found = await this.rows(
       `select id,status,active_version_id from plane_workers
       where id=any($1::text[]) and team_id=$2 and cluster_id=$3 and runtime='OF' and status<>'DELETED'
@@ -753,6 +801,7 @@ class PlaneCellTx {
   }
 
   async cellView(): Promise<readonly OfCellWorkerView[]> {
+    if (await this.cellIsLost()) return []
     return buildPlaneCellView(this.client, this.clusterId)
   }
 

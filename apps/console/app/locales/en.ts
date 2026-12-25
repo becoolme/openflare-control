@@ -6322,6 +6322,8 @@ export const en = {
   'cellsPage.confirmClear': 'Confirm clear endpoints',
   'cellsPage.activateTitle': 'Activate {cell}?',
   'cellsPage.drainTitle': 'Drain {cell}?',
+  'cellsPage.activateLostBody':
+    'Only reactivate this cell if it is back under your control. Its real desired state is published again; containers already restored elsewhere remain stopped source shadows.',
   'cellsPage.activateBody': 'The cell accepts new Worker placement again.',
   'cellsPage.drainBody':
     'Draining refuses {new} Worker placement in this cell. Existing Workers keep publishing and serving — evacuation is a deliberate operator workflow, because cell-local state (KV/D1/R2/queues) does not move automatically.',
@@ -7136,6 +7138,33 @@ export const en = {
   'volumeBackups.policy.summaryStops': '{cadence} · {keep} · {stops}',
   'volumeBackups.policy.summaryGate': '{cadence} · {keep} · {gate}',
   'volumeBackups.policy.summaryStopsGate': '{cadence} · {keep} · {stops} · {gate}',
+  'cellsPage.status.lost': 'lost',
+  'cellsPage.lostTitle':
+    'Declared lost; desired state is an empty replacement and volume data is retained for evidence',
+  'cellsPage.lostDeclared': 'declared {time} by {actor}',
+  'appVolumes.lostRestore.title': 'Restore on another cell',
+  'appVolumes.lostRestore.body':
+    'This cell is lost. The app can be recreated on another cell only from completed volume backups. Data written after the recovery point is lost.',
+  'appVolumes.lostRestore.loading': 'Loading backup evidence…',
+  'appVolumes.lostRestore.backupsUnavailable': 'Backup evidence could not be loaded: {error}',
+  'appVolumes.lostRestore.backupAge': 'newest backup {time} ({age} old)',
+  'appVolumes.lostRestore.noBackup': 'no completed backup',
+  'appVolumes.lostRestore.recoveryPoint':
+    'Recovery point — data written after this instant is lost:',
+  'appVolumes.lostRestore.unavailable':
+    'Restore is unavailable because every volume needs a completed backup.',
+  'appVolumes.lostRestore.open': 'Restore on another cell',
+  'appVolumes.lostRestore.toast': 'restore elsewhere started for {name}',
+  'appVolumes.lostRestore.dialogTitle': 'Restore {name} on another cell?',
+  'appVolumes.lostRestore.dialogBody':
+    'This recreates the app on the target cell from the newest completed backup of each volume. It never runs automatically: the migration starts only after this explicit confirmation.',
+  'appVolumes.lostRestore.targetCell': 'Target cell',
+  'appVolumes.lostRestore.noTargetCells': 'No ACTIVE target cell is available',
+  'appVolumes.lostRestore.confirmLabel':
+    'Type this recovery point exactly to confirm the data-loss boundary:',
+  'appVolumes.lostRestore.confirmAria': 'Confirm the data-loss recovery point',
+  'appVolumes.lostRestore.starting': 'Starting…',
+  'appVolumes.lostRestore.submit': 'Confirm restore',
 } as const
 
 export type ConsoleMessages = typeof en

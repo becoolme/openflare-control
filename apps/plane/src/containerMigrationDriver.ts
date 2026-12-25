@@ -38,6 +38,7 @@ export interface ContainerMigrationRecord {
   conflict: ContainerMigrationJsonObject | null
   retryCount: number
   rollbackOriginState: ContainerMigrationState | null
+  originKind: 'migration' | 'lost-cell-restore'
   actorKind: AuditActorKind
   actorId: string
   createdAt: Date

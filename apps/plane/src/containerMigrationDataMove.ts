@@ -305,7 +305,7 @@ async function loadMoveVolumes(
     if (!row)
       return conflictResult(
         'MIGRATION_DATA_BACKUP_MISSING',
-        `the final backup of ${frozen.name} was not recorded by quiescing`,
+        `the final backup of ${frozen.name} was not recorded for the migration`,
         { volumeId: frozen.volumeId, volumeName: frozen.name }
       )
     const backupId = String(row.backup_id ?? '')

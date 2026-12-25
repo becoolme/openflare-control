@@ -29,9 +29,9 @@ import {
   type StepUpCatalogEntry,
   type StepUpRisk,
 } from './catalogCommon.js'
-import { CELL_OPERATION_ENTRIES } from './catalogCells.js'
 import { DO_CLASS_DESTRUCTIVE_ENTRIES, DO_CLASS_WORKER_ENTRIES } from './catalogDurableObjects.js'
 import { EXTENSION_CONFIG_ENTRIES, EXTENSION_INSTALLATION_ENTRIES } from './catalogExtensions.js'
+import { OPERATIONS_ENTRIES } from './catalogOperations.js'
 
 export { STEP_UP_RISKS } from './catalogCommon.js'
 export type { StepUpRisk } from './catalogCommon.js'
@@ -395,6 +395,12 @@ const ENTRIES: Record<StepUpCategory, readonly StepUpCatalogEntry[]> = {
     ],
     ['containers.delete', 'critical', 'Delete a container service', [`DELETE ${CONTAINER}`]],
     [
+      'containers.restore_elsewhere',
+      'critical',
+      'Restore a container from backups onto another cell',
+      [`POST ${CONTAINER}/restore-elsewhere`],
+    ],
+    [
       'containers.migration_cutover_confirm',
       'critical',
       'Confirm a container migration cutover',
@@ -410,6 +416,9 @@ const ENTRIES: Record<StepUpCategory, readonly StepUpCatalogEntry[]> = {
     ['k2.stream.delete', 'high', 'Delete a stream', [`DELETE ${CELL}/k2/streams/:streamId`]],
     ['teams.delete', 'critical', 'Delete a team', ['DELETE /api/v1/teams/:teamId']],
     ['cells.delete', 'critical', 'Delete a cell', [`DELETE ${CELL}`]],
+    // Declaring a cell LOST empties its desired document; like a delete it
+    // removes every workload from that cell, so it gets the same grace default.
+    ['cells.declare_lost', 'critical', 'Declare a cell lost', [`POST ${CELL}/declare-lost`]],
   ],
   secrets: [
     [
@@ -1378,78 +1387,7 @@ const ENTRIES: Record<StepUpCategory, readonly StepUpCatalogEntry[]> = {
       ['POST /api/v1/teams/:teamId/notifications/channels/:channelId/test'],
     ],
   ],
-  operations: [
-    ...CELL_OPERATION_ENTRIES,
-    ['backups.create', 'low', 'Start a backup', ['POST /api/v1/backups']],
-    [
-      'system.settings.update',
-      'critical',
-      'Change system settings',
-      ['PUT /api/v1/system/settings'],
-    ],
-    ['backups.settings.set', 'medium', 'Change backup settings', ['PUT /api/v1/backups/settings']],
-    [
-      'backups.volume.run',
-      'low',
-      'Back up a volume now',
-      ['POST /api/v1/backups/volumes/:volumeId/run'],
-    ],
-    [
-      'backups.volume_restore.prepare',
-      'high',
-      'Prepare a staged volume restore',
-      ['POST /api/v1/backups/volumes/:volumeId/backups/:backupId/restore'],
-    ],
-    [
-      'backups.volume_restore.apply',
-      'critical',
-      'Apply a staged volume restore',
-      ['POST /api/v1/backups/volumes/:volumeId/restores/:restoreId/apply'],
-    ],
-    [
-      'backups.volume.protect',
-      'medium',
-      'Protect or unprotect a volume backup from retention',
-      ['PUT /api/v1/backups/volumes/:volumeId/backups/:backupId/protection'],
-    ],
-    [
-      'backups.volume_policy.set',
-      'medium',
-      'Set a volume backup policy',
-      ['PUT /api/v1/backups/volumes/policies'],
-    ],
-    [
-      'backups.volume_policy.delete',
-      'medium',
-      'Delete a volume backup policy',
-      ['DELETE /api/v1/backups/volumes/policies'],
-    ],
-    [
-      'notifications.channel.test',
-      'low',
-      'Send a test installation notification',
-      ['POST /api/v1/notifications/channels/:channelId/test'],
-    ],
-    ['maintenance.prune', 'medium', 'Prune retained data now', ['POST /api/v1/maintenance/prune']],
-    [
-      'metrics.alert_rule.create',
-      'low',
-      'Create a metric alert rule',
-      ['POST /api/v1/metrics/alert-rules'],
-    ],
-    [
-      'metrics.alert_rule.update',
-      'low',
-      'Change or disable a metric alert rule',
-      ['PATCH /api/v1/metrics/alert-rules/:ruleId'],
-    ],
-    [
-      'metrics.alert_rule.delete',
-      'low',
-      'Delete a metric alert rule',
-      ['DELETE /api/v1/metrics/alert-rules/:ruleId'],
-    ],
-  ],
+  operations: OPERATIONS_ENTRIES,
 }
 
 /** Always protected: policy changes, second-factor changes, recovery codes

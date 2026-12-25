@@ -440,7 +440,19 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
         const existingPlacement = await client.query('select 1 from plane_workers where id=$1', [
           id,
         ])
-        if ((existingPlacement.rowCount ?? 0) === 0) await assertTeamWorkerQuota(client, team)
+        if ((existingPlacement.rowCount ?? 0) === 0) {
+          const {
+            rows: [cellRow],
+          } = await client.query('select status from plane_cells where cluster_id=$1', [cell])
+          if (cellRow?.status === 'LOST') {
+            throw new OfControlError(
+              409,
+              'Cell is lost: new worker placement is refused until it is activated again',
+              'OF_CELL_LOST'
+            )
+          }
+          await assertTeamWorkerQuota(client, team)
+        }
         await client.query(
           `insert into plane_workers (id, team_id, cluster_id, name, entrypoint, compatibility_date)
            values ($1,$2,$3,$4,$5,$6)

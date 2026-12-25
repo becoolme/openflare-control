@@ -400,8 +400,15 @@ export interface OfCellTx {
    * `versionId` of `workerId` carries; throws 409 `SERVICE_TARGET_GONE`
    * when any is missing/deleted/foreign/non-OF/(SERVICE) not serving.
    * Must run BEFORE `activateVersion` so the old version is never
-   * superseded on failure. */
-  assertServiceTargetsInTx(workerId: string, versionId: string): Promise<void>
+   * superseded on failure. Standalone-container SERVICE targets are
+   * migration-checked even when `validateCrossWorkerTargets` is false:
+   * an unpublished activation still changes the active version that a
+   * later publication will serve. */
+  assertServiceTargetsInTx(
+    workerId: string,
+    versionId: string,
+    opts?: { validateCrossWorkerTargets?: boolean }
+  ): Promise<void>
   /** RV-R138: serving-worker census for tenant-capacity admission:
    * `count` = this team's OF workers with an active version on this
    * cell; `selfServing` = whether `workerId` is among them. */
