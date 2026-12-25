@@ -618,8 +618,7 @@ maybe('container volume backups e2e', () => {
          (id, volume_id, team_id, cluster_id, container_id, volume_name, container_name,
           kind, status, destination_id, object_key, sha256, bytes, finished_at)
        select 'vbko_' || $2 || '_' || n, 'volo_' || $2 || '_' || n, 'vbteam', $1,
-              'ctro_' || n, 'data', $2, 'manual', 'DONE', 'dest1',
-              'volumes/vbko_' || $2 || '_' || n || '.tar.zst.age', $3, 1, now()
+              'ctro_' || n, 'data', $2, 'manual', 'DONE', 'dest1', 'volumes/vbko_' || n, $3, 1, now()
          from generate_series(1, $4) n`,
       [CELL, marker, SHA, orphanCount]
     )
