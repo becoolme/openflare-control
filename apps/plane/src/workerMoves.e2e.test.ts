@@ -608,6 +608,70 @@ maybe('worker moves between cells e2e', () => {
     expect(conflicting.body.error.code).toBe('OF_WORKER_MOVE_IDEMPOTENCY_CONFLICT')
   })
 
+  it('increments placementGeneration on each move and keeps it stable across republishes', async () => {
+    const name = 'generation-mover'
+    const workerId = await createWorker(cellA, name)
+    await deployWorker(cellA, name)
+    const workerPathA = `/api/v1/cells/${cellA}/teams/${team}/workers/${name}`
+    const workerPathB = `/api/v1/cells/${cellB}/teams/${team}/workers/${name}`
+
+    const generationOf = async () => {
+      const { rows } = await pool.query(
+        'select placement_generation from plane_workers where id=$1',
+        [workerId]
+      )
+      return Number(rows[0]?.placement_generation)
+    }
+
+    const initial = desiredWorkerFromEnvelope((await latestPublication(cellA)).envelope, workerId)
+    expect(initial).not.toBeNull()
+    expect('placementGeneration' in initial).toBe(false)
+    expect(await generationOf()).toBe(0)
+
+    const first = await call('POST', `${workerPathA}/move`, { targetCellId: cellB })
+    expect(first.status, JSON.stringify(first.body)).toBe(200)
+    const firstMoveId = first.body.data.moveId as string
+    const firstOverlap = await latestPublication(cellB)
+    expect(firstOverlap.cause).toBe(`WORKER_MOVE_TARGET:${firstMoveId}`)
+    const overlapWorker = desiredWorkerFromEnvelope(firstOverlap.envelope, workerId)
+    expect(overlapWorker).not.toBeNull()
+    expect('placementGeneration' in overlapWorker).toBe(false)
+
+    await ackPublication(cellB, firstOverlap, 'APPLIED')
+    const firstDone = await call('GET', `/api/v1/worker-moves/${firstMoveId}`)
+    expect(firstDone.body.data.state).toBe('DONE')
+    expect(await generationOf()).toBe(1)
+    const firstCutover = await latestPublication(cellB)
+    expect(firstCutover.cause).toBe(`WORKER_MOVE_CUTOVER:${firstMoveId}`)
+    expect(desiredWorkerFromEnvelope(firstCutover.envelope, workerId).placementGeneration).toBe(1)
+
+    await deployWorker(cellB, name, {
+      versionId: `v-generation-redeploy-${suffix}`,
+      label: `generation-redeploy-${suffix}`,
+    })
+    expect(await generationOf()).toBe(1)
+    const redeployed = desiredWorkerFromEnvelope(
+      (await latestPublication(cellB)).envelope,
+      workerId
+    )
+    expect(redeployed.placementGeneration).toBe(1)
+
+    const second = await call('POST', `${workerPathB}/move`, { targetCellId: cellA })
+    expect(second.status, JSON.stringify(second.body)).toBe(200)
+    const secondMoveId = second.body.data.moveId as string
+    const secondOverlap = await latestPublication(cellA)
+    expect(secondOverlap.cause).toBe(`WORKER_MOVE_TARGET:${secondMoveId}`)
+    expect(desiredWorkerFromEnvelope(secondOverlap.envelope, workerId).placementGeneration).toBe(1)
+
+    await ackPublication(cellA, secondOverlap, 'APPLIED')
+    const secondDone = await call('GET', `/api/v1/worker-moves/${secondMoveId}`)
+    expect(secondDone.body.data.state).toBe('DONE')
+    expect(await generationOf()).toBe(2)
+    const secondCutover = await latestPublication(cellA)
+    expect(secondCutover.cause).toBe(`WORKER_MOVE_CUTOVER:${secondMoveId}`)
+    expect(desiredWorkerFromEnvelope(secondCutover.envelope, workerId).placementGeneration).toBe(2)
+  })
+
   it('fails on a rejected or expired target publication without moving routing', async () => {
     const rejectedName = 'rejected'
     const rejectedId = await createWorker(cellA, rejectedName)

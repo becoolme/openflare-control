@@ -106,6 +106,46 @@ describe('compute.desired builder', () => {
     expect(JSON.stringify(a.payload)).toBe(JSON.stringify(b.payload))
   })
 
+  it('omits placementGeneration at zero and emits a positive safe generation', () => {
+    const built = build([
+      view(),
+      view({ workerId: 'w-zero', name: 'zero', hostnames: [], placementGeneration: 0 }),
+      view({
+        workerId: 'w-moved',
+        name: 'moved',
+        hostnames: [],
+        placementGeneration: Number.MAX_SAFE_INTEGER,
+      }),
+    ])
+    expect(built.excluded).toEqual([])
+    const workers = new Map(built.payload.tenants[0]!.workers.map((w) => [w.workerId, w]))
+    expect('placementGeneration' in workers.get('w1')!).toBe(false)
+    expect('placementGeneration' in workers.get('w-zero')!).toBe(false)
+    expect(workers.get('w-moved')!.placementGeneration).toBe(Number.MAX_SAFE_INTEGER)
+  })
+
+  it('excludes a worker whose placementGeneration is outside the wire range', () => {
+    for (const placementGeneration of [
+      -1,
+      1.5,
+      Number.NaN,
+      Number.MAX_SAFE_INTEGER + 1,
+      Number.POSITIVE_INFINITY,
+    ]) {
+      const built = build([
+        view({ placementGeneration }),
+        view({ workerId: 'w-ok', name: 'ok', hostnames: [] }),
+      ])
+      expect(built.payload.tenants[0]!.workers.map((w) => w.workerId)).toEqual(['w-ok'])
+      expect(built.excluded).toEqual([
+        expect.objectContaining({
+          workerId: 'w1',
+          reason: expect.stringContaining('placementGeneration'),
+        }),
+      ])
+    }
+  })
+
   it('excludes a poisoned row instead of failing the whole cell', () => {
     const built = build([
       view(),

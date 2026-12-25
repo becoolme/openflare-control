@@ -347,6 +347,7 @@ export async function buildPlaneCellView(
       ),
       hostnames,
       crons: r.moving_to_cell === true && String(r.cluster_id) !== clusterId ? [] : version.crons,
+      placementGeneration: Number(r.placement_generation ?? 0),
       queueConsumers: version.queueConsumers ?? [],
       workflows: workflows.map((w) => ({
         name: String(w.name),

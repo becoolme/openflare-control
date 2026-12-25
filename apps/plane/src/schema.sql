@@ -675,6 +675,22 @@ alter table plane_workers add column if not exists creation_template jsonb;
 alter table plane_workers add column if not exists project_name text;
 alter table plane_workers add column if not exists environment_name text;
 alter table plane_workers add column if not exists vars_revision bigint not null default 0;
+-- Cross-cell placement fencing generation emitted into compute.desired. Zero
+-- means no move has committed and stays off the wire; the upper bound is the
+-- JavaScript safe-integer maximum the runtime verifier accepts.
+alter table plane_workers add column if not exists placement_generation bigint not null default 0;
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_workers_placement_generation_check'
+       and conrelid = 'plane_workers'::regclass
+       and connamespace = current_schema()::regnamespace
+  ) then
+    alter table plane_workers add constraint plane_workers_placement_generation_check
+      check (placement_generation >= 0 and placement_generation <= 9007199254740991);
+  end if;
+end $$;
 -- Gradual/percentage deployments: jsonb array of {"versionId","percentage"}
 -- (integer weights totalling 100). NULL = the single-active-version model;
 -- active_version_id remains the primary member whose worker-level config
@@ -2330,6 +2346,25 @@ from plane_workers w
 where not exists (
   select 1 from plane_worker_placements p where p.worker_id = w.id and p.removed_at is null
 );
+
+-- Every cell change must move the fencing generation forward. Writer paths
+-- increment it explicitly inside their placement transaction; this trigger is
+-- the database backstop for any future path that updates cluster_id without
+-- remembering the generation (or accidentally moves it backwards). A larger
+-- explicit value is preserved because only monotonic ordering matters.
+create or replace function plane_workers_placement_generation_track() returns trigger
+language plpgsql as $$
+begin
+  if new.placement_generation <= old.placement_generation then
+    new.placement_generation := old.placement_generation + 1;
+  end if;
+  return new;
+end
+$$;
+drop trigger if exists plane_workers_placement_generation on plane_workers;
+create trigger plane_workers_placement_generation before update of cluster_id on plane_workers
+  for each row when (old.cluster_id is distinct from new.cluster_id)
+  execute function plane_workers_placement_generation_track();
 
 create or replace function plane_worker_placements_track() returns trigger
 language plpgsql as $$
