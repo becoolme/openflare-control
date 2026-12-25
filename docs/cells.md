@@ -233,6 +233,17 @@ uninstall Docker or erase the node state root on the machine.
    After a cell is declared lost, Workers whose only state is Durable Objects
    in a placement store shared with another cell can be moved with the
    [Durable Object failover API](management-api.md#durable-object-failover-off-a-lost-cell).
+   D1 databases on the lost cell can be taken over by another `ACTIVE` cell
+   sharing the same object-store persistence store, then Workers bound to the
+   database can move to that target cell. Use
+   `POST /api/v1/cells/{lostCell}/d1/databases/{databaseId}/takeover` and poll
+   `GET /api/v1/d1-takeovers/{takeoverId}`; see the
+   [D1 takeover flow](management-api.md#d1-database-takeover-off-a-lost-cell).
+   Takeover rebuilds from the newest committed object-store snapshot and
+   segment tail, so acknowledged writes are kept; only in-flight
+   unacknowledged writes may be absent. A database with no shared `d1Store`
+   or a target without `d1Takeover` is refused rather than silently sent the
+   op.
    Live standalone containers must be deleted before the plane accepts the
    cell delete.
 

@@ -896,6 +896,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/d1-takeovers/{takeoverId}"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/do-failovers/{failoverId}"
     },
     {
@@ -1429,6 +1433,10 @@
     {
       "method": "POST",
       "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/query"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/takeover"
     },
     {
       "method": "POST",
@@ -28389,6 +28397,103 @@
       ]
     },
     {
+      "key": "GET /api/v1/d1-takeovers/{takeoverId}",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "databaseId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "epoch",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "errorCode",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "errorMessage",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "lsn",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "sourceCellId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "state",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["PENDING", "RUNNING", "DONE", "FAILED"]
+          },
+          "values": ["PENDING", "RUNNING", "DONE", "FAILED"]
+        },
+        {
+          "path": "takeoverId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "targetCellId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
       "key": "GET /api/v1/do-failovers/{failoverId}",
       "typed": true,
       "bodyFields": [],
@@ -31621,6 +31726,7 @@
               "MIGRATIONS_APPLY",
               "PROMOTE",
               "TIME_TRAVEL",
+              "TAKEOVER",
               "EXPORT",
               "IMPORT",
               "DROP",
@@ -31648,6 +31754,7 @@
             "MIGRATIONS_APPLY",
             "PROMOTE",
             "TIME_TRAVEL",
+            "TAKEOVER",
             "EXPORT",
             "IMPORT",
             "DROP",
@@ -45883,6 +45990,138 @@
         },
         {
           "path": "statusUrl",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/takeover",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "callerKey",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 255
+          }
+        },
+        {
+          "path": "reason",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 512,
+            "check:custom": true
+          }
+        },
+        {
+          "path": "targetCellId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "databaseId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "epoch",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "errorCode",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "errorMessage",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "lsn",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "sourceCellId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "state",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["PENDING", "RUNNING", "DONE", "FAILED"]
+          },
+          "values": ["PENDING", "RUNNING", "DONE", "FAILED"]
+        },
+        {
+          "path": "takeoverId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "targetCellId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "updatedAt",
           "type": "string",
           "optional": false,
           "nullable": false,

@@ -759,7 +759,7 @@ operation kind is the authorization boundary:
 | `KV_PUT`, `KV_DELETE`, `KV_BULK_PUT`, `KV_BULK_DELETE`                       | `kv:write`                  |
 | `R2_LIST`, `R2_HEAD`, `R2_GET`, `R2_STATS`                                   | `r2:read`                   |
 | `R2_PUT`, `R2_DELETE`, `R2_PROXY_PROBE`, `R2_PROXY_DETACH`                   | `r2:write`                  |
-| `EXECUTE`, `MIGRATIONS_APPLY`, `PROMOTE`, `TIME_TRAVEL`                      | `d1:write`                  |
+| `EXECUTE`, `MIGRATIONS_APPLY`, `PROMOTE`, `TAKEOVER`, `TIME_TRAVEL`          | `d1:write`                  |
 | `QUEUE_SEND`, `QUEUE_PULL`, `QUEUE_ACK`, `QUEUE_HTTP_CONFIG`, `QUEUE_CONFIG` | `queues:write`              |
 | `WF_GET`                                                                     | `workflows:read`            |
 | `WF_CREATE`, `WF_ACTION`, `WF_EVENT`, `WF_DELETE`                            | `workflows:write`           |
@@ -1848,17 +1848,17 @@ late ack can still land. The per-resource `GET .../ops` routes stay collection
 reads (recent ops for that resource); there is no per-resource GET-by-id alias
 — poll the returned `statusUrl` for one operation.
 
-| Service    | Resource endpoints                                                                    | Data/ops                                                                                                                                                                                                                                                                                                                      |
-| ---------- | ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D1         | `GET/POST /d1/databases`, `GET/PATCH/DELETE /d1/databases/{id}`, `GET .../promotions` | `POST .../query {sql,params?,session?,idempotencyKey?}` (a retried POST with the same key replays the original op; the same key with a different payload is a 409), `POST/GET .../migrations`, `GET .../migrations/status`, `POST .../promote`, `POST .../time-travel`, transfer export/import endpoints below, `GET .../ops` |
-| R2         | `GET/POST /r2/buckets`, `DELETE /r2/buckets/{name}`                                   | `POST .../ops {kind,payload}` for `R2_LIST/HEAD/GET/PUT/DELETE`; `GET .../ops`; cell-local DELETE queues `STORAGE_PURGE` and returns `202 {opId}`; S3-compatible endpoint (`/s3/...` or root path style) with team token routes `GET/POST/DELETE /api/v1/teams/{teamId}/r2/tokens`                                            |
-| KV         | `GET/POST /kv/namespaces`, `DELETE /kv/namespaces/{id}`                               | `POST .../ops {kind,payload}` for `KV_GET/PUT/DELETE/LIST/BULK_PUT/BULK_DELETE`; `GET .../ops`; DELETE queues `STORAGE_PURGE` and returns `202 {opId}`                                                                                                                                                                        |
-| Queues     | `GET/POST /queues`, `PATCH/DELETE /queues/{id}`                                       | `POST .../messages` with `{"messages":[{"body","contentType"?,"encoding"?,"delaySecs"?}],"idempotencyKey"?}` (see [Sending messages](#queues-http-pull-consumers)); producers/consumers are worker bindings                                                                                                                   |
-| K2         | `GET/POST /k2/streams`, `GET/PATCH/DELETE /k2/streams/{id}`                           | `GET .../{id}/binding`; produce stays on the worker binding data plane; subscriptions + consume/ack/nack/extend/config below                                                                                                                                                                                                  |
-| Workflows  | `GET/POST/DELETE .../workers/{name}/workflows[/{wf}]`                                 | `POST .../workflows/{wf}/ops` for `WF_CREATE/GET/ACTION/EVENT/DELETE`; `GET .../ops`                                                                                                                                                                                                                                          |
-| Vectorize  | `GET/POST /vectorize/indexes`, `DELETE /vectorize/indexes/{id}`                       | `GET .../{id}/binding`; DELETE queues `STORAGE_PURGE` and returns `202 {opId}`                                                                                                                                                                                                                                                |
-| Hyperdrive | `GET/POST /hyperdrive`, `GET/DELETE /hyperdrive/{id}`, `PUT .../{id}/credential`      | `GET .../{id}/binding`; credentials are write-only and delivered only through cell render-inputs                                                                                                                                                                                                                              |
-| PG         | `GET/POST /pg`, `GET/PATCH/DELETE /pg/{id}`, `PUT .../{id}/credential`                | `GET .../{id}/binding`; tokens are write-only and delivered only through cell render-inputs                                                                                                                                                                                                                                   |
+| Service    | Resource endpoints                                                                    | Data/ops                                                                                                                                                                                                                                                                                                                                           |
+| ---------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D1         | `GET/POST /d1/databases`, `GET/PATCH/DELETE /d1/databases/{id}`, `GET .../promotions` | `POST .../query {sql,params?,session?,idempotencyKey?}` (a retried POST with the same key replays the original op; the same key with a different payload is a 409), `POST/GET .../migrations`, `GET .../migrations/status`, `POST .../promote`, `POST .../takeover`, `POST .../time-travel`, transfer export/import endpoints below, `GET .../ops` |
+| R2         | `GET/POST /r2/buckets`, `DELETE /r2/buckets/{name}`                                   | `POST .../ops {kind,payload}` for `R2_LIST/HEAD/GET/PUT/DELETE`; `GET .../ops`; cell-local DELETE queues `STORAGE_PURGE` and returns `202 {opId}`; S3-compatible endpoint (`/s3/...` or root path style) with team token routes `GET/POST/DELETE /api/v1/teams/{teamId}/r2/tokens`                                                                 |
+| KV         | `GET/POST /kv/namespaces`, `DELETE /kv/namespaces/{id}`                               | `POST .../ops {kind,payload}` for `KV_GET/PUT/DELETE/LIST/BULK_PUT/BULK_DELETE`; `GET .../ops`; DELETE queues `STORAGE_PURGE` and returns `202 {opId}`                                                                                                                                                                                             |
+| Queues     | `GET/POST /queues`, `PATCH/DELETE /queues/{id}`                                       | `POST .../messages` with `{"messages":[{"body","contentType"?,"encoding"?,"delaySecs"?}],"idempotencyKey"?}` (see [Sending messages](#queues-http-pull-consumers)); producers/consumers are worker bindings                                                                                                                                        |
+| K2         | `GET/POST /k2/streams`, `GET/PATCH/DELETE /k2/streams/{id}`                           | `GET .../{id}/binding`; produce stays on the worker binding data plane; subscriptions + consume/ack/nack/extend/config below                                                                                                                                                                                                                       |
+| Workflows  | `GET/POST/DELETE .../workers/{name}/workflows[/{wf}]`                                 | `POST .../workflows/{wf}/ops` for `WF_CREATE/GET/ACTION/EVENT/DELETE`; `GET .../ops`                                                                                                                                                                                                                                                               |
+| Vectorize  | `GET/POST /vectorize/indexes`, `DELETE /vectorize/indexes/{id}`                       | `GET .../{id}/binding`; DELETE queues `STORAGE_PURGE` and returns `202 {opId}`                                                                                                                                                                                                                                                                     |
+| Hyperdrive | `GET/POST /hyperdrive`, `GET/DELETE /hyperdrive/{id}`, `PUT .../{id}/credential`      | `GET .../{id}/binding`; credentials are write-only and delivered only through cell render-inputs                                                                                                                                                                                                                                                   |
+| PG         | `GET/POST /pg`, `GET/PATCH/DELETE /pg/{id}`, `PUT .../{id}/credential`                | `GET .../{id}/binding`; tokens are write-only and delivered only through cell render-inputs                                                                                                                                                                                                                                                        |
 
 KV namespace responses (`GET` list and `POST` create) use camelCase fields
 (`namespaceId`, `physicalId`, `teamId`, `clusterId`, `title`, `sharedStorage`,
@@ -2667,6 +2667,49 @@ know the serving address).
 (`epoch`, `addr`, `lsn`, `updatedAt`) plus the latest 50 `PROMOTE` ops with
 their status/result/error — the read model for a console writer/promotion
 panel.
+
+#### D1 database takeover off a LOST cell
+
+When a cell is `LOST`, its D1 databases cannot use follower promotion because
+there may be no follower. If another cell's writer reaches the same
+object-store persistence location, that cell can rebuild the writer from the
+newest committed snapshot plus segment tail and take the database over:
+
+- `POST /api/v1/cells/{lostCell}/d1/databases/{databaseId}/takeover` with
+  `{targetCellId, callerKey, reason?}` creates a durable takeover and a
+  `TAKEOVER` op on the target cell with `expectedEpoch` equal to the
+  database's current `writer_epoch` and the target's writer address (when its
+  `d1Store` capability reports one). The source must be `LOST`
+  (`409 OF_D1_TAKEOVER_SOURCE_NOT_LOST`), the target `ACTIVE`
+  (`409 OF_CELL_NOT_ACTIVE`) and report `d1Takeover` (`409 OF_CELL_CAPABILITY_MISSING`
+  with `cellId`). When both cells report a `d1Store` fingerprint they must
+  match (`409 OF_D1_STORE_MISMATCH`). Pending D1 work or another active
+  takeover on the same database is refused with `409 OF_D1_TAKEOVER_ACTIVE`.
+  `callerKey` is idempotent within the database: retrying the same key returns
+  the same takeover; a different key while one is active is refused. Requires
+  `d1:write`.
+- `GET /api/v1/d1-takeovers/{takeoverId}` returns
+  `{takeoverId, databaseId, sourceCellId, targetCellId, state, epoch, lsn, errorCode, errorMessage, createdAt, updatedAt}`,
+  where `state` is `PENDING`, `RUNNING`, `DONE` or `FAILED`. Requires `d1:read`.
+
+The target cell pulls the `TAKEOVER` op through its D1 ops channel and
+reports the new epoch and LSN. Only a `DONE` ack whose epoch is
+`expectedEpoch + 1` and that carries an `lsn` advances the takeover: in one
+transaction the database's `cluster_id` moves to the target cell, its writer
+epoch/LSN/address are applied with the same monotonic epoch compare-and-set as
+`PROMOTE`, and the target cell is published with the new writer. Replaying the
+ack is idempotent and publishes exactly once. A `FAILED` or `EXPIRED` op, or a
+stale epoch that loses the compare-and-set, marks the takeover `FAILED` and
+changes nothing; a retry starts a new takeover after the previous one is
+terminal. A Worker bound to a taken-over database may then be moved off the
+`LOST` source cell to the target cell; a binding to a database still on the
+lost cell keeps the `D1_CELL_LOCAL` blocker.
+
+RPO: the target rebuilds from the object-store head, and every acknowledged
+writer commit is uploaded before the writer acknowledges it, so takeover
+keeps acknowledged writes (assuming the configured object store preserves
+committed objects). Only writes that were in flight and never acknowledged
+may be absent.
 
 `POST .../d1/databases/{id}/time-travel` queues a database restore to a
 historical commit (`{atMs}` xor `{bookmark}`, optional `dryRun`, `expiresAt`).

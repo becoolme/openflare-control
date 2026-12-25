@@ -10986,6 +10986,104 @@
         }
       }
     },
+    "/api/v1/cells/{cellId}/d1/databases/{databaseId}/takeover": {
+      "post": {
+        "operationId": "post_cells_by_cellId_d1_databases_by_databaseId_takeover",
+        "summary": "Take over a D1 database from a LOST cell",
+        "description": "Starts a durable takeover: the source cell must be `LOST` (409 `OF_D1_TAKEOVER_SOURCE_NOT_LOST`), the target `ACTIVE` (409 `OF_CELL_NOT_ACTIVE`), and the target must report the `d1Takeover` capability (409 `OF_CELL_CAPABILITY_MISSING`). When both cells report a `d1Store` fingerprint they must match (409 `OF_D1_STORE_MISMATCH`). Pending D1 work or another active takeover on the database answers 409 `OF_D1_TAKEOVER_ACTIVE`. `callerKey` is idempotent: the same key returns the same takeover. The target runs a `TAKEOVER` op from the shared object store; on a DONE ack whose epoch is the expected epoch + 1 the database moves to the target cell, its writer epoch/LSN/address are applied and the target cell is published in one transaction. A FAILED or EXPIRED op or a stale writer epoch fails the takeover without changing the database. Acknowledged writes committed before the loss are kept by the object-store head; only in-flight unacknowledged writes may be absent. Requires `d1:write`.",
+        "tags": [
+          "cells",
+          "d1"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "databaseId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "targetCellId": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                  },
+                  "callerKey": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  }
+                },
+                "required": [
+                  "targetCellId",
+                  "callerKey"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/D1Takeover"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "d1:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "d1:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
     "/api/v1/cells/{cellId}/d1/databases/{databaseId}/time-travel": {
       "post": {
         "operationId": "post_cells_by_cellId_d1_databases_by_databaseId_time_travel",
@@ -48388,6 +48486,67 @@
         "x-mcp": true
       }
     },
+    "/api/v1/d1-takeovers/{takeoverId}": {
+      "get": {
+        "operationId": "get_d1_takeovers_by_takeoverId",
+        "summary": "Get one D1 database takeover status",
+        "description": "Reports `PENDING` → `RUNNING` → `DONE`, or `FAILED` with `errorCode` and `errorMessage` while leaving the database unchanged. Reconciling on read advances an expired or failed op to `FAILED`. Requires `d1:read`.",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "takeoverId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/D1Takeover"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "d1:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "d1:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
+      }
+    },
     "/api/v1/deploy-hooks/containers/{hookId}/{secret}/trigger": {
       "post": {
         "operationId": "post_deploy_hooks_containers_by_hookId_by_secret_trigger",
@@ -55548,6 +55707,7 @@
                 "MIGRATIONS_APPLY",
                 "PROMOTE",
                 "TIME_TRAVEL",
+                "TAKEOVER",
                 "EXPORT",
                 "IMPORT",
                 "DROP",
@@ -74222,6 +74382,88 @@
           "createdAt"
         ],
         "description": "One D1 operation row, including the session bookmark reported by a DONE EXECUTE."
+      },
+      "D1Takeover": {
+        "type": "object",
+        "properties": {
+          "takeoverId": {
+            "type": "string"
+          },
+          "databaseId": {
+            "type": "string"
+          },
+          "sourceCellId": {
+            "type": "string"
+          },
+          "targetCellId": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "RUNNING",
+              "DONE",
+              "FAILED"
+            ]
+          },
+          "epoch": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lsn": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "errorCode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "errorMessage": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "takeoverId",
+          "databaseId",
+          "sourceCellId",
+          "targetCellId",
+          "state",
+          "epoch",
+          "lsn",
+          "errorCode",
+          "errorMessage",
+          "createdAt",
+          "updatedAt"
+        ],
+        "description": "One D1 database takeover attempt off a lost cell."
       },
       "DeployHookParams": {
         "type": "object",

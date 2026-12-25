@@ -146,6 +146,38 @@ export async function expireUndeliveredOps(pool: Pool): Promise<OpExpiryResult> 
        where o.id=ranked.id and ranked.rn>1`
     )
   }
+  // Active D1 takeovers follow their op: an EXPIRED/FAILED op (or one the
+  // sweeper just expired above) fails the takeover and changes no database.
+  await pool.query(
+    `update plane_d1_takeovers t
+        set state='FAILED',
+            error_code=case
+              when o.status='EXPIRED'
+                or (o.status='PENDING' and o.delivered_at is null
+                    and o.expires_at is not null and o.expires_at <= now())
+                then 'D1_TAKEOVER_EXPIRED'
+              when substring(btrim(coalesce(o.error, '')) from '^([A-Z][A-Z0-9_]{0,63}):') is not null
+                then substring(btrim(coalesce(o.error, '')) from '^([A-Z][A-Z0-9_]{0,63}):')
+              else 'D1_TAKEOVER_FAILED'
+            end,
+            error_message=coalesce(
+              nullif(left(regexp_replace(btrim(coalesce(o.error, '')), '[[:cntrl:]]+', ' ', 'g'), 1024), ''),
+              case when o.status='EXPIRED'
+                     or (o.status='PENDING' and o.delivered_at is null
+                         and o.expires_at is not null and o.expires_at <= now())
+                   then 'takeover operation expired before the target cell acknowledged it'
+                   else 'takeover operation failed' end
+            ),
+            updated_at=now()
+       from plane_d1_ops o
+      where o.id=t.op_id
+        and t.state in ('PENDING','RUNNING')
+        and (
+          o.status in ('FAILED','EXPIRED')
+          or (o.status='PENDING' and o.delivered_at is null
+              and o.expires_at is not null and o.expires_at <= now())
+        )`
+  )
   return { cellOps: cell.rowCount ?? 0, d1Ops: d1.rowCount ?? 0 }
 }
 

@@ -50,6 +50,7 @@ import { registerDoClasses } from './doClasses.js'
 import { registerDoPreDeployRoutes } from './doPreDeploy.js'
 import { registerDoExportRoutes } from './doExport.js'
 import { registerDoFailoverRoutes } from './doFailover.js'
+import { registerD1TakeoverRoutes } from './d1Takeover.js'
 import { registerFlagship } from './flagship.js'
 import { registerSecretsStore } from './secretsStore.js'
 import { registerCells } from './cells.js'
@@ -268,6 +269,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerWorkers(app, normalizedDeps)
   registerWorkerMoves(app, normalizedDeps)
   registerDoFailoverRoutes(app, normalizedDeps)
+  registerD1TakeoverRoutes(app, normalizedDeps)
   registerBindingSizes(app, normalizedDeps)
   registerBrowserRun(app, normalizedDeps)
   registerCronRun(app, normalizedDeps)

@@ -1939,6 +1939,40 @@ create index if not exists plane_d1_ops_observability
 create index if not exists plane_d1_ops_team_created
   on plane_d1_ops (team_id, created_at desc, id desc) where team_id is not null;
 
+-- D1 database takeover off a LOST cell (#2468). One durable row per attempt;
+-- the TAKEOVER op rides plane_d1_ops on the target cell. The database moves to
+-- the target cell only after a well-formed DONE ack commits its epoch/lsn CAS
+-- and the target publication in the same transaction.
+create table if not exists plane_d1_takeovers (
+  takeover_id text primary key,
+  database_id text not null references plane_d1_databases(database_id) on delete cascade,
+  team_id text not null,
+  source_cell_id text not null,
+  target_cell_id text not null,
+  op_id text not null unique,
+  caller_key text not null check (length(caller_key) between 1 and 255),
+  state text not null default 'PENDING'
+    check (state in ('PENDING','RUNNING','DONE','FAILED')),
+  expected_epoch integer not null check (expected_epoch >= 1),
+  writer_addr text check (writer_addr is null or length(writer_addr) between 1 and 256),
+  epoch integer check (epoch is null or epoch >= 1),
+  lsn bigint check (lsn is null or lsn >= 0),
+  reason text check (reason is null or length(reason) between 1 and 512),
+  error_code text check (error_code is null or error_code ~ '^[A-Z][A-Z0-9_]{0,63}$'),
+  error_message text check (error_message is null or length(error_message) <= 1024),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  check (source_cell_id <> target_cell_id)
+);
+create unique index if not exists plane_d1_takeovers_caller_key
+  on plane_d1_takeovers(database_id, caller_key);
+create unique index if not exists plane_d1_takeovers_one_active
+  on plane_d1_takeovers(database_id)
+  where state in ('PENDING','RUNNING');
+create index if not exists plane_d1_takeovers_state
+  on plane_d1_takeovers(state, updated_at)
+  where state in ('PENDING','RUNNING');
+
 create table if not exists plane_d1_migrations (
   id text primary key,
   cell_id text not null,

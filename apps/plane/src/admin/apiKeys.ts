@@ -507,9 +507,10 @@ export function staticScopeRequirement(
   const cellPath =
     segments.length >= 4 && segments[0] === 'api' && segments[1] === 'v1' && segments[2] === 'cells'
 
-  // Top-level worker move and Durable Object failover status routes. Nested
-  // worker move/transferability/do-failover routes derive their `workers` resource from their path segment; this
-  // top-level route shape does not contain that literal.
+  // Top-level worker move, Durable Object failover and D1 takeover status
+  // routes. Nested worker move/transferability/do-failover routes derive
+  // their `workers` resource from their path segment and D1 takeover derives
+  // `d1`; these top-level route shapes do not contain the literal.
   if (
     segments.length === 4 &&
     segments[0] === 'api' &&
@@ -517,6 +518,15 @@ export function staticScopeRequirement(
     (segments[2] === 'worker-moves' || segments[2] === 'do-failovers')
   ) {
     if (method === 'GET' || method === 'HEAD') return anyOf(['workers:read'])
+    return none
+  }
+  if (
+    segments.length === 4 &&
+    segments[0] === 'api' &&
+    segments[1] === 'v1' &&
+    segments[2] === 'd1-takeovers'
+  ) {
+    if (method === 'GET' || method === 'HEAD') return anyOf(['d1:read'])
     return none
   }
 

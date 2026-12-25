@@ -33,6 +33,7 @@ import { logPlaneEvent } from './observability.js'
 import { publishCellInTransaction } from './publish.js'
 import { mapPublication, type Row } from './storeRows.js'
 import { doClassTransferability } from './workerMoveDoClasses.js'
+import { workerMoveD1Context } from './workerMoveD1.js'
 
 type Queryable = Pool | PoolClient
 
@@ -338,6 +339,7 @@ export async function computeWorkerTransferability(
     const key = `${code}\0${binding ?? ''}\0${detail}`
     if (!blockerMap.has(key)) blockerMap.set(key, entry)
   }
+  const d1Move = await workerMoveD1Context(db, sourceCellId, input.targetCellId)
 
   if (String(worker.status) !== 'ACTIVE') {
     addBlocker('WORKER_NOT_ACTIVE', `Worker status is ${String(worker.status)}, not ACTIVE`)
@@ -529,11 +531,13 @@ export async function computeWorkerTransferability(
             )
             break
           case 'D1':
-            addBlocker(
-              'D1_CELL_LOCAL',
-              `D1 binding ${bindingName ?? ''} references cell-local database ${resourceId}`,
-              bindingName
-            )
+            if (!(await d1Move.databaseOnTarget(resourceId))) {
+              addBlocker(
+                'D1_CELL_LOCAL',
+                `D1 binding ${bindingName ?? ''} references cell-local database ${resourceId}`,
+                bindingName
+              )
+            }
             break
           case 'R2':
             addBlocker(

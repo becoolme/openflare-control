@@ -1025,6 +1025,26 @@
       "grandfathered": true
     },
     {
+      "code": "OF_D1_STORE_MISMATCH",
+      "meaning": "D1 takeover was refused because the source and target cells report different d1Store fingerprints.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_D1_TAKEOVER_ACTIVE",
+      "meaning": "D1 takeover was refused because the database already has pending D1 work or another active takeover.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_D1_TAKEOVER_NOT_FOUND",
+      "meaning": "The named D1 database takeover does not exist.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_D1_TAKEOVER_SOURCE_NOT_LOST",
+      "meaning": "D1 takeover was refused because the source cell has not been declared LOST.",
+      "stability": "contract"
+    },
+    {
       "code": "OF_D1_TRANSFER_QUOTA",
       "meaning": "",
       "stability": "undecided",

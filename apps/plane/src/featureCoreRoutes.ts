@@ -70,6 +70,8 @@ export const FEATURE_CORE_API_ROUTES = [
   'GET /api/v1/worker-moves/:moveId',
   'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/do-failover',
   'GET /api/v1/do-failovers/:failoverId',
+  'POST /api/v1/cells/:cellId/d1/databases/:databaseId/takeover',
+  'GET /api/v1/d1-takeovers/:takeoverId',
   'PATCH /api/v1/cells/:cellId/teams/:teamId/workers/:name',
   'PATCH /api/v1/workers/:workerId/labels',
   'DELETE /api/v1/cells/:cellId/teams/:teamId/workers/:name',

@@ -9,14 +9,19 @@ export interface CellDoPlacementStore {
   walEnabled: boolean
 }
 
+export interface CellD1Store {
+  fingerprint: string
+  writerAddr?: string
+}
+
 export interface CellInfo {
   cellId: string
   clusterId: string
   revision: number
-  /** Mostly boolean feature bits; public TCP and the DO placement store are structured; storageDomain is a string. */
+  /** Mostly boolean feature bits; public TCP, DO placement/D1 stores are structured; storageDomain is a string. */
   capabilities: Record<
     string,
-    boolean | string | CellPublicTcpCapability | CellDoPlacementStore
+    boolean | string | CellPublicTcpCapability | CellDoPlacementStore | CellD1Store
   > | null
   /** Durable Object placement-store descriptor; null for local placement or no report. */
   doPlacementStore: CellDoPlacementStore | null

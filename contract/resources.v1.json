@@ -318,6 +318,7 @@
         "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/promotions",
         "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/stats",
         "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/workers",
+        "GET /api/v1/d1-takeovers/{takeoverId}",
         "PATCH /api/v1/cells/{cellId}/d1/databases/{databaseId}",
         "POST /api/v1/cells/{cellId}/d1-ops",
         "POST /api/v1/cells/{cellId}/d1/databases",
@@ -329,6 +330,7 @@
         "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/migrations",
         "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/promote",
         "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/query",
+        "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/takeover",
         "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/time-travel",
         "PUT /api/v1/cells/{cellId}/d1/databases/{databaseId}/insights/settings"
       ],

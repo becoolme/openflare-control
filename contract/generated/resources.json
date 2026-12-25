@@ -3868,6 +3868,11 @@
           "typed": true
         },
         {
+          "key": "GET /api/v1/d1-takeovers/{takeoverId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "PATCH /api/v1/cells/{cellId}/d1/databases/{databaseId}",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -3919,6 +3924,11 @@
         },
         {
           "key": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/query",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/takeover",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
         },
@@ -4308,6 +4318,24 @@
         "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.sql.null",
         "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.sql.omit",
         "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.sql.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_takeover.body.callerKey.above-max-length",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_takeover.body.callerKey.below-min-length",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_takeover.body.callerKey.max-length",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_takeover.body.callerKey.min-length",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_takeover.body.callerKey.null",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_takeover.body.callerKey.omit",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_takeover.body.callerKey.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_takeover.body.reason.above-max-length",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_takeover.body.reason.below-min-length",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_takeover.body.reason.max-length",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_takeover.body.reason.min-length",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_takeover.body.reason.null",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_takeover.body.reason.omit",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_takeover.body.reason.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_takeover.body.targetCellId.null",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_takeover.body.targetCellId.omit",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_takeover.body.targetCellId.pattern-negative",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_takeover.body.targetCellId.wrong-type",
         "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_time_travel.body.bookmark.above-max-length",
         "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_time_travel.body.bookmark.below-min-length",
         "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_time_travel.body.bookmark.max-length",

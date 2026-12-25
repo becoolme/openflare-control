@@ -605,6 +605,28 @@ export const D1OperationRecord = named(
   'One D1 operation row, including the session bookmark reported by a DONE EXECUTE.'
 )
 
+export const D1Takeover = named(
+  'D1Takeover',
+  z.looseObject({
+    takeoverId: z.string(),
+    databaseId: z.string(),
+    sourceCellId: z.string(),
+    targetCellId: z.string(),
+    state: z
+      .enum(['PENDING', 'RUNNING', 'DONE', 'FAILED'])
+      .describe(
+        'PENDING before the target pulls the op, RUNNING while it runs, DONE after the database moved and the target was published, FAILED without changing anything.'
+      ),
+    epoch: z.number().int().nullable().describe('Writer epoch after a successful takeover.'),
+    lsn: z.number().int().nullable().describe('Writer LSN reported by the target cell.'),
+    errorCode: z.string().nullable(),
+    errorMessage: z.string().nullable(),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+  }),
+  'One D1 database takeover attempt off a lost cell.'
+)
+
 export const DoPlacementStore = named(
   'DoPlacementStore',
   z.looseObject({
