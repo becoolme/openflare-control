@@ -912,6 +912,80 @@ maybe('notifications e2e', () => {
     await pool.query(`delete from plane_team_quotas where team_id=$1`, [TEAM_A])
   })
 
+  it('maps host disk and memory alerts to operator events', async () => {
+    await api('POST', globalChannels, {
+      kind: 'webhook',
+      name: 'hosts',
+      url: `${base}/hosts`,
+      events: ['host.disk_full', 'host.disk_recovered', 'host.memory_low'],
+    })
+    const notify = alertNotifier(pool)
+    const startedAt = Date.now() - 600_000
+    const disk = {
+      rule: 'disk_full',
+      subject: 'host:local:/',
+      startedAt,
+      detail: {
+        cell: 'local',
+        node: 'local',
+        mount: '/',
+        threshold: 0.9,
+        forMs: 600_000,
+        ratio: 0.968,
+      },
+    }
+    await notify({ ...disk, state: 'firing' })
+    await notify({ ...disk, state: 'firing' })
+    await notify({ ...disk, state: 'resolved', detail: { ...disk.detail, ratio: 0.59 } })
+    await notify({
+      rule: 'mem_low',
+      subject: 'host:local:mem',
+      state: 'firing',
+      startedAt,
+      detail: { cell: 'local', node: 'local', threshold: 0.1, forMs: 600_000, ratio: 0.04 },
+    })
+    // Not subscribed: memory recovery stays out of this channel.
+    await notify({
+      rule: 'mem_low',
+      subject: 'host:local:mem',
+      state: 'resolved',
+      startedAt,
+      detail: { cell: 'local', node: 'local', threshold: 0.1, forMs: 600_000, ratio: 0.3 },
+    })
+    // Container memory is a team workload signal, not an operator page.
+    await notify({
+      rule: 'container_mem',
+      subject: 'container:x',
+      state: 'firing',
+      startedAt,
+      detail: {},
+    })
+
+    await runNotificationRound(deps())
+    const payloads = received.filter((r) => r.path === '/hosts').map((r) => JSON.parse(r.body))
+    expect(payloads.map((p) => p.type).sort()).toEqual([
+      'host.disk_full',
+      'host.disk_recovered',
+      'host.memory_low',
+    ])
+    const full = payloads.find((p) => p.type === 'host.disk_full')
+    expect(full).toMatchObject({
+      severity: 'error',
+      title: 'Disk / on local is almost full',
+      data: { host: 'local', mount: '/', subject: 'host:local:/' },
+    })
+    expect(full.summary).toContain('above 90.0% used for 10 min (now 96.8% used)')
+    const recovered = payloads.find((p) => p.type === 'host.disk_recovered')
+    expect(recovered.summary).toBe('Disk / on local is back within its threshold (now 59.0% used).')
+    const mem = payloads.find((p) => p.type === 'host.memory_low')
+    expect(mem).toMatchObject({ severity: 'warning', title: 'Memory on local is running low' })
+    const queued = await pool.query(
+      'select count(*)::int as n from plane_notification_deliveries where dedupe_key=$1',
+      [`host.disk_full:host:local:/:${startedAt}`]
+    )
+    expect(queued.rows[0].n).toBe(1)
+  })
+
   it('caps concurrent channel creation at the per-scope limit', async () => {
     for (let i = 0; i < 19; i += 1) {
       const created = await api('POST', teamChannels(TEAM_A), {
