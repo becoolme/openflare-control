@@ -74,6 +74,10 @@ async function waitFor(fn, label, timeoutMs = 180_000, intervalMs = 1000) {
   throw new Error(`${label} timed out${last ? `: ${last.message}` : ''}`)
 }
 
+/**
+ * @param {string} url
+ * @param {{ method?: string, token?: string, body?: unknown }} [options]
+ */
 async function json(url, { method = 'GET', token, body } = {}) {
   const headers = { authorization: `Bearer ${token}` }
   if (body !== undefined) headers['content-type'] = 'application/json'

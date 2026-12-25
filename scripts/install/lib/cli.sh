@@ -2365,7 +2365,9 @@ function main() {
   const at = input.indexOf(marker)
   if (at < 0) process.exit(2)
   const installedDoc = JSON.parse(input.slice(0, at))
-  const rest = input.slice(at + marker.length)
+  // The shell side ends the stream with a newline after the availability
+  // marker; drop trailing newlines so the marker is the last line.
+  const rest = input.slice(at + marker.length).replace(/\n+$/, "")
   const lines = rest.split("\n")
   const availableLine = lines.pop() ?? "__PLANE_AVAILABLE__0"
   const planeAvailable = availableLine === "__PLANE_AVAILABLE__1"
