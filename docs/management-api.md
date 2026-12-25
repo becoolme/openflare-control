@@ -617,13 +617,13 @@ never shown or mutable through `/api/v1/api-keys*`. Every registration
 channel endpoint under `/api/internal/extensions` accepts only a bound
 credential for the same extension id.
 
-| Method | Path                                                        | Purpose                                                                      |
-| ------ | ----------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| GET    | `/api/v1/system/extensions`                                 | master-only inventory, cursor-paginated by extension id                      |
-| DELETE | `/api/v1/system/extensions/{id}`                            | master-only deregistration; revokes every bound credential atomically        |
-| GET    | `/api/v1/system/extensions/{id}/credentials`                | master-only credential inventory; metadata only, never the token or its hash |
-| POST   | `/api/v1/system/extensions/{id}/credentials`                | master-only credential mint; plaintext `token` is returned once              |
-| DELETE | `/api/v1/system/extensions/{id}/credentials/{credentialId}` | master-only revocation of one credential                                     |
+| Method | Path                                                        | Purpose                                                                           |
+| ------ | ----------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| GET    | `/api/v1/system/extensions`                                 | master-only inventory, cursor-paginated by extension id; includes `identityKeyId` |
+| DELETE | `/api/v1/system/extensions/{id}`                            | master-only deregistration; revokes every bound credential atomically             |
+| GET    | `/api/v1/system/extensions/{id}/credentials`                | master-only credential inventory; metadata only, never the token or its hash      |
+| POST   | `/api/v1/system/extensions/{id}/credentials`                | master-only credential mint; plaintext `token` is returned once                   |
+| DELETE | `/api/v1/system/extensions/{id}/credentials/{credentialId}` | master-only revocation of one credential                                          |
 
 Credential creation uses the operator-key input `{label, scopes, expiresAt?}`;
 `scopes` are chosen from the `<resource>:read` / `<resource>:write` values

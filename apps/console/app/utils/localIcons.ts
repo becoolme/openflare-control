@@ -31,6 +31,8 @@ export const LOCAL_NAV_ICONS = {
   SettingsIntegrations: '<path d="M8 8H6a4 4 0 0 0 0 8h2M16 8h2a4 4 0 0 1 0 8h-2M9 12h6"/>',
   Extension:
     '<path d="M9 4h6v3a2 2 0 1 0 4 0V4h1a1 1 0 0 1 1 1v5h-3a2 2 0 1 0 0 4h3v5a1 1 0 0 1-1 1h-5v-3a2 2 0 1 0-4 0v3H5a1 1 0 0 1-1-1v-5h3a2 2 0 1 0 0-4H4V5a1 1 0 0 1 1-1h4Z"/>',
+  Extensions:
+    '<path d="M9 4h6v3a2 2 0 1 0 4 0V4h1a1 1 0 0 1 1 1v5h-3a2 2 0 1 0 0 4h3v5a1 1 0 0 1-1 1h-5v-3a2 2 0 1 0-4 0v3H5a1 1 0 0 1-1-1v-5h3a2 2 0 1 0 0-4H4V5a1 1 0 0 1 1-1h4Z"/>',
 } as const
 
 /** Generated design icons plus the hand-maintained ones. */

@@ -1908,6 +1908,18 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/system/update/extensions/install"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/system/update/extensions/remove"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/system/update/extensions/upgrade"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/system/update/scale-zero"
     },
     {
@@ -32007,6 +32019,13 @@
           "type": "string",
           "optional": false,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "extensions[].identityKeyId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
           "defaulted": false
         },
         {
@@ -77675,6 +77694,63 @@
     },
     {
       "key": "POST /api/v1/system/update/edge-mode",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "authorized",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [true]
+          },
+          "values": [true]
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/system/update/extensions/install",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "authorized",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [true]
+          },
+          "values": [true]
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/system/update/extensions/remove",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "authorized",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [true]
+          },
+          "values": [true]
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/system/update/extensions/upgrade",
       "typed": true,
       "bodyFields": [],
       "queryFields": [],

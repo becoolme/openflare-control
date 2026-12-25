@@ -402,7 +402,14 @@ test('install pulls, creates credential, writes guarded override, waits for heal
     const { store, job } = await makeJob(deployment.stateDir, 'sample')
     const fake = fakeExec({ repoDir: deployment.repoDir })
     const plane = fakePlaneAdmin({
-      extensions: [{ id: 'sample', status: 'healthy', registeredAt: new Date().toISOString() }],
+      extensions: [
+        {
+          id: 'sample',
+          status: 'healthy',
+          version: '0.1.0',
+          registeredAt: new Date().toISOString(),
+        },
+      ],
     })
     await performExtensionInstall(job, store, {
       ...optionsFor(
@@ -450,14 +457,17 @@ test('install pulls, creates credential, writes guarded override, waits for heal
     const metadata = JSON.parse(await readFile(join(dir, 'state.json'), 'utf8'))
     assert.equal(metadata.id, 'sample')
     assert.equal(metadata.image, IMAGE_A)
+    assert.equal(metadata.version, '0.1.0')
     assert.equal(metadata.env.GREETING, 'hello')
     assert.equal(metadata.credentialId, 'cred-sample')
+    assert.equal(finished.result.version, '0.1.0')
 
     const listed = await listInstalledExtensions({ configRoot: deployment.configRoot })
     assert.deepEqual(listed, [
       {
         id: 'sample',
         image: IMAGE_A,
+        version: '0.1.0',
         scopes: ['kv:read', 'workers:write'],
         service: 'ext-sample',
         installedAt: metadata.installedAt,
@@ -674,6 +684,7 @@ test('upgrade replaces the digest, keeps config and env, and restores the old ov
     assert.equal(metadata.image, IMAGE_B)
     assert.equal(metadata.credentialId, 'cred-sample')
     assert.equal(metadata.env.KEEP, 'me')
+    assert.equal(metadata.version, null)
 
     // Failed upgrade puts the previous override back and re-creates it.
     const failed = await makeJob(deployment.stateDir, 'sample')

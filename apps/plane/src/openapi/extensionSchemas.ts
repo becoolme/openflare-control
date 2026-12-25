@@ -9,6 +9,10 @@ export const Extension = named(
     displayName: z.string(),
     version: z.string(),
     extensionApi: z.number().int(),
+    identityKeyId: z
+      .string()
+      .nullable()
+      .describe('Id of the extension credential key whose request last registered or heartbeated.'),
     manifest: ofExtensionManifestInput,
     status: z.enum(['healthy', 'degraded', 'unhealthy', 'offline']),
     statusReason: z.string().nullable(),

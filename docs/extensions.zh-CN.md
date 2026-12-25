@@ -9,7 +9,7 @@
 ## 要点
 
 - **凭据**：安装所有者通过 `POST /api/v1/system/extensions/{id}/credentials` 签发绑定到某个扩展 ID 的 `ofk_` 凭据，令牌只返回一次。扩展通道只接受此类凭据，扩展 ID 始终取自凭据本身。
-- **注册与心跳**：扩展向 `POST /api/internal/extensions/register` 提交 v1 清单（严格校验，未知字段返回 `400`），之后至少每 90 秒向 `POST /api/internal/extensions/heartbeat` 报告一次健康状态（`healthy`、`degraded`、`unhealthy`、`offline`）。超过 90 秒没有心跳即视为 `offline`。
+- **注册与心跳**：扩展向 `POST /api/internal/extensions/register` 提交 v1 清单（严格校验，未知字段返回 `400`），之后至少每 90 秒向 `POST /api/internal/extensions/heartbeat` 报告一次健康状态（`healthy`、`degraded`、`unhealthy`、`offline`）。超过 90 秒没有心跳即视为 `offline`。注册或心跳所用凭据的 ID 会记录在注册行的 `identityKeyId` 中。
 - **功能**：清单中声明的 `beta` 或 `labs` 功能以 `ext.<扩展ID>.<名称>` 加入功能注册表，默认关闭；名称与描述支持多语言（如 `en`、`zh-CN`）。只有所有者开启且扩展处于 `healthy` 或 `degraded` 时功能才为 `on`，否则开启的功能显示为 `unavailable`（`extension_missing`）。扩展通过 `GET /api/internal/extensions/features` 读取自身功能状态。
 - **配置**：所有者通过 `PUT /api/v1/system/extensions/{id}/config/{key}` 写入不透明配置（单值最大 64 KiB，静态加密）。扩展通过 `GET /api/internal/extensions/config` 读取解密后的值；读取其他扩展的配置返回 `403 OF_EXTENSION_CONFIG_FORBIDDEN`。
 - **事件**：拥有 `events:read` 作用域的扩展凭据可以使用 `GET /api/v1/watch` 游标事件流。

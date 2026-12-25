@@ -1002,6 +1002,9 @@ maybe('step-up enforcement e2e', () => {
       ['installation.update_channel.set', '/api/v1/system/update/channel'],
       ['installation.edge_mode.set', '/api/v1/system/update/edge-mode'],
       ['installation.scale_zero.set', '/api/v1/system/update/scale-zero'],
+      ['installation.extension.install', '/api/v1/system/update/extensions/install'],
+      ['installation.extension.upgrade', '/api/v1/system/update/extensions/upgrade'],
+      ['installation.extension.remove', '/api/v1/system/update/extensions/remove'],
     ] as const
     await setPolicy({
       actions: {

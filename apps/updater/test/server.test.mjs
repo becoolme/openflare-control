@@ -938,6 +938,7 @@ test('extension API validates input, lists installed extensions and gates mutati
     {
       id: 'sample',
       image: `registry.example.test/sample@sha256:${'a'.repeat(64)}`,
+      version: null,
       scopes: ['kv:read'],
       service: 'ext-sample',
       installedAt: '2026-01-01T00:00:00.000Z',
@@ -945,6 +946,7 @@ test('extension API validates input, lists installed extensions and gates mutati
       cleanupPending: null,
     },
   ])
+  assert.equal(listed.body.data.job, null)
   assert.equal(JSON.stringify(listed.body).includes('do-not-list'), false)
   assert.equal(JSON.stringify(listed.body).includes('cred-sample'), false)
 

@@ -2356,29 +2356,102 @@ ofctl_updater_start_extension_job_or_die() {
   printf '%s' "$job_id"
 }
 
-ofctl_ext_print_list() {
-  local response=$1
-  if ((OFCTL_JSON == 1)); then
-    printf '%s\n' "$response"
-    return 0
-  fi
-  if command_exists node; then
-    if printf '%s' "$response" | node -e '
-let raw = ""
-process.stdin.on("data", (chunk) => { raw += chunk })
-process.stdin.on("end", () => {
-  const doc = JSON.parse(raw)
-  const list = doc?.data?.extensions ?? doc?.extensions
-  if (!Array.isArray(list)) process.exit(2)
-  if (list.length === 0) {
+ofctl_ext_merge_script() {
+  cat <<'JS'
+const fs = require("node:fs")
+function main() {
+  const input = fs.readFileSync(0, "utf8")
+  const marker = "\n__PLANE__\n"
+  const at = input.indexOf(marker)
+  if (at < 0) process.exit(2)
+  const installedDoc = JSON.parse(input.slice(0, at))
+  const rest = input.slice(at + marker.length)
+  const lines = rest.split("\n")
+  const availableLine = lines.pop() ?? "__PLANE_AVAILABLE__0"
+  const planeAvailable = availableLine === "__PLANE_AVAILABLE__1"
+  const installedList = installedDoc?.data?.extensions ?? installedDoc?.extensions
+  if (!Array.isArray(installedList)) process.exit(2)
+  const registry = new Map()
+  if (planeAvailable) {
+    for (const line of lines) {
+      if (!line.trim()) continue
+      let page
+      try {
+        page = JSON.parse(line)
+      } catch {
+        process.exit(2)
+      }
+      const list = page?.data?.extensions ?? page?.extensions
+      if (!Array.isArray(list)) process.exit(2)
+      for (const entry of list) {
+        if (entry && typeof entry.id === "string") registry.set(entry.id, entry)
+      }
+    }
+  }
+  const installedById = new Map()
+  for (const entry of installedList) {
+    if (entry && typeof entry.id === "string") installedById.set(entry.id, entry)
+  }
+  const ids = [...new Set([...installedById.keys(), ...registry.keys()])].sort()
+  const extensions = ids.map((id) => {
+    const installed = installedById.get(id) ?? null
+    const registration = registry.get(id) ?? null
+    let state
+    if (!installed) state = "registered_uninstalled"
+    else if (!planeAvailable) state = "installed_registration_unknown"
+    else if (!registration) state = "installed_unregistered"
+    else state = String(registration.status ?? "unknown")
+    return {
+      id,
+      state,
+      installed: Boolean(installed),
+      image: installed?.image ?? null,
+      installedVersion: installed?.version ?? null,
+      scopes: Array.isArray(installed?.scopes) ? installed.scopes : [],
+      registration: planeAvailable
+        ? {
+            registered: Boolean(registration),
+            status: registration ? (registration.status ?? null) : null,
+            statusReason: registration ? (registration.statusReason ?? null) : null,
+            version: registration ? (registration.version ?? null) : null,
+            lastSeenAt: registration ? (registration.lastSeenAt ?? null) : null,
+            identityKeyId: registration ? (registration.identityKeyId ?? null) : null,
+          }
+        : null,
+    }
+  })
+  const job = installedDoc?.data?.job ?? installedDoc?.job ?? null
+  const doc = { extensions, job }
+  if (process.argv[1] === "json") {
+    process.stdout.write(JSON.stringify(doc) + "\n")
+    return
+  }
+  if (extensions.length === 0) {
     process.stdout.write("(none)\n")
     return
   }
-  for (const ext of list) {
-    const scopes = Array.isArray(ext.scopes) ? ext.scopes.join(",") : ""
-    process.stdout.write(`${ext.id}\t${ext.image}\t${scopes}\n`)
+  for (const ext of extensions) {
+    const reg = ext.registration
+    const status = reg ? (reg.registered ? (reg.status ?? "") : "not registered") : "unknown"
+    const lastSeen = reg?.registered ? (reg.lastSeenAt ?? "") : ""
+    const keyId = reg?.registered ? (reg.identityKeyId ?? "") : ""
+    process.stdout.write(
+      `${ext.id}\t${ext.state}\t${status}\t${lastSeen}\t${keyId}\t${ext.image ?? ""}\t${ext.installedVersion ?? ""}\n`
+    )
   }
-})'; then
+}
+main()
+JS
+}
+
+ofctl_ext_print_list() {
+  local response=$1 plane_pages=${2:-} plane_available=${3:-0} mode='text'
+  if ((OFCTL_JSON == 1)); then mode='json'; fi
+  if command_exists node; then
+    if {
+      printf '%s' "$response"
+      printf '\n__PLANE__\n%s\n__PLANE_AVAILABLE__%s\n' "$plane_pages" "$plane_available"
+    } | node -e "$(ofctl_ext_merge_script)" "$mode"; then
       return 0
     fi
     die_unavailable 'E_UPDATER_API' "the updater returned an unreadable extension list: ${response:0:200}"
@@ -2483,7 +2556,30 @@ ofctl_cmd_ext() {
     if ((rc != 0)); then
       ofctl_updater_api_failure_or_die 'unable to list extensions' "$response" "$rc"
     fi
-    ofctl_ext_print_list "$response"
+    local plane_pages='' plane_available=0 plane_container='' plane_page='' plane_rc=0 next_cursor='' page=0
+    plane_container=$(compose_container_for_service plane 2>/dev/null || true)
+    if [[ -n $plane_container ]]; then
+      OFCTL_PLANE_CONTAINER=$plane_container
+      while ((page < 100)); do
+        page=$((page + 1))
+        local plane_path='/api/v1/system/extensions?limit=500'
+        if [[ -n $next_cursor ]]; then
+          plane_path+="&cursor=$next_cursor"
+        fi
+        plane_rc=0
+        plane_page=$(ofctl_plane_request GET "$plane_path") || plane_rc=$?
+        if ((plane_rc != 0)); then
+          plane_pages=''
+          plane_available=0
+          break
+        fi
+        plane_pages+="${plane_pages:+$'\n'}$plane_page"
+        plane_available=1
+        next_cursor=$(ofctl_json_string_field "$plane_page" nextCursor) || next_cursor=''
+        [[ -n $next_cursor ]] || break
+      done
+    fi
+    ofctl_ext_print_list "$response" "$plane_pages" "$plane_available"
     return 0
   fi
 

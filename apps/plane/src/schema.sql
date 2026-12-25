@@ -124,12 +124,14 @@ create table if not exists plane_extensions (
   display_name text not null,
   version text not null,
   extension_api_version integer not null,
+  identity_key_id text,
   manifest jsonb not null check (jsonb_typeof(manifest) = 'object'),
   status text not null default 'offline' check (status in ('healthy','degraded','unhealthy','offline')),
   status_reason text,
   registered_at timestamptz not null default now(),
   last_seen_at timestamptz
 );
+alter table plane_extensions add column if not exists identity_key_id text;
 -- Console user whose session minted the key (`POST /api/v1/api-keys` or an
 -- approved `of login`); null when the master token minted it directly.
 -- Disabling that user revokes its keys.

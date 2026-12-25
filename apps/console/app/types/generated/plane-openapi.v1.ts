@@ -1459,6 +1459,7 @@ export type Extension = {
   displayName: string
   version: string
   extensionApi: number
+  identityKeyId: string | null
   manifest: {
     features: Array<{
       id: string

@@ -8,13 +8,22 @@
  * `http://extension-hello:8080/ext/hello/`) to register a console UI; the
  * console then proxies `/ext/hello/*` here with a signed identity header.
  */
+import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { HELLO_HEARTBEAT_INTERVAL_MS, HelloApiError, createHelloExtension } from './index.js'
 
 const planeUrl = process.env.PLANE_URL ?? 'http://127.0.0.1:8787'
-const token = process.env.EXTENSION_TOKEN
+/** Standalone runs pass EXTENSION_TOKEN; updater-installed containers mount
+ * the credential file at OPENFLARE_EXTENSION_CREDENTIAL_FILE instead. */
+const token =
+  process.env.EXTENSION_TOKEN ||
+  (process.env.OPENFLARE_EXTENSION_CREDENTIAL_FILE
+    ? readFileSync(process.env.OPENFLARE_EXTENSION_CREDENTIAL_FILE, 'utf8').trim()
+    : '')
+const id = process.env.OPENFLARE_EXTENSION_ID || undefined
 const port = Number(process.env.EXTENSION_PORT ?? 8080)
 const uiBaseUrl = process.env.EXTENSION_UI_BASE_URL || undefined
+const version = process.env.EXTENSION_VERSION || undefined
 /** Request bodies this example accepts (the echo endpoint). */
 const MAX_BODY_BYTES = 64 * 1024
 if (!token) throw new Error('EXTENSION_TOKEN is required')
@@ -28,6 +37,8 @@ const describe = (error: unknown) => (error instanceof Error ? error.message : S
 const extension = createHelloExtension({
   planeUrl,
   token,
+  ...(id === undefined ? {} : { id }),
+  ...(version === undefined ? {} : { version }),
   ...(uiBaseUrl === undefined ? {} : { uiBaseUrl }),
 })
 

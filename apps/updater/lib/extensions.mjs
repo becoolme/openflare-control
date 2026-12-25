@@ -105,6 +105,7 @@ function extensionPaths(configRoot, id) {
 function metadataFor({
   id,
   image,
+  version,
   scopes,
   env,
   credentialId,
@@ -116,6 +117,7 @@ function metadataFor({
     schemaVersion: 1,
     id,
     image,
+    version: typeof version === 'string' && version.length > 0 ? version : null,
     scopes,
     env,
     credentialId,
@@ -177,6 +179,7 @@ export async function listInstalledExtensions({ configRoot }) {
     extensions.push({
       id,
       image: metadata.image ?? null,
+      version: typeof metadata.version === 'string' ? metadata.version : null,
       scopes: Array.isArray(metadata.scopes) ? metadata.scopes : [],
       service: serviceNameForExtension(id),
       installedAt: metadata.installedAt ?? null,
@@ -515,7 +518,7 @@ export async function performExtensionInstall(job, store, options) {
 
     step = 'register'
     await store.transition(job, 'RUNNING', step)
-    await waitForExtensionRegistration({
+    const registered = await waitForExtensionRegistration({
       planeAdmin,
       id: input.id,
       timeoutMs: registrationTimeoutMs,
@@ -523,12 +526,24 @@ export async function performExtensionInstall(job, store, options) {
       sleepImpl,
       now: () => now().getTime(),
     })
+    if (metadata) {
+      metadata = {
+        ...metadata,
+        version:
+          typeof registered?.version === 'string' && registered.version.length > 0
+            ? registered.version
+            : null,
+        updatedAt: now().toISOString(),
+      }
+      await writeAtomic(paths.stateFile, `${JSON.stringify(metadata, null, 2)}\n`, 0o640)
+    }
     await safeLog(`register: ${input.id} registered healthy`)
 
     await store.transition(job, 'SUCCEEDED', 'done', {
       result: {
         id: input.id,
         image: input.image,
+        version: metadata?.version ?? null,
         scopes: input.scopes,
         service,
       },
@@ -736,7 +751,7 @@ export async function performExtensionUpgrade(job, store, options) {
 
     step = 'register'
     await store.transition(job, 'RUNNING', step)
-    await waitForExtensionRegistration({
+    const registered = await waitForExtensionRegistration({
       planeAdmin,
       id: input.id,
       since,
@@ -751,6 +766,10 @@ export async function performExtensionUpgrade(job, store, options) {
     const metadata = metadataFor({
       id: input.id,
       image: input.image,
+      version:
+        typeof registered?.version === 'string' && registered.version.length > 0
+          ? registered.version
+          : null,
       scopes: previousMetadata.scopes ?? [],
       env: previousMetadata.env ?? {},
       credentialId: previousMetadata.credentialId ?? null,
@@ -762,6 +781,7 @@ export async function performExtensionUpgrade(job, store, options) {
       result: {
         id: input.id,
         image: input.image,
+        version: metadata.version,
         previousImage: previousMetadata.image,
         service,
       },

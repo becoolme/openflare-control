@@ -11708,15 +11708,48 @@ test_ofctl_ext_delegates_to_updater() {
   local list_json
   list_json=$(
     ofctl_updater_require_container_or_die() { OFCTL_UPDATER_CONTAINER=ctr-updater; }
+    compose_container_for_service() { [[ $1 == plane ]] && printf 'ctr-plane'; }
     ofctl_updater_request() {
       [[ $1 == GET && $2 == /v1/extensions ]] || return 1
-      printf '{"data":{"extensions":[{"id":"sample-ext","image":"%s","scopes":["kv:read"],"service":"ext-sample-ext","installedAt":null,"updatedAt":null,"cleanupPending":null}]}}' "$OFCTL_TEST_IMAGE"
+      printf '{"data":{"extensions":[{"id":"sample-ext","image":"%s","version":"0.2.0","scopes":["kv:read"],"service":"ext-sample-ext","installedAt":null,"updatedAt":null,"cleanupPending":null},{"id":"local-only","image":"%s","version":null,"scopes":[],"service":"ext-local-only","installedAt":null,"updatedAt":null,"cleanupPending":null}]}}' "$OFCTL_TEST_IMAGE" "$OFCTL_TEST_IMAGE"
+    }
+    ofctl_plane_request() {
+      [[ $1 == GET && $2 == /api/v1/system/extensions\?limit=500 ]] || return 1
+      printf '{"data":{"extensions":[{"id":"sample-ext","status":"healthy","version":"0.2.0","lastSeenAt":"2026-01-01T00:01:00.000Z","identityKeyId":"cred-sample"},{"id":"plane-only","status":"degraded","version":"1.0.0","lastSeenAt":"2026-01-01T00:02:00.000Z","identityKeyId":"cred-plane"}],"hasMore":false,"nextCursor":null}}'
     }
     OFCTL_TEST_IMAGE=$image_a
     ofctl_cmd_ext list --json --config-root "$root/config" --env-file "$root/config/.env"
   )
-  if [[ $list_json != *'"id":"sample-ext"'* || $list_json != *'"service":"ext-sample-ext"'* ]]; then
-    test_fail "ext list --json did not print the updater response: $list_json"
+  if [[ $list_json != *'"id":"sample-ext"'* || $list_json != *'"state":"healthy"'* ||
+    $list_json != *'"identityKeyId":"cred-sample"'* ||
+    $list_json != *'"installedVersion":"0.2.0"'* ||
+    $list_json != *'"id":"local-only"'* ||
+    $list_json != *'"state":"installed_unregistered"'* ||
+    $list_json != *'"id":"plane-only"'* ||
+    $list_json != *'"state":"registered_uninstalled"'* ]]; then
+    test_fail "ext list --json did not merge install and registration state: $list_json"
+    return 1
+  fi
+  if [[ $list_json == *credential_secret* || $list_json == *registry-password-secret* ]]; then
+    test_fail "ext list --json leaked install secret material: $list_json"
+    return 1
+  fi
+  local list_text
+  list_text=$(
+    ofctl_updater_require_container_or_die() { OFCTL_UPDATER_CONTAINER=ctr-updater; }
+    compose_container_for_service() { [[ $1 == plane ]] && printf 'ctr-plane'; }
+    ofctl_updater_request() {
+      printf '{"data":{"extensions":[{"id":"local-only","image":"%s","version":null,"scopes":[]}]}}' "$OFCTL_TEST_IMAGE"
+    }
+    ofctl_plane_request() {
+      printf '{"data":{"extensions":[{"id":"plane-only","status":"offline","version":"1.0.0","lastSeenAt":null,"identityKeyId":null}],"hasMore":false,"nextCursor":null}}'
+    }
+    OFCTL_TEST_IMAGE=$image_a
+    ofctl_cmd_ext list --config-root "$root/config" --env-file "$root/config/.env"
+  )
+  if [[ $list_text != *$'local-only\tinstalled_unregistered\tnot registered\t\t\t'$image_a* ||
+    $list_text != *$'plane-only\tregistered_uninstalled\toffline\t\t\t\t'* ]]; then
+    test_fail "ext list text output did not show install and registration state side by side: $list_text"
     return 1
   fi
 

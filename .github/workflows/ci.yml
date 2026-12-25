@@ -453,6 +453,8 @@ jobs:
         with: { node-version: 26 }
       - run: docker compose up -d --build
       - run: node scripts/e2e-docker.mjs
+      - name: Extension lifecycle e2e (install, upgrade, remove)
+        run: node scripts/e2e-extensions.mjs
       - if: always()
         run: docker compose logs --no-color
       - if: always()

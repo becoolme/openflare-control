@@ -16411,6 +16411,7 @@
             "extension.displayName",
             "extension.extensionApi",
             "extension.id",
+            "extension.identityKeyId",
             "extension.lastSeenAt",
             "extension.manifest.features[].consoleRoutes[]",
             "extension.manifest.features[].description",
@@ -16446,6 +16447,7 @@
             "extension.displayName",
             "extension.extensionApi",
             "extension.id",
+            "extension.identityKeyId",
             "extension.lastSeenAt",
             "extension.manifest.features[].consoleRoutes[]",
             "extension.manifest.features[].description",
@@ -16479,6 +16481,7 @@
             "extensions[].displayName",
             "extensions[].extensionApi",
             "extensions[].id",
+            "extensions[].identityKeyId",
             "extensions[].lastSeenAt",
             "extensions[].manifest.features[].consoleRoutes[]",
             "extensions[].manifest.features[].description",
@@ -17765,6 +17768,54 @@
           "owner": "installation",
           "path": "/api/v1/system/update/scale-zero",
           "source": "admin/installationUpdate.ts#registerInstallationUpdate"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "description": "Step-up hook for the console extension lifecycle proxy. The console calls it with the admin session before asking the privileged updater sidecar to install an extension. The step-up middleware resolves installation.extension.install and refuses with 403 OF_STEP_UP_REQUIRED unless the session proved a second factor within the grace window or presents a single-use token bound to this session, action and path.",
+          "evidence": [
+            "apps/plane/src/stepUpEnforce.e2e.test.ts",
+            "apps/console/test/e2e.backend.test.ts"
+          ],
+          "id": "installation-update.extension-install",
+          "input": [],
+          "method": "POST",
+          "owner": "installation",
+          "path": "/api/v1/system/update/extensions/install",
+          "source": "admin/installationUpdate.ts#registerInstallationUpdate"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "description": "Step-up hook for the console extension lifecycle proxy. The console calls it with the admin session before asking the privileged updater sidecar to upgrade an extension. The step-up middleware resolves installation.extension.upgrade and refuses with 403 OF_STEP_UP_REQUIRED unless the session proved a second factor within the grace window or presents a single-use token bound to this session, action and path.",
+          "evidence": [
+            "apps/plane/src/stepUpEnforce.e2e.test.ts",
+            "apps/console/test/e2e.backend.test.ts"
+          ],
+          "id": "installation-update.extension-upgrade",
+          "input": [],
+          "method": "POST",
+          "owner": "installation",
+          "path": "/api/v1/system/update/extensions/upgrade",
+          "source": "admin/installationUpdate.ts#registerInstallationUpdate"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "description": "Step-up hook for the console extension lifecycle proxy. The console calls it with the admin session before asking the privileged updater sidecar to remove an extension. The step-up middleware resolves installation.extension.remove and refuses with 403 OF_STEP_UP_REQUIRED unless the session proved a second factor within the grace window or presents a single-use token bound to this session, action and path.",
+          "evidence": [
+            "apps/plane/src/stepUpEnforce.e2e.test.ts",
+            "apps/console/test/e2e.backend.test.ts"
+          ],
+          "id": "installation-update.extension-remove",
+          "input": [],
+          "method": "POST",
+          "owner": "installation",
+          "path": "/api/v1/system/update/extensions/remove",
+          "source": "admin/installationUpdate.ts#registerInstallationUpdate"
         }
       ],
       "owner": "installation",
@@ -17820,6 +17871,45 @@
           "operation": "installation-update.scale-zero",
           "owner": "installation",
           "path": "/api/v1/system/update/scale-zero"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/stepUpEnforce.e2e.test.ts asserts the authorized envelope after a valid step-up.",
+          "fields": [
+            "authorized"
+          ],
+          "method": "POST",
+          "operation": "installation-update.extension-install",
+          "owner": "installation",
+          "path": "/api/v1/system/update/extensions/install"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/stepUpEnforce.e2e.test.ts asserts the authorized envelope after a valid step-up.",
+          "fields": [
+            "authorized"
+          ],
+          "method": "POST",
+          "operation": "installation-update.extension-upgrade",
+          "owner": "installation",
+          "path": "/api/v1/system/update/extensions/upgrade"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/stepUpEnforce.e2e.test.ts asserts the authorized envelope after a valid step-up.",
+          "fields": [
+            "authorized"
+          ],
+          "method": "POST",
+          "operation": "installation-update.extension-remove",
+          "owner": "installation",
+          "path": "/api/v1/system/update/extensions/remove"
         }
       ],
       "schemaVersion": 1,
@@ -31201,6 +31291,54 @@
       "method": "POST",
       "owner": "installation",
       "path": "/api/v1/system/update/scale-zero",
+      "source": "admin/installationUpdate.ts#registerInstallationUpdate"
+    },
+    {
+      "basis": {
+        "kind": "status-quo"
+      },
+      "description": "Step-up hook for the console extension lifecycle proxy. The console calls it with the admin session before asking the privileged updater sidecar to install an extension. The step-up middleware resolves installation.extension.install and refuses with 403 OF_STEP_UP_REQUIRED unless the session proved a second factor within the grace window or presents a single-use token bound to this session, action and path.",
+      "evidence": [
+        "apps/plane/src/stepUpEnforce.e2e.test.ts",
+        "apps/console/test/e2e.backend.test.ts"
+      ],
+      "id": "installation-update.extension-install",
+      "input": [],
+      "method": "POST",
+      "owner": "installation",
+      "path": "/api/v1/system/update/extensions/install",
+      "source": "admin/installationUpdate.ts#registerInstallationUpdate"
+    },
+    {
+      "basis": {
+        "kind": "status-quo"
+      },
+      "description": "Step-up hook for the console extension lifecycle proxy. The console calls it with the admin session before asking the privileged updater sidecar to upgrade an extension. The step-up middleware resolves installation.extension.upgrade and refuses with 403 OF_STEP_UP_REQUIRED unless the session proved a second factor within the grace window or presents a single-use token bound to this session, action and path.",
+      "evidence": [
+        "apps/plane/src/stepUpEnforce.e2e.test.ts",
+        "apps/console/test/e2e.backend.test.ts"
+      ],
+      "id": "installation-update.extension-upgrade",
+      "input": [],
+      "method": "POST",
+      "owner": "installation",
+      "path": "/api/v1/system/update/extensions/upgrade",
+      "source": "admin/installationUpdate.ts#registerInstallationUpdate"
+    },
+    {
+      "basis": {
+        "kind": "status-quo"
+      },
+      "description": "Step-up hook for the console extension lifecycle proxy. The console calls it with the admin session before asking the privileged updater sidecar to remove an extension. The step-up middleware resolves installation.extension.remove and refuses with 403 OF_STEP_UP_REQUIRED unless the session proved a second factor within the grace window or presents a single-use token bound to this session, action and path.",
+      "evidence": [
+        "apps/plane/src/stepUpEnforce.e2e.test.ts",
+        "apps/console/test/e2e.backend.test.ts"
+      ],
+      "id": "installation-update.extension-remove",
+      "input": [],
+      "method": "POST",
+      "owner": "installation",
+      "path": "/api/v1/system/update/extensions/remove",
       "source": "admin/installationUpdate.ts#registerInstallationUpdate"
     },
     {

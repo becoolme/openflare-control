@@ -196,6 +196,7 @@ const mapExtension = (
   displayName: row.display_name,
   version: row.version,
   extensionApi: Number(row.extension_api_version),
+  identityKeyId: typeof row.identity_key_id === 'string' ? row.identity_key_id : null,
   manifest: options.includeUiBaseUrl ? row.manifest : withoutExtensionUiBaseUrl(row.manifest),
   status: row.offline === true ? 'offline' : row.status,
   statusReason: row.status_reason,
@@ -309,16 +310,24 @@ export function registerExtensions(app: Hono, deps: AdminDeps): void {
       }
       const result = await db.query(
         `insert into plane_extensions
-           (id, display_name, version, extension_api_version, manifest, status, status_reason, last_seen_at)
-         values ($1,$2,$3,$4,$5,'offline',null,now())
+           (id, display_name, version, extension_api_version, identity_key_id, manifest, status, status_reason, last_seen_at)
+         values ($1,$2,$3,$4,$5,$6,'offline',null,now())
          on conflict (id) do update set
            display_name=excluded.display_name,
            version=excluded.version,
            extension_api_version=excluded.extension_api_version,
+           identity_key_id=excluded.identity_key_id,
            manifest=excluded.manifest,
            last_seen_at=now()
          returning *, false as offline`,
-        [body.id, body.displayName, body.version, body.extensionApi, JSON.stringify(manifest)]
+        [
+          body.id,
+          body.displayName,
+          body.version,
+          body.extensionApi,
+          credentialId,
+          JSON.stringify(manifest),
+        ]
       )
       return result.rows[0] as Record<string, unknown>
     })
@@ -347,10 +356,10 @@ export function registerExtensions(app: Hono, deps: AdminDeps): void {
     if (!extensionId) throw new OfControlError(401, 'Invalid extension credential')
     const result = await deps.pool.query(
       `update plane_extensions
-          set status=$2, status_reason=$3, last_seen_at=now()
+          set status=$2, status_reason=$3, identity_key_id=$4, last_seen_at=now()
         where id=$1
         returning *, false as offline`,
-      [extensionId, body.status, body.statusReason ?? null]
+      [extensionId, body.status, body.statusReason ?? null, c.get('apiKey')?.id ?? null]
     )
     if ((result.rowCount ?? 0) === 0) {
       auditHint(c, { resourceId: extensionId })

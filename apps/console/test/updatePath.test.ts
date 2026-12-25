@@ -29,6 +29,22 @@ describe('updateTarget', () => {
       upstream: '/v1/update-channel',
       mutation: true,
     })
+    expect(updateTarget('/api/update/extensions', 'GET')).toEqual({
+      upstream: '/v1/extensions',
+      mutation: false,
+    })
+    expect(updateTarget('/api/update/extensions/install', 'POST')).toEqual({
+      upstream: '/v1/extensions/install',
+      mutation: true,
+    })
+    expect(updateTarget('/api/update/extensions/upgrade', 'POST')).toEqual({
+      upstream: '/v1/extensions/upgrade',
+      mutation: true,
+    })
+    expect(updateTarget('/api/update/extensions/remove', 'POST')).toEqual({
+      upstream: '/v1/extensions/remove',
+      mutation: true,
+    })
     expect(updateTarget('/api/update/jobs/abc-123', 'GET')).toEqual({
       upstream: '/v1/jobs/abc-123',
       mutation: false,
@@ -41,6 +57,10 @@ describe('updateTarget', () => {
     expect(updateTarget('/api/update/edge-mode', 'GET')).toBeNull()
     expect(updateTarget('/api/update/scale-zero', 'GET')).toBeNull()
     expect(updateTarget('/api/update/channel', 'GET')).toBeNull()
+    expect(updateTarget('/api/update/extensions', 'POST')).toBeNull()
+    expect(updateTarget('/api/update/extensions/install', 'GET')).toBeNull()
+    expect(updateTarget('/api/update/extensions/upgrade', 'GET')).toBeNull()
+    expect(updateTarget('/api/update/extensions/remove', 'GET')).toBeNull()
     expect(updateTarget('/api/update/jobs/../status', 'GET')).toBeNull()
     expect(updateTarget('/api/v1/cells', 'GET')).toBeNull()
     expect(updateTarget('/api/update/jobs/not_valid!', 'GET')).toBeNull()

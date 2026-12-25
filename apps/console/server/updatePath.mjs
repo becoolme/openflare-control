@@ -34,6 +34,18 @@ export function updateTarget(url, method) {
     if (method === 'POST' && decoded === '/api/update/channel') {
       return { upstream: '/v1/update-channel', mutation: true }
     }
+    if (method === 'GET' && decoded === '/api/update/extensions') {
+      return { upstream: '/v1/extensions', mutation: false }
+    }
+    if (method === 'POST' && decoded === '/api/update/extensions/install') {
+      return { upstream: '/v1/extensions/install', mutation: true }
+    }
+    if (method === 'POST' && decoded === '/api/update/extensions/upgrade') {
+      return { upstream: '/v1/extensions/upgrade', mutation: true }
+    }
+    if (method === 'POST' && decoded === '/api/update/extensions/remove') {
+      return { upstream: '/v1/extensions/remove', mutation: true }
+    }
     const job = /^\/api\/update\/jobs\/([a-z0-9-]+)$/.exec(decoded)
     if (method === 'GET' && job) {
       return { upstream: `/v1/jobs/${job[1]}`, mutation: false }

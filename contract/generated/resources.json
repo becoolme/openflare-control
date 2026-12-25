@@ -6352,6 +6352,21 @@
           "typed": true
         },
         {
+          "key": "POST /api/v1/system/update/extensions/install",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/system/update/extensions/remove",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/system/update/extensions/upgrade",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "POST /api/v1/system/update/scale-zero",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true

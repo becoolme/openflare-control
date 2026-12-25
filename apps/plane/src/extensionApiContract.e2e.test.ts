@@ -405,7 +405,12 @@ maybe('extension API v1 contract (contrib/extension-hello)', () => {
     expect(listed.status).toBe(200)
     expect(
       listed.body.data.extensions.find((entry: { id: string }) => entry.id === id)
-    ).toMatchObject({ id, status: 'healthy', extensionApi: 1 })
+    ).toMatchObject({
+      id,
+      status: 'healthy',
+      extensionApi: 1,
+      identityKeyId: expect.any(String),
+    })
 
     const offline = await client.heartbeat('offline', 'shutting down')
     expect(offline.extension).toMatchObject({ status: 'offline', statusReason: 'shutting down' })

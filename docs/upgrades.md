@@ -980,9 +980,16 @@ configuration store instead. Optional per-extension registry credentials are
 encrypted at rest in the updater state volume and never appear in job records
 or logs.
 
-`ofctl ext install|upgrade|remove|list` is the terminal front end. The updater
-mints the credential through the plane's
-`POST /api/v1/system/extensions/<id>/credentials` route, labelled
+`ofctl ext install|upgrade|remove|list` is the terminal front end, and the
+console's **Extensions** page drives the same updater endpoints with
+install, upgrade and remove actions, a confirmation before removal, and the
+progress and failure reason of the last extension job. `ofctl ext list`
+merges the plane's registration status (health, last seen, version and the
+identity key id that registered or heartbeated) with the updater's install
+records (digest-pinned image and reported version), so an extension that is
+installed but never registered, or registered but not installed by the
+updater, is shown as such. The updater mints the credential through the
+plane's `POST /api/v1/system/extensions/<id>/credentials` route, labelled
 `updater:ext-<id>`. A failed install stops and removes the service, deletes the
 override, credential file and stored registry auth, and revokes the credential
 along with any other live key carrying that label (a create call that timed
@@ -999,6 +1006,11 @@ plane configuration values untouched. Core release upgrades only reconcile
 base Compose services, so installed extension containers are preserved;
 `GET /api/v1/system/extensions` reports each extension's status after a core
 upgrade, including an extension API version the new core no longer serves.
+The extension lifecycle e2e (`scripts/e2e-extensions.mjs`, run by the
+`e2e-docker` CI lane against real plane, updater and console images plus a
+local Distribution registry) installs the reference extension, checks plane
+registration and the identity key document, upgrades it to a second digest,
+and removes it while proving its credentials and files are cleaned up.
 
 ## Interrupted jobs and the acknowledgment gate
 
