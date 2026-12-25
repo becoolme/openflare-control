@@ -308,7 +308,9 @@ async function getRow(
   lock = false
 ): Promise<DoFailoverRow | null> {
   const { rows } = await db.query(
-    `select * from plane_do_failovers where failover_id=$1${lock ? ' for update' : ''}`,
+    lock
+      ? 'select * from plane_do_failovers where failover_id=$1 for update'
+      : 'select * from plane_do_failovers where failover_id=$1',
     [failoverId]
   )
   const row = rows[0] as Row | undefined
