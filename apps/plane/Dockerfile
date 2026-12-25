@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.29.0@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
-FROM node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS build
+FROM node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS build
 WORKDIR /src
 # Node 25+ no longer bundles corepack; install the pinned release first.
 RUN npm install --global --no-audit --no-fund corepack@0.37.0 && corepack enable
@@ -29,7 +29,7 @@ RUN pnpm --filter openflare-control --filter openflare-app-build build && pnpm -
 # devDependency (tsc, vitest, tsx…) into the runtime image.
 RUN pnpm --filter openflare-plane deploy --prod --ignore-scripts /deploy
 
-FROM node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
+FROM node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214
 ARG OPENFLARE_VERSION=dev
 ARG OPENFLARE_REVISION=dev
 ARG OPENFLARE_CONTRACT_REV=dev
