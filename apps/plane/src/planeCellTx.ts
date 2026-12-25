@@ -606,7 +606,12 @@ class PlaneCellTx {
     return planeCellStandaloneCapabilities(this.client, this.clusterId)
   }
 
-  async assertServiceTargetsInTx(workerId: string, versionId: string): Promise<void> {
+  async assertServiceTargetsInTx(
+    workerId: string,
+    versionId: string,
+    opts: { validateCrossWorkerTargets?: boolean } = {}
+  ): Promise<void> {
+    const validateCrossWorkerTargets = opts.validateCrossWorkerTargets !== false
     const [version] = await this.rows(
       `select w.team_id,w.environment_id,v.row->'bindings' as bindings,
       array(select service_worker_id from plane_workflows where worker_id=w.id and service_worker_id is not null) as workflows
@@ -666,6 +671,11 @@ class PlaneCellTx {
       refs = refs.filter((ref) => !(ref.kind === 'service' && sameEnv.has(ref.workerId)))
       if (!refs.length) return
     }
+    // Unpublished activations may stage a worker before its cross-worker
+    // peers serve, but they still change the active version row. Container
+    // migration exclusion above therefore always applies; only the serving
+    // target census is optional.
+    if (!validateCrossWorkerTargets) return
     const found = await this.rows(
       `select id,status,active_version_id from plane_workers
       where id=any($1::text[]) and team_id=$2 and cluster_id=$3 and runtime='OF' and status<>'DELETED'

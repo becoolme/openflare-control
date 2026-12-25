@@ -36,6 +36,7 @@ import {
   planMigrationPublicTcp,
   recordFromRow,
 } from './containerMigrations.js'
+import { assertMemberContainerDeployGrant } from './standaloneContainers.js'
 
 export const restoreContainerElsewhereInput = z
   .object({
@@ -268,6 +269,10 @@ export function registerContainerRestoreElsewhere(app: Hono, deps: AdminDeps): v
     let resumed = false
     try {
       migrationRow = await withTransaction(deps, async (db) => {
+        // Member authorization is re-evaluated inside the transaction because
+        // creation can wait on cell, container, volume and backup row locks.
+        // The share locks then keep the admitted grant stable until commit.
+        await assertMemberContainerDeployGrant(db, c, team, deps)
         // Cell rows come before the container row, matching the mutation /
         // publication path (cell lock first, then the container row). Lock the
         // two cells in ascending id order so opposite-direction restores

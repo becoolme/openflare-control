@@ -324,6 +324,23 @@ async function movePlacementInTransaction(
   evidence: MigrationShadowEvidence,
   migration: ContainerMigrationRecord
 ): Promise<PlacementMoveOutcome> {
+  // Cell rows are the outermost relational locks in every placement path
+  // (ordinary mutations, restore-elsewhere creation and this cutover). Take
+  // them first, in ascending id order, before the migration and container
+  // rows; the reverse order can deadlock with restore creation, whose resume
+  // path must lock the same cells before inspecting the container's active
+  // migration. Source/target placement is immutable after creation, so the
+  // already-loaded migration record is enough to name the rows to lock.
+  const cellIds = [migration.sourceCellId, migration.targetCellId].sort()
+  const cells = new Map<string, Row>()
+  for (const cellId of cellIds) {
+    const { rows } = await client.query(
+      'select status, capabilities from plane_cells where cluster_id=$1 for update',
+      [cellId]
+    )
+    if (rows[0]) cells.set(cellId, rows[0] as Row)
+  }
+
   const { rows: migrationRows } = await client.query(
     `select state, confirmation_digest, source_cell_id, target_cell_id
        from plane_container_migrations where migration_id=$1 for update`,
@@ -370,16 +387,6 @@ async function movePlacementInTransaction(
       false
     )
 
-  // Cell rows lock in ascending cell-id order, after container and migration.
-  const cellIds = [migration.sourceCellId, migration.targetCellId].sort()
-  const cells = new Map<string, Row>()
-  for (const cellId of cellIds) {
-    const { rows } = await client.query(
-      'select status, capabilities from plane_cells where cluster_id=$1 for update',
-      [cellId]
-    )
-    if (rows[0]) cells.set(cellId, rows[0] as Row)
-  }
   const targetCell = cells.get(migration.targetCellId)
   if (!targetCell)
     throw new PlacementFailure('MIGRATION_TARGET_MISSING', 'target cell is missing', true)

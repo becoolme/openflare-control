@@ -89,7 +89,7 @@ document is an empty complete replacement, new workload placement is refused,
 and the internal render-inputs projection stops carrying decrypted workload
 secrets to that cell credential. Existing control-plane rows are not deleted.
 
-Declare the cell from the Cells page or through the API:
+Declare the cell through the API:
 
 ```sh
 printf 'authorization: Bearer %s\n' "$PLANE_ADMIN_TOKEN" |

@@ -700,6 +700,30 @@ maybe('worker lifecycle e2e', () => {
     )
     const activate = () =>
       call('POST', `${base}/teams/${team}/workers/${workerName}/versions/${vid}/activate`, {})
+    const unpublishedBundle = new TextEncoder().encode(
+      'export default { fetch: () => new Response("migration-binding") }'
+    )
+    const unpublishedDigest = sha256(unpublishedBundle)
+    expect(
+      (
+        await app.request(`${base}/bundles/${unpublishedDigest}`, {
+          method: 'PUT',
+          headers: auth,
+          body: unpublishedBundle,
+        })
+      ).status
+    ).toBe(201)
+    const deployUnpublished = () =>
+      call('POST', `${base}/teams/${team}/workers/${workerName}/deploy`, {
+        versionId: `migver-unpublished-${suffix}`,
+        bundleSha256: unpublishedDigest,
+        bundleBytes: unpublishedBundle.byteLength,
+        compatibilityDate: '2026-01-01',
+        vars: {},
+        bindings: [{ type: 'SERVICE', name: 'BACKEND', resourceId: `${team}:migsvc` }],
+        activate: true,
+        publish: false,
+      })
     const migrationId = `cmig-${suffix}`
     await pool.query(
       `insert into plane_container_migrations
@@ -723,6 +747,12 @@ maybe('worker lifecycle e2e', () => {
       const migrating = await activate()
       expect(migrating.status).toBe(409)
       expect(JSON.stringify(migrating.body)).toContain('OF_CONTAINER_MIGRATION_ACTIVE_EXISTS')
+      // `publish: false` still activates the version row. It must serialize
+      // with migration creation as well, because a later publication would
+      // serve this binding while the target container is moving.
+      const unpublished = await deployUnpublished()
+      expect(unpublished.status, JSON.stringify(unpublished.body)).toBe(409)
+      expect(JSON.stringify(unpublished.body)).toContain('OF_CONTAINER_MIGRATION_ACTIVE_EXISTS')
     } finally {
       // The database enforces the migration transition machine, so walk the
       // legal rollback path instead of jumping straight to a terminal state.
@@ -736,8 +766,10 @@ maybe('worker lifecycle e2e', () => {
         [migrationId]
       )
     }
-    // Once the migration is terminal the same activation is admitted: the
-    // refusal above was caused by the active migration, not the binding.
+    // Once the migration is terminal the same unpublished deploy and the
+    // original activation are admitted: the refusals above were caused by
+    // the active migration, not the binding.
+    expect((await deployUnpublished()).status).toBe(201)
     expect((await activate()).status).toBe(202)
   })
 })
