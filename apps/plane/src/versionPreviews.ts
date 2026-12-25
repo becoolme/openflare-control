@@ -30,6 +30,7 @@ import type { VersionBody } from './admin/workerVersionSchemas.js'
 import { assertReleaseCooldownClear, claimHostname, validateManagedHostname } from './hostnames.js'
 import { insertAuditEvent } from './audit.js'
 import { mutateCellAndPublish, publishCellInTransaction } from './publish.js'
+import { evaluateCellVersionGate } from './cellVersionGate.js'
 import { purgeWorkerMetrics } from './metrics/purge.js'
 import { purgeQueuedWorkerLogs } from './logstore/purge.js'
 import type { LogStore } from './logstore/store.js'
@@ -259,7 +260,9 @@ export async function createVersionPreview(
       ).rows[0] as SqlRow | undefined
       if (!baseRow) throw new OfControlError(404, 'Worker not found', 'OF_WORKER_NOT_FOUND')
       const cellRow = (
-        await client.query('select status from plane_cells where cluster_id=$1', [input.cellId])
+        await client.query('select status, capabilities from plane_cells where cluster_id=$1', [
+          input.cellId,
+        ])
       ).rows[0] as SqlRow | undefined
       if (text(cellRow?.status) === 'LOST') {
         throw new OfControlError(
@@ -273,6 +276,16 @@ export async function createVersionPreview(
           409,
           'Cell is draining: new preview placement is refused',
           'OF_CELL_DRAINING'
+        )
+      }
+      const gate = evaluateCellVersionGate(
+        (cellRow?.capabilities as import('openflare-control').OfCellCapabilities | null) ?? null
+      )
+      if (!gate.allowed) {
+        throw new OfControlError(
+          409,
+          gate.reason ?? 'Cell is outside the version-skew window',
+          'OF_CELL_VERSION_SKEW'
         )
       }
 

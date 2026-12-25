@@ -8,7 +8,9 @@
 # and migrate node state without docker volume spelunking.
 #
 # Services deliberately absent vs the all-in-one:
-#   postgres/plane/console/git-runner/updater — control-plane only
+#   postgres/plane/console/git-runner — control-plane only
+#   updater — opt-in `update` profile (install-node.sh --with-updater), the
+#             node-side release updater; no published port
 #   traefik/cell-router                      — edge lives on the mgmt node
 #   plane-loopback/cell-init                 — plane is remote HTTPS; the
 #                                              host installer renders configs
@@ -209,3 +211,41 @@ services:
         (mc admin policy create local of-r2-binding /tmp/of-r2-binding.json || true) &&
         (mc admin user add local "$$OF_R2_BINDING_ACCESS_KEY" "$$OF_R2_BINDING_SECRET_KEY" || true) &&
         mc admin policy attach local of-r2-binding --user "$$OF_R2_BINDING_ACCESS_KEY"
+
+  # Opt-in node-mode updater (install-node.sh --with-updater). It listens on
+  # no port, talks only outbound HTTPS to the plane with the node's existing
+  # cell credential, and is the only node service with the Docker socket. It
+  # pulls NODE_UPGRADE cell ops, verifies the signed release digest evidence
+  # and rolls the four cell images forward or back in place.
+  updater:
+    profiles: ['update']
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-updater:${OPENFLARE_IMAGE_TAG:-v0.19.5}
+    restart: unless-stopped
+    # The image's default node user cannot read root-owned node .env/secrets
+    # (mode 0600) or the root-owned Docker socket; this narrow, socket-only
+    # maintenance container runs as root for the fixed node-updater script.
+    user: '0:0'
+    command: ['node', 'node-updater.mjs']
+    environment:
+      NODE_ROOT_DIR: /node
+      NODE_UPDATER_STATE_DIR: /node/updater-state
+      # The stack's Compose project (install-node.sh pins COMPOSE_PROJECT_NAME
+      # in .env). The updater runs compose with `-p` this name; the /node
+      # mount basename would otherwise start a second `node` stack. Empty
+      # falls back to this container's com.docker.compose.project label.
+      OF_NODE_COMPOSE_PROJECT: ${COMPOSE_PROJECT_NAME:-}
+      # Same release-evidence sigstore verification policy as the management
+      # updater (docs/image-pinning.md).
+      OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS: ${OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS:-0}
+      OPENFLARE_SIGSTORE_TRUSTED_ROOT: ${OPENFLARE_SIGSTORE_TRUSTED_ROOT:-}
+      OPENFLARE_COSIGN_BIN: ${OPENFLARE_COSIGN_BIN:-}
+      OPENFLARE_COSIGN_URL: ${OPENFLARE_COSIGN_URL:-}
+      OPENFLARE_COSIGN_SHA256: ${OPENFLARE_COSIGN_SHA256:-}
+      OPENFLARE_RELEASE_IMAGE_DIGESTS_URL_TEMPLATE: ${OPENFLARE_RELEASE_IMAGE_DIGESTS_URL_TEMPLATE:-}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Mount the node state root at /node so compose can read the same
+      # compose/.env/config/secrets and write the env pin atomically.
+      - ${OPENFLARE_NODE_ROOT:-/var/lib/openflare-node}:/node
+    healthcheck:
+      disable: true

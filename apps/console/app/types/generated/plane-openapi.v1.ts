@@ -431,6 +431,24 @@ export type Cell = {
   d1Ops?: number
   cellOps?: number
   latestRevision?: number | null
+  trainVersion?: string | null
+  placementGate?: {
+    allowed: boolean
+    reason: string | null
+  }
+  placementBlockedReason?: string | null
+  upgradeTargetVersion?: string | null
+  canUpgrade?: boolean
+  lastUpgrade?: {
+    id: string
+    seq: number
+    status: string
+    result: unknown
+    error: string | null
+    version: string | null
+    createdAt?: string | null
+    finishedAt?: string | null
+  } | null
 }
 
 export type ConsoleSession = {

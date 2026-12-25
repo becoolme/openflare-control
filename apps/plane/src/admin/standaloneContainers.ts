@@ -205,6 +205,7 @@ import {
   sameEnvDiff,
   type ContainerRollbackEnvDiff,
 } from '../containerRollbackPlanner.js'
+import { assertCellVersionAllowsPlacement } from '../cellVersionGate.js'
 import { collectedBuildImageRef, isBuildImageCollected } from '../imageBuildGc.js'
 import {
   currentEnvSnapshot,
@@ -1903,10 +1904,8 @@ export async function enqueueContainerBuildWithClient(
   }
   await containerLock(team, cell, name)(client)
   if (input.create) {
-    // Serialize the placement decision with declare-lost/reactivation, which
-    // takes the same cell-row lock before publishing the empty or restored
-    // document. Ordinary create deployments already run inside the cell
-    // publication transaction; build-create owns its transaction here.
+    // Serialize placement with declare-lost/reactivation, which takes this
+    // cell-row lock before publishing; build-create owns its transaction.
     await client.query('select 1 from plane_cells where cluster_id=$1 for update', [cell])
   }
   await assertCapability(client, cell, { placement: input.create !== undefined })
@@ -2963,6 +2962,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     } = {}
   ) {
     const template = opts.template ?? null
+    await assertCellVersionAllowsPlacement(deps.pool, cell)
     const image = await resolveImage(team, body.image, body.imageCredentialRef)
     const spec = specFromCreate(body, image)
     const secrets = body.secrets ?? []
@@ -3288,6 +3288,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     team: string,
     body: CreateContainerFromUploadInput
   ) {
+    await assertCellVersionAllowsPlacement(deps.pool, cell)
     const { source: _source, ...create } = body
     const spec = specFromCreate(
       { ...create, image: CONTAINER_PENDING_BUILD_IMAGE },
@@ -3376,6 +3377,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     team: string,
     body: CreateContainerFromGitHubInput
   ) {
+    await assertCellVersionAllowsPlacement(deps.pool, cell)
     const github = body.source.github
     const repository = repositoryOf(github.repository)
     if (!imageBuildsFeatureEnabled(deps)) {

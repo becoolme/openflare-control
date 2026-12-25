@@ -2,6 +2,7 @@ import { assetDigest, assetManifestDocument } from '../../admin/assets.js'
 import {
   cellEndpointsInput,
   cellStatusInput,
+  cellUpgradeInput,
   createCellInput,
   declareCellLostInput,
 } from '../../admin/cells.js'
@@ -652,6 +653,20 @@ export const workersContracts: Record<string, OperationContract> = {
       lostDeclaredBy: z.string().nullable(),
       lostDeclaredAt: timestamp.nullable(),
       publicationRevision: z.number().int().nullable(),
+    }),
+  },
+  'POST /api/v1/cells/:cellId/upgrade': {
+    summary: 'Upgrade a remote node to the plane release version',
+    description:
+      'Needs `cells:write` and is audited. Refused unless the plane already runs `version`, the cell reports the `nodeUpdater` capability, and no other node upgrade is pending on that cell. Enqueues a `NODE_UPGRADE` cell op and returns its id; progress is read through the normal cell op endpoints.',
+    body: cellUpgradeInput,
+    status: 202,
+    response: z.looseObject({
+      id: z.string(),
+      opId: z.string(),
+      seq: z.number().int(),
+      channel: z.literal('cell'),
+      statusUrl: z.string(),
     }),
   },
   'POST /api/v1/cells/:cellId/publish': {

@@ -501,7 +501,9 @@ export interface OfCellTx {
     opts?: { proven?: boolean }
   ): Promise<'raised' | 'ok' | 'rejected'>
   /** T21: persist the latest ACK-reported capability bits (last write
-   * wins — capabilities only ever change with a cell binary rollout). */
+   * wins — capabilities only ever change with a cell binary rollout).
+   * Updater-owned keys (`nodeUpdater`, `trainVersion`) are carried over
+   * from the stored set, never cleared by an ACK. */
   setCapabilities(caps: OfCellCapabilities): Promise<void>
   /** Mark one D1 op terminal inside the cell transaction. Returns the op
    * identity only when this call transitioned PENDING -> terminal (a replay

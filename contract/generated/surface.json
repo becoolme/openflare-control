@@ -1780,6 +1780,10 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/cells/{cellId}/upgrade"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/cells/{cellId}/vectorize/indexes"
     },
     {
@@ -9932,6 +9936,13 @@
       "queryFields": [],
       "responseFields": [
         {
+          "path": "cells[].canUpgrade",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "cells[].cellId",
           "type": "string",
           "optional": false,
@@ -10054,6 +10065,66 @@
           "defaulted": false
         },
         {
+          "path": "cells[].lastUpgrade.createdAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "cells[].lastUpgrade.error",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "cells[].lastUpgrade.finishedAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "cells[].lastUpgrade.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "cells[].lastUpgrade.result",
+          "type": "unknown",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "cells[].lastUpgrade.seq",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "cells[].lastUpgrade.status",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "cells[].lastUpgrade.version",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "cells[].latestRevision",
           "type": "number",
           "optional": true,
@@ -10078,6 +10149,27 @@
           "path": "cells[].lostReason",
           "type": "string",
           "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "cells[].placementBlockedReason",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "cells[].placementGate.allowed",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "cells[].placementGate.reason",
+          "type": "string",
+          "optional": false,
           "nullable": true,
           "defaulted": false
         },
@@ -10119,6 +10211,20 @@
           ]
         },
         {
+          "path": "cells[].trainVersion",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "cells[].upgradeTargetVersion",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "cells[].workerCount",
           "type": "number",
           "optional": true,
@@ -10128,6 +10234,13 @@
             "numberFormat": "safeint",
             "integer": true
           }
+        },
+        {
+          "path": "planeVersion",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -10137,6 +10250,13 @@
       "bodyFields": [],
       "queryFields": [],
       "responseFields": [
+        {
+          "path": "canUpgrade",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
         {
           "path": "cellId",
           "type": "string",
@@ -10260,6 +10380,66 @@
           "defaulted": false
         },
         {
+          "path": "lastUpgrade.createdAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "lastUpgrade.error",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "lastUpgrade.finishedAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "lastUpgrade.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "lastUpgrade.result",
+          "type": "unknown",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "lastUpgrade.seq",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "lastUpgrade.status",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "lastUpgrade.version",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "latestPublication.ack_status",
           "type": "string",
           "optional": false,
@@ -10295,6 +10475,27 @@
           "defaulted": false
         },
         {
+          "path": "placementBlockedReason",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "placementGate.allowed",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "placementGate.reason",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "publicationCount",
           "type": "number",
           "optional": false,
@@ -10317,6 +10518,20 @@
           "type": "string",
           "optional": true,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "trainVersion",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "upgradeTargetVersion",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
           "defaulted": false
         },
         {
@@ -75565,6 +75780,73 @@
         },
         {
           "path": "token",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/cells/{cellId}/upgrade",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "version",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^v(0|[1-9]\\d{0,9})\\.(0|[1-9]\\d{0,9})\\.(0|[1-9]\\d{0,9})(?:-rc\\.(0|[1-9]\\d{0,9}))?$"
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "channel",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [
+              "cell"
+            ]
+          },
+          "values": [
+            "cell"
+          ]
+        },
+        {
+          "path": "id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "opId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "seq",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "statusUrl",
           "type": "string",
           "optional": false,
           "nullable": false,

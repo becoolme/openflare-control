@@ -22,6 +22,7 @@ import type { Context, Hono } from 'hono'
 import type { PoolClient } from 'pg'
 import { z } from 'zod'
 import { OfControlError, publicTcpCapabilityOf, type OfCellCapabilities } from 'openflare-control'
+import { evaluateCellVersionGate } from '../cellVersionGate.js'
 import { resolveAuditActor } from '../audit.js'
 import {
   type AdminDeps,
@@ -570,6 +571,13 @@ export function assertTargetCellCapabilities(
   publicPorts: Row[],
   options: { requireMigrationPrepare?: boolean } = {}
 ): void {
+  const versionGate = evaluateCellVersionGate(capabilities)
+  if (!versionGate.allowed)
+    throw new OfControlError(
+      409,
+      versionGate.reason ?? 'Target cell is outside the version-skew window',
+      'OF_CELL_VERSION_SKEW'
+    )
   if (capabilities?.standaloneContainers !== true)
     throw cellCapabilityMissingError(
       targetCellId,

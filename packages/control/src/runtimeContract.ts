@@ -159,6 +159,13 @@ export const OF_PENDING_RUNTIME_CAPABILITIES: readonly OfPendingRuntimeCapabilit
     issue: 'becoolme/openflare#583',
   },
   {
+    // The opt-in node updater container reports this bit along with
+    // trainVersion once its runtime-facing integration lands; the plane
+    // already refuses NODE_UPGRADE ops unless the cell reports it.
+    name: 'nodeUpdater',
+    issue: 'becoolme/openflare#2420',
+  },
+  {
     // `CONTAINER_MIGRATION_PREPARE` has no runtime handler yet
     // (becoolme/openflare#1390). The plane refuses to create a cross-cell
     // container migration whose target does not report this bit, so until a

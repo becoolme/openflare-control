@@ -34,6 +34,7 @@ import {
 } from 'openflare-control'
 import { isAnyPreviewWorkerName } from '../previewNaming.js'
 import { cellCapabilityMissingError } from '../capabilityMissing.js'
+import { evaluateCellVersionGate } from '../cellVersionGate.js'
 import { lockWorkerEnvBeforeCell, mutateCellAndPublish } from '../publish.js'
 import { purgeWorkerMetrics } from '../metrics/purge.js'
 import { purgeQueuedWorkerLogs } from '../logstore/purge.js'
@@ -284,9 +285,26 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
     // Placement lifecycle fast path. A missing row is not an error: cells
     // spring into existence lazily on first publish, so only an explicitly
     // registered DRAINING or LOST cell refuses new workers. The creation
-    // transaction below locks the row and repeats this check before insert.
-    const [cellRow] = await rows(deps, 'select status from plane_cells where cell_id=$1', [cell])
+    // transaction below locks the row and repeats the status check before
+    // insert; the version-skew gate stays an advisory pre-check.
+    const [cellRow] = await rows(
+      deps,
+      'select status, capabilities from plane_cells where cell_id=$1',
+      [cell]
+    )
     assertWorkerPlacementCellStatus(cellRow)
+    if (cellRow) {
+      const gate = evaluateCellVersionGate(
+        cellRow.capabilities as import('openflare-control').OfCellCapabilities | null
+      )
+      if (!gate.allowed) {
+        throw new OfControlError(
+          409,
+          gate.reason ?? 'Cell is outside the version-skew window',
+          'OF_CELL_VERSION_SKEW'
+        )
+      }
+    }
     // Validate before inserting the worker: a reserved label, an invalid base
     // domain, or a generated name that violates the single-label managed
     // invariant must not leave a worker row without its ingress hostname.

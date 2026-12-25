@@ -148,9 +148,11 @@ export async function recordDesiredAck(
   // T21: capability bits ride the same ACK — latest report wins. Only a
   // syntactically-present field writes; old cells keep null.
   if (input.capabilities) {
-    // RV-R58: a report REPLACES the stored set (setCapabilities writes the
-    // whole object) — a bit the cell did not send is never carried over
-    // from an older report, and every reader treats non-`true` as false.
+    // RV-R58: a report REPLACES the controller-owned set — a bit the cell
+    // did not send is never carried over from an older report, and every
+    // reader treats non-`true` as false. The node updater's self-reported
+    // keys (`nodeUpdater`, `trainVersion`) are not the controller's to
+    // clear: the store keeps them from the stored row.
     await store.recordCellCapabilities(publication.clusterId, input.capabilities)
   }
   const now = new Date() // server clock — the cell's clock is untrusted

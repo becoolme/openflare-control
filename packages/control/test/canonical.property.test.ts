@@ -3,7 +3,7 @@
  * canonical bytes must give back the same value, and re-canonicalizing must
  * not change the bytes (order independence + idempotence).
  */
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import { canonicalControlPlaneSnapshotV2 as canon } from '../src/index.js'
 

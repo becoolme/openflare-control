@@ -17,6 +17,7 @@ export const FEATURE_CORE_API_ROUTES = [
   'DELETE /api/v1/cells/:cellId/endpoint',
   'PUT /api/v1/cells/:cellId/status',
   'POST /api/v1/cells/:cellId/declare-lost',
+  'POST /api/v1/cells/:cellId/upgrade',
   'GET /api/v1/cells/:cellId',
   'GET /api/v1/cells/:cellId/render-inputs',
   'DELETE /api/v1/cells/:cellId',

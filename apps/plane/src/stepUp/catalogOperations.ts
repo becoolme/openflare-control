@@ -1,12 +1,8 @@
-import { STEP_UP_CELL_ROUTE as CELL, type StepUpCatalogEntry } from './catalogCommon.js'
+import { CELL_OPERATION_ENTRIES } from './catalogCells.js'
+import type { StepUpCatalogEntry } from './catalogCommon.js'
 
 export const OPERATIONS_ENTRIES: readonly StepUpCatalogEntry[] = [
-  ['cells.create', 'medium', 'Register a cell', ['POST /api/v1/cells']],
-  ['cells.endpoint.set', 'medium', "Set a cell's endpoint", [`PUT ${CELL}/endpoint`]],
-  ['cells.endpoint.delete', 'medium', "Remove a cell's endpoint", [`DELETE ${CELL}/endpoint`]],
-  ['cells.status.set', 'medium', "Change a cell's status", [`PUT ${CELL}/status`]],
-  ['cells.publish', 'medium', 'Publish desired state to a cell', [`POST ${CELL}/publish`]],
-  ['cells.op.submit', 'medium', 'Submit a cell operation', [`POST ${CELL}/cell-ops`]],
+  ...CELL_OPERATION_ENTRIES,
   ['backups.create', 'low', 'Start a backup', ['POST /api/v1/backups']],
   ['system.settings.update', 'critical', 'Change system settings', ['PUT /api/v1/system/settings']],
   ['backups.settings.set', 'medium', 'Change backup settings', ['PUT /api/v1/backups/settings']],

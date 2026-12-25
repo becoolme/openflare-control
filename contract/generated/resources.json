@@ -1195,6 +1195,11 @@
           "typed": true
         },
         {
+          "key": "POST /api/v1/cells/{cellId}/upgrade",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "PUT /api/v1/cells/{cellId}/bundles/{digest}",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -1420,6 +1425,10 @@
         "derived.operation.POST_api_v1_cells_cellId_publish.body.workerId.null",
         "derived.operation.POST_api_v1_cells_cellId_publish.body.workerId.omit",
         "derived.operation.POST_api_v1_cells_cellId_publish.body.workerId.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_upgrade.body.version.null",
+        "derived.operation.POST_api_v1_cells_cellId_upgrade.body.version.omit",
+        "derived.operation.POST_api_v1_cells_cellId_upgrade.body.version.pattern-negative",
+        "derived.operation.POST_api_v1_cells_cellId_upgrade.body.version.wrong-type",
         "derived.operation.PUT_api_v1_cells_cellId_endpoint.body.endpoints[].above-max-length",
         "derived.operation.PUT_api_v1_cells_cellId_endpoint.body.endpoints[].below-min-length",
         "derived.operation.PUT_api_v1_cells_cellId_endpoint.body.endpoints[].max-length",

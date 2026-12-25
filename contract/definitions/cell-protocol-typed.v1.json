@@ -63,6 +63,18 @@
         "kind": "status-quo"
       },
       "evidence": "Production schema cellStatusInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; apps/plane/src/edgeMultiServer.e2e.test.ts exercises ACTIVE/DRAINING transitions and draining placement behavior."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/upgrade",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/upgrade",
+      "io": "body",
+      "fields": ["version"],
+      "owner": "cells",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production schema cellUpgradeInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; apps/plane/src/nodeUpgrade.e2e.test.ts exercises version validation, capability refusal, single-pending admission and op creation."
     }
   ],
   "responseCoverage": [
@@ -164,6 +176,17 @@
         "kind": "status-quo"
       },
       "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/cells.ts; apps/plane/src/adminRoutes.test.ts issues and rotates a cell token through the real route, proves the plaintext answers once and the previous token stops authenticating; apps/plane/src/openapi.unit.test.ts pins the generated document."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/upgrade",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/upgrade",
+      "fields": ["channel", "id", "opId", "seq", "statusUrl"],
+      "owner": "cells",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production handler in apps/plane/src/admin/cells.ts returns {id, opId, seq, channel, statusUrl} with 202; apps/plane/src/nodeUpgrade.e2e.test.ts receives the op id, polls the unified op URL, and observes the NODE_UPGRADE row."
     }
   ]
 }
