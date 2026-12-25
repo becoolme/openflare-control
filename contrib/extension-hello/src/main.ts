@@ -26,7 +26,7 @@ const uiBaseUrl = process.env.EXTENSION_UI_BASE_URL || undefined
 const version = process.env.EXTENSION_VERSION || undefined
 /** Request bodies this example accepts (the echo endpoint). */
 const MAX_BODY_BYTES = 64 * 1024
-if (!token) throw new Error('EXTENSION_TOKEN is required')
+if (!token) throw new Error('EXTENSION_TOKEN or OPENFLARE_EXTENSION_CREDENTIAL_FILE is required')
 if (!Number.isInteger(port) || port < 1 || port > 65_535) {
   throw new Error('EXTENSION_PORT must be 1..65535')
 }

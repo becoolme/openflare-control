@@ -161,6 +161,8 @@ async function waitHealth(url, label, timeoutMs = 180_000) {
   await waitFor(async () => (await fetch(`${url}/healthz`)).ok, label, timeoutMs, 1000)
 }
 
+let attemptedInstall = false
+
 try {
   rmSync(ROOT, { recursive: true, force: true })
   mkdirSync(CONFIG_ROOT, { recursive: true })
@@ -231,6 +233,7 @@ try {
   const image2 = `localhost:${REGISTRY_PORT}/extension-hello@${digest2}`
 
   // ---- install ------------------------------------------------------------
+  attemptedInstall = true
   const installed = await startExtensionJob(
     '/v1/extensions/install',
     { id: 'hello', image: image1, scopes: ['events:read'] },
@@ -358,7 +361,7 @@ try {
     `OK: extension lifecycle e2e passed (${digest1.slice(0, 19)} -> ${digest2.slice(0, 19)})`
   )
 } finally {
-  tryRun('docker', ['rm', '-f', 'openflare-ext-hello'])
+  if (attemptedInstall) tryRun('docker', ['rm', '-f', 'openflare-ext-hello'])
   tryRun('docker', [...composeArgs, 'down', '-v', '--remove-orphans'], { env: composeEnv })
   for (const image of [
     IMAGE_1_TAG,

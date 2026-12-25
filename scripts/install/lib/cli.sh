@@ -116,7 +116,7 @@ Commands:
   rollback [--to TAG]             start the updater's rollback job to the
                                   previous release of the latest succeeded
                                   update and stream it
-  ext list [--json]               list installed extensions
+  ext list [--json]               list installed and registered extension status
   ext install ID IMAGE --scope S [--env K=V]... [--registry-username U
                                   --registry-password-stdin [--registry-server H]]
                                   install a digest-pinned extension as a Compose service
