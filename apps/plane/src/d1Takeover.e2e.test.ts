@@ -539,6 +539,34 @@ maybe('d1 database takeover e2e', () => {
     expect(await publicationCount(target)).toBe(beforePublications)
   })
 
+  it('fails a takeover whose source cell is no longer LOST at ack time', async () => {
+    const dbId = await createDatabase(lost, 'reactivated-db')
+    await markLost(lost)
+    const beforePublications = await publicationCount(target)
+    const started = await startPending(dbId, 'reactivated-key')
+    const op = await takeoverOp(dbId)
+    const pulled = await pullOp(target, op.id)
+    await pool.query(`update plane_cells set status='ACTIVE' where cell_id=$1`, [lost])
+    const acked = await ackOp(target, Number(pulled.seq), {
+      status: 'DONE',
+      result: { epoch: 2, lsn: 5 },
+    })
+    expect(acked).toMatchObject({ acked: 1, published: 0 })
+    expect((await status(started.takeoverId)).body.data).toMatchObject({
+      state: 'FAILED',
+      epoch: null,
+      lsn: null,
+      errorCode: 'D1_TAKEOVER_SOURCE_NOT_LOST',
+    })
+    expect(await databaseRow(dbId)).toMatchObject({
+      cluster_id: lost,
+      writer_epoch: 1,
+      writer_addr: null,
+      writer_lsn: null,
+    })
+    expect(await publicationCount(target)).toBe(beforePublications)
+  })
+
   it('allows a worker bound to a taken-over database to move to the target cell', async () => {
     const dbId = await createDatabase(lost, 'worker-db')
     const name = 'd1-bound'
