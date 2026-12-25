@@ -919,6 +919,18 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
 .panel {
   padding: 16px 18px;
   display: grid;
