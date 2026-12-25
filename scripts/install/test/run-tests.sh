@@ -1019,9 +1019,10 @@ EOF
     prepare_config_layout() { printf 'prepare\n' >>"$order"; }
     installer_host_change_backup_or_die() { printf 'backup\n' >>"$order"; }
     write_env_configuration() { printf 'write\n' >>"$order"; }
+    write_journald_cap_or_die() { printf 'journald\n' >>"$order"; }
     installer_apply_configuration_or_die
   ) || { test_fail 'configuration ordering harness failed'; return 1; }
-  assert_eq $'prepare\nbackup\nwrite' "$(cat "$order")" 'backup runs before the env write' || return 1
+  assert_eq $'prepare\nbackup\nwrite\njournald' "$(cat "$order")" 'backup runs before the env write and journald cap' || return 1
 
   : >"$order"
   INSTALLER_DRY_RUN=0
@@ -6152,6 +6153,7 @@ test_dns_mutation_happens_after_release_runnability_verification() {
     compose_fetch_release_image_digests_early_or_die() { printf 'release-evidence-verify\n' >>"$order"; }
     prepare_config_layout() { printf 'config-layout\n' >>"$order"; }
     write_env_configuration() { printf 'env-write\n' >>"$order"; }
+    write_journald_cap_or_die() { :; }
     render_traefik_configuration() { printf 'traefik-render\n' >>"$order"; }
     compose_verify_runnability_or_die() { printf 'compose-static-and-image-pull\n' >>"$order"; }
     cloudflare_apply_wildcard_plan_or_die() {
@@ -9264,6 +9266,10 @@ doctor_test_run() {
     }
     doctor_now_epoch() { printf '%s\n' "$DOCTOR_TEST_NOW"; }
     doctor_df_free_kib() { printf '52428800\n'; }
+    doctor_df_usage_kib() { printf '%s\n' "${DOCTOR_TEST_DISK_USAGE:-52428800 0 52428800}"; }
+    doctor_reclaimable_old_release_images_bytes() { printf '%s\n' "${DOCTOR_TEST_RECLAIM_IMAGES:-0}"; }
+    doctor_journal_usage_bytes() { printf '%s\n' "${DOCTOR_TEST_RECLAIM_JOURNAL:-0}"; }
+    doctor_reclaimable_snapshot_staging_bytes() { printf '%s\n' "${DOCTOR_TEST_RECLAIM_STAGING:-0}"; }
     installer_doctor_run
   ) >"$DOCTOR_TEST_OUT" 2>&1; then
     DOCTOR_TEST_RC=0
@@ -9285,6 +9291,89 @@ doctor_test_assert_no_secrets() {
     test_fail "doctor printed a secret: $(cat "$DOCTOR_TEST_OUT")"
     return 1
   fi
+}
+
+test_doctor_reports_disk_pressure_and_reclaimable() {
+  test_begin 'doctor warns above 85% disk usage and lists largest reclaimable items'
+  doctor_test_fixture doctor-disk-pressure
+  # 100 GiB total, 90 GiB used (90%), 10 GiB free: above 85% but not the
+  # existing 10 GiB free warning floor, so only the percent check warns.
+  DOCTOR_TEST_DISK_USAGE='104857600 94371840 10485760'
+  DOCTOR_TEST_RECLAIM_IMAGES='1073741824'
+  DOCTOR_TEST_RECLAIM_JOURNAL='536870912'
+  DOCTOR_TEST_RECLAIM_STAGING='67108864'
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" "disk pressure warning keeps exit 0 ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^WARN  disk +.*: 90% used, 10 GiB free' || return 1
+  doctor_test_expect_line '^INFO  reclaimable +old release images: 1\.0 GiB$' || return 1
+  doctor_test_expect_line '^INFO  reclaimable +journal: 512\.0 MiB$' || return 1
+  doctor_test_expect_line '^INFO  reclaimable +orphaned snapshot staging: 64\.0 MiB$' || return 1
+  local reclaim_order
+  reclaim_order=$(grep '^INFO  reclaimable' "$DOCTOR_TEST_OUT" | sed -n 's/.*reclaimable  *//p' | cut -d: -f1 | paste -sd, -)
+  assert_eq 'old release images,journal,orphaned snapshot staging' "$reclaim_order" 'reclaimable items sorted largest first' || return 1
+
+  doctor_test_fixture doctor-disk-full
+  DOCTOR_TEST_DISK_USAGE='104857600 104857600 0'
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" "full disk fails doctor ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^FAIL  disk +.*: only 0 MiB free \(100% used\)' || return 1
+
+  assert_eq 1610612736 "$(doctor_human_bytes_to_int 1.5 G)" 'human size parser' || return 1
+  local image_bytes
+  image_bytes=$(
+    DOCTOR_DOCKER_OK=1
+    INSTALLER_TMPDIR="$TEST_TMP/doctor-images"
+    mkdir -p "$INSTALLER_TMPDIR"
+    installer_controlled_docker() {
+      case "$1 $2" in
+        'image ls')
+          printf '%s\n' \
+            'sha256:old|ghcr.io/becoolme/openflare-plane|v0.1.0|1.0GB' \
+            'sha256:old|ghcr.io/becoolme/openflare-plane|v0.1.1|1.0GB' \
+            'sha256:active|ghcr.io/becoolme/openflare-console|v0.2.0|2.0GB' \
+            'sha256:other|alpine|latest|5MB'
+          ;;
+        'ps -aq') printf 'ctr1\n' ;;
+        inspect*) printf 'sha256:active\n' ;;
+        *) return 1 ;;
+      esac
+    }
+    doctor_reclaimable_old_release_images_bytes
+  ) || { test_fail 'reclaimable image scan failed'; return 1; }
+  assert_eq 1073741824 "$image_bytes" 'old release images skip active and non-OpenFlare images and dedupe ids' || return 1
+}
+
+test_journald_dropin_written() {
+  test_begin 'installer writes the journald SystemMaxUse drop-in and keeps it idempotent'
+  local dropin_dir="$TEST_TMP/journald-dropin"
+  local dropin="$dropin_dir/60-openflare.conf"
+  INSTALLER_JOURNALD_DROPIN_PATH=$dropin
+  INSTALLER_DRY_RUN=0
+  write_journald_cap_or_die || { test_fail 'journald drop-in write failed'; return 1; }
+  assert_file_line "$dropin" '[Journal]' || return 1
+  assert_file_line "$dropin" 'SystemMaxUse=1G' || return 1
+  assert_eq 644 "$(file_mode "$dropin")" 'journald drop-in mode' || return 1
+
+  # A second install/reconfigure leaves identical content in place.
+  printf 'stale
+' >"$dropin"
+  write_journald_cap_or_die || { test_fail 'journald drop-in rewrite failed'; return 1; }
+  assert_file_line "$dropin" 'SystemMaxUse=1G' || return 1
+  if grep -Fqx 'stale' "$dropin"; then
+    test_fail 'journald drop-in kept stale content'
+    return 1
+  fi
+
+  local dry="$TEST_TMP/journald-dry/60-openflare.conf"
+  INSTALLER_JOURNALD_DROPIN_PATH=$dry
+  INSTALLER_DRY_RUN=1
+  write_journald_cap_or_die || { test_fail 'dry-run journald drop-in failed'; return 1; }
+  [[ ! -e $dry ]] || { test_fail 'dry-run created the journald drop-in'; return 1; }
+
+  INSTALLER_DRY_RUN=0
+  INSTALLER_JOURNALD_DROPIN_PATH=/60-openflare.conf
+  expect_failure_with 'must be inside a dedicated directory' write_journald_cap_or_die || return 1
+  unset INSTALLER_JOURNALD_DROPIN_PATH INSTALLER_DRY_RUN
 }
 
 test_doctor_cli_parsing() {
@@ -9501,6 +9590,7 @@ test_doctor_healthy_install_passes() {
   doctor_test_expect_line '^PASS  trust +mode single-owner \(Standalone containers disabled\)' || return 1
   doctor_test_expect_line '^PASS  memory ' || return 1
   doctor_test_expect_line '^PASS  disk ' || return 1
+  doctor_test_expect_line '^PASS  reclaimable +no reclaimable disk items found' || return 1
   doctor_test_expect_line '^PASS  host-state +8 host paths docker compose mounts are present' || return 1
   doctor_test_expect_line '^PASS  clock +clock skew 4s' || return 1
   doctor_test_expect_line '^PASS  dns +console console.example.com -> 203.0.113.10 \(this host\)' || return 1
@@ -12826,6 +12916,7 @@ INSTALLER_TESTS=(
   test_legacy_checkout_env_migration_secret_conflict_fail_closed
   test_legacy_checkout_env_migration_rejects_unknown_ambiguous_and_invalid_state
   test_env_and_secret_file_writing
+  test_journald_dropin_written
   test_database_url_secret_file
   test_postgres_password_secret_file
   test_gitdeploy_env_and_secret_files
@@ -12881,6 +12972,7 @@ INSTALLER_TESTS=(
   test_updater_exclusion_active_interrupted_and_unknown
   test_repair_updater
   test_doctor_cli_parsing
+  test_doctor_reports_disk_pressure_and_reclaimable
   test_doctor_healthy_install_passes
   test_doctor_reports_feature_defaults
   test_doctor_reports_r2_stats

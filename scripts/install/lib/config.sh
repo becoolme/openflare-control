@@ -2189,6 +2189,53 @@ write_acme_ca_certificate_files() {
   done
 }
 
+# Bound the systemd journal so an unbounded journal cannot fill the host root
+# disk (issue #2461). Fresh installs and reconfigures write the drop-in here;
+# upgrades write the same file through the root storage-init one-shot.
+JOURNALD_DROPIN_NAME='60-openflare.conf'
+JOURNALD_SYSTEM_MAX_USE='1G'
+
+journald_dropin_path() {
+  printf '%s' "${INSTALLER_JOURNALD_DROPIN_PATH:-/etc/systemd/journald.conf.d/$JOURNALD_DROPIN_NAME}"
+}
+
+journald_dropin_content() {
+  printf '[Journal]\nSystemMaxUse=%s\n' "$JOURNALD_SYSTEM_MAX_USE"
+}
+
+write_journald_cap_or_die() {
+  local path dir content existing=''
+  path=$(journald_dropin_path)
+  require_absolute_path_for_write "$path"
+  [[ $path == /*/* ]] || \
+    die_input 'E_CONFIG_PATH' "journald drop-in path must be inside a dedicated directory: $path"
+  if [[ -z ${INSTALLER_JOURNALD_DROPIN_PATH:-} && ${EUID:-$(id -u)} != 0 ]]; then
+    log_verbose 'skipping host journald cap: installer is not running as root'
+    return 0
+  fi
+  content=$(journald_dropin_content)
+  if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+    log_info "dry-run: would write journald cap $path (SystemMaxUse=$JOURNALD_SYSTEM_MAX_USE)"
+    return 0
+  fi
+  dir=${path%/*}
+  [[ ! -L $dir ]] || die_input 'E_CONFIG_PATH' "refusing symlink journald drop-in directory: $dir"
+  if [[ -e $dir && ! -d $dir ]]; then
+    die_input 'E_CONFIG_PATH' "journald drop-in directory is not a directory: $dir"
+  fi
+  if [[ ! -d $dir ]]; then
+    ensure_dir "$dir" 0755
+  fi
+  if [[ -e $path || -L $path ]]; then
+    [[ ! -L $path && -f $path && -r $path ]] || \
+      die_input 'E_CONFIG_PATH' "journald drop-in path is not a readable regular file: $path"
+    existing=$(cat "$path" 2>/dev/null || true)
+  fi
+  if [[ $existing != "$content" ]]; then
+    atomic_write_text "$path" 0644 "$content"$'\n'
+  fi
+}
+
 write_env_configuration() {
   local content
   collect_or_generate_secrets
