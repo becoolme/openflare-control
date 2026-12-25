@@ -195,6 +195,7 @@ describe('cells declare lost action', () => {
     await flushPromises()
 
     const dialog = () => wrapper.get('.dlg-backdrop')
+    expect(dialog().text()).toContain(lastPollAt)
     const submit = () =>
       dialog()
         .findAll('button')
@@ -219,6 +220,36 @@ describe('cells declare lost action', () => {
     expect(refreshCells).toHaveBeenCalled()
     expect(refreshCellSelection).toHaveBeenCalled()
     expect(toastOk).toHaveBeenCalled()
+  })
+
+  it('keeps a freshness failure inline but does not carry it into a reopened dialog', async () => {
+    const lastPollAt = new Date(Date.now() - 60_000).toISOString()
+    cellsData.value = { cells: [{ ...cell(), lastPollAt }] }
+    api.mockRejectedValueOnce(new Error('cell polled desired state after the fence'))
+    const wrapper = await mountCells()
+    const open = async () => {
+      await wrapper
+        .findAll('button')
+        .find((button) => button.text() === 'Mark as lost')!
+        .trigger('click')
+      await flushPromises()
+    }
+    await open()
+    const dialog = () => wrapper.get('.dlg-backdrop')
+    await dialog().get('textarea').setValue('host replacement attempted')
+    await dialog().get('input').setValue('cell-1')
+
+    await dialog().get('form').trigger('submit')
+    await flushPromises()
+    expect(dialog().text()).toContain('cell polled desired state after the fence')
+
+    await dialog()
+      .findAll('button')
+      .find((button) => button.text() === 'Cancel')!
+      .trigger('click')
+    await flushPromises()
+    await open()
+    expect(dialog().text()).not.toContain('cell polled desired state after the fence')
   })
 
   it('uses the epoch freshness fence for a cell that never successfully polled', async () => {

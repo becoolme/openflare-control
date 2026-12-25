@@ -407,7 +407,7 @@ plane 会拒绝声明，避免把仍活跃机器上的负载误判成可遗弃�
 已经停止轮询的 cell 提供该动作，并要求输入完整 cell id 确认。
 
 `LOST` cell 的 signed desired document 立即变成空完整替换文档，新 worker 与
-系统负载放置都会被拒绝，render-inputs 也不再向该 cell 凭据投解密后的机密。
+系统负载放置都会被拒绝，render-inputs 也不再向该 cell 凭据投递解密后的机密。
 如果机器稍后重新连上但尚未被运维重新启用，它只会收敛到空文档并停止所有
 工作负载。
 

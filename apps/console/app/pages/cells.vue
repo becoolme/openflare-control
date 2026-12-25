@@ -261,6 +261,7 @@ const lostDialog = ref(false)
 const lostReason = ref('')
 const lostConfirm = ref('')
 const lostFence = ref<string | null>(null)
+const lostError = ref<string | null>(null)
 
 function cellStoppedPolling(cell: CellInfo) {
   if (!cell.lastPollAt) return true
@@ -276,6 +277,7 @@ function askMarkLost(cell: CellInfo) {
   lostTarget.value = cell
   lostReason.value = ''
   lostConfirm.value = ''
+  lostError.value = null
   lostFence.value = cell.lastPollAt ?? NEVER_POLLED_FENCE
   lostDialog.value = true
 }
@@ -293,6 +295,7 @@ const lostCanConfirm = computed(() => {
   )
 })
 async function submitMarkLost() {
+  lostError.value = null
   const cell = lostTarget.value
   const fence = lostFence.value
   if (!cell || !fence || !lostCanConfirm.value) return
@@ -311,6 +314,8 @@ async function submitMarkLost() {
     lostDialog.value = false
     await refresh()
     await refreshCellSelection()
+  } else {
+    lostError.value = action.error.value
   }
 }
 
@@ -581,7 +586,7 @@ async function submitUpgrade() {
         <p class="sm" style="margin: 0">
           {{
             lostTarget?.lastPollAt
-              ? t('cellsPage.markLostLastPoll', { time: fmtDate(lostTarget.lastPollAt) })
+              ? t('cellsPage.markLostLastPoll', { time: lostTarget.lastPollAt })
               : t('cellsPage.markLostNeverPolled')
           }}
         </p>
@@ -608,8 +613,8 @@ async function submitUpgrade() {
             :aria-label="t('cellsPage.markLostConfirmAria')"
           />
         </label>
-        <p v-if="action.error.value" role="alert" style="color: var(--err); font-size: 12.5px; margin: 0">
-          {{ action.error.value }}
+        <p v-if="lostError" role="alert" style="color: var(--err); font-size: 12.5px; margin: 0">
+          {{ lostError }}
         </p>
         <div class="dlg-acts">
           <UiButton variant="secondary" type="button" :disabled="action.pending.value" @click="closeLost">{{ t('common.cancel') }}</UiButton>
