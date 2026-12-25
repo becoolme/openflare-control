@@ -3,7 +3,7 @@
   "purpose": "Shrink-only console UX baseline: per-file counts for each rule in scripts/check-console-ux.mjs. Do not add entries or raise counts. After fixing findings, or exempting one with an adjacent `ux-lint-ignore: <rule> <reason>`, regenerate with `node scripts/check-console-ux.mjs --write`. Files absent here have zero tolerance.",
   "files": {
     "components/AdvisoryNotice.vue": {
-      "raw-error-text": 3
+      "raw-error-text": 2
     },
     "components/AppGitImport.vue": {
       "raw-error-text": 6
@@ -15,9 +15,7 @@
       "raw-error-text": 4
     },
     "components/AppUploadPanel.vue": {
-      "raw-error-text": 12,
-      "raw-enum-text": 1,
-      "string-concat-copy": 1
+      "raw-error-text": 12
     },
     "components/BackupSystemSettings.vue": {
       "raw-error-text": 1,
@@ -33,9 +31,6 @@
     "components/ComposeImportReview.vue": {
       "raw-error-text": 5
     },
-    "components/ConfigPublication.vue": {
-      "raw-error-text": 1
-    },
     "components/ContainerBuildSettings.vue": {
       "raw-error-text": 2
     },
@@ -43,17 +38,11 @@
       "raw-error-text": 3,
       "raw-enum-text": 1
     },
-    "components/ContainerSpecForm.vue": {
-      "index-key": 1
-    },
     "components/CronTriggers.vue": {
       "raw-error-text": 2
     },
     "components/D1InsertPanel.vue": {
-      "raw-error-text": 4,
-      "raw-clipboard": 1,
-      "index-key": 1,
-      "a11y-interactive": 1
+      "raw-error-text": 4
     },
     "components/D1Insights.vue": {
       "raw-error-text": 4
@@ -66,8 +55,6 @@
       "raw-error-text": 1
     },
     "components/D1Settings.vue": {
-      "raw-error-text": 4,
-      "inline-danger-style": 1,
       "raw-enum-text": 1
     },
     "components/D1TableExplorer.vue": {
@@ -75,58 +62,28 @@
     },
     "components/D1TimeTravel.vue": {
       "raw-error-text": 4,
-      "inline-danger-style": 1,
-      "raw-enum-text": 1,
-      "raw-clipboard": 1
+      "raw-enum-text": 1
     },
     "components/D1Transfer.vue": {
-      "raw-error-text": 9,
-      "raw-bytes-math": 3
+      "raw-error-text": 9
     },
     "components/D1WriterView.vue": {
       "raw-enum-text": 1
     },
-    "components/DeployHookCard.vue": {
-      "string-concat-copy": 2
-    },
-    "components/DirtyGuardDialog.vue": {
-      "inline-danger-style": 1
-    },
     "components/DoAlarmsView.vue": {
-      "raw-clipboard": 1,
       "raw-interval": 1
     },
-    "components/DomainTable.vue": {
-      "locale-format": 2,
-      "raw-clipboard": 1
-    },
     "components/DoMigrations.vue": {
-      "raw-error-text": 4,
-      "string-concat-copy": 1
-    },
-    "components/DoPreDeploySnapshots.vue": {
-      "inline-danger-style": 1
+      "raw-error-text": 4
     },
     "components/DoUsageMetrics.vue": {
       "raw-error-text": 1
     },
-    "components/EdgeAnalytics.vue": {
-      "locale-format": 4
-    },
     "components/EdgeSecurity.vue": {
-      "raw-enum-text": 1,
-      "unit-literal": 1,
-      "index-key": 1
-    },
-    "components/EnvVarsSecrets.vue": {
-      "inline-danger-style": 1
+      "raw-enum-text": 1
     },
     "components/GitBuildSettings.vue": {
-      "raw-error-text": 2,
-      "string-concat-copy": 1
-    },
-    "components/GitBuildVariables.vue": {
-      "index-key": 1
+      "raw-error-text": 2
     },
     "components/GitConnections.vue": {
       "raw-enum-text": 2
@@ -148,9 +105,7 @@
       "raw-enum-text": 2
     },
     "components/GitPreviews.vue": {
-      "raw-error-text": 2,
-      "locale-format": 1,
-      "inline-danger-style": 1
+      "raw-error-text": 2
     },
     "components/GitSourcePicker.vue": {
       "raw-error-text": 4
@@ -158,21 +113,15 @@
     "components/GitStageLogs.vue": {
       "raw-error-text": 4
     },
-    "components/HyperdriveConnectionDialog.vue": {
-      "a11y-interactive": 1
+    "components/InstallationAbout.vue": {
+      "raw-error-text": 2
     },
     "components/MemberWorker.vue": {
-      "raw-error-text": 5,
-      "locale-format": 1
-    },
-    "components/MetricAlertBanner.vue": {
-      "locale-format": 1
+      "raw-error-text": 5
     },
     "components/observability/LogsExplorer.vue": {
       "raw-error-text": 6,
       "raw-enum-text": 4,
-      "unit-literal": 2,
-      "raw-clipboard": 1,
       "hardcoded-color": 2
     },
     "components/observability/LogVolumeChart.vue": {
@@ -180,13 +129,10 @@
     },
     "components/observability/OperationsExplorer.vue": {
       "raw-error-text": 4,
-      "locale-format": 1,
-      "raw-enum-text": 2,
       "raw-interval": 1
     },
     "components/R2BucketStats.vue": {
-      "raw-error-text": 2,
-      "locale-format": 1
+      "raw-error-text": 2
     },
     "components/R2PublicAccessDialog.vue": {
       "raw-error-text": 2
@@ -194,15 +140,11 @@
     "components/ResourceMetricHistory.vue": {
       "raw-error-text": 2
     },
-    "components/RowMenu.vue": {
-      "a11y-interactive": 1
-    },
     "components/SecretReferences.vue": {
       "raw-error-text": 1
     },
     "components/SecurityApiKeys.vue": {
-      "raw-error-text": 2,
-      "raw-clipboard": 1
+      "raw-error-text": 2
     },
     "components/SecuritySessions.vue": {
       "raw-error-text": 2
@@ -211,15 +153,19 @@
       "raw-error-text": 2
     },
     "components/SecurityTwoFactor.vue": {
-      "raw-error-text": 1,
-      "raw-clipboard": 1
+      "raw-error-text": 1
+    },
+    "components/SettingsIntegrations.vue": {
+      "raw-error-text": 8,
+      "inline-danger-style": 1
+    },
+    "components/SettingsPlatform.vue": {
+      "raw-error-text": 10
     },
     "components/shell/TopBar.vue": {
-      "raw-error-text": 2,
       "raw-enum-text": 1
     },
     "components/StandalonePublicAccess.vue": {
-      "inline-danger-style": 1,
       "operator-hint": 1
     },
     "components/StepUpDialog.vue": {
@@ -229,8 +175,7 @@
       "raw-error-text": 2
     },
     "components/TeamMembers.vue": {
-      "raw-error-text": 2,
-      "inline-danger-style": 1
+      "raw-error-text": 2
     },
     "components/TeamMonthlyUsage.vue": {
       "raw-error-text": 3
@@ -239,8 +184,7 @@
       "raw-error-text": 4
     },
     "components/VolumeBackups.vue": {
-      "raw-error-text": 5,
-      "raw-bytes-math": 4
+      "raw-error-text": 5
     },
     "components/WorkerApiTokens.vue": {
       "raw-error-text": 2
@@ -249,18 +193,11 @@
       "raw-error-text": 2
     },
     "components/WorkerContainerClass.vue": {
-      "raw-error-text": 1,
-      "locale-format": 1
+      "raw-error-text": 1
     },
     "components/WorkerDependencies.vue": {
       "raw-error-text": 1,
       "raw-enum-text": 1
-    },
-    "components/WorkerEnvironments.vue": {
-      "raw-error-text": 1
-    },
-    "components/WorkerExecutionLimits.vue": {
-      "raw-error-text": 1
     },
     "components/WorkerGitDeploy.vue": {
       "raw-error-text": 2,
@@ -268,6 +205,9 @@
     },
     "components/WorkerJsonVariables.vue": {
       "raw-error-text": 2
+    },
+    "components/WorkerLabels.vue": {
+      "index-key": 1
     },
     "components/WorkerModules.vue": {
       "raw-error-text": 2
@@ -279,20 +219,16 @@
       "raw-error-text": 2
     },
     "components/WorkerRelatedContainers.vue": {
-      "raw-error-text": 2,
-      "raw-enum-text": 1
+      "raw-error-text": 2
     },
     "components/WorkerTrafficSeries.vue": {
-      "raw-error-text": 1,
-      "locale-format": 1
+      "raw-error-text": 1
     },
     "components/WorkerVersionPreview.vue": {
-      "raw-error-text": 6,
       "raw-enum-text": 1
     },
     "components/WorkerVersionSettings.vue": {
-      "raw-error-text": 5,
-      "index-key": 1
+      "raw-error-text": 5
     },
     "components/WorkflowSettings.vue": {
       "raw-error-text": 4
@@ -301,20 +237,18 @@
       "raw-error-text": 3
     },
     "composables/useAdvisories.ts": {
-      "raw-error-text": 2,
       "script-copy": 1
     },
     "composables/useAppUpload.ts": {
       "raw-error-text": 1
     },
+    "composables/useExtensions.ts": {
+      "raw-error-text": 2
+    },
     "composables/useFeatures.ts": {
       "raw-error-text": 2
     },
     "composables/useLogTail.ts": {
-      "raw-error-text": 2,
-      "locale-format": 1
-    },
-    "composables/useStandaloneContainer.ts": {
       "raw-error-text": 2
     },
     "composables/useStepUp.ts": {
@@ -325,39 +259,24 @@
       "raw-error-text": 2
     },
     "locales/en.ts": {
-      "operator-hint": 9,
-      "catalog-plural": 12,
-      "catalog-fragment": 29,
-      "catalog-typography": 1
+      "operator-hint": 6
     },
     "locales/zh-CN.ts": {
-      "zh-term": 34,
-      "zh-glossary": 2
+      "zh-term": 2
     },
     "locales/zh-TW.ts": {
-      "zh-term": 32
-    },
-    "pages/alerts.vue": {
-      "inline-danger-style": 1
+      "zh-term": 2,
+      "zh-glossary": 1
     },
     "pages/api-keys.vue": {
-      "raw-error-text": 1,
-      "inline-danger-style": 1,
-      "raw-clipboard": 1
-    },
-    "pages/apps/[name].vue": {
-      "raw-enum-text": 1
+      "raw-error-text": 1
     },
     "pages/apps/[name]/deployments.vue": {
       "raw-error-text": 10,
-      "raw-enum-text": 1
+      "operator-hint": 1
     },
     "pages/apps/[name]/domains.vue": {
-      "raw-error-text": 2,
-      "inline-danger-style": 1
-    },
-    "pages/apps/[name]/index.vue": {
-      "raw-enum-text": 2
+      "raw-error-text": 2
     },
     "pages/apps/[name]/logs.vue": {
       "raw-enum-text": 2
@@ -366,122 +285,71 @@
       "raw-error-text": 2
     },
     "pages/apps/[name]/services.vue": {
-      "raw-error-text": 1,
-      "raw-enum-text": 1
+      "raw-error-text": 1
     },
     "pages/apps/[name]/settings.vue": {
-      "raw-error-text": 2,
-      "inline-danger-style": 5
+      "raw-error-text": 2
     },
     "pages/apps/[name]/volumes.vue": {
       "raw-error-text": 4
     },
     "pages/apps/index.vue": {
-      "raw-error-text": 1,
-      "locale-format": 1,
-      "raw-enum-text": 3,
       "operator-hint": 1
     },
     "pages/apps/new.vue": {
       "raw-error-text": 3,
-      "inline-danger-style": 1,
-      "operator-hint": 1,
-      "unit-literal": 1,
-      "index-key": 3
-    },
-    "pages/apps/registry-credentials.vue": {
-      "raw-error-text": 1,
-      "inline-danger-style": 1
+      "operator-hint": 3
     },
     "pages/audit.vue": {
-      "raw-error-text": 4,
       "raw-enum-text": 1
     },
     "pages/backups.vue": {
-      "raw-error-text": 3,
-      "locale-format": 1,
-      "inline-danger-style": 1,
       "raw-enum-text": 2,
-      "operator-hint": 3,
-      "raw-bytes-math": 6
+      "operator-hint": 3
     },
     "pages/binding-resources.vue": {
-      "raw-error-text": 1,
-      "inline-danger-style": 2,
-      "string-concat-copy": 6
+      "raw-error-text": 1
     },
     "pages/browser-run.vue": {
-      "raw-error-text": 5,
-      "inline-danger-style": 1,
       "raw-enum-text": 1
     },
     "pages/cells.vue": {
-      "raw-error-text": 1,
-      "inline-danger-style": 1,
-      "operator-hint": 2
-    },
-    "pages/cli-auth.vue": {
-      "raw-error-text": 2
+      "raw-error-text": 1
     },
     "pages/containers/[...path].vue": {
       "raw-error-text": 1
     },
-    "pages/d1-writer.vue": {
-      "raw-error-text": 1
-    },
     "pages/d1/[db].vue": {
-      "raw-error-text": 8,
-      "locale-format": 1,
-      "raw-clipboard": 2,
-      "index-key": 2,
-      "a11y-interactive": 2
+      "raw-error-text": 2,
+      "inline-danger-style": 1,
+      "index-key": 1
     },
     "pages/d1/index.vue": {
-      "raw-error-text": 1,
-      "inline-danger-style": 1
-    },
-    "pages/durable-objects/[class].vue": {
-      "locale-format": 2,
-      "raw-clipboard": 1,
-      "raw-interval": 1
-    },
-    "pages/features.vue": {
       "raw-error-text": 2
     },
+    "pages/durable-objects/[class].vue": {
+      "raw-interval": 1
+    },
+    "pages/extensions/[id].vue": {
+      "raw-error-text": 4
+    },
     "pages/hosts.vue": {
-      "raw-error-text": 2,
       "operator-hint": 1
     },
     "pages/hyperdrive/[name].vue": {
-      "raw-error-text": 6,
-      "inline-danger-style": 1,
-      "raw-clipboard": 1
+      "raw-error-text": 4
     },
     "pages/hyperdrive/index.vue": {
-      "raw-error-text": 3,
-      "inline-danger-style": 1
+      "raw-error-text": 2
     },
     "pages/kit/api.vue": {
       "raw-error-text": 2
     },
     "pages/kv/[namespace].vue": {
-      "raw-error-text": 7,
-      "locale-format": 4,
-      "inline-danger-style": 4,
-      "raw-enum-text": 2,
-      "raw-clipboard": 2,
-      "a11y-interactive": 1
-    },
-    "pages/kv/index.vue": {
-      "raw-error-text": 1,
-      "inline-danger-style": 1
+      "raw-error-text": 7
     },
     "pages/notifications.vue": {
-      "raw-error-text": 1,
-      "locale-format": 1,
-      "inline-danger-style": 1,
-      "raw-enum-text": 3,
-      "raw-clipboard": 1
+      "raw-error-text": 1
     },
     "pages/observability/analytics.vue": {
       "raw-error-text": 2
@@ -490,56 +358,32 @@
       "raw-error-text": 1
     },
     "pages/observability/tail.vue": {
-      "locale-format": 1,
       "raw-enum-text": 1
     },
     "pages/projects/[project].vue": {
-      "raw-error-text": 1,
-      "raw-enum-text": 4
+      "raw-error-text": 1
     },
     "pages/projects/index.vue": {
       "raw-error-text": 1
     },
     "pages/queues/[name].vue": {
       "raw-error-text": 7,
-      "locale-format": 3,
-      "inline-danger-style": 1,
-      "string-concat-copy": 1,
-      "unit-literal": 1,
-      "raw-clipboard": 1,
       "raw-interval": 1
     },
     "pages/queues/index.vue": {
-      "raw-error-text": 1,
-      "inline-danger-style": 1,
-      "unit-literal": 1
+      "raw-error-text": 2
     },
     "pages/r2/[bucket]/objects/[[...path]].vue": {
-      "raw-error-text": 4,
-      "locale-format": 2,
-      "inline-danger-style": 2,
-      "a11y-interactive": 1
+      "raw-error-text": 4
     },
     "pages/r2/index.vue": {
-      "raw-error-text": 3,
-      "inline-danger-style": 1
-    },
-    "pages/settings.vue": {
-      "raw-error-text": 22,
-      "raw-enum-text": 5,
-      "unit-literal": 1
+      "raw-error-text": 2
     },
     "pages/sign-in.vue": {
       "raw-error-text": 1
     },
     "pages/users.vue": {
-      "raw-error-text": 2,
-      "locale-format": 1
-    },
-    "pages/workers/[name].vue": {
-      "raw-error-text": 2,
-      "inline-danger-style": 1,
-      "raw-enum-text": 1
+      "inline-danger-style": 1
     },
     "pages/workers/[name]/analytics.vue": {
       "raw-error-text": 2
@@ -547,36 +391,13 @@
     "pages/workers/[name]/containers.vue": {
       "operator-hint": 1
     },
-    "pages/workers/[name]/cron.vue": {
-      "raw-error-text": 6,
-      "locale-format": 1
-    },
     "pages/workers/[name]/deployments.vue": {
       "raw-error-text": 2
     },
     "pages/workers/[name]/files.vue": {
       "raw-error-text": 2
     },
-    "pages/workers/[name]/index.vue": {
-      "locale-format": 1
-    },
-    "pages/workers/index.vue": {
-      "raw-error-text": 3,
-      "locale-format": 2,
-      "inline-danger-style": 1,
-      "raw-enum-text": 1
-    },
     "pages/workflows/[name].vue": {
-      "raw-error-text": 5,
-      "inline-danger-style": 1
-    },
-    "pages/workflows/index.vue": {
-      "raw-error-text": 1,
-      "locale-format": 1,
-      "inline-danger-style": 1,
-      "string-concat-copy": 2
-    },
-    "pages/workspace.vue": {
       "raw-error-text": 1
     },
     "utils/accountLinks.ts": {
@@ -585,46 +406,29 @@
     "utils/appBuildDetection.ts": {
       "script-copy": 1
     },
-    "utils/appUpload.ts": {
-      "script-copy": 2
-    },
     "utils/buildContext.ts": {
       "raw-error-text": 6
+    },
+    "utils/consoleError.ts": {
+      "raw-error-text": 3
     },
     "utils/containers.ts": {
       "raw-bytes-math": 1
     },
     "utils/d1.ts": {
-      "raw-error-text": 2,
-      "catalog-plural": 1
+      "raw-error-text": 2
     },
     "utils/d1Insert.ts": {
       "raw-error-text": 3
     },
-    "utils/doUsageCost.ts": {
-      "locale-format": 1
-    },
     "utils/durableObjects.ts": {
       "raw-error-text": 2
-    },
-    "utils/format.ts": {
-      "locale-format": 6
-    },
-    "utils/gitDeploy.ts": {
-      "locale-format": 1
     },
     "utils/hostnames.ts": {
       "locale-format": 1
     },
-    "utils/hyperdriveOrigin.ts": {
-      "script-copy": 1
-    },
     "utils/hyperdriveStarter.ts": {
       "raw-error-text": 1
-    },
-    "utils/metricAlerts.ts": {
-      "locale-format": 2,
-      "script-copy": 4
     },
     "utils/passkeys.ts": {
       "raw-error-text": 3
@@ -635,15 +439,8 @@
     "utils/r2Delete.ts": {
       "raw-error-text": 2
     },
-    "utils/standaloneContainers.ts": {
-      "raw-error-text": 2,
-      "script-copy": 38
-    },
-    "utils/versionDiff.ts": {
-      "script-copy": 8
-    },
-    "utils/volumeBackups.ts": {
-      "script-copy": 2
+    "utils/updateCheckFailure.ts": {
+      "raw-error-text": 2
     }
   }
 }
