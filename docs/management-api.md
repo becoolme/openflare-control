@@ -1223,6 +1223,9 @@ Durable Object placement store, the Worker can be failed over to that cell.
 | POST   | `/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/do-failover` | Start a failover (`{targetCellId, failoverId?}`)                |
 | GET    | `/api/v1/do-failovers/{failoverId}`                                | Read/advance the run `{failoverId,state,moveId,classes,reason}` |
 
+Starting a failover is the critical step-up action `workers.do_failover`
+(destructive category, Recommended policy `grace`, like `cells.declare_lost`).
+
 Preconditions, all checked before a run exists:
 
 - the path cell is `LOST` (`409 OF_DO_FAILOVER_SOURCE_NOT_LOST`) and the
