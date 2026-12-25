@@ -712,6 +712,17 @@ console.log('multi-node: worker move from a declared-lost source finished after 
 compose(['up', '-d', 'cell-controller'])
 await waitFor(
   async () => {
+    const pubs = await api('GET', `/api/v1/cells/${LOCAL_CELL}/publications?limit=200`)
+    const removal = pubs.body?.data?.publications?.find(
+      (publication) => publication.cause === `WORKER_MOVE_SOURCE:${moveId}`
+    )
+    return removal?.ackStatus === 'APPLIED'
+  },
+  'returned lost source acknowledging its empty removal revision',
+  180_000
+)
+await waitFor(
+  async () => {
     const moved = await throughLocalIngress(hostMove)
     if (moved.status !== 404) return false
     const unmoved = await throughLocalIngress(hostA)
