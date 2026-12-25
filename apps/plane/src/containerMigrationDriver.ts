@@ -189,6 +189,9 @@ export type ContainerMigrationStepExecutors = Partial<
   Record<ContainerMigrationState, ContainerMigrationStepExecutor>
 >
 
+/** Attempts per step before the driver stops retrying it. */
+export const DEFAULT_CONTAINER_MIGRATION_MAX_STEP_ATTEMPTS = 3
+
 export interface ContainerMigrationDriveOptions {
   now?: () => Date
   maxStepAttempts?: number
@@ -780,7 +783,7 @@ export async function driveContainerMigrationOnce(
   const now = options.now?.() ?? new Date()
   const prepareOptions = {
     now,
-    maxStepAttempts: options.maxStepAttempts ?? 3,
+    maxStepAttempts: options.maxStepAttempts ?? DEFAULT_CONTAINER_MIGRATION_MAX_STEP_ATTEMPTS,
     retryBackoffMs: options.retryBackoffMs ?? 1_000,
   }
   return store.withMigrationLock(migrationId, async (runner) => {

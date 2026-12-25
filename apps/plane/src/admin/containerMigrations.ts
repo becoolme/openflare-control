@@ -473,6 +473,15 @@ async function checkTargetCell(
       capabilities,
       'Target cell lacks capability: standaloneContainers'
     )
+  // Target preparation runs as a cell op; a cell that cannot answer it would
+  // leave the container frozen until the step gives up.
+  if (capabilities?.containerMigrationPrepare !== true)
+    throw cellCapabilityMissingError(
+      targetCellId,
+      ['containerMigrationPrepare'],
+      capabilities,
+      'Target cell lacks capability: containerMigrationPrepare'
+    )
   if (spec.ports.some((p) => p.protocol === 'tcp') && capabilities?.containerTcpPorts !== true)
     throw cellCapabilityMissingError(
       targetCellId,

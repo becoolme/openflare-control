@@ -15,11 +15,12 @@
  */
 import type { Pool } from 'pg'
 import { z } from 'zod'
-import type {
-  ContainerMigrationJsonObject,
-  ContainerMigrationStepContext,
-  ContainerMigrationStepExecutors,
-  ContainerMigrationStepResult,
+import {
+  DEFAULT_CONTAINER_MIGRATION_MAX_STEP_ATTEMPTS,
+  type ContainerMigrationJsonObject,
+  type ContainerMigrationStepContext,
+  type ContainerMigrationStepExecutors,
+  type ContainerMigrationStepResult,
 } from './containerMigrationDriver.js'
 import { migrationPrepareOpId } from './containerMigrationOperationIds.js'
 import {
@@ -300,7 +301,28 @@ function classifyPrepareFailure(
   )
 }
 
+/** Nothing on the source has changed while the migration is `planned`, so a
+ * preparation that failed for good, or ran out of attempts, rolls back at
+ * once: the container is unfrozen instead of waiting for an operator. */
+function rollBackGivenUpFailure(
+  context: ContainerMigrationStepContext,
+  result: ContainerMigrationStepResult
+): ContainerMigrationStepResult {
+  if (result.status !== 'FAILED') return result
+  const givenUp =
+    result.error.retryable === false ||
+    context.attempt >= DEFAULT_CONTAINER_MIGRATION_MAX_STEP_ATTEMPTS
+  return givenUp ? { ...result, rollbackOnFailure: true } : result
+}
+
 async function executePrepare(
+  deps: ContainerMigrationTargetExecutorDeps,
+  context: ContainerMigrationStepContext
+): Promise<ContainerMigrationStepResult> {
+  return rollBackGivenUpFailure(context, await prepareTarget(deps, context))
+}
+
+async function prepareTarget(
   deps: ContainerMigrationTargetExecutorDeps,
   context: ContainerMigrationStepContext
 ): Promise<ContainerMigrationStepResult> {
@@ -322,6 +344,11 @@ async function executePrepare(
     return conflictResult(
       'MIGRATION_TARGET_INCAPABLE',
       'the target cell lacks capability: standaloneContainers'
+    )
+  if (evidence.targetCapabilities?.containerMigrationPrepare !== true)
+    return permanentFailure(
+      'MIGRATION_TARGET_INCAPABLE',
+      'the target cell lacks capability: containerMigrationPrepare'
     )
   if (evidence.volumes.length > 0 && evidence.targetCapabilities?.containerVolumeRestore !== true)
     return conflictResult(

@@ -240,6 +240,7 @@ maybe('container migration target preparation e2e', () => {
           cellId,
           JSON.stringify({
             standaloneContainers: true,
+            containerMigrationPrepare: true,
             containerTcpPorts: true,
             containerExec: true,
             containerStoppedState: true,
@@ -682,6 +683,60 @@ maybe('container migration target preparation e2e', () => {
       ready_replicas: 1,
       stopped: false,
     })
+  })
+
+  it('rolls back on its own when the target rejects preparation for good', async () => {
+    const fixture = await createFixture(`invalid${suffix}`, { volumes: false })
+    const op = await startPrepare(fixture)
+    expect(await ackOp(op, 'FAILED', { error: 'E_PREPARE_INVALID: unknown field' })).toEqual({
+      acked: 1,
+      malformed: 0,
+    })
+    expect(await drive(fixture.migrationId)).toMatchObject({
+      kind: 'failed',
+      state: 'rolling-back',
+      stepKey: 'planned',
+      retryable: false,
+      rollback: true,
+    })
+    const migration = await pool.query(
+      'select state, error_code from plane_container_migrations where migration_id=$1',
+      [fixture.migrationId]
+    )
+    expect(migration.rows[0]).toEqual({
+      state: 'rolling-back',
+      error_code: 'MIGRATION_PREPARE_INVALID',
+    })
+  })
+
+  it('retries a failed preparation, then rolls back after the last attempt', async () => {
+    const fixture = await createFixture(`pullfail${suffix}`, { volumes: false })
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const op =
+        attempt === 1
+          ? await startPrepare(fixture)
+          : await (async () => {
+              expect(await drive(fixture.migrationId)).toMatchObject({
+                kind: 'pending',
+                state: 'planned',
+                attempt,
+              })
+              const ops = await prepareOps(fixture.migrationId)
+              expect(ops).toHaveLength(attempt)
+              return ops[attempt - 1]
+            })()
+      expect(await ackOp(op, 'FAILED', { error: 'E_IMAGE_PULL: registry unavailable' })).toEqual({
+        acked: 1,
+        malformed: 0,
+      })
+      const outcome = await drive(fixture.migrationId)
+      if (attempt < 3) {
+        expect(outcome).toMatchObject({ kind: 'failed', state: 'planned', retryable: true })
+        expect(outcome).not.toHaveProperty('rollback')
+      } else {
+        expect(outcome).toMatchObject({ kind: 'failed', state: 'rolling-back', rollback: true })
+      }
+    }
   })
 
   it('expires a pending preparation op when the migration rolls back', async () => {

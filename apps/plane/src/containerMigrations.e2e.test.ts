@@ -69,6 +69,7 @@ maybe('container migration management API e2e', () => {
   const tinyTarget = `mig538-tiny-${suffix}`
   const noArchive = `mig538-noarchive-${suffix}`
   const noRestore = `mig538-norestore-${suffix}`
+  const noPrepare = `mig538-noprep-${suffix}`
   const destinationId = `mig538-dest-${suffix}`
   const disabledDestinationId = `mig538-ddest-${suffix}`
   const bare = `mig538-bare-${suffix}`
@@ -277,6 +278,7 @@ maybe('container migration management API e2e', () => {
     )
     await addCell(source, {
       standaloneContainers: true,
+      containerMigrationPrepare: true,
       containerTcpPorts: true,
       containerVolumeBackup: true,
       containerStoppedVolumeArchive: true,
@@ -284,6 +286,7 @@ maybe('container migration management API e2e', () => {
     })
     await addCell(target, {
       standaloneContainers: true,
+      containerMigrationPrepare: true,
       containerTcpPorts: true,
       containerExec: true,
       containerVolumeRestore: true,
@@ -291,37 +294,58 @@ maybe('container migration management API e2e', () => {
     })
     await addCell(noRestore, {
       standaloneContainers: true,
+      containerMigrationPrepare: true,
       containerTcpPorts: true,
       containerExec: true,
       ...publicTcp('192.0.2.25'),
     })
     await addCell(sameTarget, {
       standaloneContainers: true,
+      containerMigrationPrepare: true,
       containerTcpPorts: true,
       ...publicTcp('192.0.2.10'),
     })
     await addCell(otherTarget, {
       standaloneContainers: true,
+      containerMigrationPrepare: true,
       containerTcpPorts: true,
       ...publicTcp('192.0.2.30'),
     })
     await addCell(tinyTarget, {
       standaloneContainers: true,
+      containerMigrationPrepare: true,
       containerTcpPorts: true,
       standaloneContainersPublicTcp: { address: '192.0.2.40', portRange: [20000, 20000] },
     })
     await addCell(noArchive, {
       standaloneContainers: true,
+      containerMigrationPrepare: true,
       containerTcpPorts: true,
       containerVolumeBackup: true,
       ...publicTcp('192.0.2.35'),
     })
+    await addCell(noPrepare, {
+      standaloneContainers: true,
+      containerTcpPorts: true,
+      containerExec: true,
+      containerVolumeRestore: true,
+      ...publicTcp('192.0.2.45'),
+    })
     await addCell(bare, { standaloneContainers: false })
-    await addCell(noTcp, { standaloneContainers: true })
-    await addCell(noPublic, { standaloneContainers: true, containerTcpPorts: true })
-    await addCell(draining, { standaloneContainers: true, ...publicTcp('192.0.2.40') }, 'DRAINING')
+    await addCell(noTcp, { standaloneContainers: true, containerMigrationPrepare: true })
+    await addCell(noPublic, {
+      standaloneContainers: true,
+      containerMigrationPrepare: true,
+      containerTcpPorts: true,
+    })
+    await addCell(
+      draining,
+      { standaloneContainers: true, containerMigrationPrepare: true, ...publicTcp('192.0.2.40') },
+      'DRAINING'
+    )
     await addCell(edgeTarget, {
       standaloneContainers: true,
+      containerMigrationPrepare: true,
       containerTcpPorts: true,
       ...publicTcp('192.0.2.50'),
     })
@@ -610,6 +634,22 @@ maybe('container migration management API e2e', () => {
     expect(volumeRes.body.error.code).toBe('OF_CELL_CAPABILITY_MISSING')
     expect(volumeRes.body.error.missing).toEqual(['containerExec'])
     expect(volumeRes.body.error.cellId).toBe(noPublic)
+  })
+
+  it('refuses a target cell that cannot run target preparation, before freezing', async () => {
+    const fixture = await makeContainer()
+    const refused = await createMigration(fixture, noPrepare, 't-no-prepare')
+    expect(refused.status).toBe(409)
+    expect(refused.body.error.code).toBe('OF_CELL_CAPABILITY_MISSING')
+    expect(refused.body.error.missing).toEqual(['containerMigrationPrepare'])
+    expect(refused.body.error.cellId).toBe(noPrepare)
+    const count = await pool.query(
+      'select count(*)::int as n from plane_container_migrations where container_id=$1',
+      [fixture.containerId]
+    )
+    expect(count.rows[0].n).toBe(0)
+    const patch = await call('PATCH', fixture.path, { stopTimeoutSecs: 30 })
+    expect(patch.status, JSON.stringify(patch.body)).toBe(200)
   })
 
   it('refuses volume migration creation without the stopped-volume archive capability', async () => {

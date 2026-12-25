@@ -43,10 +43,16 @@ renders `stopped: true` on `StandaloneContainerDesired` (capability
 `containerStoppedState`), the runner converges stopped containers to zero
 instances while retaining volumes and reporting `stopped` in status, and the
 plane exposes stop/start for standalone containers. Runtime execution of
-`CONTAINER_MIGRATION_PREPARE` rides the matching cell/runtime release; the
-plane validates its acknowledgement, fails closed on malformed or mismatched
-evidence, and keeps the source untouched in `planned` on a preparation
-failure or conflict. See the runbook in `docs/operations.md`.
+`CONTAINER_MIGRATION_PREPARE` rides the matching cell/runtime release, which
+reports the `containerMigrationPrepare` cell capability; migration creation
+refuses a target without it (409 `OF_CELL_CAPABILITY_MISSING`) before freezing
+the source. The plane validates the acknowledgement, fails closed on malformed
+or mismatched evidence, and keeps the source untouched in `planned` on a
+preparation failure or conflict. A preparation the target rejects for good
+(an invalid request, or a target without the capability) or that still fails
+(for example an image pull) after the last step attempt moves the migration to `rolling-back` on its own, so it never
+waits indefinitely in `planned`; a target-volume conflict still waits for an
+operator. See the runbook in `docs/operations.md`.
 
 The migration is intentionally a **move with downtime**, not live replication. A container
 volume has one authoritative writer. The source is quiesced before the final backup, the
@@ -136,7 +142,8 @@ container. Semantics:
 Old cell generations do not understand this field. Migration has three logical capability
 requirements: stopped desired state, migration-aware backup recipients, and cell-executed
 volume restore. This document uses the names `containerStoppedState`,
-`containerMigrationBackup`, and `containerVolumeRestore`; if the staged-restore dependency
+`containerMigrationBackup`, and `containerVolumeRestore`, plus
+`containerMigrationPrepare` on the target for the preparation operation; if the staged-restore dependency
 has already fixed the restore capability name, that name wins. For the first migration
 version both source and target must report all applicable migration capabilities, in
 addition to the existing `standaloneContainers` and `containerVolumeBackup` capabilities,

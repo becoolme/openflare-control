@@ -636,7 +636,7 @@ export const containersContracts: Record<string, OperationContract> = {
       'the ephemeral migration age recipient, and prove target volumes are absent or empty before the ' +
       'source is stopped. Legacy or incomplete deployments answer 409 ' +
       '`OF_CONTAINER_MIGRATION_DEPLOYMENT_NOT_FROZEN`; the target cell must exist, be ACTIVE, report the ' +
-      '`standaloneContainers` capability (plus `containerTcpPorts` for tcp ports and a public TCP pool ' +
+      '`standaloneContainers` and `containerMigrationPrepare` capabilities (plus `containerTcpPorts` for tcp ports and a public TCP pool ' +
       'when the container exposes ports, and `containerExec` when the frozen spec has volumes), hold a ' +
       'registered edge endpoint when verified hostnames exist, and have no same-name container or ' +
       'source service-binding consumer. Public TCP exposures must also fit the target pool after active ' +
