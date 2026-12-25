@@ -4,6 +4,7 @@ import {
   normalizeOfCellCapabilities,
   ofCellCapabilitiesSchema,
   requiredCapabilities,
+  d1StoreOf,
   doPlacementStoreOf,
   storageDomainOf,
   OF_CELL_CAPABILITY_KEYS,
@@ -300,5 +301,65 @@ describe('doPlacementStore capability', () => {
     ).not.toHaveProperty('doPlacementStore')
     expect(doPlacementStoreOf({ doPlacementStore: null })).toBeNull()
     expect(doPlacementStoreOf(null)).toBeNull()
+  })
+})
+
+describe('d1Store capability', () => {
+  const fingerprint = 'c'.repeat(64)
+  const writerAddr = 'http://of-sql-writer:8082'
+
+  it('accepts a fingerprint string or an object with the target writer address', () => {
+    const parsedString = ofCellCapabilitiesSchema.parse({
+      cron: true,
+      assets: true,
+      d1Takeover: true,
+      d1Store: fingerprint,
+    })
+    expect(parsedString.d1Takeover).toBe(true)
+    expect(parsedString.d1Store).toBe(fingerprint)
+    expect(d1StoreOf(parsedString)).toEqual({ fingerprint })
+
+    const parsedObject = ofCellCapabilitiesSchema.parse({
+      cron: true,
+      assets: true,
+      d1Store: { fingerprint, writerAddr, someFutureField: 'ignored' },
+    })
+    expect(parsedObject.d1Store).toEqual({ fingerprint, writerAddr })
+    expect(d1StoreOf(parsedObject)).toEqual({ fingerprint, writerAddr })
+
+    const separate = ofCellCapabilitiesSchema.parse({
+      cron: true,
+      assets: true,
+      d1Store: fingerprint,
+      d1WriterAddr: writerAddr,
+    })
+    expect(d1StoreOf(separate)).toEqual({ fingerprint, writerAddr })
+  })
+
+  it('drops malformed descriptors and rejects malformed known fields', () => {
+    for (const bad of [
+      '',
+      'ABCDEF0123456789',
+      'c'.repeat(15),
+      'c'.repeat(65),
+      'zz'.repeat(10),
+      1,
+      { fingerprint: 'not-hex' },
+      { fingerprint: 'c'.repeat(16), writerAddr: 'ftp://writer' },
+      { fingerprint: 'c'.repeat(16), writerAddr: 'http://writer/' },
+    ]) {
+      expect(
+        ofCellCapabilitiesSchema.safeParse({ cron: true, assets: true, d1Store: bad }).success,
+        JSON.stringify(bad)
+      ).toBe(false)
+    }
+    expect(
+      normalizeOfCellCapabilities({ cron: true, d1Store: { fingerprint: 'not-hex' } })
+    ).not.toHaveProperty('d1Store')
+    expect(
+      normalizeOfCellCapabilities({ cron: true, d1Store: fingerprint, d1WriterAddr: 'no-scheme' })
+    ).not.toHaveProperty('d1WriterAddr')
+    expect(d1StoreOf({ d1Store: null })).toBeNull()
+    expect(d1StoreOf(null)).toBeNull()
   })
 })

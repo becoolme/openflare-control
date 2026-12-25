@@ -1195,6 +1195,12 @@ const ENTRIES: Record<StepUpCategory, readonly StepUpCatalogEntry[]> = {
     ['d1.database.migrations.apply', 'medium', 'Apply D1 migrations', [`POST ${D1}/migrations`]],
     ['d1.database.promote', 'high', 'Promote a D1 replica', [`POST ${D1}/promote`]],
     [
+      'd1.database.takeover',
+      'critical',
+      'Take over a D1 database on another cell',
+      [`POST ${D1}/takeover`],
+    ],
+    [
       'd1.database.insights_settings.set',
       'low',
       'Change D1 query insights settings',

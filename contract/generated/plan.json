@@ -6116,6 +6116,22 @@
           "evidence": "Production zod schema d1PromoteInput in apps/plane/src/admin/services/d1.ts is imported by both the handler and the OpenAPI registry, so the spec cannot drift from validation; apps/plane/src/d1OpSerialization.e2e.test.ts exercises the route via real HTTP."
         },
         {
+          "operation": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/takeover",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/takeover",
+          "io": "body",
+          "fields": [
+            "callerKey",
+            "reason",
+            "targetCellId"
+          ],
+          "owner": "d1",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod schema d1TakeoverInput in apps/plane/src/admin/d1Takeover.ts is imported by both the handler and the OpenAPI registry, so the spec cannot drift from validation; apps/plane/src/d1Takeover.e2e.test.ts exercises the route via real HTTP and apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema."
+        },
+        {
           "operation": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/time-travel",
           "method": "POST",
           "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/time-travel",
@@ -6227,6 +6243,52 @@
             "kind": "status-quo"
           },
           "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/services/d1.ts; apps/plane/src/d1OpSerialization.e2e.test.ts enqueues a promotion through the real route and polls the returned statusUrl; apps/plane/src/openapi.unit.test.ts pins the generated document."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/takeover",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/takeover",
+          "fields": [
+            "createdAt",
+            "databaseId",
+            "epoch",
+            "errorCode",
+            "errorMessage",
+            "lsn",
+            "sourceCellId",
+            "state",
+            "targetCellId",
+            "takeoverId",
+            "updatedAt"
+          ],
+          "owner": "d1",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered D1Takeover response schema in apps/plane/src/openapi/resourceSchemas.ts mapped by apps/plane/src/d1Takeover.ts; apps/plane/src/d1Takeover.e2e.test.ts covers guards, idempotency, DONE moving the database, FAILED/EXPIRED leaving it unchanged and stale-epoch CAS; apps/plane/src/openapi.unit.test.ts pins the generated document."
+        },
+        {
+          "operation": "GET /api/v1/d1-takeovers/{takeoverId}",
+          "method": "GET",
+          "path": "/api/v1/d1-takeovers/{takeoverId}",
+          "fields": [
+            "createdAt",
+            "databaseId",
+            "epoch",
+            "errorCode",
+            "errorMessage",
+            "lsn",
+            "sourceCellId",
+            "state",
+            "targetCellId",
+            "takeoverId",
+            "updatedAt"
+          ],
+          "owner": "d1",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered D1Takeover response schema in apps/plane/src/openapi/resourceSchemas.ts mapped by apps/plane/src/d1Takeover.ts; apps/plane/src/d1Takeover.e2e.test.ts asserts the status view through PENDING/RUNNING/DONE/FAILED and apps/plane/src/openapi.unit.test.ts pins the generated document."
         },
         {
           "operation": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/time-travel",
@@ -108049,6 +108111,7 @@
             "MIGRATIONS_APPLY",
             "PROMOTE",
             "TIME_TRAVEL",
+            "TAKEOVER",
             "EXPORT",
             "IMPORT",
             "DROP",
@@ -108076,6 +108139,7 @@
           "MIGRATIONS_APPLY",
           "PROMOTE",
           "TIME_TRAVEL",
+          "TAKEOVER",
           "EXPORT",
           "IMPORT",
           "DROP",
@@ -108147,6 +108211,7 @@
             "MIGRATIONS_APPLY",
             "PROMOTE",
             "TIME_TRAVEL",
+            "TAKEOVER",
             "EXPORT",
             "IMPORT",
             "DROP",
@@ -108174,6 +108239,7 @@
           "MIGRATIONS_APPLY",
           "PROMOTE",
           "TIME_TRAVEL",
+          "TAKEOVER",
           "EXPORT",
           "IMPORT",
           "DROP",
@@ -108242,6 +108308,7 @@
             "MIGRATIONS_APPLY",
             "PROMOTE",
             "TIME_TRAVEL",
+            "TAKEOVER",
             "EXPORT",
             "IMPORT",
             "DROP",
@@ -108269,6 +108336,7 @@
           "MIGRATIONS_APPLY",
           "PROMOTE",
           "TIME_TRAVEL",
+          "TAKEOVER",
           "EXPORT",
           "IMPORT",
           "DROP",
@@ -108337,6 +108405,7 @@
             "MIGRATIONS_APPLY",
             "PROMOTE",
             "TIME_TRAVEL",
+            "TAKEOVER",
             "EXPORT",
             "IMPORT",
             "DROP",
@@ -108364,6 +108433,7 @@
           "MIGRATIONS_APPLY",
           "PROMOTE",
           "TIME_TRAVEL",
+          "TAKEOVER",
           "EXPORT",
           "IMPORT",
           "DROP",
@@ -180820,6 +180890,765 @@
         ],
         "session": "valid",
         "sql": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_takeover.body.callerKey.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/takeover",
+      "operationPart": "body",
+      "path": "callerKey",
+      "derivedField": {
+        "path": "callerKey",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "base": {
+        "callerKey": "valid",
+        "reason": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_takeover.body.callerKey.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/takeover",
+      "operationPart": "body",
+      "path": "callerKey",
+      "derivedField": {
+        "path": "callerKey",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "base": {
+        "callerKey": "valid",
+        "reason": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_takeover.body.callerKey.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/takeover",
+      "operationPart": "body",
+      "path": "callerKey",
+      "derivedField": {
+        "path": "callerKey",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "base": {
+        "callerKey": "valid",
+        "reason": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_takeover.body.callerKey.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/takeover",
+      "operationPart": "body",
+      "path": "callerKey",
+      "derivedField": {
+        "path": "callerKey",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "base": {
+        "callerKey": "valid",
+        "reason": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_takeover.body.callerKey.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/takeover",
+      "operationPart": "body",
+      "path": "callerKey",
+      "derivedField": {
+        "path": "callerKey",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "base": {
+        "callerKey": "valid",
+        "reason": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_takeover.body.callerKey.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/takeover",
+      "operationPart": "body",
+      "path": "callerKey",
+      "derivedField": {
+        "path": "callerKey",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "base": {
+        "callerKey": "valid",
+        "reason": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_takeover.body.callerKey.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/takeover",
+      "operationPart": "body",
+      "path": "callerKey",
+      "derivedField": {
+        "path": "callerKey",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "base": {
+        "callerKey": "valid",
+        "reason": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_takeover.body.reason.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/takeover",
+      "operationPart": "body",
+      "path": "reason",
+      "derivedField": {
+        "path": "reason",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "callerKey": "valid",
+        "reason": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_takeover.body.reason.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/takeover",
+      "operationPart": "body",
+      "path": "reason",
+      "derivedField": {
+        "path": "reason",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "callerKey": "valid",
+        "reason": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_takeover.body.reason.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/takeover",
+      "operationPart": "body",
+      "path": "reason",
+      "derivedField": {
+        "path": "reason",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "callerKey": "valid",
+        "reason": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_takeover.body.reason.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/takeover",
+      "operationPart": "body",
+      "path": "reason",
+      "derivedField": {
+        "path": "reason",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "callerKey": "valid",
+        "reason": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_takeover.body.reason.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/takeover",
+      "operationPart": "body",
+      "path": "reason",
+      "derivedField": {
+        "path": "reason",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "callerKey": "valid",
+        "reason": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_takeover.body.reason.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/takeover",
+      "operationPart": "body",
+      "path": "reason",
+      "derivedField": {
+        "path": "reason",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "callerKey": "valid",
+        "reason": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_takeover.body.reason.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/takeover",
+      "operationPart": "body",
+      "path": "reason",
+      "derivedField": {
+        "path": "reason",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 512,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "callerKey": "valid",
+        "reason": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_takeover.body.targetCellId.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/takeover",
+      "operationPart": "body",
+      "path": "targetCellId",
+      "derivedField": {
+        "path": "targetCellId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "callerKey": "valid",
+        "reason": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_takeover.body.targetCellId.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/takeover",
+      "operationPart": "body",
+      "path": "targetCellId",
+      "derivedField": {
+        "path": "targetCellId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "callerKey": "valid",
+        "reason": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_takeover.body.targetCellId.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/takeover",
+      "operationPart": "body",
+      "path": "targetCellId",
+      "derivedField": {
+        "path": "targetCellId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "callerKey": "valid",
+        "reason": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_takeover.body.targetCellId.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/takeover",
+      "operationPart": "body",
+      "path": "targetCellId",
+      "derivedField": {
+        "path": "targetCellId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "callerKey": "valid",
+        "reason": "valid",
+        "targetCellId": "valid-name"
       },
       "input": {
         "kind": "invalid",

@@ -1,6 +1,7 @@
 import { resolveMount } from '../r2Mounts.js'
 import { Hono, type Context } from 'hono'
 import { createHash, timingSafeEqual } from 'node:crypto'
+import type { PoolClient } from 'pg'
 import {
   OfControlError,
   bundleKeyFor,
@@ -10,6 +11,7 @@ import {
   recordDesiredAck,
   signAndRecordCellPublication,
   ofDesiredAckSchema,
+  type OfCellTx,
 } from 'openflare-control'
 import { createRenderInputsCache, loadRenderInputs } from '../renderInputsCache.js'
 import { ifNoneMatchMatches } from '../httpCache.js'
@@ -28,6 +30,13 @@ import {
 import { registerCellTelemetryRoutes } from './cellTelemetryRoutes.js'
 import { registerNodeUpdaterRoutes } from './nodeUpdaterRoutes.js'
 import { isD1SessionToken } from '../d1Session.js'
+import { runPlaneCellClientTransaction } from '../planeCellTx.js'
+import {
+  D1TakeoverRejected,
+  D1_TAKEOVER_OP_KIND,
+  applyD1TakeoverAck,
+  parseD1TakeoverDone,
+} from '../d1Takeover.js'
 
 import type { AppDeps } from '../routes.js'
 
@@ -598,6 +607,17 @@ export function registerInternalCellRoutes(
         [cellId, limit]
       )
       const rows = [...offered].sort((a, b) => Number(a.seq) - Number(b.seq))
+      const takeoverOps = rows
+        .filter((row) => row.kind === D1_TAKEOVER_OP_KIND)
+        .map((row) => String(row.id))
+      if (takeoverOps.length > 0) {
+        await deps.pool.query(
+          `update plane_d1_takeovers
+              set state='RUNNING', updated_at=now()
+            where op_id = any($1::text[]) and state='PENDING'`,
+          [takeoverOps]
+        )
+      }
       return c.json({
         data: {
           ops: rows.map((r) => ({
@@ -631,19 +651,28 @@ export function registerInternalCellRoutes(
       // the batch) and refuse before the transaction when it cannot be
       // applied. A refused ack leaves the op PENDING for the cell to retry.
       const signing = deps.signing
-      const pendingOps = new Map<number, { kind: string; payload: unknown }>()
+      const pendingOps = new Map<number, { id: string; kind: string; payload: unknown }>()
       const pendingSeqs = acks
         .slice(0, 500)
         .map((raw) => Number((raw as { seq?: unknown } | null)?.seq))
         .filter((seq) => Number.isSafeInteger(seq) && seq >= 0)
       if (pendingSeqs.length) {
         const { rows } = await deps.pool.query(
-          `select seq, kind, payload from plane_d1_ops
+          `select seq, id, kind, payload from plane_d1_ops
             where cell_id=$1 and seq=any($2::bigint[]) and status='PENDING'`,
           [cellId, pendingSeqs.map(String)]
         )
-        for (const row of rows as { seq: string | number; kind: string; payload: unknown }[]) {
-          pendingOps.set(Number(row.seq), { kind: String(row.kind), payload: row.payload })
+        for (const row of rows as {
+          seq: string | number
+          id: string
+          kind: string
+          payload: unknown
+        }[]) {
+          pendingOps.set(Number(row.seq), {
+            id: String(row.id),
+            kind: String(row.kind),
+            payload: row.payload,
+          })
         }
       }
       for (const raw of acks.slice(0, 500)) {
@@ -688,54 +717,90 @@ export function registerInternalCellRoutes(
             continue
           }
         }
+        if (pending?.kind === D1_TAKEOVER_OP_KIND && status === 'DONE') {
+          if (!signing) {
+            console.warn('[openflare-plane] TAKEOVER ack refused: signing is not configured')
+            malformed++
+            continue
+          }
+          const payload = pending.payload as { expectedEpoch?: unknown } | null
+          if (!parseD1TakeoverDone(payload?.expectedEpoch, ack.result)) {
+            console.warn('[openflare-plane] TAKEOVER acked without a valid writer result')
+            malformed++
+            continue
+          }
+        }
         let outcome: { acked: boolean; published: boolean }
-        try {
-          outcome = await deps.store.runCellTransaction(cellId, async (tx) => {
-            const op = await tx.ackD1Op({
-              seq,
+        const ackError = typeof ack.error === 'string' ? ack.error.slice(0, 2048) : null
+        const handleAck = async (
+          tx: OfCellTx,
+          client?: PoolClient
+        ): Promise<{ acked: boolean; published: boolean }> => {
+          const op = await tx.ackD1Op({
+            seq,
+            status,
+            result: ack.result ?? null,
+            error: ackError,
+            bookmark,
+          })
+          if (!op) return { acked: false, published: false }
+          if (op.kind === D1_TAKEOVER_OP_KIND) {
+            if (!client || !pending) {
+              throw new D1TakeoverRejected('takeover ack outside a cell client transaction')
+            }
+            const result = await applyD1TakeoverAck(client, {
+              opId: pending.id,
               status,
               result: ack.result ?? null,
-              error: typeof ack.error === 'string' ? ack.error.slice(0, 2048) : null,
-              bookmark,
-            })
-            if (!op) return { acked: false, published: false }
-            if (status !== 'DONE' || op.kind !== 'PROMOTE') {
-              return { acked: true, published: false }
-            }
-            const promotion = parsePromotionResult(op.payload, ack.result)
-            if (!promotion || !signing) throw new PromotionRejected()
-            const changed = await tx.applyD1Writer({
-              databaseId: op.databaseId,
-              epoch: promotion.epoch,
-              writerAddr: promotion.writerAddr,
-              lsn: promotion.lsn,
-            })
-            // The writer CAS lost (stale epoch): the writer did not change, so
-            // consuming the op needs no publication.
-            if (!changed) return { acked: true, published: false }
-            // Committing the new writer without its publication is the
-            // split-brain failure this endpoint must never produce: roll back
-            // and leave the op PENDING instead.
-            if (!(await tx.lockCell())) throw new PromotionRejected()
-            const revision = await tx.allocateRevision()
-            await signAndRecordCellPublication(tx, {
-              revision,
-              cause: 'D1_PROMOTE',
-              workerId: null,
-              publishedById: null,
-              now: new Date(),
+              error: ackError,
               signing,
             })
-            console.info('[openflare-plane] D1 PROMOTE applied', {
-              databaseId: op.databaseId,
-              epoch: promotion.epoch,
-              lsn: promotion.lsn,
-              revision,
-            })
-            return { acked: true, published: true }
+            return { acked: true, published: result.published }
+          }
+          if (status !== 'DONE' || op.kind !== 'PROMOTE') {
+            return { acked: true, published: false }
+          }
+          const promotion = parsePromotionResult(op.payload, ack.result)
+          if (!promotion || !signing) throw new PromotionRejected()
+          const changed = await tx.applyD1Writer({
+            databaseId: op.databaseId,
+            epoch: promotion.epoch,
+            writerAddr: promotion.writerAddr,
+            lsn: promotion.lsn,
           })
+          // The writer CAS lost (stale epoch): the writer did not change, so
+          // consuming the op needs no publication.
+          if (!changed) return { acked: true, published: false }
+          // Committing the new writer without its publication is the
+          // split-brain failure this endpoint must never produce: roll back
+          // and leave the op PENDING instead.
+          if (!(await tx.lockCell())) throw new PromotionRejected()
+          const revision = await tx.allocateRevision()
+          await signAndRecordCellPublication(tx, {
+            revision,
+            cause: 'D1_PROMOTE',
+            workerId: null,
+            publishedById: null,
+            now: new Date(),
+            signing,
+          })
+          console.info('[openflare-plane] D1 PROMOTE applied', {
+            databaseId: op.databaseId,
+            epoch: promotion.epoch,
+            lsn: promotion.lsn,
+            revision,
+          })
+          return { acked: true, published: true }
+        }
+        try {
+          outcome =
+            pending?.kind === D1_TAKEOVER_OP_KIND
+              ? await runPlaneCellClientTransaction(deps.pool, cellId, (tx, client) =>
+                  handleAck(tx, client)
+                )
+              : await deps.store.runCellTransaction(cellId, (tx) => handleAck(tx))
         } catch (error) {
-          if (error instanceof PromotionRejected) {
+          if (error instanceof PromotionRejected || error instanceof D1TakeoverRejected) {
             malformed++
             continue
           }

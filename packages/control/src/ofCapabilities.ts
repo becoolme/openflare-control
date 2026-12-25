@@ -26,6 +26,12 @@ export const OF_CELL_CAPABILITY_KEYS = [
    * published only onto cells that claim this bit (fail closed). */
   'workflowsQueueAdmission',
   'd1CellOps',
+  /**
+   * `TAKEOVER` D1 ops execute on this cell: its local writer can rebuild a
+   * database image from the shared object store and advance the writer epoch
+   * without a follower. Absent ⇒ the plane refuses to send a takeover op.
+   */
+  'd1Takeover',
   /** D1 EXPORT/IMPORT transfer executor wired end-to-end on the cell:
    * of-sql transfer endpoints plus the control-plane artifact channel.
    * Transfer ops dispatch only onto cells that claim it (fail closed). */
@@ -249,6 +255,90 @@ const doPlacementStoreCapabilitySchema = z
 
 export type OfCellCapabilityKey = (typeof OF_CELL_CAPABILITY_KEYS)[number]
 
+const d1FingerprintSchema = z.string().regex(/^[0-9a-f]{16,64}$/)
+
+const d1WriterAddrSchema = z
+  .string()
+  .min(1)
+  .max(256)
+  .refine((value) => /^https?:\/\//.test(value) && !value.endsWith('/') && !/\s/.test(value), {
+    message: 'd1 writer address must be an http(s) URL without a trailing slash',
+  })
+
+/** Non-boolean `d1Store` capability: an opaque fingerprint of the shared
+ * `[persistence]` location a cell's D1 writer uses, optionally carrying the
+ * cell's writer endpoint for takeover routing. A local filesystem store
+ * reports nothing because no other cell can reach it. Never carries
+ * credentials, bucket names or endpoints in the fingerprint. */
+export interface OfD1StoreCapability {
+  readonly fingerprint: string
+  readonly writerAddr?: string
+}
+
+const d1StoreObjectSchema = z
+  .object({
+    fingerprint: d1FingerprintSchema,
+    writerAddr: d1WriterAddrSchema.optional(),
+  })
+  .strip()
+
+const d1StoreCapabilitySchema = z.union([d1FingerprintSchema, d1StoreObjectSchema])
+
+const d1WriterAddrKey = (record: Record<string, unknown>): string | undefined => {
+  for (const key of [
+    'd1WriterAddr',
+    'd1StoreWriterAddr',
+    'd1StoreAddr',
+    'd1WriterAddress',
+    'd1WriterEndpoint',
+    'd1Writer',
+    'd1Addr',
+    'd1Endpoint',
+    'writerAddr',
+    'writerAddress',
+  ]) {
+    const parsed = d1WriterAddrSchema.safeParse(record[key])
+    if (parsed.success) return parsed.data
+  }
+  return undefined
+}
+
+const d1StoreWriterAddrKey = (record: Record<string, unknown>): string | undefined => {
+  for (const key of ['writerAddr', 'writerAddress', 'addr', 'address', 'endpoint', 'url']) {
+    const parsed = d1WriterAddrSchema.safeParse(record[key])
+    if (parsed.success) return parsed.data
+  }
+  return undefined
+}
+
+/** The D1 persistence-store descriptor a cell reports, or null (local store /
+ * malformed). Equal non-null fingerprints identify cells whose writers share
+ * the same object-store persistence location. */
+export function d1StoreOf(raw: unknown): OfD1StoreCapability | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const record = raw as Record<string, unknown>
+  const candidate = record.d1Store
+  const topLevelWriterAddr = d1WriterAddrKey(record)
+  if (typeof candidate === 'string') {
+    if (!d1FingerprintSchema.safeParse(candidate).success) return null
+    return {
+      fingerprint: candidate,
+      ...(topLevelWriterAddr ? { writerAddr: topLevelWriterAddr } : {}),
+    }
+  }
+  if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return null
+  const store = candidate as Record<string, unknown>
+  const parsed = d1StoreCapabilitySchema.safeParse(candidate)
+  if (!parsed.success || typeof parsed.data === 'string') return null
+  const objectWriterAddr = d1StoreWriterAddrKey(store)
+  return {
+    fingerprint: parsed.data.fingerprint,
+    ...((objectWriterAddr ?? topLevelWriterAddr)
+      ? { writerAddr: objectWriterAddr ?? topLevelWriterAddr }
+      : {}),
+  }
+}
+
 /** Release-tag vocabulary shared with the updater: stable `vMAJOR.MINOR.PATCH`
  * plus opt-in `-rc.N` release candidates. */
 export const OF_CELL_TRAIN_VERSION_PATTERN =
@@ -270,6 +360,8 @@ export type OfCellCapabilities = Record<'cron' | 'assets', boolean> &
     readonly trainVersion?: string
     readonly storageDomain?: string
     readonly doPlacementStore?: OfDoPlacementStoreCapability
+    readonly d1Store?: string | OfD1StoreCapability
+    readonly d1WriterAddr?: string
   }
 
 /** The storage-domain fingerprint a cell reports, or null (local storage /
@@ -321,6 +413,10 @@ export function normalizeOfCellCapabilities(raw: unknown): OfCellCapabilities | 
   if (storageDomain) out.storageDomain = storageDomain
   const doPlacementStore = doPlacementStoreOf(obj)
   if (doPlacementStore) out.doPlacementStore = doPlacementStore
+  const d1Store = d1StoreCapabilitySchema.safeParse(obj.d1Store)
+  if (d1Store.success) out.d1Store = d1Store.data
+  const d1WriterAddr = d1WriterAddrKey(obj)
+  if (d1WriterAddr) out.d1WriterAddr = d1WriterAddr
   return out as OfCellCapabilities
 }
 
@@ -343,6 +439,8 @@ export const ofCellCapabilitiesSchema = z
     trainVersion: z.string().regex(OF_CELL_TRAIN_VERSION_PATTERN).optional(),
     storageDomain: storageDomainCapabilitySchema.optional(),
     doPlacementStore: doPlacementStoreCapabilitySchema.optional(),
+    d1Store: d1StoreCapabilitySchema.optional(),
+    d1WriterAddr: d1WriterAddrSchema.optional(),
   })
   .strip()
 

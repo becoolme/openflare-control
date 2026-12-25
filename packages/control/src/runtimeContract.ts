@@ -159,6 +159,13 @@ export const OF_PENDING_RUNTIME_CAPABILITIES: readonly OfPendingRuntimeCapabilit
     issue: 'becoolme/openflare#583',
   },
   {
+    // `D1` writer takeover lands with the runtime takeover capability work
+    // (becoolme/openflare#1399); until a pin bump reports the bit the plane
+    // refuses D1 takeovers onto the cell.
+    name: 'd1Takeover',
+    issue: 'becoolme/openflare#1399',
+  },
+  {
     // `DO_FAILOVER_FENCE` lands with the runtime placement-fence work
     // (becoolme/openflare#1396); until a pin bump reports the bit the plane
     // refuses Durable Object failovers onto the cell.

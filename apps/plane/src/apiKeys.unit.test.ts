@@ -454,6 +454,32 @@ describe('master-only fallout scope mappings', () => {
   })
 })
 
+describe('D1 takeover scope', () => {
+  it('classifies submission as d1:write and the top-level status read as d1:read', () => {
+    expect(
+      staticScopeRequirement('POST', [
+        'api',
+        'v1',
+        'cells',
+        ':',
+        'd1',
+        'databases',
+        ':',
+        'takeover',
+      ])
+    ).toEqual({ type: 'anyOf', scopes: ['d1:write'] })
+    expect(staticScopeRequirement('GET', ['api', 'v1', 'd1-takeovers', ':'])).toEqual({
+      type: 'anyOf',
+      scopes: ['d1:read'],
+    })
+    for (const method of ['POST', 'PUT', 'DELETE']) {
+      expect(staticScopeRequirement(method, ['api', 'v1', 'd1-takeovers', ':'])).toEqual({
+        type: 'none',
+      })
+    }
+  })
+})
+
 describe('events scope', () => {
   it('is its own API-key resource and classifies the watch route as events:read', () => {
     expect(API_KEY_RESOURCES).toContain('events')

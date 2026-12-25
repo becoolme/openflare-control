@@ -1399,6 +1399,20 @@ export type D1OperationRecord = {
   bookmark?: string | null
 }
 
+export type D1Takeover = {
+  takeoverId: string
+  databaseId: string
+  sourceCellId: string
+  targetCellId: string
+  state: 'PENDING' | 'RUNNING' | 'DONE' | 'FAILED'
+  epoch: number | null
+  lsn: number | null
+  errorCode: string | null
+  errorMessage: string | null
+  createdAt: string
+  updatedAt: string
+}
+
 export type DeployHookParams = {
   env: string | null
   build: 'latest' | 'current'
