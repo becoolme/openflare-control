@@ -355,6 +355,7 @@ maybe('container migration data move e2e', () => {
           cellId,
           JSON.stringify({
             standaloneContainers: true,
+            containerMigrationPrepare: true,
             containerTcpPorts: true,
             containerExec: true,
             containerStoppedState: true,

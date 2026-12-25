@@ -363,6 +363,10 @@ export interface MintOptions {
   /** Deterministic identity for an idempotent caller (migration attempts). */
   backupId?: string
   opId?: string
+  /** Additional age recipients this backup must also be sealed to, merged
+   * with the configured recipients (for example a migration target cell's
+   * ephemeral recipient). */
+  extraRecipients?: readonly string[]
 }
 
 interface PreparedVolumeBackup {
@@ -413,13 +417,21 @@ async function prepareVolumeBackup(
         `(missing capability: ${VOLUME_BACKUP_STOPPED_CAPABILITY})`
     )
   }
-  const recipients = deps.backupAgeRecipients ?? []
-  if (recipients.length === 0) {
+  const baseRecipients = deps.backupAgeRecipients ?? []
+  if (baseRecipients.length === 0) {
     throw new VolumeBackupRefused(
       'Volume backups need OPENFLARE_BACKUP_AGE_RECIPIENTS: volume data never leaves the host unencrypted',
       'OF_VOLUME_BACKUP_NO_ENCRYPTION'
     )
   }
+  const extraRecipients = opts.extraRecipients ?? []
+  if (extraRecipients.some((recipient) => !AGE_RECIPIENT.test(recipient))) {
+    throw new VolumeBackupRefused(
+      'Additional backup recipient is not an age X25519 recipient (age1…)',
+      'OF_VOLUME_BACKUP_NO_ENCRYPTION'
+    )
+  }
+  const recipients = [...new Set([...baseRecipients, ...extraRecipients])]
   const target = await resolveTargetDestination(db, deps.secrets, opts.destinationId ?? null)
   if (!target) {
     throw new VolumeBackupRefused(

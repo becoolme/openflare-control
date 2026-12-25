@@ -6,44 +6,53 @@ This document defines how the control plane moves a stateful standalone containe
 cell to another.
 
 Implementation status: the persisted state machine, management API, the
-`quiescing` source step, the `moving-data` staged-restore step, and the
-`deploying`/`verifying` target executors are implemented, as are operator
-or configured automatic confirmation, the plane-side `cutover` placement
-transaction (container, live volumes, public-TCP release and target
-allocation, source retention arming), stopped source-shadow retention and
-retention-expiry projection cleanup, and the pre-cutover `rolling-back`
-compensation. Rollback supersedes active migration-owned backup/restore
-operations (so late ACKs cannot validate an abandoned generation), withdraws
-the target shadow and its render-input secrets, and completes only on fresh
-full-cell source runtime evidence for the frozen deployment. Public ports
-are allocated at cutover rather than reserved at plan time. The operator
-plan carries the expected target host-port mapping, and cutover recomputes
-it under the target allocation lock before changing ownership; a stale
-mapping is written back for reconfirmation instead of using the old
-confirmation. Allocations that differ from the source port are recorded in
-the cutover step output.
-Quiescing stops the source desired state, waits for an APPLIED source publication and
-runner-confirmed stopped status, then mints one protected `migration` backup
-per frozen volume through the pre-deploy backup channel and records each
-backup identity on `plane_container_migration_volumes`. Data move probes
-every target volume and stages the final backup through the target cell's
-non-destructive restore prepare operation before minting any apply; a target
-cell that cannot prove the target volume safe is a conflict, and a resume
-observes migration-owned restore rows instead of writing the target twice.
+`planned` target-preparation step, the `quiescing` source step, the
+`moving-data` staged-restore step, and the `deploying`/`verifying` target
+executors are implemented, as are operator or configured automatic
+confirmation, the plane-side `cutover` placement transaction (container, live
+volumes, public-TCP release and target allocation, source retention arming),
+stopped source-shadow retention and retention-expiry projection cleanup, and
+the pre-cutover `rolling-back` compensation. Rollback supersedes active
+migration-owned backup/restore operations (so late ACKs cannot validate an
+abandoned generation), cancels a pending target-preparation operation,
+withdraws the target shadow and its render-input secrets, and completes only on
+fresh full-cell source runtime evidence for the frozen deployment. Public
+ports are allocated at cutover rather than reserved at plan time. The operator
+plan carries the expected target host-port mapping, and cutover recomputes it
+under the target allocation lock before changing ownership; a stale mapping is
+written back for reconfirmation instead of using the old confirmation.
+Allocations that differ from the source port are recorded in the cutover step
+output.
+Target preparation mints one `CONTAINER_MIGRATION_PREPARE` cell operation on
+the target. The target reports the frozen image digest pulled with its
+migration-scoped registry credential, each target volume's absent/empty
+preflight, and the public recipient of an ephemeral age keypair whose private
+half stays only on that runner. The plane stores only the recipient public key
+on the migration row and requires it for the final backup and staged restore.
+Quiescing stops the source desired state, waits for an APPLIED source
+publication and runner-confirmed stopped status, then mints one protected
+`migration` backup per frozen volume sealed to the configured offline
+recipients plus that ephemeral target recipient, and records each backup
+identity on `plane_container_migration_volumes`. Data move probes every target volume
+and stages the final backup through the target cell's non-destructive restore
+prepare operation before minting any apply; a target cell that cannot prove
+the target volume safe is a conflict, and a resume observes migration-owned
+restore rows instead of writing the target twice.
 The stopped desired state itself is also implemented end to end: the runtime
 renders `stopped: true` on `StandaloneContainerDesired` (capability
 `containerStoppedState`), the runner converges stopped containers to zero
 instances while retaining volumes and reporting `stopped` in status, and the
-plane exposes stop/start for standalone containers. Still missing are
-target preparation before `planned` completes (including the ephemeral
-migration age keypair and image pre-pull) and the runtime-side execution of
-the staged restore protocol. Because the production reconciler cannot
-advance `planned` without those pieces, public creation of a new active
-migration is currently fail-closed: after validating the request, the API
-answers `501 OF_CONTAINER_MIGRATION_UNAVAILABLE` before writing the row or
-freezing container mutations. Existing migration rows remain available:
-operators can read them, roll them back, or advance them as far as the
-installed executors allow. See the runbook in `docs/operations.md`.
+plane exposes stop/start for standalone containers. Runtime execution of
+`CONTAINER_MIGRATION_PREPARE` rides the matching cell/runtime release, which
+reports the `containerMigrationPrepare` cell capability; migration creation
+refuses a target without it (409 `OF_CELL_CAPABILITY_MISSING`) before freezing
+the source. The plane validates the acknowledgement, fails closed on malformed
+or mismatched evidence, and keeps the source untouched in `planned` on a
+preparation failure or conflict. A preparation the target rejects for good
+(an invalid request, or a target without the capability) or that still fails
+(for example an image pull) after the last step attempt moves the migration to `rolling-back` on its own, so it never
+waits indefinitely in `planned`; a target-volume conflict still waits for an
+operator. See the runbook in `docs/operations.md`.
 
 The migration is intentionally a **move with downtime**, not live replication. A container
 volume has one authoritative writer. The source is quiesced before the final backup, the
@@ -133,7 +142,8 @@ container. Semantics:
 Old cell generations do not understand this field. Migration has three logical capability
 requirements: stopped desired state, migration-aware backup recipients, and cell-executed
 volume restore. This document uses the names `containerStoppedState`,
-`containerMigrationBackup`, and `containerVolumeRestore`; if the staged-restore dependency
+`containerMigrationBackup`, and `containerVolumeRestore`, plus
+`containerMigrationPrepare` on the target for the preparation operation; if the staged-restore dependency
 has already fixed the restore capability name, that name wins. For the first migration
 version both source and target must report all applicable migration capabilities, in
 addition to the existing `standaloneContainers` and `containerVolumeBackup` capabilities,

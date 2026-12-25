@@ -131,6 +131,7 @@ function migrationFixture(state: ContainerMigrationState = 'planned'): Container
     imageDigest: 'a'.repeat(64),
     specSha256: 'b'.repeat(64),
     envSnapshotId: 'snap_test',
+    recipientPublicKey: null,
     sourceCommit: null,
     callerKey: 'caller-test',
     publicTcpPlan: {},

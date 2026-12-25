@@ -334,15 +334,13 @@ maybe('container migration cutover/rollback e2e', () => {
     })
     const capabilities = {
       standaloneContainers: true,
+      containerMigrationPrepare: true,
       containerTcpPorts: true,
       containerExec: true,
       containerStoppedState: true,
       containerVolumeBackup: true,
       containerStoppedVolumeArchive: true,
-      standaloneContainersPublicTcp: {
-        address: PUBLIC_TCP_ADDRESS,
-        portRange: PUBLIC_TCP_POOL,
-      },
+      standaloneContainersPublicTcp: { address: PUBLIC_TCP_ADDRESS, portRange: PUBLIC_TCP_POOL },
     }
     for (const cellId of [source, target, sameAddressTarget]) {
       await pool.query(

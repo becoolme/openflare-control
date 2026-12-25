@@ -438,6 +438,9 @@ async function ensureVolumeBackup(
         destinationId: await volumeDestination(deps.pool, volume.volumeId),
         backupId,
         opId,
+        ...(migration.recipientPublicKey
+          ? { extraRecipients: [migration.recipientPublicKey] }
+          : {}),
       }
     )
     await recordVolumeBackup(deps.pool, migration, volume, {
@@ -679,7 +682,7 @@ async function executeQuiesce(
     sourceCapabilities: caps,
     targetCapabilities: evidence.targetCapabilities,
     backupAgeRecipients: deps.backupAgeRecipients,
-    restoreRecipientPublicKey: deps.restoreRecipientPublicKey,
+    restoreRecipientPublicKey: migration.recipientPublicKey ?? deps.restoreRecipientPublicKey,
   })
   if (!readiness.ok) return volumeReadinessResult(readiness)
 

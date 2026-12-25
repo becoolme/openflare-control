@@ -59,6 +59,7 @@ function mapMigration(row: Record<string, unknown>): ContainerMigrationRecord {
     imageDigest: String(row.image_digest),
     specSha256: String(row.spec_sha256),
     envSnapshotId: textOrNull(row.env_snapshot_id),
+    recipientPublicKey: textOrNull(row.recipient_public_key),
     sourceCommit: textOrNull(row.source_commit),
     callerKey: String(row.caller_key),
     publicTcpPlan: objectValue(row.public_tcp_plan),
@@ -236,6 +237,7 @@ class PostgresContainerMigrationTransaction implements ContainerMigrationTransac
               source_cleanup_state=$8,
               terminal_at=$9,
               confirmation_digest=$10,
+              recipient_public_key=$11,
               updated_at=now()
         where migration_id=$1`,
       [
@@ -249,6 +251,7 @@ class PostgresContainerMigrationTransaction implements ContainerMigrationTransac
         migration.sourceCleanupState,
         migration.terminalAt,
         migration.confirmationDigest,
+        migration.recipientPublicKey,
       ]
     )
     if ((result.rowCount ?? 0) !== 1) {

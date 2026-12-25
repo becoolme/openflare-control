@@ -867,7 +867,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'containerMigration.lookup.invalid': '迁移 ID 不能包含空白字符，且最多 255 个字符。',
   'containerMigration.plan.title': '计划迁移',
   'containerMigration.plan.body':
-    '计划会校验冻结的部署、目标端能力、服务绑定冲突、备份路径和公网 TCP 容量。在未安装迁移执行器的控制面上，创建会以失败关闭的方式拒绝；此处会显示控制面的确切错误，而不会假装迁移已经开始。',
+    '计划会校验冻结的部署、目标端能力、服务绑定冲突、备份路径和公网 TCP 容量。创建迁移会持久化一条 planned 迁移，并在目标端准备、数据迁移和验证期间冻结应用变更；控制面的任何拒绝都会显示在此处，而不会假装迁移已经开始。',
   'containerMigration.plan.targetCell': '目标单元',
   'containerMigration.plan.chooseCell': '选择单元',
   'containerMigration.plan.cutover': '切换方式',
