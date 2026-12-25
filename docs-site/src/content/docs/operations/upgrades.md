@@ -45,6 +45,8 @@ Do not edit `COMPOSE_PROFILES=update` by hand: the installer treats `OPENFLARE_E
 
 The installation also needs the release's generated keys when upgrading an older install. `ofctl upgrade --enable-updater` runs the installer reconfigure, which performs the same add-only env backfill as `node scripts/all-in-one-setup.mjs --upgrade-env`.
 
+After a successful upgrade is verified healthy, the updater prunes local first-party release images older than the previous release, keeping the current and previous release tags for offline rollback, and reports the bytes reclaimed. Untagged, tenant, third-party and non-release-tagged images are never touched, removal is never forced, and a failed or rolled-back upgrade prunes nothing. Pass `--keep-images` to `ofctl upgrade` to skip pruning; `ofctl doctor` prints a read-only dry-run of the images the next upgrade would remove.
+
 ### Layout the updater expects
 
 | Path or name | Role |
@@ -72,7 +74,7 @@ The check lists tags of every release image, keeps only tags in the deployment's
 | Step | What happens | Service impact |
 |---|---|---|
 | `preflight` | Validates the env file and config root, checks the git checkout is clean, fetches the target tag, detects active profiles, reads the target's `apps/updater/release-requirements.json` and checks every required key and file | None |
-| `backup` | `pg_dump` of the plane database into the `updater-state` volume as `<job-id>-postgres.sql`, or `<job-id>-postgres.sql.age` (streamed through age) when `OPENFLARE_BACKUP_AGE_RECIPIENTS` is configured | None |
+| `backup` | `pg_dump` of the plane database into the `updater-state` volume as `<job-id>-postgres.sql`, or `<job-id>-postgres.sql.age` (streamed through age) when `OPENFLARE_BACKUP_AGE_RECIPIENTS` is configured. Without recipients the job log warns that the dump is plaintext; `ofctl status` reports it too. Configure recipients with `sudo ofctl config set OPENFLARE_BACKUP_AGE_RECIPIENTS age1...` (see [Backups](/operations/backups/#configure-backup-encryption)) | None |
 | `checkout` | Checks out the target release tag, so the compose file, templates and manifest move together | None |
 | `env` | Atomically pins `OPENFLARE_IMAGE_TAG` and add-only generated secrets declared by the target release manifest. Existing assignments, including explicit empty opt-outs, plus all other keys, comments and secrets are preserved | None |
 | `reconcile` | Runs the release's reconcile script (`scripts/all-in-one-reconcile.mjs`), then re-validates the requirements | None |

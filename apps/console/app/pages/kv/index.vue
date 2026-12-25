@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ConfirmDeleteDialog from '~/components/ConfirmDeleteDialog.vue'
 import { usePendingPurges } from '~/composables/usePendingPurges'
 import { useVisiblePolling } from '~/composables/useVisiblePolling'
 import { useI18n } from '~/composables/useI18n'
@@ -37,7 +38,7 @@ const filtered = computed(() => {
 /* create */
 const createOpen = ref(false)
 const createName = ref('')
-const createError = ref<string | null>(null)
+const createError = ref<unknown>(null)
 async function submitCreate() {
   createError.value = null
   const title = createName.value.trim()
@@ -50,7 +51,7 @@ async function submitCreate() {
     createOpen.value = false
     createName.value = ''
     await refresh()
-  } else createError.value = action.error.value || t('kv.createFailed')
+  } else createError.value = action.errorDetail?.value ?? action.error.value ?? t('kv.createFailed')
 }
 
 /* row menu + delete */
@@ -105,14 +106,15 @@ async function submitDelete() {
           <input v-model="query" type="search" :placeholder="t('kv.filterPlaceholder')" :aria-label="t('kv.filterAria')" style="background: none; border: none; outline: none; color: inherit; font: inherit; width: 100%; padding: 7px 0" />
         </div>
         <div style="flex: 1"></div>
-        <span v-if="data && !cellResolving" class="muted" style="font-size: 12.5px">{{ filtered.length }} of {{ items.length }}</span>
+        <span v-if="data && !cellResolving" class="muted" style="font-size: 12.5px">{{ t('kv.filteredCount', { filtered: filtered.length, total: items.length }) }}</span>
       </div>
       <table class="tbl">
         <thead><tr><th>{{ t('kv.table.namespace') }}</th><th>{{ t('common.team') }}</th><th></th></tr></thead>
         <tbody>
           <UiSkeletonRows v-if="cellResolving || (pending && !data)" :cols="3" />
-          <tr v-else-if="error"><td colspan="3" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" @click="refresh()">{{ t('common.retry') }}</UiButton></td></tr>
-          <tr v-else-if="filtered.length === 0"><td colspan="3" class="muted" style="padding: 18px">{{ items.length === 0 ? t('kv.empty') : t('kv.noMatches') }}</td></tr>
+          <UiListState v-else-if="error" state="error" :colspan="3" :error="error" @retry="refresh()" />
+          <UiListState v-else-if="items.length === 0" state="empty" :colspan="3" :message="t('kv.empty')" />
+          <UiListState v-else-if="filtered.length === 0" state="nomatch" :colspan="3" @clear="query = ''" />
           <UiLinkRow v-for="n in (error ? [] : filtered)" :key="n.namespaceId" :to="`/kv/${encodeURIComponent(n.namespaceId)}`" @contextmenu="openRowMenu($event, n)">
             <td><div class="nm"><NuxtLink :to="`/kv/${encodeURIComponent(n.namespaceId)}`">{{ n.title }}</NuxtLink></div><div class="sm">{{ n.namespaceId }}</div></td>
             <td><span class="wk">{{ n.teamId }}</span></td>
@@ -126,22 +128,23 @@ async function submitDelete() {
       <template #title>{{ t('kv.createTitle') }}</template>
       <form class="dlg-body" @submit.prevent="submitCreate">
             <label>{{ t('kv.titleLabel') }} <input v-model="createName" class="inp" :placeholder="t('kv.titlePlaceholder')" autofocus /></label>
-            <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
+            <UiErrorInline v-if="createError" :error="createError" />
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" @click="createOpen = false">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ t('common.create') }}</UiButton>
             </div>
           </form>
     </UiDialog>
-    <UiDialog :open="confirmDelete" width="400px" alert @close="confirmDelete = false">
-      <template #title>{{ t('kv.deleteTitle', { name: rowMenu.item?.title ?? '' }) }}</template>
-      <div class="dlg-body">
-            <p class="muted" style="font-size: 13px; margin: 0">{{ t('kv.deleteBody') }}</p>
-            <div class="dlg-acts">
-              <UiButton variant="secondary" @click="confirmDelete = false">{{ t('common.cancel') }}</UiButton>
-              <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="submitDelete">{{ t('common.delete') }}</UiButton>
-            </div>
-          </div>
-    </UiDialog>
+    <ConfirmDeleteDialog
+      :open="confirmDelete"
+      :name="rowMenu.item?.title ?? ''"
+      :title="t('kv.deleteTitle', { name: rowMenu.item?.title ?? '' })"
+      :body="t('kv.deleteBody')"
+      :pending="action.pending.value"
+      :error="action.error.value"
+      width="400px"
+      @close="confirmDelete = false"
+      @confirm="submitDelete"
+    />
     <RowMenu v-if="rowMenu.open" :actions="rowActions" :x="rowMenu.x" :y="rowMenu.y" @pick="pickRowAction" @close="rowMenu.open = false" />
   </div></template>

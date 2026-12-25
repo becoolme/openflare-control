@@ -233,6 +233,18 @@ test('registry failures answer fixed 502 messages and log the raw cause server-s
   assert.match(stderr(), /\[openflare-updater\] pre-update release check failed:/)
 })
 
+test('POST /v1/update rejects a non-boolean keepImages flag before starting a job', async (t) => {
+  const state = await mkdtemp(join(tmpdir(), 'openflare-updater-server-state-'))
+  const envFile = join(state, '.env')
+  await writeFile(envFile, 'OPENFLARE_IMAGE_TAG=v1.0.0\n', { mode: 0o600 })
+  const { base } = await startServer(t, { stateDir: state, envFile })
+  const res = await api(base, 'POST', '/v1/update', {
+    body: { targetVersion: 'v1.1.0', confirmTarget: 'v1.1.0', keepImages: 'yes' },
+  })
+  assert.equal(res.status, 400)
+  assert.equal(res.body.error.code, 'KEEP_IMAGES_INVALID')
+})
+
 test('unexpected updater 500s answer fixed text and log the raw cause server-side', async (t) => {
   const state = await mkdtemp(join(tmpdir(), 'openflare-updater-server-state-'))
   // JobStore.list deliberately ignores corrupt job files at boot, but a direct
@@ -636,6 +648,30 @@ test('update channel defaults to stable and switches through a confirmed durable
   assert.equal(status.body.data.updateChannel.source, 'env')
 })
 
+test('status reports the configured edge request-hold duration', async (t) => {
+  const state = await mkdtemp(join(tmpdir(), 'openflare-updater-server-state-'))
+  const envFile = join(state, '.env')
+  await writeFile(envFile, 'OPENFLARE_IMAGE_TAG=v1.0.0\n', { mode: 0o600 })
+  const { base } = await startServer(t, { stateDir: state, envFile })
+
+  const initial = await api(base, 'GET', '/v1/status', {})
+  assert.equal(initial.body.data.edgeUpstreamHoldMs, 60000)
+
+  await writeFile(envFile, 'OPENFLARE_IMAGE_TAG=v1.0.0\nOPENFLARE_EDGE_UPSTREAM_HOLD_MS=30000\n', {
+    mode: 0o600,
+  })
+  const configured = await api(base, 'GET', '/v1/status', {})
+  assert.equal(configured.body.data.edgeUpstreamHoldMs, 30000)
+
+  await writeFile(
+    envFile,
+    'OPENFLARE_IMAGE_TAG=v1.0.0\nOPENFLARE_EDGE_UPSTREAM_HOLD_MS=not-a-number\n',
+    { mode: 0o600 }
+  )
+  const invalid = await api(base, 'GET', '/v1/status', {})
+  assert.equal(invalid.body.data.edgeUpstreamHoldMs, 60000)
+})
+
 test('scale-zero status is reported and mutation input is strictly validated', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'openflare-updater-scale-zero-'))
   const envFile = join(dir, '.env')
@@ -863,4 +899,198 @@ test('operator rollback is refused when the plane schema moved after the previou
     res.body.error.message.includes(job.result.backupFile),
     'the refusal points at the source update job backup'
   )
+})
+
+test('extension API validates input, lists installed extensions and gates mutations', async (t) => {
+  const state = await mkdtemp(join(tmpdir(), 'openflare-updater-extension-state-'))
+  const configRoot = join(state, 'config')
+  const envFile = join(configRoot, '.env')
+  const repoDir = join(state, 'repo')
+  await mkdir(repoDir, { recursive: true })
+  await mkdir(join(configRoot, 'extensions', 'sample'), { recursive: true })
+  await writeFile(envFile, 'OPENFLARE_IMAGE_TAG=v1.0.0\n', { mode: 0o600 })
+  await writeFile(
+    join(configRoot, 'extensions', 'sample', 'state.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      id: 'sample',
+      image: `registry.example.test/sample@sha256:${'a'.repeat(64)}`,
+      scopes: ['kv:read'],
+      env: { SECRET_CONFIG: 'do-not-list' },
+      credentialId: 'cred-sample',
+      installedAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    })
+  )
+  const { base } = await startServer(t, {
+    stateDir: state,
+    envFile,
+    repoDir,
+    extraEnv: { OPENFLARE_CONFIG_ROOT: configRoot },
+  })
+
+  const unauth = await api(base, 'GET', '/v1/extensions', { token: null })
+  assert.equal(unauth.status, 401)
+
+  const listed = await api(base, 'GET', '/v1/extensions')
+  assert.equal(listed.status, 200)
+  assert.deepEqual(listed.body.data.extensions, [
+    {
+      id: 'sample',
+      image: `registry.example.test/sample@sha256:${'a'.repeat(64)}`,
+      scopes: ['kv:read'],
+      service: 'ext-sample',
+      installedAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      cleanupPending: null,
+    },
+  ])
+  assert.equal(JSON.stringify(listed.body).includes('do-not-list'), false)
+  assert.equal(JSON.stringify(listed.body).includes('cred-sample'), false)
+
+  const invalid = await api(base, 'POST', '/v1/extensions/install', {
+    body: {
+      id: 'sample',
+      image: 'registry.example.test/sample:latest',
+      scopes: ['kv:read'],
+    },
+  })
+  assert.equal(invalid.status, 400)
+  assert.equal(invalid.body.error.code, 'EXTENSION_INVALID')
+
+  const duplicate = await api(base, 'POST', '/v1/extensions/install', {
+    body: {
+      id: 'sample',
+      image: `registry.example.test/sample@sha256:${'a'.repeat(64)}`,
+      scopes: ['kv:read'],
+    },
+  })
+  assert.equal(duplicate.status, 409)
+  assert.equal(duplicate.body.error.code, 'EXTENSION_ALREADY_INSTALLED')
+
+  const missingUpgrade = await api(base, 'POST', '/v1/extensions/upgrade', {
+    body: { id: 'absent', image: `registry.example.test/sample@sha256:${'a'.repeat(64)}` },
+  })
+  assert.equal(missingUpgrade.status, 404)
+  assert.equal(missingUpgrade.body.error.code, 'EXTENSION_NOT_FOUND')
+
+  const missingRemove = await api(base, 'POST', '/v1/extensions/remove', {
+    body: { id: 'absent' },
+  })
+  assert.equal(missingRemove.status, 404)
+  assert.equal(missingRemove.body.error.code, 'EXTENSION_NOT_FOUND')
+
+  const badRemove = await api(base, 'POST', '/v1/extensions/remove', {
+    body: { id: 'sample', privileged: true },
+  })
+  assert.equal(badRemove.status, 400)
+  assert.equal(badRemove.body.error.code, 'EXTENSION_INVALID')
+})
+
+test('extension start shares the interrupted-job gate and active-job mutex', async (t) => {
+  const state = await mkdtemp(join(tmpdir(), 'openflare-updater-extension-gate-'))
+  const configRoot = join(state, 'config')
+  const envFile = join(configRoot, '.env')
+  await mkdir(configRoot, { recursive: true })
+  await writeFile(envFile, 'OPENFLARE_IMAGE_TAG=v1.0.0\n', { mode: 0o600 })
+  await seedInterruptedJob(state)
+  const { base } = await startServer(t, {
+    stateDir: state,
+    envFile,
+    extraEnv: { OPENFLARE_CONFIG_ROOT: configRoot },
+  })
+  const blocked = await api(base, 'POST', '/v1/extensions/install', {
+    body: {
+      id: 'sample',
+      image: `registry.example.test/sample@sha256:${'a'.repeat(64)}`,
+      scopes: ['kv:read'],
+    },
+  })
+  assert.equal(blocked.status, 409)
+  assert.equal(blocked.body.error.code, 'INTERRUPTED_JOB_UNRESOLVED')
+
+  const state2 = await mkdtemp(join(tmpdir(), 'openflare-updater-extension-active-'))
+  const configRoot2 = join(state2, 'config')
+  const envFile2 = join(configRoot2, '.env')
+  await mkdir(configRoot2, { recursive: true })
+  await writeFile(envFile2, 'OPENFLARE_IMAGE_TAG=v1.0.0\n', { mode: 0o600 })
+  const store = new JobStore(state2)
+  await store.init()
+  const { base: base2 } = await startServer(t, {
+    stateDir: state2,
+    envFile: envFile2,
+    extraEnv: { OPENFLARE_CONFIG_ROOT: configRoot2 },
+  })
+  // Start the competing job after the server boots; a pre-existing
+  // non-terminal job would be marked INTERRUPTED during JobStore.init.
+  const active = await store.create('v1.2.0')
+  active.kind = 'scale-zero'
+  await store.transition(active, 'RUNNING', 'restart')
+  const busy = await api(base2, 'POST', '/v1/extensions/install', {
+    body: {
+      id: 'sample',
+      image: `registry.example.test/sample@sha256:${'a'.repeat(64)}`,
+      scopes: ['kv:read'],
+    },
+  })
+  assert.equal(busy.status, 409)
+  assert.equal(busy.body.error.code, 'JOB_ALREADY_RUNNING')
+})
+
+test('extension install accepts a validated job and records no registry secret in the job', async (t) => {
+  const state = await mkdtemp(join(tmpdir(), 'openflare-updater-extension-job-'))
+  const configRoot = join(state, 'config')
+  const envFile = join(configRoot, '.env')
+  const repoDir = join(state, 'repo')
+  const binDir = join(state, 'bin')
+  await mkdir(configRoot, { recursive: true })
+  await mkdir(repoDir, { recursive: true })
+  await mkdir(binDir, { recursive: true })
+  await writeFile(
+    join(binDir, 'docker'),
+    '#!/bin/sh\necho "fake docker unavailable" >&2\nexit 1\n',
+    { mode: 0o755 }
+  )
+  await writeFile(envFile, 'OPENFLARE_IMAGE_TAG=v1.0.0\n', { mode: 0o600 })
+  const { base } = await startServer(t, {
+    stateDir: state,
+    envFile,
+    repoDir,
+    extraEnv: {
+      OPENFLARE_CONFIG_ROOT: configRoot,
+      PATH: `${binDir}:${process.env.PATH}`,
+    },
+  })
+  const res = await api(base, 'POST', '/v1/extensions/install', {
+    body: {
+      id: 'sample',
+      image: `registry.example.test/sample@sha256:${'a'.repeat(64)}`,
+      scopes: ['kv:read'],
+      env: { DEMO: 'value' },
+      registryAuth: {
+        username: 'robot',
+        password: 'server-test-registry-secret',
+        server: 'registry.example.test',
+      },
+    },
+  })
+  assert.equal(res.status, 202)
+  assert.equal(res.body.data.job.kind, 'extension.install')
+  assert.equal(res.body.data.job.targetVersion, 'ext-sample')
+  assert.deepEqual(res.body.data.job.extension, {
+    action: 'install',
+    id: 'sample',
+    image: `registry.example.test/sample@sha256:${'a'.repeat(64)}`,
+    scopes: ['kv:read'],
+    envKeys: ['DEMO'],
+  })
+  assert.equal(JSON.stringify(res.body).includes('server-test-registry-secret'), false)
+  assert.equal(JSON.stringify(res.body).includes('ofe_'), false)
+
+  const jobsDir = join(state, 'jobs')
+  const files = await (await import('node:fs/promises')).readdir(jobsDir)
+  for (const file of files.filter((name) => name.endsWith('.json'))) {
+    const raw = await readFile(join(jobsDir, file), 'utf8')
+    assert.equal(raw.includes('server-test-registry-secret'), false)
+  }
 })

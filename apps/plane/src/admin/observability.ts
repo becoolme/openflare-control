@@ -54,6 +54,7 @@ export const baseQuery = z.object({
   version: z.string().min(1).max(128).optional(),
   country: z.string().min(1).max(32).optional(),
   clientIp: z.string().min(1).max(128).optional(),
+  path: z.string().min(1).max(512).optional(),
   q: z.string().max(256).optional(),
   since: time.optional(),
   until: time.optional(),
@@ -306,7 +307,7 @@ function operationsSql(
   if (q.apiKey) {
     const needle = param(q.apiKey)
     where.push(
-      `submitter_kind in ('api_key','member_api_key') and (submitter_id = ${needle} or position(lower(${needle}) in lower(coalesce(submitter_label,''))) > 0)`
+      `submitter_kind in ('api_key','extension','member_api_key') and (submitter_id = ${needle} or position(lower(${needle}) in lower(coalesce(submitter_label,''))) > 0)`
     )
   }
   if (q.since !== undefined) {
@@ -640,6 +641,7 @@ function queryInput(
     version: q.version,
     country: q.country,
     clientIp: q.clientIp,
+    path: q.path,
     since: q.since,
     until: q.until,
     before: q.before,

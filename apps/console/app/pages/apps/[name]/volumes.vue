@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatBytes, formatDate, formatDuration } from '~/utils/format'
 import { useI18n } from '~/composables/useI18n'
 import { paramText } from '~/utils/routeParam'
 import type { StandaloneVolume } from '~/utils/standaloneContainers'
@@ -21,8 +22,10 @@ definePageMeta({
   ],
 })
 const route = useRoute()
-const { t, locale } = useI18n()
+const { t } = useI18n()
+const action = useAction()
 const name = computed(() => String((route.params as { name?: string }).name))
+const cellSelection = useCellSelection()
 const { apiPath } = useStandaloneContainer(name)
 const volumes = ref<StandaloneVolume[]>([])
 const loaded = ref(false)
@@ -81,16 +84,84 @@ watch(
 )
 const backupOf = (v: StandaloneVolume) => (v.volumeId ? backups.value.get(v.volumeId) : undefined)
 const fmtDate = (iso: string | null | undefined) =>
-  iso ? new Date(iso).toLocaleString(locale.value) : '—'
-const fmtBytes = (n: number | null | undefined) => {
-  if (n == null) return '—'
-  const [divisor, digits, unit]: [number, number, string] =
-    n < 1024 ** 2 ? [1024, 1, 'KiB'] : n < 1024 ** 3 ? [1024 ** 2, 1, 'MiB'] : [1024 ** 3, 2, 'GiB']
-  return `${(n / divisor).toLocaleString(locale.value, {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-    useGrouping: false,
-  })} ${unit}`
+  iso ? formatDate(iso) : '—'
+
+/* Lost-cell disaster restore. This page is deliberately the only place that
+ * offers the action: it can show the exact per-volume backup evidence next to
+ * the volume list, and nothing runs unless the operator submits the dialog. */
+const activeCellInfo = computed(
+  () =>
+    (cellSelection.cells?.value ?? []).find((cell) => cell.cellId === cellSelection.activeCell.value) ??
+    null
+)
+const sourceIsLost = computed(() => activeCellInfo.value?.status === 'LOST')
+const targetCells = computed(() =>
+  (cellSelection.cells?.value ?? []).filter(
+    (cell) => cell.cellId !== cellSelection.activeCell.value && cell.status === 'ACTIVE'
+  )
+)
+const restoreEvidence = computed(() => {
+  if (volumes.value.length === 0) return null
+  const entries = volumes.value.map((volume) => {
+    const backup = backupOf(volume)
+    return {
+      volume,
+      backupAt: backup?.lastSuccessAt ?? null,
+    }
+  })
+  const times = entries
+    .map((entry) => (entry.backupAt ? new Date(entry.backupAt).getTime() : Number.NaN))
+    .filter((time) => Number.isFinite(time))
+  const recoveryPoint =
+    times.length === entries.length && times.length > 0
+      ? new Date(Math.min(...times)).toISOString()
+      : null
+  return { entries, recoveryPoint }
+})
+const restoreDialog = ref(false)
+const restoreTargetCell = ref('')
+const restoreConfirm = ref('')
+const restoreError = ref<string | null>(null)
+function backupAge(iso: string) {
+  return formatDuration(Math.max(0, Date.now() - new Date(iso).getTime()))
+}
+function openRestoreElsewhere() {
+  restoreTargetCell.value = targetCells.value[0]?.cellId ?? ''
+  restoreConfirm.value = ''
+  restoreError.value = null
+  restoreDialog.value = true
+}
+function closeRestoreElsewhere() {
+  if (!action.pending.value) restoreDialog.value = false
+}
+const canSubmitRestore = computed(
+  () =>
+    restoreEvidence.value?.recoveryPoint != null &&
+    restoreTargetCell.value.length > 0 &&
+    restoreConfirm.value === restoreEvidence.value.recoveryPoint
+)
+async function submitRestoreElsewhere() {
+  const path = apiPath.value
+  const recoveryPoint = restoreEvidence.value?.recoveryPoint
+  if (!path || !recoveryPoint || !canSubmitRestore.value) return
+  restoreError.value = null
+  const done = await action.run(
+    () =>
+      consoleApi(`${path}/restore-elsewhere`, {
+        method: 'POST',
+        body: JSON.stringify({
+          targetCellId: restoreTargetCell.value,
+          confirmDataLossSince: recoveryPoint,
+        }),
+      }),
+    { success: t('appVolumes.lostRestore.toast', { name: name.value }) }
+  )
+  if (done !== undefined) {
+    restoreDialog.value = false
+    await load()
+  } else {
+    restoreError.value = action.error.value
+  }
 }
 </script>
 
@@ -101,9 +172,62 @@ const fmtBytes = (n: number | null | undefined) => {
       ><span class="muted" style="font-size: 12px; margin-left: 8px">{{
         t('appVolumes.retainedHint')
       }}</span
+      ><span class="muted" style="font-size: 12px; margin-left: 8px">{{
+        t('appVolumes.readOnlyHint')
+      }}</span
       ><NuxtLink to="/backups?tab=apps" class="sm" style="float: right" data-backups-link>{{
         t('appVolumes.manageBackups')
       }}</NuxtLink>
+    </div>
+    <div
+      v-if="sourceIsLost && loaded && volumes.length > 0"
+      data-lost-restore
+      style="padding: 12px 16px; border-bottom: 1px solid var(--b1); display: flex; flex-direction: column; gap: 10px"
+    >
+      <div>
+        <h2 style="margin: 0; font-size: 15px; font-weight: 600">{{ t('appVolumes.lostRestore.title') }}</h2>
+        <p class="muted" style="margin: 4px 0 0; font-size: 13px; max-width: 760px">
+          {{ t('appVolumes.lostRestore.body') }}
+        </p>
+      </div>
+      <UiSkeleton v-if="backupsPending && !backupsLoaded" :lines="2" :label="t('appVolumes.lostRestore.loading')" />
+      <p v-else-if="backupsError" class="muted" role="alert" style="margin: 0; font-size: 13px">
+        {{ t('appVolumes.lostRestore.backupsUnavailable', { error: backupsError }) }}
+      </p>
+      <template v-else-if="restoreEvidence">
+        <ul style="margin: 0; padding-left: 18px; font-size: 13px">
+          <li v-for="entry in restoreEvidence.entries" :key="entry.volume.volumeId ?? entry.volume.name">
+            <span class="mono">{{ entry.volume.name }}</span>
+            <span v-if="entry.backupAt">
+              —
+              {{
+                t('appVolumes.lostRestore.backupAge', {
+                  time: fmtDate(entry.backupAt),
+                  age: backupAge(entry.backupAt),
+                })
+              }}</span
+            >
+            <span v-else style="color: var(--err)"> — {{ t('appVolumes.lostRestore.noBackup') }}</span>
+          </li>
+        </ul>
+        <p v-if="restoreEvidence.recoveryPoint" style="margin: 0; font-size: 13px">
+          {{ t('appVolumes.lostRestore.recoveryPoint') }}
+          <time class="mono" data-restore-recovery-point>{{ restoreEvidence.recoveryPoint }}</time>
+        </p>
+        <p v-else style="margin: 0; font-size: 13px; color: var(--err)" data-restore-unavailable>
+          {{ t('appVolumes.lostRestore.unavailable') }}
+        </p>
+        <div>
+          <UiButton
+            variant="danger"
+            size="sm"
+            data-restore-elsewhere-open
+            :disabled="!restoreEvidence.recoveryPoint"
+            @click="openRestoreElsewhere"
+            >{{ t('appVolumes.lostRestore.open') }}</UiButton
+          >
+        </div>
+      </template>
     </div>
     <p
       v-if="loadError"
@@ -145,7 +269,7 @@ const fmtBytes = (n: number | null | undefined) => {
           <td class="mono">{{ v.name }}</td>
           <td class="mono">{{ v.mountPath }}</td>
           <td class="num">{{ t('appVolumes.sizeGb', { size: v.sizeGb }) }}</td>
-          <td class="num">{{ fmtBytes(v.usedBytes) }}</td>
+          <td class="num">{{ formatBytes(v.usedBytes) }}</td>
           <td>{{ v.readOnly ? t('appVolumes.mode.readOnly') : t('appVolumes.mode.readWrite') }}</td>
           <td class="sm" data-backup-policy :title="backupsError ?? undefined">
             <UiSkeleton v-if="backupsPending && v.volumeId && !backupOf(v)" width="90px" />
@@ -185,5 +309,62 @@ const fmtBytes = (n: number | null | undefined) => {
         </tr>
       </tbody>
     </table>
+    <UiDialog
+      :open="restoreDialog"
+      alert
+      :static="action.pending.value"
+      width="min(540px, 100%)"
+      @close="closeRestoreElsewhere"
+    >
+      <template #title>{{ t('appVolumes.lostRestore.dialogTitle', { name }) }}</template>
+      <form class="dlg-body" style="display: flex; flex-direction: column; gap: 12px" @submit.prevent="submitRestoreElsewhere">
+        <p class="muted" style="margin: 0; font-size: 13px">{{ t('appVolumes.lostRestore.dialogBody') }}</p>
+        <ul v-if="restoreEvidence" style="margin: 0; padding-left: 18px; font-size: 13px">
+          <li v-for="entry in restoreEvidence.entries" :key="`dialog-${entry.volume.volumeId ?? entry.volume.name}`">
+            <span class="mono">{{ entry.volume.name }}</span>
+            <span v-if="entry.backupAt">
+              —
+              {{
+                t('appVolumes.lostRestore.backupAge', {
+                  time: fmtDate(entry.backupAt),
+                  age: backupAge(entry.backupAt),
+                })
+              }}</span
+            >
+            <span v-else style="color: var(--err)"> — {{ t('appVolumes.lostRestore.noBackup') }}</span>
+          </li>
+        </ul>
+        <label style="display: flex; flex-direction: column; gap: 5px; font-size: 13px">
+          <span>{{ t('appVolumes.lostRestore.targetCell') }}</span>
+          <select v-model="restoreTargetCell" class="inp" data-restore-target-cell :disabled="action.pending.value || targetCells.length === 0">
+            <option v-if="targetCells.length === 0" value="">{{ t('appVolumes.lostRestore.noTargetCells') }}</option>
+            <option v-for="cell in targetCells" :key="cell.cellId" :value="cell.cellId">{{ cell.cellId }}</option>
+          </select>
+        </label>
+        <label style="display: flex; flex-direction: column; gap: 5px; font-size: 13px">
+          <span>
+            {{ t('appVolumes.lostRestore.confirmLabel') }}
+            <time class="mono">{{ restoreEvidence?.recoveryPoint }}</time>
+          </span>
+          <input
+            v-model="restoreConfirm"
+            class="inp mono"
+            autocomplete="off"
+            spellcheck="false"
+            autofocus
+            data-restore-confirm-input
+            :disabled="action.pending.value"
+            :aria-label="t('appVolumes.lostRestore.confirmAria')"
+          />
+        </label>
+        <p v-if="restoreError" role="alert" style="margin: 0; color: var(--err); font-size: 12.5px">{{ restoreError }}</p>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" type="button" :disabled="action.pending.value" @click="closeRestoreElsewhere">{{ t('common.cancel') }}</UiButton>
+          <UiButton variant="danger" type="submit" data-restore-submit :disabled="!canSubmitRestore || action.pending.value" :loading="action.pending.value">
+            {{ action.pending.value ? t('appVolumes.lostRestore.starting') : t('appVolumes.lostRestore.submit') }}
+          </UiButton>
+        </div>
+      </form>
+    </UiDialog>
   </section>
 </template>

@@ -25,6 +25,77 @@ Publishing, schema and key rotation are documented in
   distinct from the master admin token, before upgrading; all-in-one
   installations already generate and mount that pair.
 
+## Remote worker nodes
+
+Remote worker nodes are upgraded from the management plane instead of by
+re-running `install-node.sh` by hand. The node runs an opt-in updater
+container behind the `update` Compose profile:
+
+```sh
+sudo ./scripts/install-node.sh --with-updater \
+  --plane-url https://api.example.com --trusted-cidr 203.0.113.10/32
+```
+
+`--with-updater` copies the node compose project with the `update` profile,
+persists `COMPOSE_PROFILES=update` in the node env file and starts the
+`updater` service. That container publishes no port, mounts the Docker socket
+and the node state root, and only makes outbound HTTPS calls to the plane with
+the node's existing cell credential. On start and after each upgrade it reports
+the node's release train as `capabilities.trainVersion` and the
+`capabilities.nodeUpdater` bit. Those two keys belong to the updater: the cell
+controller's desired-state ACK replaces its own capability bits but keeps
+them.
+
+The installer pins the stack's Compose project as `COMPOSE_PROJECT_NAME` in
+the node env file: an existing value there wins, then a
+`COMPOSE_PROJECT_NAME` in the installer's environment, then the name Compose
+derives from the state root (`openflare-node` for the default
+`/var/lib/openflare-node`). The updater runs every compose call, rollback
+included, with `-p <that name>`. If the pin is missing it falls back to its
+own container's `com.docker.compose.project` label. A pin that disagrees
+with that label, an invalid name, or no name at all fails the upgrade
+before anything is pulled.
+
+The plane admits a node upgrade through:
+
+```sh
+POST /api/v1/cells/<cell-id>/upgrade
+{ "version": "vX.Y.Z" }
+```
+
+The call needs `cells:write` and is audited. It is refused unless the plane
+itself runs that exact release version, the cell reports `nodeUpdater`, and no
+other node upgrade is pending on the cell. It enqueues one `NODE_UPGRADE` cell
+op carrying only the target version; progress is read through the normal cell
+op endpoints (`GET /api/v1/cells/<cell-id>/ops/<op-id>`). The console Cells
+list shows each node's `trainVersion`, its latest upgrade result and an
+"Upgrade to vX" action targeting the plane's running version.
+
+The node updater pulls only `NODE_UPGRADE` ops and derives every image
+reference locally from the node compose model. It fetches that tag's
+`image-digests.txt`, verifies the release-evidence signature with the same
+pinned verifier and fail-closed checks as the management-node updater, requires
+entries for all five node images (`openflare-host`, `openflare-provider`,
+`openflare-sql`, `openflare-cell-controller`, `openflare-updater`) and checks
+every pulled image's digest against that evidence. A missing entry, tampered or unsigned evidence,
+or a digest mismatch fails the op before any rollout. It then recreates
+`of-sql`, `of-provider`, `of-host` and `cell-controller` in that order with
+`docker compose up -d --wait --no-deps`, waits for `/readyz/converged`, and
+reports the result through the op ACK (`DONE` with the new `trainVersion`, or
+`FAILED` with the failing step). On any failure after it changed the release
+pin, it restores the previous pin and recreates the previous release, then
+reports the rollback outcome.
+
+### Version skew gate
+
+The control plane allows cells at its own release or up to one minor release
+behind. A cell whose reported `trainVersion` is newer than the plane's, or
+more than one minor behind, receives no new placements (Workers, previews,
+standalone containers and container migration targets); existing workloads
+keep serving. The cells list API and console show the reported version and the
+gate reason. Upgrade the plane first when a cell is ahead, or upgrade the cell
+when it has fallen more than one minor behind.
+
 ## Architecture
 
 ```
@@ -113,6 +184,7 @@ sudo ofctl upgrade                      # newest eligible release
 sudo ofctl upgrade --to vX.Y.Z          # explicit target
 sudo ofctl upgrade --channel rc         # switch channel, then upgrade
 sudo ofctl upgrade --enable-updater     # enable the update profile first
+sudo ofctl upgrade --keep-images        # keep old release images after the upgrade
 sudo ofctl rollback                     # previous release of the latest update
 sudo ofctl rollback --to vX.Y.Z         # assert the recorded target explicitly
 ```
@@ -134,6 +206,29 @@ verification and rollback semantics apply unchanged. If a console-triggered
 job is already active, the terminal request is refused with a clear message;
 if both start at once, the updater's start mutex leaves exactly one running.
 The command exits non-zero when the job ends `FAILED` or `INTERRUPTED`.
+
+After every service is healthy on the new release, the updater removes local
+first-party release images (`${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-*:vX.Y.Z`,
+including rc tags) whose tag is older than the release it upgraded from. The
+target and previous release tags remain so an offline rollback still works.
+Untagged images, tenant and application images, third-party images and
+non-release tags are never touched. Removal is never forced: an image still
+referenced by a container is skipped, and a failed or rolled-back upgrade
+never prunes anything. The job log, the job result (`imagePrune`) and the final
+`done:` summary report the bytes reclaimed, and `ofctl upgrade` prints them
+after `succeeded`. Pass `--keep-images` to skip pruning for one upgrade; the
+same request is available as `keepImages: true` on the updater's
+`POST /v1/update` API. `ofctl doctor` includes a read-only dry-run listing of
+the release images the next upgrade would remove under its `release-images`
+check.
+
+The updater also runs the same cleanup once a day (first pass 15 minutes after
+it starts), so images left behind by an older updater, a skipped prune or a
+manual pull do not wait for the next upgrade. The daily sweep uses the latest
+succeeded upgrade job as its evidence: it keeps that job's target and previous
+release, and it does nothing while an update job is running, when the
+deployment is no longer on that job's target, or when that upgrade was run
+with `--keep-images`. Sweep results go to the updater container log.
 
 The updater remains opt-in behind the `update` profile. Without it, `ofctl
 upgrade` explains how to enable it rather than inventing a direct-compose
@@ -534,8 +629,9 @@ The fixed sequence is:
 The last step is a tenant-traffic interruption window. If the job fails after
 the env write, the job record is authoritative about the incomplete
 convergence: the stored intent may differ from the still-running runtime until
-the operator repairs and retries. Remote worker nodes are outside this v1
-control boundary because their `of-host.toml` is node-local.
+the operator repairs and retries. Remote worker nodes are not part of this management-node compose
+reconcile; their own compose project and `of-host.toml` are handled by the
+node updater described under [Remote worker nodes](#remote-worker-nodes).
 
 ## The upgrade state machine
 
@@ -738,20 +834,29 @@ The contract:
 If any post-checkout stage fails, the updater performs **one** best-effort
 automatic rollback:
 
-1. git checkout of the previous release tag (the rollback point captured in
+1. compare the plane schema between the previous release and the failed
+   target; a changed schema, or a failed comparison, refuses the rollback
+   with the same message the operator-triggered rollback uses and points at
+   the pre-upgrade backup;
+2. git checkout of the previous release tag (the rollback point captured in
    preflight — the **observed** running container version, not the env pin;
    upgrades refuse to start without one);
-2. external env re-pinned to the previous version, again atomically;
-3. a root one-shot restores the legacy config ownership/modes when needed,
+3. external env re-pinned to the previous version, again atomically;
+4. a root one-shot restores the legacy config ownership/modes when needed,
    then the previous release reconcile hook and requirements are validated;
-4. reconcile onto the previous images, which are immutable local tags and
-   were never pruned.
+5. reconcile onto the previous images, which are immutable local tags;
+   release image pruning only runs after a fully successful upgrade and keeps
+   the previous release tag, so a failed upgrade has pruned nothing.
 
 The job ends `FAILED` either way (the upgrade did fail), but its error text
 and log state explicitly whether the rollback completed:
 
 - `rollback to vX.Y.Z requested` — services are back on the old release;
   verify health before resuming normal use;
+- `ROLLBACK REFUSED` — the plane schema changed or could not be compared, so
+  no rollback was attempted and the deployment remains at the failed target
+  state; restore the pre-upgrade backup only into a database of the matching
+  version and repair the deployment manually;
 - `ROLLBACK FAILED` — manual intervention required; the Postgres backup in
   the `updater-state` volume is the data recovery point.
 
@@ -759,9 +864,12 @@ and log state explicitly whether the rollback completed:
 
 - **Schema direction.** Plane schema changes are additive-only by project
   convention, which is what makes running the old binary on the
-  already-migrated database usually safe. A release that breaks this
-  convention must say so in its release notes — and in-panel upgrades to it
-  must not be offered.
+  already-migrated database often safe. Automatic and operator-triggered
+  rollback now refuse whenever `apps/plane/src/schema.sql` differs between
+  the two releases, or when the comparison cannot be made; the pre-upgrade
+  backup is the recovery point. A release that breaks the additive
+  convention must still say so in its release notes — and in-panel upgrades
+  to it must not be offered.
 - **Backup ≠ availability.** The pg_dump is a data recovery tool. It does
   not bring a crashed service back; only rollback or repair does.
 - **One attempt.** A rollback loop would be worse than a clear failure, so
@@ -840,6 +948,57 @@ rollback's behavior. It keeps running the newer updater image while the rest
 of the deployment returns to the previous release; the image pin and the
 running sidecar therefore disagree until the updater is recreated manually or
 on a later release. The console action is a later slice.
+
+## Extensions as Compose services
+
+The updater installs, upgrades and removes out-of-process extensions as extra
+Compose services through the same job engine. Each mutation is an updater job
+(`extension.install`, `extension.upgrade` or `extension.remove`) behind the
+existing bearer token and active/interrupted job gates:
+
+```text
+POST /v1/extensions/install   { id, image, scopes, registryAuth?, env? }
+POST /v1/extensions/upgrade   { id, image, registryAuth? }
+POST /v1/extensions/remove    { id, purge? }
+GET  /v1/extensions
+```
+
+`image` must be digest-only (`repo@sha256:<64 hex>`); mutable tags are refused.
+The generated override for `ext-<id>` runs on the internal `extensions` network
+(no egress, no host ports), drops all capabilities, sets `no-new-privileges`,
+uses a read-only root filesystem with a bounded `/tmp` tmpfs and resource
+limits, carries no Docker socket or bind mounts, and leaves the image's own
+HEALTHCHECK in effect. The extension credential is mounted as a per-extension
+Compose secret file (inside the container at
+`/run/secrets/extension_credential`) rather than an environment value or the
+override file; on the host it sits in a root-only directory, and the file is
+readable by any container user so non-root images work. Override values are
+written with `$` escaped, so Compose never interpolates stack variables into
+operator-supplied env values. `env` values are stored in plain text in the
+extension's `state.json` and override; put secrets in the extension's own
+configuration store instead. Optional per-extension registry credentials are
+encrypted at rest in the updater state volume and never appear in job records
+or logs.
+
+`ofctl ext install|upgrade|remove|list` is the terminal front end. The updater
+mints the credential through the plane's
+`POST /api/v1/system/extensions/<id>/credentials` route, labelled
+`updater:ext-<id>`. A failed install stops and removes the service, deletes the
+override, credential file and stored registry auth, and revokes the credential
+along with any other live key carrying that label (a create call that timed
+out may still have committed). A failed revoke leaves `cleanupPending` in the
+extension state so `ext remove` can finish it.
+
+An upgrade stops the old container before it reads the plane's `lastSeenAt` for
+the extension, then waits for a registration newer than that, so the old
+container can never satisfy the health wait. A failed upgrade restores the
+previous override and re-creates the previous service. Removing an extension
+deregisters it from the plane (which revokes all of its credentials), keeps
+the extension directory unless `--purge` is passed, and leaves its stored
+plane configuration values untouched. Core release upgrades only reconcile
+base Compose services, so installed extension containers are preserved;
+`GET /api/v1/system/extensions` reports each extension's status after a core
+upgrade, including an extension API version the new core no longer serves.
 
 ## Interrupted jobs and the acknowledgment gate
 
@@ -1172,9 +1331,13 @@ docker compose \
 The database backup lives in the `updater-state` volume as
 `<job-id>-postgres.sql.age` when `OPENFLARE_BACKUP_AGE_RECIPIENTS` is set
 (the same public recipients that seal backup-runner artifacts), or as a
-plaintext `<job-id>-postgres.sql` (mode 0600) when it is not. Restore it only
-into a consistent database of the matching version. An encrypted dump needs
-the offline identity:
+plaintext `<job-id>-postgres.sql` (mode 0600) when it is not. Without
+recipients the update job log and `ofctl status` warn that the dump is
+unencrypted; configure public recipients with
+`sudo ofctl config set OPENFLARE_BACKUP_AGE_RECIPIENTS age1...` (or
+`install.sh --reconfigure --backup-age-recipients age1...`) and keep the
+identity offline. Restore it only into a consistent database of the matching
+version. An encrypted dump needs the offline identity:
 
 ```sh
 age -d -i openflare-backup.agekey <job-id>-postgres.sql.age \

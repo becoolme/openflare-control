@@ -74,6 +74,16 @@ describe('UiButton', () => {
     }
   })
 
+  it('maps the destructive variant to the danger design class', () => {
+    const wrapper = mount(Button, {
+      props: { variant: 'danger' },
+      slots: { default: 'Delete' },
+      global,
+    })
+    expect(wrapper.classes()).toEqual(['btn', 'btn-d'])
+    expect(wrapper.attributes('style')).toBeUndefined()
+  })
+
   it('forwards click listeners', async () => {
     let clicks = 0
     const wrapper = mount(Button, { attrs: { onClick: () => clicks++ }, global })

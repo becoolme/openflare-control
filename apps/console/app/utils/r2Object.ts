@@ -102,6 +102,22 @@ export function r2PrefixFromRoute(
   return joined ? (joined.endsWith('/') ? joined : joined + '/') : ''
 }
 
+/** Location of the object viewer as a shareable URL: keeps the current
+ *  folder (including a `?prefix=` folder) and adds the object key. */
+export function r2ObjectViewerLocation(
+  bucket: string,
+  prefix: string,
+  key: string
+): { path: string; query: Record<string, string> } {
+  const folder = r2PrefixLocation(bucket, prefix)
+  const queryAt = folder.indexOf('?')
+  const path = queryAt === -1 ? folder : folder.slice(0, queryAt)
+  const query: Record<string, string> = {}
+  if (queryAt !== -1) query.prefix = prefix
+  query.key = key
+  return { path, query }
+}
+
 /** Breadcrumbs for a prefix, keeping empty segments (shown as `∅`). */
 export function r2PrefixCrumbs(prefix: string): { label: string; prefix: string }[] {
   if (!prefix) return []

@@ -203,6 +203,7 @@ beforeEach(() => {
           },
         },
         { cellId: 'cell-3', clusterId: 'cell-3', revision: 1, status: 'DRAINING' },
+        { cellId: 'cell-5', clusterId: 'cell-5', revision: 1, status: 'LOST' },
         {
           cellId: 'cell-4',
           clusterId: 'cell-4',
@@ -558,6 +559,11 @@ describe('container migration console flow', () => {
     const target = w.get('select[data-target-cell]')
     expect(target.element).toBeInstanceOf(HTMLSelectElement)
     expect((target.element as HTMLSelectElement).value).toBe('')
+    expect(
+      Array.from((target.element as HTMLSelectElement).options)
+        .map((option) => option.value)
+        .filter((value) => value.length > 0)
+    ).toEqual(['cell-2', 'cell-4'])
     expect(w.get('[data-plan-submit]').attributes('disabled')).toBeDefined()
     await target.setValue('cell-2')
     expect(w.get('[data-plan-submit]').attributes('disabled')).toBeUndefined()

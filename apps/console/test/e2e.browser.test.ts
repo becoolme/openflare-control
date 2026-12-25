@@ -221,8 +221,8 @@ maybe('console browser e2e (real chromium clicks)', () => {
           body: JSON.stringify({ error: { message: 'Deployment interrupted' } }),
         })
       )
-      await first.getByRole('button', { name: 'Create worker', exact: true }).click()
-      const dialog = first.getByRole('dialog', { name: 'Create worker' })
+      await first.getByRole('button', { name: 'Create Worker', exact: true }).click()
+      const dialog = first.getByRole('dialog', { name: 'Create Worker' })
       await dialog.getByPlaceholder('my-worker').fill(name)
       await dialog.getByLabel('Source', { exact: true }).selectOption('kv-d1')
       const reply = first.waitForResponse((r) => r.url().endsWith('/template-deployment'))
@@ -425,15 +425,15 @@ maybe('console browser e2e (real chromium clicks)', () => {
     const page = await openPage('/workers/' + name + '?team=' + team)
     try {
       await page.getByRole('button', { name: 'Deploy', exact: true }).click()
-      const dialog = page.getByRole('dialog', { name: 'Deploy worker' })
+      const dialog = page.getByRole('dialog', { name: 'Deploy Worker' })
       await dialog.locator('summary', { hasText: 'Version settings' }).click()
       const date = dialog.getByLabel('Compatibility date', { exact: true })
       await dialog.locator('input[type=date][max]').waitFor()
       expect(await date.getAttribute('max')).toBe(policy.maxDate)
       await date.fill('2100-01-01')
-      expect(await dialog.getByRole('button', { name: 'Deploy', exact: true }).isDisabled()).toBe(
-        true
-      )
+      expect(
+        await dialog.getByRole('button', { name: 'Save and deploy', exact: true }).isDisabled()
+      ).toBe(true)
       await date.fill(policy.maxDate)
       await dialog.getByLabel('Configuration', { exact: true }).selectOption('compatibilityFlags')
       const filter = dialog.getByLabel('Filter compatibility flags')
@@ -448,7 +448,6 @@ maybe('console browser e2e (real chromium clicks)', () => {
       await filter.fill('r2_list_honor_include')
       await options.selectOption('r2_list_honor_include')
       await dialog.getByRole('button', { name: 'Add flag', exact: true }).click()
-      await dialog.getByLabel('Activate on save').uncheck()
       const post = page.waitForResponse(
         (r) => r.url().endsWith('/deploy-source') && r.request().method() === 'POST'
       )
@@ -482,7 +481,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
     const page = await openPage('/workers/' + name + '/variables?team=' + team)
     try {
       await page.getByRole('button', { name: 'Deploy', exact: true }).click()
-      const dialog = page.getByRole('dialog', { name: 'Deploy worker' })
+      const dialog = page.getByRole('dialog', { name: 'Deploy Worker' })
       await dialog.locator('summary', { hasText: 'Version settings' }).click()
       await dialog.getByLabel('Version metadata binding').fill('META')
       await dialog.getByLabel('Configuration', { exact: true }).selectOption('jsonVars')
@@ -490,14 +489,14 @@ maybe('console browser e2e (real chromium clicks)', () => {
       await dialog.getByLabel('JSON variable name').fill('FEATURES')
       await dialog.getByLabel('JSON value', { exact: true }).fill('{"levels":[1,true]}')
       expect(await dialog.getByLabel('JSON preview').textContent()).toContain('object')
-      expect(await dialog.getByRole('button', { name: 'Deploy', exact: true }).isDisabled()).toBe(
-        true
-      )
+      expect(
+        await dialog.getByRole('button', { name: 'Save and deploy', exact: true }).isDisabled()
+      ).toBe(true)
       await dialog.getByRole('button', { name: 'Apply variable' }).click()
       const first = page.waitForResponse(
         (r) => r.url().endsWith('/deploy-source') && r.request().method() === 'POST'
       )
-      await dialog.getByRole('button', { name: 'Deploy', exact: true }).click()
+      await dialog.getByRole('button', { name: 'Save and deploy', exact: true }).click()
       expect((await first).status()).toBe(201)
       const panel = page.getByRole('region', { name: 'JSON variables', exact: true })
       await panel.getByRole('button', { name: 'Edit FEATURES' }).click()
@@ -593,7 +592,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
     const page = await openPage('/workers/' + caller + '?team=' + team)
     try {
       await page.getByRole('button', { name: 'Deploy', exact: true }).click()
-      const editor = page.getByRole('dialog', { name: 'Deploy worker' })
+      const editor = page.getByRole('dialog', { name: 'Deploy Worker' })
       await editor.locator('summary', { hasText: 'Version settings' }).click()
       await editor.getByRole('button', { name: 'Choose resource' }).click()
       await editor.getByLabel('Binding type').selectOption('SERVICE')
@@ -607,7 +606,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
       const posted = page.waitForResponse(
         (r) => r.url().endsWith('/deploy-source') && r.request().method() === 'POST'
       )
-      await editor.getByRole('button', { name: 'Deploy', exact: true }).click()
+      await editor.getByRole('button', { name: 'Save and deploy', exact: true }).click()
       expect((await posted).status()).toBe(201)
       const references = page.getByRole('region', { name: 'Worker dependencies' })
       await references.getByRole('cell', { name: 'References', exact: true }).waitFor()
@@ -639,7 +638,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
       await writeFile(join(dir, 'index.html'), '<h1>asset test</h1>')
       await writeFile(join(dir, 'file.bin'), Buffer.from([0, 128, 255]))
       await page.getByRole('button', { name: 'Deploy', exact: true }).click()
-      const dialog = page.getByRole('dialog', { name: 'Deploy worker' })
+      const dialog = page.getByRole('dialog', { name: 'Deploy Worker' })
       await dialog.locator('summary', { hasText: 'Version settings' }).click()
       await dialog.getByLabel('Change note').fill('Review static checkout')
       await dialog.getByRole('button', { name: 'Choose resource' }).click()
@@ -675,7 +674,6 @@ maybe('console browser e2e (real chromium clicks)', () => {
       expect(await dialog.getByLabel('Routing decision').textContent()).toBe('Worker')
       await dialog.getByLabel('Request path').fill('/site/index.html')
       expect(await dialog.getByLabel('Routing decision').textContent()).toBe('Check asset manifest')
-      await dialog.getByLabel('Activate on save').uncheck()
       const deployed = page.waitForResponse(
         (r) => r.url().endsWith('/deploy-source') && r.request().method() === 'POST',
         { timeout: 12000 }
@@ -739,7 +737,6 @@ maybe('console browser e2e (real chromium clicks)', () => {
       await fallback.waitFor()
       expect(await fallback.inputValue()).toBe('single-page-application')
       await fallback.selectOption('404-page')
-      await dialog.getByLabel('Activate on save').uncheck()
       const edited = page.waitForResponse(
         (r) => r.url().endsWith('/deploy-source') && r.request().method() === 'POST'
       )
@@ -991,21 +988,21 @@ maybe('console browser e2e (real chromium clicks)', () => {
     const page = await openPage('/workers/' + name + '?team=' + team)
     try {
       await page.getByRole('button', { name: 'Deploy', exact: true }).click()
-      const dialog = page.getByRole('dialog', { name: 'Deploy worker' })
+      const dialog = page.getByRole('dialog', { name: 'Deploy Worker' })
       await dialog.locator('summary', { hasText: 'Version settings' }).click()
       await dialog.getByRole('combobox', { name: /^Configuration/ }).selectOption('quotas')
       const cpu = dialog.getByLabel('CPU (ms)', { exact: true })
       await cpu.fill('0')
-      expect(await dialog.getByRole('button', { name: 'Deploy', exact: true }).isDisabled()).toBe(
-        true
-      )
+      expect(
+        await dialog.getByRole('button', { name: 'Save and deploy', exact: true }).isDisabled()
+      ).toBe(true)
       await dialog.getByRole('button', { name: 'Use platform defaults' }).click()
       expect(await cpu.inputValue()).toBe('50')
       await cpu.fill('75')
       const posted = page.waitForResponse(
         (r) => r.url().endsWith('/deploy-source') && r.request().method() === 'POST'
       )
-      await dialog.getByRole('button', { name: 'Deploy', exact: true }).click()
+      await dialog.getByRole('button', { name: 'Save and deploy', exact: true }).click()
       const result = await posted
       expect(result.status(), await result.text()).toBe(201)
       await page
@@ -1161,10 +1158,9 @@ maybe('console browser e2e (real chromium clicks)', () => {
         },
       ])
     }
-    const admin = await openPage('/settings')
+    const admin = await openPage('/settings?tab=team')
     let ctx: import('playwright').BrowserContext | undefined
     try {
-      await admin.locator('summary', { hasText: 'Team members' }).click()
       await admin.getByLabel('Member login').fill(login)
       await admin.getByLabel('Membership team').selectOption(team)
       await admin.getByRole('button', { name: 'Create member' }).click()
@@ -1234,7 +1230,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
           })
         ).status
       ).toBe(403)
-      await page.getByRole('button', { name: 'Refresh workers' }).click()
+      await page.getByRole('button', { name: 'Refresh Workers' }).click()
       await page.getByRole('button', { name: 'Open source editor' }).click()
       await page
         .getByLabel('Source', { exact: true })
@@ -1456,14 +1452,14 @@ maybe('console browser e2e (real chromium clicks)', () => {
     )
     const page = await openPage('/binding-resources')
     try {
-      await page.getByRole('button', { name: 'Flagship', exact: true }).click()
-      await page.getByRole('button', { name: 'Add', exact: true }).click()
+      const flagship = page.locator('section.binding-section[data-product="Flagship"]')
+      await flagship.getByRole('button', { name: 'Add', exact: true }).click()
       const form = page.getByRole('dialog')
       await form.getByLabel('Name', { exact: true }).fill('checkout')
       await form.getByRole('button', { name: 'Save' }).click()
       await page.getByRole('row').filter({ hasText: 'checkout' }).waitFor()
-      await page.getByRole('button', { name: 'Secrets Store', exact: true }).click()
-      await page.getByRole('button', { name: 'Add', exact: true }).click()
+      const secretsStore = page.locator('section.binding-section[data-product="Secrets Store"]')
+      await secretsStore.getByRole('button', { name: 'Add', exact: true }).click()
       await form.getByLabel('Store', { exact: true }).fill('shared')
       await form.getByLabel('Name', { exact: true }).fill('TOKEN')
       await form.getByLabel('Value', { exact: true }).fill('test-value-1')
@@ -1658,6 +1654,8 @@ maybe('console browser e2e (real chromium clicks)', () => {
 
     const installationRow = card.locator('tr', { hasText: installationId }).first()
     await installationRow.getByRole('button', { name: /^suspend$/i }).click()
+    const suspendDialog = page.getByRole('alertdialog')
+    await suspendDialog.getByRole('button', { name: 'Suspend installation' }).click()
     deadline = Date.now() + 12_000
     while (Date.now() < deadline) {
       current = await readInstallation()
@@ -2224,8 +2222,9 @@ maybe('console browser e2e (real chromium clicks)', () => {
       .getByText(/delete worker/i)
       .first()
       .click()
-    // confirm dialog
+    // confirm dialog: type the exact worker name first
     await visible(page, '.dlg')
+    await page.locator('.dlg input').last().fill(`bx-${suffix}`)
     await page.locator('.dlg button:has-text("Delete")').last().click()
     const deadline = Date.now() + 12_000
     let gone = false
@@ -2359,7 +2358,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
     await review.waitFor()
     await review.click()
     const diff = page.getByRole('dialog', { name: 'Compare versions' })
-    await diff.getByRole('rowheader', { name: 'bundleSha256' }).waitFor()
+    await diff.locator('th[data-field-key="bundleSha256"]').waitFor()
     await diff.getByRole('button', { name: 'Close' }).click()
     await diff.waitFor({ state: 'detached' })
     await review.click()
@@ -2539,7 +2538,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
         .getByRole('button', { name: /create worker/i })
         .first()
         .click()
-      const form = page.getByRole('dialog', { name: 'Create worker' })
+      const form = page.getByRole('dialog', { name: 'Create Worker' })
       await form.getByPlaceholder('my-worker').fill(worker)
       await form.getByLabel('Source', { exact: true }).selectOption('git')
       await form.getByLabel('GitHub installation').selectOption(installationId)

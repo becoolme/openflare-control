@@ -1,4 +1,10 @@
-import { auditHint } from '../audit.js'
+import { auditHint, recordAudit } from '../audit.js'
+import {
+  applyWorkerLabelPatch,
+  parseWorkerLabelFilters,
+  parseWorkerLabels,
+  workerLabelFilterQuery,
+} from '../workerLabels.js'
 import {
   buildEnvironmentDraft,
   resolveBuildEnvironment,
@@ -28,12 +34,14 @@ import {
 } from 'openflare-control'
 import { isAnyPreviewWorkerName } from '../previewNaming.js'
 import { cellCapabilityMissingError } from '../capabilityMissing.js'
+import { evaluateCellVersionGate } from '../cellVersionGate.js'
 import { lockWorkerEnvBeforeCell, mutateCellAndPublish } from '../publish.js'
 import { purgeWorkerMetrics } from '../metrics/purge.js'
 import { purgeQueuedWorkerLogs } from '../logstore/purge.js'
 import { mapTlsWireFields } from '../tlsVerification.js'
 import {
   type AdminDeps,
+  type Row,
   claimHostname,
   defaultHostnameFor,
   doWorkerLockKey,
@@ -100,6 +108,18 @@ export const patchWorkerInput = z
       .regex(/^\d{4}-\d{2}-\d{2}$/)
       .optional(),
     status: z.enum(['ACTIVE', 'SUSPENDED', 'DELETED']).optional(),
+  })
+  .strict()
+
+export const workerListQuery = z.object({
+  teamId: z.string().optional().describe('Only return resources owned by this team.'),
+  ...workerLabelFilterQuery.shape,
+})
+
+export const workerLabelsPatchInput = z
+  .object({
+    set: z.record(z.string(), z.string()).optional(),
+    remove: z.array(z.string()).optional(),
   })
   .strict()
 
@@ -171,21 +191,46 @@ async function listWorkerHostnames(deps: AdminDeps, id: string) {
   )
 }
 
+function assertWorkerPlacementCellStatus(cellRow: Row | undefined): void {
+  if (cellRow && String(cellRow.status) === 'DRAINING') {
+    throw new OfControlError(
+      409,
+      'Cell is draining: new worker placement is refused until it is activated again',
+      'OF_CELL_DRAINING'
+    )
+  }
+  if (cellRow && String(cellRow.status) === 'LOST') {
+    throw new OfControlError(
+      409,
+      'Cell is lost: new worker placement is refused until it is activated again',
+      'OF_CELL_LOST'
+    )
+  }
+}
+
 export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/workers', async (c) => {
     const cell = c.req.param('cellId')
     const team = c.req.query('teamId')
+    const labelFilters = parseWorkerLabelFilters(c.req.queries('label') ?? [])
+    const params: unknown[] = [cell, team ?? null]
+    let labelSql = ''
+    for (const filter of labelFilters) {
+      const keyParam = params.push(filter.key)
+      const valueParam = params.push(filter.value)
+      labelSql += ` and w.labels->>$${keyParam} = $${valueParam}`
+    }
     const list = await rows(
       deps,
       `select w.*, v.created_at as deployed_at
          from plane_workers w
          left join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id
-        where w.cluster_id=$1 and ($2::text is null or w.team_id=$2)
+        where w.cluster_id=$1 and ($2::text is null or w.team_id=$2)${labelSql}
           and w.name not like 'sys-%'
           and w.name !~ '^pr-[0-9]+--'
           and w.name !~ '^vp-[a-z0-9-]*-[0-9a-f]{8}-'
         order by w.team_id, w.name`,
-      [cell, team ?? null]
+      params
     )
     return c.json({ data: { workers: list.map(mapWorker) } })
   })
@@ -237,19 +282,28 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
     let gitDeploymentId: string | undefined
     const id = workerId(body.teamId, body.name)
     await requireTeam(deps, body.teamId)
-    // Placement lifecycle gate. A missing row is not an error: cells spring
-    // into existence lazily on first publish, so only an explicitly
-    // registered DRAINING cell refuses new workers. This is an advisory
-    // pre-check — drain is an operator workflow, so the millisecond race
-    // against a concurrent status flip carries no meaningful correctness
-    // weight and needs no row lock.
-    const [cellRow] = await rows(deps, 'select status from plane_cells where cell_id=$1', [cell])
-    if (cellRow && String(cellRow.status) === 'DRAINING') {
-      throw new OfControlError(
-        409,
-        'Cell is draining: new worker placement is refused until it is activated again',
-        'OF_CELL_DRAINING'
+    // Placement lifecycle fast path. A missing row is not an error: cells
+    // spring into existence lazily on first publish, so only an explicitly
+    // registered DRAINING or LOST cell refuses new workers. The creation
+    // transaction below locks the row and repeats the status check before
+    // insert; the version-skew gate stays an advisory pre-check.
+    const [cellRow] = await rows(
+      deps,
+      'select status, capabilities from plane_cells where cell_id=$1',
+      [cell]
+    )
+    assertWorkerPlacementCellStatus(cellRow)
+    if (cellRow) {
+      const gate = evaluateCellVersionGate(
+        cellRow.capabilities as import('openflare-control').OfCellCapabilities | null
       )
+      if (!gate.allowed) {
+        throw new OfControlError(
+          409,
+          gate.reason ?? 'Cell is outside the version-skew window',
+          'OF_CELL_VERSION_SKEW'
+        )
+      }
     }
     // Validate before inserting the worker: a reserved label, an invalid base
     // domain, or a generated name that violates the single-label managed
@@ -265,10 +319,23 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
     const client = await deps.pool.connect()
     try {
       await client.query('begin')
-      // Serialize Worker creation per team, then decide the quota before the
-      // insert. An existing id is a retry or conflict, not a new placement, so
-      // it skips the quota check and keeps its idempotent response.
+      // Serialize Worker creation per team before taking the cell row lock.
+      // Container creation uses the same order (resource/team advisory lock,
+      // then the cell lock); reversing it can deadlock the two placement
+      // paths against each other.
       await lockTeamWorkerQuota(client, body.teamId)
+      // A LOST declaration is a split-brain fence, so the placement decision
+      // cannot remain only the advisory pre-check above. Lock the cell row in
+      // the creation transaction and re-read the status before inserting.
+      // Missing rows intentionally cannot be locked: cells still spring into
+      // existence lazily, and a nonexistent cell cannot have been declared
+      // lost before this transaction started.
+      const [lockedCellRow] = await rows(
+        client,
+        'select status from plane_cells where cell_id=$1 for update',
+        [cell]
+      )
+      assertWorkerPlacementCellStatus(lockedCellRow)
       // requireTeam ran before this transaction began; a team deletion that
       // committed in between must not leave this insert orphaned into a
       // team id a different owner can later recreate. The deletion holds
@@ -569,6 +636,47 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
       }
     )
     return c.json({ data: { worker: mapWorker(mutation.result), revision: mutation.revision } })
+  })
+
+  app.patch('/api/v1/workers/:workerId/labels', async (c) => {
+    const id = c.req.param('workerId')
+    const body = parse(workerLabelsPatchInput, await readJson(c))
+    const client = await deps.pool.connect()
+    let updated: Row
+    try {
+      await client.query('begin')
+      const locked = await client.query('select * from plane_workers where id=$1 for update', [id])
+      const current = locked.rows[0] as Row | undefined
+      if (!current) throw new OfControlError(404, 'Worker not found', 'OF_WORKER_NOT_FOUND')
+      assertNotSystemWorker(String(current.name))
+      const before = parseWorkerLabels(current.labels)
+      const after = applyWorkerLabelPatch(before, body)
+      const result = await client.query(
+        'update plane_workers set labels=$2::jsonb where id=$1 returning *',
+        [id, JSON.stringify(after)]
+      )
+      await recordAudit(
+        c,
+        {
+          action: 'worker.labels.updated',
+          teamId: String(current.team_id),
+          resourceKind: 'worker',
+          resourceId: id,
+          details: { before, after },
+        },
+        client
+      )
+      updated = result.rows[0] as Row
+      await client.query('commit')
+    } catch (error) {
+      await client.query('rollback').catch(() => {})
+      throw error
+    } finally {
+      client.release()
+    }
+    return c.json({
+      data: { worker: mapWorker(updated), labels: parseWorkerLabels(updated.labels) },
+    })
   })
 
   app.delete('/api/v1/cells/:cellId/teams/:teamId/workers/:name', async (c) => {

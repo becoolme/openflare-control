@@ -101,7 +101,9 @@ describe.skipIf(!run)('console step-up browser e2e', { timeout: 120_000 }, () =>
       await panel.getByRole('button', { name: 'I saved them' }).click()
       expect(await authenticator.credentials()).toHaveLength(1)
 
-      // The admin can see the policy; ask on every request for two actions.
+      // The admin can see the policy on the Platform tab; ask on every
+      // request for two actions.
+      await page.getByRole('link', { name: 'Platform', exact: true }).click()
       await expect.poll(() => page.locator('[data-test="security-step-up"]').count()).toBe(1)
       await h.pool.query(
         `insert into plane_step_up_policy (id, actions)
@@ -114,10 +116,11 @@ describe.skipIf(!run)('console step-up browser e2e', { timeout: 120_000 }, () =>
       await page.goto(origin + `/workers/${worker}?team=${team}`, {
         waitUntil: 'domcontentloaded',
       })
-      await page.getByRole('button', { name: 'More', exact: true }).click()
-      await page.getByRole('menuitem', { name: 'Delete worker' }).click()
+      // direct delete action in the worker header; no overflow menu
+      await page.getByRole('button', { name: 'Delete Worker', exact: true }).click()
       const confirmDelete = page.getByRole('alertdialog', { name: `Delete ${worker}?` })
-      await confirmDelete.getByRole('button', { name: 'Delete worker' }).click()
+      await confirmDelete.getByLabel(`Confirm ${worker}`).fill(worker)
+      await confirmDelete.getByRole('button', { name: 'Delete Worker' }).click()
       const stepUp = page.locator('[data-test="step-up-dialog"]')
       await stepUp.waitFor()
       expect(await stepUp.locator('[data-test="step-up-action"]').textContent()).toBe(

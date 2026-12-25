@@ -205,6 +205,7 @@ import {
   sameEnvDiff,
   type ContainerRollbackEnvDiff,
 } from '../containerRollbackPlanner.js'
+import { assertCellVersionAllowsPlacement } from '../cellVersionGate.js'
 import { collectedBuildImageRef, isBuildImageCollected } from '../imageBuildGc.js'
 import {
   currentEnvSnapshot,
@@ -584,8 +585,17 @@ export async function writeAudit(
 /** Refuse before writing anything when the cell never ACKed the feature. The
  * publication path re-checks (store.standaloneState), but tests and planes
  * without signing never publish, so the API enforces it directly. */
-async function assertCapability(db: Db, cell: string): Promise<void> {
-  const [row] = await rows(db, 'select capabilities from plane_cells where cluster_id=$1', [cell])
+async function assertCapability(db: Db, cell: string, opts: { placement?: boolean } = {}) {
+  const [row] = await rows(db, 'select status, capabilities from plane_cells where cluster_id=$1', [
+    cell,
+  ])
+  if (opts.placement && row?.status === 'LOST') {
+    throw new OfControlError(
+      409,
+      'Cell is lost: new container placement is refused until it is activated again',
+      'OF_CELL_LOST'
+    )
+  }
   if ((row?.capabilities as OfCellCapabilities | null)?.standaloneContainers !== true)
     throw cellCapabilityMissingError(cell, ['standaloneContainers'], row?.capabilities)
 }
@@ -1893,7 +1903,12 @@ export async function enqueueContainerBuildWithClient(
     ])
   }
   await containerLock(team, cell, name)(client)
-  await assertCapability(client, cell)
+  if (input.create) {
+    // Serialize placement with declare-lost/reactivation, which takes this
+    // cell-row lock before publishing; build-create owns its transaction.
+    await client.query('select 1 from plane_cells where cluster_id=$1 for update', [cell])
+  }
+  await assertCapability(client, cell, { placement: input.create !== undefined })
   await assertMemberContainerDeployGrant(client, c, team, deps)
   if (input.create) await insertContainerForBuild(client, deps, team, cell, name, input.create)
   const row = await loadContainer(client, team, cell, name, true)
@@ -2947,6 +2962,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     } = {}
   ) {
     const template = opts.template ?? null
+    await assertCellVersionAllowsPlacement(deps.pool, cell)
     const image = await resolveImage(team, body.image, body.imageCredentialRef)
     const spec = specFromCreate(body, image)
     const secrets = body.secrets ?? []
@@ -3005,7 +3021,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           const [teamRow] = await rows(client, 'select 1 from plane_teams where team_id=$1', [team])
           if (!teamRow) throw new OfControlError(404, 'Team not found', 'OF_TEAM_NOT_FOUND')
           await assertMemberContainerDeployGrant(client, c, team, deps)
-          await assertCapability(client, cell)
+          await assertCapability(client, cell, { placement: true })
           await assertTcpPortsSupported(client, cell, spec)
           await assertCanCreateCustomDomains(
             client,
@@ -3272,6 +3288,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     team: string,
     body: CreateContainerFromUploadInput
   ) {
+    await assertCellVersionAllowsPlacement(deps.pool, cell)
     const { source: _source, ...create } = body
     const spec = specFromCreate(
       { ...create, image: CONTAINER_PENDING_BUILD_IMAGE },
@@ -3360,6 +3377,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     team: string,
     body: CreateContainerFromGitHubInput
   ) {
+    await assertCellVersionAllowsPlacement(deps.pool, cell)
     const github = body.source.github
     const repository = repositoryOf(github.repository)
     if (!imageBuildsFeatureEnabled(deps)) {
@@ -3609,7 +3627,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       canonicalHostname: customHost,
     })
     await requireTeam(deps, team)
-    await assertCapability(deps, cell)
+    await assertCapability(deps, cell, { placement: true })
     const names = stack.services.map((service) => service.expanded.body.name)
     const [existing, workers] = await Promise.all([
       existingComposeTargets(cell, team, names),
@@ -3718,7 +3736,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       } else template = expandTemplate(parse(createFromTemplateInput, raw))
     }
     await requireTeam(deps, team)
-    await assertCapability(deps, cell)
+    await assertCapability(deps, cell, { placement: true })
     if (template) {
       const body = parse(createContainerInput, template.body)
       return c.json(
@@ -3884,7 +3902,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     const { cellId: cell, teamId: team } = c.req.param()
     const input = parse(composeDeployInput, await readJson(c))
     await requireTeam(deps, team)
-    await assertCapability(deps, cell)
+    await assertCapability(deps, cell, { placement: true })
     const folded = foldCompose(input.compose)
     const target = composeTarget(input, folded.name)
     const revision = composeRevision(deps.secrets, input.compose, target)

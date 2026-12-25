@@ -854,6 +854,15 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/usage/series",
       "scopes": [
         "cellId",
@@ -1399,6 +1408,15 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
       "scopes": [
         "cellId",
@@ -1653,6 +1671,15 @@
     {
       "method": "POST",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/json-vars",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move",
       "scopes": [
         "cellId",
         "teamId",

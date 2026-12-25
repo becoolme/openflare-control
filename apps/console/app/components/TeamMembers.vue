@@ -17,7 +17,9 @@ const error = ref('')
 const note = ref('')
 const loaded = ref(false)
 const { copy } = useCopy()
+const root = ref<HTMLDetailsElement | null>(null)
 const selected = computed(() => members.value.find((member) => member.login === login.value))
+const initialLoading = computed(() => !loaded.value && !error.value)
 const base = '/api/v1/members'
 async function reload() {
   const result = await consoleApi<{ members: Member[] }>(base)
@@ -37,12 +39,7 @@ async function run(action: () => Promise<void>) {
     busy.value = false
   }
 }
-async function toggle(event: Event) {
-  if (!(event.target as HTMLDetailsElement).open) {
-    /* Keep a newly issued credential: collapsing the panel must not destroy
-     * the only copy. It stays available on reopen until Done is clicked. */
-    return
-  }
+async function loadOpen() {
   await run(async () => {
     const result = await consoleApi<{ teams: { teamId: string }[] }>('/api/v1/teams')
     teams.value = result.teams
@@ -50,6 +47,20 @@ async function toggle(event: Event) {
     await reload()
   })
 }
+async function toggle(event: Event) {
+  if (!(event.target as HTMLDetailsElement).open) {
+    /* Keep a newly issued credential: collapsing the panel must not destroy
+     * the only copy. It stays available on reopen until Done is clicked. */
+    return
+  }
+  await loadOpen()
+}
+onMounted(() => {
+  // A host can render the panel already open (the dedicated Team settings
+  // tab does). Setting the attribute does not fire `toggle`, so load the
+  // same lazy data here instead of leaving an open but empty panel.
+  if (root.value?.open) void loadOpen()
+})
 const pendingChange = ref<{
   action: ConfirmableChange
   name: string
@@ -129,7 +140,7 @@ watch([team, selected], () => {
 })
 </script>
 <template>
-  <details class="card members" @toggle="toggle"
+  <details ref="root" class="card members" @toggle="toggle"
     ><summary
       ><span class="tm-ttl"
         ><span class="tm-title">{{ t('teamMembers.title') }}</span
@@ -137,7 +148,8 @@ watch([team, selected], () => {
       ><UiBadge v-if="loaded" tone="neu">{{ members.length }}</UiBadge></summary
     >
     <div class="tm-body">
-      <form class="tm-editor" @submit.prevent="change('save')"
+      <UiSkeleton v-if="initialLoading" :lines="4" />
+      <form v-if="!initialLoading" class="tm-editor" @submit.prevent="change('save')"
         ><fieldset :disabled="busy || !!secret">
           <div class="tm-fields">
             <label class="control-field"
@@ -264,7 +276,6 @@ watch([team, selected], () => {
         </tbody></table
       >
       <p v-else-if="loaded" class="muted tm-empty">{{ t('teamMembers.empty') }}</p>
-      <UiSkeleton v-else-if="!error" :lines="3" />
     </div>
     <UiDialog
       :open="!!pendingChange && !!pendingChangeCopy"
@@ -280,13 +291,9 @@ watch([team, selected], () => {
           <UiButton variant="secondary" :disabled="busy" @click="pendingChange = null">{{
             t('common.cancel')
           }}</UiButton>
-          <UiButton
-            variant="primary"
-            style="background: var(--err)"
-            :disabled="busy"
-            @click="confirmChange"
-            >{{ pendingChangeCopy.confirm }}</UiButton
-          >
+          <UiButton variant="danger" :disabled="busy" @click="confirmChange">{{
+            pendingChangeCopy.confirm
+          }}</UiButton>
         </div>
       </div>
     </UiDialog>

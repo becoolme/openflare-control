@@ -14,10 +14,11 @@ const DELETE_FAMILY_KEYS = [
   'r2Objects.deleteBucketBody',
   'r2Objects.delete.permanentHint',
   'r2Objects.delete.permanentHintOne',
-  'queues.deleteBody',
   'queueDetail.deleteBody',
   'workflows.deleteBody',
   'notifications.deleteConfirm',
+  'projects.deleteBody',
+  'projects.deleteEnvBody',
 ] as const
 
 describe('delete confirmations state consequence and finality', () => {

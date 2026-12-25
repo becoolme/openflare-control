@@ -13,6 +13,7 @@ import {
   withTransaction,
 } from './context.js'
 import { auditHint } from '../audit.js'
+import { parseWorkerLabelFilters, parseWorkerLabels } from '../workerLabels.js'
 import { legacyBasicPermitted, revokePrincipalSessions } from './authSessions.js'
 import { MEMBER_CREDENTIAL_REQUIRES_SESSION, memberCredentialUsable } from '../mfa/store.js'
 import {
@@ -167,6 +168,9 @@ export async function authorizeMemberRoute(
       '/api/v1/identity/workers',
       '/api/v1/openapi.json',
       '/api/v1/features',
+      // Extension console navigation: labels and console paths only, the
+      // same console-chrome read class as the feature list above.
+      '/api/v1/extensions/nav',
     ].includes(pathname)
   )
     return
@@ -376,10 +380,12 @@ export function registerMembers(app: Hono, deps: AdminDeps) {
   app.get('/api/v1/identity', (c) => {
     const key = c.get('apiKey')
     if (key) {
+      const extension = key.extensionId
       return c.json({
         data: {
-          login: `api-key:${key.label}`,
-          authType: 'api-key',
+          login: extension ? `extension:${extension}` : `api-key:${key.label}`,
+          authType: extension ? 'extension' : 'api-key',
+          ...(extension ? { extension: { id: extension } } : {}),
           key: {
             id: key.id,
             label: key.label,
@@ -415,12 +421,29 @@ export function registerMembers(app: Hono, deps: AdminDeps) {
     return c.json({ data: { login: 'admin', authType: 'master' } })
   })
   app.get('/api/v1/identity/workers', async (c) => {
-    const workers = await rows(
+    const filters = parseWorkerLabelFilters(c.req.queries('label') ?? [])
+    const params: unknown[] = [c.get('member')?.login ?? null]
+    let labelSql = ''
+    for (const filter of filters) {
+      const keyParam = params.push(filter.key)
+      const valueParam = params.push(filter.value)
+      labelSql += ` and w.labels->>$${keyParam} = $${valueParam}`
+    }
+    const workerRows = await rows(
       deps,
-      `select w.id as "workerId",w.name,w.cluster_id as "cellId",w.team_id as "teamId",t.role
-      from plane_team_members t join plane_workers w using (team_id) where t.login=$1 order by w.team_id,w.name`,
-      [c.get('member')?.login ?? null]
+      `select w.id as "workerId",w.name,w.cluster_id as "cellId",w.team_id as "teamId",t.role,w.labels
+      from plane_team_members t join plane_workers w using (team_id)
+      where t.login=$1${labelSql} order by w.team_id,w.name`,
+      params
     )
+    const workers = workerRows.map((worker) => ({
+      workerId: worker.workerId,
+      name: worker.name,
+      cellId: worker.cellId,
+      teamId: worker.teamId,
+      role: worker.role,
+      labels: parseWorkerLabels(worker.labels),
+    }))
     const teams = await rows(
       deps,
       'select team_id as "teamId",role from plane_team_members where login=$1 order by team_id',

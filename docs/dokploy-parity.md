@@ -656,7 +656,7 @@ Implemented:
 - Host metrics, container instance metrics, worker invocation analytics, usage
   metering and quota/threshold notifications (`apps/plane/src/metrics`,
   `apps/plane/src/admin/metrics.ts`; #247).
-- Built-in firing/resolved alert rules `disk_full`, `mem_low`, `cell_silent`
+- Built-in firing/resolved alert rules `disk_full`, `disk_critical`, `mem_low`, `cell_silent`
   and `container_mem`, persisted in Postgres (`apps/plane/src/metrics/alerts.ts`).
 - Notification channels: signed generic webhook, Slack, Discord, Gotify,
   Telegram, ntfy, Pushover, Lark, Mattermost and SMTP email

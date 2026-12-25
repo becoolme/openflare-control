@@ -443,6 +443,7 @@ export function makeExecMock(
     dockerRuntimes = '{"runsc":{},"runc":{}}',
     initiallyMissingImages = [],
     schemaChanges = [],
+    schemaCompareError = null,
     stampedComposeImages = false,
     // Optional observer invoked before every mocked command, e.g. to inspect
     // the env file exactly when compose is about to recreate services.
@@ -457,9 +458,46 @@ export function makeExecMock(
     // Container stability evidence for the plane health gate. A function can
     // change StartedAt/RestartCount across polls to model a crash loop.
     planeStabilityEvidence = '2025-01-01T00:00:00.000000000Z|0',
+    // Local Docker image inventory for the release-image pruning path. Each
+    // entry may be either an image reference string or an object with
+    // repository/tag/id/size; ids and sizes get deterministic fixture values.
+    localImages = [],
+    // Image IDs referenced by existing containers (`docker ps -aq` +
+    // `docker inspect`), so pruning must skip them without force-removal.
+    containerImageIds = [],
   } = {}
 ) {
   const calls = []
+  const images = new Map()
+  const addLocalImage = (item) => {
+    let repository
+    let tag
+    let id
+    let size
+    if (typeof item === 'string') {
+      const colon = item.lastIndexOf(':')
+      repository = colon === -1 ? item : item.slice(0, colon)
+      tag = colon === -1 ? 'latest' : item.slice(colon + 1)
+    } else {
+      repository = item?.repository
+      tag = item?.tag
+      id = item?.id
+      size = item?.size
+    }
+    if (!repository || !tag) throw new Error(`invalid local image fixture: ${JSON.stringify(item)}`)
+    const reference = `${repository}:${tag}`
+    images.set(reference, {
+      repository,
+      tag,
+      id: id ?? `sha256:${createHash('sha256').update(reference).digest('hex')}`,
+      size: Number.isSafeInteger(size) && size >= 0 ? size : 1024,
+    })
+  }
+  for (const item of localImages) addLocalImage(item)
+  const containers = containerImageIds.map((image, index) => ({
+    id: `fixture-container-${index + 1}`,
+    image,
+  }))
   const missingImages = new Set(initiallyMissingImages)
   const currentExisting = [...existingServices, ...extraExisting]
   const stateMount = stateDir
@@ -504,8 +542,49 @@ export function makeExecMock(
     if (cmd === 'docker' && args[0] === 'info' && args.includes('{{json .Runtimes}}')) {
       return { stdout: `${dockerRuntimes}\n`, stderr: '' }
     }
+    if (cmd === 'docker' && args[0] === 'ps' && args.includes('-aq')) {
+      return {
+        stdout: containers.length ? `${containers.map((entry) => entry.id).join('\n')}\n` : '',
+        stderr: '',
+      }
+    }
+    if (cmd === 'docker' && args[0] === 'image' && args[1] === 'ls') {
+      const format = args[args.indexOf('--format') + 1]
+      if (format === '{{.Repository}}|{{.Tag}}|{{.ID}}') {
+        const lines = [...images.values()].map(
+          (entry) => `${entry.repository}|${entry.tag}|${entry.id}`
+        )
+        return { stdout: lines.length ? `${lines.join('\n')}\n` : '', stderr: '' }
+      }
+      if (args.includes('-q') || format === '{{.ID}}') {
+        const ids = [...new Set([...images.values()].map((entry) => entry.id))]
+        return { stdout: ids.length ? `${ids.join('\n')}\n` : '', stderr: '' }
+      }
+      throw new Error(`unexpected docker image ls format: ${format}`)
+    }
+    if (cmd === 'docker' && args[0] === 'image' && args[1] === 'rm') {
+      if (args.includes('-f') || args.includes('--force')) {
+        throw new Error('fixture refuses forced image removal')
+      }
+      const reference = args[2]
+      const entry = images.get(reference)
+      if (!entry) throw new Error(`Error response from daemon: No such image: ${reference}`)
+      if (containers.some((container) => container.image === entry.id)) {
+        throw new Error(
+          `Error response from daemon: conflict: unable to delete ${entry.id} (must be forced) - image is being used by stopped container`
+        )
+      }
+      images.delete(reference)
+      return { stdout: `Untagged: ${reference}\nDeleted: ${entry.id}\n`, stderr: '' }
+    }
     if (cmd === 'docker' && args[0] === 'image' && args[1] === 'inspect') {
       const image = args[2]
+      const format = args[args.indexOf('--format') + 1] ?? ''
+      if (format === '{{.Id}}|{{.Size}}') {
+        const entry = [...images.values()].find((candidate) => candidate.id === image)
+        if (!entry) throw new Error(`Error response from daemon: No such image: ${image}`)
+        return { stdout: `${entry.id}|${entry.size}\n`, stderr: '' }
+      }
       if (missingImages.has(image)) {
         throw new Error(`Error response from daemon: No such image: ${image}`)
       }
@@ -515,6 +594,15 @@ export function makeExecMock(
         stdout: `${JSON.stringify([`${imageRepositoryForTest(image)}@sha256:${digest}`])}\n`,
         stderr: '',
       }
+    }
+    if (cmd === 'docker' && args[0] === 'inspect' && args.includes('image={{.Image}}')) {
+      const ids = args.slice(args.indexOf('image={{.Image}}') + 1)
+      const lines = ids.map((id) => {
+        const container = containers.find((entry) => entry.id === id)
+        if (!container) throw new Error(`Error: No such object: ${id}`)
+        return `image=${container.image}`
+      })
+      return { stdout: `${lines.join('\n')}\n`, stderr: '' }
     }
     if (cmd === 'docker' && args[0] === 'pull') {
       missingImages.delete(args[1])
@@ -606,6 +694,7 @@ export function makeExecMock(
       if (args.includes('cat-file')) return { stdout: '', stderr: '' }
       if (args.includes('show')) return { stdout: requirements ?? '', stderr: '' }
       if (args.includes('diff')) {
+        if (schemaCompareError) throw new Error(schemaCompareError)
         return {
           stdout: schemaChanges.length ? `${schemaChanges.join('\n')}\n` : '',
           stderr: '',
@@ -670,12 +759,13 @@ export async function runUpdate(deployment, target = 'v0.8.0', mockOptions = {})
   const {
     updateChannel = 'stable',
     dockerSocketStatImpl = fixtureDockerSocketStat(),
+    keepImages = false,
     ...execMockOptions
   } = mockOptions
   const state = await mkdtemp(join(tmpdir(), 'openflare-update-state-'))
   const store = new JobStore(state)
   await store.init()
-  const job = await store.create(target)
+  const job = await store.create(target, { keepImages })
   const mock = makeExecMock(deployment.repo, {
     requirements: deployment.requirements,
     target,

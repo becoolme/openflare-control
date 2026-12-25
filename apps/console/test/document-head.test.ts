@@ -34,6 +34,7 @@ function track<T extends VueWrapper>(wrapper: T): T {
 function stubRoute(route: {
   path: string
   fullPath?: string
+  hash?: string
   meta?: Record<string, unknown>
   params?: Record<string, string>
   query?: Record<string, string>
@@ -41,6 +42,7 @@ function stubRoute(route: {
   mocks.route = reactive({
     path: route.path,
     fullPath: route.fullPath ?? route.path,
+    hash: route.hash ?? '',
     params: route.params ?? {},
     query: route.query ?? {},
     meta: route.meta ?? {},
@@ -326,5 +328,25 @@ describe('default layout skip link', () => {
 
     await skip.trigger('click')
     expect(document.activeElement).toBe(main.element)
+  })
+
+  it('marks the active settings section rather than the generic Settings owner', async () => {
+    const route = stubRoute({
+      path: '/settings',
+      query: { tab: 'team' },
+      meta: { nav: 'Settings' },
+    })
+    track(mount(DefaultLayout, { attachTo: document.body, slots: { default: '<div />' } }))
+    const sideNav = () => document.body.querySelector('[data-stub="ShellSideNav"]')
+    expect(sideNav()?.getAttribute('active')).toBe('SettingsTeam')
+
+    route.query = { tab: 'integrations' }
+    await nextTick()
+    expect(sideNav()?.getAttribute('active')).toBe('SettingsIntegrations')
+
+    route.hash = '#security'
+    route.query = {}
+    await nextTick()
+    expect(sideNav()?.getAttribute('active')).toBe('SettingsAccount')
   })
 })

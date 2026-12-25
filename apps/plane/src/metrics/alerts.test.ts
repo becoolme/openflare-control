@@ -83,8 +83,8 @@ const evaluateExtra = (extra: Parameters<typeof evaluateAlerts>[6]) =>
   evaluateAlerts(store, state, async () => [], NOW, notify, undefined, extra)
 
 describe('disk_full', () => {
-  it('fires once after 11 minutes at 95% and does not re-notify', async () => {
-    writeDisk(11, 0.95)
+  it('fires once after 11 minutes at 86% and does not re-notify', async () => {
+    writeDisk(11, 0.86)
     const events = await evaluate()
     expect(events).toHaveLength(1)
     expect(notify).toHaveBeenCalledTimes(1)
@@ -100,19 +100,19 @@ describe('disk_full', () => {
   })
 
   it('does not fire when only the last 9 minutes are over the threshold', async () => {
-    writeDisk(9, 0.95)
+    writeDisk(9, 0.86)
     expect(await evaluate()).toEqual([])
     expect(notify).not.toHaveBeenCalled()
   })
 
   it('does not fire when one sample inside the window is below the threshold', async () => {
-    writeDisk(12, 0.95)
+    writeDisk(12, 0.86)
     store.write('host', [gauge('disk_free_bytes', { node: 'n1', mount: '/' }, NOW - 5 * MIN, 900)])
     expect(await evaluate()).toEqual([])
   })
 
   it('resolves once usage drops back to 50% and notifies once', async () => {
-    writeDisk(11, 0.95)
+    writeDisk(11, 0.86)
     await evaluate()
     notify.mockClear()
     const later = NOW + 20 * MIN
@@ -135,7 +135,7 @@ describe('disk_full', () => {
     const points: Point[] = []
     for (let ts = NOW - 11 * MIN; ts <= NOW; ts += MIN) {
       points.push(gauge('disk_total_bytes', labels, ts, 1000))
-      points.push(gauge('disk_free_bytes', labels, ts, 50)) // 95% used
+      points.push(gauge('disk_free_bytes', labels, ts, 140)) // 86% used
       if (ts < NOW) points.push(gauge('disk_free_bytes', labels, ts + 30_000, 500)) // back to 50%
     }
     store.write('host', points)
@@ -145,12 +145,44 @@ describe('disk_full', () => {
   })
 
   it('a fresh evaluator restores state from the store and stays quiet', async () => {
-    writeDisk(11, 0.95)
+    writeDisk(11, 0.86)
     await evaluate()
     notify.mockClear()
     // "Restart": a new evaluation over the same persisted state.
     expect(await evaluateAlerts(store, state, async () => [], NOW, notify)).toEqual([])
     expect(notify).not.toHaveBeenCalled()
+  })
+})
+
+describe('disk_critical', () => {
+  it('fires only above the critical ratio, independently of disk_full', async () => {
+    writeDisk(11, 0.86)
+    expect(await evaluate()).toMatchObject([{ rule: 'disk_full', state: 'firing' }])
+    notify.mockClear()
+    // Crossing 95% opens a separate critical episode; the warning stays firing.
+    const later = NOW + 12 * MIN
+    const labels = { node: 'n1', mount: '/' }
+    const points: Point[] = []
+    for (let ts = NOW + MIN; ts <= later; ts += MIN) {
+      points.push(gauge('disk_total_bytes', labels, ts, 1000))
+      points.push(gauge('disk_free_bytes', labels, ts, 40))
+    }
+    store.write('host', points)
+    const events = await evaluate(later)
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({
+      rule: 'disk_critical',
+      subject: 'host:n1:/',
+      state: 'firing',
+      detail: { threshold: 0.95, level: 'critical' },
+    })
+    expect(notify).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not fire at 95% exactly', async () => {
+    writeDisk(11, 0.95)
+    const events = await evaluate()
+    expect(events.map((e) => e.rule)).toEqual(['disk_full'])
   })
 })
 
@@ -206,6 +238,16 @@ describe('cell_silent', () => {
     ts,
     value: 1,
   })
+  const window = (cell: string, ts: number, windowMs: number): Point => ({
+    metric: 'report_window_ms',
+    kind: 'gauge',
+    labels: { cell },
+    ts,
+    value: windowMs,
+  })
+  const writeReport = (cell: string, ts: number, windowMs: number) => {
+    store.write('cell', [report(cell, ts), window(cell, ts, windowMs)])
+  }
 
   it('fires after 4 report periods of silence, only for registered cells', async () => {
     store.write('cell', [report('c1', NOW - 14 * MIN), report('c1', NOW - 12 * MIN)])
@@ -224,6 +266,14 @@ describe('cell_silent', () => {
   it('uses 60s as the period when there is only one sample', async () => {
     store.write('cell', [report('c1', NOW - 4 * MIN)])
     expect(await evaluate(NOW, ['c1'])).toHaveLength(1)
+  })
+
+  it('uses the report window as the period when ingest recorded one', async () => {
+    writeReport('c1', NOW - 100_000, 30_000)
+    writeReport('c2', NOW - 80_000, 30_000)
+    const events = await evaluate(NOW, ['c1', 'c2'])
+    expect(events.map((e) => e.subject)).toEqual(['cell:c1'])
+    expect(events[0]?.detail).toMatchObject({ periodMs: 30_000 })
   })
 })
 
@@ -455,7 +505,7 @@ describe('user rule candidates', () => {
     evaluateAlerts(store, state, async () => [], now, notify, undefined, extra)
 
   it('still evaluates built-ins and holds user alerts when user rules throw', async () => {
-    writeDisk(11, 0.95)
+    writeDisk(11, 0.86)
     await state.save(userFiring('ar_1', 'container:team-a:ctr-1'))
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
@@ -510,14 +560,18 @@ describe('alertConfigFromEnv', () => {
   it('reads overrides and ignores invalid values', () => {
     const cfg = alertConfigFromEnv({
       PLANE_ALERT_DISK_RATIO: '0.8',
+      PLANE_ALERT_DISK_CRITICAL_RATIO: '0.97',
       PLANE_ALERT_DISK_FOR_MS: '120000',
       PLANE_ALERT_MEM_RATIO: 'abc',
       PLANE_ALERT_CELL_SILENT_PERIODS: '5',
     })
     expect(cfg.diskRatio).toBe(0.8)
+    expect(cfg.diskCriticalRatio).toBe(0.97)
     expect(cfg.diskForMs).toBe(120_000)
     expect(cfg.memRatio).toBe(0.1)
     expect(cfg.cellSilentPeriods).toBe(5)
     expect(cfg.containerMemForMs).toBe(5 * MIN)
+    expect(alertConfigFromEnv({}).diskRatio).toBe(0.85)
+    expect(alertConfigFromEnv({}).diskCriticalRatio).toBe(0.95)
   })
 })

@@ -379,7 +379,8 @@ export function registerEdgeSecurity(app: Hono, deps: AdminDeps) {
         select m.container_id as id,m.source_cell_id as cell from plane_container_migrations m
         join plane_containers a on a.container_id=m.container_id
         where a.team_id=$1 and a.deleted_at is null and m.state=any($2::text[])
-        and m.source_cleanup_state='retained' and m.source_retain_until>now()`,
+        and m.source_cleanup_state='retained'
+        and (m.source_retain_until>now() or (m.origin_kind='lost-cell-restore' and m.source_retain_until is null))`,
         [team, [...CONTAINER_MIGRATION_SOURCE_SHADOW_STATES]]
       )
       const byCell = new Map<string, Set<string>>()

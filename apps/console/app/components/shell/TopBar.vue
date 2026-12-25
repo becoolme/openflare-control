@@ -6,6 +6,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { crumbDisplayLabel, type Crumb } from '../../utils/nav'
 import { consoleRouteFeatureIds, ownedConsoleFeatures } from '~/utils/features'
+import { statusLabel } from '~/utils/statusLabel'
 import LanguageSwitcher from './LanguageSwitcher.vue'
 import ShellLogo from './Logo.vue'
 import ThemeToggle from './ThemeToggle.vue'
@@ -116,12 +117,14 @@ const navOpen = useState('nav-open', () => false)
 const activeCellInfo = computed(() => cells.value.find((c) => c.cellId === activeCell.value))
 const cellStatusTone = computed(() => {
   const status = activeCellInfo.value?.status
-  if (status === 'DRAINING') return 'err'
+  if (status === 'LOST') return 'err'
+  if (status === 'DRAINING') return 'warn'
   if (status === 'ACTIVE') return 'ok'
   return 'neu'
 })
 const cellStatusText = computed(() => {
   const status = activeCellInfo.value?.status
+  if (status === 'LOST') return t('cellsPage.status.lost')
   if (status === 'DRAINING') return t('topbar.cellDraining')
   if (status === 'ACTIVE') return t('topbar.cellActive')
   if (cellsPending.value && !cells.value.length) return t('topbar.cellChecking')
@@ -155,12 +158,24 @@ const paletteDialog = ref<HTMLElement | null>(null)
 const searchButton = ref<HTMLElement | null>(null)
 const paletteActive = ref(0)
 const paletteWorkers = ref<{ name: string; teamId: string }[]>([])
+function teamName(teamId: string) {
+  return teams.value.find((team) => team.teamId === teamId)?.name ?? teamId
+}
+function teamOptionLabel(team: { teamId: string; name?: string | null }) {
+  const name = team.name?.trim()
+  if (!name) return team.teamId
+  return name === team.teamId ? name : `${name} · ${team.teamId}`
+}
+function cellOptionLabel(cell: { cellId: string; status?: string | null }) {
+  const status = cell.status ? statusLabel('cell', cell.status).label : ''
+  return status ? `${status} · ${cell.cellId}` : cell.cellId
+}
 // Cell the cached workers belong to. Results are only offered while this
 // still matches the active cell, so a previous cell's workers can never be
 // shown (or navigated to) after a switch while the next fetch is in flight.
 const paletteWorkersCell = ref<string | null>(null)
 const paletteLoading = ref(false)
-const paletteError = ref<string | null>(null)
+const paletteError = ref<unknown>(null)
 let paletteSeq = 0
 
 async function loadPaletteWorkers(cell: string) {
@@ -186,7 +201,7 @@ async function loadPaletteWorkers(cell: string) {
     if (seq !== paletteSeq || activeCell.value !== cell) return
     paletteWorkers.value = []
     paletteWorkersCell.value = cell
-    paletteError.value = e instanceof Error ? e.message : String(e)
+    paletteError.value = e
   } finally {
     if (seq === paletteSeq && activeCell.value === cell) paletteLoading.value = false
   }
@@ -273,7 +288,7 @@ const paletteItems = computed(() => {
       : []
   const workerEntries = cellWorkers.map((w) => ({
     kind: t('topbar.kind.worker'),
-    label: `${w.teamId} / ${w.name}`,
+    label: `${teamName(w.teamId)} / ${w.name}`,
     to: workerPath(w),
   }))
   const all = [...PAGES.value, ...workerEntries]
@@ -407,7 +422,7 @@ function onPaletteKeydown(event: KeyboardEvent) {
         }}</option>
         <option v-else-if="teams.length === 0" :value="null">{{ t('common.noTeam') }}</option>
         <option v-for="t in teams" :key="t.teamId" :value="t.teamId">{{
-          t.name ?? t.teamId
+          teamOptionLabel(t)
         }}</option>
       </UiSelect>
       <template v-if="teamsError">
@@ -446,7 +461,7 @@ function onPaletteKeydown(event: KeyboardEvent) {
         }}</option>
         <option v-else-if="cells.length === 0" :value="null">{{ t('common.noCell') }}</option>
         <option v-for="cell in cells" :key="cell.cellId" :value="cell.cellId">
-          {{ cell.cellId }}
+          {{ cellOptionLabel(cell) }}
         </option>
       </UiSelect>
       <template v-if="cellsError">
@@ -585,13 +600,9 @@ function onPaletteKeydown(event: KeyboardEvent) {
               role="status"
               >{{ t('topbar.loadingWorkers') }}</div
             >
-            <div
-              v-else-if="paletteError"
-              class="muted"
-              style="padding: 14px 10px; font-size: 13px"
-              role="alert"
-              >{{ t('topbar.workersLoadFailed') }} <span class="mono">{{ paletteError }}</span></div
-            >
+            <div v-else-if="paletteError" style="padding: 10px 10px; font-size: 13px">
+              <UiErrorInline :error="paletteError" :retry="() => loadPaletteWorkers(activeCell)" />
+            </div>
             <div
               v-else-if="paletteItems.length === 0"
               class="muted"

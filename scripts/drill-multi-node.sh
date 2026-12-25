@@ -221,6 +221,7 @@ step_preflight() {
   [ -s "$ADMIN_TOKEN_FILE" ] || { echo 'could not read the plane admin token'; return 1; }
   curl -fsS -o /dev/null http://127.0.0.1:8787/healthz || { echo 'plane is not answering on 127.0.0.1:8787'; return 1; }
   for f in scripts/enroll-node.sh scripts/install-node.sh scripts/install-node-render.mjs \
+    scripts/install-node-pin-images.mjs scripts/install/node-release-digests.sh \
     deploy/docker/node/docker-compose.yml deploy/docker/all-in-one/config/of-host.toml; do
     [ -f "${REPO}/${f}" ] || { echo "--repo ${REPO} lacks ${f}"; return 1; }
   done

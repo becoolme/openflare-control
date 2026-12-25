@@ -605,6 +605,27 @@ export const D1OperationRecord = named(
   'One D1 operation row, including the session bookmark reported by a DONE EXECUTE.'
 )
 
+export const DoPlacementStore = named(
+  'DoPlacementStore',
+  z.looseObject({
+    fingerprint: z
+      .string()
+      .regex(/^[0-9a-f]{16,64}$/)
+      .describe(
+        'Opaque lowercase-hex fingerprint of the non-secret Durable Object placement-store coordinates (bucket/prefix for object stores); never credential material.'
+      ),
+    snapshotsEnabled: z
+      .boolean()
+      .describe('Whether the cell commits Durable Object snapshots to this store.'),
+    walEnabled: z
+      .boolean()
+      .describe(
+        'Whether the cell continuously replicates Durable Object WAL segments to this store.'
+      ),
+  }),
+  'Durable Object placement-store identity and durability posture reported by a cell. Equal fingerprints mean two cells share the same placement authority.'
+)
+
 export const Cell = named(
   'Cell',
   z.looseObject({
@@ -612,7 +633,28 @@ export const Cell = named(
     clusterId: z.string(),
     revision: z.number(),
     capabilities: z.looseObject({}).nullable(),
-    status: z.enum(['ACTIVE', 'DRAINING']).optional(),
+    doPlacementStore: DoPlacementStore.nullable(),
+    enrolledAt: z
+      .string()
+      .optional()
+      .describe(
+        'ISO 8601 time the cell enrolled. Approximate for cells that existed before enrollment times were recorded.'
+      ),
+    lastPollAt: timestamp.describe(
+      'Time of the cell controller last successful authenticated desired-state poll (200 or 304); null before the first poll. Writes are throttled to at most once every 5 seconds.'
+    ),
+    health: z
+      .enum(['healthy', 'stale', 'silent'])
+      .describe(
+        'Periodic-report liveness: healthy while the newest report is within one observed reporting period, stale once the next report is overdue, and silent after the configured missed-report alert threshold (or before the first report).'
+      ),
+    lastHeartbeatAt: timestamp.describe(
+      'Sample time of the newest periodic cell report ingested into plane metrics; null before the first report.'
+    ),
+    status: z.enum(['ACTIVE', 'DRAINING', 'LOST']).optional(),
+    lostReason: z.string().nullable().optional(),
+    lostDeclaredBy: z.string().nullable().optional(),
+    lostDeclaredAt: timestamp.optional(),
     endpoints: z.array(z.string()).nullable().optional(),
     endpointsUpdatedAt: timestamp.optional(),
     workerCount: z.number().int().optional(),
@@ -620,6 +662,26 @@ export const Cell = named(
     d1Ops: z.number().int().optional(),
     cellOps: z.number().int().optional(),
     latestRevision: z.number().nullable().optional(),
+    trainVersion: z.string().nullable().optional(),
+    placementGate: z
+      .looseObject({ allowed: z.boolean(), reason: z.string().nullable() })
+      .optional(),
+    placementBlockedReason: z.string().nullable().optional(),
+    upgradeTargetVersion: z.string().nullable().optional(),
+    canUpgrade: z.boolean().optional(),
+    lastUpgrade: z
+      .looseObject({
+        id: z.string(),
+        seq: z.number().int(),
+        status: z.string(),
+        result: z.unknown(),
+        error: z.string().nullable(),
+        version: z.string().nullable(),
+        createdAt: z.string().nullable().optional(),
+        finishedAt: z.string().nullable().optional(),
+      })
+      .nullable()
+      .optional(),
   }),
   'A cell (edge node cluster) with its publication revision and optional fleet counts.'
 )

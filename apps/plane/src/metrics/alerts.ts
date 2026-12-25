@@ -6,12 +6,14 @@
 import { createHash } from 'node:crypto'
 import type { Pool } from 'pg'
 import { sanitizeJsonForPg, stripNul } from 'openflare-control'
+import { DEFAULT_CELL_SILENT_PERIODS, observedCellReportPeriodMs } from './cellLiveness.js'
 import type { MetricsStore } from './store.js'
 import type { Series } from './types.js'
 
-export type RuleId = 'disk_full' | 'mem_low' | 'cell_silent' | 'container_mem'
+export type RuleId = 'disk_full' | 'disk_critical' | 'mem_low' | 'cell_silent' | 'container_mem'
 const BUILT_IN_RULES: ReadonlySet<string> = new Set<RuleId>([
   'disk_full',
+  'disk_critical',
   'mem_low',
   'cell_silent',
   'container_mem',
@@ -47,6 +49,7 @@ export interface AlertStateStore {
 
 export interface AlertConfig {
   diskRatio: number
+  diskCriticalRatio: number
   diskForMs: number
   memRatio: number
   memForMs: number
@@ -60,16 +63,16 @@ const MIN = 60_000
 const MAX_FOR_MS = 24 * 60 * MIN
 /** Raw reads come back in one-minute slots. */
 const SLOT_MS = MIN
-const DEFAULT_REPORT_PERIOD_MS = MIN
 /** Resolved alerts stay listed (`state=all`) this long, then are deleted. */
 export const RESOLVED_RETENTION_MS = 30 * 24 * 60 * MIN
 
 export const DEFAULT_ALERT_CONFIG: AlertConfig = {
-  diskRatio: 0.9,
+  diskRatio: 0.85,
+  diskCriticalRatio: 0.95,
   diskForMs: 10 * MIN,
   memRatio: 0.1,
   memForMs: 10 * MIN,
-  cellSilentPeriods: 3,
+  cellSilentPeriods: DEFAULT_CELL_SILENT_PERIODS,
   containerMemRatio: 0.95,
   containerMemForMs: 5 * MIN,
 }
@@ -128,6 +131,7 @@ export function alertConfigFromEnv(env: NodeJS.ProcessEnv): AlertConfig {
   const forMs = (name: string, fallback: number) => numberFrom(env[name], MIN, MAX_FOR_MS, fallback)
   return {
     diskRatio: ratio('PLANE_ALERT_DISK_RATIO', d.diskRatio),
+    diskCriticalRatio: ratio('PLANE_ALERT_DISK_CRITICAL_RATIO', d.diskCriticalRatio),
     diskForMs: forMs('PLANE_ALERT_DISK_FOR_MS', d.diskForMs),
     memRatio: ratio('PLANE_ALERT_MEM_RATIO', d.memRatio),
     memForMs: forMs('PLANE_ALERT_MEM_FOR_MS', d.memForMs),
@@ -286,10 +290,15 @@ function byLabels(list: Series[], metric: string, names: string[]): Map<string, 
 function hostRule(
   store: MetricsStore,
   now: number,
-  rule: 'disk_full' | 'mem_low',
+  rule: 'disk_full' | 'disk_critical' | 'mem_low',
   cfg: AlertConfig
 ): Candidate[] {
-  const disk = rule === 'disk_full'
+  const disk = rule !== 'mem_low'
+  const threshold = disk
+    ? rule === 'disk_critical'
+      ? cfg.diskCriticalRatio
+      : cfg.diskRatio
+    : cfg.memRatio
   const forMs = disk ? cfg.diskForMs : cfg.memForMs
   const from = now - forMs
   const names = disk ? ['cell', 'node', 'mount'] : ['cell', 'node']
@@ -306,7 +315,7 @@ function hostRule(
     const samples = paired(total, others.get(key(total.labels, ...names)))
     const ratioOf = (t: number, o: number) => (disk ? 1 - o / t : o / t)
     const test = (t: number, o: number) =>
-      t > 0 && (disk ? ratioOf(t, o) > cfg.diskRatio : ratioOf(t, o) < cfg.memRatio)
+      t > 0 && (disk ? ratioOf(t, o) > threshold : ratioOf(t, o) < cfg.memRatio)
     const last = samples.pairs.at(-1)
     const { cell = '', node = '', mount = '' } = total.labels
     // A node named after its cell (the default, and the plane's own) keeps
@@ -321,8 +330,9 @@ function hostRule(
         ...(cell ? { cell } : {}),
         node,
         ...(disk ? { mount } : {}),
-        threshold: disk ? cfg.diskRatio : cfg.memRatio,
+        threshold,
         forMs,
+        ...(disk ? { level: rule === 'disk_critical' ? 'critical' : 'warning' } : {}),
         ...(last && last[0] > 0 ? { ratio: ratioOf(last[0], last[1]) } : {}),
       },
     })
@@ -340,21 +350,7 @@ async function cellRule(
   for (const cell of await cells()) {
     const latest = store.latestTs('cell', { cell })
     if (latest === null) continue // registered, never reported: nothing to be silent about
-    const recent = store
-      .query('cell', {
-        metric: 'launches_ready',
-        match: { cell },
-        from: latest - 60 * MIN,
-        to: latest + 1,
-        agg: 'last',
-      })
-      .flatMap((s) => s.points.flatMap((p) => (p.v === null ? [] : [p.lastTs ?? p.t])))
-      .sort((a, b) => a - b)
-    const [prev, last] = recent.slice(-2)
-    const period =
-      prev !== undefined && last !== undefined && last > prev
-        ? last - prev
-        : DEFAULT_REPORT_PERIOD_MS
+    const period = observedCellReportPeriodMs(store, cell, latest)
     const silentMs = now - latest
     out.push({
       rule: 'cell_silent',
@@ -448,6 +444,7 @@ export async function evaluateAlerts(
     holdAllExtra ? !BUILT_IN_RULES.has(rule) : (extra.held?.has(rule) ?? false)
   const candidates = [
     ...hostRule(store, now, 'disk_full', cfg),
+    ...hostRule(store, now, 'disk_critical', cfg),
     ...hostRule(store, now, 'mem_low', cfg),
     ...(await cellRule(store, cells, now, cfg)),
     ...containerRule(store, now, cfg),

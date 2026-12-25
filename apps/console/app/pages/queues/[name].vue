@@ -1,11 +1,16 @@
 <script setup lang="ts">
+import I18nText from '~/components/I18nText.vue'
+import ConfirmDeleteDialog from '~/components/ConfirmDeleteDialog.vue'
 import { useI18n } from '~/composables/useI18n'
+import { workerPath } from '~/utils/workerPath'
+import type { ConfirmDeleteReference } from '~/utils/confirmDelete'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { useCopy } from '~/composables/useCopy'
 /** Real queue detail: live stats from the queue data plane, the Workers
  *  that produce to / consume from it, editable delivery delay, publish and
  *  HTTP pull consumer operations. */
 import { ConsoleApiError, OpOutcomeUnknownError } from '~/composables/useConsoleApi'
-import { formatSampleInterval } from '~/utils/format'
+import { formatBytes, formatDuration, formatSampleInterval, formatTime } from '~/utils/format'
 import { paramText } from '~/utils/routeParam'
 import {
   QUEUE_MESSAGE_MAX_BYTES,
@@ -26,7 +31,7 @@ definePageMeta({
     { label: paramText(r.params.name), dynamic: true },
   ],
 })
-const { t, locale } = useI18n()
+const { t, locale, plural } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const qname = computed(() => String((route.params as { name?: string }).name))
@@ -34,6 +39,7 @@ const { activeCell } = useCellSelection()
 const { has: cellHasCapability, resolving: capsResolving } = useCellCapabilities()
 const action = useAction()
 const toasts = useToasts()
+const { copy } = useCopy()
 
 /* The list endpoint also returns the resolved DLQ id; the shared type
  * predates it. Stats carry the Worker lists next to the counts. */
@@ -137,16 +143,47 @@ const sampledLabel = computed(() => {
     return s?.sampleIntervalMs
       ? t('queueDetail.sample.notReportedEvery', { interval: formatSampleInterval(s.sampleIntervalMs) })
       : t('queueDetail.sample.live')
-  const parts = [t('queueDetail.sample.sampledAt', { time: new Date(s.sampledAt).toLocaleTimeString() })]
+  const parts = [t('queueDetail.sample.sampledAt', { time: formatTime(s.sampledAt) })]
   if (s.sampleIntervalMs)
     parts.push(t('queueDetail.sample.every', { interval: formatSampleInterval(s.sampleIntervalMs) }))
   if (s.nextExpectedSampleAt)
-    parts.push(t('queueDetail.sample.nextAt', { time: new Date(s.nextExpectedSampleAt).toLocaleTimeString() }))
+    parts.push(t('queueDetail.sample.nextAt', { time: formatTime(s.nextExpectedSampleAt) }))
   return parts.join(' · ')
 })
 
 const producerWorkers = computed(() => stats.value?.producerWorkers ?? [])
 const consumerWorkers = computed(() => stats.value?.consumerWorkers ?? [])
+const deleteReferences = computed<ConfirmDeleteReference[] | null>(() => {
+  if (!stats.value || !queue.value) return null
+  const refs: ConfirmDeleteReference[] = []
+  for (const worker of producerWorkers.value) {
+    refs.push({
+      key: `producer:${worker.workerId}`,
+      label: worker.name,
+      to: workerPath(worker),
+      detail: [t('confirmDelete.referenceProducer'), ...worker.bindings.map((name) => `env.${name}`)].join(' · '),
+    })
+  }
+  for (const worker of consumerWorkers.value) {
+    refs.push({
+      key: `consumer:${worker.workerId}`,
+      label: worker.name,
+      to: workerPath(worker),
+      detail: t('confirmDelete.referenceConsumer'),
+    })
+  }
+  for (const other of cellQueues.value) {
+    if (other.http_dead_letter_queue_id === queue.value.queue_id) {
+      refs.push({
+        key: `queue:${other.queue_id}`,
+        label: other.name,
+        to: queuePath(other),
+        detail: t('confirmDelete.referenceDeadLetter'),
+      })
+    }
+  }
+  return refs
+})
 const hasWorkerConsumer = computed(() => (stats.value?.consumers ?? 0) > 0)
 const teamQueues = computed(() =>
   cellQueues.value.filter(
@@ -273,14 +310,12 @@ async function saveRetention() {
 
 /* ---- delete: type the name; the drop is an async PURGE ---- */
 const confirmDelete = ref(false)
-const deleteConfirmText = ref('')
 function openDelete() {
-  deleteConfirmText.value = ''
   confirmDelete.value = true
 }
 async function submitDelete() {
   const target = queue.value
-  if (!target || deleteConfirmText.value !== target.name) return
+  if (!target) return
   const done = await action.run(() => apiDeleteQueue(activeCell.value, target.queue_id), {
     success: () => t('queueDetail.deleteStarted', { name: target.name }),
   })
@@ -304,7 +339,7 @@ const sendError = computed(() =>
     tooLarge: t('queueDetail.send.errorTooLarge'),
     base64Only: t('queueDetail.send.errorBase64Only'),
     invalidBase64: t('queueDetail.send.errorInvalidBase64'),
-    invalidJsonPrefix: t('queueDetail.send.errorInvalidJsonPrefix'),
+    invalidJson: (error) => t('queueDetail.send.errorInvalidJson', { error }),
   })
 )
 const sendDelayValid = computed(
@@ -557,6 +592,14 @@ interface PulledMessage {
 const pulled = ref<PulledMessage[]>([])
 const batchSize = ref<number | ''>(5)
 const visibilitySeconds = ref<number | ''>(30)
+const leasedSentenceKey = computed(() =>
+  intInRange(visibilitySeconds.value, 1, 43200) && visibilitySeconds.value >= 60
+    ? 'queueDetail.pull.leasedTimed'
+    : 'queueDetail.pull.leased'
+)
+const leasedTimeout = computed(() =>
+  typeof visibilitySeconds.value === 'number' ? localizedSecondsHint(visibilitySeconds.value) : ''
+)
 const retryDelay = ref<number | ''>(0)
 const pullStatus = ref('')
 const expiredNote = ref('')
@@ -577,9 +620,7 @@ function tick() {
   const expired = pulled.value.filter((m) => m.expiresAt <= now.value)
   if (!expired.length) return
   pulled.value = pulled.value.filter((m) => m.expiresAt > now.value)
-  expiredNote.value = t(expired.length === 1 ? 'queueDetail.pull.leaseExpiredOne' : 'queueDetail.pull.leaseExpiredMany', {
-    count: expired.length,
-  })
+  expiredNote.value = plural('queueDetail.pull.leaseExpired', expired.length)
 }
 function leaseLeft(m: PulledMessage) {
   return Math.max(0, Math.ceil((m.expiresAt - now.value) / 1000))
@@ -638,7 +679,10 @@ async function settle(messages: PulledMessage[], retry: boolean) {
   if (!messages.length || (retry && !retryValid.value)) return
   const leases = new Set(messages.map((m) => m.lease_id))
   const n = messages.length
-  const noun = n === 1 ? t('queueDetail.pull.messageNoun') : t('queueDetail.pull.messagesNoun', { count: n })
+  const noun = plural(
+    { one: 'queueDetail.pull.messageNoun', other: 'queueDetail.pull.messagesNoun' },
+    n
+  )
   const outcome = await action.run(
     () =>
       queueOperation(
@@ -699,12 +743,7 @@ function bodyView(m: PulledMessage) {
   return view
 }
 async function copyBody(m: PulledMessage) {
-  try {
-    await navigator.clipboard.writeText(m.body)
-    toasts.ok(t('queueDetail.messageBodyCopied'))
-  } catch {
-    toasts.err(t('common.copyFailed'))
-  }
+  await copy(m.body, { success: t('queueDetail.messageBodyCopied') })
 }
 
 watch(
@@ -731,9 +770,11 @@ watch(
     <p v-if="loadError" role="alert">{{ loadError }} <UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="refreshing" @click="refresh">{{ t('common.retry') }}</UiButton> <NuxtLink to="/queues">{{ t('nav.Queues') }}</NuxtLink></p>
     <div v-if="notFound" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">{{ t('queueDetail.notFoundTitle') }}</h1>
-      <p class="muted" style="font-size: 13.5px"
-        >{{ t('queueDetail.notFoundBefore') }} <span class="mono">{{ qname }}</span> {{ t('queueDetail.notFoundAfter') }}</p
-      >
+      <p class="muted" style="font-size: 13.5px">
+        <I18nText keypath="queueDetail.notFoundBody">
+          <template #name><span class="mono">{{ qname }}</span></template>
+        </I18nText>
+      </p>
       <NuxtLink class="lnk" to="/queues" style="font-size: 13.5px"
         >{{ t('queueDetail.back') }}</NuxtLink
       >
@@ -765,7 +806,7 @@ watch(
             ><UiIcon name="redo" :size="13" />{{ refreshing ? t('queueDetail.refreshing') : t('common.refresh') }}</UiButton
           >
           <UiButton variant="primary" @click="showSend = true">{{ t('queueDetail.sendMessage') }}</UiButton>
-          <UiButton variant="secondary" style="color: var(--err)" @click="openDelete"
+          <UiButton variant="danger" @click="openDelete"
             ><UiIcon name="trash" :size="13" />{{ t('queueDetail.deleteQueue') }}</UiButton
           >
         </div>
@@ -969,14 +1010,21 @@ watch(
               <div class="q-row"
                 ><NuxtLink :to="workerPath(c)" class="q-link mono">{{ c.name }}</NuxtLink
                 ><span class="muted" style="font-size: 12px"
-                  >{{ t('queueDetail.workerSettingsBefore') }}
-                  <NuxtLink :to="workerPath(c)" class="q-link">{{ t('queueDetail.editOnWorker') }}</NuxtLink></span
+                  ><I18nText keypath="queueDetail.workerSettings">
+                    <template #edit
+                      ><NuxtLink :to="workerPath(c)" class="q-link">{{
+                        t('queueDetail.editOnWorker')
+                      }}</NuxtLink></template
+                    >
+                  </I18nText></span
                 ></div
               >
               <dl class="q-dl">
                 <dt>{{ t('queueDetail.consumer.batchSize') }}</dt><dd>{{ c.maxBatchSize ?? t('queueDetail.default') }}</dd> <dt>{{ t('queueDetail.consumer.batchTimeout') }}</dt
                 ><dd>{{
-                  c.maxBatchTimeoutMs != null ? c.maxBatchTimeoutMs / 1000 + ' ' + t('queueDetail.time.second') : t('queueDetail.default')
+                  c.maxBatchTimeoutMs != null
+                    ? formatDuration(c.maxBatchTimeoutMs)
+                    : t('queueDetail.default')
                 }}</dd>
                 <dt>{{ t('queueDetail.consumer.retries') }}</dt><dd>{{ c.maxRetries ?? t('queueDetail.default') }}</dd> <dt>{{ t('queueDetail.consumer.retryDelay') }}</dt
                 ><dd>{{
@@ -1008,14 +1056,16 @@ watch(
             queue.http_pull ? t('queueDetail.pull.enabled') : t('queueDetail.pull.disabledState')
           }}</UiBadge></div
         >
-        <UiBanner v-if="pullBlocked" tone="info" icon="info" style="margin-top: 12px"
-          >{{ t('queueDetail.pull.blockedBefore') }}
-          <template v-for="(c, i) in consumerWorkers" :key="c.workerId"
-            ><template v-if="i">, </template
-            ><NuxtLink :to="workerPath(c)" class="q-link mono">{{ c.name }}</NuxtLink></template
-          >
-          {{ t('queueDetail.pull.blockedAfter') }}</UiBanner
-        >
+        <UiBanner v-if="pullBlocked" tone="info" icon="info" style="margin-top: 12px">
+          <I18nText keypath="queueDetail.pull.blocked">
+            <template #consumers>
+              <template v-for="(c, i) in consumerWorkers" :key="c.workerId"
+                ><template v-if="i">, </template
+                ><NuxtLink :to="workerPath(c)" class="q-link mono">{{ c.name }}</NuxtLink></template
+              >
+            </template>
+          </I18nText>
+        </UiBanner>
         <form
           class="control-row"
           style="margin-top: 12px; align-items: flex-end"
@@ -1079,14 +1129,20 @@ watch(
           v-else-if="dlqName && !dlqExisting"
           class="muted"
           style="margin: 6px 0 0; font-size: 12.5px"
-          >{{ t('queueDetail.pull.dlqMissingBefore') }} <span class="mono">{{ dlqName }}</span> {{ t('queueDetail.pull.dlqMissingAfter') }}</p
-        >
-        <p v-else-if="dlqExisting" class="muted" style="margin: 6px 0 0; font-size: 12.5px"
-          >{{ t('queueDetail.pull.dlqMoveBefore') }}
-          <NuxtLink :to="queuePath(dlqExisting)" class="q-link mono">{{
-            dlqExisting.name
-          }}</NuxtLink>{{ t('queueDetail.pull.dlqMoveAfter') }}</p
-        >
+          >
+          <I18nText keypath="queueDetail.pull.dlqMissing">
+            <template #name><span class="mono">{{ dlqName }}</span></template>
+          </I18nText>
+        </p>
+        <p v-else-if="dlqExisting" class="muted" style="margin: 6px 0 0; font-size: 12.5px">
+          <I18nText keypath="queueDetail.pull.dlqMove">
+            <template #queue
+              ><NuxtLink :to="queuePath(dlqExisting)" class="q-link mono">{{
+                dlqExisting.name
+              }}</NuxtLink></template
+            >
+          </I18nText>
+        </p>
         <p
           v-if="!queue.http_pull && queue.http_dead_letter_queue && !configDirty"
           class="muted"
@@ -1147,17 +1203,15 @@ watch(
               :disabled="action.pending.value || pulled.length > 0 || !pullValid"
               >{{ t('queueDetail.pull.pullMessages') }}</UiButton
             >
-            <UiButton v-if="pulled.length" size="sm" variant="secondary" @click="clearPulled"
-              >{{ t('common.clear') }}</UiButton
-            >
           </form>
-          <p class="muted" style="margin: 6px 0 0; font-size: 12px"
-            >{{ t('queueDetail.pull.leasedBefore') }}{{
-              intInRange(visibilitySeconds, 1, 43200) && visibilitySeconds >= 60
-                ? ' (' + localizedSecondsHint(visibilitySeconds) + ')'
-                : ''
-            }}{{ t('queueDetail.pull.leasedAfter') }}</p
-          >
+          <p class="muted" style="margin: 6px 0 0; font-size: 12px">
+            <I18nText
+              v-if="leasedSentenceKey === 'queueDetail.pull.leasedTimed'"
+              keypath="queueDetail.pull.leasedTimed"
+              :params="{ timeout: leasedTimeout }"
+            />
+            <I18nText v-else keypath="queueDetail.pull.leased" />
+          </p>
           <p
             v-if="pullStatus"
             role="status"
@@ -1168,6 +1222,18 @@ watch(
           <p v-if="expiredNote" class="muted" style="margin: 12px 0 0; font-size: 13px">{{
             expiredNote
           }}</p>
+          <div
+            v-if="pulled.length"
+            style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px"
+          >
+            <span class="muted" style="font-size: 12.5px">{{
+              t('queueDetail.pull.pulledCount', { count: pulled.length })
+            }}</span>
+            <div style="flex: 1"></div>
+            <UiButton size="sm" variant="secondary" @click="clearPulled">{{
+              t('queueDetail.pull.hidePulled')
+            }}</UiButton>
+          </div>
           <div
             v-if="pulled.length"
             class="control-row"
@@ -1256,7 +1322,7 @@ watch(
             </label>
             <p class="q-hint"
               ><span :class="{ 'q-err': sendWireBytes > QUEUE_MESSAGE_MAX_BYTES }"
-                >{{ sendBytes.toLocaleString() }} B</span
+                >{{ formatBytes(sendBytes) }}</span
               >
               {{ t('queueDetail.send.limit') }}<template v-if="sendContentType === 'bytes'">
                 ·
@@ -1316,47 +1382,20 @@ watch(
             </div>
           </form>
         </UiDialog>
-        <UiDialog :open="confirmDelete" width="440px" alert @close="confirmDelete = false">
-          <template #title>{{ t('queues.deleteTitle', { name: queue.name }) }}</template>
-          <form class="dlg-body" @submit.prevent="submitDelete">
-            <p class="muted" style="font-size: 13px; margin: 0"
-              >{{ t('queueDetail.deleteBody') }}</p
-            >
-            <p
-              v-if="producerWorkers.length || consumerWorkers.length"
-              class="q-err"
-              style="margin: 0"
-              >{{ t('queueDetail.deleteInUse') }}
-              {{
-                [...producerWorkers, ...consumerWorkers]
-                  .map((w) => w.name)
-                  .filter((n, i, a) => a.indexOf(n) === i)
-                  .join(', ')
-              }}.</p
-            >
-            <label>
-              <span class="muted"
-                >{{ t('queueDetail.typeQueueBefore') }} <span class="mono">{{ queue.name }}</span> {{ t('queueDetail.typeQueueAfter') }}</span
-              >
-              <input
-                v-model="deleteConfirmText"
-                class="inp mono"
-                :aria-label="t('queueDetail.confirmQueueName')"
-                autocomplete="off"
-              />
-            </label>
-            <div class="dlg-acts">
-              <UiButton variant="secondary" @click="confirmDelete = false">{{ t('common.cancel') }}</UiButton>
-              <UiButton
-                type="submit"
-                variant="primary"
-                style="background: var(--err)"
-                :disabled="action.pending.value || deleteConfirmText !== queue.name"
-                >{{ t('queueDetail.deleteQueue') }}</UiButton
-              >
-            </div>
-          </form>
-        </UiDialog>
+        <ConfirmDeleteDialog
+          :open="confirmDelete"
+          :name="queue.name"
+          :title="t('queues.deleteTitle', { name: queue.name })"
+          :body="t('queueDetail.deleteBody')"
+          :confirm-label="t('queueDetail.deleteQueue')"
+          :pending="action.pending.value"
+          :error="action.error.value"
+          :references="deleteReferences"
+          :input-aria-label="t('queueDetail.confirmQueueName')"
+          width="440px"
+          @close="confirmDelete = false"
+          @confirm="submitDelete"
+        />
       </Teleport>
     </template>
     <UiSkeletonPage v-else-if="!loadError" :tiles="3" />

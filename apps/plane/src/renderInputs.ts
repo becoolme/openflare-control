@@ -60,9 +60,32 @@ export async function collectRenderInputs(
   cellId: string,
   secrets: SecretsCipher
 ): Promise<CellRenderInputs> {
+  // A LOST cell receives an empty desired-state document, so it must also
+  // stop receiving the decrypted secret inputs for workloads that document
+  // has torn down. Reactivating the cell dirties the render-input watermark
+  // and this same projection becomes available again.
+  const cellState = await pool.query<{ status: string }>(
+    'select status from plane_cells where cluster_id=$1',
+    [cellId]
+  )
+  if (cellState.rows[0]?.status === 'LOST') {
+    const tenants: CellRenderInputs['tenants'] = Object.create(null)
+    return {
+      fingerprint: createHash('sha256').update(JSON.stringify(tenants)).digest('hex'),
+      tenants,
+    }
+  }
   const workers = await pool.query(
     `select w.id, w.team_id from plane_workers w
-     where w.cluster_id=$1 and w.runtime='OF' and w.status='ACTIVE' and w.active_version_id is not null order by w.team_id,w.id`,
+     where (
+             w.cluster_id=$1 or exists (
+               select 1 from plane_worker_moves m
+                where m.worker_id=w.id and m.target_cell_id=$1
+                  and m.state in ('PENDING','TARGET_APPLIED')
+             )
+           )
+       and w.runtime='OF' and w.status='ACTIVE' and w.active_version_id is not null
+     order by w.team_id,w.id`,
     [cellId]
   )
   const tenants: CellRenderInputs['tenants'] = Object.create(null)
@@ -73,7 +96,13 @@ export async function collectRenderInputs(
     `select w.team_id, v.row->'bindings' as bindings
        from plane_workers w
        join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id
-      where w.cluster_id=$1 and w.runtime='OF'`,
+      where (
+             w.cluster_id=$1 or exists (
+               select 1 from plane_worker_moves m
+                where m.worker_id=w.id and m.target_cell_id=$1
+                  and m.state in ('PENDING','TARGET_APPLIED')
+             )
+           ) and w.runtime='OF'`,
     [cellId]
   )
   for (const row of activeBindings.rows as { team_id: string; bindings: unknown }[]) {
@@ -209,7 +238,10 @@ export async function collectRenderInputs(
           or (
             mig.source_cell_id=$1 and mig.state = any($3::text[])
             and mig.source_cleanup_state='retained'
-            and mig.source_retain_until is not null
+            and (
+              mig.source_retain_until is not null
+              or (mig.origin_kind='lost-cell-restore' and mig.source_retain_until is null)
+            )
           )
         )
       order by mig.team_id, mig.container_id`,
@@ -282,7 +314,13 @@ export async function collectRenderInputs(
          from plane_workers w join plane_versions v on v.worker_id=w.id and v.version_id=w.active_version_id
          cross join lateral jsonb_array_elements(case when jsonb_typeof(v.row->'bindings')='array'
            then v.row->'bindings' else '[]'::jsonb end) b
-         where w.cluster_id=$1 and w.runtime='OF' and w.status='ACTIVE' and b->>'type'='SECRETS_STORE'
+         where (
+             w.cluster_id=$1 or exists (
+               select 1 from plane_worker_moves m
+                where m.worker_id=w.id and m.target_cell_id=$1
+                  and m.state in ('PENDING','TARGET_APPLIED')
+             )
+           ) and w.runtime='OF' and w.status='ACTIVE' and b->>'type'='SECRETS_STORE'
        ) refs join plane_secrets_store s using (team_id,store_id,secret_name) order by s.team_id,s.store_id,s.secret_name`,
     [cellId]
   )
@@ -458,7 +496,13 @@ export async function collectRenderInputs(
            on v.worker_id=w.id and v.version_id=w.active_version_id
          cross join lateral jsonb_array_elements(case when jsonb_typeof(v.row->'containers')='array'
            then v.row->'containers' else '[]'::jsonb end) ctr
-        where w.cluster_id=$1 and w.runtime='OF'
+        where (
+             w.cluster_id=$1 or exists (
+               select 1 from plane_worker_moves m
+                where m.worker_id=w.id and m.target_cell_id=$1
+                  and m.state in ('PENDING','TARGET_APPLIED')
+             )
+           ) and w.runtime='OF'
        union
        select w.team_id, ni->>'credentialRef'
          from plane_workers w join plane_versions v
@@ -467,7 +511,13 @@ export async function collectRenderInputs(
            then v.row->'containers' else '[]'::jsonb end) ctr
          cross join lateral jsonb_array_elements(case when jsonb_typeof(ctr->'namedImages')='array'
            then ctr->'namedImages' else '[]'::jsonb end) ni
-        where w.cluster_id=$1 and w.runtime='OF'
+        where (
+             w.cluster_id=$1 or exists (
+               select 1 from plane_worker_moves m
+                where m.worker_id=w.id and m.target_cell_id=$1
+                  and m.state in ('PENDING','TARGET_APPLIED')
+             )
+           ) and w.runtime='OF'
        union
        select mig.team_id, d.spec->>'imageCredentialRef'
          from plane_container_migrations mig
@@ -480,7 +530,10 @@ export async function collectRenderInputs(
             or (
               mig.source_cell_id=$1 and mig.state = any($3::text[])
               and mig.source_cleanup_state='retained'
-              and mig.source_retain_until is not null
+              and (
+                mig.source_retain_until is not null
+                or (mig.origin_kind='lost-cell-restore' and mig.source_retain_until is null)
+              )
             )
           )
      )

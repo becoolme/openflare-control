@@ -40,6 +40,7 @@ export const AUDIT_ACTOR_KINDS = [
   'system',
   'deploy_hook',
   'r2_token',
+  'extension',
 ] as const
 export type AuditActorKind = (typeof AUDIT_ACTOR_KINDS)[number]
 export const AUDIT_OUTCOMES = ['success', 'denied', 'failed'] as const
@@ -220,7 +221,11 @@ export function resolveAuditActor(c: Context): AuditActor & { claimed?: boolean 
   const set = c.get('auditActor')
   if (set) return set
   const apiKey = c.get('apiKey')
-  if (apiKey?.id) return { kind: 'api_key', id: apiKey.id }
+  if (apiKey?.id) {
+    return apiKey.extensionId
+      ? { kind: 'extension', id: apiKey.extensionId }
+      : { kind: 'api_key', id: apiKey.id }
+  }
   const member = c.get('member') as { login?: string } | undefined
   if (member?.login) return { kind: 'member', id: member.login }
   const workerToken = c.get('workerToken') as { id?: string } | undefined
@@ -292,6 +297,7 @@ export async function recordAudit(
 /** Explicit names where the template-derived one would be vague. */
 const ACTION_OVERRIDES: Record<string, string> = {
   'POST /api/v1/cells/:cellId/token': 'cell.token.rotate',
+  'POST /api/v1/cells/:cellId/upgrade': 'cell.upgrade',
   'DELETE /api/v1/api-keys/:id': 'api_key.revoke',
   'POST /api/v1/cli-auth/requests/:id/approve': 'cli_auth.approve',
   'DELETE /api/v1/members/:login': 'member.revoke',
@@ -303,6 +309,7 @@ const ACTION_OVERRIDES: Record<string, string> = {
   'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/versions/:versionId/activate':
     'worker.activate',
   'POST /api/v1/cells/:cellId/workers': 'worker.create',
+  'PATCH /api/v1/workers/:workerId/labels': 'worker.labels.updated',
   'GET /api/v1/backups/:id/download': 'backup.download',
   'PUT /api/v1/system/settings': 'system.settings.update',
   'PUT /api/v1/backups/settings': 'backup.settings.set',
@@ -343,6 +350,10 @@ const ACTION_OVERRIDES: Record<string, string> = {
     'container.build.cancel',
   'POST /api/internal/image-builds/jobs/:buildId/complete': 'container.build.complete',
   'POST /api/internal/image-builds/jobs/:buildId/fail': 'container.build.fail',
+  'POST /api/internal/extensions/register': 'extension.register',
+  'DELETE /api/v1/system/extensions/:id': 'extension.deregister',
+  'POST /api/v1/system/extensions/:id/credentials': 'extension.credential.create',
+  'DELETE /api/v1/system/extensions/:id/credentials/:credentialId': 'extension.credential.revoke',
   'PUT /api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/binding':
     'container.git.bind',
   'DELETE /api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/binding':
@@ -365,6 +376,9 @@ const SKIPPED_MUTATIONS = new Set([
   'POST /api/v1/cells/:cellId/queues/:queueId/messages/ack',
   // The audit endpoints record their own events.
   'POST /api/v1/audit-events',
+  // Heartbeats are high-volume health plumbing. Registration, credential
+  // administration and denied heartbeat attempts remain audited.
+  'POST /api/internal/extensions/heartbeat',
   // Unauthenticated CLI registration: anyone may record a pending request,
   // and it grants nothing. The approval that uses it is audited.
   'POST /api/v1/cli-auth/requests',
@@ -538,9 +552,18 @@ async function failedCredentialActor(
   if (/^ofk_[0-9a-f]{48}$/.test(token)) {
     ;({
       rows: [found],
-    } = await pool.query('select id from plane_api_keys where token_hash=$1', [sha256(token)]))
-    if (found)
-      return { actor: { kind: 'api_key', id: String(found.id) }, reason: 'revoked_or_expired' }
+    } = await pool.query('select id, extension_id from plane_api_keys where token_hash=$1', [
+      sha256(token),
+    ]))
+    if (found) {
+      const extensionId = found.extension_id == null ? null : String(found.extension_id)
+      return {
+        actor: extensionId
+          ? { kind: 'extension', id: extensionId }
+          : { kind: 'api_key', id: String(found.id) },
+        reason: 'revoked_or_expired',
+      }
+    }
   } else if (/^ofp_[0-9a-f]{48}$/.test(token)) {
     ;({
       rows: [found],
@@ -704,7 +727,12 @@ async function recordFromMiddleware(
       ))
         return
     }
-    if (mutation && SKIPPED_MUTATIONS.has(key)) return
+    if (
+      mutation &&
+      SKIPPED_MUTATIONS.has(key) &&
+      !(key === 'POST /api/internal/extensions/heartbeat' && status >= 400)
+    )
+      return
     if (c.get('auditRecorded') && status < 400) return
   }
 

@@ -510,7 +510,9 @@ test('checkFreshInstallParity renders, snapshots, passes and always removes the 
   assert.ok(commands[0].startsWith('node /candidate/scripts/all-in-one-reconcile.mjs'))
   assert.ok(
     commands.some(
-      (c) => c.includes('--project-name up-fresh') && c.endsWith('run --rm --no-deps storage-init')
+      (c) =>
+        c.includes('--project-name up-fresh') &&
+        c.includes('run --rm --no-deps -e OPENFLARE_STORAGE_INIT_JOURNALD= storage-init')
     )
   )
   assert.ok(commands.some((c) => c.includes('up.yml --profile update config --format json')))

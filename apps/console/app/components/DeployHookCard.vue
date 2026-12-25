@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import { computed, onMounted, ref, watch } from 'vue'
 import {
   apiAppDeployHook,
@@ -46,7 +47,7 @@ const props = withDefaults(
 )
 const emit = defineEmits<{ triggered: [result: DeployHookResult] }>()
 
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const action = useAction()
 const { copy } = useCopy()
 
@@ -141,7 +142,7 @@ const createdSecretCurl = computed(() =>
     : ''
 )
 function fmtDate(iso: string | null): string {
-  return iso ? new Date(iso).toLocaleString(locale.value) : '—'
+  return iso ? formatDate(iso) : '—'
 }
 
 async function createSecretHook() {
@@ -199,7 +200,12 @@ async function revokeSecretHook(hookId: string) {
 
       <div>
         <UiSegmented
-          :aria-label="t('deployHook.buildLatest') + ' / ' + t('deployHook.buildCurrent')"
+          :aria-label="
+            t('deployHook.buildAria', {
+              latest: t('deployHook.buildLatest'),
+              current: t('deployHook.buildCurrent'),
+            })
+          "
         >
           <UiSegment :pressed="build === 'latest'" @click="build = 'latest'">
             {{ t('deployHook.buildLatest') }}

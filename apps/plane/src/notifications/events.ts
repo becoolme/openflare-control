@@ -64,6 +64,33 @@ export const NOTIFICATION_EVENTS = {
     emitted: true,
     description: 'A previously silent cell is reporting again.',
   },
+  'host.disk_full': {
+    scope: 'global',
+    severity: 'warning',
+    emitted: true,
+    description:
+      'A host filesystem stayed above the disk warning (default 85%) or critical (default 95%) usage threshold for 10 minutes.',
+  },
+  'host.disk_recovered': {
+    scope: 'global',
+    severity: 'info',
+    emitted: true,
+    description:
+      'A host filesystem that was above the disk_full or disk_critical threshold is back below it.',
+  },
+  'host.memory_low': {
+    scope: 'global',
+    severity: 'warning',
+    emitted: true,
+    description:
+      'A host stayed below the mem_low alert threshold of available memory (default 10% for 10 minutes).',
+  },
+  'host.memory_recovered': {
+    scope: 'global',
+    severity: 'info',
+    emitted: true,
+    description: 'A host that was low on memory is back above the mem_low threshold.',
+  },
   'quota.threshold': {
     scope: 'team',
     severity: 'warning',

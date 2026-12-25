@@ -11,11 +11,15 @@ import {
   watchEffect,
 } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import SettingsPage from '~/pages/settings.vue'
+import SettingsIntegrations from '~/components/SettingsIntegrations.vue'
 import GitConnections from '~/components/GitConnections.vue'
 import GitInstallations from '~/components/GitInstallations.vue'
 import { useAction } from '~/composables/useAction'
-import { ConsoleApiError, type GitConnectionInfo } from '~/composables/useConsoleApi'
+import {
+  ConsoleApiError,
+  type GitConnectionInfo,
+  type GitInstallationInfo,
+} from '~/composables/useConsoleApi'
 
 const mocks = vi.hoisted(() => ({
   ConsoleApiError: class ConsoleApiError extends Error {
@@ -60,6 +64,9 @@ vi.mock('~/composables/useConsoleApi', () => ({
   apiSwitchUpdateChannel: mocks.switchChannel,
 }))
 
+const route = reactive({ query: {} as Record<string, unknown> })
+const router = { replace: vi.fn() }
+
 const connection: GitConnectionInfo = {
   connectionId: 'gc0123456789abcdef01234567',
   provider: 'gitlab',
@@ -72,6 +79,19 @@ const connection: GitConnectionInfo = {
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-02T00:00:00.000Z',
   bindings: 0,
+}
+
+const installation: GitInstallationInfo = {
+  installationId: '12345',
+  appId: '777',
+  accountLogin: 'openflare-test',
+  accountType: 'Organization',
+  status: 'ACTIVE',
+  privateKeySecretRef: 'file:/run/secrets/github_app_private_key',
+  webhookSecretRef: 'env-file:GITHUB_WEBHOOK_SECRET_FILE',
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-02T00:00:00.000Z',
+  bindings: 2,
 }
 
 function status() {
@@ -96,7 +116,7 @@ function status() {
 }
 
 function mountPage(attach = false) {
-  return mount(defineComponent({ setup: () => () => h(SettingsPage) }), {
+  return mount(defineComponent({ setup: () => () => h(SettingsIntegrations) }), {
     ...(attach ? { attachTo: document.body } : {}),
     global: {
       components: {
@@ -114,6 +134,8 @@ function mountPage(attach = false) {
 }
 
 beforeEach(() => {
+  route.query = {}
+  router.replace.mockReset()
   for (const fn of Object.values(mocks)) if (vi.isMockFunction(fn)) fn.mockReset()
   mocks.gitConnections.mockResolvedValue({ connections: [connection] })
   mocks.gitConnection.mockResolvedValue({ connection })
@@ -135,8 +157,8 @@ beforeEach(() => {
     useToasts: () => ({ ok: vi.fn(), err: vi.fn() }),
     useState: <T>(_key: string, init: () => T) => ref(init()),
     useAction,
-    useRoute: () => ({ query: {} }),
-    useRouter: () => ({ replace: vi.fn() }),
+    useRoute: () => route,
+    useRouter: () => router,
     useUpdateAvailable: () => ({ latest: ref<string | null>(null) }),
     useConsoleAuth: () => ({
       updaterConfigured: ref<boolean | null>(true),
@@ -163,6 +185,24 @@ async function openEdit(page: ReturnType<typeof mountPage>) {
 }
 
 describe('settings git connection management', () => {
+  it('keeps the integrations section selected after consuming a GitHub callback marker', async () => {
+    route.query = { githubApp: 'created' }
+    mountPage()
+    await flushPromises()
+
+    expect(router.replace).toHaveBeenCalledWith({ query: { tab: 'integrations' } })
+  })
+
+  it('consumes a repeated GitHub callback marker through its first value', async () => {
+    route.query = { githubApp: ['created', 'ignored'], state: 'kept', tab: null }
+    mountPage()
+    await flushPromises()
+
+    expect(router.replace).toHaveBeenCalledWith({
+      query: { state: 'kept', tab: 'integrations' },
+    })
+  })
+
   it('creates a connection with a plane-generated webhook secret', async () => {
     mocks.createGitConnection.mockResolvedValue({ connection, webhookSecret: 'created-secret' })
     const page = mountPage()
@@ -307,6 +347,49 @@ describe('settings git connection management', () => {
     await flushPromises()
     expect(mocks.gitConnection).toHaveBeenCalledTimes(1)
     expect(page.get('section.git-connections').text()).toContain('Edit connection')
+  })
+
+  it('confirms installation suspension with the affected binding count', async () => {
+    mocks.gitInstallations.mockResolvedValue({ installations: [installation] })
+    const page = mountPage()
+    await flushPromises()
+
+    const section = page.get('section.git-installations')
+    await section
+      .findAll('button')
+      .find((button) => button.text() === 'Suspend')!
+      .trigger('click')
+    await flushPromises()
+
+    expect(mocks.putGitInstallation).not.toHaveBeenCalled()
+    expect(page.text()).toContain('Suspend installation for openflare-test?')
+    expect(page.text()).toContain('2 bound projects are affected.')
+    expect(page.text()).toContain('stops new automatic deployments')
+
+    const cancel = page.findAll('button').find((button) => button.text() === 'Cancel')!
+    await cancel.trigger('click')
+    await flushPromises()
+    expect(mocks.putGitInstallation).not.toHaveBeenCalled()
+
+    await section
+      .findAll('button')
+      .find((button) => button.text() === 'Suspend')!
+      .trigger('click')
+    await flushPromises()
+    await page
+      .findAll('button')
+      .find((button) => button.text() === 'Suspend installation')!
+      .trigger('click')
+    await flushPromises()
+
+    expect(mocks.putGitInstallation).toHaveBeenCalledWith('12345', {
+      appId: '777',
+      accountLogin: 'openflare-test',
+      accountType: 'Organization',
+      status: 'SUSPENDED',
+      privateKeySecretRef: 'file:/run/secrets/github_app_private_key',
+      webhookSecretRef: 'env-file:GITHUB_WEBHOOK_SECRET_FILE',
+    })
   })
 
   it('shows a GitHub-installations outage with retry instead of Not configured', async () => {

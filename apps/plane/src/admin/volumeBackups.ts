@@ -214,7 +214,9 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
          left join plane_volume_backup_policies p on p.volume_id=v.volume_id
         where v.purged_at is null
            or exists (select 1 from plane_volume_backups b
-                       where b.volume_id=v.volume_id and b.status='DONE' and b.deleted_at is null)
+                       where b.volume_id=v.volume_id and b.status='DONE' and b.deleted_at is null
+                         and b.object_key is not null and b.destination_id is not null
+                         and b.bytes is not null and b.sha256 is not null and b.finished_at is not null)
         order by v.team_id, c.name, v.name
         limit $1`,
       [VOLUME_BACKUP_LIST_LIMIT + 1]
@@ -243,7 +245,9 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
             deps,
             `select distinct on (volume_id) volume_id, finished_at from plane_volume_backups
               where volume_id = any($1::text[]) and status='DONE' and deleted_at is null
-              order by volume_id, created_at desc, id desc`,
+                and object_key is not null and destination_id is not null
+                and bytes is not null and sha256 is not null and finished_at is not null
+              order by volume_id, finished_at desc, created_at desc, id desc`,
             [volumeIds]
           )
     const doneByVolume = new Map(lastDone.map((r) => [String(r.volume_id), r.finished_at]))
@@ -256,11 +260,15 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
       `select distinct on (b.volume_id) b.*,
               (select d.finished_at from plane_volume_backups d
                 where d.volume_id=b.volume_id and d.status='DONE' and d.deleted_at is null
-                order by d.created_at desc, d.id desc limit 1) as last_done_finished_at
+                  and d.object_key is not null and d.destination_id is not null
+                  and d.bytes is not null and d.sha256 is not null and d.finished_at is not null
+                order by d.finished_at desc, d.created_at desc, d.id desc limit 1) as last_done_finished_at
          from plane_volume_backups b
         where not (b.volume_id = any($1::text[]))
           and exists (select 1 from plane_volume_backups d
-                       where d.volume_id=b.volume_id and d.status='DONE' and d.deleted_at is null)
+                       where d.volume_id=b.volume_id and d.status='DONE' and d.deleted_at is null
+                         and d.object_key is not null and d.destination_id is not null
+                         and d.bytes is not null and d.sha256 is not null and d.finished_at is not null)
         order by b.volume_id, b.created_at desc, b.id desc
         limit $2`,
       [volumeIds, VOLUME_BACKUP_LIST_LIMIT + 1]

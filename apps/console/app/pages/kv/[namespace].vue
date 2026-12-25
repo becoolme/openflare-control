@@ -1,8 +1,13 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
+import I18nText from '~/components/I18nText.vue'
+import ConfirmDeleteDialog from '~/components/ConfirmDeleteDialog.vue'
 import { usePendingPurges } from '~/composables/usePendingPurges'
 import { useI18n } from '~/composables/useI18n'
+import { useCopy } from '~/composables/useCopy'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
-import { paramText } from '~/utils/routeParam'
+import { paramText, queryText } from '~/utils/routeParam'
+import { statusLabel } from '~/utils/statusLabel'
 /** Real KV namespace detail: keys are listed/read/written/deleted through
  *  cell ops (KV_LIST/KV_GET/KV_PUT/KV_DELETE/KV_BULK_*). Ops execute on the
  *  cell — an op that is still PENDING after the wait was submitted and will
@@ -12,12 +17,13 @@ definePageMeta({
   nav: 'KV',
   crumbs: (r) => [{ label: 'storage', to: '/storage' }, { label: 'kv', to: '/kv' }, { label: paramText(r.params.namespace), dynamic: true }],
 })
-const { t } = useI18n()
+const { t, plural } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const nsId = computed(() => String((route.params as { namespace?: string }).namespace))
 const { activeCell } = useCellSelection()
 const toasts = useToasts()
+const { copy } = useCopy()
 /* one runner per operation kind: useAction drops a run while its own
  * previous run is pending, so a shared runner silently swallowed e.g. a
  * second delete while a write was in flight */
@@ -53,7 +59,7 @@ async function resolveNs() {
 watch([activeCell, nsId], () => void resolveNs(), { immediate: true })
 const createdAt = computed(() => {
   const at = ns.value?.createdAt ? new Date(ns.value.createdAt) : null
-  return at && !Number.isNaN(at.getTime()) ? at.toLocaleString() : null
+  return at && !Number.isNaN(at.getTime()) ? formatDate(at) : null
 })
 
 /* op runner: submit + poll, surface the real terminal state */
@@ -188,7 +194,7 @@ function formatMetadata(value: unknown) {
   return value === undefined || value === null ? null : JSON.stringify(value)
 }
 function formatExpiration(seconds?: number | null) {
-  return seconds ? new Date(seconds * 1000).toLocaleString() : '—'
+  return seconds ? formatDate(seconds * 1000) : '—'
 }
 
 /* selection + delete selected */
@@ -202,8 +208,7 @@ function toggleAll(on: boolean) {
 }
 const confirmSelected = ref(false)
 function keyCount(n: number, verb: 'written' | 'deleted') {
-  const key = `kvDetail.count.${verb}.${n === 1 ? 'one' : 'many'}`
-  return t(key, { count: n })
+  return plural(`kvDetail.count.${verb}`, n)
 }
 const BULK_LIMIT = 1000
 async function submitDeleteSelected() {
@@ -250,6 +255,7 @@ interface Viewing {
   expiresAtMs?: number
 }
 const viewing = ref<Viewing | null>(null)
+const viewerKey = computed(() => queryText(route.query.key))
 let viewSeq = 0
 function base64ToBytes(value: string) {
   const raw = atob(value)
@@ -285,7 +291,7 @@ async function viewKey(key: string) {
   }
   const result = op.result as { found?: boolean; value?: string; valueBase64?: string; metadata?: unknown; expiresAtMs?: number }
   if (result?.found === false) {
-    viewing.value = null
+    closeViewer()
     toasts.err(t('kvDetail.keyNoLongerExists', { key }))
     removeLocally([key])
     return
@@ -325,9 +331,25 @@ function editBlockReason(text: string | null, bytes: Uint8Array) {
     return t('kvDetail.editBlocked.roundTrip')
   return null
 }
+function viewerLocation(key: string) {
+  return { path: route.path, query: { ...route.query, key } }
+}
+function clearViewerQuery() {
+  if (!Object.hasOwn(route.query, 'key')) return
+  const { key: _key, ...query } = route.query
+  if (typeof router.replace === 'function') void router.replace({ path: route.path, query })
+}
 function closeViewer() {
   viewSeq++
   viewing.value = null
+  clearViewerQuery()
+}
+function onKeyLinkClick(event: MouseEvent, key: string) {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+    return
+  // Start immediately; the link still updates the URL for reload and sharing,
+  // and the route watcher skips the duplicate request.
+  void viewKey(key)
 }
 /** valid JSON objects/arrays render pretty-printed; copy keeps the raw text */
 const prettyJson = computed(() => {
@@ -339,13 +361,10 @@ const prettyJson = computed(() => {
     return null
   }
 })
-async function copyText(text: string, what: string) {
-  try {
-    await navigator.clipboard.writeText(text)
-    toasts.ok(t(what === 'value' ? 'kvDetail.valueCopied' : 'kvDetail.base64Copied'))
-  } catch {
-    toasts.err(t('common.copyFailed'))
-  }
+async function copyText(text: string, base64 = false) {
+  await copy(text, {
+    success: t(base64 ? 'kvDetail.base64Copied' : 'kvDetail.valueCopied'),
+  })
 }
 function downloadValue() {
   const v = viewing.value
@@ -606,12 +625,7 @@ async function submitDeleteKey() {
 /* namespace */
 async function copyId() {
   if (!ns.value) return
-  try {
-    await navigator.clipboard.writeText(ns.value.namespaceId)
-    toasts.ok(t('kvDetail.namespaceIdCopied'))
-  } catch {
-    toasts.err(t('common.copyFailed'))
-  }
+  await copy(ns.value.namespaceId, { success: t('kvDetail.namespaceIdCopied') })
 }
 const confirmNsDelete = ref(false)
 const purges = usePendingPurges('kv')
@@ -659,11 +673,11 @@ function toggleOps(event: Event) {
   if (opsOpen.value) void loadOps()
 }
 
-/* dialogs bound to the previous namespace/cell must not act on the new one */
+/* dialogs bound to the previous namespace/cell must not act on the new one;
+ * the viewer's ?key= watcher below also closes its dialog and query. */
 watch([activeCell, nsId], () => {
   recentOps.value = []
   if (opsOpen.value) void loadOps()
-  closeViewer()
   editorOpen.value = false
   bulkMode.value = null
   confirmBulkDelete.value = false
@@ -672,6 +686,28 @@ watch([activeCell, nsId], () => {
   confirmSelected.value = false
   confirmNsDelete.value = false
 })
+/* The open key lives in `?key=` so it can be shared and reloaded. */
+watch(
+  [activeCell, nsId, viewerKey],
+  ([cell, namespace, key], previous) => {
+    const hadCell = Boolean(previous?.[0])
+    const contextChanged =
+      Boolean(previous) && hadCell && (previous[0] !== cell || previous[1] !== namespace)
+    if (contextChanged) {
+      if (viewing.value) closeViewer()
+      else clearViewerQuery()
+      return
+    }
+    if (!key) {
+      if (viewing.value) closeViewer()
+      return
+    }
+    if (!cell) return
+    if (viewing.value?.key === key) return
+    void viewKey(key)
+  },
+  { immediate: true }
+)
 </script>
 
 <template><div class="wrap pg-kv" style="display: flex; flex-direction: column; gap: 18px">
@@ -693,7 +729,7 @@ watch([activeCell, nsId], () => {
         </p>
       </div>
       <div style="display: flex; gap: 8px; flex-wrap: wrap">
-        <UiButton :disabled="!ns" @click="confirmNsDelete = true"><UiIcon name="trash" :size="13" />{{ t('kv.delete') }}</UiButton>
+        <UiButton variant="danger" :disabled="!ns" @click="confirmNsDelete = true"><UiIcon name="trash" :size="13" />{{ t('kv.delete') }}</UiButton>
         <UiButton :disabled="!ns" @click="openBulk('write')">{{ t('kvDetail.bulkWrite') }}</UiButton>
         <UiButton :disabled="!ns" @click="openBulk('delete')">{{ t('kvDetail.bulkDelete') }}</UiButton>
         <UiButton variant="primary" :disabled="!ns" @click="openAdd"><UiIcon name="plus" />{{ t('kvDetail.addKey') }}</UiButton>
@@ -737,7 +773,7 @@ watch([activeCell, nsId], () => {
           </template>
           <tr v-for="k in keys" :key="k.name">
             <td><input type="checkbox" :aria-label="t('kvDetail.selectKey', { key: k.name })" :checked="selected.includes(k.name)" @change="toggleKey(k.name, ($event.target as HTMLInputElement).checked)" /></td>
-            <td class="kv-key-cell"><a href="#" class="row-link" @click.prevent="viewKey(k.name)">{{ k.name }}</a></td>
+            <td class="kv-key-cell"><NuxtLink class="row-link" :to="viewerLocation(k.name)" @click="onKeyLinkClick($event, k.name)">{{ k.name }}</NuxtLink></td>
             <td><span v-if="formatMetadata(k.metadata)" class="mt" :title="formatMetadata(k.metadata)!">{{ formatMetadata(k.metadata) }}</span><span v-else class="dim">—</span></td>
             <td class="sm">{{ formatExpiration(k.expiration) }}</td>
             <td style="text-align: right">
@@ -767,9 +803,13 @@ watch([activeCell, nsId], () => {
           <thead><tr><th>{{ t('kvDetail.table.operation') }}</th><th>{{ t('common.status') }}</th><th>{{ t('kvDetail.table.submitted') }}</th><th>{{ t('kvDetail.table.error') }}</th></tr></thead>
           <tbody>
             <tr v-for="o in recentOps" :key="o.id">
-              <td class="mono sm">{{ o.kind }}</td>
-              <td class="sm" :style="{ color: o.status === 'DONE' ? 'var(--ok)' : o.status === 'PENDING' ? 'var(--t2)' : 'var(--err)' }">{{ o.status }}</td>
-              <td class="sm">{{ new Date(o.createdAt).toLocaleString() }}</td>
+              <td class="sm">{{ statusLabel('operationKind', o.kind).label }}</td>
+              <td>
+                <UiBadge :tone="statusLabel('operation', o.status).tone" dot>{{
+                  statusLabel('operation', o.status).label
+                }}</UiBadge>
+              </td>
+              <td class="sm">{{ formatDate(o.createdAt) }}</td>
               <td class="sm" style="overflow-wrap: anywhere">{{ o.error ?? '—' }}</td>
             </tr>
           </tbody>
@@ -786,23 +826,29 @@ watch([activeCell, nsId], () => {
         <p v-else-if="viewing.state === 'error'" style="margin: 0; color: var(--err)">{{ viewing.error }}</p>
         <template v-else>
           <p v-if="viewing.text !== null && viewing.editBlocked" class="dlg-hint" role="note" style="margin: 0; color: var(--warn)">{{ viewing.editBlocked }}</p>
-          <p v-if="viewing.text === null" class="dlg-hint" style="margin: 0">{{ t('kvDetail.viewer.binaryBefore') }} <UiNum :value="viewing.bytes?.length" kind="bytes" /> {{ t('kvDetail.viewer.binaryAfter') }}</p>
+          <p v-if="viewing.text === null" class="dlg-hint" style="margin: 0">
+            <I18nText keypath="kvDetail.viewer.binary">
+              <template #size
+                ><UiNum :value="viewing.bytes?.length" kind="bytes"
+              /></template>
+            </I18nText>
+          </p>
           <template v-else>
             <p v-if="prettyJson" class="dlg-hint" style="margin: 0">{{ t('kvDetail.viewer.jsonFormatted') }}</p>
             <pre class="dlg-pre mono" :aria-label="t('kvDetail.viewer.valueAria')">{{ prettyJson ?? viewing.text }}</pre>
           </template>
           <dl class="dlg-meta">
             <dt>{{ t('kvDetail.viewer.size') }}</dt><dd><UiNum :value="viewing.bytes?.length" kind="bytes" /></dd>
-            <dt>{{ t('kvDetail.viewer.expires') }}</dt><dd>{{ viewing.expiresAtMs ? new Date(viewing.expiresAtMs).toLocaleString() : t('kvDetail.viewer.never') }}</dd>
+            <dt>{{ t('kvDetail.viewer.expires') }}</dt><dd>{{ viewing.expiresAtMs ? formatDate(viewing.expiresAtMs) : t('kvDetail.viewer.never') }}</dd>
             <template v-if="viewing.hasMetadata"><dt>{{ t('kvDetail.viewer.metadata') }}</dt><dd><pre class="mono" style="margin: 0; white-space: pre-wrap">{{ JSON.stringify(viewing.metadata, null, 2) }}</pre></dd></template>
           </dl>
         </template>
         <div class="dlg-acts" style="flex-wrap: wrap">
           <UiButton v-if="viewing.state === 'stalled' || viewing.state === 'error'" variant="secondary" @click="viewKey(viewing.key)">{{ t('common.retry') }}</UiButton>
           <template v-if="viewing.state === 'ready'">
-            <UiButton v-if="viewing.text !== null" variant="secondary" @click="copyText(viewing.text!, 'value')"><UiIcon name="copy" :size="13" />{{ t('kvDetail.viewer.copyValue') }}</UiButton>
+            <UiButton v-if="viewing.text !== null" variant="secondary" @click="copyText(viewing.text!)"><UiIcon name="copy" :size="13" />{{ t('kvDetail.viewer.copyValue') }}</UiButton>
             <template v-else>
-              <UiButton variant="secondary" @click="copyText(viewing.base64!, 'base64 value')"><UiIcon name="copy" :size="13" />{{ t('kvDetail.viewer.copyBase64') }}</UiButton>
+              <UiButton variant="secondary" @click="copyText(viewing.base64!, true)"><UiIcon name="copy" :size="13" />{{ t('kvDetail.viewer.copyBase64') }}</UiButton>
               <UiButton variant="secondary" @click="downloadValue"><UiIcon name="download" :size="13" />{{ t('common.download') }}</UiButton>
             </template>
             <UiButton v-if="viewing.text !== null" variant="secondary" :disabled="!!viewing.editBlocked" :title="viewing.editBlocked ?? undefined" @click="openEdit">{{ t('common.edit') }}</UiButton>
@@ -830,12 +876,12 @@ watch([activeCell, nsId], () => {
           :aria-label="t('kvDetail.bulk.confirmLabel')"
           style="font-size: 12.5px"
         >
-          {{ t(bulkDeleteCount === 1 ? 'kvDetail.bulk.confirmOne' : 'kvDetail.bulk.confirmMany', { count: bulkDeleteCount }) }}
+          {{ plural('kvDetail.bulk.confirm', bulkDeleteCount) }}
         </div>
         <div class="dlg-acts">
           <template v-if="confirmBulkDelete && bulkMode === 'delete'">
             <UiButton variant="secondary" type="button" :disabled="bulkAction.pending.value" @click="confirmBulkDelete = false">{{ t('common.back') }}</UiButton>
-            <UiButton type="submit" variant="primary" style="background: var(--err)" :disabled="bulkAction.pending.value">{{ t('kvDetail.bulk.confirmDelete') }}</UiButton>
+            <UiButton type="submit" variant="danger" :disabled="bulkAction.pending.value">{{ t('kvDetail.bulk.confirmDelete') }}</UiButton>
           </template>
           <template v-else>
             <UiButton variant="secondary" type="button" :disabled="bulkAction.pending.value" @click="closeBulk">{{ t('common.cancel') }}</UiButton>
@@ -873,35 +919,36 @@ watch([activeCell, nsId], () => {
         <p class="muted" style="font-size: 13px; margin: 0">{{ t('kvDetail.deleteKey.body') }}</p>
         <div class="dlg-acts">
           <UiButton variant="secondary" :disabled="deleteAction.pending.value" @click="!deleteAction.pending.value && (confirmKey = null)">{{ t('common.cancel') }}</UiButton>
-          <UiButton variant="primary" style="background: var(--err)" :disabled="deleteAction.pending.value" @click="submitDeleteKey">{{ t('common.delete') }}</UiButton>
+          <UiButton variant="danger" :disabled="deleteAction.pending.value" @click="submitDeleteKey">{{ t('common.delete') }}</UiButton>
         </div>
       </div>
     </UiDialog>
 
     <!-- delete selected confirm -->
     <UiDialog :open="confirmSelected" width="400px" alert :static="bulkAction.pending.value" @close="!bulkAction.pending.value && (confirmSelected = false)">
-      <template #title>{{ t(selected.length === 1 ? 'kvDetail.deleteSelected.titleOne' : 'kvDetail.deleteSelected.titleMany', { count: selected.length }) }}</template>
+      <template #title>{{ plural('kvDetail.deleteSelected.title', selected.length) }}</template>
       <div class="dlg-body">
         <p class="muted" style="font-size: 13px; margin: 0">{{ t('kvDetail.deleteSelected.body') }}</p>
         <div class="dlg-acts">
           <UiButton variant="secondary" :disabled="bulkAction.pending.value" @click="!bulkAction.pending.value && (confirmSelected = false)">{{ t('common.cancel') }}</UiButton>
-          <UiButton variant="primary" style="background: var(--err)" :disabled="bulkAction.pending.value" @click="submitDeleteSelected">{{ t('kvDetail.deleteSelected.confirm') }}</UiButton>
+          <UiButton variant="danger" :disabled="bulkAction.pending.value" @click="submitDeleteSelected">{{ t('kvDetail.deleteSelected.confirm') }}</UiButton>
         </div>
       </div>
     </UiDialog>
 
     <!-- delete namespace confirm -->
-    <UiDialog :open="confirmNsDelete" width="400px" alert :static="nsDeleteAction.pending.value" @close="!nsDeleteAction.pending.value && (confirmNsDelete = false)">
-      <template #title>{{ t('kv.deleteTitle', { name: ns?.title ?? nsId }) }}</template>
-      <div class="dlg-body">
-        <p class="muted" style="font-size: 13px; margin: 0">{{ t('kvDetail.deleteNamespace.body') }}</p>
-        <p v-if="nsDeleteAction.error.value" style="color: var(--err); font-size: 12.5px; margin: 0">{{ nsDeleteAction.error.value }}</p>
-        <div class="dlg-acts">
-          <UiButton variant="secondary" :disabled="nsDeleteAction.pending.value" @click="!nsDeleteAction.pending.value && (confirmNsDelete = false)">{{ t('common.cancel') }}</UiButton>
-          <UiButton variant="primary" style="background: var(--err)" :disabled="nsDeleteAction.pending.value" @click="submitNsDelete">{{ t('kv.delete') }}</UiButton>
-        </div>
-      </div>
-    </UiDialog>
+    <ConfirmDeleteDialog
+      :open="confirmNsDelete"
+      :name="ns?.title ?? nsId"
+      :title="t('kv.deleteTitle', { name: ns?.title ?? nsId })"
+      :body="t('kvDetail.deleteNamespace.body')"
+      :confirm-label="t('kv.delete')"
+      :pending="nsDeleteAction.pending.value"
+      :error="nsDeleteAction.error.value"
+      width="400px"
+      @close="confirmNsDelete = false"
+      @confirm="submitNsDelete"
+    />
     </template>
   </div></template>
 

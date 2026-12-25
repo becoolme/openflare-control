@@ -148,6 +148,12 @@ export const OF_CELL_CAPABILITY_KEYS = [
   'containerExec',
   /** `CONTAINER_VOLUME_RESTORE` staged prepare/apply ops execute on this cell. */
   'containerVolumeRestore',
+  /** `CONTAINER_MIGRATION_PREPARE` ops execute on this cell: it pre-pulls the
+   * frozen image digest, generates the ephemeral migration age recipient and
+   * reports target-volume evidence. Without it a cross-cell container
+   * migration targeting the cell would freeze the container and never get an
+   * answer, so creation is refused up front. */
+  'containerMigrationPrepare',
   /** `StandaloneContainerDesired.stopped` is understood: the runner
    * converges stopped containers to zero instances without removing them
    * from desired state. Reported with `standaloneContainers`; an older
@@ -177,6 +183,9 @@ export const OF_CELL_CAPABILITY_KEYS = [
   /** `DO_EXPORT` cell ops rebuild one Durable Object's SQLite database from
    * cold storage and upload it as a transfer artifact. */
   'doExport',
+  /** The node runs the opt-in updater container and accepts `NODE_UPGRADE`
+   * cell ops. Absent ⇒ the plane refuses to enqueue a node upgrade. */
+  'nodeUpdater',
 ] as const
 
 /** Body of the non-boolean `standaloneContainersPublicTcp` capability: the
@@ -204,13 +213,80 @@ const publicTcpCapabilitySchema = z
   .strip()
   .refine((v) => v.portRange[0] <= v.portRange[1], { message: 'portRange start > end' })
 
+/** Non-boolean `storageDomain` capability: an opaque fingerprint of the shared
+ * object store + Kvrocks a cell runs against (becoolme/openflare#1383). Two
+ * cells reporting the same value share storage, so stateful workers can move
+ * between them. Absent ⇒ the cell uses local storage and shares no domain.
+ * Lowercase hex, 16–64 chars (a full or truncated sha256); no credentials. */
+const storageDomainCapabilitySchema = z.string().regex(/^[0-9a-f]{16,64}$/)
+
+/** Non-boolean `doPlacementStore` capability: an opaque fingerprint of the
+ * object store a cell uses as its Durable Object placement authority, plus the
+ * durability mechanisms it runs there. The fingerprint is derived from
+ * non-secret store coordinates (bucket/prefix for object stores), never from
+ * credentials. Equal non-null fingerprints mean two cells can fence and take
+ * over each other's placement leases. Absent ⇒ local placement, which no
+ * other cell can take over. Unknown nested fields are stripped for forward
+ * compatibility while the three contract fields stay strictly typed. */
+export interface OfDoPlacementStoreCapability {
+  readonly fingerprint: string
+  readonly snapshotsEnabled: boolean
+  readonly walEnabled: boolean
+}
+
+const doPlacementStoreCapabilitySchema = z
+  .object({
+    fingerprint: z.string().regex(/^[0-9a-f]{16,64}$/),
+    snapshotsEnabled: z.boolean(),
+    walEnabled: z.boolean(),
+  })
+  .strip()
+
 export type OfCellCapabilityKey = (typeof OF_CELL_CAPABILITY_KEYS)[number]
+
+/** Release-tag vocabulary shared with the updater: stable `vMAJOR.MINOR.PATCH`
+ * plus opt-in `-rc.N` release candidates. */
+export const OF_CELL_TRAIN_VERSION_PATTERN =
+  /^v(0|[1-9]\d{0,9})\.(0|[1-9]\d{0,9})\.(0|[1-9]\d{0,9})(?:-rc\.(0|[1-9]\d{0,9}))?$/
+
+export function isOfCellTrainVersion(value: unknown): value is string {
+  return (
+    typeof value === 'string' && value.length <= 64 && OF_CELL_TRAIN_VERSION_PATTERN.test(value)
+  )
+}
 
 /** `cron` / `assets` predate the optional bits and stay mandatory on the wire. */
 export type OfCellCapabilities = Record<'cron' | 'assets', boolean> &
   Partial<Record<Exclude<OfCellCapabilityKey, 'cron' | 'assets'>, boolean>> & {
     readonly standaloneContainersPublicTcp?: OfPublicTcpCapability
+    /** Release train the cell node runs, as self-reported by the node
+     * updater (a desired-state ACK never writes or clears it). Used for skew
+     * visibility and placement gating. */
+    readonly trainVersion?: string
+    readonly storageDomain?: string
+    readonly doPlacementStore?: OfDoPlacementStoreCapability
   }
+
+/** The storage-domain fingerprint a cell reports, or null (local storage /
+ * malformed). Equal non-null values mean the two cells share storage. */
+export function storageDomainOf(raw: unknown): string | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const parsed = storageDomainCapabilitySchema.safeParse(
+    (raw as Record<string, unknown>).storageDomain
+  )
+  return parsed.success ? parsed.data : null
+}
+
+/** The Durable Object placement-store descriptor a cell reports, or null
+ * (local placement / malformed). Equal non-null fingerprints identify cells
+ * that share the same placement authority. */
+export function doPlacementStoreOf(raw: unknown): OfDoPlacementStoreCapability | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const parsed = doPlacementStoreCapabilitySchema.safeParse(
+    (raw as Record<string, unknown>).doPlacementStore
+  )
+  return parsed.success ? parsed.data : null
+}
 
 /** The public TCP pool a cell reports, or null (unsupported / malformed). */
 export function publicTcpCapabilityOf(raw: unknown): OfPublicTcpCapability | null {
@@ -235,6 +311,11 @@ export function normalizeOfCellCapabilities(raw: unknown): OfCellCapabilities | 
   for (const key of OF_CELL_CAPABILITY_KEYS) out[key] = obj[key] === true
   const publicTcp = publicTcpCapabilityOf(obj)
   if (publicTcp) out.standaloneContainersPublicTcp = publicTcp
+  if (isOfCellTrainVersion(obj.trainVersion)) out.trainVersion = obj.trainVersion
+  const storageDomain = storageDomainOf(obj)
+  if (storageDomain) out.storageDomain = storageDomain
+  const doPlacementStore = doPlacementStoreOf(obj)
+  if (doPlacementStore) out.doPlacementStore = doPlacementStore
   return out as OfCellCapabilities
 }
 
@@ -252,7 +333,12 @@ export const ofCellCapabilitiesSchema = z
     ) as Record<'cron' | 'assets', z.ZodBoolean> &
       Record<Exclude<OfCellCapabilityKey, 'cron' | 'assets'>, z.ZodOptional<z.ZodBoolean>>
   )
-  .extend({ standaloneContainersPublicTcp: publicTcpCapabilitySchema.optional() })
+  .extend({
+    standaloneContainersPublicTcp: publicTcpCapabilitySchema.optional(),
+    trainVersion: z.string().regex(OF_CELL_TRAIN_VERSION_PATTERN).optional(),
+    storageDomain: storageDomainCapabilitySchema.optional(),
+    doPlacementStore: doPlacementStoreCapabilitySchema.optional(),
+  })
   .strip()
 
 export interface OfCapabilityNeeds {

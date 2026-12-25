@@ -16,8 +16,11 @@ vi.stubGlobal('onBeforeUnmount', onBeforeUnmount)
 
 const api = vi.fn()
 const push = vi.fn()
+const toastOk = vi.fn()
+const toastErr = vi.fn()
 const route = reactive({ path: '/observability/logs', query: {}, fullPath: '/observability/logs' })
 vi.stubGlobal('consoleApi', api)
+vi.stubGlobal('useToasts', () => ({ ok: toastOk, err: toastErr }))
 vi.stubGlobal('useRoute', () => route)
 vi.stubGlobal('useRouter', () => ({
   push,
@@ -174,7 +177,7 @@ describe('observability logs URL state', () => {
     expect(text).toContain('GET')
     expect(text).toContain('/checkout')
     expect(text).toContain('502')
-    expect(text).toContain('42ms')
+    expect(text).toContain('42 ms')
     expect(text).toContain('203.0.113.9')
     expect(text).toContain('DE · Berlin')
     expect(text).toContain('AS64500')
@@ -315,6 +318,7 @@ describe('observability logs URL state', () => {
   })
 
   it('localizes a request body copy failure in the active locale', async () => {
+    toastErr.mockReset()
     useI18n().setLocale('zh-CN')
     try {
       const drawer = await mountDrawer({
@@ -338,8 +342,10 @@ describe('observability logs URL state', () => {
         )!.trigger('click')
         await flush()
         expect(writeText).toHaveBeenCalled()
-        expect(drawer.text()).toContain(translate('zh-CN', 'logsExplorer.requestBody.copyFailed'))
-        expect(drawer.text()).not.toContain('Copy failed')
+        expect(toastErr).toHaveBeenCalledWith(translate('zh-CN', 'common.copyFailed'))
+        expect(String(toastErr.mock.calls[0]![0])).not.toContain('Copy failed')
+        expect(drawer.text()).toContain(translate('zh-CN', 'logsExplorer.requestBody.copyBody'))
+        expect(drawer.text()).not.toContain(translate('zh-CN', 'common.copied'))
       } finally {
         if (clipboard) Object.defineProperty(window.navigator, 'clipboard', clipboard)
         else Reflect.deleteProperty(window.navigator, 'clipboard')
@@ -353,7 +359,7 @@ describe('observability logs URL state', () => {
     const cases = [
       [
         { captured: false, reason: 'disabled' },
-        'Request body capture is disabled for this worker.',
+        'Request body capture is disabled for this Worker.',
       ],
       [
         { captured: false, reason: 'too_large', size: 99999 },
@@ -1181,26 +1187,133 @@ describe('observability logs loading states', () => {
   })
 })
 
-describe('observability logs narrow filter grid', () => {
-  it('spans the where clause across two columns only at 420px and wider', async () => {
+describe('observability logs structured filters', () => {
+  beforeEach(() => {
     route.query = {}
     api.mockReset()
+    push.mockReset().mockResolvedValue(undefined)
     api.mockImplementation((path: string) => {
       if (path.includes('/logs/stats')) return Promise.resolve({ buckets: [] })
-      if (path.includes('/fields')) return Promise.resolve({ fields: [] })
-      return Promise.resolve({ logs: [], nextCursor: null })
+      if (path.includes('/fields')) return Promise.resolve({ fields: ['cacheStatus'] })
+      if (path.includes('/observability/logs'))
+        return Promise.resolve({ logs: [], nextCursor: null })
+      return Promise.resolve({ invocations: [], nextCursor: null })
     })
+  })
+
+  it('reads and writes the structured path filter', async () => {
+    route.query = { level: 'error', path: '/api/items', status: '5xx' }
     const wrapper = mountExplorer()
     await flush()
-    const where = wrapper.get('input.logs-where')
-    expect(where.attributes('style')).toBeUndefined()
+    const logCall = calls('/observability/logs?')[0]!
+    const query = new URLSearchParams(logCall.split('?')[1])
+    expect(query.get('level')).toBe('error')
+    expect(query.get('path')).toBe('/api/items')
+    expect(query.get('status')).toBe('5xx')
+
+    await wrapper.get('input[aria-label="Path"]').setValue('/checkout')
+    await wrapper.get('form').trigger('submit.prevent')
+    await flush()
+    const target = push.mock.calls.at(-1)?.[0] as { query: Record<string, unknown> }
+    expect(target.query.path).toBe('/checkout')
+    expect(target.query.level).toBe('error')
+    expect(target.query.status).toBe('5xx')
+
+    await wrapper.get('input[aria-label="Path"]').setValue('')
+    await wrapper.get('form').trigger('submit.prevent')
+    await flush()
+    const cleared = push.mock.calls.at(-1)?.[0] as { query: Record<string, unknown> }
+    expect(cleared.query.path).toBeUndefined()
+  })
+
+  it('localizes the level options instead of showing raw protocol values', async () => {
+    const wrapper = mountExplorer()
+    await flush()
+    useI18n().setLocale('zh-CN')
+    await flush()
+    try {
+      const options = wrapper
+        .get(`select[aria-label="${translate('zh-CN', 'logsExplorer.level')}"]`)
+        .findAll('option')
+      expect(options.map((option) => option.text())).toContain(
+        translate('zh-CN', 'common.logLevel.error')
+      )
+      expect(options.map((option) => option.text())).not.toContain('error')
+    } finally {
+      useI18n().setLocale('en')
+    }
+  })
+
+  it('keeps the where clause in a collapsed advanced section that opens from the field picker', async () => {
+    const wrapper = mountExplorer()
+    await flush()
+    const advanced = wrapper.get('details.logs-advanced')
+    expect(advanced.attributes('open')).toBeUndefined()
+    expect(advanced.get('summary').text()).toBe('Advanced')
+    expect(advanced.find('input.logs-where').exists()).toBe(true)
+
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'fields.cacheStatus')!
+      .trigger('click')
+    expect((advanced.element as HTMLDetailsElement).open).toBe(true)
+    expect((advanced.get('input.logs-where').element as HTMLInputElement).value).toBe(
+      'fields.cacheStatus = '
+    )
+  })
+
+  it('opens the advanced section immediately for a deep-linked where clause', async () => {
+    route.query = { where: 'outcome = exceededCpu' }
+    const wrapper = mountExplorer()
+    await flush()
+    expect(wrapper.get('details.logs-advanced').attributes('open')).toBeDefined()
+    expect((wrapper.get('input.logs-where').element as HTMLInputElement).value).toBe(
+      'outcome = exceededCpu'
+    )
+  })
+
+  it('spans the advanced filter section across the whole filter grid', () => {
     const source = readFileSync(
       join(process.cwd(), 'app/components/observability/LogsExplorer.vue'),
       'utf8'
     )
-    expect(source).not.toMatch(/style="grid-column: span 2"/)
-    expect(source).toMatch(
-      /@media \(min-width: 420px\) \{\s*\.logs-where \{\s*grid-column: span 2;/
+    expect(source).toContain('class="logs-advanced"')
+    expect(source).toMatch(/\.logs-advanced \{\s*grid-column: 1 \/ -1;/)
+  })
+})
+
+describe('observability logs client IP hint', () => {
+  beforeEach(() => {
+    route.query = { view: 'events' }
+    activeTeam.value = 'team-1'
+    api.mockReset()
+    api.mockImplementation((path: string) => {
+      if (path.includes('/logs/stats')) return Promise.resolve({ buckets: [] })
+      if (path.includes('/fields')) return Promise.resolve({ fields: [] })
+      return Promise.resolve({ logs: [], cursor: null })
+    })
+  })
+
+  it('keeps the cell configuration syntax out of the member tip and behind admin details', async () => {
+    const member = mountExplorer()
+    await flush()
+    const tip = member.get('[data-operator-setup]')
+    expect(tip.text()).toContain(
+      'IP and country are available only when this installation enables client IP capture.'
     )
+    expect(tip.get('[data-operator-docs-link]').attributes('href')).toBe(
+      'https://docs.openflare.app/guides/console-setup/#logs-client-ip'
+    )
+    expect(tip.text()).not.toContain('[ingress.clientIp]')
+    expect(tip.find('[data-operator-admin-details]').exists()).toBe(false)
+    member.unmount()
+
+    vi.stubGlobal('useConsoleAuth', () => ({
+      principal: ref({ kind: 'admin', login: 'admin' }),
+      legacyBasicAuth: ref(false),
+    }))
+    const admin = mountExplorer()
+    await flush()
+    expect(admin.get('[data-operator-admin-details]').text()).toContain('[ingress.clientIp]')
   })
 })

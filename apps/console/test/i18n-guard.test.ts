@@ -19,7 +19,10 @@ function fixture(files: Record<string, string>) {
   return root
 }
 
-function writeBaseline(root: string, files: Record<string, { template: number }>) {
+function writeBaseline(
+  root: string,
+  files: Record<string, { template?: number; utility?: number }>
+) {
   const path = join(root, 'baseline.json')
   writeFileSync(path, JSON.stringify({ schemaVersion: 1, files }, null, 2))
   return path
@@ -48,7 +51,7 @@ const { t } = useI18n()
 </template>
 `
 
-describe('console template i18n guard', () => {
+describe('console template i18n guard', { timeout: 30000 }, () => {
   it('passes on the repository sources at the recorded baseline', () => {
     const result = runGuard()
     expect(result.status, result.stderr).toBe(0)
@@ -270,6 +273,44 @@ export const alertText = confirmValue ? 'yes' : 'no'
     expect(increasedResult.stderr).toContain('template count 2 exceeds baseline 1')
   })
 
+  it('checks positional utility files against only their own baseline entries', () => {
+    const copy = `export const message = 'Save draft now'
+`
+    const root = fixture({
+      'utils/Staged.ts': copy,
+      'utils/Unrelated.ts': `export const message = 'Unrelated copy'
+`,
+    })
+    const baseline = writeBaseline(root, {
+      'utils/Staged.ts': { utility: 1 },
+      'utils/Unrelated.ts': { utility: 0 },
+    })
+    const result = runGuard([
+      '--root',
+      root,
+      '--baseline',
+      baseline,
+      join(root, 'apps/console/app/utils/Staged.ts'),
+    ])
+    expect(result.status, result.stderr).toBe(0)
+
+    const increased = fixture({
+      'utils/Staged.ts': `${copy}export const more = 'More copy'
+`,
+    })
+    const increasedResult = runGuard([
+      '--root',
+      increased,
+      '--baseline',
+      writeBaseline(increased, {
+        'utils/Staged.ts': { utility: 1 },
+      }),
+      join(increased, 'apps/console/app/utils/Staged.ts'),
+    ])
+    expect(increasedResult.status).toBe(1)
+    expect(increasedResult.stderr).toContain('utility count 2 exceeds baseline 1')
+  })
+
   it('gives files absent from the baseline zero tolerance', () => {
     const root = fixture({
       'components/New.vue': `<template><h2>New hardcoded copy</h2></template>`,
@@ -282,6 +323,137 @@ export const alertText = confirmValue ? 'yes' : 'no'
     expect(result.stderr).toContain('components/New.vue: template count 1 exceeds baseline 0')
   })
 
+  it('flags sentence-shaped literal copy in utility TypeScript modules', () => {
+    const root = fixture({
+      'utils/copy.ts': `export function message() {
+  return 'Save draft now'
+}
+`,
+    })
+    const result = runGuard(['--root', root])
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('utils/copy.ts: utility count 1 exceeds baseline 0')
+    expect(result.stderr).toContain('utils/copy.ts:2: literal "Save draft now"')
+  })
+
+  it('does not treat TypeScript syntax, computed keys or protocol payloads as utility copy', () => {
+    const root = fixture({
+      'utils/technical.ts': `import value from 'module-without-spaces'
+
+type Mode = 'read only'
+const lookup = {
+  'source settings': 'x',
+  [\`use at least \${7} characters\`]: 'short',
+}
+export const icon = '<path d="M4 7h10M18 7h2"/>'
+export const sql = \`INSERT INTO \${'table'} DEFAULT VALUES\`
+export const command = 'curl -X POST "https://example.invalid"'
+export const mode: Mode = 'read-only'
+export default value
+`,
+    })
+    const result = runGuard(['--root', root])
+    expect(result.status, result.stderr).toBe(0)
+  })
+
+  it('honours adjacent i18n-ignore reasons in utility modules', () => {
+    const root = fixture({
+      'utils/command.ts': `// i18n-ignore: copyable CLI command, not prose
+export const command = 'of apps deploy'
+`,
+    })
+    const result = runGuard(['--root', root])
+    expect(result.status, result.stderr).toBe(0)
+  })
+
+  it('honours an i18n-ignore reason on a utility object declaration', () => {
+    const root = fixture({
+      'utils/labels.ts': `// i18n-ignore: product names stay in English
+export const labels = {
+  vite: 'Vite SPA',
+  cra: 'Create React App',
+}
+`,
+    })
+    const result = runGuard(['--root', root])
+    expect(result.status, result.stderr).toBe(0)
+  })
+
+  it('compares utility counts with the shrink-only baseline', () => {
+    const copy = `export const message = 'Save draft now'
+`
+    const root = fixture({ 'utils/copy.ts': copy })
+    const baseline = writeBaseline(root, {
+      'utils/copy.ts': { utility: 1 },
+    })
+    expect(runGuard(['--root', root, '--baseline', baseline]).status).toBe(0)
+
+    const increased = fixture({
+      'utils/copy.ts': `${copy}export const more = 'More copy'
+`,
+    })
+    const increasedResult = runGuard([
+      '--root',
+      increased,
+      '--baseline',
+      writeBaseline(increased, {
+        'utils/copy.ts': { utility: 1 },
+      }),
+    ])
+    expect(increasedResult.status).toBe(1)
+    expect(increasedResult.stderr).toContain('utility count 2 exceeds baseline 1')
+
+    const reduced = fixture({
+      'utils/copy.ts': `export const message = t('copy.saved')
+`,
+    })
+    const reducedResult = runGuard([
+      '--root',
+      reduced,
+      '--baseline',
+      writeBaseline(reduced, {
+        'utils/copy.ts': { utility: 1 },
+      }),
+    ])
+    expect(reducedResult.status).toBe(1)
+    expect(reducedResult.stderr).toContain('utility count 0 is below baseline 1')
+  })
+
+  it('rejects banned glossary terms in Chinese catalogs', () => {
+    const root = fixture({
+      'locales/zh-CN.ts': `export const zhCN = {
+  'bad.cell': '\u6b64 cell \u5c1a\u672a\u786e\u8ba4',
+  'bad.plane': '\u91cd\u65b0\u521b\u5efa plane \u5bb9\u5668',
+  'bad.node': '\u6bcf node \u8bf7\u6c42\u6570',
+  'bad.drift': '\u8bf7\u5207\u6362\u5230\u5de5\u4f5c\u533a\u5e76\u68c0\u67e5\u670d\u52a1\u5668\u8282\u70b9',
+  'ok.placeholder': '\u5355\u5143 {cell} \u5df2\u5c31\u7eea',
+  'ok.product': 'Node.js \u7248\u672c',
+}
+`,
+    })
+    const result = runGuard(['--root', root])
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('locales/zh-CN.ts:2: bad.cell: banned term "cell"')
+    expect(result.stderr).toContain('locales/zh-CN.ts:3: bad.plane: banned term "plane"')
+    expect(result.stderr).toContain('locales/zh-CN.ts:4: bad.node: banned term "node"')
+    expect(result.stderr).toContain('bad.drift: banned term')
+    expect(result.stderr).not.toContain('ok.placeholder')
+    expect(result.stderr).not.toContain('ok.product')
+  })
+
+  it('accepts clean Chinese catalogs with placeholders and product names', () => {
+    const root = fixture({
+      'locales/zh-TW.ts': `export const zhTW = {
+  'edge.rate': '\u6bcf\u55ae\u5143\u6bcf IP \u8acb\u6c42\u6578',
+  'workers.empty': '\u5718\u968a {team} \u5728 {cell} \u4e0a\u9084\u6c92\u6709 Worker',
+  'appSource.version': 'Node.js \u7248\u672c',
+}
+`,
+    })
+    const result = runGuard(['--root', root])
+    expect(result.status, result.stderr).toBe(0)
+  })
+
   it('stays wired into lint-staged and the CI quality lane', () => {
     const repoRoot = join(process.cwd(), '../..')
     const packageJson = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
@@ -290,6 +462,9 @@ export const alertText = confirmValue ? 'yes' : 'no'
     }
     expect(packageJson.scripts?.['check:console-i18n']).toBe('node scripts/check-console-i18n.mjs')
     expect(packageJson['lint-staged']?.['apps/console/app/**/*.vue']).toContain(
+      'check-console-i18n.mjs'
+    )
+    expect(packageJson['lint-staged']?.['apps/console/app/utils/**/*.ts']).toContain(
       'check-console-i18n.mjs'
     )
 

@@ -17,7 +17,8 @@
 #   sudo ./scripts/install-node.sh \
 #     --plane-url https://api.example.com \
 #     --trusted-cidr 203.0.113.10/32 \
-#     --bind 10.8.0.12        # optional; see below
+#     --bind 10.8.0.12 \       # optional; see below
+#     --with-updater           # opt-in node updater (update profile)
 #
 # --trusted-cidr is the management node's egress address as this node will
 # see it (public IP for NATed docker egress, or the tunnel/LAN address for
@@ -34,6 +35,19 @@
 # edge (TLS termination, path sanitization, host exclusions) entirely,
 # so it requires the explicit --allow-wildcard-bind opt-in plus a
 # firewall restricting the port to --trusted-cidr.
+#
+# Release images: the cell runs the release named by OPENFLARE_IMAGE_TAG
+# (environment, then the persisted .env, then the checkout's compose
+# default). Before anything is pulled, the installer downloads that
+# release's signed image-digests.txt, verifies it with the pinned cosign
+# (scripts/install/node-release-digests.sh, shared with install.sh), and
+# writes the compose project with tag@digest references, so the node only
+# ever runs the exact artifacts the release recorded. It fails closed when
+# the evidence is missing or does not verify. Upgrading a node means
+# re-running this script with the new OPENFLARE_IMAGE_TAG. The verifier
+# knobs and the emergency OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS=1 hatch
+# behave as documented in docs/image-pinning.md; OPENFLARE_REGISTRY mirrors
+# must copy manifests unchanged.
 set -euo pipefail
 
 die() { echo "install-node: error: $*" >&2; exit 1; }
@@ -51,6 +65,7 @@ CF_CIDRS=''
 OF_BIND=''
 ALLOW_WILDCARD_BIND=0
 OF_PORT='8080'
+WITH_UPDATER=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -63,6 +78,7 @@ while [ $# -gt 0 ]; do
     --bind) OF_BIND="${2:-}"; shift 2 ;;
     --allow-wildcard-bind) ALLOW_WILDCARD_BIND=1; shift ;;
     --port) OF_PORT="${2:-}"; shift 2 ;;
+    --with-updater) WITH_UPDATER=1; shift ;;
     -h|--help)
       sed -n '2,36p' "$0"; exit 0 ;;
     *) die "unknown argument: $1" ;;
@@ -225,13 +241,39 @@ case "$PROBE" in
   *) die "plane answered HTTP ${PROBE} — neither an auth failure nor a healthy answer; check the plane before installing" ;;
 esac
 
+# ---------- release image evidence ----------
+# The cell images are pinned to the exact digests recorded in the signed
+# release evidence before anything is pulled: a tag is a mutable pointer, a
+# digest is the artifact. The tag is resolved exactly as compose would
+# interpolate it (environment, then the persisted .env, then the checkout's
+# compose default), the evidence is sigstore-verified by the same code the
+# all-in-one installer uses, and the compose project is written with
+# tag@digest references. Any failure stops here, before the node is touched.
+IMAGE_TAG="${OPENFLARE_IMAGE_TAG:-}"
+if [ -z "$IMAGE_TAG" ] && [ -f "${CONFIG_ROOT}/.env" ]; then
+  IMAGE_TAG="$(sed -n 's/^OPENFLARE_IMAGE_TAG=//p' "${CONFIG_ROOT}/.env" | tail -1 | tr -d "\"'")"
+fi
+if [ -z "$IMAGE_TAG" ]; then
+  IMAGE_TAG="$(sed -n 's/.*openflare-host:${OPENFLARE_IMAGE_TAG:-\([^}]*\)}.*/\1/p' "$NODE_COMPOSE" | head -1)"
+fi
+[ -n "$IMAGE_TAG" ] || die "unable to determine the release image tag from ${NODE_COMPOSE}"
+NODE_WORK="$(mktemp -d "${TMPDIR:-/tmp}/openflare-node.XXXXXX")"
+trap 'rm -rf -- "$NODE_WORK"' EXIT
+info "verifying the signed release image digests for ${IMAGE_TAG}"
+bash "${SCRIPT_DIR}/install/node-release-digests.sh" "$IMAGE_TAG" "${NODE_WORK}/image-digests.txt" ||
+  die "release image digests for ${IMAGE_TAG} could not be verified — refusing to pull unpinned images (see docs/image-pinning.md)"
+node "${SCRIPT_DIR}/install-node-pin-images.mjs" \
+  --digests "${NODE_WORK}/image-digests.txt" --tag "$IMAGE_TAG" \
+  --compose "$NODE_COMPOSE" --out "${NODE_WORK}/docker-compose.yml" ||
+  die "unable to pin the cell images to the ${IMAGE_TAG} release digests"
+
 # ---------- layout ----------
 info "preparing ${CONFIG_ROOT}"
 mkdir -p "${CONFIG_ROOT}"/{run,config,data,cc-data,sql-data,kv-data,r2-data}
 mkdir -p "${CONFIG_ROOT}/run/secrets" "${CONFIG_ROOT}/run/pod-delivery" \
   "${CONFIG_ROOT}/run/render-inputs" "${CONFIG_ROOT}/run/listeners" \
-  "${CONFIG_ROOT}/vectorize-data/store"
-chmod 700 "${CONFIG_ROOT}/vectorize-data/store"
+  "${CONFIG_ROOT}/vectorize-data/store" "${CONFIG_ROOT}/updater-state"
+chmod 700 "${CONFIG_ROOT}/vectorize-data/store" "${CONFIG_ROOT}/updater-state"
 # Same 0700 shared run dirs as the all-in-one init-cell: cell-controller
 # refuses to start on a [[pods]].dir that is not 0700 (pod-delivery), and the
 # other two carry tenant render inputs and listener state.
@@ -281,6 +323,33 @@ persist_env() { # key value — write once; later operator edits win
 persist_env OPENFLARE_NODE_ROOT "$CONFIG_ROOT"
 persist_env OF_BIND "$OF_BIND"
 persist_env OF_PORT "$OF_PORT"
+
+# Compose project name, pinned in .env so every later compose call (this
+# installer, an operator re-up, and the node updater, which runs compose
+# with `-p` from inside a container that mounts the state root at /node)
+# targets the same stack. Precedence keeps existing stacks in place: the
+# persisted .env value, then the caller's COMPOSE_PROJECT_NAME, then the name
+# compose itself derives from the state root (basename lowercased,
+# characters outside [a-z0-9_-] dropped, leading - and _ trimmed).
+NODE_COMPOSE_PROJECT="$(grep -E '^COMPOSE_PROJECT_NAME=' "$ENV_FILE" 2>/dev/null | head -1 | cut -d= -f2- || true)"
+if [ -z "$NODE_COMPOSE_PROJECT" ]; then
+  NODE_COMPOSE_PROJECT="${COMPOSE_PROJECT_NAME:-}"
+fi
+if [ -z "$NODE_COMPOSE_PROJECT" ]; then
+  NODE_COMPOSE_PROJECT="$(basename "$CONFIG_ROOT" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-' | sed 's/^[-_]*//')"
+fi
+printf '%s' "$NODE_COMPOSE_PROJECT" | grep -qE '^[a-z0-9][a-z0-9_-]*$' ||
+  die "compose project name '${NODE_COMPOSE_PROJECT}' is invalid: set COMPOSE_PROJECT_NAME (in ${ENV_FILE} or the environment) to match ^[a-z0-9][a-z0-9_-]*\$"
+persist_env COMPOSE_PROJECT_NAME "$NODE_COMPOSE_PROJECT"
+
+if [ "$WITH_UPDATER" = 1 ]; then
+  persist_env COMPOSE_PROFILES update
+fi
+
+COMPOSE_PROFILE_ARGS=()
+if [ "$WITH_UPDATER" = 1 ] || grep -qE '^COMPOSE_PROFILES=([^#]*[ ,])?update([ ,]|$)' "$ENV_FILE"; then
+  COMPOSE_PROFILE_ARGS=(--profile update)
+fi
 
 command -v openssl >/dev/null || die 'openssl is required for secret generation'
 REDIS_PASSWORD="$(env_or_generate REDIS_PASSWORD)"
@@ -334,20 +403,23 @@ OF_R2_BUCKET="${OF_R2_BUCKET:-of-r2}" \
 node "${SCRIPT_DIR}/install-node-render.mjs"
 
 # ---------- compose project ----------
-cp "$NODE_COMPOSE" "${CONFIG_ROOT}/docker-compose.yml"
+# The digest-pinned copy, never the checkout file: a bare `docker compose
+# up` in the state root later must resolve the same verified artifacts.
+cp "${NODE_WORK}/docker-compose.yml" "${CONFIG_ROOT}/docker-compose.yml"
+chmod 644 "${CONFIG_ROOT}/docker-compose.yml"
 chown -R 10001:10001 "${CONFIG_ROOT}/run" "${CONFIG_ROOT}/data" "${CONFIG_ROOT}/cc-data" "${CONFIG_ROOT}/sql-data" "${CONFIG_ROOT}/vectorize-data" 2>/dev/null || true
 
 info 'starting the cell stack'
-docker compose --project-directory "$CONFIG_ROOT" --env-file "$ENV_FILE" \
+docker compose -p "$NODE_COMPOSE_PROJECT" "${COMPOSE_PROFILE_ARGS[@]}" --project-directory "$CONFIG_ROOT" --env-file "$ENV_FILE" \
   -f "${CONFIG_ROOT}/docker-compose.yml" pull --quiet
 OF_BIND="$OF_BIND" OF_PORT="$OF_PORT" \
-  docker compose --project-directory "$CONFIG_ROOT" --env-file "$ENV_FILE" \
+  docker compose -p "$NODE_COMPOSE_PROJECT" "${COMPOSE_PROFILE_ARGS[@]}" --project-directory "$CONFIG_ROOT" --env-file "$ENV_FILE" \
   -f "${CONFIG_ROOT}/docker-compose.yml" up -d
 
 # ---------- verification ----------
 info 'waiting for of-host to become healthy (first snapshot pull can take a minute)'
-PROJECT="$(docker compose --project-directory "$CONFIG_ROOT" -f "${CONFIG_ROOT}/docker-compose.yml" ps -q of-host 2>/dev/null || true)"
-[ -n "$PROJECT" ] || die 'of-host container did not start — check: docker compose -f '"${CONFIG_ROOT}"'/docker-compose.yml ps'
+PROJECT="$(docker compose -p "$NODE_COMPOSE_PROJECT" --project-directory "$CONFIG_ROOT" -f "${CONFIG_ROOT}/docker-compose.yml" ps -q of-host 2>/dev/null || true)"
+[ -n "$PROJECT" ] || die 'of-host container did not start — check: docker compose -p '"${NODE_COMPOSE_PROJECT}"' -f '"${CONFIG_ROOT}"'/docker-compose.yml ps'
 HEALTH=''
 for _ in $(seq 1 60); do
   HEALTH="$(docker inspect -f '{{.State.Health.Status}}' "$PROJECT" 2>/dev/null || echo missing)"
@@ -356,7 +428,7 @@ for _ in $(seq 1 60); do
   sleep 2
 done
 if [ "$HEALTH" != 'healthy' ]; then
-  docker compose --project-directory "$CONFIG_ROOT" -f "${CONFIG_ROOT}/docker-compose.yml" logs --tail 30 of-host cell-controller >&2 || true
+  docker compose -p "$NODE_COMPOSE_PROJECT" --project-directory "$CONFIG_ROOT" -f "${CONFIG_ROOT}/docker-compose.yml" logs --tail 30 of-host cell-controller >&2 || true
   die "of-host did not become healthy (last: ${HEALTH}) — logs above"
 fi
 

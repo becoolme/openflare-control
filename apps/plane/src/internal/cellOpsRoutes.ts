@@ -1,6 +1,7 @@
 import { Hono, type Context } from 'hono'
 import { randomUUID } from 'node:crypto'
-import { OfControlError } from 'openflare-control'
+import { OfControlError, isOfCellTrainVersion } from 'openflare-control'
+import { mergeNodeUpdaterCapability } from '../nodeUpdaterCapability.js'
 import { withAdvisoryLocks } from '../admin/context.js'
 import {
   DEFAULT_BROWSER_RUN_ARTIFACT_MAX_BYTES,
@@ -14,6 +15,11 @@ import { DEFAULT_D1_TRANSFER_MAX_BYTES, d1TransferExportRef } from '../d1Transfe
 import { DO_EXPORT_OP_KIND, doExportResultRef } from '../doExport.js'
 import { VOLUME_BACKUP_OP_KIND } from '../volumeBackups.js'
 import { VOLUME_RESTORE_OP_KIND, markVolumeRestoreOpsDelivered } from '../volumeRestores.js'
+import {
+  CONTAINER_MIGRATION_PREPARE_OP_KIND,
+  parseContainerMigrationPrepareDoneResult,
+  verifyContainerMigrationPrepareDone,
+} from '../containerMigrationPrepare.js'
 import {
   CONTAINER_EXEC_OP_KIND,
   expireContainerExecs,
@@ -138,6 +144,17 @@ export function parseCellOpsPullLimit(raw: string | null | undefined): number {
     )
   }
   return Math.min(parsed, CELL_OPS_PULL_MAX_LIMIT)
+}
+
+/** Optional op-kind filter for a dedicated puller (the node updater polls
+ * only `NODE_UPGRADE`). Absent means every kind, matching the cell-controller
+ * contract. Values are bounded uppercase identifiers; anything else is 400. */
+export function parseCellOpsPullKind(raw: string | null | undefined): string | null {
+  if (raw === null || raw === undefined || raw === '') return null
+  if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(raw)) {
+    throw new OfControlError(400, 'Invalid kind: expected an uppercase operation kind')
+  }
+  return raw
 }
 
 /**
@@ -358,6 +375,7 @@ export function registerCellOpsReadRoutes(
     try {
       const cellId = await auth(c, deps)
       const limit = parseCellOpsPullLimit(c.req.query('limit'))
+      const kind = parseCellOpsPullKind(c.req.query('kind'))
       await expireContainerExecs(deps.pool)
       // Selection runs over bounded metadata scans (no payloads): first
       // claims by seq, re-checks least-recently delivered first (rotation),
@@ -368,31 +386,32 @@ export function registerCellOpsReadRoutes(
       const scanLimit = cellOpsPullScanLimit(limit)
       const candidateColumns =
         'id, seq, kind, worker_id, resource_key, delivered_at, last_delivered_at'
-      const eligible = `cell_id=$1 and status='PENDING'
+      const eligible = (kindParam: string) => `cell_id=$1 and status='PENDING'
             and (
               expires_at is null or expires_at > now()
               or (delivered_at is not null and ${DO_PRE_DEPLOY_CONFIRMED_RESTORE_SQL})
             )
             and (not_before is null or not_before <= now())
-            and (kind<>'R2_PROXY_DETACH' or created_at<now()-interval '35 seconds')`
+            and (kind<>'R2_PROXY_DETACH' or created_at<now()-interval '35 seconds')
+            and (${kindParam}::text is null or kind=${kindParam})`
       const [firstClaims, rechecksByAge, rechecksBySeq] = await Promise.all([
         deps.pool.query(
           `select ${sqlFragment(candidateColumns)} from plane_cell_ops
-            where ${sqlFragment(eligible)} and delivered_at is null
+            where ${sqlFragment(eligible('$3'))} and delivered_at is null
             order by seq limit $2`,
-          [cellId, scanLimit]
+          [cellId, scanLimit, kind]
         ),
         deps.pool.query(
           `select ${sqlFragment(candidateColumns)} from plane_cell_ops
-            where ${sqlFragment(eligible)} and delivered_at is not null
+            where ${sqlFragment(eligible('$3'))} and delivered_at is not null
             order by last_delivered_at, seq limit $2`,
-          [cellId, scanLimit]
+          [cellId, scanLimit, kind]
         ),
         deps.pool.query(
           `select ${sqlFragment(candidateColumns)} from plane_cell_ops
-            where ${sqlFragment(eligible)} and delivered_at is not null
+            where ${sqlFragment(eligible('$3'))} and delivered_at is not null
             order by seq limit $2`,
-          [cellId, scanLimit]
+          [cellId, scanLimit, kind]
         ),
       ])
       const candidateRows: {
@@ -459,7 +478,7 @@ export function registerCellOpsReadRoutes(
              left join lateral (
                select p.id
                  from plane_cell_ops p
-                where ${sqlFragment(eligible)}
+                where ${sqlFragment(eligible('$4'))}
                   and coalesce(worker_id, '') = scanned.worker_id
                   and resource_key = scanned.resource_key
                   and seq < scanned.seq
@@ -480,6 +499,7 @@ export function registerCellOpsReadRoutes(
               }))
             ),
             JSON.stringify(scopedCandidates.map((r) => r.id)),
+            kind,
           ]
         )
         for (const row of missing.rows) missingPredecessorIds.add(String(row.id))
@@ -705,6 +725,22 @@ export function registerCellOpsAckRoutes(
           malformed++
           continue
         }
+        // Target preparation: DONE must carry the exact migration/image
+        // binding, an age recipient, readiness, and a safe target-volume
+        // preflight shape. The executor revalidates the same evidence.
+        const isMigrationPrepare = pendingLifecycle?.kind === CONTAINER_MIGRATION_PREPARE_OP_KIND
+        const prepareDone =
+          isMigrationPrepare && status === 'DONE'
+            ? parseContainerMigrationPrepareDoneResult(ack.result)
+            : null
+        if (
+          isMigrationPrepare &&
+          status === 'DONE' &&
+          (!prepareDone || !verifyContainerMigrationPrepareDone(lifecyclePayload, prepareDone))
+        ) {
+          malformed++
+          continue
+        }
         // Pre-deploy snapshot list/restore results are operator-visible data
         // loss estimates and destructive-operation receipts. DONE is accepted
         // only in the strict shape that matches the op's confirmation bit.
@@ -852,6 +888,17 @@ export function registerCellOpsAckRoutes(
                 restoreRef,
                 volumeAckError(ack.error, ack.result)
               )
+            }
+            if (done?.kind === 'NODE_UPGRADE' && opStatus === 'DONE') {
+              const payload = done.payload as Record<string, unknown> | null
+              const result =
+                ack.result && typeof ack.result === 'object' && !Array.isArray(ack.result)
+                  ? (ack.result as Record<string, unknown>)
+                  : null
+              const reported = result?.trainVersion ?? payload?.version
+              if (isOfCellTrainVersion(reported)) {
+                await mergeNodeUpdaterCapability(tx, cellId, reported)
+              }
             }
             if (done?.kind === CONTAINER_EXEC_OP_KIND) {
               const updated = await tx.query(

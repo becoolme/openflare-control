@@ -77,6 +77,13 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'POST /api/v1/cli-auth/requests/:id/approve': authUnavailable,
   'DELETE /api/v1/cli-auth/pending': authUnavailable,
 
+  // Extension inventory and extension-bound operator credentials.
+  'GET /api/v1/system/extensions': authUnavailable,
+  'DELETE /api/v1/system/extensions/:id': authUnavailable,
+  'GET /api/v1/system/extensions/:id/credentials': authUnavailable,
+  'POST /api/v1/system/extensions/:id/credentials': authUnavailable,
+  'DELETE /api/v1/system/extensions/:id/credentials/:credentialId': authUnavailable,
+
   // Cell, edge-router and per-worker control-plane credentials.
   'POST /api/v1/cells/:cellId/token': authUnavailable,
   'GET /api/v1/edge/tokens': authUnavailable,
@@ -240,6 +247,7 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'GET /api/v1/system/settings': authzUnavailable,
   'PUT /api/v1/system/settings': authzUnavailable,
   'GET /api/v1/features': reviewedAllowed,
+  'GET /api/v1/extensions/nav': reviewedAllowed,
   'GET /api/v1/teams/:teamId/features': reviewedAllowed,
   'GET /api/v1/teams/:teamId/features/:id/impact': {
     available: false,
@@ -287,6 +295,10 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'PATCH /api/v1/metrics/alert-rules/:ruleId': reviewedAllowed,
   'DELETE /api/v1/metrics/alert-rules/:ruleId': reviewedAllowed,
   'POST /api/v1/maintenance/prune': reviewedAllowed,
+  // The installation identity is a stable opaque identifier and release
+  // version; it carries no credential, secret or tenant data. The handler
+  // still gates it to owner/admin principals.
+  'GET /api/v1/system/installation': reviewedAllowed,
   // Release advisories are public signed metadata; dismissal is per-actor UI state.
   'GET /api/v1/system/advisories': reviewedAllowed,
   'POST /api/v1/system/advisories/:id/dismiss': reviewedAllowed,
@@ -310,6 +322,12 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
     available: false,
     reason: 'installation updates run outside the management API through the console updater proxy',
   },
+
+  // Extension configuration is opaque secret material. Writes are write-only
+  // and metadata reads never decrypt or return the value.
+  'GET /api/v1/system/extensions/:id/config/:key': writeOnlySecretAllowed,
+  'PUT /api/v1/system/extensions/:id/config/:key': writeOnlySecretAllowed,
+  'DELETE /api/v1/system/extensions/:id/config/:key': writeOnlySecretAllowed,
 
   // Credential-looking operations reviewed as write-only secret configuration.
   // They neither mint a control-plane credential nor return secret material.

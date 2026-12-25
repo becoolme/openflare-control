@@ -5,6 +5,7 @@ import { settingGroups } from './settingGroups.js'
 import { logStoreConfigFromEnv } from './logstore/config.js'
 import { DEFAULT_JOB_SWEEP_MS, startJobSweeper } from './jobSweeper.js'
 import { createPostgresContainerMigrationStore } from './containerMigrationStore.js'
+import { createContainerMigrationPrepareExecutors } from './containerMigrationPrepare.js'
 import { createContainerMigrationTargetExecutors } from './containerMigrationTarget.js'
 import { createContainerMigrationCutoverExecutors } from './containerMigrationCutover.js'
 import { createContainerMigrationQuiesceExecutors } from './containerMigrationQuiesce.js'
@@ -52,7 +53,7 @@ import { mcpConfigFromEnv } from './mcp/config.js'
 import { applySchema } from './applySchema.js'
 import { rotateRouteIndexEpoch } from './edgeRouteIndex.js'
 import { importLegacyGitHubApp } from './githubAppImport.js'
-import { AdvisoryService, advisoryConfigFromEnv } from './advisories.js'
+import { AdvisoryService, advisoryConfigFromEnv, installedVersionFromEnv } from './advisories.js'
 import { attachPoolErrorHandler, dbPoolConfigFromEnv, dbPoolOptions } from './dbPool.js'
 import { envSecret, requireEnvSecret } from './envSecret.js'
 import { warnIfGitRunnerAdminFallbackActive } from './gitRunnerAuth.js'
@@ -786,6 +787,7 @@ const app = createApp({
   runtimeSettings,
   featureFlags,
   metrics,
+  alertConfig: alerts,
   logstore,
   tailHub,
   ...(prometheusToken
@@ -861,6 +863,7 @@ const app = createApp({
   },
   mcp: mcpConfigFromEnv(),
   advisories,
+  installationVersion: installedVersionFromEnv(),
 })
 
 const sweepR2PublicDomains = async (): Promise<void> => {
@@ -1247,11 +1250,10 @@ if (heartbeatMs > 0) {
   beat.unref()
 }
 
-// Container migration source quiesce, target-volume probe and staged data
-// move, target deployment/verification, placement cutover and pre-cutover
-// rollback. Only states with real executors are scanned; earlier states must
-// be composed by their own implementation slices rather than advanced by a
-// no-op. The job runner's
+// Container migration target preparation, source quiesce, target-volume probe
+// and staged data move, target deployment/verification, placement cutover and
+// pre-cutover rollback. Only states with real executors are scanned; a no-op
+// executor never advances a migration. The job runner's
 // single-flight and leader lock keep one scan at a time here and across
 // replicas; the per-migration advisory and row locks remain the correctness
 // fence inside the scan.
@@ -1271,6 +1273,7 @@ if (containerMigrationReconcileMs > 0) {
     backupAgeRecipients,
   }
   const migrationExecutors = {
+    ...createContainerMigrationPrepareExecutors(migrationExecutorDeps),
     ...createContainerMigrationQuiesceExecutors(migrationExecutorDeps),
     ...createContainerMigrationDataMoveExecutors(migrationExecutorDeps),
     ...createContainerMigrationTargetExecutors(migrationExecutorDeps),
@@ -1347,6 +1350,7 @@ const jobSweepMs = Number(process.env.PLANE_JOB_SWEEP_MS ?? DEFAULT_JOB_SWEEP_MS
 const jobSweeper = startJobSweeper({
   pool,
   imageBuildsEnabled: imageBuilds.enabled,
+  workerMoveSigning: signing,
   metrics,
   composeDeployRecovery: () => reconcileInterruptedComposeDeploys({ pool, signing, metrics }),
   intervalMs: Number.isFinite(jobSweepMs) && jobSweepMs > 0 ? jobSweepMs : 0,

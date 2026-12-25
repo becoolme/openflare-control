@@ -1,5 +1,8 @@
 <script setup lang="ts">
+import ConfirmDeleteDialog from '~/components/ConfirmDeleteDialog.vue'
 import { retryKeepingFocus } from '~/utils/retryFocus'
+import { workerPath } from '~/utils/workerPath'
+import type { ConfirmDeleteReference } from '~/utils/confirmDelete'
 import type { D1DatabaseInfo, D1StatsInfo } from '../../composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
 import { useResourceListFilter } from '~/composables/useResourceListFilter'
@@ -7,9 +10,10 @@ definePageMeta({
   nav: 'D1',
   crumbs: () => [{ label: 'storage', to: '/storage' }, { label: 'd1' }],
 })
-const { t } = useI18n()
+const { t, plural } = useI18n()
 const { activeCell, resolving: cellResolving } = useCellSelection()
 const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
+const teamName = (id: string) => teams.value.find((team) => team.teamId === id)?.name || id
 const action = useAction()
 onMounted(() => {
   if (teams.value.length === 0) void refreshTeams()
@@ -135,7 +139,7 @@ const filtered = computed(() => {
 /* real create */
 const createOpen = ref(false)
 const createName = ref('')
-const createError = ref<string | null>(null)
+const createError = ref<unknown>(null)
 const nameRe = /^[a-z0-9][a-z0-9-]{0,62}$/
 async function submitCreate() {
   createError.value = null
@@ -156,7 +160,7 @@ async function submitCreate() {
     createName.value = ''
     await refresh()
   } else {
-    createError.value = t('d1.createFailed')
+    createError.value = action.errorDetail?.value ?? action.error.value ?? t('d1.createFailed')
   }
 }
 
@@ -182,9 +186,44 @@ const rowActions = computed(() => [
 ])
 const router = useRouter()
 const confirmDelete = ref(false)
+interface D1DeleteBoundWorker {
+  workerId: string
+  name: string
+  teamId: string
+  active: boolean
+  bindingNames?: string[]
+}
+const deleteReferences = ref<ConfirmDeleteReference[] | null>(null)
+const deleteReferencesError = ref('')
+function workerDeleteReference(worker: D1DeleteBoundWorker): ConfirmDeleteReference {
+  return {
+    key: worker.workerId,
+    label: worker.name,
+    to: workerPath(worker),
+    detail: [
+      worker.active ? t('confirmDelete.activeVersion') : t('confirmDelete.olderVersion'),
+      ...(worker.bindingNames ?? []).map((name) => `env.${name}`),
+    ].join(' · '),
+  }
+}
+async function loadDeleteReferences(db: D1DatabaseInfo) {
+  const cell = activeCell.value
+  deleteReferences.value = null
+  deleteReferencesError.value = ''
+  try {
+    const result = await consoleApi<{ workers: D1DeleteBoundWorker[] }>(
+      `/api/v1/cells/${encodeURIComponent(cell)}/d1/databases/${encodeURIComponent(db.database_id)}/workers`
+    )
+    if (rowMenu.db === db && cell === activeCell.value)
+      deleteReferences.value = result.workers.map(workerDeleteReference)
+  } catch (error) {
+    if (rowMenu.db === db && cell === activeCell.value)
+      deleteReferencesError.value = error instanceof Error ? error.message : String(error)
+  }
+}
 const renameOpen = ref(false)
 const renameName = ref('')
-const renameError = ref<string | null>(null)
+const renameError = ref<unknown>(null)
 async function pickRowAction(key: string) {
   const db = rowMenu.db
   rowMenu.open = false
@@ -196,7 +235,10 @@ async function pickRowAction(key: string) {
     renameError.value = null
     renameOpen.value = true
   }
-  if (key === 'delete') confirmDelete.value = true
+  if (key === 'delete') {
+    confirmDelete.value = true
+    void loadDeleteReferences(db)
+  }
 }
 async function submitRename() {
   const db = rowMenu.db
@@ -218,7 +260,7 @@ async function submitRename() {
     renameOpen.value = false
     await refresh()
   } else {
-    renameError.value = t('d1.renameFailed')
+    renameError.value = action.errorDetail?.value ?? action.error.value ?? t('d1.renameFailed')
   }
 }
 async function submitDelete() {
@@ -254,7 +296,7 @@ async function submitDelete() {
     <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
       <UiMetricCard :label="t('d1.metric.databases')"><template #value><UiSkeleton v-if="listLoading" width="40px" height="22px" /><template v-else>{{ databases.length }}</template></template><UiMetricFoot>{{ activeCell || t('common.noCellSelected') }}</UiMetricFoot></UiMetricCard>
       <UiMetricCard :label="t('d1.metric.storage')"><template #value><UiSkeleton v-if="totalsLoading" width="56px" height="22px" /><UiNum v-else :value="totalBytes" kind="bytes" /></template><UiMetricFoot>{{ statsLoading ? t('common.loading') : statsPartial ? partialStatsFoot : t('d1.foot.dataPlane') }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard :label="t('d1.metric.tables')"><template #value><UiSkeleton v-if="totalsLoading" width="56px" height="22px" /><UiNum v-else :value="totalTables" /></template><UiMetricFoot>{{ statsLoading ? t('common.loading') : statsPartial ? partialStatsFoot : t('d1.foot.pending', { count: pendingMigrations ?? 0, noun: pendingMigrations === 1 ? t('d1.pendingMigration') : t('d1.pendingMigrations') }) }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('d1.metric.tables')"><template #value><UiSkeleton v-if="totalsLoading" width="56px" height="22px" /><UiNum v-else :value="totalTables" /></template><UiMetricFoot>{{ statsLoading ? t('common.loading') : statsPartial ? partialStatsFoot : t('d1.foot.pending', { count: pendingMigrations ?? 0, noun: plural({ one: 'd1.pendingMigration', other: 'd1.pendingMigrations' }, pendingMigrations ?? 0) }) }}</UiMetricFoot></UiMetricCard>
       <UiMetricCard :label="t('d1.metric.migrations')"><template #value><UiSkeleton v-if="totalsLoading" width="56px" height="22px" /><UiNum v-else :value="pendingMigrations" /></template><UiMetricFoot>{{ statsLoading ? t('common.loading') : statsPartial ? partialStatsFoot : t('d1.foot.pendingOps') }}</UiMetricFoot></UiMetricCard>
     </div>
 
@@ -298,26 +340,22 @@ async function submitDelete() {
         <thead
           ><tr
             ><th>{{ t('d1.table.database') }}</th
-            ><th>{{ t('d1.table.boundBy') }}</th
+            ><th>{{ t('d1.table.team') }}</th
             ><th style="text-align: right">{{ t('d1.table.size') }}</th
             ><th style="text-align: right">{{ t('d1.table.tables') }}</th
             ><th>{{ t('d1.table.migrations') }}</th
             ><th>{{ t('d1.table.node') }}</th
-            ><th>{{ t('d1.table.rows') }}</th
+            ><th>{{ t('d1.table.queries') }}</th
             ><th></th></tr
         ></thead>
         <tbody>
           <UiSkeletonRows v-if="listLoading" :cols="8" :label="t('d1.loading')" />
-          <tr v-else-if="error"
-            ><td colspan="8" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton></td></tr
-          >
-          <tr v-else-if="databases.length === 0"
-            ><td colspan="8" class="muted" style="padding: 18px">{{ t('d1.empty') }}</td></tr
-          >
-          <UiNoMatchesRow v-else-if="filtered.length === 0" :colspan="8" @clear="query = ''" />
-          <UiLinkRow v-for="db in filtered" :key="db.database_id" :to="`/d1/${encodeURIComponent(db.name)}?id=${encodeURIComponent(db.database_id)}`" @contextmenu="openRowMenu($event, db)">
+          <UiListState v-else-if="error" state="error" :colspan="8" :error="error" @retry="refresh()" />
+          <UiListState v-else-if="databases.length === 0" state="empty" :colspan="8" :message="t('d1.empty')" />
+          <UiListState v-else-if="filtered.length === 0" state="nomatch" :colspan="8" @clear="query = ''" />
+          <UiLinkRow v-for="db in (error ? [] : filtered)" :key="db.database_id" :to="`/d1/${encodeURIComponent(db.name)}?id=${encodeURIComponent(db.database_id)}`" @contextmenu="openRowMenu($event, db)">
             <td><div class="nm"><NuxtLink :to="`/d1/${encodeURIComponent(db.name)}?id=${encodeURIComponent(db.database_id)}`">{{ db.name }}</NuxtLink></div><div class="sm">{{ db.database_id }}</div></td>
-            <td><span class="wk">{{ db.team_id }}</span></td>
+            <td><span class="wk">{{ teamName(db.team_id) }}</span></td>
             <td class="num dim" style="text-align: right"><UiSkeleton v-if="statsLoading && !statsFor(db.database_id)" width="48px" height="14px" /><template v-else-if="statsFailed(db.database_id)">{{ t('common.unavailable') }}</template><UiNum v-else :value="statsFor(db.database_id)?.sizeBytes" kind="bytes" /></td>
             <td class="num dim" style="text-align: right"><UiSkeleton v-if="statsLoading && !statsFor(db.database_id)" width="24px" height="14px" /><template v-else>{{ statsFailed(db.database_id) ? t('common.unavailable') : (statsFor(db.database_id)?.tableCount ?? '—') }}</template></td>
             <td>
@@ -333,10 +371,10 @@ async function submitDelete() {
         </tbody>
       </table>
       <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border-top: 1px solid var(--b1); font-size: 12.5px" class="muted">
-        <span v-if="!listLoading">{{ t(filtered.length === 1 ? 'd1.footerCountOne' : 'd1.footerCountMany', { count: filtered.length }) }}</span>
+        <span v-if="!listLoading">{{ plural('d1.footerCount', filtered.length) }}</span>
         <span v-if="statsTruncated">{{ t('d1.statsTruncated', { count: STATS_LIMIT }) }}</span>
         <span v-if="failedStatsCount" role="alert" style="color: var(--err)" data-d1-stats-error>
-          {{ t(failedStatsCount === 1 ? 'd1.statsExcludedOne' : 'd1.statsExcludedMany', { count: failedStatsCount }) }}<UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="statsLoading" @click="retryKeepingFocus('data-d1-stats-error', loadStats)">{{ t('common.retry') }}</UiButton>
+          {{ plural('d1.statsExcluded', failedStatsCount) }}<UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="statsLoading" @click="retryKeepingFocus('data-d1-stats-error', loadStats)">{{ t('common.retry') }}</UiButton>
         </span>
       </div>
     </section>
@@ -356,9 +394,7 @@ async function submitDelete() {
         <p class="dlg-hint">{{
           t('d1.createHint', { team: activeTeam ?? '', cell: activeCell ?? '' })
         }}</p>
-        <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{
-          createError
-        }}</p>
+        <UiErrorInline v-if="createError" :error="createError" />
         <div class="dlg-acts">
           <UiButton variant="secondary" type="button" @click="createOpen = false">{{
             t('common.cancel')
@@ -378,7 +414,7 @@ async function submitDelete() {
           <input v-model="renameName" placeholder="my-database" autofocus />
         </label>
         <p class="dlg-hint">{{ t('d1.renameHint') }}</p>
-        <p v-if="renameError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ renameError }}</p>
+        <UiErrorInline v-if="renameError" :error="renameError" />
         <div class="dlg-acts">
           <UiButton variant="secondary" type="button" @click="renameOpen = false">{{ t('common.cancel') }}</UiButton>
           <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ action.pending.value ? t('common.saving') : t('d1.renameButton') }}</UiButton>
@@ -386,24 +422,21 @@ async function submitDelete() {
       </form>
     </UiDialog>
 
-    <UiDialog :open="confirmDelete" :label="t('d1.deleteButton')" width="400px" alert @close="confirmDelete = false">
-      <template #title>{{ t('d1.deleteTitle', { name: rowMenu.db?.name ?? '' }) }}</template>
-      <div class="dlg-body">
-        <p class="muted" style="font-size: 13px; margin: 0">{{ t('d1.deleteBody') }}</p>
-        <div class="dlg-acts">
-          <UiButton variant="secondary" @click="confirmDelete = false">{{
-            t('common.cancel')
-          }}</UiButton>
-          <UiButton
-            variant="primary"
-            style="background: var(--err)"
-            :disabled="action.pending.value"
-            @click="submitDelete"
-            >{{ action.pending.value ? t('common.deleting') : t('d1.deleteButton') }}</UiButton
-          >
-        </div>
-      </div>
-    </UiDialog>
+    <ConfirmDeleteDialog
+      :open="confirmDelete"
+      :name="rowMenu.db?.name ?? ''"
+      :title="t('d1.deleteTitle', { name: rowMenu.db?.name ?? '' })"
+      :body="t('d1.deleteBody')"
+      :confirm-label="t('d1.deleteButton')"
+      :pending="action.pending.value"
+      :error="action.error.value"
+      :references="deleteReferences"
+      :references-title="t('confirmDelete.workerReferences')"
+      :references-error="deleteReferencesError"
+      width="400px"
+      @close="confirmDelete = false"
+      @confirm="submitDelete"
+    />
 
     <RowMenu
       v-if="rowMenu.open"

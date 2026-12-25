@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { computed, ref } from 'vue'
-import type { CellInfo } from '~/composables/useConsoleApi'
+import type { CellInfo } from '~/composables/cellApiTypes'
 import { defaultCellId } from '~/utils/cellSelection'
 
 const stateStore = new Map<string, ReturnType<typeof ref>>()
@@ -27,6 +27,7 @@ function cell(cellId: string, overrides: Partial<CellInfo> = {}): CellInfo {
     clusterId: 'cluster-1',
     revision: 1,
     capabilities: null,
+    lastPollAt: null,
     workerCount: 0,
     status: 'ACTIVE',
     ...overrides,

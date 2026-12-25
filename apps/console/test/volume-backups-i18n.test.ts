@@ -9,6 +9,8 @@ import UiBanner from '~/components/ui/Banner.vue'
 import UiButton from '~/components/ui/Button.vue'
 import UiIcon from '~/components/ui/Icon.vue'
 import UiIconButton from '~/components/ui/IconButton.vue'
+import UiSkeleton from '~/components/ui/Skeleton.vue'
+import UiDialog from '~/components/ui/Dialog.vue'
 import { useAction } from '~/composables/useAction'
 import { translate, useI18n } from '~/composables/useI18n'
 import {
@@ -118,6 +120,13 @@ beforeEach(() => {
     useCopy: () => ({ copy: vi.fn() }),
     definePageMeta: () => undefined,
     useRoute: () => ({ params: {}, query: {} }),
+    useCellSelection: () => ({
+      activeCell: ref('cell-1'),
+      cells: ref([
+        { cellId: 'cell-1', clusterId: 'cell-1', status: 'ACTIVE' },
+        { cellId: 'cell-2', clusterId: 'cell-2', status: 'ACTIVE' },
+      ]),
+    }),
     useStandaloneContainer: () => ({
       apiPath: ref('/api/v1/cells/cell-1/teams/team-1/containers/db'),
     }),
@@ -141,7 +150,7 @@ afterEach(() => {
 const mountIt = (c: Parameters<typeof mount>[0]) =>
   mount(c, {
     global: {
-      components: { UiBanner, UiButton, UiIcon, UiIconButton, I18nText },
+      components: { UiBanner, UiButton, UiIcon, UiIconButton, I18nText, UiSkeleton, UiDialog },
       stubs: { teleport: true },
     },
   })
@@ -152,10 +161,11 @@ describe('volume backups localization', () => {
       translate('zh-CN', key, params)
     expect(policySummary(null, zh)).toBe(translate('zh-CN', 'volumeBackups.policy.none'))
     expect(policySummary(policy, zh)).toBe(
-      translate('zh-CN', 'volumeBackups.policy.interval', { hours: 6 }) +
-        ' · ' +
-        translate('zh-CN', 'volumeBackups.policy.keepDays', { count: 7, days: 30 }) +
-        translate('zh-CN', 'volumeBackups.policy.stopsContainer')
+      translate('zh-CN', 'volumeBackups.policy.summaryStops', {
+        cadence: translate('zh-CN', 'volumeBackups.policy.interval', { hours: 6 }),
+        keep: translate('zh-CN', 'volumeBackups.policy.keepDays', { count: 7, days: 30 }),
+        stops: translate('zh-CN', 'volumeBackups.policy.stopsContainer'),
+      })
     )
     expect(policySummary(null, zh)).not.toBe('No policy')
     const ok = { encryption: true, destinations: [{ id: 'd', name: 'r2' }] }
@@ -211,10 +221,11 @@ describe('volume backups localization', () => {
     )
     expect(w.get('thead').text()).toContain(translate('zh-CN', 'volumeBackups.col.container'))
     expect(w.get('[data-volume="vol_pg"] [data-policy]').text()).toBe(
-      translate('zh-CN', 'volumeBackups.policy.interval', { hours: 6 }) +
-        ' · ' +
-        translate('zh-CN', 'volumeBackups.policy.keepDays', { count: 7, days: 30 }) +
-        translate('zh-CN', 'volumeBackups.policy.stopsContainer')
+      translate('zh-CN', 'volumeBackups.policy.summaryStops', {
+        cadence: translate('zh-CN', 'volumeBackups.policy.interval', { hours: 6 }),
+        keep: translate('zh-CN', 'volumeBackups.policy.keepDays', { count: 7, days: 30 }),
+        stops: translate('zh-CN', 'volumeBackups.policy.stopsContainer'),
+      })
     )
     expect(w.get('[data-not-ready="encryption"]').text()).toContain(
       translate('zh-CN', 'volumeBackups.notReady.encryption', {

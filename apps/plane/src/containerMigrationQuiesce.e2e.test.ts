@@ -272,6 +272,7 @@ maybe('container migration quiesce e2e', () => {
           cellId,
           JSON.stringify({
             standaloneContainers: true,
+            containerMigrationPrepare: true,
             containerTcpPorts: true,
             containerExec: true,
             containerStoppedState: true,

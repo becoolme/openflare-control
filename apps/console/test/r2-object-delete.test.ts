@@ -206,7 +206,7 @@ describe('R2 object delete confirmation', () => {
     const wrapper = await mountPage()
     expect(wrapper.text()).toContain('docs/')
     await openFolderDelete(wrapper)
-    expect(wrapper.text()).toContain('1001 objects under')
+    expect(wrapper.text()).toContain('1,001 objects under')
     expect(wrapper.text()).toContain('cannot be undone')
     // Typed confirmation gates the destructive button: one click is not enough.
     expect(dialogButton(wrapper, 'Delete folder').attributes('disabled')).toBeDefined()
@@ -284,7 +284,7 @@ describe('R2 object delete confirmation', () => {
     expect(deleteCalls).toEqual([['docs/a.txt', 'docs/b.txt', 'docs/c.txt']])
     expect([...store].sort()).toEqual(['docs/a.txt', 'docs/b.txt', 'docs/c.txt'])
     expect(toastErr).toHaveBeenCalledWith(
-      expect.stringContaining('0 of 3 confirmed deleted; 3 refused before acceptance')
+      expect.stringContaining('0 of 3 confirmed deleted, 3 refused before acceptance')
     )
     expect(toastErr).toHaveBeenCalledWith(
       expect.stringContaining('nothing in that batch was submitted')

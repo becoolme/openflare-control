@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from '~/composables/useI18n'
+import { settingsNavKey, settingsTabFromLocation } from '~/utils/nav'
 
 const route = useRoute()
 const { t } = useI18n()
@@ -13,6 +14,11 @@ watch(
   }
 )
 const crumbs = computed(() => route.meta.crumbs?.(route) ?? [])
+const activeNav = computed(() => {
+  if (route.path === '/settings' || route.path === '/settings/')
+    return settingsNavKey(settingsTabFromLocation(route.query, route.hash))
+  return route.meta.nav
+})
 
 const mainEl = ref<HTMLElement | null>(null)
 /** Move keyboard focus into the main region instead of changing the URL
@@ -30,7 +36,7 @@ function skipToMain(event: MouseEvent) {
     <a class="skip-link" href="#main-content" @click="skipToMain">{{ t('shell.skipToContent') }}</a>
     <ShellTopBar :crumbs="crumbs" />
     <div class="shell" :class="{ 'nav-open': navOpen }">
-      <ShellSideNav :active="route.meta.nav" />
+      <ShellSideNav :active="activeNav" />
       <div class="nav-scrim" @click="navOpen = false"></div>
       <main id="main-content" ref="mainEl" class="main" tabindex="-1">
         <LegacyAuthBanner />

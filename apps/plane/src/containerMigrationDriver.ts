@@ -24,6 +24,7 @@ export interface ContainerMigrationRecord {
   imageDigest: string
   specSha256: string
   envSnapshotId: string | null
+  recipientPublicKey: string | null
   sourceCommit: string | null
   callerKey: string
   publicTcpPlan: ContainerMigrationJsonObject
@@ -37,6 +38,7 @@ export interface ContainerMigrationRecord {
   conflict: ContainerMigrationJsonObject | null
   retryCount: number
   rollbackOriginState: ContainerMigrationState | null
+  originKind: 'migration' | 'lost-cell-restore'
   actorKind: AuditActorKind
   actorId: string
   createdAt: Date
@@ -139,6 +141,9 @@ export type ContainerMigrationStepResult =
   | {
       status: 'DONE'
       output?: ContainerMigrationJsonObject
+      /** Target-cell age recipient discovered by the prepare step; persisted
+       * with the DONE transition so backups/restores use it. */
+      recipientPublicKey?: string
       cellOpId?: string
       publicationCellId?: string
       publicationRevision?: number
@@ -184,6 +189,9 @@ export type ContainerMigrationStepExecutor = (
 export type ContainerMigrationStepExecutors = Partial<
   Record<ContainerMigrationState, ContainerMigrationStepExecutor>
 >
+
+/** Attempts per step before the driver stops retrying it. */
+export const DEFAULT_CONTAINER_MIGRATION_MAX_STEP_ATTEMPTS = 3
 
 export interface ContainerMigrationDriveOptions {
   now?: () => Date
@@ -500,6 +508,9 @@ function cleanResult(result: ContainerMigrationStepResult): ContainerMigrationSt
     return {
       ...result,
       output: cleanObject(result.output),
+      ...(result.recipientPublicKey === undefined
+        ? {}
+        : { recipientPublicKey: result.recipientPublicKey }),
     }
   }
   if (result.status === 'PENDING') {
@@ -734,6 +745,7 @@ async function settleExecution(
   const transitioned = {
     ...migration,
     state: target,
+    recipientPublicKey: result.recipientPublicKey ?? migration.recipientPublicKey,
     errorCode: null,
     errorMessage: null,
     conflict: null,
@@ -772,7 +784,7 @@ export async function driveContainerMigrationOnce(
   const now = options.now?.() ?? new Date()
   const prepareOptions = {
     now,
-    maxStepAttempts: options.maxStepAttempts ?? 3,
+    maxStepAttempts: options.maxStepAttempts ?? DEFAULT_CONTAINER_MIGRATION_MAX_STEP_ATTEMPTS,
     retryBackoffMs: options.retryBackoffMs ?? 1_000,
   }
   return store.withMigrationLock(migrationId, async (runner) => {

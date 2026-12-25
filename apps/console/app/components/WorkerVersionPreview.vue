@@ -24,7 +24,7 @@ const base = computed(
 )
 const preview = ref<VersionPreviewInfo | null>(null)
 const pending = ref(false)
-const error = ref('')
+const error = ref<unknown>(null)
 const confirmDelete = ref(false)
 const copied = ref(false)
 let createSeq = 0
@@ -34,7 +34,7 @@ async function create() {
   if (!version) return
   const seq = ++createSeq
   preview.value = null
-  error.value = ''
+  error.value = null
   copied.value = false
   confirmDelete.value = false
   pending.value = true
@@ -47,7 +47,7 @@ async function create() {
     preview.value = res.preview
   } catch (e) {
     if (seq !== createSeq || props.versionId !== version) return
-    error.value = e instanceof Error ? e.message : String(e)
+    error.value = e
   } finally {
     if (seq === createSeq) pending.value = false
   }
@@ -57,7 +57,7 @@ async function share() {
   const current = preview.value
   if (!current || pending.value) return
   pending.value = true
-  error.value = ''
+  error.value = null
   try {
     const res = await consoleApi<{ preview: VersionPreviewInfo; accessUrl: string | null }>(
       base.value + '/version-previews/' + encodeURIComponent(current.previewId) + '/link',
@@ -69,7 +69,7 @@ async function share() {
       copied.value = true
     }
   } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e)
+    error.value = e
   } finally {
     pending.value = false
   }
@@ -83,7 +83,7 @@ async function remove() {
     return
   }
   pending.value = true
-  error.value = ''
+  error.value = null
   try {
     await consoleApi(base.value + '/version-previews/' + encodeURIComponent(current.previewId), {
       method: 'DELETE',
@@ -92,7 +92,7 @@ async function remove() {
     preview.value = null
     emit('close')
   } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e)
+    error.value = e
   } finally {
     pending.value = false
   }
@@ -105,7 +105,7 @@ watch(
     else {
       createSeq++
       preview.value = null
-      error.value = ''
+      error.value = null
       pending.value = false
     }
   },
@@ -125,9 +125,9 @@ watch(
       <p v-if="pending && !preview" class="sm" data-version-preview-loading>
         {{ t('versionPreview.creating') }}
       </p>
-      <p v-if="error" role="alert" style="margin: 0; color: var(--err)" data-version-preview-error>
-        {{ error }}
-      </p>
+      <div v-if="error" data-version-preview-error>
+        <UiErrorInline :error="error" :retry="preview ? undefined : create" />
+      </div>
       <template v-if="preview">
         <div class="kv-line">
           <span class="muted">{{ t('versionPreview.url') }}</span>

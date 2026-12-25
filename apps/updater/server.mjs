@@ -10,7 +10,7 @@
 import { readFileSync } from 'node:fs'
 import { mkdir, readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import { isAbsolute, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import { timingSafeEqual } from 'node:crypto'
 import { setImmediate } from 'node:timers'
 import { evaluateTargetAdmission } from './lib/admission.mjs'
@@ -22,7 +22,7 @@ import { releaseNotesForUpdate } from './lib/releaseNotes.mjs'
 import { evaluateSelfRefresh } from './lib/selfRefresh.mjs'
 import { compareReleaseVersions, isVersionInChannel, versionTrack } from './lib/semver.mjs'
 import { normalizeUpdateChannel, updateChannelFromEnvText } from './lib/updateChannel.mjs'
-import { upsertEnvValue, writeEnvAtomic } from './lib/envFile.mjs'
+import { readEnvValue, upsertEnvValue, writeEnvAtomic } from './lib/envFile.mjs'
 import { createLastCheckWriter, readLastCheckFile } from './lib/lastCheck.mjs'
 import { performRollback, performUpdate } from './lib/update.mjs'
 import {
@@ -33,9 +33,24 @@ import {
   schemaMigrationRefusalMessage,
 } from './lib/rollback.mjs'
 import { execText } from './lib/proc.mjs'
+import { startReleaseImageSweep } from './lib/releaseImageSweep.mjs'
+import { createEnvSecretRedactor } from './lib/redaction.mjs'
 import { sigstoreConfigFromEnv } from './lib/releaseSignatureVerification.mjs'
 import { detectConfiguredVersion } from './lib/version.mjs'
 import { AdvisoryFeedStore, advisoryConfigFromEnv } from './lib/securityAdvisories.mjs'
+import {
+  extensionInstallState,
+  listInstalledExtensions,
+  performExtensionInstall,
+  performExtensionRemove,
+  performExtensionUpgrade,
+} from './lib/extensions.mjs'
+import {
+  ExtensionInputError,
+  normalizeExtensionInstallInput,
+  normalizeExtensionRemoveInput,
+  normalizeExtensionUpgradeInput,
+} from './lib/extensionOverride.mjs'
 
 const secret = (name) => {
   const file = process.env[`${name}_FILE`]
@@ -78,6 +93,7 @@ if (sigstore.allowUnsignedReleaseAssets) {
   )
 }
 
+const extensionConfigRoot = () => configRoot ?? dirname(envFile)
 const store = new JobStore(stateDir)
 await mkdir(stateDir, { recursive: true, mode: 0o700 })
 await store.init()
@@ -238,6 +254,29 @@ async function edgeModePayload() {
   }
 }
 
+const DEFAULT_EDGE_UPSTREAM_HOLD_MS = 60_000
+const MAX_EDGE_UPSTREAM_HOLD_MS = 300_000
+
+/** Report the configured request-hold window so the console can state the
+ *  tenant-traffic impact before a platform update starts. The compose default
+ *  applies when the env file does not set the key; invalid values fall back to
+ *  that default because the cell-router would reject them on start. */
+async function edgeUpstreamHoldMsPayload() {
+  try {
+    const envText = await readFile(envFile, 'utf8')
+    const raw = readEnvValue(envText, 'OPENFLARE_EDGE_UPSTREAM_HOLD_MS')
+    if (raw === null) return DEFAULT_EDGE_UPSTREAM_HOLD_MS
+    const trimmed = raw.trim()
+    if (!/^[0-9]+$/.test(trimmed)) return DEFAULT_EDGE_UPSTREAM_HOLD_MS
+    const value = Number(trimmed)
+    if (!Number.isSafeInteger(value) || value < 0 || value > MAX_EDGE_UPSTREAM_HOLD_MS)
+      return DEFAULT_EDGE_UPSTREAM_HOLD_MS
+    return value
+  } catch {
+    return DEFAULT_EDGE_UPSTREAM_HOLD_MS
+  }
+}
+
 async function scaleZeroPayload() {
   try {
     const envText = await readFile(envFile, 'utf8')
@@ -292,6 +331,7 @@ async function statusPayload() {
   return {
     enabled: true,
     mode: 'git-checkout-compose',
+    edgeUpstreamHoldMs: await edgeUpstreamHoldMsPayload(),
     edgeMode: await edgeModePayload(),
     advisoryFeed: {
       status: advisoryState.status,
@@ -436,6 +476,207 @@ const server = createServer(async (req, res) => {
         logUpdateCheckFailure('update check', error)
         const code = error instanceof UpdateCheckError ? error.code : 'REGISTRY_UNAVAILABLE'
         fail(res, 502, code, UPDATE_CHECK_FAILED_MESSAGE)
+      }
+      return
+    }
+
+    if (req.method === 'GET' && url.pathname === '/v1/extensions') {
+      ok(res, {
+        extensions: await listInstalledExtensions({ configRoot: extensionConfigRoot() }),
+      })
+      return
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/extensions/install') {
+      const body = await readJsonBody(req, 64 * 1024)
+      let input
+      try {
+        input = normalizeExtensionInstallInput(body)
+      } catch (error) {
+        if (error instanceof ExtensionInputError) {
+          fail(res, 400, 'EXTENSION_INVALID', error.message)
+          return
+        }
+        throw error
+      }
+      const interrupted = await store.interruptedBlockingJob()
+      if (interrupted) {
+        fail(
+          res,
+          409,
+          'INTERRUPTED_JOB_UNRESOLVED',
+          `update job ${interrupted.id} was interrupted — inspect and repair the deployment, then acknowledge the interruption with POST /v1/jobs/${interrupted.id}/acknowledge-interrupted before installing an extension.`
+        )
+        return
+      }
+      if (starting) {
+        fail(res, 409, 'JOB_ALREADY_RUNNING', 'an update or extension job is already active')
+        return
+      }
+      starting = true
+      try {
+        if (await store.active()) {
+          fail(res, 409, 'JOB_ALREADY_RUNNING', 'an update or extension job is already active')
+          return
+        }
+        const state = await extensionInstallState({
+          configRoot: extensionConfigRoot(),
+          id: input.id,
+        })
+        if (state.installed) {
+          fail(
+            res,
+            409,
+            'EXTENSION_ALREADY_INSTALLED',
+            `extension ${input.id} is already installed; use extension.upgrade or extension.remove`
+          )
+          return
+        }
+        const job = await store.create(`ext-${input.id}`)
+        job.kind = 'extension.install'
+        job.extension = {
+          action: 'install',
+          id: input.id,
+          image: input.image,
+          scopes: input.scopes,
+          envKeys: Object.keys(input.env).sort(),
+        }
+        await store.save(job)
+        setImmediate(() => {
+          void performExtensionInstall(job, store, {
+            repoDir,
+            composeFile,
+            envFile,
+            configRoot: extensionConfigRoot(),
+            stateDir,
+            input,
+          })
+        })
+        ok(res, { job: serializeJob(job) }, 202)
+      } finally {
+        starting = false
+      }
+      return
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/extensions/upgrade') {
+      const body = await readJsonBody(req, 64 * 1024)
+      let input
+      try {
+        input = normalizeExtensionUpgradeInput(body)
+      } catch (error) {
+        if (error instanceof ExtensionInputError) {
+          fail(res, 400, 'EXTENSION_INVALID', error.message)
+          return
+        }
+        throw error
+      }
+      const interrupted = await store.interruptedBlockingJob()
+      if (interrupted) {
+        fail(
+          res,
+          409,
+          'INTERRUPTED_JOB_UNRESOLVED',
+          `update job ${interrupted.id} was interrupted — inspect and repair the deployment, then acknowledge the interruption with POST /v1/jobs/${interrupted.id}/acknowledge-interrupted before upgrading an extension.`
+        )
+        return
+      }
+      if (starting) {
+        fail(res, 409, 'JOB_ALREADY_RUNNING', 'an update or extension job is already active')
+        return
+      }
+      starting = true
+      try {
+        if (await store.active()) {
+          fail(res, 409, 'JOB_ALREADY_RUNNING', 'an update or extension job is already active')
+          return
+        }
+        const state = await extensionInstallState({
+          configRoot: extensionConfigRoot(),
+          id: input.id,
+        })
+        if (!state.installed) {
+          fail(res, 404, 'EXTENSION_NOT_FOUND', `extension ${input.id} is not installed`)
+          return
+        }
+        const job = await store.create(`ext-${input.id}`)
+        job.kind = 'extension.upgrade'
+        job.extension = { action: 'upgrade', id: input.id, image: input.image }
+        await store.save(job)
+        setImmediate(() => {
+          void performExtensionUpgrade(job, store, {
+            repoDir,
+            composeFile,
+            envFile,
+            configRoot: extensionConfigRoot(),
+            stateDir,
+            input,
+          })
+        })
+        ok(res, { job: serializeJob(job) }, 202)
+      } finally {
+        starting = false
+      }
+      return
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/extensions/remove') {
+      const body = await readJsonBody(req, 64 * 1024)
+      let input
+      try {
+        input = normalizeExtensionRemoveInput(body)
+      } catch (error) {
+        if (error instanceof ExtensionInputError) {
+          fail(res, 400, 'EXTENSION_INVALID', error.message)
+          return
+        }
+        throw error
+      }
+      const interrupted = await store.interruptedBlockingJob()
+      if (interrupted) {
+        fail(
+          res,
+          409,
+          'INTERRUPTED_JOB_UNRESOLVED',
+          `update job ${interrupted.id} was interrupted — inspect and repair the deployment, then acknowledge the interruption with POST /v1/jobs/${interrupted.id}/acknowledge-interrupted before removing an extension.`
+        )
+        return
+      }
+      if (starting) {
+        fail(res, 409, 'JOB_ALREADY_RUNNING', 'an update or extension job is already active')
+        return
+      }
+      starting = true
+      try {
+        if (await store.active()) {
+          fail(res, 409, 'JOB_ALREADY_RUNNING', 'an update or extension job is already active')
+          return
+        }
+        const state = await extensionInstallState({
+          configRoot: extensionConfigRoot(),
+          id: input.id,
+        })
+        if (!state.installed) {
+          fail(res, 404, 'EXTENSION_NOT_FOUND', `extension ${input.id} is not installed`)
+          return
+        }
+        const job = await store.create(`ext-${input.id}`)
+        job.kind = 'extension.remove'
+        job.extension = { action: 'remove', id: input.id, purge: input.purge }
+        await store.save(job)
+        setImmediate(() => {
+          void performExtensionRemove(job, store, {
+            repoDir,
+            composeFile,
+            envFile,
+            configRoot: extensionConfigRoot(),
+            stateDir,
+            input,
+          })
+        })
+        ok(res, { job: serializeJob(job) }, 202)
+      } finally {
+        starting = false
       }
       return
     }
@@ -776,6 +1017,10 @@ const server = createServer(async (req, res) => {
 
     if (req.method === 'POST' && url.pathname === '/v1/update') {
       const body = await readJsonBody(req)
+      if (body.keepImages !== undefined && typeof body.keepImages !== 'boolean') {
+        fail(res, 400, 'KEEP_IMAGES_INVALID', 'keepImages must be a boolean')
+        return
+      }
       // Fail closed on an unresolved interruption before any other check: a
       // job interrupted mid-update means the deployment may be half-applied,
       // and no mutating update may start until the operator has inspected the
@@ -887,7 +1132,7 @@ const server = createServer(async (req, res) => {
           return
         }
 
-        const job = await store.create(target)
+        const job = await store.create(target, { keepImages: body.keepImages === true })
         setImmediate(() => {
           void performUpdate(job, store, {
             repoDir,
@@ -919,4 +1164,15 @@ const server = createServer(async (req, res) => {
 server.listen(port, () => {
   const bound = server.address()?.port ?? port
   console.log(`openflare-updater listening on :${bound} (registry ${registry})`)
+})
+
+// Daily sweep of old release images, using the same selection as the
+// post-upgrade prune, so the root disk does not wait for the next upgrade.
+startReleaseImageSweep({
+  store,
+  readEnvText: () => readFile(envFile, 'utf8'),
+  currentVersion: () => currentVersionInfo(),
+  execTextImpl: execText,
+  // A fresh redactor per message so rotated env secrets are still covered.
+  redact: (message) => createEnvSecretRedactor(envFile)(message),
 })

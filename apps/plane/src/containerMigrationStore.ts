@@ -59,6 +59,7 @@ function mapMigration(row: Record<string, unknown>): ContainerMigrationRecord {
     imageDigest: String(row.image_digest),
     specSha256: String(row.spec_sha256),
     envSnapshotId: textOrNull(row.env_snapshot_id),
+    recipientPublicKey: textOrNull(row.recipient_public_key),
     sourceCommit: textOrNull(row.source_commit),
     callerKey: String(row.caller_key),
     publicTcpPlan: objectValue(row.public_tcp_plan),
@@ -76,6 +77,10 @@ function mapMigration(row: Record<string, unknown>): ContainerMigrationRecord {
     conflict: nullableObjectValue(row.conflict),
     retryCount: Number(row.retry_count),
     rollbackOriginState: textOrNull(row.rollback_origin_state) as ContainerMigrationState | null,
+    originKind:
+      String(row.origin_kind ?? 'migration') === 'lost-cell-restore'
+        ? 'lost-cell-restore'
+        : 'migration',
     actorKind: String(row.actor_kind) as AuditActorKind,
     actorId: String(row.actor_id),
     createdAt: dateValue(row.created_at),
@@ -236,6 +241,7 @@ class PostgresContainerMigrationTransaction implements ContainerMigrationTransac
               source_cleanup_state=$8,
               terminal_at=$9,
               confirmation_digest=$10,
+              recipient_public_key=$11,
               updated_at=now()
         where migration_id=$1`,
       [
@@ -249,6 +255,7 @@ class PostgresContainerMigrationTransaction implements ContainerMigrationTransac
         migration.sourceCleanupState,
         migration.terminalAt,
         migration.confirmationDigest,
+        migration.recipientPublicKey,
       ]
     )
     if ((result.rowCount ?? 0) !== 1) {
@@ -364,6 +371,7 @@ export interface CreateContainerMigrationInput {
   confirmationDigest?: string | null
   cutoverMode?: ContainerMigrationRecord['cutoverMode']
   sourceRetentionHours?: number
+  originKind?: 'migration' | 'lost-cell-restore'
   actorKind?: AuditActorKind
   actorId?: string
 }
@@ -381,8 +389,8 @@ export async function createContainerMigration(
            (migration_id, container_id, team_id, environment_id, source_cell_id, target_cell_id,
             state, deployment_id, image_digest, spec_sha256, env_snapshot_id, env_secret_meta, source_commit,
             caller_key, public_tcp_plan, confirmation_digest, cutover_mode, source_retention_hours,
-            actor_kind, actor_id)
-         values ($1,$2,$3,$4,$5,$6,'planned',$7,$8,$9,$10,$11::jsonb,$12,$13,$14::jsonb,$15,$16,$17,$18,$19)
+            origin_kind, actor_kind, actor_id)
+         values ($1,$2,$3,$4,$5,$6,'planned',$7,$8,$9,$10,$11::jsonb,$12,$13,$14::jsonb,$15,$16,$17,$18,$19,$20)
          returning *`,
         [
           migrationId,
@@ -402,6 +410,7 @@ export async function createContainerMigration(
           input.confirmationDigest ?? null,
           input.cutoverMode ?? 'manual',
           input.sourceRetentionHours ?? CONTAINER_MIGRATION_SOURCE_RETENTION_HOURS_DEFAULT,
+          input.originKind ?? 'migration',
           input.actorKind ?? 'system',
           input.actorId ?? '',
         ]

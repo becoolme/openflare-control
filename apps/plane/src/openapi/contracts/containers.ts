@@ -20,6 +20,7 @@ import {
   updatePublicPortInput,
 } from '../../admin/standaloneContainers.js'
 import { moveContainerInput } from '../../admin/containerMove.js'
+import { restoreContainerElsewhereInput } from '../../admin/containerRestoreElsewhere.js'
 import { createFromCatalogTemplateInput } from '../../appCatalog.js'
 import { containerExecInput } from '../../containerExec.js'
 import { rollbackContainerInput, rollbackRetentionInput } from '../../containerRollbackPlanner.js'
@@ -36,6 +37,7 @@ import {
   AppGitSourceJob,
   Cell,
   D1OperationRecord,
+  DoPlacementStore,
   LogPage,
   MetricSeries,
   OperationRecord,
@@ -627,46 +629,75 @@ export const containersContracts: Record<string, OperationContract> = {
     response: z.looseObject({ exec: ContainerExec }),
   },
   [`POST ${C}/:name/migrations`]: {
-    summary: 'Validate or resume a cross-cell migration of a standalone container',
+    summary: 'Create or resume a cross-cell migration of a standalone container',
     description:
-      'New migration creation is currently fail-closed: target preparation (ephemeral migration key ' +
-      'material and image pre-pull) and the cell-side volume archive/restore executors are not installed, ' +
-      'so an otherwise valid request answers 501 `OF_CONTAINER_MIGRATION_UNAVAILABLE` before any active ' +
-      'migration row is persisted or the container mutation freeze begins. The request is still validated ' +
-      'first: legacy or incomplete deployments answer 409 `OF_CONTAINER_MIGRATION_DEPLOYMENT_NOT_FROZEN`; ' +
-      'the target cell must exist, be ACTIVE, report the `standaloneContainers` capability (plus ' +
-      '`containerTcpPorts` for tcp ports and a public TCP pool when the container exposes ports, and ' +
-      '`containerExec` when the frozen spec has volumes), hold a registered edge endpoint when verified ' +
-      'hostnames exist, and have no same-name container or source service-binding consumer. Public TCP ' +
-      'exposures must also fit the target pool after active and cooling-down allocations; otherwise the ' +
-      'request answers 409 `OF_CONTAINER_MIGRATION_PUBLIC_PORT_POOL_EXHAUSTED`. When the ' +
-      'frozen spec has volumes, the source cell must report `containerStoppedVolumeArchive` and ' +
-      '`containerVolumeBackup`, the target cell must report `containerVolumeRestore`, age backup ' +
-      'recipients must be configured, and every volume must resolve to an enabled backup destination; ' +
-      'otherwise the request answers 409 `OF_CELL_CAPABILITY_MISSING` for a missing cell capability, ' +
-      'or the matching 409 `OF_CONTAINER_MIGRATION_BACKUP_ENCRYPTION_UNSUPPORTED` / ' +
-      '`OF_CONTAINER_MIGRATION_BACKUP_DESTINATION_UNSUPPORTED` before anything is frozen. The same ' +
-      'volume readiness is re-checked immediately before the source is stopped. The rollback ' +
-      'planner must prove the frozen image can be re-pulled or rebuilt for the target and that the source ' +
+      'Creates a `planned` migration frozen to the active deployment and returns 201; replaying the ' +
+      'same `callerKey` with the same target and cutover configuration resumes the existing migration ' +
+      'with 200 and `resumed: true`. The migration reconciler then mints target preparation ' +
+      '(`CONTAINER_MIGRATION_PREPARE`) on the target cell to pre-pull the exact image digest, generate ' +
+      'the ephemeral migration age recipient, and prove target volumes are absent or empty before the ' +
+      'source is stopped. Legacy or incomplete deployments answer 409 ' +
+      '`OF_CONTAINER_MIGRATION_DEPLOYMENT_NOT_FROZEN`; the target cell must exist, be ACTIVE, report the ' +
+      '`standaloneContainers` and `containerMigrationPrepare` capabilities (plus `containerTcpPorts` for tcp ports and a public TCP pool ' +
+      'when the container exposes ports, and `containerExec` when the frozen spec has volumes), hold a ' +
+      'registered edge endpoint when verified hostnames exist, and have no same-name container or ' +
+      'source service-binding consumer. Public TCP exposures must also fit the target pool after active ' +
+      'and cooling-down allocations; otherwise the request answers 409 ' +
+      '`OF_CONTAINER_MIGRATION_PUBLIC_PORT_POOL_EXHAUSTED`. When the frozen spec has volumes, the ' +
+      'source cell must report `containerStoppedVolumeArchive` and `containerVolumeBackup`, the target ' +
+      'cell must report `containerVolumeRestore`, age backup recipients must be configured, and every ' +
+      'volume must resolve to an enabled backup destination; otherwise the request answers 409 ' +
+      '`OF_CELL_CAPABILITY_MISSING` for a missing cell capability, or the matching 409 ' +
+      '`OF_CONTAINER_MIGRATION_BACKUP_ENCRYPTION_UNSUPPORTED` / ' +
+      '`OF_CONTAINER_MIGRATION_BACKUP_DESTINATION_UNSUPPORTED` before a migration row exists. The same ' +
+      'volume readiness is re-checked immediately before the source is stopped. The rollback planner ' +
+      'must prove the frozen image can be re-pulled or rebuilt for the target and that the source ' +
       'container is still present for an in-place restore; otherwise the request answers 409 ' +
       '`OF_CONTAINER_MIGRATION_NOT_ROLLBACKABLE` with the planner reason. `cutoverMode` defaults to ' +
       '`manual`; `automatic` requires `acknowledgeEndpointChange: true` when the planned public TCP ' +
-      'address or host-port mapping changes, and the acknowledgement field is accepted only for automatic cutover. ' +
-      '`sourceRetentionHours` is bounded to 1-168 hours. Replaying the same `callerKey` with the same ' +
-      'target and cutover configuration resumes an already-existing migration with 200 and ' +
-      '`resumed: true`; reusing the key for different inputs answers 409 ' +
-      '`OF_CONTAINER_MIGRATION_CALLER_KEY_CONFLICT`, and a different active migration answers 409 ' +
-      '`OF_CONTAINER_MIGRATION_ACTIVE_EXISTS`. The former 201 success response remains in the ' +
-      'documented contract for compatibility, but new creation does not reach it while the ' +
-      'capability is unavailable.',
+      'address or host-port mapping changes, and the acknowledgement field is accepted only for ' +
+      'automatic cutover. `sourceRetentionHours` is bounded to 1-168 hours. Reusing the key for ' +
+      'different inputs answers 409 `OF_CONTAINER_MIGRATION_CALLER_KEY_CONFLICT`, and a different ' +
+      'active migration answers 409 `OF_CONTAINER_MIGRATION_ACTIVE_EXISTS`.',
     body: createContainerMigrationInput,
-    // Keep the pre-refusal success contract visible for compatibility: 201 is
-    // the creation shape this operation returns when creation is re-enabled,
-    // while 200 is the existing-row resume currently reachable.
-    status: 200,
-    alsoStatus: [201],
+    status: 201,
+    alsoStatus: [200],
     response: z.looseObject({
       migration: ContainerMigration,
+      resumed: z.boolean().optional(),
+    }),
+  },
+  [`POST ${C}/:name/restore-elsewhere`]: {
+    summary: 'Restore a volume-backed container from backups onto another cell',
+    description:
+      'Disaster recovery for a container whose source cell has explicitly been declared LOST. ' +
+      'The request selects the newest completed restorable backup of every frozen volume, or pins ' +
+      'the volume owning `backupId` to that backup while the other volumes use their newest completed ' +
+      'backups. `confirmDataLossSince` must equal the recovery point exactly; for multiple volumes ' +
+      'that point is the oldest selected backup finish time, the conservative point after which data ' +
+      'may be lost. The operation seeds the durable migration workflow at moving-data, restores every ' +
+      'volume through staged prepare/apply on the target, verifies the frozen deployment, and then ' +
+      'performs the same placement/publication cutover as a migration. The target runner must ' +
+      'already hold the age identity for the first configured native backup recipient. The source ' +
+      'volume is never deleted; a stopped source shadow is retained indefinitely in case the lost cell returns. ' +
+      'Because creation quiesces the control-plane row, repeating the same request while that exact restore ' +
+      'is still active returns the in-flight migration with 200 and `resumed: true` instead of a stopped-container ' +
+      'conflict; a different active migration answers 409 `OF_CONTAINER_MIGRATION_ACTIVE_EXISTS`. Once the ' +
+      'restore is terminal, the same request is a new operation: after a rollback it re-attempts the restore.',
+    body: restoreContainerElsewhereInput,
+    status: 201,
+    alsoStatus: [200],
+    response: z.looseObject({
+      migration: ContainerMigration,
+      recoveryPoint: timestamp,
+      volumes: z.array(
+        z.looseObject({
+          volumeId: z.string(),
+          volumeName: z.string(),
+          backupId: z.string(),
+          backupFinishedAt: timestamp,
+        })
+      ),
       resumed: z.boolean().optional(),
     }),
   },
@@ -704,7 +735,7 @@ export const containersContracts: Record<string, OperationContract> = {
   // ------------------------------------------------------------ cells
   'GET /api/v1/cells': {
     summary: 'List cells',
-    response: z.looseObject({ cells: z.array(Cell) }),
+    response: z.looseObject({ planeVersion: z.string().optional(), cells: z.array(Cell) }),
   },
   'GET /api/v1/cells/:cellId': {
     summary: 'Get a cell with fleet counts and the latest publication marker',
@@ -713,6 +744,24 @@ export const containersContracts: Record<string, OperationContract> = {
       clusterId: z.string(),
       revision: z.number(),
       capabilities: z.looseObject({}).nullable(),
+      doPlacementStore: DoPlacementStore.nullable(),
+      enrolledAt: z
+        .string()
+        .optional()
+        .describe(
+          'ISO 8601 time the cell enrolled. Approximate for cells that existed before enrollment times were recorded.'
+        ),
+      lastPollAt: timestamp.describe(
+        'Time of the cell controller last successful authenticated desired-state poll (200 or 304); null before the first poll. Writes are throttled to at most once every 5 seconds.'
+      ),
+      health: z
+        .enum(['healthy', 'stale', 'silent'])
+        .describe(
+          'Periodic-report liveness: healthy while the newest report is within one observed reporting period, stale once the next report is overdue, and silent after the configured missed-report alert threshold (or before the first report).'
+        ),
+      lastHeartbeatAt: timestamp.describe(
+        'Sample time of the newest periodic cell report ingested into plane metrics; null before the first report.'
+      ),
       status: z.string().optional(),
       endpoints: z.array(z.string()).nullable().optional(),
       endpointsUpdatedAt: timestamp.optional(),
@@ -721,6 +770,26 @@ export const containersContracts: Record<string, OperationContract> = {
       d1Ops: z.number().int(),
       cellOps: z.number().int(),
       latestRevision: z.number().nullable(),
+      trainVersion: z.string().nullable().optional(),
+      placementGate: z
+        .looseObject({ allowed: z.boolean(), reason: z.string().nullable() })
+        .optional(),
+      placementBlockedReason: z.string().nullable().optional(),
+      upgradeTargetVersion: z.string().nullable().optional(),
+      canUpgrade: z.boolean().optional(),
+      lastUpgrade: z
+        .looseObject({
+          id: z.string(),
+          seq: z.number().int(),
+          status: z.string(),
+          result: z.unknown(),
+          error: z.string().nullable(),
+          version: z.string().nullable(),
+          createdAt: z.string().nullable().optional(),
+          finishedAt: z.string().nullable().optional(),
+        })
+        .nullable()
+        .optional(),
       latestPublication: z
         .looseObject({
           revision: z.number(),

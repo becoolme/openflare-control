@@ -7,19 +7,20 @@ it must fail if any boundary below is widened.
 
 ## Principals
 
-| Principal        | Credential                                                                                                                        | Decided in                                          | Reach                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Master operator  | `PLANE_ADMIN_TOKEN` (Bearer)                                                                                                      | `admin/index.ts` (constant-time compare)            | Everything under `/api/v1`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| Scoped API key   | `ofk_` + 48 hex                                                                                                                   | `authorizeApiKey` in `admin/apiKeys.ts`             | Routes whose **template** names an API-key resource (or a documented explicit mapping), at `read` (GET/HEAD) or `write` (other methods). `*` covers every resource route but never a master-only one.                                                                                                                                                                                                                                                                                                   |
-| MCP OAuth client | OAuth access token → delegated master token, operator API key, member credential or worker token                                  | `mcp/`                                              | The same model as the delegated credential; `execute` replays requests through the admin app with it. Member API keys are not accepted as delegated MCP credentials. A delegated member `ofm_` bearer keeps that credential's step-up enforcement.                                                                                                                                                                                                                                                      |
-| Team member      | `ofm_` + 64 hex (Bearer, or Basic `login:token` from a console in deprecated legacy mode)                                         | `authorizeMember` in `admin/members.ts`             | Identity routes; team project routes (any grant reads, deploy-capable roles write); per-worker read routes (`metrics`, `usage/series`, `deployment-state`, `limits`, single-worker `logs`) and deploy-capable actions (`deploy-source`, `cron/run`, `versions/:v/source`), all checked against a `plane_team_members` row for the worker's team. Basic auth on non-GET also requires `x-openflare-console-request: 1`. Refused once the member holds a second factor ([Second factor](#second-factor)). |
-| Console session  | `ofs_` + 64 hex, sent by the console server as `Authorization: Session <token>` (the browser holds it only in an HttpOnly cookie) | `resolveSession` in `admin/authSessions.ts`         | The signed-in principal: an `admin` session is the master operator; a member session is exactly that member (same allow-list as `ofm_`). Every non-GET also requires `x-openflare-console-request: 1`. See [Console sessions](#console-sessions).                                                                                                                                                                                                                                                       |
-| Member API key   | `ofp_` + 48 hex                                                                                                                   | `authorizeMemberApiKey` in `admin/memberApiKeys.ts` | Personal member automation: first the exact member allow-list/current role check, then the key's optional team subset, then the `ofk_` resource-scope vocabulary. Never reaches `/api/v1/auth/*`, credential-issuing or master-only routes. It inherits the owner role's deploy-capable surface, but team-owner membership and team-policy governance is outside every member-key scope, including `*`. Membership, role, revocation, expiry and policy are re-read on every request.                   |
-| Worker token     | `ofw_` + 64 hex                                                                                                                   | `authorizeWorkerToken` in `admin/workerTokens.ts`   | Exactly one worker: `logs:read` (the per-worker `.../workers/{name}/logs` route, the cell logs route narrowed by a single own `workerId`, and the observability log reads), `metrics:read`, `code:deploy` (`deploy-source`, `deployment-state`). Paths are compared against the token's own cell/team/name. Issued, listed and revoked only with the master token; expiry is capped at 90 days.                                                                                                         |
-| Cell (runtime)   | Per-cell token (`plane_cell_tokens`)                                                                                              | `routes.ts` internal routes                         | `/api/internal/clusters/:clusterId/...` for the cell in the URL only.                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| Git runner       | `PLANE_GIT_RUNNER_TOKEN` (must differ from the admin token; deprecated admin fallback when unset, removal v0.22.0)                | `gitRunnerAuth.ts`                                  | Runner lease/heartbeat/complete endpoints for git build jobs.                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| Build runner     | `PLANE_BUILD_RUNNER_TOKEN` (must differ from both the admin and git-runner tokens; there is no admin fallback)                    | `buildRunnerAuth.ts`                                | Claim, heartbeat, state, context, stage-log, completion, lease-release and terminal-failure endpoints under `/api/internal/image-builds`.                                                                                                                                                                                                                                                                                                                                                               |
-| Registry shim    | Bearer token derived as an HMAC from the shared build-registry credential secret (the raw secret is never transmitted)            | `internal/buildRegistryRevisionRoutes.ts`           | Exactly `GET /api/internal/build-registry/credential-revisions/:teamId`, returning the team's current hidden-credential revision. No management principal is accepted, and the response carries no password or ciphertext.                                                                                                                                                                                                                                                                              |
+| Principal        | Credential                                                                                                                        | Decided in                                                                       | Reach                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Master operator  | `PLANE_ADMIN_TOKEN` (Bearer)                                                                                                      | `admin/index.ts` (constant-time compare)                                         | Everything under `/api/v1`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| Scoped API key   | `ofk_` + 48 hex                                                                                                                   | `authorizeApiKey` in `admin/apiKeys.ts`                                          | Routes whose **template** names an API-key resource (or a documented explicit mapping), at `read` (GET/HEAD) or `write` (other methods). `*` covers every resource route but never a master-only one.                                                                                                                                                                                                                                                                                                   |
+| Extension        | `ofk_` + 48 hex bound to one id in `plane_api_keys.extension_id`                                                                  | `authenticateExtension` in `admin/extensions.ts`; `authorizeApiKey` on `/api/v1` | `/api/internal/extensions/register`, `/api/internal/extensions/heartbeat`, `/api/internal/extensions/features` and `/api/internal/extensions/config` for exactly the bound extension id; ordinary `/api/v1` access uses the unchanged operator-key resource-scope matrix. Master-only and credential-issuing routes stay closed even with `*`; minting, revocation and inventory are master-only. Audit uses actor kind `extension` and the extension id.                                               |
+| MCP OAuth client | OAuth access token → delegated master token, operator API key, member credential or worker token                                  | `mcp/`                                                                           | The same model as the delegated credential; `execute` replays requests through the admin app with it. Member API keys are not accepted as delegated MCP credentials. A delegated member `ofm_` bearer keeps that credential's step-up enforcement.                                                                                                                                                                                                                                                      |
+| Team member      | `ofm_` + 64 hex (Bearer, or Basic `login:token` from a console in deprecated legacy mode)                                         | `authorizeMember` in `admin/members.ts`                                          | Identity routes; team project routes (any grant reads, deploy-capable roles write); per-worker read routes (`metrics`, `usage/series`, `deployment-state`, `limits`, single-worker `logs`) and deploy-capable actions (`deploy-source`, `cron/run`, `versions/:v/source`), all checked against a `plane_team_members` row for the worker's team. Basic auth on non-GET also requires `x-openflare-console-request: 1`. Refused once the member holds a second factor ([Second factor](#second-factor)). |
+| Console session  | `ofs_` + 64 hex, sent by the console server as `Authorization: Session <token>` (the browser holds it only in an HttpOnly cookie) | `resolveSession` in `admin/authSessions.ts`                                      | The signed-in principal: an `admin` session is the master operator; a member session is exactly that member (same allow-list as `ofm_`). Every non-GET also requires `x-openflare-console-request: 1`. See [Console sessions](#console-sessions).                                                                                                                                                                                                                                                       |
+| Member API key   | `ofp_` + 48 hex                                                                                                                   | `authorizeMemberApiKey` in `admin/memberApiKeys.ts`                              | Personal member automation: first the exact member allow-list/current role check, then the key's optional team subset, then the `ofk_` resource-scope vocabulary. Never reaches `/api/v1/auth/*`, credential-issuing or master-only routes. It inherits the owner role's deploy-capable surface, but team-owner membership and team-policy governance is outside every member-key scope, including `*`. Membership, role, revocation, expiry and policy are re-read on every request.                   |
+| Worker token     | `ofw_` + 64 hex                                                                                                                   | `authorizeWorkerToken` in `admin/workerTokens.ts`                                | Exactly one worker: `logs:read` (the per-worker `.../workers/{name}/logs` route, the cell logs route narrowed by a single own `workerId`, and the observability log reads), `metrics:read`, `code:deploy` (`deploy-source`, `deployment-state`). Paths are compared against the token's own cell/team/name. Issued, listed and revoked only with the master token; expiry is capped at 90 days.                                                                                                         |
+| Cell (runtime)   | Per-cell token (`plane_cell_tokens`)                                                                                              | `routes.ts` internal routes                                                      | `/api/internal/clusters/:clusterId/...` for the cell in the URL only.                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| Git runner       | `PLANE_GIT_RUNNER_TOKEN` (must differ from the admin token; deprecated admin fallback when unset, removal v0.22.0)                | `gitRunnerAuth.ts`                                                               | Runner lease/heartbeat/complete endpoints for git build jobs.                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| Build runner     | `PLANE_BUILD_RUNNER_TOKEN` (must differ from both the admin and git-runner tokens; there is no admin fallback)                    | `buildRunnerAuth.ts`                                                             | Claim, heartbeat, state, context, stage-log, completion, lease-release and terminal-failure endpoints under `/api/internal/image-builds`.                                                                                                                                                                                                                                                                                                                                                               |
+| Registry shim    | Bearer token derived as an HMAC from the shared build-registry credential secret (the raw secret is never transmitted)            | `internal/buildRegistryRevisionRoutes.ts`                                        | Exactly `GET /api/internal/build-registry/credential-revisions/:teamId`, returning the team's current hidden-credential revision. No management principal is accepted, and the response carries no password or ciphertext.                                                                                                                                                                                                                                                                              |
 
 ## Team roles and ownership
 
@@ -513,6 +514,9 @@ log redaction are part of the isolation boundary.
      management; minting or revoking a URL credential stays master-only.
    - `member-api-keys`: operator administration of member personal API keys
      and their policy.
+   - `extensions`: extension inventory and credential administration. Bound
+     extension credentials authenticate the internal registration channel;
+     they must not administer their own or another extension through `/api/v1`.
    - `secrets-store`: the team-level secrets store
      (`/cells/:c/teams/:t/secrets-store*`). Its values are injected into that
      team's Workers, so a `teams:write` key could otherwise overwrite or
@@ -542,9 +546,10 @@ log redaction are part of the isolation boundary.
      `POST /maintenance/prune` needs `system:write`.
    - `/system/settings` uses the `system` resource (`system:read` for
      GET/HEAD, `system:write` for PUT). Before that generic lookup,
-     `/system/update/*` (console updater-proxy step-up hooks) and
+     `/system/update/*` (console updater-proxy step-up hooks),
      `/system/advisories*` (member-allow-listed per-actor acknowledgements)
-     are kept master-only for API keys. `/system/features/:id` is likewise
+     and `/system/installation` (owner/admin-only installation identity) are
+     kept master-only for API keys. `/system/features/:id` is likewise
      master-only even for `features:write` or `*`; `features:read` covers the
      separate authenticated `GET /features` read.
 6. Templates with no resource segment and no explicit mapping (API key
@@ -554,13 +559,13 @@ log redaction are part of the isolation boundary.
 ## Master-only classification
 
 Every operation that was master-only for API keys (the
-`x-openflare-master-only` set in `docs/openapi.json`; 104 operations) is
-listed here with its class and decision: 76 deliberate credential or security
+`x-openflare-master-only` set in `docs/openapi.json`; 113 operations) is
+listed here with its class and decision: 85 deliberate credential or security
 administration operations and 28 member self-service operations. The 11
 fallout operations are now mapped to resource scopes instead. Add a row here
 when a new master-only operation is introduced.
 
-### Deliberate master-only (credential or security administration) (76)
+### Deliberate master-only (credential or security administration) (85)
 
 | Method | Path                                                                                    | Reason / decision                                                                               |
 | ------ | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
@@ -613,6 +618,15 @@ when a new master-only operation is introduced.
 | POST   | `/api/v1/system/update/channel`                                                         | Console updater proxy step-up hooks; interactive admin session only, not management API keys.   |
 | GET    | `/api/v1/system/features/{id}/impact`                                                   | Installation feature switching preview; installation policy.                                    |
 | PUT    | `/api/v1/system/features/{id}`                                                          | Installation feature policy; master-only even for `features:write` or `*`.                      |
+| GET    | `/api/v1/system/installation`                                                           | Stable installation identity; owner/admin-only platform identity, never key automation.         |
+| GET    | `/api/v1/system/extensions`                                                             | Extension inventory and credential administration; owner installation governance.               |
+| DELETE | `/api/v1/system/extensions/{id}`                                                        | Extension deregistration revokes credentials; owner installation governance.                    |
+| GET    | `/api/v1/system/extensions/{id}/credentials`                                            | Extension credential inventory; credential management must never be key-automatable.            |
+| POST   | `/api/v1/system/extensions/{id}/credentials`                                            | Extension credential minting; credential management must never be key-automatable.              |
+| DELETE | `/api/v1/system/extensions/{id}/credentials/{credentialId}`                             | Extension credential revocation; credential management must never be key-automatable.           |
+| GET    | `/api/v1/system/extensions/{id}/config/{key}`                                           | Opaque extension configuration metadata; secret-configuration administration.                   |
+| PUT    | `/api/v1/system/extensions/{id}/config/{key}`                                           | Opaque extension configuration writes; secret-configuration administration.                     |
+| DELETE | `/api/v1/system/extensions/{id}/config/{key}`                                           | Opaque extension configuration deletion; secret-configuration administration.                   |
 | GET    | `/api/v1/teams/{teamId}/features/{id}/impact`                                           | Team feature switching preview; team-owner governance, not key automation.                      |
 | PUT    | `/api/v1/teams/{teamId}/features/{id}`                                                  | Team feature switches change authorization-relevant capabilities; interactive owner governance. |
 | POST   | `/api/v1/system/update/edge-mode`                                                       | Console updater proxy step-up hooks; interactive admin session only, not management API keys.   |
@@ -1412,8 +1426,8 @@ cell completion/failure/download-url issuance have cell-actor audit rows.
 
 ## Container cross-cell migrations
 
-`POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/migrations` (validate
-or resume a migration; new creation is currently fail-closed),
+`POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/migrations` (create
+or resume a migration),
 `GET .../containers/:name/migrations/:migrationId` (state and step
 evidence), `POST .../migrations/:migrationId/rollback` (request pre-cutover
 rollback) and `POST .../migrations/:migrationId/confirm-cutover` (confirm
@@ -1427,12 +1441,10 @@ allow-list. A migration id is always resolved within the container named in
 the URL, so another container's migration answers
 `404 OF_CONTAINER_MIGRATION_NOT_FOUND`.
 
-Plan creation is fail-closed until target preparation and the runtime-side
-volume restore protocol exist: after validation an otherwise valid request
-answers `501 OF_CONTAINER_MIGRATION_UNAVAILABLE` and writes no migration, so
-the container mutation freeze never begins. Validation still requires a
-fully frozen active deployment: legacy (unfrozen) or incompletely frozen
-deployments are refused with
+Plan creation validates the request, persists a `planned` migration and
+freezes container mutations while the migration is active. Validation
+requires a fully frozen active deployment: legacy (unfrozen) or incompletely
+frozen deployments are refused with
 `409 OF_CONTAINER_MIGRATION_DEPLOYMENT_NOT_FROZEN`, and the target cell is
 preflighted (exists, `ACTIVE`, `standaloneContainers`, `containerTcpPorts`
 when the frozen spec has tcp ports, `containerExec` when it has volumes, a
@@ -1449,16 +1461,18 @@ keeps its specific 409 (`OF_CONTAINER_MIGRATION_BACKUP_ENCRYPTION_UNSUPPORTED`
 or `OF_CONTAINER_MIGRATION_BACKUP_DESTINATION_UNSUPPORTED`) before a migration
 row exists, and the quiesce executor re-checks the same readiness
 immediately before stopping the source so the source keeps serving when a
-capability or destination disappeared after planning. It also runs the rollback planner: the frozen image must
-be re-pullable or rebuildable for the target and the source container must
-still be present for an in-place restore, otherwise the request answers
-`409 OF_CONTAINER_MIGRATION_NOT_ROLLBACKABLE` with the planner reason. The
-caller key remains the idempotency key for rows that already exist:
+capability or destination disappeared after planning. It also runs the
+rollback planner: the frozen image must be re-pullable or rebuildable for the
+target and the source container must still be present for an in-place restore,
+otherwise the request answers `409 OF_CONTAINER_MIGRATION_NOT_ROLLBACKABLE`
+with the planner reason. The caller key remains the idempotency key:
 replaying it against the same target resumes the existing migration (`200`
 with `resumed: true`); reusing it for a different target is
 `409 OF_CONTAINER_MIGRATION_CALLER_KEY_CONFLICT`, and a different active
-migration is `409 OF_CONTAINER_MIGRATION_ACTIVE_EXISTS` before the
-capability refusal.
+migration is `409 OF_CONTAINER_MIGRATION_ACTIVE_EXISTS`. Target preparation
+runs as a server-minted `CONTAINER_MIGRATION_PREPARE` cell operation; the
+cell returns only the ephemeral recipient public key and readiness evidence,
+and the private key never enters plane storage or op payloads.
 
 Confirming cutover is bound to the planned endpoint diff: the caller sends
 the `endpointDiffDigest` returned by the read, and when the public TCP
@@ -1474,6 +1488,49 @@ container and cell ids and, for cutover, the confirmation digest — never
 secret material. Pinned by `containerMigrations.e2e.test.ts`,
 `containerMigrationDriver.test.ts`, `containerMigrationStore.test.ts` and
 the migration block in `authz.e2e.test.ts`.
+
+## Lost-cell container disaster restore
+
+`POST /api/v1/cells/:cellId/declare-lost` is a cell administration mutation
+outside the team resource model: API keys need `cells:write`, member grants do
+not make it team-accessible, and worker tokens are not admitted. It is the
+critical step-up action `cells.declare_lost` in the destructive category
+(Recommended `grace`, like `cells.delete`); reactivating a LOST cell stays on
+`cells.status.set`. The request must carry the operator's freshness fence
+(`expectLastPollBefore`) and reason; a cell observed after that fence is
+refused with `409 OF_CELL_LOST_FRESHNESS_MISMATCH`, and a fence later than the
+control plane clock (which would fence nothing) with
+`400 OF_CELL_LOST_FENCE_IN_FUTURE`. The fence is advisory: `last_poll_at` is
+throttled and best-effort, so passing it does not prove the cell is down, and
+the operator must confirm the loss out of band. A successful declaration
+is audit-recorded as `cell.declare_lost` with the actor, reason, freshness
+fence and publication revision, never secret material. While the cell is
+`LOST`, desired state is an empty complete replacement and the internal
+render-inputs projection is empty too. Every other cell-credential internal
+route (`/api/internal/clusters/:clusterId/of/*`: R2 mount credentials,
+bundles, assets, D1 ops and writer promotion, alarms, cell ops, volume
+backups and restores, artifacts, telemetry) refuses the cell token with
+`403 OF_CELL_LOST`; only `desired`, `desired/ack` and the empty `render-inputs`
+still answer, so the cell can converge on the empty projection. The cell
+credential therefore receives no decrypted workload secrets or tenant data;
+setting the cell `ACTIVE` again republishes the real projection and restores
+that trusted-side channel. Pinned by `cellsLost.e2e.test.ts`.
+
+`POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/restore-elsewhere`
+sits under the `containers` API-key resource like every other container
+mutation: API keys need `containers:write`; members follow the same container
+deployment allow-list as other writes; worker tokens are not admitted. It is
+the critical step-up action `containers.restore_elsewhere`. The route is
+refused unless the source cell is `LOST`, and `confirmDataLossSince` must be
+the exact recovery point of the backups that will be restored. It seeds a
+durable migration at `moving-data`; the data move, target deployment
+verification, endpoint-diff-bound automatic cutover and rollback evidence are
+then the migration driver's responsibility rather than a separate restore
+path. Creation is audit-recorded as `container.restore_elsewhere` with the
+actor, team, container id/name, source and target cells, migration id,
+recovery point and backup ids/finish times — no backup object keys, encrypted
+payload metadata, or secret values. Pinned by
+`containerRestoreElsewhere.e2e.test.ts` and `stepUp.unit.test.ts`.
 
 ## Container stop and start
 

@@ -1019,9 +1019,10 @@ EOF
     prepare_config_layout() { printf 'prepare\n' >>"$order"; }
     installer_host_change_backup_or_die() { printf 'backup\n' >>"$order"; }
     write_env_configuration() { printf 'write\n' >>"$order"; }
+    write_journald_cap_or_die() { printf 'journald\n' >>"$order"; }
     installer_apply_configuration_or_die
   ) || { test_fail 'configuration ordering harness failed'; return 1; }
-  assert_eq $'prepare\nbackup\nwrite' "$(cat "$order")" 'backup runs before the env write' || return 1
+  assert_eq $'prepare\nbackup\nwrite\njournald' "$(cat "$order")" 'backup runs before the env write and journald cap' || return 1
 
   : >"$order"
   INSTALLER_DRY_RUN=0
@@ -2869,6 +2870,16 @@ test_env_rendering() {
   OPENFLARE_OFCTL_PATH=$saved_ofctl_path
   assert_content_line "$content" 'OPENFLARE_SCALE_TO_ZERO=1' || return 1
   assert_content_line "$content" 'OPENFLARE_SCALE_TO_ZERO_IDLE_MS=600000' || return 1
+  assert_content_line "$content" 'OPENFLARE_PLANE_CPUS=1.5' || return 1
+  assert_content_line "$content" 'OPENFLARE_PLANE_MEMORY=1G' || return 1
+  assert_content_line "$content" 'OPENFLARE_PLANE_PIDS_LIMIT=512' || return 1
+  assert_content_line "$content" 'OPENFLARE_POSTGRES_CPUS=1.0' || return 1
+  assert_content_line "$content" 'OPENFLARE_POSTGRES_MEMORY=1G' || return 1
+  # of-host runs every tenant; its CPU and memory are unlimited by default.
+  assert_content_line "$content" 'OPENFLARE_OF_HOST_CPUS=0' || return 1
+  assert_content_line "$content" 'OPENFLARE_OF_HOST_MEMORY=0' || return 1
+  assert_content_line "$content" 'OPENFLARE_OF_HOST_PIDS_LIMIT=1024' || return 1
+  assert_content_line "$content" 'OPENFLARE_OF_CONTAINER_AGENT_MEMORY=512M' || return 1
   assert_content_line "$content" "OPENFLARE_BACKUP_AGE_RECIPIENTS=''" || return 1
   assert_content_line "$content" 'OPENFLARE_BACKUP_ALLOW_PLAINTEXT=0' || return 1
   assert_content_line "$content" 'OPENFLARE_BACKUP_PG_DUMP_TIMEOUT_MS=3600000' || return 1
@@ -2932,6 +2943,47 @@ test_env_rendering() {
   OPENFLARE_SCALE_TO_ZERO_IDLE_MS=999
   expect_failure_with 'OPENFLARE_SCALE_TO_ZERO_IDLE_MS must be 1000..604800000' render_env_content || return 1
   OPENFLARE_SCALE_TO_ZERO_IDLE_MS=600000
+
+  # Compose service resource limits are durable deployment policy: explicit
+  # per-service values render and invalid values fail before the env write.
+  local saved_plane_cpus=$OPENFLARE_PLANE_CPUS saved_plane_memory=$OPENFLARE_PLANE_MEMORY
+  local saved_plane_pids=$OPENFLARE_PLANE_PIDS_LIMIT
+  OPENFLARE_PLANE_CPUS=2.5
+  OPENFLARE_PLANE_MEMORY=2G
+  OPENFLARE_PLANE_PIDS_LIMIT=1024
+  content=$(render_env_content)
+  assert_content_line "$content" 'OPENFLARE_PLANE_CPUS=2.5' || return 1
+  assert_content_line "$content" 'OPENFLARE_PLANE_MEMORY=2G' || return 1
+  assert_content_line "$content" 'OPENFLARE_PLANE_PIDS_LIMIT=1024' || return 1
+  OPENFLARE_PLANE_MEMORY=bad
+  expect_failure_with 'OPENFLARE_PLANE_MEMORY must be 0 (no limit) or a Docker byte limit' render_env_content || return 1
+  OPENFLARE_PLANE_MEMORY=2G
+  OPENFLARE_PLANE_PIDS_LIMIT=16
+  expect_failure_with 'OPENFLARE_PLANE_PIDS_LIMIT must be between 32 and 65536' render_env_content || return 1
+  OPENFLARE_PLANE_PIDS_LIMIT=1024
+  OPENFLARE_PLANE_CPUS=0.0
+  expect_failure_with 'OPENFLARE_PLANE_CPUS must be 0 (no limit) or a positive decimal' render_env_content || return 1
+  OPENFLARE_PLANE_MEMORY=0M
+  OPENFLARE_PLANE_CPUS=1.5
+  expect_failure_with 'OPENFLARE_PLANE_MEMORY must be 0 (no limit) or a Docker byte limit' render_env_content || return 1
+  # An explicit 0 lifts the CPU or memory limit on any service.
+  OPENFLARE_PLANE_CPUS=0
+  OPENFLARE_PLANE_MEMORY=0
+  content=$(render_env_content)
+  assert_content_line "$content" 'OPENFLARE_PLANE_CPUS=0' || return 1
+  assert_content_line "$content" 'OPENFLARE_PLANE_MEMORY=0' || return 1
+  # Operators on shared hosts can still cap of-host explicitly.
+  local saved_of_host_cpus=${OPENFLARE_OF_HOST_CPUS-} saved_of_host_memory=${OPENFLARE_OF_HOST_MEMORY-}
+  OPENFLARE_OF_HOST_CPUS=3.5
+  OPENFLARE_OF_HOST_MEMORY=6G
+  content=$(render_env_content)
+  assert_content_line "$content" 'OPENFLARE_OF_HOST_CPUS=3.5' || return 1
+  assert_content_line "$content" 'OPENFLARE_OF_HOST_MEMORY=6G' || return 1
+  OPENFLARE_OF_HOST_CPUS=$saved_of_host_cpus
+  OPENFLARE_OF_HOST_MEMORY=$saved_of_host_memory
+  OPENFLARE_PLANE_CPUS=$saved_plane_cpus
+  OPENFLARE_PLANE_MEMORY=$saved_plane_memory
+  OPENFLARE_PLANE_PIDS_LIMIT=$saved_plane_pids
 
   # Backup execution wedge bounds are durable deployment policy too: custom
   # values render canonically and invalid values fail before the env write.
@@ -6101,6 +6153,7 @@ test_dns_mutation_happens_after_release_runnability_verification() {
     compose_fetch_release_image_digests_early_or_die() { printf 'release-evidence-verify\n' >>"$order"; }
     prepare_config_layout() { printf 'config-layout\n' >>"$order"; }
     write_env_configuration() { printf 'env-write\n' >>"$order"; }
+    write_journald_cap_or_die() { :; }
     render_traefik_configuration() { printf 'traefik-render\n' >>"$order"; }
     compose_verify_runnability_or_die() { printf 'compose-static-and-image-pull\n' >>"$order"; }
     cloudflare_apply_wildcard_plan_or_die() {
@@ -9045,6 +9098,7 @@ doctor_test_fixture() {
   INSTALLER_TMPDIR="$TEST_TMP/$name/work"
   mkdir -p "$INSTALLER_TMPDIR" "$OPENFLARE_INSTALL_DIR" "$OPENFLARE_CONFIG_ROOT"
   cat >"$OPENFLARE_ENV_FILE" <<EOF_DOCTOR
+OPENFLARE_IMAGE_TAG=v1.2.3
 OPENFLARE_INSTALL_DIR=$OPENFLARE_INSTALL_DIR
 OPENFLARE_CONSOLE_HOST=console.example.com
 OPENFLARE_API_HOST=api.example.com
@@ -9101,6 +9155,8 @@ cell-init|oa-cell-init-1|exited|Exited (0) 2 hours ago'
   DOCTOR_TEST_BUCKETS='{"data":{"buckets":[]}}'
   DOCTOR_TEST_R2_STATS='{"data":{"operations":[]}}'
   DOCTOR_TEST_PLANE_PROBE_RC=0
+  DOCTOR_TEST_DOCKER_IMAGES=''
+  DOCTOR_TEST_IMAGE_SIZES=''
 }
 
 # Runs doctor against the fixture with every host probe mocked. Prints the
@@ -9134,6 +9190,18 @@ doctor_test_run() {
             printf '%s\n' "${DOCTOR_TEST_RUNTIMES:-{\"runc\":{}}}"
           else
             printf '/var/lib/docker\n'
+          fi
+          ;;
+        image)
+          if [[ $2 == ls ]]; then
+            [[ -n ${DOCTOR_TEST_DOCKER_IMAGES:-} ]] && printf '%s\n' "$DOCTOR_TEST_DOCKER_IMAGES"
+            return 0
+          elif [[ $2 == inspect ]]; then
+            local wanted_id=$3 size
+            size=$(awk -F'|' -v wanted="$wanted_id" '$1 == wanted {print $2; exit}' <<<"${DOCTOR_TEST_IMAGE_SIZES:-}")
+            [[ -n $size ]] || return 1
+            printf '%s\n' "$size"
+            return 0
           fi
           ;;
         inspect)
@@ -9213,6 +9281,10 @@ doctor_test_run() {
     }
     doctor_now_epoch() { printf '%s\n' "$DOCTOR_TEST_NOW"; }
     doctor_df_free_kib() { printf '52428800\n'; }
+    doctor_df_usage_kib() { printf '%s\n' "${DOCTOR_TEST_DISK_USAGE:-52428800 0 52428800}"; }
+    doctor_reclaimable_old_release_images_bytes() { printf '%s\n' "${DOCTOR_TEST_RECLAIM_IMAGES:-0}"; }
+    doctor_journal_usage_bytes() { printf '%s\n' "${DOCTOR_TEST_RECLAIM_JOURNAL:-0}"; }
+    doctor_reclaimable_snapshot_staging_bytes() { printf '%s\n' "${DOCTOR_TEST_RECLAIM_STAGING:-0}"; }
     installer_doctor_run
   ) >"$DOCTOR_TEST_OUT" 2>&1; then
     DOCTOR_TEST_RC=0
@@ -9234,6 +9306,89 @@ doctor_test_assert_no_secrets() {
     test_fail "doctor printed a secret: $(cat "$DOCTOR_TEST_OUT")"
     return 1
   fi
+}
+
+test_doctor_reports_disk_pressure_and_reclaimable() {
+  test_begin 'doctor warns above 85% disk usage and lists largest reclaimable items'
+  doctor_test_fixture doctor-disk-pressure
+  # 100 GiB total, 90 GiB used (90%), 10 GiB free: above 85% but not the
+  # existing 10 GiB free warning floor, so only the percent check warns.
+  DOCTOR_TEST_DISK_USAGE='104857600 94371840 10485760'
+  DOCTOR_TEST_RECLAIM_IMAGES='1073741824'
+  DOCTOR_TEST_RECLAIM_JOURNAL='536870912'
+  DOCTOR_TEST_RECLAIM_STAGING='67108864'
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" "disk pressure warning keeps exit 0 ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^WARN  disk +.*: 90% used, 10 GiB free' || return 1
+  doctor_test_expect_line '^INFO  reclaimable +old release images: 1\.0 GiB$' || return 1
+  doctor_test_expect_line '^INFO  reclaimable +journal: 512\.0 MiB$' || return 1
+  doctor_test_expect_line '^INFO  reclaimable +orphaned snapshot staging: 64\.0 MiB$' || return 1
+  local reclaim_order
+  reclaim_order=$(grep '^INFO  reclaimable' "$DOCTOR_TEST_OUT" | sed -n 's/.*reclaimable  *//p' | cut -d: -f1 | paste -sd, -)
+  assert_eq 'old release images,journal,orphaned snapshot staging' "$reclaim_order" 'reclaimable items sorted largest first' || return 1
+
+  doctor_test_fixture doctor-disk-full
+  DOCTOR_TEST_DISK_USAGE='104857600 104857600 0'
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" "full disk fails doctor ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^FAIL  disk +.*: only 0 MiB free \(100% used\)' || return 1
+
+  assert_eq 1610612736 "$(doctor_human_bytes_to_int 1.5 G)" 'human size parser' || return 1
+  local image_bytes
+  image_bytes=$(
+    DOCTOR_DOCKER_OK=1
+    INSTALLER_TMPDIR="$TEST_TMP/doctor-images"
+    mkdir -p "$INSTALLER_TMPDIR"
+    installer_controlled_docker() {
+      case "$1 $2" in
+        'image ls')
+          printf '%s\n' \
+            'sha256:old|ghcr.io/becoolme/openflare-plane|v0.1.0|1.0GB' \
+            'sha256:old|ghcr.io/becoolme/openflare-plane|v0.1.1|1.0GB' \
+            'sha256:active|ghcr.io/becoolme/openflare-console|v0.2.0|2.0GB' \
+            'sha256:other|alpine|latest|5MB'
+          ;;
+        'ps -aq') printf 'ctr1\n' ;;
+        inspect*) printf 'sha256:active\n' ;;
+        *) return 1 ;;
+      esac
+    }
+    doctor_reclaimable_old_release_images_bytes
+  ) || { test_fail 'reclaimable image scan failed'; return 1; }
+  assert_eq 1073741824 "$image_bytes" 'old release images skip active and non-OpenFlare images and dedupe ids' || return 1
+}
+
+test_journald_dropin_written() {
+  test_begin 'installer writes the journald SystemMaxUse drop-in and keeps it idempotent'
+  local dropin_dir="$TEST_TMP/journald-dropin"
+  local dropin="$dropin_dir/60-openflare.conf"
+  INSTALLER_JOURNALD_DROPIN_PATH=$dropin
+  INSTALLER_DRY_RUN=0
+  write_journald_cap_or_die || { test_fail 'journald drop-in write failed'; return 1; }
+  assert_file_line "$dropin" '[Journal]' || return 1
+  assert_file_line "$dropin" 'SystemMaxUse=1G' || return 1
+  assert_eq 644 "$(file_mode "$dropin")" 'journald drop-in mode' || return 1
+
+  # A second install/reconfigure leaves identical content in place.
+  printf 'stale
+' >"$dropin"
+  write_journald_cap_or_die || { test_fail 'journald drop-in rewrite failed'; return 1; }
+  assert_file_line "$dropin" 'SystemMaxUse=1G' || return 1
+  if grep -Fqx 'stale' "$dropin"; then
+    test_fail 'journald drop-in kept stale content'
+    return 1
+  fi
+
+  local dry="$TEST_TMP/journald-dry/60-openflare.conf"
+  INSTALLER_JOURNALD_DROPIN_PATH=$dry
+  INSTALLER_DRY_RUN=1
+  write_journald_cap_or_die || { test_fail 'dry-run journald drop-in failed'; return 1; }
+  [[ ! -e $dry ]] || { test_fail 'dry-run created the journald drop-in'; return 1; }
+
+  INSTALLER_DRY_RUN=0
+  INSTALLER_JOURNALD_DROPIN_PATH=/60-openflare.conf
+  expect_failure_with 'must be inside a dedicated directory' write_journald_cap_or_die || return 1
+  unset INSTALLER_JOURNALD_DROPIN_PATH INSTALLER_DRY_RUN
 }
 
 test_doctor_cli_parsing() {
@@ -9434,6 +9589,39 @@ test_doctor_reports_feature_defaults() {
   fi
 }
 
+test_doctor_reports_release_images() {
+  test_begin 'doctor dry-run lists old release images an upgrade would prune'
+  doctor_test_fixture doctor-release-images
+  DOCTOR_TEST_DOCKER_IMAGES='ghcr.io/becoolme/openflare-plane|v1.0.0|sha256:1111111111111111111111111111111111111111111111111111111111111111
+ghcr.io/becoolme/openflare-console|v1.1.0|sha256:2222222222222222222222222222222222222222222222222222222222222222
+ghcr.io/becoolme/openflare-plane|v1.2.3|sha256:3333333333333333333333333333333333333333333333333333333333333333
+ghcr.io/becoolme/openflare-plane|v1.2.4|sha256:4444444444444444444444444444444444444444444444444444444444444444
+ghcr.io/becoolme/openflare-plane|latest|sha256:5555555555555555555555555555555555555555555555555555555555555555
+ghcr.io/tenant/app|v1.0.0|sha256:6666666666666666666666666666666666666666666666666666666666666666'
+  DOCTOR_TEST_IMAGE_SIZES='sha256:1111111111111111111111111111111111111111111111111111111111111111|500
+sha256:2222222222222222222222222222222222222222222222222222222222222222|1000'
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" "release-images doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^INFO  release-images +next upgrade would remove 2 old release image\(s\) \(1500 bytes, 1\.4 KiB\): ghcr\.io/becoolme/openflare-plane:v1\.0\.0, ghcr\.io/becoolme/openflare-console:v1\.1\.0$' || return 1
+  doctor_test_expect_line 'run ofctl upgrade --keep-images to skip release image pruning' || return 1
+  if grep -Eq 'docker image (rm|prune)|(^| )(-f|--force)( |$)' "$DOCTOR_TEST_CALLS"; then
+    test_fail "doctor release-image dry-run issued a mutating command: $(cat "$DOCTOR_TEST_CALLS")"
+    return 1
+  fi
+
+  doctor_test_fixture doctor-release-images-none
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" "release-images empty exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^PASS  release-images +no unused release images older than v1\.2\.3$' || return 1
+
+  doctor_test_fixture doctor-release-images-dev
+  sed -i.bak 's/^OPENFLARE_IMAGE_TAG=.*/OPENFLARE_IMAGE_TAG=dev/' "$OPENFLARE_ENV_FILE"
+  rm -f "$OPENFLARE_ENV_FILE.bak"
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" "release-images dev exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^PASS  release-images +installed tag dev is not a release tag; release image pruning does not apply$' || return 1
+}
+
 test_doctor_healthy_install_passes() {
   test_begin 'doctor reports PASS on a healthy install, exits 0 and never prints secrets'
   doctor_test_fixture doctor-healthy
@@ -9450,6 +9638,8 @@ test_doctor_healthy_install_passes() {
   doctor_test_expect_line '^PASS  trust +mode single-owner \(Standalone containers disabled\)' || return 1
   doctor_test_expect_line '^PASS  memory ' || return 1
   doctor_test_expect_line '^PASS  disk ' || return 1
+  doctor_test_expect_line '^PASS  reclaimable +no reclaimable disk items found' || return 1
+  doctor_test_expect_line '^PASS  release-images +no unused release images older than v1\.2\.3$' || return 1
   doctor_test_expect_line '^PASS  host-state +8 host paths docker compose mounts are present' || return 1
   doctor_test_expect_line '^PASS  clock +clock skew 4s' || return 1
   doctor_test_expect_line '^PASS  dns +console console.example.com -> 203.0.113.10 \(this host\)' || return 1
@@ -10311,6 +10501,10 @@ test_ofctl_version_and_shim_dispatch() {
     test_fail 'rollback is not recognised as an ofctl subcommand'
     return 1
   fi
+  if ! installer_ofctl_subcommand ext; then
+    test_fail 'ext is not recognised as an ofctl subcommand'
+    return 1
+  fi
   if ! installer_ofctl_subcommand config; then
     test_fail 'config is not recognised as an ofctl subcommand'
     return 1
@@ -10341,18 +10535,20 @@ OPENFLARE_ENABLE_UPDATER=1
 OPENFLARE_ENABLE_CONTAINERS=0
 OPENFLARE_TRUST_MODE=shared
 OPENFLARE_CONFIG_ROOT=/srv/openflare
+OPENFLARE_PLANE_MEMORY=2G
 EOF
   local out
   out=$(
-    unset OPENFLARE_CONFIG_ROOT OPENFLARE_ENV_FILE OPENFLARE_INSTALL_DIR
+    unset OPENFLARE_CONFIG_ROOT OPENFLARE_ENV_FILE OPENFLARE_INSTALL_DIR OPENFLARE_PLANE_MEMORY
     installer_init_defaults
     installer_parse_args --config "$answer" --non-interactive
     installer_resolve_derived_paths
-    printf '%s|%s|%s|%s|%s|%s|%s' \
+    printf '%s|%s|%s|%s|%s|%s|%s|%s' \
       "$OPENFLARE_VERSION" "$OPENFLARE_BASE_DOMAIN" "$OPENFLARE_CONSOLE_HOST" \
-      "$OPENFLARE_ENABLE_UPDATER" "$OPENFLARE_TRUST_MODE" "$OPENFLARE_CONFIG_ROOT" "$OPENFLARE_ENV_FILE"
+      "$OPENFLARE_ENABLE_UPDATER" "$OPENFLARE_TRUST_MODE" "$OPENFLARE_CONFIG_ROOT" "$OPENFLARE_ENV_FILE" \
+      "$OPENFLARE_PLANE_MEMORY"
   )
-  assert_eq 'v1.2.3|example.com|console.example.com|1|shared|/srv/openflare|/srv/openflare/.env' "$out" \
+  assert_eq 'v1.2.3|example.com|console.example.com|1|shared|/srv/openflare|/srv/openflare/.env|2G' "$out" \
     'answer file values were not applied'
 
   printf 'OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN=fixture-token\n' >"$answer"
@@ -10508,8 +10704,150 @@ test_ofctl_status_json_and_shim() {
     test_fail "status JSON is incomplete: $out"
     return 1
   fi
+  if [[ $out != *'"backups":{"encrypted":false'* || $out != *'OPENFLARE_BACKUP_AGE_RECIPIENTS is not set'* ]]; then
+    test_fail "status JSON does not warn about unencrypted backups: $out"
+    return 1
+  fi
   if [[ $out == *fixture-secret* ]]; then
     test_fail 'status leaked a secret value'
+    return 1
+  fi
+
+  # The plane answers the installation identity read: the id lands in the
+  # JSON and human output. The exec mock answers for any node script run
+  # inside the plane container.
+  local with_id
+  with_id=$(
+    installer_controlled_docker() {
+      case $1 in
+        ps)
+          if printf '%s\n' "$@" | grep -q 'com.docker.compose.service=updater'; then
+            return 0
+          fi
+          printf 'plane|ctr-plane|running|Up 1 minute (healthy)\n'
+          ;;
+        exec)
+          printf '%s' '{"data":{"id":"inst_00000000-1111-4222-8333-444444444444","createdAt":"2026-01-02T03:04:05.000Z","version":"v1.2.3"}}'
+          ;;
+        *) return 0 ;;
+      esac
+    }
+    ofctl_certificate_not_after() { printf 'Jan  1 00:00:00 2030 GMT'; }
+    installer_main status --json --config-root "$ofctl_test_root/config" --env-file "$ofctl_test_root/config/.env"
+  )
+  if [[ $with_id != *'"installation":{"id":"inst_00000000-1111-4222-8333-444444444444","createdAt":"2026-01-02T03:04:05.000Z","version":"v1.2.3"}'* ]]; then
+    test_fail "status JSON does not carry the installation identity: $with_id"
+    return 1
+  fi
+  local human
+  human=$(
+    installer_controlled_docker() {
+      case $1 in
+        ps)
+          if printf '%s\n' "$@" | grep -q 'com.docker.compose.service=updater'; then
+            return 0
+          fi
+          printf 'plane|ctr-plane|running|Up 1 minute (healthy)\n'
+          ;;
+        exec)
+          printf '%s' '{"data":{"id":"inst_00000000-1111-4222-8333-444444444444","createdAt":"2026-01-02T03:04:05.000Z","version":"v1.2.3"}}'
+          ;;
+        *) return 0 ;;
+      esac
+    }
+    ofctl_certificate_not_after() { printf 'Jan  1 00:00:00 2030 GMT'; }
+    installer_main status --config-root "$ofctl_test_root/config" --env-file "$ofctl_test_root/config/.env"
+  )
+  if [[ $human != *'installation: inst_00000000-1111-4222-8333-444444444444'* ]]; then
+    test_fail "human status does not print the installation id: $human"
+    return 1
+  fi
+
+  # A plane that does not answer (stopped container, failing exec) must not
+  # fail the read-only status command: the field degrades to null.
+  local degraded
+  degraded=$(
+    installer_controlled_docker() {
+      case $1 in
+        ps)
+          if printf '%s\n' "$@" | grep -q 'com.docker.compose.service=updater'; then
+            return 0
+          fi
+          printf 'plane|ctr-plane|running|Up 1 minute (healthy)\n'
+          ;;
+        exec) return 1 ;;
+        *) return 0 ;;
+      esac
+    }
+    ofctl_certificate_not_after() { printf 'Jan  1 00:00:00 2030 GMT'; }
+    installer_main status --json --config-root "$ofctl_test_root/config" --env-file "$ofctl_test_root/config/.env"
+  )
+  if [[ $degraded != *'"installation":null'* ]]; then
+    test_fail "status JSON does not degrade the installation field: $degraded"
+    return 1
+  fi
+
+  local text_out
+  text_out=$(
+    installer_controlled_docker() {
+      case $1 in
+        ps)
+          if printf '%s\n' "$@" | grep -q 'com.docker.compose.service=updater'; then
+            return 0
+          fi
+          printf 'plane|ctr-plane|running|Up 1 minute (healthy)\n'
+          ;;
+        *) return 0 ;;
+      esac
+    }
+    ofctl_certificate_not_after() { printf 'Jan  1 00:00:00 2030 GMT'; }
+    installer_main status --config-root "$ofctl_test_root/config" --env-file "$ofctl_test_root/config/.env"
+  )
+  if [[ $text_out != *'backups: WARNING - unencrypted'* || $text_out != *'OPENFLARE_BACKUP_AGE_RECIPIENTS is not set'* ]]; then
+    test_fail "status text does not warn about unencrypted backups: $text_out"
+    return 1
+  fi
+
+  # Once a public recipient is configured, status reports encrypted backups
+  # and no warning in both formats.
+  printf "OPENFLARE_BACKUP_AGE_RECIPIENTS='age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p'\n" \
+    >>"$ofctl_test_root/config/.env"
+  out=$(
+    installer_controlled_docker() {
+      case $1 in
+        ps)
+          if printf '%s\n' "$@" | grep -q 'com.docker.compose.service=updater'; then
+            return 0
+          fi
+          printf 'plane|ctr-plane|running|Up 1 minute (healthy)\n'
+          ;;
+        *) return 0 ;;
+      esac
+    }
+    ofctl_certificate_not_after() { printf 'Jan  1 00:00:00 2030 GMT'; }
+    installer_main status --json --config-root "$ofctl_test_root/config" --env-file "$ofctl_test_root/config/.env"
+  )
+  if [[ $out != *'"backups":{"encrypted":true,"warning":null}'* ]]; then
+    test_fail "status JSON with recipients does not report encrypted backups: $out"
+    return 1
+  fi
+  text_out=$(
+    installer_controlled_docker() {
+      case $1 in
+        ps)
+          if printf '%s\n' "$@" | grep -q 'com.docker.compose.service=updater'; then
+            return 0
+          fi
+          printf 'plane|ctr-plane|running|Up 1 minute (healthy)\n'
+          ;;
+        *) return 0 ;;
+      esac
+    }
+    ofctl_certificate_not_after() { printf 'Jan  1 00:00:00 2030 GMT'; }
+    installer_main status --config-root "$ofctl_test_root/config" --env-file "$ofctl_test_root/config/.env"
+  )
+  if [[ $text_out != *'backups: encrypted'* || $text_out == *'WARNING - unencrypted'* ]]; then
+    test_fail "status text with recipients does not report encrypted backups: $text_out"
     return 1
   fi
 }
@@ -10975,6 +11313,80 @@ test_ofctl_upgrade_delegates_to_updater() {
     ' _ "$INSTALLER_ROOT" "$root"
 }
 
+test_ofctl_upgrade_keep_images_and_summary() {
+  test_begin 'ofctl upgrade --keep-images forwards the opt-out and prints bytes reclaimed'
+  local root
+  root=$(test_ofctl_fixture_installation ofctl-upgrade-keep-images)
+  local ofctl_test_root=$root
+  local post_body="$root/post-body" out counter="$root/status-count"
+  : >"$counter"
+  out=$(
+    installer_updater_exclusion_check() { return 0; }
+    ofctl_updater_require_container_or_die() { OFCTL_UPDATER_CONTAINER=ctr-updater; }
+    ofctl_updater_request() {
+      case "$1 $2" in
+        'POST /v1/update')
+          printf '%s' "$3" >"$post_body"
+          printf '{"data":{"job":{"id":"job-keep","status":"QUEUED","targetVersion":"v1.2.4"}}}'
+          ;;
+        'GET /v1/jobs/job-keep')
+          local count
+          count=$(wc -l <"$OFCTL_TEST_COUNTER" 2>/dev/null || printf 0)
+          if [[ $count -eq 0 ]]; then
+            printf '{"data":{"job":{"id":"job-keep","status":"RUNNING","step":"preflight"}}}'
+          else
+            printf '{"data":{"job":{"id":"job-keep","status":"SUCCEEDED","step":"done","result":{"imagePrune":{"ran":true,"bytesReclaimed":4096}}}}}'
+          fi
+          printf 'x\n' >>"$OFCTL_TEST_COUNTER"
+          ;;
+        *) return 1 ;;
+      esac
+    }
+    OFCTL_POLL_INTERVAL=0
+    OFCTL_TEST_COUNTER=$counter
+    ofctl_cmd_upgrade --keep-images --to v1.2.4 --config-root "$ofctl_test_root/config" --env-file "$ofctl_test_root/config/.env"
+  )
+  assert_eq '{"targetVersion":"v1.2.4","confirmTarget":"v1.2.4","keepImages":true}' \
+    "$(cat "$post_body" 2>/dev/null || printf '')" \
+    '--keep-images was not forwarded in the updater job request' || return 1
+  if [[ $out != *'upgrade v1.2.4 succeeded (4096 bytes reclaimed)'* ]]; then
+    test_fail "upgrade summary did not report reclaimed bytes: $out"
+    return 1
+  fi
+  rm -f -- "$root/config/.install.lock"
+
+  # The default request does not carry the opt-out.
+  local root_default
+  root_default=$(test_ofctl_fixture_installation ofctl-upgrade-default-images)
+  local ofctl_test_root_default=$root_default
+  local post_body_default="$root_default/post-body"
+  out=$(
+    installer_updater_exclusion_check() { return 0; }
+    ofctl_updater_require_container_or_die() { OFCTL_UPDATER_CONTAINER=ctr-updater; }
+    ofctl_updater_request() {
+      case "$1 $2" in
+        'POST /v1/update')
+          printf '%s' "$3" >"$post_body_default"
+          printf '{"data":{"job":{"id":"job-default","status":"QUEUED","step":"queued"}}}'
+          ;;
+        'GET /v1/jobs/job-default')
+          printf '{"data":{"job":{"id":"job-default","status":"SUCCEEDED","step":"done"}}}'
+          ;;
+        *) return 1 ;;
+      esac
+    }
+    OFCTL_POLL_INTERVAL=0
+    ofctl_cmd_upgrade --to v1.2.4 --config-root "$ofctl_test_root_default/config" --env-file "$ofctl_test_root_default/config/.env"
+  )
+  assert_eq '{"targetVersion":"v1.2.4","confirmTarget":"v1.2.4"}' \
+    "$(cat "$post_body_default" 2>/dev/null || printf '')" \
+    'default upgrade request unexpectedly enabled --keep-images' || return 1
+  if [[ $out != *'upgrade v1.2.4 succeeded'* || $out == *'bytes reclaimed'* ]]; then
+    test_fail "upgrade summary without prune evidence was wrong: $out"
+    return 1
+  fi
+}
+
 test_ofctl_upgrade_concurrent_job_refusal() {
   test_begin 'ofctl upgrade reports another running upgrade on a 409 and changes nothing'
   local root
@@ -11223,6 +11635,197 @@ test_ofctl_rollback_delegates_to_updater() {
     test_fail "rollback without the updater profile did not refuse: $(cat "$disabled_err")"
     return 1
   }
+}
+
+test_ofctl_ext_delegates_to_updater() {
+  test_begin 'ofctl ext install/upgrade/remove/list drive updater jobs with validated JSON'
+  local root digest image_a image_b
+  root=$(test_ofctl_fixture_installation ofctl-ext)
+  # Request bodies can carry registry passwords and env values; they must go
+  # over stdin instead of appearing in host/container argv.
+  local request_definition updater_script
+  request_definition=$(declare -f ofctl_updater_request)
+  if [[ $request_definition != *'exec -i'* || $request_definition != *'stdin'* ]]; then
+    test_fail 'ofctl_updater_request no longer passes request bodies via stdin'
+    return 1
+  fi
+  updater_script=$(ofctl_updater_request_script)
+  if [[ $updater_script != *"readFileSync(0, 'utf8')"* ]]; then
+    test_fail 'the embedded updater request script does not read stdin bodies'
+    return 1
+  fi
+  digest=$(printf 'a%.0s' {1..64})
+  image_a="registry.example.test/example/ext@sha256:$digest"
+  image_b="registry.example.test/example/ext@sha256:$(printf 'b%.0s' {1..64})"
+  local counter="$root/counter" post_body="$root/post-body" out
+  : >"$counter"
+  out=$(
+    installer_updater_exclusion_check() { return 0; }
+    ofctl_updater_require_container_or_die() { OFCTL_UPDATER_CONTAINER=ctr-updater; }
+    ofctl_updater_request() {
+      case "$1 $2" in
+        'POST /v1/extensions/install')
+          printf '%s' "$3" >"$OFCTL_TEST_POST_BODY"
+          printf '{"data":{"job":{"id":"ext-job-1","status":"QUEUED","kind":"extension.install"}}}'
+          ;;
+        'GET /v1/jobs/ext-job-1')
+          local count
+          count=$(wc -l <"$OFCTL_TEST_COUNTER" 2>/dev/null || printf 0)
+          if [[ $count -eq 0 ]]; then
+            printf '{"data":{"job":{"id":"ext-job-1","status":"RUNNING","step":"pull"}}}'
+          else
+            printf '{"data":{"job":{"id":"ext-job-1","status":"SUCCEEDED","step":"done"}}}'
+          fi
+          printf 'x\n' >>"$OFCTL_TEST_COUNTER"
+          ;;
+        *) return 1 ;;
+      esac
+    }
+    OFCTL_TEST_COUNTER=$counter
+    OFCTL_TEST_POST_BODY=$post_body
+    OFCTL_POLL_INTERVAL=0
+    ofctl_cmd_ext install sample-ext "$image_a" \
+      --scope kv:read,workers:write --scope kv:read \
+      --env FOO=bar \
+      --registry-username robot --registry-password-stdin \
+      --registry-server registry.example.test \
+      --config-root "$root/config" --env-file "$root/config/.env" <<<'registry-secret'
+  )
+  if [[ $out != *'extension install sample-ext: RUNNING (pull)'* || $out != *'extension install sample-ext succeeded'* ]]; then
+    test_fail "ext install did not stream the updater job: $out"
+    return 1
+  fi
+  if [[ $out == *registry-secret* ]]; then
+    test_fail 'ext install echoed the registry password'
+    return 1
+  fi
+  assert_eq \
+    "{\"id\":\"sample-ext\",\"image\":\"$image_a\",\"scopes\":[\"kv:read\",\"workers:write\"],\"env\":{\"FOO\":\"bar\"},\"registryAuth\":{\"username\":\"robot\",\"password\":\"registry-secret\",\"server\":\"registry.example.test\"}}" \
+    "$(cat "$post_body" 2>/dev/null || printf '')" \
+    'ext install did not send the exact install input' || return 1
+  rm -f -- "$root/config/.install.lock"
+
+  local list_json
+  list_json=$(
+    ofctl_updater_require_container_or_die() { OFCTL_UPDATER_CONTAINER=ctr-updater; }
+    ofctl_updater_request() {
+      [[ $1 == GET && $2 == /v1/extensions ]] || return 1
+      printf '{"data":{"extensions":[{"id":"sample-ext","image":"%s","scopes":["kv:read"],"service":"ext-sample-ext","installedAt":null,"updatedAt":null,"cleanupPending":null}]}}' "$OFCTL_TEST_IMAGE"
+    }
+    OFCTL_TEST_IMAGE=$image_a
+    ofctl_cmd_ext list --json --config-root "$root/config" --env-file "$root/config/.env"
+  )
+  if [[ $list_json != *'"id":"sample-ext"'* || $list_json != *'"service":"ext-sample-ext"'* ]]; then
+    test_fail "ext list --json did not print the updater response: $list_json"
+    return 1
+  fi
+
+  : >"$counter"
+  out=$(
+    installer_updater_exclusion_check() { return 0; }
+    ofctl_updater_require_container_or_die() { OFCTL_UPDATER_CONTAINER=ctr-updater; }
+    ofctl_updater_request() {
+      case "$1 $2" in
+        'POST /v1/extensions/upgrade')
+          printf '%s' "$3" >"$OFCTL_TEST_POST_BODY"
+          printf '{"data":{"job":{"id":"ext-job-2","status":"QUEUED"}}}'
+          ;;
+        'GET /v1/jobs/ext-job-2')
+          printf '{"data":{"job":{"id":"ext-job-2","status":"SUCCEEDED","step":"done"}}}\n'
+          ;;
+        *) return 1 ;;
+      esac
+    }
+    OFCTL_TEST_POST_BODY=$post_body
+    OFCTL_POLL_INTERVAL=0
+    ofctl_cmd_ext upgrade sample-ext "$image_b" \
+      --config-root "$root/config" --env-file "$root/config/.env"
+  )
+  [[ $out == *'extension upgrade sample-ext succeeded'* ]] || {
+    test_fail "ext upgrade did not stream the job: $out"
+    return 1
+  }
+  assert_eq "{\"id\":\"sample-ext\",\"image\":\"$image_b\"}" \
+    "$(cat "$post_body" 2>/dev/null || printf '')" \
+    'ext upgrade body drifted' || return 1
+  rm -f -- "$root/config/.install.lock"
+
+  out=$(
+    installer_updater_exclusion_check() { return 0; }
+    ofctl_updater_require_container_or_die() { OFCTL_UPDATER_CONTAINER=ctr-updater; }
+    ofctl_updater_request() {
+      case "$1 $2" in
+        'POST /v1/extensions/remove')
+          printf '%s' "$3" >"$OFCTL_TEST_POST_BODY"
+          printf '{"data":{"job":{"id":"ext-job-3","status":"QUEUED"}}}'
+          ;;
+        'GET /v1/jobs/ext-job-3')
+          printf '{"data":{"job":{"id":"ext-job-3","status":"SUCCEEDED","step":"done"}}}\n'
+          ;;
+        *) return 1 ;;
+      esac
+    }
+    OFCTL_TEST_POST_BODY=$post_body
+    OFCTL_POLL_INTERVAL=0
+    ofctl_cmd_ext remove sample-ext --purge \
+      --config-root "$root/config" --env-file "$root/config/.env"
+  )
+  [[ $out == *'extension remove sample-ext succeeded'* ]] || {
+    test_fail "ext remove did not stream the job: $out"
+    return 1
+  }
+  assert_eq '{"id":"sample-ext","purge":true}' \
+    "$(cat "$post_body" 2>/dev/null || printf '')" \
+    'ext remove body drifted' || return 1
+  rm -f -- "$root/config/.install.lock"
+
+  # Validation refuses malformed input before contacting the updater.
+  local err="$TEST_TMP/ofctl-ext-invalid.err" rc=0
+  (
+    trap - EXIT
+    ofctl_updater_request() { printf 'called\n' >"$TEST_TMP/ofctl-ext-invalid.called"; return 1; }
+    ofctl_cmd_ext install sample-ext "$image_a" \
+      --scope 'not a scope' \
+      --config-root "$root/config" --env-file "$root/config/.env"
+  ) >/dev/null 2>"$err" || rc=$?
+  assert_eq 65 "$rc" 'invalid scope exits as invalid input' || return 1
+  [[ ! -e "$TEST_TMP/ofctl-ext-invalid.called" ]] || {
+    test_fail 'a malformed ext install reached the updater'
+    return 1
+  }
+  grep -Fq 'invalid extension scope' "$err" || {
+    test_fail "invalid scope error missing: $(cat "$err")"
+    return 1
+  }
+  rm -f -- "$root/config/.install.lock"
+
+  # A failed extension job exits non-zero with E_EXTENSION_FAILED.
+  local failure_err="$TEST_TMP/ofctl-ext-failure.err" failure_rc=0
+  (
+    trap - EXIT
+    installer_updater_exclusion_check() { return 0; }
+    ofctl_updater_require_container_or_die() { OFCTL_UPDATER_CONTAINER=ctr-updater; }
+    ofctl_updater_request() {
+      case "$1 $2" in
+        'POST /v1/extensions/install')
+          printf '{"data":{"job":{"id":"ext-job-fail","status":"QUEUED"}}}'
+          ;;
+        'GET /v1/jobs/ext-job-fail')
+          printf '{"data":{"job":{"id":"ext-job-fail","status":"FAILED","step":"register","error":"did not register"}}}\n'
+          ;;
+        *) return 1 ;;
+      esac
+    }
+    OFCTL_POLL_INTERVAL=0
+    ofctl_cmd_ext install sample-ext "$image_a" --scope kv:read \
+      --config-root "$root/config" --env-file "$root/config/.env"
+  ) >/dev/null 2>"$failure_err" || failure_rc=$?
+  assert_eq 69 "$failure_rc" 'a failed extension job exits unavailable' || return 1
+  grep -Fq 'E_EXTENSION_FAILED' "$failure_err" || {
+    test_fail "failed extension job did not report E_EXTENSION_FAILED: $(cat "$failure_err")"
+    return 1
+  }
+  rm -f -- "$root/config/.install.lock"
 }
 
 test_ofctl_json_field_parsing() {
@@ -11521,6 +12124,45 @@ test_ofctl_backup_delegates_to_plane() {
     test_fail "backup --dry-run did not stay read-only: $out"
     return 1
   fi
+}
+
+test_ofctl_ext_config_set_streams_file() {
+  test_begin 'ofctl ext config set streams exact file bytes into the plane container'
+  local root
+  root=$(test_ofctl_fixture_installation ofctl-ext-config)
+  local source="$root/ext-config.bin"
+  # NUL, non-UTF8 and newline bytes must survive exactly: shell variables never
+  # carry the upload body.
+  printf 'a\0b\377c\n' >"$source"
+  local out
+  out=$(
+    ROOT=$root
+    ofctl_begin_mutation() { return 0; }
+    compose_container_for_service() { printf 'ctr-plane'; }
+    installer_controlled_docker() {
+      if [[ $1 == exec && $2 == -i && $3 == ctr-plane && $4 == node && $5 == -e ]]; then
+        printf '%s|%s|%s\n' "$7" "$8" "$9" >"$ROOT/docker-args"
+        cat >"$ROOT/stdin-capture"
+        printf '{"extensionId":"ext-one","key":"cfg","revision":"3","contentType":"application/x-test","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","bytes":"6"}\n'
+        return 0
+      fi
+      return 1
+    }
+    ofctl_cmd_ext config set ext-one cfg --file "$ROOT/ext-config.bin" \
+      --content-type application/x-test --config-root "$ROOT/config" --env-file "$ROOT/config/.env"
+  )
+  assert_eq 'extension config ext-one/cfg stored at revision 3 (6 bytes, sha256 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)' "$out" \
+    'ext config set reports the stored revision and size' || return 1
+  assert_eq 'ext-one|cfg|application/x-test' "$(cat "$root/docker-args")" \
+    'ext config set passes id, key and content type to the plane helper' || return 1
+  cmp -s "$source" "$root/stdin-capture" || {
+    test_fail 'ext config set changed the binary upload bytes'
+    return 1
+  }
+
+  local big="$root/too-large.bin"
+  dd if=/dev/zero of="$big" bs=65537 count=1 >/dev/null 2>&1
+  expect_failure_with '64 KiB' ofctl_cmd_ext config set ext-one cfg --file "$big" || return 1
 }
 
 write_restore_fixture_archive() {
@@ -12397,6 +13039,7 @@ INSTALLER_TESTS=(
   test_legacy_checkout_env_migration_secret_conflict_fail_closed
   test_legacy_checkout_env_migration_rejects_unknown_ambiguous_and_invalid_state
   test_env_and_secret_file_writing
+  test_journald_dropin_written
   test_database_url_secret_file
   test_postgres_password_secret_file
   test_gitdeploy_env_and_secret_files
@@ -12452,7 +13095,9 @@ INSTALLER_TESTS=(
   test_updater_exclusion_active_interrupted_and_unknown
   test_repair_updater
   test_doctor_cli_parsing
+  test_doctor_reports_disk_pressure_and_reclaimable
   test_doctor_healthy_install_passes
+  test_doctor_reports_release_images
   test_doctor_reports_feature_defaults
   test_doctor_reports_r2_stats
   test_doctor_reports_host_state
@@ -12491,14 +13136,17 @@ INSTALLER_TESTS=(
   test_ofctl_json_field_parsing
   test_ofctl_config_get_and_set
   test_ofctl_backup_delegates_to_plane
+  test_ofctl_ext_config_set_streams_file
   test_ofctl_restore_prepare_and_confirm
   test_ofctl_restore_script_trust_boundary
   test_ofctl_purge_guard_and_confirmation
   test_ofctl_upgrade_enable_updater_holds_lock
   test_ofctl_config_root_default_without_env
   test_ofctl_upgrade_delegates_to_updater
+  test_ofctl_upgrade_keep_images_and_summary
   test_ofctl_upgrade_concurrent_job_refusal
   test_ofctl_rollback_delegates_to_updater
+  test_ofctl_ext_delegates_to_updater
   test_ofctl_bootstrap_installs_and_execs
   test_acme_json_import_inputs
 )

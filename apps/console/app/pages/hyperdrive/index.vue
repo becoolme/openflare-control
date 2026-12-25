@@ -1,5 +1,8 @@
 <script setup lang="ts">
+import ConfirmDeleteDialog from '~/components/ConfirmDeleteDialog.vue'
 import { useI18n } from '~/composables/useI18n'
+import { workerPath } from '~/utils/workerPath'
+import type { ConfirmDeleteReference } from '~/utils/confirmDelete'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { useResourceListFilter } from '~/composables/useResourceListFilter'
 interface HyperdriveRow {
@@ -46,7 +49,7 @@ const createName = ref('')
 const createOrigin = ref('')
 const createUser = ref('')
 const createPassword = ref('')
-const createError = ref<string | null>(null)
+const createError = ref<unknown>(null)
 const createDirty = computed(
   () =>
     createOpen.value &&
@@ -138,7 +141,7 @@ async function submitCreate() {
     createUser.value = ''
     createPassword.value = ''
     await refresh()
-  } else createError.value = action.error.value ?? t('hyperdrive.error.createFailed')
+  } else createError.value = action.errorDetail?.value ?? action.error.value ?? t('hyperdrive.error.createFailed')
 }
 
 const rowMenu = reactive<{ open: boolean; x: number; y: number; item: HyperdriveRow | null }>({ open: false, x: 0, y: 0, item: null })
@@ -151,7 +154,7 @@ function openRowMenu(event: MouseEvent, it: HyperdriveRow) {
   rowMenu.open = true
 }
 const connectionOpen = ref(false)
-watch(activeCell, () => { connectionOpen.value = false; rowMenu.open = false })
+watch(activeCell, () => { connectionOpen.value = false; confirmDelete.value = false; rowMenu.open = false })
 async function onConnectionSaved() {
   connectionOpen.value = false
   await refresh()
@@ -161,19 +164,36 @@ const router = useRouter()
 const confirmDelete = ref(false)
 /** Workers whose versions bind the config being deleted — the plane refuses
  *  the delete (409) while any exist, so the dialog lists them instead. */
-const deleteBound = ref<{ workerId: string; name: string; teamId: string; active: boolean }[] | null>(null)
-const deleteBoundError = ref('')
-const deleteBoundLoading = computed(() => deleteBound.value === null && !deleteBoundError.value)
+interface HyperdriveDeleteWorker {
+  workerId: string
+  name: string
+  teamId: string
+  active: boolean
+  bindingNames?: string[]
+}
+const deleteReferences = ref<ConfirmDeleteReference[] | null>(null)
+const deleteReferencesError = ref('')
 async function loadDeleteBound(it: HyperdriveRow) {
-  deleteBound.value = null
-  deleteBoundError.value = ''
+  const cell = activeCell.value
+  deleteReferences.value = null
+  deleteReferencesError.value = ''
   try {
-    const data = await consoleApi<{ workers: { workerId: string; name: string; teamId: string; active: boolean }[] }>(
-      `/api/v1/cells/${encodeURIComponent(activeCell.value)}/hyperdrive/${encodeURIComponent(it.hyperdrive_id)}/workers`
+    const data = await consoleApi<{ workers: HyperdriveDeleteWorker[] }>(
+      `/api/v1/cells/${encodeURIComponent(cell)}/hyperdrive/${encodeURIComponent(it.hyperdrive_id)}/workers`
     )
-    if (rowMenu.item === it) deleteBound.value = data.workers
+    if (rowMenu.item !== it || cell !== activeCell.value) return
+    deleteReferences.value = data.workers.map((worker) => ({
+      key: worker.workerId,
+      label: worker.name,
+      to: workerPath(worker),
+      detail: [
+        worker.active ? t('confirmDelete.activeVersion') : t('confirmDelete.olderVersion'),
+        ...(worker.bindingNames ?? []).map((name) => `env.${name}`),
+      ].join(' · '),
+    }))
   } catch (e) {
-    if (rowMenu.item === it) deleteBoundError.value = e instanceof Error ? e.message : String(e)
+    if (rowMenu.item === it && cell === activeCell.value)
+      deleteReferencesError.value = e instanceof Error ? e.message : String(e)
   }
 }
 function pickRowAction(key: string) {
@@ -190,7 +210,6 @@ function pickRowAction(key: string) {
 async function submitDelete() {
   const it = rowMenu.item
   if (!it) return
-  if (deleteBoundLoading.value || (deleteBound.value && deleteBound.value.length > 0)) return
   let deleted = false
   await action.run(async () => {
     await apiDeleteHyperdrive(activeCell.value, it.hyperdrive_id)
@@ -225,11 +244,11 @@ async function submitDelete() {
       <table class="tbl">
         <thead><tr><th>{{ t('hyperdrive.table.config') }}</th><th>{{ t('hyperdrive.table.origin') }}</th><th>{{ t('common.team') }}</th><th>{{ t('hyperdrive.table.credentials') }}</th><th>{{ t('hyperdrive.table.cache') }}</th><th></th></tr></thead>
         <tbody>
-          <UiSkeletonRows v-if="cellResolving || (pending && !data)" :cols="8" />
-          <tr v-else-if="error"><td colspan="8" style="padding: 18px; color: var(--err)"><span role="alert">{{ error.message }}</span><UiButton variant="secondary" size="sm" style="margin-left: 10px" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton></td></tr>
-          <tr v-else-if="items.length === 0"><td colspan="8" class="muted" style="padding: 18px">{{ t('hyperdrive.empty') }}</td></tr>
-          <UiNoMatchesRow v-else-if="filtered.length === 0" :colspan="8" @clear="query = ''" />
-          <UiLinkRow v-for="h in filtered" :key="h.hyperdrive_id" :to="hyperdrivePath(h)" @contextmenu="openRowMenu($event, h)">
+          <UiSkeletonRows v-if="cellResolving || (pending && !data)" :cols="6" />
+          <UiListState v-else-if="error" state="error" :colspan="6" :error="error" @retry="refresh()" />
+          <UiListState v-else-if="items.length === 0" state="empty" :colspan="6" :message="t('hyperdrive.empty')" />
+          <UiListState v-else-if="filtered.length === 0" state="nomatch" :colspan="6" @clear="query = ''" />
+          <UiLinkRow v-for="h in (error ? [] : filtered)" :key="h.hyperdrive_id" :to="hyperdrivePath(h)" @contextmenu="openRowMenu($event, h)">
             <td><div class="nm"><NuxtLink :to="hyperdrivePath(h)">{{ h.name }}</NuxtLink></div><div class="sm">{{ h.hyperdrive_id }}</div></td>
             <td class="mono sm" :title="elideSslRootCert(h.origin)" style="overflow-wrap: anywhere; max-width: 360px">{{ elideSslRootCert(h.origin) }}</td>
             <td><span class="wk">{{ h.team_id }}</span></td>
@@ -259,31 +278,27 @@ async function submitDelete() {
                 </span>
               </label>
             </div>
-            <p v-if="createError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ createError }}</p>
+            <UiErrorInline v-if="createError" :error="createError" />
             <div class="dlg-acts">
               <UiButton variant="secondary" type="button" @click="createOpen = false">{{ t('common.cancel') }}</UiButton>
               <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ t('common.create') }}</UiButton>
             </div>
           </form>
     </UiDialog>
-    <UiDialog :open="confirmDelete" width="400px" alert @close="confirmDelete = false">
-      <template #title>{{ t('hyperdrive.deleteTitle', { name: rowMenu.item?.name ?? '' }) }}</template>
-      <div class="dlg-body">
-            <template v-if="deleteBound && deleteBound.length > 0">
-              <p class="muted" style="font-size: 13px; margin: 0">{{ t('hyperdrive.deleteBoundBody', { target: deleteBound.length === 1 ? t('hyperdrive.thisWorker') : t('hyperdrive.theseWorkers', { count: deleteBound.length }) }) }}</p>
-              <ul style="margin: 0; padding-left: 18px; font-size: 13px; max-height: 180px; overflow-y: auto">
-                <li v-for="w in deleteBound" :key="w.workerId"><NuxtLink :to="workerPath(w)" class="mono">{{ w.name }}</NuxtLink> <span class="muted">· {{ w.active ? t('hyperdrive.activeVersion') : t('hyperdrive.olderVersion') }}</span></li>
-              </ul>
-            </template>
-            <p v-else class="muted" style="font-size: 13px; margin: 0">
-              {{ deleteBound ? t('hyperdrive.noWorkerBinds') : deleteBoundError ? t('hyperdrive.boundWorkersUnknown', { error: deleteBoundError }) : t('hyperdrive.checkingBoundWorkers') }} {{ t('hyperdrive.cannotUndo') }}
-            </p>
-            <div class="dlg-acts">
-              <UiButton variant="secondary" @click="confirmDelete = false">{{ t('common.cancel') }}</UiButton>
-              <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value || deleteBoundLoading || (!!deleteBound && deleteBound.length > 0)" @click="submitDelete">{{ t('common.delete') }}</UiButton>
-            </div>
-          </div>
-    </UiDialog>
+    <ConfirmDeleteDialog
+      :open="confirmDelete"
+      :name="rowMenu.item?.name ?? ''"
+      :title="t('hyperdrive.deleteTitle', { name: rowMenu.item?.name ?? '' })"
+      :body="t('hyperdrive.deleteBody')"
+      :pending="action.pending.value"
+      :error="action.error.value"
+      :references="deleteReferences"
+      :references-title="t('confirmDelete.workerReferences')"
+      :references-error="deleteReferencesError"
+      width="400px"
+      @close="confirmDelete = false"
+      @confirm="submitDelete"
+    />
     <HyperdriveConnectionDialog v-if="connectionOpen && rowMenu.item" :cell="activeCell" :hyperdrive="rowMenu.item" @close="connectionOpen = false" @saved="onConnectionSaved" />
     <RowMenu v-if="rowMenu.open" :actions="rowActions" :x="rowMenu.x" :y="rowMenu.y" @pick="pickRowAction" @close="rowMenu.open = false" />
   </div></template>

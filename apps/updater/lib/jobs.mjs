@@ -36,6 +36,7 @@ export function jobSummary(job) {
     sourceUpdateJobId: job.sourceUpdateJobId ?? null,
     edgeModeTarget: job.edgeModeTarget ?? null,
     scaleZeroTarget: job.scaleZeroTarget ?? null,
+    extension: job.extension ?? null,
     interruptionAcknowledgedAt: job.interruptionAcknowledgedAt ?? null,
   }
 }
@@ -144,7 +145,7 @@ export class JobStore {
     return join(this.jobsDir, `${id}.json`)
   }
 
-  async create(targetVersion) {
+  async create(targetVersion, { keepImages = false } = {}) {
     const now = new Date().toISOString()
     const job = {
       id: `${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`,
@@ -154,6 +155,7 @@ export class JobStore {
       createdAt: now,
       log: [],
     }
+    if (keepImages === true) job.keepImages = true
     await this.save(job)
     return job
   }
@@ -271,6 +273,7 @@ export function serializeJob(job, { logTail = 200 } = {}) {
     kind: job?.kind ?? 'update',
     edgeModeTarget: job?.edgeModeTarget ?? null,
     scaleZeroTarget: job?.scaleZeroTarget ?? null,
+    extension: job?.extension ?? null,
     result: job?.result ?? null,
     imageDigests: job?.imageDigests ?? null,
     rollback: job?.rollback ?? null,

@@ -146,8 +146,14 @@ async function assertVersionActivationReferences(
   if (referenceTx.assertVersionReferences) {
     await referenceTx.assertVersionReferences(teamIdValue, workerIdToActivate, version)
   }
-  // An unpublished selection may stage a peer before its first deployment.
-  if (publish) await tx.assertServiceTargetsInTx(workerIdToActivate, version.versionId)
+  // An unpublished selection may stage a peer before its first deployment,
+  // so cross-worker serving validation remains publish-only. The active
+  // version row changes either way, though, and a later publication would
+  // serve it; standalone-container targets therefore always serialize with
+  // migration creation inside assertServiceTargetsInTx.
+  await tx.assertServiceTargetsInTx(workerIdToActivate, version.versionId, {
+    validateCrossWorkerTargets: publish,
+  })
   return referenceTx
 }
 

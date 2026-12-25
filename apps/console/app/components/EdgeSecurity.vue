@@ -1,16 +1,19 @@
 <script setup lang="ts">
+import { formatDate, formatDuration } from '~/utils/format'
 import EdgeAnalytics, { type AnalyticsRow } from './EdgeAnalytics.vue'
 import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
+import { createRowKeyer } from '~/utils/rowKeys'
 const props = defineProps<{
   team: string
   resource?: string
   hostname?: string
   domains?: { hostname: string; portName: string }[]
 }>()
-const { t, locale } = useI18n()
+const { t } = useI18n()
+const rowKey = createRowKeyer()
 const tr = (key: string) => t('edge.' + key)
-const fmtTime = (ms: number) => new Date(ms).toLocaleString(locale.value)
+const fmtTime = (ms: number) => formatDate(ms)
 const edgeMessage = (key: string, params?: Record<string, string | number>) =>
   t('edge.' + key, params)
 const fields = [
@@ -531,9 +534,9 @@ function cancelRemove() {
               ></label
             >
           </div>
-          <div v-for="(group, i) in edit.groups" :key="i" class="group">
+          <div v-for="(group, i) in edit.groups" :key="rowKey(group)" class="group">
             <strong v-if="i">{{ tr('or') }}</strong>
-            <div v-for="(m, j) in group" :key="j" class="row">
+            <div v-for="(m, j) in group" :key="rowKey(m)" class="row">
               <span v-if="j">{{ tr('and') }}</span>
               <UiSelect
                 v-model="m.field"
@@ -797,11 +800,14 @@ function cancelRemove() {
               <span v-if="item.action === 'limit'"
                 >{{ item.countBy && item.countBy !== 'ip' ? tr(item.countBy) : 'IP'
                 }}<template v-if="item.mitigationSeconds">
-                  · {{ tr('penalty') }} {{ item.mitigationSeconds }}s</template
+                  · {{ tr('penalty') }}
+                  {{ formatDuration(item.mitigationSeconds * 1000) }}</template
                 ></span
               >
               <span>{{
-                item.action === 'limit' ? item.rate + ' / ' + item.period + 's' : tr(item.action)
+                item.action === 'limit'
+                  ? item.rate + ' / ' + formatDuration(item.period * 1000)
+                  : tr(item.action)
               }}</span>
               <UiBadge :tone="item.enabled && !item.simulate ? 'ok' : 'neu'">{{
                 tr(

@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import { formatTime } from '~/utils/format'
 import type { DoStatsInfo } from '../../composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
-import { errorMessage, splitWorkerId } from '~/utils/durableObjects'
+import { splitWorkerId } from '~/utils/durableObjects'
 import { workerPath } from '~/utils/workerPath'
 definePageMeta({
   nav: 'DurableObjects',
@@ -10,7 +11,7 @@ definePageMeta({
 /** Per-class stats requests are capped; beyond it the totals are marked partial. */
 const STATS_LIMIT = 100
 type ClassRow = { className: string; workerId: string; enableSql: boolean; workerActive?: boolean }
-const { t, locale } = useI18n()
+const { t, plural } = useI18n()
 const { activeCell, resolving: cellResolving } = useCellSelection()
 const { data, pending, error, refresh } = useLazyAsyncData(
   () => `do:${activeCell.value}`,
@@ -140,8 +141,6 @@ const workerLink = (id: string) => {
         </div>
       </div>
 
-      <UiError v-if="error" :message="errorMessage(error)" />
-
       <div class="do-metrics">
         <UiMetricCard :label="t('doList.classes')"
           ><template #value><UiSkeleton v-if="listLoading" width="40px" height="22px" /><template v-else>{{ classes.length }}</template></template
@@ -217,15 +216,10 @@ const workerLink = (id: string) => {
             ></thead>
             <tbody>
               <UiSkeletonRows v-if="listLoading" :cols="8" :label="t('doList.loading')" />
-              <tr v-else-if="error"
-                ><td colspan="8" class="muted" style="padding: 18px"
-                  >{{ t('doList.loadError') }}</td
-                ></tr
-              >
-              <tr v-else-if="classes.length === 0"
-                ><td colspan="8" class="muted" style="padding: 18px">{{ t('doList.empty') }}</td></tr
-              >
-              <tr v-for="c in filtered" :key="keyOf(c)">
+              <UiListState v-else-if="error" state="error" :colspan="8" :error="error" @retry="refreshAll()" />
+              <UiListState v-else-if="classes.length === 0" state="empty" :colspan="8" :message="t('doList.empty')" />
+              <UiListState v-else-if="filtered.length === 0" state="nomatch" :colspan="8" @clear="query = ''" />
+              <tr v-for="c in (error ? [] : filtered)" :key="keyOf(c)">
                 <td
                   ><div class="nm"
                     ><NuxtLink :to="detailPath(c)">{{ c.className }}</NuxtLink></div
@@ -257,7 +251,7 @@ const workerLink = (id: string) => {
                 /></td>
                 <td class="num muted"><UiSkeleton v-if="statsLoading && !statsByClass[keyOf(c)]" width="64px" height="14px" /><template v-else>{{
                   statsByClass[keyOf(c)]?.sampledAt
-                    ? new Date(statsByClass[keyOf(c)]!.sampledAt!).toLocaleTimeString(locale)
+                    ? formatTime(statsByClass[keyOf(c)]!.sampledAt!)
                     : failedStats[keyOf(c)]
                       ? t('doList.statsUnavailable')
                       : t('doList.waiting')
@@ -272,9 +266,7 @@ const workerLink = (id: string) => {
         </div>
         <div class="do-foot muted">
           <span v-if="!listLoading">{{
-            t(filtered.length === 1 ? 'doList.footerCountOne' : 'doList.footerCount', {
-              count: filtered.length,
-            })
+            plural('doList.footerCount', filtered.length)
           }}</span>
           <span v-if="classes.length > STATS_LIMIT"
             >{{ t('doList.statsLimit', { count: STATS_LIMIT }) }}</span

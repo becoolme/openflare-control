@@ -1,13 +1,16 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
+import OperatorSetup from '~/components/OperatorSetup.vue'
 import { ConsoleApiError } from '../../composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
 import { splitContainerImage } from '~/utils/containers'
 import { REGISTRY_CREDENTIALS_PAGE } from '~/utils/registryCredentials'
 import { appSource, type AppSource } from '~/utils/appGitSource'
 import { groupApps } from '~/utils/appStacks'
+import { statusLabel } from '~/utils/statusLabel'
+import { OPERATOR_DOCS } from '~/utils/operatorDocs'
 import {
   NEW_APP_PAGE,
-  containerStatusTone,
   isInternal,
   isStandaloneRow,
   normalizeStandaloneRow,
@@ -22,7 +25,7 @@ definePageMeta({
   crumbs: () => [{ label: 'apps' }],
 })
 
-const { t } = useI18n()
+const { t, plural } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const { activeCell, resolving: cellResolving } = useCellSelection()
@@ -81,7 +84,7 @@ const filtered = computed(() => {
     )
   })
 })
-const groups = computed(() => groupApps(filtered.value))
+const groups = computed(() => (error.value ? [] : groupApps(filtered.value)))
 const collapsed = ref(new Set<string>())
 watch([activeCell, project, query], () => collapsed.value.clear())
 function toggleStack(key: string) {
@@ -90,7 +93,7 @@ function toggleStack(key: string) {
 }
 
 const running = computed(
-  () => apps.value.filter((c) => containerStatusTone(c.status) === 'ok').length
+  () => apps.value.filter((c) => statusLabel('app', c.status).tone === 'ok').length
 )
 const withDomains = computed(() => apps.value.filter((c) => !isInternal(c.hostnames)).length)
 
@@ -98,7 +101,7 @@ const sourceLabel = (source: AppSource) => (source === 'image' ? t('apps.image')
 function updatedLabel(iso: string | null | undefined): string {
   if (!iso) return '—'
   const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString()
+  return Number.isNaN(d.getTime()) ? '—' : formatDate(d)
 }
 const splitImage = splitContainerImage
 </script>
@@ -120,7 +123,7 @@ const splitImage = splitContainerImage
           t('apps.title')
         }}</h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
-          {{ t('apps.subtitleBefore') }} <code>[[containers]]</code> {{ t('apps.subtitleAfter') }}
+          {{ t('apps.subtitle') }}
         </p>
       </div>
       <div v-if="available" style="display: flex; gap: 8px">
@@ -136,21 +139,20 @@ const splitImage = splitContainerImage
     <section
       v-if="!available && !loading"
       class="card"
-      style="padding: 16px 18px"
+      style="padding: 16px 18px; display: flex; flex-direction: column; gap: 8px"
       role="status"
       data-apps-unavailable
     >
       <div style="font-weight: 600">{{ t('apps.unavailableTitle') }}</div>
-      <p class="muted" style="margin: 6px 0 0; font-size: 13px">
-        {{ t('apps.unavailableBefore') }} <span class="mono">{{ activeCell || '—' }}</span>
-        {{ t('apps.unavailableMiddle') }}
-        <NuxtLink to="/workers">{{ t('apps.workersLink') }}</NuxtLink>
-        {{ t('apps.unavailableAfter') }} <code>[[containers]]</code>{{ t('apps.unavailableEnd') }}
-      </p>
-      <p class="muted" style="margin: 6px 0 0; font-size: 13px" data-enable-standalone-command>
-        {{ t('common.operatorEnableCommand') }}
-        <span class="mono">install.sh --reconfigure --enable-containers --enable-standalone-containers</span>
-      </p>
+      <OperatorSetup :docs="OPERATOR_DOCS.standaloneContainers">
+        <p class="muted" style="margin: 0; font-size: 13px">
+          {{ t('apps.unavailableAdmin', { cell: activeCell || '—' }) }}
+        </p>
+        <p class="muted" style="margin: 0; font-size: 13px" data-enable-standalone-command>
+          {{ t('common.operatorEnableCommand') }}
+          <span class="mono">install.sh --reconfigure --enable-containers --enable-standalone-containers</span>
+        </p>
+      </OperatorSetup>
     </section>
 
     <section v-else-if="!supported && !loading" class="card" style="padding: 16px 18px" role="status">
@@ -256,12 +258,7 @@ const splitImage = splitContainerImage
           >
           <tbody>
             <UiSkeletonRows v-if="loading" :cols="6" :label="t('apps.loading')" />
-            <tr v-else-if="error"
-              ><td colspan="6" role="alert" style="padding: 18px; color: var(--err)"
-                >{{ error.message }}
-                <UiButton size="sm" :disabled="pending" @click="refresh()">{{ t('common.retry') }}</UiButton></td
-              ></tr
-            >
+            <UiListState v-else-if="error" state="error" :colspan="6" :error="error" @retry="refresh()" />
             <template v-for="group in groups" :key="group.key">
               <tr v-if="group.title" class="stack-heading">
                 <td colspan="6">
@@ -275,8 +272,8 @@ const splitImage = splitContainerImage
                     <span class="sm">{{
                       t('apps.catalog.stack.badge', { count: group.members.length })
                     }}</span>
-                    <UiBadge v-if="group.status" :tone="containerStatusTone(group.status)" dot>{{
-                      group.status
+                    <UiBadge v-if="group.status" :tone="statusLabel('app', group.status).tone" dot>{{
+                      statusLabel('app', group.status).label
                     }}</UiBadge>
                   </button>
                 </td>
@@ -308,10 +305,10 @@ const splitImage = splitContainerImage
                       >{{ c.git.repository }} · {{ c.git.branch }}</NuxtLink
                     >
                     <UiBadge
-                      :tone="c.git.status === 'ACTIVE' ? 'ok' : 'neu'"
+                      :tone="statusLabel('app', c.git.status).tone"
                       dot
                       style="margin-top: 3px"
-                      >{{ c.git.status }}</UiBadge
+                      >{{ statusLabel('app', c.git.status).label }}</UiBadge
                     >
                   </template>
                   <UiBadge v-else tone="neu">{{ sourceLabel(appSource(c)) }}</UiBadge>
@@ -328,7 +325,9 @@ const splitImage = splitContainerImage
                   <span v-else class="dim">—</span>
                 </td>
                 <td
-                  ><UiBadge :tone="containerStatusTone(c.status)" dot>{{ c.status }}</UiBadge></td
+                  ><UiBadge :tone="statusLabel('app', c.status).tone" dot>{{
+                    statusLabel('app', c.status).label
+                  }}</UiBadge></td
                 >
                 <td>
                   <UiBadge v-if="isInternal(c.hostnames)" tone="neu">{{
@@ -346,11 +345,13 @@ const splitImage = splitContainerImage
                 <td class="sm">{{ updatedLabel(c.updatedAt) }}</td>
               </tr>
             </template>
-            <tr v-if="!pending && !error && apps.length > 0 && filtered.length === 0"
-              ><td colspan="6" class="muted" style="padding: 18px">{{
-                t('apps.noMatches')
-              }}</td></tr
-            >
+            <UiListState
+              v-if="!pending && !error && apps.length > 0 && filtered.length === 0"
+              state="nomatch"
+              :colspan="6"
+              :message="t('apps.noMatches')"
+              @clear="query = ''"
+            />
           </tbody>
         </table>
         <div
@@ -359,9 +360,7 @@ const splitImage = splitContainerImage
           class="muted"
         >
           {{
-            t(filtered.length === 1 ? 'apps.footerCountOne' : 'apps.footerCountMany', {
-              count: filtered.length,
-            })
+            plural('apps.footerCount', filtered.length)
           }}
         </div>
       </section>

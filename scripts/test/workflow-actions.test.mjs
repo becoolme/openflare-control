@@ -32,6 +32,7 @@ const pinnedShaMajors = new Map([
   ['d23441a48e516b6c34aea4fa41551a30e30af803', 6], // actions/checkout v6.1.0
   ['8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce', 7], // actions/setup-node v7.2.0
   ['f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc', 3], // actions/create-github-app-token v3.4.0
+  ['acaece7d8da19e4b5d04e168913c70a76932682e', 3], // actions/create-github-app-token v3.5.0
   ['cf430e030ddbb5b0abf93d22962f4752f3646cd9', 7], // actions/upload-artifact v7.0.2
   ['9000827ccba6bdab643e8b6fd33ac0654aef8333', 8], // actions/download-artifact v8.0.2
   ['73e46992e05b19abd31f2f3c20e0e7370d762115', 6], // pnpm/action-setup v6.1.1

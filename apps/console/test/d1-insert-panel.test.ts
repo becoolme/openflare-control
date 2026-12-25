@@ -91,3 +91,54 @@ describe('D1InsertPanel busy state', () => {
     expect(dirtyGuardActive.value).toBe(false)
   })
 })
+describe('D1InsertPanel keyboard and row identity', () => {
+  const props = {
+    cell: 'cell-1',
+    database: 'db-1',
+    table: 'users',
+    columns,
+    foreignKeys: [],
+    createSql: 'CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL)',
+    tableType: 'table',
+    canWrite: true,
+  }
+
+  it('renders View rows as a button and emits viewRows', async () => {
+    mocks.runD1Query.mockResolvedValue({ status: 'DONE' })
+    const wrapper = mount(D1InsertPanel, {
+      props,
+      global: { components: { UiButton, UiIconButton } },
+    })
+    await wrapper.get('#d1i-1').setValue('ada')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    const viewRows = wrapper.findAll('button').find((button) => button.text() === 'View rows')!
+    expect(viewRows.attributes('type')).toBe('button')
+    await viewRows.trigger('click')
+    expect(wrapper.emitted('viewRows')).toBeTruthy()
+    wrapper.unmount()
+  })
+
+  it('keeps focus on the moved grid row after removing an earlier row', async () => {
+    const wrapper = mount(D1InsertPanel, {
+      attachTo: document.body,
+      props,
+      global: { components: { UiButton, UiIconButton } },
+    })
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Multiple rows')!
+      .trigger('click')
+    const rows = wrapper.findAll('tbody tr')
+    const secondInput = rows[1]!.get('input.d1i-ginput').element as HTMLInputElement
+    await rows[1]!.get('input.d1i-ginput').setValue('second')
+    secondInput.focus()
+    expect(document.activeElement).toBe(secondInput)
+    await wrapper.get('button[aria-label="Remove row 1"]').trigger('click')
+    await flushPromises()
+    expect(secondInput.isConnected).toBe(true)
+    expect(document.activeElement).toBe(secondInput)
+    expect(secondInput.value).toBe('second')
+    wrapper.unmount()
+  })
+})

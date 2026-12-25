@@ -1,7 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { computed, defineComponent, h, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import SettingsPage from '~/pages/settings.vue'
+import SettingsPlatform from '~/components/SettingsPlatform.vue'
 import { useAction } from '~/composables/useAction'
 
 const mocks = vi.hoisted(() => ({
@@ -135,7 +135,7 @@ describe('settings update polling', () => {
           finishJob = resolve
         })
     )
-    const page = mount(defineComponent({ setup: () => () => h(SettingsPage) }), {
+    const page = mount(defineComponent({ setup: () => () => h(SettingsPlatform) }), {
       global: { stubs: { teleport: true } },
     })
     await flushPromises()
@@ -151,7 +151,7 @@ describe('settings update polling', () => {
 
   it('pauses update-job polling while hidden and resumes on visibility return', async () => {
     mockHidden(true)
-    const page = mount(defineComponent({ setup: () => () => h(SettingsPage) }), {
+    const page = mount(defineComponent({ setup: () => () => h(SettingsPlatform) }), {
       global: { stubs: { teleport: true } },
     })
     await flushPromises()
@@ -191,7 +191,7 @@ describe('settings update polling', () => {
         })
     )
     mocks.job.mockResolvedValue({ job: succeededJob })
-    const page = mount(defineComponent({ setup: () => () => h(SettingsPage) }), {
+    const page = mount(defineComponent({ setup: () => () => h(SettingsPlatform) }), {
       global: { stubs: { teleport: true } },
     })
     await flushPromises()
@@ -215,7 +215,7 @@ describe('settings update polling', () => {
 
   it('makes no update requests on load when the updater is not configured', async () => {
     authUpdaterConfigured.value = false
-    const page = mount(defineComponent({ setup: () => () => h(SettingsPage) }), {
+    const page = mount(defineComponent({ setup: () => () => h(SettingsPlatform) }), {
       global: { stubs: { teleport: true } },
     })
     await flushPromises()

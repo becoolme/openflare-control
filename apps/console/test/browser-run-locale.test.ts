@@ -134,7 +134,9 @@ describe('Browser Run page zh-CN actions', () => {
 
     expect((bindingInput.element as HTMLInputElement).value).toBe('CUSTOM_BROWSER')
     expect(buttonWith(wrapper, zhCN['browserRun.attach.submit'])).toBeTruthy()
-    expect(wrapper.text()).not.toContain(zhCN['browserRun.remove.bodyAfter'])
+    expect(wrapper.text()).not.toContain(
+      zhCN['browserRun.remove.body'].replace('{bindings}', 'BROWSER')
+    )
 
     await buttonWith(wrapper, zhCN['browserRun.remove'])!.trigger('click')
     await nextTick()
@@ -142,7 +144,9 @@ describe('Browser Run page zh-CN actions', () => {
     expect(wrapper.text()).toContain(
       zhCN['browserRun.remove.title'].replace('{worker}', 'browser-worker')
     )
-    expect(wrapper.text()).toContain(zhCN['browserRun.remove.bodyAfter'])
+    expect(wrapper.text()).toContain(
+      zhCN['browserRun.remove.body'].replace('{bindings}', 'BROWSER')
+    )
     expect(buttonWith(wrapper, zhCN['browserRun.remove.confirm'])).toBeTruthy()
     expect(buttonWith(wrapper, zhCN['common.cancel'])).toBeTruthy()
   })

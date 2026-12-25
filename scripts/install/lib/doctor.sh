@@ -32,6 +32,8 @@ DOCTOR_CLOCK_FAIL_SECONDS=300
 DOCTOR_CELL_ACK_FAIL_SECONDS=600
 DOCTOR_BACKUP_PENDING_FAIL_SECONDS=1800
 DOCTOR_MEMINFO_FILE=/proc/meminfo
+DOCTOR_JOURNAL_DIR=/var/log/journal
+DOCTOR_DISK_WARN_PERCENT=85
 # A fixed label under the worker wildcard. Unclaimed, it exercises the
 # wildcard DNS record, the wildcard certificate and the edge -> cell route.
 DOCTOR_PROBE_LABEL=openflare-doctor-probe
@@ -80,6 +82,122 @@ doctor_df_free_kib() {
   local parent
   parent=$(preflight_existing_parent "$1")
   df -Pk "$parent" 2>/dev/null | awk 'NR==2 {print $4; exit}'
+}
+
+doctor_df_usage_kib() {
+  local parent
+  parent=$(preflight_existing_parent "$1")
+  df -Pk "$parent" 2>/dev/null | awk 'NR==2 && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ && $4 ~ /^[0-9]+$/ {print $2, $3, $4; exit}'
+}
+
+doctor_human_bytes_to_int() {
+  local number=$1 unit=${2:-B}
+  awk -v n="$number" -v u="$unit" 'BEGIN {
+    m = 1
+    if (u == "KB" || u == "kB" || u == "K") m = 1024
+    else if (u == "MB" || u == "M") m = 1024 * 1024
+    else if (u == "GB" || u == "G") m = 1024 * 1024 * 1024
+    else if (u == "TB" || u == "T") m = 1024 * 1024 * 1024 * 1024
+    else if (u == "PB" || u == "P") m = 1024 * 1024 * 1024 * 1024 * 1024
+    printf "%.0f\n", n * m
+  }'
+}
+
+doctor_bytes_text() {
+  awk -v b="${1:-0}" 'BEGIN {
+    if (b >= 1024 * 1024 * 1024) printf "%.1f GiB", b / (1024 * 1024 * 1024)
+    else if (b >= 1024 * 1024) printf "%.1f MiB", b / (1024 * 1024)
+    else if (b >= 1024) printf "%.1f KiB", b / 1024
+    else printf "%.0f B", b
+  }'
+}
+
+# Largest reclaimable host items, read-only: old OpenFlare release images no
+# container references, journald storage, and orphaned staging directories the
+# backup runner or updater would clean on their next start (stale after a crash).
+doctor_reclaimable_old_release_images_bytes() {
+  local images active id image
+  local images_file active_file
+  if ((DOCTOR_DOCKER_OK == 0)); then
+    printf '0'
+    return 0
+  fi
+  images=$(installer_controlled_docker image ls --no-trunc \
+    --format '{{.ID}}|{{.Repository}}|{{.Tag}}|{{.Size}}' 2>/dev/null || true)
+  if [[ -z $images ]]; then
+    printf '0'
+    return 0
+  fi
+  images_file="$INSTALLER_TMPDIR/doctor-images.txt"
+  active_file="$INSTALLER_TMPDIR/doctor-active-images.txt"
+  printf '%s\n' "$images" >"$images_file"
+  : >"$active_file"
+  while IFS= read -r id; do
+    [[ -n $id ]] || continue
+    image=$(installer_controlled_docker inspect --format '{{.Image}}' "$id" 2>/dev/null || true)
+    [[ -n $image ]] && printf '%s\n' "$image" >>"$active_file"
+  done < <(installer_controlled_docker ps -aq 2>/dev/null || true)
+  awk -F '|' '
+    function to_bytes(value,    number, unit, m) {
+      number = value
+      unit = value
+      sub(/^[0-9.]+/, "", unit)
+      sub(/[A-Za-z]+$/, "", number)
+      m = 1
+      if (unit == "kB" || unit == "KB") m = 1024
+      else if (unit == "MB") m = 1024 * 1024
+      else if (unit == "GB") m = 1024 * 1024 * 1024
+      else if (unit == "TB") m = 1024 * 1024 * 1024 * 1024
+      return number * m
+    }
+    FILENAME == ARGV[1] { active[$1] = 1; next }
+    {
+      id = $1
+      if (id == "" || seen[id] || active[id]) next
+      if ($2 !~ /(^|\/)openflare-/) next
+      seen[id] = 1
+      total += to_bytes($4)
+    }
+    END { printf "%.0f\n", total }
+  ' "$active_file" "$images_file"
+}
+
+doctor_journal_usage_bytes() {
+  local out number unit
+  local journal_dir=$DOCTOR_JOURNAL_DIR
+  if command_exists journalctl; then
+    out=$(journalctl --disk-usage 2>/dev/null | head -n 1 || true)
+    if [[ $out =~ take\ up\ ([0-9]+(\.[0-9]+)?)([KMGTP]?) ]]; then
+      number=${BASH_REMATCH[1]}
+      unit=${BASH_REMATCH[3]}
+      [[ -n $unit ]] && unit="${unit}B"
+      doctor_human_bytes_to_int "$number" "$unit"
+      return 0
+    fi
+  fi
+  if [[ -d $journal_dir && ! -L $journal_dir ]]; then
+    du -sk -- "$journal_dir" 2>/dev/null | awk '{printf "%.0f\n", $1 * 1024}' && return 0
+  fi
+  printf '0'
+}
+
+doctor_reclaimable_snapshot_staging_bytes() {
+  local volume mount bytes total=0
+  if ((DOCTOR_DOCKER_OK == 0)); then
+    printf '0'
+    return 0
+  fi
+  for volume in backup-data updater-state; do
+    mount=$(installer_controlled_docker volume inspect --format '{{.Mountpoint}}' \
+      "openflare-all-in-one_$volume" 2>/dev/null | head -n 1 || true)
+    [[ $mount == /* && -d $mount && ! -L $mount ]] || continue
+    bytes=$(find "$mount" -mindepth 1 -maxdepth 1 \
+      \( -name '.work-*' -o -name '*.tmp' -o -name '.openflare-*' \) \
+      -exec du -sk {} + 2>/dev/null | awk '{s+=$1} END {printf "%.0f", s * 1024}')
+    [[ $bytes =~ ^[0-9]+$ ]] || bytes=0
+    total=$((total + bytes))
+  done
+  printf '%s' "$total"
 }
 
 doctor_http_date_epoch() {
@@ -775,19 +893,169 @@ doctor_check_host_resources() {
     path=${path#*|}
     [[ $seen == *$'\n'"$path"$'\n'* ]] && continue
     seen+="$path"$'\n'
-    free=$(doctor_df_free_kib "$path" || true)
+    local usage total=0 used=0 avail free=''
+    usage=$(doctor_df_usage_kib "$path" || true)
+    if IFS=' ' read -r total used avail <<<"$usage" && \
+      [[ $total =~ ^[0-9]+$ && $used =~ ^[0-9]+$ && $avail =~ ^[0-9]+$ ]]; then
+      free=$avail
+    else
+      free=$(doctor_df_free_kib "$path" || true)
+    fi
     if [[ ! $free =~ ^[0-9]+$ ]]; then
       doctor_report WARN disk "$label $path: unable to determine free space" "check manually with df -h $path"
-    elif ((free < 2097152)); then
-      doctor_report FAIL disk "$label $path: only $((free / 1024)) MiB free" \
-        'free space now: docker image prune -a removes images of old releases; lower OPENFLARE_BACKUP_RETENTION_COUNT for backups'
-    elif ((free < 10485760)); then
-      doctor_report WARN disk "$label $path: $((free / 1048576)) GiB free, below the 10 GiB the installer requires" \
-        'docker image prune -a removes images of old releases; upgrades need room for a database dump and new images'
     else
-      doctor_report PASS disk "$label $path: $((free / 1048576)) GiB free"
+      local used_pct=0
+      if ((total > 0)); then
+        used_pct=$(((used * 100 + total - 1) / total))
+      fi
+      if ((free < 2097152)); then
+        doctor_report FAIL disk "$label $path: only $((free / 1024)) MiB free (${used_pct}% used)" \
+          'free space now: docker image prune -a removes images of old releases; lower OPENFLARE_BACKUP_RETENTION_COUNT for backups'
+      elif ((total > 0 && used * 100 > DOCTOR_DISK_WARN_PERCENT * total)) || ((free < 10485760)); then
+        doctor_report WARN disk "$label $path: ${used_pct}% used, $((free / 1048576)) GiB free" \
+          'free space: docker image prune -a removes old release images; journalctl --vacuum-size=500M caps the journal; remove orphaned snapshot staging from the backup volume'
+      else
+        doctor_report PASS disk "$label $path: $((free / 1048576)) GiB free (${used_pct}% used)"
+      fi
     fi
   done
+}
+
+doctor_check_reclaimable() {
+  local images journal staging bytes label any=0
+  images=$(doctor_reclaimable_old_release_images_bytes 2>/dev/null || true)
+  journal=$(doctor_journal_usage_bytes 2>/dev/null || true)
+  staging=$(doctor_reclaimable_snapshot_staging_bytes 2>/dev/null || true)
+  [[ $images =~ ^[0-9]+$ ]] || images=0
+  [[ $journal =~ ^[0-9]+$ ]] || journal=0
+  [[ $staging =~ ^[0-9]+$ ]] || staging=0
+  while IFS=$'\t' read -r bytes label; do
+    [[ -n $bytes && -n $label ]] || continue
+    [[ $bytes =~ ^[0-9]+$ ]] || continue
+    ((bytes > 0)) || continue
+    any=1
+    doctor_report INFO reclaimable "$label: $(doctor_bytes_text "$bytes")"
+  done < <(printf '%s\t%s\n' "$images" 'old release images' \
+    "$journal" 'journal' "$staging" 'orphaned snapshot staging' | sort -rn -k1,1)
+  if ((any == 0)); then
+    doctor_report PASS reclaimable 'no reclaimable disk items found'
+  fi
+}
+
+# --------------------------------------------------------- release images
+
+DOCTOR_RELEASE_TAG_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.(0|[1-9][0-9]*))?$'
+
+# True when release tag $1 sorts before release tag $2 (rc before its stable
+# release, like the updater's semver ordering).
+doctor_release_tag_older() {
+  local tag=$1 reference=$2
+  local t_major t_minor t_patch t_rc r_major r_minor r_patch r_rc
+  [[ $tag =~ $DOCTOR_RELEASE_TAG_RE ]] || return 1
+  t_major=$((10#${BASH_REMATCH[1]}))
+  t_minor=$((10#${BASH_REMATCH[2]}))
+  t_patch=$((10#${BASH_REMATCH[3]}))
+  t_rc=${BASH_REMATCH[5]:-}
+  [[ $reference =~ $DOCTOR_RELEASE_TAG_RE ]] || return 1
+  r_major=$((10#${BASH_REMATCH[1]}))
+  r_minor=$((10#${BASH_REMATCH[2]}))
+  r_patch=$((10#${BASH_REMATCH[3]}))
+  r_rc=${BASH_REMATCH[5]:-}
+  if ((t_major != r_major)); then ((t_major < r_major)); return; fi
+  if ((t_minor != r_minor)); then ((t_minor < r_minor)); return; fi
+  if ((t_patch != r_patch)); then ((t_patch < r_patch)); return; fi
+  if [[ -z $t_rc && -n $r_rc ]]; then return 1; fi
+  if [[ -n $t_rc && -z $r_rc ]]; then return 0; fi
+  if [[ -n $t_rc && -n $r_rc ]]; then ((10#$t_rc < 10#$r_rc)); return; fi
+  return 1
+}
+
+doctor_human_bytes() {
+  local bytes=$1 divisor=1 unit=B whole remainder
+  if ((bytes >= 1099511627776)); then
+    divisor=1099511627776 unit=TiB
+  elif ((bytes >= 1073741824)); then
+    divisor=1073741824 unit=GiB
+  elif ((bytes >= 1048576)); then
+    divisor=1048576 unit=MiB
+  elif ((bytes >= 1024)); then
+    divisor=1024 unit=KiB
+  fi
+  if [[ $unit == B ]]; then
+    printf '%d B' "$bytes"
+    return 0
+  fi
+  whole=$((bytes / divisor))
+  remainder=$(((bytes % divisor) * 10 / divisor))
+  printf '%d.%d %s' "$whole" "$remainder" "$unit"
+}
+
+# Dry-run listing of local release-train images older than the installed
+# release. The next upgrade keeps the current and target releases and prunes
+# tags older than the release it leaves, so this lists the tags an upgrade
+# from the current version would remove. Read-only and informational.
+doctor_check_release_images() {
+  local current registry out repo tag id name size total=0 count=0 limit=12
+  local shown='' seen=$'\n' index
+  local -a candidate_tags=() candidate_ids=()
+
+  ((DOCTOR_DOCKER_OK)) || return 0
+  current=$(doctor_env OPENFLARE_IMAGE_TAG)
+  registry=$(doctor_env OPENFLARE_REGISTRY ghcr.io/becoolme)
+  if [[ ! $current =~ $DOCTOR_RELEASE_TAG_RE ]]; then
+    doctor_report PASS release-images \
+      "installed tag ${current:-unknown} is not a release tag; release image pruning does not apply"
+    return 0
+  fi
+  if [[ ! $registry =~ ^[a-z0-9]([a-z0-9.-]{0,252}[a-z0-9])?(:[0-9]{1,5})?(/[a-z0-9]+([._-]*[a-z0-9]+)*)+$ ]]; then
+    doctor_report WARN release-images "OPENFLARE_REGISTRY is not a valid release image registry prefix: $registry" \
+      'fix OPENFLARE_REGISTRY in the env file through ofctl install --reconfigure'
+    return 0
+  fi
+  if ! out=$(installer_controlled_docker image ls --no-trunc \
+      --format '{{.Repository}}|{{.Tag}}|{{.ID}}' 2>/dev/null); then
+    doctor_report WARN release-images 'unable to list local Docker images' \
+      'check that the Docker daemon is reachable and rerun doctor'
+    return 0
+  fi
+
+  while IFS='|' read -r repo tag id; do
+    [[ -n $repo && -n $tag && -n $id ]] || continue
+    [[ $repo == "$registry"/openflare-* ]] || continue
+    name=${repo#"$registry"/}
+    [[ $name =~ ^openflare-[a-z0-9]+(-[a-z0-9]+)*$ ]] || continue
+    [[ $tag != "$current" ]] || continue
+    doctor_release_tag_older "$tag" "$current" || continue
+    candidate_tags+=("$repo:$tag")
+    candidate_ids+=("$id")
+  done <<<"$out"
+
+  count=${#candidate_tags[@]}
+  if ((count == 0)); then
+    doctor_report PASS release-images "no unused release images older than $current"
+    return 0
+  fi
+
+  for id in "${candidate_ids[@]}"; do
+    [[ $seen == *$'\n'"$id"$'\n'* ]] && continue
+    seen+="$id"$'\n'
+    size=$(installer_controlled_docker image inspect "$id" --format '{{.Size}}' 2>/dev/null || true)
+    if [[ $size =~ ^[0-9]+$ ]]; then
+      total=$((total + size))
+    fi
+  done
+
+  for index in "${!candidate_tags[@]}"; do
+    ((index >= limit)) && break
+    [[ -z $shown ]] || shown+=', '
+    shown+="${candidate_tags[$index]}"
+  done
+  if ((count > limit)); then
+    shown+=", and $((count - limit)) more"
+  fi
+  doctor_report INFO release-images \
+    "next upgrade would remove $count old release image(s) (${total} bytes, $(doctor_human_bytes "$total")): $shown" \
+    'run ofctl upgrade --keep-images to skip release image pruning'
 }
 
 # --------------------------------------------------------------- host state
@@ -1538,6 +1806,8 @@ installer_doctor_run() {
     doctor_check_trust_mode
     doctor_check_standalone_public_tcp
     doctor_check_host_resources
+    doctor_check_reclaimable
+    doctor_check_release_images
     doctor_check_host_state
     doctor_check_clock
     doctor_check_dns

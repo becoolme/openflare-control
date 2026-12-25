@@ -25,10 +25,13 @@ import {
   STEP_UP_D1_ROUTE as D1,
   STEP_UP_TEAM_ROUTE as TEAM,
   STEP_UP_WORKER_ROUTE as WORKER,
+  STEP_UP_WORKER_LABELS_ROUTE as WORKER_LABELS,
   type StepUpCatalogEntry,
   type StepUpRisk,
 } from './catalogCommon.js'
 import { DO_CLASS_DESTRUCTIVE_ENTRIES, DO_CLASS_WORKER_ENTRIES } from './catalogDurableObjects.js'
+import { EXTENSION_CONFIG_ENTRIES, EXTENSION_INSTALLATION_ENTRIES } from './catalogExtensions.js'
+import { OPERATIONS_ENTRIES } from './catalogOperations.js'
 
 export { STEP_UP_RISKS } from './catalogCommon.js'
 export type { StepUpRisk } from './catalogCommon.js'
@@ -189,6 +192,7 @@ export const STEP_UP_SENSITIVE_READS: readonly string[] = [
   'GET /api/v1/cells/:cellId/certificates',
   'GET /api/v1/cells/:cellId/render-inputs',
   'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/exec/:execId',
+  'GET /api/v1/system/installation',
 ]
 
 const RECOMMENDED_CATEGORIES: ReadonlySet<StepUpCategory> = new Set([
@@ -391,6 +395,12 @@ const ENTRIES: Record<StepUpCategory, readonly StepUpCatalogEntry[]> = {
     ],
     ['containers.delete', 'critical', 'Delete a container service', [`DELETE ${CONTAINER}`]],
     [
+      'containers.restore_elsewhere',
+      'critical',
+      'Restore a container from backups onto another cell',
+      [`POST ${CONTAINER}/restore-elsewhere`],
+    ],
+    [
       'containers.migration_cutover_confirm',
       'critical',
       'Confirm a container migration cutover',
@@ -406,6 +416,9 @@ const ENTRIES: Record<StepUpCategory, readonly StepUpCatalogEntry[]> = {
     ['k2.stream.delete', 'high', 'Delete a stream', [`DELETE ${CELL}/k2/streams/:streamId`]],
     ['teams.delete', 'critical', 'Delete a team', ['DELETE /api/v1/teams/:teamId']],
     ['cells.delete', 'critical', 'Delete a cell', [`DELETE ${CELL}`]],
+    // Declaring a cell LOST empties its desired document; like a delete it
+    // removes every workload from that cell, so it gets the same grace default.
+    ['cells.declare_lost', 'critical', 'Declare a cell lost', [`POST ${CELL}/declare-lost`]],
   ],
   secrets: [
     [
@@ -444,6 +457,7 @@ const ENTRIES: Record<StepUpCategory, readonly StepUpCatalogEntry[]> = {
       'Set a secrets-store secret',
       [`PUT ${TEAM}/secrets-store/:storeId/:secretName`],
     ],
+    ...EXTENSION_CONFIG_ENTRIES,
     [
       'secrets_store.secret.delete',
       'medium',
@@ -649,6 +663,7 @@ const ENTRIES: Record<StepUpCategory, readonly StepUpCatalogEntry[]> = {
       'Change an installation feature',
       ['PUT /api/v1/system/features/:id'],
     ],
+    ...EXTENSION_INSTALLATION_ENTRIES,
     ['backups.restore', 'critical', 'Restore a backup', []],
     ['backups.delete', 'high', 'Delete a backup', ['DELETE /api/v1/backups/:id']],
     [
@@ -726,6 +741,12 @@ const ENTRIES: Record<StepUpCategory, readonly StepUpCatalogEntry[]> = {
       [`GET ${CELL}/render-inputs`],
     ],
     [
+      'installation.identity.read',
+      'medium',
+      'Read the stable installation identity',
+      ['GET /api/v1/system/installation'],
+    ],
+    [
       'backups.download',
       'critical',
       'Export or download a backup',
@@ -798,6 +819,8 @@ const ENTRIES: Record<StepUpCategory, readonly StepUpCatalogEntry[]> = {
   workers: [
     ['workers.create', 'low', 'Create a worker', [`POST ${CELL}/workers`]],
     ['workers.update', 'medium', 'Change worker settings', [`PATCH ${WORKER}`]],
+    ['workers.labels.update', 'low', 'Change worker labels', [`PATCH ${WORKER_LABELS}`]],
+    ['workers.move', 'high', 'Move a worker to another cell', [`POST ${WORKER}/move`]],
     ['workers.deploy', 'medium', 'Deploy a worker', [`POST ${WORKER}/deploy`]],
     [
       'workers.deploy_hook',
@@ -1364,83 +1387,7 @@ const ENTRIES: Record<StepUpCategory, readonly StepUpCatalogEntry[]> = {
       ['POST /api/v1/teams/:teamId/notifications/channels/:channelId/test'],
     ],
   ],
-  operations: [
-    ['cells.create', 'medium', 'Register a cell', ['POST /api/v1/cells']],
-    ['cells.endpoint.set', 'medium', "Set a cell's endpoint", [`PUT ${CELL}/endpoint`]],
-    ['cells.endpoint.delete', 'medium', "Remove a cell's endpoint", [`DELETE ${CELL}/endpoint`]],
-    ['cells.status.set', 'medium', "Change a cell's status", [`PUT ${CELL}/status`]],
-    ['cells.publish', 'medium', 'Publish desired state to a cell', [`POST ${CELL}/publish`]],
-    ['cells.op.submit', 'medium', 'Submit a cell operation', [`POST ${CELL}/cell-ops`]],
-    ['backups.create', 'low', 'Start a backup', ['POST /api/v1/backups']],
-    [
-      'system.settings.update',
-      'critical',
-      'Change system settings',
-      ['PUT /api/v1/system/settings'],
-    ],
-    ['backups.settings.set', 'medium', 'Change backup settings', ['PUT /api/v1/backups/settings']],
-    [
-      'backups.volume.run',
-      'low',
-      'Back up a volume now',
-      ['POST /api/v1/backups/volumes/:volumeId/run'],
-    ],
-    [
-      'backups.volume_restore.prepare',
-      'high',
-      'Prepare a staged volume restore',
-      ['POST /api/v1/backups/volumes/:volumeId/backups/:backupId/restore'],
-    ],
-    [
-      'backups.volume_restore.apply',
-      'critical',
-      'Apply a staged volume restore',
-      ['POST /api/v1/backups/volumes/:volumeId/restores/:restoreId/apply'],
-    ],
-    [
-      'backups.volume.protect',
-      'medium',
-      'Protect or unprotect a volume backup from retention',
-      ['PUT /api/v1/backups/volumes/:volumeId/backups/:backupId/protection'],
-    ],
-    [
-      'backups.volume_policy.set',
-      'medium',
-      'Set a volume backup policy',
-      ['PUT /api/v1/backups/volumes/policies'],
-    ],
-    [
-      'backups.volume_policy.delete',
-      'medium',
-      'Delete a volume backup policy',
-      ['DELETE /api/v1/backups/volumes/policies'],
-    ],
-    [
-      'notifications.channel.test',
-      'low',
-      'Send a test installation notification',
-      ['POST /api/v1/notifications/channels/:channelId/test'],
-    ],
-    ['maintenance.prune', 'medium', 'Prune retained data now', ['POST /api/v1/maintenance/prune']],
-    [
-      'metrics.alert_rule.create',
-      'low',
-      'Create a metric alert rule',
-      ['POST /api/v1/metrics/alert-rules'],
-    ],
-    [
-      'metrics.alert_rule.update',
-      'low',
-      'Change or disable a metric alert rule',
-      ['PATCH /api/v1/metrics/alert-rules/:ruleId'],
-    ],
-    [
-      'metrics.alert_rule.delete',
-      'low',
-      'Delete a metric alert rule',
-      ['DELETE /api/v1/metrics/alert-rules/:ruleId'],
-    ],
-  ],
+  operations: OPERATIONS_ENTRIES,
 }
 
 /** Always protected: policy changes, second-factor changes, recovery codes

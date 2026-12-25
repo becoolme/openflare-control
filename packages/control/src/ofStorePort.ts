@@ -400,8 +400,15 @@ export interface OfCellTx {
    * `versionId` of `workerId` carries; throws 409 `SERVICE_TARGET_GONE`
    * when any is missing/deleted/foreign/non-OF/(SERVICE) not serving.
    * Must run BEFORE `activateVersion` so the old version is never
-   * superseded on failure. */
-  assertServiceTargetsInTx(workerId: string, versionId: string): Promise<void>
+   * superseded on failure. Standalone-container SERVICE targets are
+   * migration-checked even when `validateCrossWorkerTargets` is false:
+   * an unpublished activation still changes the active version that a
+   * later publication will serve. */
+  assertServiceTargetsInTx(
+    workerId: string,
+    versionId: string,
+    opts?: { validateCrossWorkerTargets?: boolean }
+  ): Promise<void>
   /** RV-R138: serving-worker census for tenant-capacity admission:
    * `count` = this team's OF workers with an active version on this
    * cell; `selfServing` = whether `workerId` is among them. */
@@ -494,7 +501,9 @@ export interface OfCellTx {
     opts?: { proven?: boolean }
   ): Promise<'raised' | 'ok' | 'rejected'>
   /** T21: persist the latest ACK-reported capability bits (last write
-   * wins — capabilities only ever change with a cell binary rollout). */
+   * wins — capabilities only ever change with a cell binary rollout).
+   * Updater-owned keys (`nodeUpdater`, `trainVersion`) are carried over
+   * from the stored set, never cleared by an ACK. */
   setCapabilities(caps: OfCellCapabilities): Promise<void>
   /** Mark one D1 op terminal inside the cell transaction. Returns the op
    * identity only when this call transitioned PENDING -> terminal (a replay

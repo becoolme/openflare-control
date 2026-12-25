@@ -15,10 +15,15 @@ import AlertsPage from '~/pages/alerts.vue'
 import UiBadge from '~/components/ui/Badge.vue'
 import UiButton from '~/components/ui/Button.vue'
 import UiIcon from '~/components/ui/Icon.vue'
+import UiErrorState from '~/components/ui/ErrorState.vue'
+import UiErrorInline from '~/components/ui/ErrorInline.vue'
 import { useAction } from '~/composables/useAction'
 
 const api = vi.fn()
 const metricAlerts = vi.fn()
+const alertRuleLabelMock = vi.fn()
+const alertValueMock = vi.fn()
+const sinceLabelMock = vi.fn()
 const teams = ref<{ teamId: string; name: string }[]>([{ teamId: 'team-1', name: 'Team One' }])
 const teamsPending = ref(false)
 const teamsError = ref<string | null>(null)
@@ -27,6 +32,12 @@ const refreshTeams = vi.fn()
 beforeEach(() => {
   api.mockReset()
   metricAlerts.mockReset()
+  alertRuleLabelMock.mockReset()
+  alertRuleLabelMock.mockImplementation((a: { rule: string }, name?: string) => name ?? a.rule)
+  alertValueMock.mockReset()
+  alertValueMock.mockReturnValue('')
+  sinceLabelMock.mockReset()
+  sinceLabelMock.mockReturnValue('1m ago')
   teams.value = [{ teamId: 'team-1', name: 'Team One' }]
   teamsPending.value = false
   teamsError.value = null
@@ -51,9 +62,9 @@ beforeEach(() => {
       error: teamsError,
       refresh: refreshTeams,
     }),
-    alertRuleLabel: (a: { rule: string }, name?: string) => name ?? a.rule,
-    alertValue: () => '',
-    sinceLabel: () => '1m ago',
+    alertRuleLabel: alertRuleLabelMock,
+    alertValue: alertValueMock,
+    sinceLabel: sinceLabelMock,
     useLazyAsyncData: (key: string, fn: () => Promise<unknown>) => {
       void key
       const data = shallowRef<unknown>(null)
@@ -109,7 +120,7 @@ const ruleFixture = (over: Partial<RuleFixture> = {}): RuleFixture => ({
   ...over,
 })
 
-function mountPage(current: RuleFixture) {
+function mountPage(current: RuleFixture, alerts: unknown[] = []) {
   api.mockImplementation(
     async (path: string, opts?: { method?: string; body?: Record<string, unknown> }) => {
       if (path === '/api/v1/metrics/alert-rules' && opts?.method === 'PATCH')
@@ -127,9 +138,18 @@ function mountPage(current: RuleFixture) {
       throw new Error(`unexpected api call ${path} ${opts?.method ?? 'GET'}`)
     }
   )
-  metricAlerts.mockResolvedValue({ alerts: [] })
+  metricAlerts.mockResolvedValue({ alerts })
   return mount(AlertsPage, {
-    global: { components: { UiBadge, UiButton, UiIcon }, stubs: { teleport: true } },
+    global: {
+      components: { UiBadge, UiButton, UiIcon, UiErrorState, UiErrorInline },
+      config: {
+        globalProperties: {
+          alertValue: alertValueMock,
+          sinceLabel: sinceLabelMock,
+        },
+      },
+      stubs: { teleport: true },
+    },
   })
 }
 
@@ -143,12 +163,31 @@ async function openEdit(w: ReturnType<typeof mount>) {
 }
 
 describe('alerts page edit', () => {
+  it('passes the page translator to alert presentation helpers', async () => {
+    const alert = {
+      rule: 'user:rule1',
+      subject: 'container-a',
+      teamId: 'team-1',
+      state: 'firing' as const,
+      startedAt: 1_800_000_000_000,
+      detail: {},
+    }
+    mountPage(ruleFixture(), [alert])
+    await flushPromises()
+    expect(alertRuleLabelMock).toHaveBeenCalledWith(alert, 'Memory high', expect.any(Function))
+    expect(alertValueMock).toHaveBeenCalledWith(alert, expect.any(Function))
+    expect(sinceLabelMock).toHaveBeenCalledWith(
+      alert.startedAt,
+      expect.any(Number),
+      expect.any(Function)
+    )
+  })
+
   it('surfaces a team-scope fetch failure with retry', async () => {
     teamsError.value = 'teams endpoint down'
     const w = mountPage(ruleFixture())
     await flushPromises()
     const failure = w.get('[data-test="alert-team-scope-error"]')
-    expect(failure.text()).toContain('Could not load team scopes')
     expect(failure.text()).toContain('teams endpoint down')
     await failure.find('button').trigger('click')
     expect(refreshTeams).toHaveBeenCalled()

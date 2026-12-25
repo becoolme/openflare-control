@@ -21,6 +21,7 @@ const run =
   !!process.env.DATABASE_URL && existsSync(join(process.cwd(), '.output/public/index.html'))
 
 const IMAGE = `registry.example.com/team/app@sha256:${'ab'.repeat(32)}`
+const BACKUP_RECIPIENT = `age1${'q'.repeat(58)}`
 const PY_IMAGE = `registry.example.com/team/py@sha256:${'cd'.repeat(32)}`
 
 describe.skipIf(!run)('console browser e2e: containers', () => {
@@ -62,6 +63,7 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     h = await bootHarness(undefined, {
       resolveImageDigest: async (image) =>
         image.includes('@') ? image : `${image.replace(/:[^:/]+$/, '')}@sha256:${'ee'.repeat(32)}`,
+      backupAgeRecipients: [BACKUP_RECIPIENT],
     })
     browser = await chromium.launch()
     for (const c of [cellId, emptyCell, tplCell, noCapCell])
@@ -492,14 +494,13 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
       'github'
     )
     await expect.poll(() => chooser.locator('[data-source="compose"]').count(), T).toBe(1)
-    // The upload card carries a browser drop zone and the CLI command; it is
-    // not a source link, so the source count above stays at three.
+    // The upload card carries a browser drop zone; it is not a source link,
+    // so the source count above stays at three. The CLI fallback lives inside
+    // the upload flow rather than crowding the first-level chooser.
     const upload = chooser.locator('[data-upload-card]')
     await expect.poll(() => upload.count(), T).toBe(1)
     await expect.poll(() => upload.getAttribute('data-builds'), T).toBe('enabled')
-    await expect
-      .poll(() => upload.locator('[data-upload-command]').innerText(), T)
-      .toBe(`of apps deploy --cell ${cellId} --team ${team} .`)
+    await expect.poll(() => upload.locator('[data-upload-command]').count(), T).toBe(0)
     await chooser.locator('[data-source="image"]').click()
     await page.waitForURL((u) => u.searchParams.get('source') === 'image', T)
     // The form opens on the template catalog; a custom image is one click away.
@@ -515,6 +516,103 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     expect(posted[0]).toMatchObject({ name: 'web', image: 'ghcr.io/acme/web:1', autoDomain: true })
     await page.context().close()
   })
+
+  it('restores a volume-backed app elsewhere from a lost cell through the real plane', async () => {
+    const lostCell = `ctr-lost-${suffix}`
+    const restoreTarget = `ctr-restore-${suffix}`
+    const appName = `lostrest-${suffix}`
+    for (const c of [lostCell, restoreTarget]) await ok('POST', '/api/v1/cells', { cellId: c })
+    await h.pool.query(
+      "update plane_cells set capabilities=coalesce(capabilities,'{}'::jsonb)||$1::jsonb where cell_id=$2",
+      [JSON.stringify({ standaloneContainers: true }), lostCell]
+    )
+    await h.pool.query(
+      "update plane_cells set capabilities=coalesce(capabilities,'{}'::jsonb)||$1::jsonb where cell_id=$2",
+      [
+        JSON.stringify({
+          standaloneContainers: true,
+          containerExec: true,
+          containerVolumeRestore: true,
+        }),
+        restoreTarget,
+      ]
+    )
+    const created = await ok('POST', `/api/v1/cells/${lostCell}/teams/${team}/containers`, {
+      name: appName,
+      image: 'ghcr.io/acme/restoreme:1',
+      ports: [{ name: 'http', containerPort: 8080 }],
+      instance: 'basic',
+      volumes: [{ name: 'data', mountPath: '/data', sizeGb: 1 }],
+      autoDomain: false,
+    })
+    const container = created.container as { containerId: string; name: string }
+    const volumeRows = await h.pool.query(
+      'select volume_id from plane_container_volumes where container_id=$1',
+      [container.containerId]
+    )
+    expect(volumeRows.rows).toHaveLength(1)
+    const volumeId = String(volumeRows.rows[0]!.volume_id)
+    const backupId = `vbk_${suffix.padEnd(20, '0')}`
+    const recoveryPoint = '2026-01-02T03:04:05.000Z'
+    await h.pool.query(
+      `insert into plane_volume_backups
+         (id, volume_id, team_id, cluster_id, container_id, volume_name, container_name,
+          kind, status, destination_id, object_key, upload_completed_at, bytes, sha256,
+          stopped_container, finished_at)
+       values ($1,$2,$3,$4,$5,$6,$7,'manual','DONE',$8,$9,$10,$11,$12,false,$10)`,
+      [
+        backupId,
+        volumeId,
+        team,
+        lostCell,
+        container.containerId,
+        'data',
+        appName,
+        `dest_browser_${suffix}`,
+        `browser/${suffix}/data.tar.zst.age`,
+        recoveryPoint,
+        1024,
+        'ab'.repeat(32),
+      ]
+    )
+    await ok('POST', `/api/v1/cells/${lostCell}/declare-lost`, {
+      expectLastPollBefore: new Date().toISOString(),
+      reason: 'browser disaster-restore fixture',
+    })
+
+    const page = await openPage(`/apps/${appName}/volumes?team=${team}`, lostCell)
+    try {
+      await page.locator('[data-lost-restore]').waitFor(T)
+      await page.locator('[data-restore-elsewhere-open]').click()
+      await page.locator('[data-restore-target-cell]').selectOption(restoreTarget)
+      await page.locator('[data-restore-confirm-input]').fill(recoveryPoint)
+      await page.locator('[data-restore-submit]').click()
+      await expect.poll(() => page.locator('.dlg-backdrop').count(), T).toBe(0)
+
+      const migrationRows = await h.pool.query(
+        `select migration_id, state, origin_kind, source_cell_id, target_cell_id
+           from plane_container_migrations where container_id=$1`,
+        [container.containerId]
+      )
+      expect(migrationRows.rows).toHaveLength(1)
+      expect(migrationRows.rows[0]).toMatchObject({
+        state: 'moving-data',
+        origin_kind: 'lost-cell-restore',
+        source_cell_id: lostCell,
+        target_cell_id: restoreTarget,
+      })
+      const protection = await h.pool.query(
+        'select protected, protected_by from plane_volume_backups where id=$1',
+        [backupId]
+      )
+      expect(protection.rows[0]?.protected).toBe(true)
+      expect(String(protection.rows[0]?.protected_by ?? '')).toContain(
+        String(migrationRows.rows[0]!.migration_id)
+      )
+    } finally {
+      await page.context().close()
+    }
+  }, 60_000)
 
   it('a template creates a database and shows its generated password', async () => {
     const page = await openPage('/apps/new?source=image')
@@ -845,7 +943,7 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
   it('the Container template deploys a worker whose container shows on its Containers tab', async () => {
     const page = await openPage('/workers', tplCell)
     await page.getByRole('button', { name: /^Container/ }).click()
-    const dialog = page.getByRole('dialog', { name: 'Create worker' })
+    const dialog = page.getByRole('dialog', { name: 'Create Worker' })
     expect(await dialog.getByLabel('Source', { exact: true }).inputValue()).toBe('container')
     await dialog.getByPlaceholder('my-worker').fill('box')
     await dialog.getByRole('button', { name: 'Create and deploy' }).click()
@@ -891,12 +989,14 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     // than sampling a still-loading state
     await expect
       .poll(
-        async () => (await cron.isDisabled()) && (await cron.innerText()).includes('lacks cron'),
+        async () =>
+          (await cron.isDisabled()) &&
+          (await cron.innerText()).includes('Not available on this cell'),
         T
       )
       .toBe(true)
     await page.getByRole('button', { name: /^Hello World/ }).click()
-    const dialog = page.getByRole('dialog', { name: 'Create worker' })
+    const dialog = page.getByRole('dialog', { name: 'Create Worker' })
     expect(
       await dialog.locator('select[aria-label="Source"] option[value="container"]').count()
     ).toBe(0)
@@ -940,7 +1040,7 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
       .poll(() => page.getByRole('alert').filter({ hasText: 'containers' }).count(), T)
       .toBeGreaterThan(0)
     await page.getByRole('button', { name: 'Deploy', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: 'Deploy worker' })
+    const dialog = page.getByRole('dialog', { name: 'Deploy Worker' })
     await dialog.getByText('was never deployed').waitFor(T)
     await page.context().close()
   }, 60_000)

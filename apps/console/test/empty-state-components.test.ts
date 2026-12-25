@@ -15,7 +15,7 @@ import GitSourcePicker from '~/components/GitSourcePicker.vue'
 import ResourceMetricHistory from '~/components/ResourceMetricHistory.vue'
 import SecretReferences from '~/components/SecretReferences.vue'
 import WorkerDependencies from '~/components/WorkerDependencies.vue'
-import NoMatchesRow from '~/components/ui/NoMatchesRow.vue'
+import ListState from '~/components/ui/ListState.vue'
 import { translate, useI18n } from '~/composables/useI18n'
 
 const api = vi.fn()
@@ -114,7 +114,7 @@ describe('small explanatory empty states', () => {
       props: { path: '/api/v1/secrets/store/name', team: 'team-1' },
       global,
     })
-    expect(wrapper.text()).toContain('No saved or selected worker versions reference this secret.')
+    expect(wrapper.text()).toContain('No saved or selected Worker versions reference this secret.')
   })
 
   it('explains how cross-worker references are created', () => {
@@ -134,13 +134,35 @@ describe('small explanatory empty states', () => {
   })
 
   it('clears a filtered-list empty state through the shared row action', async () => {
-    const wrapper = mount(NoMatchesRow, {
-      props: { colspan: 4 },
+    const wrapper = mount(ListState, {
+      props: { colspan: 4, state: 'nomatch' },
       global,
     })
     expect(wrapper.text()).toContain('No matches.')
     await wrapper.get('button').trigger('click')
     expect(wrapper.emitted('clear')).toHaveLength(1)
+    expect(wrapper.attributes('data-list-state')).toBe('nomatch')
+  })
+
+  it('renders distinct empty, error and retry states in the shared list row', async () => {
+    const empty = mount(ListState, {
+      props: { colspan: 4, state: 'empty', message: 'Nothing here yet.' },
+      global,
+    })
+    expect(empty.text()).toContain('Nothing here yet.')
+    expect(empty.find('button').exists()).toBe(false)
+
+    const error = mount(ListState, {
+      props: { colspan: 4, state: 'error', error: new Error('network down') },
+      global,
+    })
+    expect(error.attributes('data-list-state')).toBe('error')
+    expect(error.find('.error-state').exists()).toBe(true)
+    expect(error.get('[role="alert"]').text()).toContain('network down')
+    const retry = error.get('.error-state-retry')
+    expect(retry.text()).toBe('Retry')
+    await retry.trigger('click')
+    expect(error.emitted('retry')).toHaveLength(1)
   })
 })
 

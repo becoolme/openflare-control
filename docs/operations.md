@@ -10,7 +10,14 @@ overloaded worker is visible without access to plane internals.
 `diagnostics.gitRunnerAuth` exposes only sanitized git-runner authentication
 state: whether the scoped token is configured, whether the deprecated
 `ADMIN_FALLBACK` path is active, its removal version and an operator warning.
-It never includes either credential. When the optional Prometheus exporter is
+It never includes either credential. `disk` reports live usage of the root
+filesystem and the plane data volume (`PLANE_METRICS_DIR`), each with
+total/free/used bytes, `usedRatio` and a `level` (`ok`, `warning` above 85%,
+`critical` above 95%), plus the active thresholds and an overall `status`
+(`unknown` when statfs is unavailable). The same thresholds drive the built-in
+`disk_full` warning and `disk_critical` critical metric alerts; the alert
+banner shows both, and crossings emit global `host.disk` notifications. When
+the optional Prometheus exporter is
 enabled, the same writer state is exported as
 `openflare_ingest_writer_*` gauges and the reader state as separate
 `openflare_ingest_reader_*` gauges. Each writer keeps at most 16 ingest write
@@ -99,7 +106,9 @@ it can gate a cron job or a monitoring probe. With `--repair-updater` or
 | `render-mtime`   | None of the four rendered cell configs is older than its template in the deployment checkout. A newer template means the checkout moved forward without a cell-init re-render.                                                                                                                                                                                                                                                                                                                                                                                            |
 | `standalone-tcp` | With Standalone containers on, reports the public TCP address and host port range, or warns when it is off with the `install.sh --reconfigure --standalone-public-tcp-address <address>` command that enables it. An explicit `off` opt-out passes. The line reminds the operator to allow the TCP range in the host firewall / cloud security group.                                                                                                                                                                                                                     |
 | `memory`         | `MemTotal` below 1 GiB or `MemAvailable` below 256 MiB fails; below 2 GiB total warns.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `disk`           | Free space under the config root, install dir and Docker root: below 2 GiB fails, below 10 GiB warns.                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `disk`           | Free space under the config root, install dir and Docker root: below 2 GiB fails; over 85% used or below 10 GiB warns.                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `reclaimable`    | Informational list of the largest reclaimable host items, sorted largest first: old OpenFlare release images no container uses, journald storage, and orphaned snapshot/backup staging directories.                                                                                                                                                                                                                                                                                                                                                                       |
+| `release-images` | Read-only dry-run listing of first-party release images older than the installed release that the next upgrade would prune, with the total image bytes; informational only. Reports the opt-out `ofctl upgrade --keep-images`.                                                                                                                                                                                                                                                                                                                                            |
 | `clock`          | Skew against the `Date` header of `https://github.com/`: over 300 s fails (the installer preflight bound), over 30 s warns.                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `dns`            | Console, API and webhook hosts and a fixed probe name under the worker wildcard (`openflare-doctor-probe.<worker base>`) resolve to this host: `OPENFLARE_PUBLIC_IPV4` in `dns-only` mode, the Cloudflare ranges in `OPENFLARE_TRAEFIK_TRUSTED_IPS` in `proxied` mode, either in `mixed`. Any other answer fails.                                                                                                                                                                                                                                                         |
 | `tls`            | The certificate Traefik serves on `127.0.0.1:443` for each of those names verifies for the name, and does not expire within 14 days. Traefik renews 30 days ahead, so 14 days left means renewal has failed for two weeks.                                                                                                                                                                                                                                                                                                                                                |
@@ -120,6 +129,15 @@ destination with no upload yet warns until a manual backup runs. Every env
 value whose key names a secret (`*TOKEN*`, `*PASSWORD*`, `*SECRET*`,
 `*_KEY`, …) is registered for redaction before the first line is printed, and
 the report never shows destination endpoints or access keys.
+
+The installer also writes `/etc/systemd/journald.conf.d/60-openflare.conf`
+with `[Journal]` and `SystemMaxUse=1G` so an unbounded journal cannot fill the
+host root disk. Existing installs receive the same drop-in on upgrade through
+the root `storage-init` one-shot; a custom file at that path is replaced only
+when its bytes differ. journald reads drop-ins only when it starts: the installer
+also trims the existing journal to 1G right away (`journalctl --vacuum-size`),
+while on upgrades the cap applies at the next journald restart or reboot.
+Run `sudo journalctl --vacuum-size=1G` to reclaim the space sooner.
 
 DNS checks need `dig` (package `dnsutils`) or `getent`; without either they
 warn. Memory is read from `/proc/meminfo`, so the memory check warns on
@@ -209,23 +227,25 @@ These refusals apply even under `OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS=1`,
 exactly as in the installer. See [image pinning](image-pinning.md#escape-hatch-and-air-gap-operation)
 for the mirror/air-gap modes.
 
-| Command                                            | Behaviour                                                                                                                                                                                                                                                                                    |
-| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ofctl install`                                    | The existing install flow. Interactive prompts by default, `--non-interactive` with flags/env, and `--config FILE` for non-secret answers. Secrets are refused in answer files and on argv.                                                                                                  |
-| `ofctl status [--json]`                            | Read-only release tag, service state/health, updater state and locally readable certificate expiry. Never takes the install lock.                                                                                                                                                            |
-| `ofctl doctor`                                     | The installer's read-only health report; exits 1 on FAIL.                                                                                                                                                                                                                                    |
-| `ofctl start / stop / restart [s]`                 | Compose with the installation's own config root, env file, profiles and overlay order, the same resolution the updater uses.                                                                                                                                                                 |
-| `ofctl logs [s] [-f] [--since T]`                  | The same resolution, read-only.                                                                                                                                                                                                                                                              |
-| `ofctl upgrade`                                    | Delegates to the updater's own job and lock: no second upgrade implementation. Streams progress and exits non-zero on failure. Supports `--to TAG`, `--channel stable`, `--channel rc` and `--enable-updater`.                                                                               |
-| `ofctl rollback [--to TAG]`                        | Delegates to the updater's operator-triggered rollback job. Reads its read-only admission preview, starts and streams the job, and exits non-zero on refusal or failure. `--to` must equal the recorded previous release; `--dry-run` runs the same preview.                                 |
-| `ofctl repair-updater`                             | The installer's `--repair-updater` path.                                                                                                                                                                                                                                                     |
-| `ofctl config get KEY`                             | Prints one non-secret configuration value from the authoritative env file. Secret keys are refused. `--json` prints `{"key":…,"value":…}`.                                                                                                                                                   |
-| `ofctl config set KEY VALUE`                       | Changes one non-secret value through the installer's `--reconfigure` path, then reconciles the stack. Secrets, the release pin and installation layout keys are refused.                                                                                                                     |
-| `ofctl config keys`                                | Lists the keys `config set` accepts.                                                                                                                                                                                                                                                         |
-| `ofctl backup [--output DIR]`                      | Enqueues the existing backup-runner manual job through the plane API, streams its state, verifies the artifact sha256 and copies the artifact plus a fresh `.sha256` sidecar to `DIR` (default: the current directory). No second backup implementation.                                     |
-| `ofctl restore --prepare ARCHIVE --sha256 HEX`     | Verifies the archive against the independently supplied console/API digest, decrypts into a private staging directory, validates the archive member shape, `manifest.json`, `plane.pgdump`, `state/.env` and the release pin, and writes a `0600` restore plan. Changes nothing on the host. |
-| `ofctl restore --confirm --plan FILE`              | Re-verifies the archive against the plan and applies it through the release checkout's `scripts/restore.sh`. Destructive: the config root must be empty, exactly like the existing restore procedure.                                                                                        |
-| `ofctl uninstall [--purge-data [--confirm-purge]]` | Stops and removes the stack. Keeps volumes and the config root unless `--purge-data` is confirmed by typing `purge` on a terminal, or by the separate `--confirm-purge` flag for a scripted run. `--yes` never confirms a purge; unsafe config-root paths are refused.                       |
+| Command                                            | Behaviour                                                                                                                                                                                                                                                                                                                                                                                         |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ofctl install`                                    | The existing install flow. Interactive prompts by default, `--non-interactive` with flags/env, and `--config FILE` for non-secret answers. Secrets are refused in answer files and on argv.                                                                                                                                                                                                       |
+| `ofctl status [--json]`                            | Read-only release tag, installation id, service state/health, updater state, backup encryption status (warns when `OPENFLARE_BACKUP_AGE_RECIPIENTS` has no valid public recipient) and locally readable certificate expiry. Never takes the install lock.                                                                                                                                         |
+| `ofctl doctor`                                     | The installer's read-only health report; exits 1 on FAIL.                                                                                                                                                                                                                                                                                                                                         |
+| `ofctl start / stop / restart [s]`                 | Compose with the installation's own config root, env file, profiles and overlay order, the same resolution the updater uses.                                                                                                                                                                                                                                                                      |
+| `ofctl logs [s] [-f] [--since T]`                  | The same resolution, read-only.                                                                                                                                                                                                                                                                                                                                                                   |
+| `ofctl upgrade`                                    | Delegates to the updater's own job and lock: no second upgrade implementation. Streams progress and exits non-zero on failure, and reports bytes reclaimed by post-upgrade release image pruning. Supports `--to TAG`, `--channel stable`, `--channel rc`, `--enable-updater` and `--keep-images` (skip pruning old release images).                                                              |
+| `ofctl rollback [--to TAG]`                        | Delegates to the updater's operator-triggered rollback job. Reads its read-only admission preview, starts and streams the job, and exits non-zero on refusal or failure. `--to` must equal the recorded previous release; `--dry-run` runs the same preview.                                                                                                                                      |
+| `ofctl ext list / install / upgrade / remove`      | Drives the updater's extension lifecycle jobs. `install` requires a digest-pinned image and explicit scopes, renders the hardened Compose service override and waits for healthy registration; `remove` deregisters the extension on the plane and revokes its credentials; `--purge` also deletes the extension's directory. Registry credentials are read from stdin, never command-line flags. |
+| `ofctl repair-updater`                             | The installer's `--repair-updater` path.                                                                                                                                                                                                                                                                                                                                                          |
+| `ofctl config get KEY`                             | Prints one non-secret configuration value from the authoritative env file. Secret keys are refused. `--json` prints `{"key":…,"value":…}`.                                                                                                                                                                                                                                                        |
+| `ofctl config set KEY VALUE`                       | Changes one non-secret value through the installer's `--reconfigure` path, then reconciles the stack. Secrets, the release pin and installation layout keys are refused.                                                                                                                                                                                                                          |
+| `ofctl config keys`                                | Lists the keys `config set` accepts.                                                                                                                                                                                                                                                                                                                                                              |
+| `ofctl ext config set ID KEY --file PATH`          | Stores `PATH` as one opaque extension configuration value through the plane owner/admin API, at most 64 KiB. Uses the current optimistic revision, preserves binary bytes exactly, reports the stored SHA-256 digest and accepts `--content-type TYPE` (default `application/octet-stream`).                                                                                                      |
+| `ofctl backup [--output DIR]`                      | Enqueues the existing backup-runner manual job through the plane API, streams its state, verifies the artifact sha256 and copies the artifact plus a fresh `.sha256` sidecar to `DIR` (default: the current directory). No second backup implementation.                                                                                                                                          |
+| `ofctl restore --prepare ARCHIVE --sha256 HEX`     | Verifies the archive against the independently supplied console/API digest, decrypts into a private staging directory, validates the archive member shape, `manifest.json`, `plane.pgdump`, `state/.env` and the release pin, and writes a `0600` restore plan. Changes nothing on the host.                                                                                                      |
+| `ofctl restore --confirm --plan FILE`              | Re-verifies the archive against the plan and applies it through the release checkout's `scripts/restore.sh`. Destructive: the config root must be empty, exactly like the existing restore procedure.                                                                                                                                                                                             |
+| `ofctl uninstall [--purge-data [--confirm-purge]]` | Stops and removes the stack. Keeps volumes and the config root unless `--purge-data` is confirmed by typing `purge` on a terminal, or by the separate `--confirm-purge` flag for a scripted run. `--yes` never confirms a purge; unsafe config-root paths are refused.                                                                                                                            |
 
 `ofctl backup` is a terminal front end for the same manual backup job the
 console enqueues. `ofctl restore` prepares first, then applies; the prepared
@@ -1201,16 +1221,20 @@ The console Settings page labels each stage with its real service impact
 instead of hiding behind a single progress bar.
 
 If any post-checkout stage fails, the updater attempts **one automatic
-rollback**: it checks out the previous release tag, re-pins
-`OPENFLARE_IMAGE_TAG`, and reconciles back to the previous (still local,
-immutable) images. Rollback is symmetric because the git checkout restore
-covers compose file, config templates and image pin together. Two honest
-caveats:
+rollback**: it first compares the plane schema between the two releases and
+refuses — without changing the deployment further and pointing at the
+pre-upgrade backup — when the schema changed or cannot be compared; otherwise
+it checks out the previous release tag, re-pins `OPENFLARE_IMAGE_TAG`, and
+reconciles back to the previous (still local, immutable) images. Rollback is
+symmetric because the git checkout restore covers compose file, config
+templates and image pin together. Two honest caveats:
 
 - rollback of the plane relies on the project's additive-only schema
-  convention (old binary tolerates a newer, strictly additive schema). A
-  release that breaks this convention must say so in its release notes and
-  disable in-panel upgrades to it.
+  convention (old binary tolerates a newer, strictly additive schema).
+  Automatic rollback refuses when `apps/plane/src/schema.sql` differs between
+  the releases or when the comparison cannot be made, matching the
+  operator-triggered path; a release that breaks the convention must still
+  say so in its release notes and disable in-panel upgrades to it.
 - if the rollback itself fails, the job says so explicitly and the Postgres
   backup in the `updater-state` volume is the recovery point. A backup is a
   data recovery tool, not an availability mechanism: the correct posture is
@@ -1380,23 +1404,18 @@ whether from several plane replicas or a sweep racing a claim, are harmless.
 The sweeper logs a line only when it changes a row, and it logs failures and
 retries them on the next tick.
 
-Container cross-cell migration quiesce, data move, deployment,
-verification, cutover and rollback have a separate idempotent reconciler
-because their evidence arrives through target-cell publications, runtime
-status pushes, cell-operation acknowledgements and mediated exec
-acknowledgements. The plane scans active migrations in `quiescing`,
-`moving-data`, `deploying`, `verifying`, `awaiting-cutover`, `cutover` or
-`rolling-back` every `PLANE_CONTAINER_MIGRATION_RECONCILE_MS` (default
-`5000`, bounded to one minute; `0` disables the periodic scan). `planned`
-still waits for target preparation, which is not implemented, so the public
-creation route is fail-closed: an otherwise valid request answers 501
-`OF_CONTAINER_MIGRATION_UNAVAILABLE` before writing a migration row or
-freezing container mutations. Existing migration rows remain available:
-operators can read them, roll them back, or advance them as far as the
-installed executors allow. Manual migrations in `awaiting-cutover` are
-excluded from the scan and advance only through the operator confirm-cutover
-API call; migrations created with `cutoverMode: automatic` are confirmed by
-the same reconciler. See the migration runbook below.
+Container cross-cell migration target preparation, quiesce, data move,
+deployment, verification, cutover and rollback have a separate idempotent
+reconciler because their evidence arrives through cell-operation
+acknowledgements, target-cell publications, runtime status pushes and mediated
+exec acknowledgements. The plane scans active migrations in `planned`,
+`quiescing`, `moving-data`, `deploying`, `verifying`, `awaiting-cutover`,
+`cutover` or `rolling-back` every `PLANE_CONTAINER_MIGRATION_RECONCILE_MS`
+(default `5000`, bounded to one minute; `0` disables the periodic scan). Manual
+migrations in `awaiting-cutover` are excluded from the scan and advance only
+through the operator confirm-cutover API call; migrations created with
+`cutoverMode: automatic` are confirmed by the same reconciler. See the
+migration runbook below.
 
 PostgreSQL template server certificates rotate through a separate bounded
 scan every `PLANE_POSTGRES_TLS_ROTATION_SCAN_MS` (default `60000`; `0`
@@ -1439,15 +1458,25 @@ Known follow-ups (not fixed here):
 A migration moves one standalone container between cells:
 `planned → quiescing → moving-data → deploying → verifying →
 awaiting-cutover → cutover → done`, with pre-cutover rollback through
-`rolling-back → rolled-back`. Until target preparation and the runtime-side
-volume archive/restore executors are installed, `POST .../migrations` does
-not create a new active migration: after validating the request it answers
-501 `OF_CONTAINER_MIGRATION_UNAVAILABLE`, leaving the container unfrozen.
-A `callerKey` that already belongs to an existing migration still resumes
-that row without creating anything. Read state and per-step evidence with
+`rolling-back → rolled-back`. `POST .../migrations` validates the frozen
+deployment, target capabilities, volume path and rollback planner, then
+persists a `planned` migration row and freezes container mutations; a
+`callerKey` that already belongs to an existing migration resumes that row.
+Read state and per-step evidence with
 `GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations/{migrationId}`;
 every transition is persisted and audited, and each step is idempotent, so
 re-driving after a plane crash resumes instead of duplicating work.
+
+- **Target preparation.** `planned` mints one `CONTAINER_MIGRATION_PREPARE`
+  cell operation on the target. The target pulls the exact frozen image digest
+  (registry credentials are exposed to the target for the planned migration
+  window), proves every target volume is absent or provably empty, and returns
+  the public recipient of an ephemeral migration age keypair while keeping the
+  private key on the runner. The plane stores only that public recipient and
+  rejects malformed, mismatched, unready or conflicted evidence without
+  stopping the source; a preparation failure retries with bounded attempts and
+  the operator may roll back while the source keeps running. Rollback cancels
+  a still-pending preparation operation.
 
 - **Cutover.** Migrations default to `cutoverMode: manual`; confirming
   cutover through the API binds the exact endpoint-diff digest, including
@@ -1530,21 +1559,15 @@ re-driving after a plane crash resumes instead of duplicating work.
   target may be partially written, so an operator must inspect and clean it
   before rolling back or retrying. Restore and op identities are
   deterministic per step attempt, so a plane crash resumes by observing the
-  existing prepare/apply instead of writing the target twice. The target
-  cell must be able to decrypt the final backup with an age identity for
-  the configured backup recipient; provisioning that identity is an
-  operational prerequisite of the target cell.
-- **Not yet installed:** `planned` target preparation (ephemeral
-  migration key material and image pre-pull) and the runtime-side restore
-  executor. Because those pieces are missing, public plan creation is
-  fail-closed with 501 `OF_CONTAINER_MIGRATION_UNAVAILABLE` rather than
-  freezing a container in `planned`. The control plane mints and tracks the
-  restore operations for migrations that already exist; a cell that does
-  not execute `CONTAINER_VOLUME_RESTORE` keeps the step pending until its
-  operation expires. Roll back such a migration before cutover instead of
-  moving data by hand. The target-volume rule
-  is absolute: unknown emptiness is treated as non-empty and stops with a
-  conflict, never an overwrite.
+  existing prepare/apply instead of writing the target twice. Each final
+  backup is sealed to the configured offline age recipients plus the
+  target's ephemeral recipient from preparation, and the staged restore uses
+  that same recipient so only this target cell can decrypt this migration's
+  archive. A cell that does not execute `CONTAINER_VOLUME_RESTORE` keeps the
+  step pending until its operation expires; roll back such a migration before
+  cutover instead of moving data by hand. The target-volume rule is absolute:
+  unknown emptiness is treated as non-empty and stops with a conflict, never
+  an overwrite.
 
 #### Console operator flow
 
@@ -1560,14 +1583,13 @@ container-scoped migration API described above.
    console without acknowledging a previewed edge-address change. The
    console keeps one browser-local caller key for the unchanged draft, so
    retrying the same interrupted submission asks the plane to
-   resume the same migration rather than creating a duplicate. If planning
-   answers 501 `OF_CONTAINER_MIGRATION_UNAVAILABLE`, no migration row was
-   created and the container was not frozen; do not treat the form as an
-   in-progress migration. A caller-key or active-migration conflict is a
-   refusal too. Retrying the unchanged draft resumes the migration that
-   caller key originally created; for an active-migration conflict, locate
-   the existing migration id through audit output or runbook evidence and
-   open it instead of planning a duplicate.
+   resume the same migration rather than creating a duplicate. A successful
+   creation returns 201 with a `planned` migration and starts target
+   preparation; a caller-key or active-migration conflict is a refusal too.
+   Retrying the unchanged draft resumes the migration that caller key
+   originally created; for an active-migration conflict, locate the existing
+   migration id through audit output or runbook evidence and open it instead
+   of planning a duplicate.
 2. **Open existing work.** There is no container-scoped migration list
    endpoint. Paste a migration id from audit output, a plane response, or
    the runbook evidence into the **Open migration id** form. Absence of the

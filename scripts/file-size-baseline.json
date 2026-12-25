@@ -36,10 +36,6 @@
       "lines": 2649
     },
     {
-      "file": "apps/console/test/e2e.kv-d1.browser.test.ts",
-      "lines": 1513
-    },
-    {
       "file": "apps/console/test/e2e.r2-queues.browser.test.ts",
       "lines": 1602
     },
@@ -105,7 +101,7 @@
     },
     {
       "file": "apps/plane/src/openapi/schemas.ts",
-      "lines": 1674
+      "lines": 1657
     },
     {
       "file": "apps/plane/src/r2S3.ts",

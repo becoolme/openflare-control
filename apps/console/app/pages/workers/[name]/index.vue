@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import { formatSampleInterval, formatTime } from '~/utils/format'
 import { paramText } from '~/utils/routeParam'
 import { isRoutedHostname } from '~/utils/hostnames'
 import { workerPath } from "~/utils/workerPath"
 import { projectConsolePath } from '~/utils/projectConsolePath'
 import { useI18n } from '~/composables/useI18n'
+import { versionNameLabel } from '~/utils/versionLabel'
 /** Real overview: live worker facts (versions, bindings, vars, hostnames)
  *  plus the worker's slice of the cell metrics. No demo charts — where a
  *  series backend does not exist yet, the console says so instead of
@@ -13,7 +15,7 @@ definePageMeta({
   crumbs: (r) => [{ label: 'workers', to: '/workers' }, { label: paramText(r.params.name), dynamic: true }],
 })
 const route = useRoute()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const name = computed(() => String((route.params as { name?: string }).name))
 const { detail, pending, refresh } = useWorkerDetail(name)
 const { activeCell } = useCellSelection()
@@ -21,6 +23,16 @@ const { copy } = useCopy()
 onMounted(() => void refresh())
 
 const worker = computed(() => detail.value?.worker ?? null)
+const activeVersionLabel = computed(() => {
+  const id = worker.value?.activeVersionId
+  if (!id) return t('overview.noneActive')
+  const version = detail.value?.versions.find((item) => item.versionId === id)
+  return version
+    ? t('overview.active', {
+        version: versionNameLabel({ ...version, isActive: false }, t, locale.value),
+      })
+    : t('overview.active', { version: id })
+})
 const git = useWorkerGitDeploy(worker)
 const gitUnavailable = computed(
   () =>
@@ -39,7 +51,9 @@ async function cancelGitJob() {
       apiGitCancelDeploymentJob(activeCell.value, current.teamId, current.name, job.deploymentId),
     {
       success: (result) =>
-        result.outcome === 'CANCELED' ? 'Deployment canceled' : 'Cancellation requested',
+        result.outcome === 'CANCELED'
+          ? t('workerSettings.deploymentCanceled')
+          : t('workerSettings.cancellationRequested'),
     }
   )
   // refresh even after a rejection: a typed 409 means the job already
@@ -65,11 +79,18 @@ const metricsLoading = computed(() => metricsPending.value && !workerMetrics.val
 const metricsFreshness = computed(() => {
   const m = workerMetrics.value
   if (!m?.sampledAt) return null
-  const time = new Date(m.sampledAt).toLocaleTimeString()
+  const time = formatTime(m.sampledAt)
   return m.sampleIntervalMs
     ? t('workers.foot.asOfEvery', { time, interval: formatSampleInterval(m.sampleIntervalMs) })
     : t('workers.foot.asOf', { time })
 })
+function hostnameStatusLabel(h: { status?: string | null; routeEnabled?: boolean }) {
+  if (h.routeEnabled === false) return t('domainStatus.DISABLED')
+  const key = `domainStatus.${h.status ?? ''}`
+  const translated = t(key)
+  return translated === key ? (h.status ?? '') : translated
+}
+
 const errRate = computed(() => {
   const m = workerMetrics.value
   if (!m || !m.requests) return null
@@ -85,7 +106,7 @@ const errRate = computed(() => {
       <UiMetricCard :label="t('overview.requests')" :hint="t('workers.hint.24h')"><template #value><UiSkeleton v-if="metricsLoading" width="56px" height="22px" /><template v-else-if="metricsUnavailable">—</template><UiNum v-else :value="workerMetrics?.requests ?? 0" /></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : metricsLoading ? t('common.loading') : metricsFreshness ? `${t('overview.thisWorker')} · ${metricsFreshness}` : t('overview.thisWorker') }}</UiMetricFoot></UiMetricCard>
       <UiMetricCard :label="t('overview.errors')" :hint="t('workers.hint.24h')"><template #value><UiSkeleton v-if="metricsLoading" width="56px" height="22px" /><template v-else-if="metricsUnavailable">—</template><UiNum v-else :value="workerMetrics?.errors ?? 0" /></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : metricsLoading ? t('common.loading') : errRate ?? t('overview.noTraffic') }}</UiMetricFoot></UiMetricCard>
       <UiMetricCard :label="t('overview.latency')" :hint="t('workers.hint.24h')"><template #value><UiSkeleton v-if="metricsLoading" width="56px" height="22px" /><template v-else-if="metricsUnavailable">—</template><template v-else><UiNum :value="workerMetrics?.latency.p50" kind="duration" /> / <UiNum :value="workerMetrics?.latency.p99" kind="duration" /></template></template><UiMetricFoot>{{ metricsUnavailable ? t('common.metricsUnavailable') : metricsLoading ? t('common.loading') : metricsFreshness ? `${t('workers.foot.wallTime')} · ${metricsFreshness}` : t('workers.foot.wallTime') }}</UiMetricFoot></UiMetricCard>
-      <UiMetricCard :label="t('overview.versions')"><template #value>{{ detail?.versions.length ?? 0 }}</template><UiMetricFoot>{{ worker.activeVersionId ? t('overview.active', { version: worker.activeVersionId.slice(0, 24) }) : t('overview.noneActive') }}</UiMetricFoot></UiMetricCard>
+      <UiMetricCard :label="t('overview.versions')"><template #value>{{ detail?.versions.length ?? 0 }}</template><UiMetricFoot>{{ activeVersionLabel }}</UiMetricFoot></UiMetricCard>
     </div>
 
     <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px">
@@ -108,12 +129,14 @@ const errRate = computed(() => {
           <span class="mono" style="display: flex; align-items: center; gap: 6px; min-width: 0">
             <span v-if="!isRoutedHostname(h)" style="min-width: 0; overflow-wrap: anywhere">{{ h.hostname }}</span>
             <a v-else :href="workerUrl(h.hostname)" target="_blank" rel="noopener" style="color: inherit; min-width: 0; overflow-wrap: anywhere">{{ h.hostname }}</a>
-            <UiIconButton v-if="isRoutedHostname(h)" icon="copy" :label="`Copy ${h.hostname} URL`" @click="copy(workerUrl(h.hostname))" />
+            <UiIconButton v-if="isRoutedHostname(h)" icon="copy" :label="t('worker.hostnames.copyUrlAria', { hostname: h.hostname })" @click="copy(workerUrl(h.hostname))" />
           </span>
-          <UiBadge :tone="h.routeEnabled === false ? 'neu' : hostnameTone(h.status)" dot>{{ h.routeEnabled === false ? 'DISABLED' : h.status }}</UiBadge>
+          <UiBadge :tone="h.routeEnabled === false ? 'neu' : hostnameTone(h.status)" dot>{{ hostnameStatusLabel(h) }}</UiBadge>
         </div>
       </section>
     </div>
+
+    <WorkerLabels :worker="worker" @saved="refresh" />
 
     <section class="card" style="padding: 16px">
       <div class="ch-h"><span class="t">{{ t('overview.githubDeployment') }}</span><NuxtLink :to="workerPath(worker, '/settings')" class="muted" style="font-size: 12.5px">{{ t('overview.manage') }}</NuxtLink></div>

@@ -172,6 +172,7 @@ the OpenAPI document nor explicitly excluded.
 | `GET /api/v1/cells/{cell}/teams/{team}/workers/{name}/git-deploy/jobs`                                                                                                                                    | `limit` (1–100), `before`, filters `commit`, `status` | 20 / 100                              | `data.nextCursor` (deployment id)                                                                                      |
 | `GET /api/v1/cells/{cell}/teams/{team}/workers/{name}/durable-object-classes/migrations`                                                                                                                  | `before`                                              | 50 / 50                               | `data.nextCursor` (migration id)                                                                                       |
 | `GET /api/v1/backups/volumes/{volumeId}/history`                                                                                                                                                          | `limit` (1–1000), `cursor`, `filter`                  | 100 / 1000                            | `data.nextCursor` (stable `(created_at desc, id desc)` cursor; `null` at end)                                          |
+| `GET /api/v1/system/extensions`                                                                                                                                                                           | `limit` (1–500), `cursor`                             | 100 / 500                             | `data.hasMore`, `data.nextCursor` (extension id; `null` at end)                                                        |
 | `GET /api/v1/git-deploy/available-installations`, `GET /api/v1/git-deploy/installations/{installationId}/catalog`, and the two team-scoped `.../containers/git-deploy/installations[/.../catalog]` routes | `page`                                                | page 1; 100 rows per page             | `data.nextPage` (`null` at end)                                                                                        |
 
 ### Capped collections with a truncation signal
@@ -188,6 +189,7 @@ the OpenAPI document nor explicitly excluded.
 | `GET /api/v1/backups/volumes`                                                                                                                                                                                                                                                                           | 2000 volumes and, independently, 2000 orphan archives                                     | `data.truncated`         |
 | `GET /api/v1/backups/volumes/{volumeId}/history`                                                                                                                                                                                                                                                        | cursor paginated (see above)                                                              | `data.nextCursor`        |
 | `GET /api/v1/backups/volumes/{volumeId}/restores`                                                                                                                                                                                                                                                       | 100 rows, newest first                                                                    | `data.truncated`         |
+| `GET /api/v1/system/extensions/{id}/credentials`                                                                                                                                                                                                                                                        | 200 rows, newest first, revoked included                                                  | `data.truncated`         |
 
 ### Existing fixed caps without a truncation signal
 
@@ -580,7 +582,8 @@ token, including for a key with `*` scope. The same holds for every other
 credential-issuing route: the cell pull token (`POST /api/v1/cells/{cellId}/token`),
 edge-router tokens (`/api/v1/edge/tokens*`) and per-worker `ofw_` tokens
 (`.../workers/{name}/api-tokens*`) answer 403 `OF_CREDENTIAL_MASTER_ONLY` to
-any API key, member or worker token. Plaintext is returned only by the
+any API key, member or worker token. Extension credential administration
+(`/api/v1/system/extensions*`) is likewise master-only. Plaintext is returned only by the
 create call; the plane stores only its SHA-256. Keys can carry any combination
 of `<resource>:read` and `<resource>:write` scopes for `workers`, `kv`, `d1`,
 `r2`, `queues`, `k2`, `hyperdrive`, `pg`, `workflows`, `durable-objects`,
@@ -590,7 +593,9 @@ of `<resource>:read` and `<resource>:write` scopes for `workers`, `kv`, `d1`,
 for full resource access. The scope each operation needs is published per
 operation in the [OpenAPI document](#openapi-document) as `x-openflare-scope`. Write does not imply read.
 `system` covers plane-wide system administration (`/api/v1/system/settings` and
-`/api/v1/maintenance/prune`); read-only helpers map to the resource they serve
+`/api/v1/maintenance/prune`), but not opaque extension configuration under
+`/api/v1/system/extensions/*/config/*`, which stays owner/admin-master-only;
+read-only helpers map to the resource they serve
 (`/api/v1/cron/preview` and `/api/v1/worker-compatibility` need `workers:read`,
 `/api/v1/metrics/host` needs `observability:read`, and
 `/api/v1/enrollment-info` needs `system:read`), and
@@ -601,6 +606,84 @@ are installation policy and stay master-only even for `features:write` or `*`.
 also uses `features:read`; its impact preview and override write are team
 governance, not API-key operations. The master-only set and its classification are in
 [security/authorization-inventory.md](security/authorization-inventory.md#master-only-classification).
+
+### Extension credentials and registry
+
+Out-of-process plane extensions authenticate with ordinary `ofk_` API keys
+that are bound to one extension id. The binding is attribution, not extra
+power: on `/api/v1` the key passes the same resource-scope matrix above, it
+cannot use credential-issuing or master-only routes even with `*`, and it is
+never shown or mutable through `/api/v1/api-keys*`. Every registration
+channel endpoint under `/api/internal/extensions` accepts only a bound
+credential for the same extension id.
+
+| Method | Path                                                        | Purpose                                                                      |
+| ------ | ----------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| GET    | `/api/v1/system/extensions`                                 | master-only inventory, cursor-paginated by extension id                      |
+| DELETE | `/api/v1/system/extensions/{id}`                            | master-only deregistration; revokes every bound credential atomically        |
+| GET    | `/api/v1/system/extensions/{id}/credentials`                | master-only credential inventory; metadata only, never the token or its hash |
+| POST   | `/api/v1/system/extensions/{id}/credentials`                | master-only credential mint; plaintext `token` is returned once              |
+| DELETE | `/api/v1/system/extensions/{id}/credentials/{credentialId}` | master-only revocation of one credential                                     |
+
+Credential creation uses the operator-key input `{label, scopes, expiresAt?}`;
+`scopes` are chosen from the `<resource>:read` / `<resource>:write` values
+listed above (or `*` for ordinary resource access). Creation and revocation
+are the high-risk step-up action `system.extensions.credentials`;
+deregistration is `system.extensions.deregister`. Extension credentials do
+not themselves receive step-up challenges because machine credentials are
+outside interactive step-up enforcement.
+
+Deregistration always revokes the extension's live credentials, including
+credentials minted for an id that never registered: credentials are
+provisioned before the first registration, and one that leaks before then must
+not survive deregistration. The response is `{deregistered, credentialsRevoked}`;
+`deregistered` is `false` when no registration existed. It answers `404
+OF_EXTENSION_NOT_FOUND` only when there was neither a registration nor a live
+credential.
+
+`GET /api/v1/system/extensions/{id}/credentials` is the only inventory of
+extension credentials, which `/api/v1/api-keys` never lists. It returns
+`{credentials, truncated}`, newest first and revoked rows included, at most 200
+rows. Each entry carries `id`, `extensionId`, `label`, `scopes`, `createdAt`,
+`expiresAt`, `lastUsedAt`, `revoked` and `revokedAt`; the plaintext token and
+its hash are never returned. Like the inventory, it is a metadata read without
+a step-up action.
+
+`POST /api/internal/extensions/register` is idempotent. Its strict v1 body is
+`{id, displayName, version, extensionApi, manifest}`; `manifest` may declare
+`features`, `navItems` and `ui.basePath`, rejects unknown fields at every
+level, and rejects ids reserved by core features. Each feature is
+`{id, stage, name, description, navItems?, consoleRoutes?}`: `id` is the local
+feature name, exposed in the feature registry as `ext.<extensionId>.<id>`;
+`stage` is `beta` or `labs`; `name` and `description` are maps from locale tag
+to non-empty text; `navItems` references manifest nav item ids; and every
+`consoleRoutes` entry must live under `/ext/<extensionId>/`. The credential
+must belong to `id`. An unsupported extension API major answers `409
+OF_EXTENSION_API_UNSUPPORTED` with `details.supportedRange` (`minMajor` and
+`maxMajor`). A successful response returns `{installationId, extensionApi}`
+plus the stored extension record, so the extension does not need an owner-only
+installation read.
+
+Extension features are merged into the resolved feature list at read time,
+default off, and use the unchanged `plane_feature_overrides` table for
+instance overrides. They are beta or labs, instance-scoped, and cannot shadow
+core feature ids. An enabled extension feature is `unavailable` with reason
+`extension_missing` when the extension is not registered, `offline` or
+`unhealthy`; a `degraded` extension keeps its features available and exposes
+its `statusReason` alongside the extension metadata. Extensions read the
+effective state of their own features with `GET /api/internal/extensions/features`,
+which is scoped by the bound credential. Removing an extension drops its
+features from resolution but keeps override rows, so re-registering the same
+extension restores the previous overrides.
+
+`POST /api/internal/extensions/heartbeat` accepts `{status, statusReason?}`
+where status is `healthy`, `degraded`, `unhealthy` or `offline`, and updates
+`lastSeenAt`. Inventory reads derive `offline` when no heartbeat or
+registration arrived for 90 seconds, regardless of the last stored status.
+Registration, deregistration and credential create/revoke are audited as
+`extension.register`, `extension.deregister`, `extension.credential.create`
+and `extension.credential.revoke`; audited requests made with an extension
+credential use actor kind `extension` and the extension id as actor id.
 
 ### Member API keys
 
@@ -765,23 +848,69 @@ The approval is only as live as the principal that granted it. A code approved t
 
 `GET /api/v1/audit-events` (master token only) lists audit events newest first, filtered by `since`, `until`, `team`, `action` (exact or `prefix.*`), `actor` (`kind:id`, kind, or id), `actorKind`, `resource` (`kind` or `kind:id`) and `outcome`, paginated with `limit` (max 1000) and `cursor` (`data.nextCursor`); `format=csv|json` streams an export of every match. `POST /api/v1/audit-events {action, outcome?, actorId?, sourceIp?, details?}` records console-side events (`console.*` / `update.*` only; master bearer token only — console sessions are refused). Every `/api/v1` response carries `x-request-id`. See [security/audit-log.md](security/audit-log.md).
 
+### Installation identity
+
+`GET /api/v1/system/installation` (platform owner/admin principals only; 403 `OF_INSTALLATION_ADMIN_ONLY`) returns the stable installation identity `{id, createdAt, version}`. The id is an `inst_`-prefixed random UUID minted once by the schema migration in the single-row `plane_installation` table; it never changes afterwards, a backup restore carries it forward, and a fresh install mints a new one. `version` is the running plane release, or null in source-tree development. Scoped API keys, member credentials and member sessions are refused, and console sessions answer the `installation.identity.read` step-up challenge for this sensitive read.
+
 ### Release advisories
 
 `GET /api/v1/system/advisories` evaluates the signed release-advisory feed against the installed version and optional image digests and returns `status: "ok" | "unavailable"`, the accepted feed metadata and affecting advisories. `POST`/`DELETE /api/v1/system/advisories/:id/dismiss` record or clear an acknowledgement for the acting administrator only. A stale, expired or invalid feed is neutral and never blocks other operations; see [security/release-advisories.md](security/release-advisories.md).
 
 ### Cells
 
-| Method | Path                                   | Purpose                                                                                               |
-| ------ | -------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| GET    | `/api/v1/cells`                        | list cells + revision, capabilities, worker/publication counts                                        |
-| POST   | `/api/v1/cells`                        | `{cellId}` create (idempotent)                                                                        |
-| POST   | `/api/v1/cells/{cellId}/token`         | issue/rotate the cell pull token (master token only); plaintext returned once                         |
-| GET    | `/api/v1/cells/{cellId}`               | cell state, counts, latest publication                                                                |
-| PUT    | `/api/v1/cells/{cellId}/endpoint`      | `{endpoints: ["host:port", ...]}` edge-registry write (1-8 validated entries, bracketed IPv6 allowed) |
-| DELETE | `/api/v1/cells/{cellId}/endpoint`      | remove the cell from the edge registry                                                                |
-| PUT    | `/api/v1/cells/{cellId}/status`        | `{status: "ACTIVE" \| "DRAINING"}` — DRAINING refuses new worker placement (409 `OF_CELL_DRAINING`)   |
-| GET    | `/api/v1/cells/{cellId}/render-inputs` | vars/secret values for the cell (management view)                                                     |
-| DELETE | `/api/v1/cells/{cellId}`               | delete the cell and all cell-scoped rows                                                              |
+| Method | Path                                   | Purpose                                                                                                                                                    |
+| ------ | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/v1/cells`                        | list cells + revision, capabilities, counts, poll/report liveness, reported `trainVersion` and placement-gate reason                                       |
+| POST   | `/api/v1/cells`                        | `{cellId}` create (idempotent)                                                                                                                             |
+| POST   | `/api/v1/cells/{cellId}/token`         | issue/rotate the cell pull token (master token only); plaintext returned once                                                                              |
+| GET    | `/api/v1/cells/{cellId}`               | cell state, counts, poll/report liveness, latest publication                                                                                               |
+| PUT    | `/api/v1/cells/{cellId}/endpoint`      | `{endpoints: ["host:port", ...]}` edge-registry write (1-8 validated entries, bracketed IPv6 allowed)                                                      |
+| DELETE | `/api/v1/cells/{cellId}/endpoint`      | remove the cell from the edge registry                                                                                                                     |
+| PUT    | `/api/v1/cells/{cellId}/status`        | `{status: "ACTIVE" \| "DRAINING"}` — DRAINING refuses new worker placement (409 `OF_CELL_DRAINING`)                                                        |
+| POST   | `/api/v1/cells/{cellId}/upgrade`       | `{version}` node upgrade (needs `cells:write`, audited; 409 unless the plane runs that version, the cell reports `nodeUpdater`, and no upgrade is pending) |
+| GET    | `/api/v1/cells/{cellId}/render-inputs` | vars/secret values for the cell (management view)                                                                                                          |
+| DELETE | `/api/v1/cells/{cellId}`               | delete the cell and all cell-scoped rows                                                                                                                   |
+
+`GET /api/v1/cells` and `GET /api/v1/cells/{cellId}` include `enrolledAt` (ISO 8601), the time the cell first enrolled. For cells that already existed when the column was introduced, the backfill is approximate: it uses the earliest available evidence (the cell token, the first publication, or upgrade time).
+
+`GET /api/v1/cells` and `GET /api/v1/cells/{cellId}` also expose
+`doPlacementStore`, the Durable Object placement-store descriptor the cell
+last reported in its desired-state ACK capabilities. It is either `null` (the
+cell uses local placement, has not reported it, or reported a malformed value)
+or `{fingerprint, snapshotsEnabled, walEnabled}`. `fingerprint` is opaque
+lowercase hexadecimal derived only from non-secret store coordinates such as
+the bucket and prefix; credentials are never part of it. Equal non-null
+fingerprints mean the cells share the same placement authority, which is the
+admission precondition for cross-cell Durable Object failover.
+`snapshotsEnabled` and `walEnabled` describe the durability mechanisms the
+reporting cell writes to that store.
+
+`GET /api/v1/cells` and `GET /api/v1/cells/{cellId}` include `lastPollAt`, the
+ISO 8601 time of the cell controller's last successful authenticated desired
+state poll (`GET /api/internal/clusters/{cellId}/of/desired`, counting both
+`200` and `304` responses), or `null` before the first poll. Polls update the
+stored timestamp at most once every 5 seconds, so the value can lag the latest
+poll by up to that interval.
+
+They also include telemetry liveness: `lastHeartbeatAt` is the sample time of
+the newest periodic cell report ingested into plane metrics (`null` before the
+first report), and `health` is `healthy`, `stale` or `silent`. The observed
+reporting period is the newest report's own window, then the spacing of the
+newest two pre-upgrade reports, then a 60-second fallback when neither has
+been recorded yet. `healthy` means the newest report is within that period,
+`stale` means the next report is overdue, and `silent` means the configured
+`cellSilentPeriods` missed-report threshold used by the `cell_silent` alert has
+been exceeded. A registered cell that has never reported is `silent` in this
+API even though the alert rule only starts evaluating silence after a first
+report.
+
+Cells additionally report `trainVersion`, the evaluated `placementGate`
+(`allowed` and its `reason`), the plane's `upgradeTargetVersion`, whether the
+cell reports `nodeUpdater`, and the latest node upgrade result. A cell whose
+reported train version is ahead of the plane or more than one minor release
+behind refuses new placements with 409 `OF_CELL_VERSION_SKEW`. API keys with
+`cells:read` can read these fields. The operator enrollment, verification,
+draining and removal workflow is in [Cell operations](cells.md).
 
 ### Edge routing (multi-server)
 
@@ -834,19 +963,26 @@ request previews per team (default 10).
 ### Workers and versions
 
 Workers are addressed by `(teamId, name)`; the stored id is `teamId:name`.
+Workers may carry up to 32 plane-only `labels` (`key=value` strings) that are
+returned by detail and list reads and never sent to cells. Update them with
+`PATCH /api/v1/workers/{workerId}/labels` (`{set?,remove?}`); keys are
+Kubernetes-style with an optional `prefix/`, values are at most 63 characters,
+and the `openflare.app/` prefix is reserved for the system. Lists accept
+repeatable `label=key=value` filters combined with AND.
 
-| Method | Path                                               | Purpose                                                                           |
-| ------ | -------------------------------------------------- | --------------------------------------------------------------------------------- |
-| GET    | `/api/v1/cells/{cell}/workers?teamId=`             | list workers                                                                      |
-| POST   | `/api/v1/cells/{cell}/workers`                     | `{teamId,name,entrypoint?,compatibilityDate?}`                                    |
-| GET    | `/api/v1/cells/{cell}/teams/{team}/workers/{name}` | worker + versions + vars + secret keys + hostnames                                |
-| GET    | `.../workers/{name}/durable-objects`               | active version's exported classes + `DO` bindings                                 |
-| PATCH  | `.../workers/{name}`                               | `{entrypoint?,compatibilityDate?,status?}`                                        |
-| DELETE | `/api/v1/cells/{cell}/teams/{team}/workers/{name}` | delete worker (cascades versions/vars/secrets/hostnames; purges logs and metrics) |
-| GET    | `.../versions`                                     | version history                                                                   |
-| POST   | `.../versions`                                     | create a version (see below)                                                      |
-| POST   | `.../versions/{versionId}/activate`                | activate (rollback = activate an older version)                                   |
-| POST   | `.../workers/{name}/deploy`                        | create version + optional activate/publish in one call                            |
+| Method | Path                                               | Purpose                                                                                          |
+| ------ | -------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| GET    | `/api/v1/cells/{cell}/workers?teamId=`             | list workers                                                                                     |
+| POST   | `/api/v1/cells/{cell}/workers`                     | `{teamId,name,entrypoint?,compatibilityDate?}`                                                   |
+| GET    | `/api/v1/cells/{cell}/teams/{team}/workers/{name}` | worker + versions + vars + secret keys + hostnames                                               |
+| GET    | `.../workers/{name}/durable-objects`               | active version's exported classes + `DO` bindings                                                |
+| PATCH  | `.../workers/{name}`                               | `{entrypoint?,compatibilityDate?,status?}`                                                       |
+| PATCH  | `/api/v1/workers/{workerId}/labels`                | `{set?,remove?}` operator labels (`workerId` is `team:name`; audited as `worker.labels.updated`) |
+| DELETE | `/api/v1/cells/{cell}/teams/{team}/workers/{name}` | delete worker (cascades versions/vars/secrets/hostnames; purges logs and metrics)                |
+| GET    | `.../versions`                                     | version history                                                                                  |
+| POST   | `.../versions`                                     | create a version (see below)                                                                     |
+| POST   | `.../versions/{versionId}/activate`                | activate (rollback = activate an older version)                                                  |
+| POST   | `.../workers/{name}/deploy`                        | create version + optional activate/publish in one call                                           |
 
 Version rows expose two immutable identifiers: `versionId` is the user-visible
 identifier normally generated as `v-<hex>`, while `rowId` is the UUID row
@@ -967,6 +1103,86 @@ contain the same worker.
 call `POST /publish` for it to reach the cell. Only `status='ACTIVE'` workers
 are included in `compute.desired`; `SUSPENDED`/`DELETED` workers stop serving
 after the next publish.
+
+### Worker moves between cells
+
+A Worker's placement is normally fixed at creation, but a **stateless** Worker
+can be moved to another cell without recreating it or dropping its identity.
+Stateful cell-local resources block the move: KV, D1, R2, queues, Durable
+Objects, containers/volumes, Workflows, same-cell Service bindings, tail
+consumers and other cell-scoped bindings. The report is computed from the
+Worker's active version — including every member of a traffic split — and the
+target cell.
+
+| Method | Path                                                                                   | Purpose                                                                                                               |
+| ------ | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/transferability?target={cellId}` | Report `{transferable, blockers:[{code,binding?,detail}]}`                                                            |
+| POST   | `/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/move`                            | Start a move (`{targetCellId, dryRun?, moveId?}`); requires `Idempotency-Key: ...` or `moveId` for idempotent retries |
+| GET    | `/api/v1/worker-moves/{moveId}`                                                        | Read/advance move status `{moveId,state,sourceCellId,targetCellId,reason}`                                            |
+
+`GET .../transferability` accepts an optional `target`. Without it, only
+target-independent blockers are returned so the console and API clients can
+answer "can this Worker move at all?". Target blockers are `TARGET_NOT_ACTIVE`
+(missing or not ACTIVE), `TARGET_CAPABILITY_MISSING` (using the same required
+cell capabilities as version creation, including `cron`, `assets`, `jsonBindings`,
+`versionTrafficSplits` and container capabilities), `NAME_TAKEN`, and
+`TARGET_SAME_CELL`. Resource blockers include `KV_CELL_LOCAL`,
+`D1_CELL_LOCAL`, `R2_CELL_LOCAL`, `QUEUE_CELL_LOCAL`, `DO_CELL_LOCAL`,
+`CONTAINER_CELL_LOCAL`, `VOLUME_CELL_LOCAL`, `SERVICE_CELL_LOCAL`,
+`TAIL_CONSUMER_CELL_LOCAL`, `WORKFLOW_CELL_LOCAL`, `PG_CELL_LOCAL`,
+`HYPERDRIVE_CELL_LOCAL`, `VECTORIZE_CELL_LOCAL`, `ANALYTICS_ENGINE_CELL_LOCAL`,
+`K2_CELL_LOCAL` and `CROSS_WORKER_DEPENDENCY_CELL_LOCAL`. A Git repository
+binding or any Git deployment record (both are keyed to the Worker's cell)
+blocks with `GIT_BINDING_CELL_LOCAL`, and a live Git or version preview that
+uses the Worker as base or preview blocks with `PREVIEW_CELL_LOCAL`. Unknown binding types
+fail closed with `UNKNOWN_BINDING_CELL_LOCAL`; a Worker with no active version
+is blocked by `NO_ACTIVE_VERSION` (or `WORKER_NOT_ACTIVE` when suspended; a non-OF
+runtime is blocked by `WORKER_RUNTIME_UNSUPPORTED`), and
+a second concurrent move is blocked by `MOVE_IN_PROGRESS`.
+
+`POST .../move` runs the same transferability check in the same transaction as
+the move row and target desired-state publication. Any blocker returns `409
+OF_WORKER_MOVE_BLOCKED` with the full `blockers` array in the error envelope.
+`dryRun: true` returns `{dryRun:true, report, plannedPublications}` and writes
+nothing (also returning 409 when blocked). A successful move returns `200`
+with `{moveId,state,sourceCellId,targetCellId,reason}` where `state` starts
+`PENDING`. The move is idempotent: retrying the same `Idempotency-Key` header
+(or the same client-supplied body `moveId`) with the same source Worker and
+target returns the existing move, including after it is finished; reusing the
+id/key with different inputs answers `409 OF_WORKER_MOVE_IDEMPOTENCY_CONFLICT`.
+Unknown move ids answer `404 OF_WORKER_MOVE_NOT_FOUND`.
+
+Cutover is **make-before-break**:
+
+1. `PENDING`: the target cell's signed desired state carries the Worker with
+   its hostnames, bindings, assets, versions, vars and secrets; its render
+   inputs include the Worker's secret values. During this overlap the target
+   runs the Worker with **cron triggers suppressed** (`crons: []`) — cron
+   ownership moves at step 3. The source keeps serving traffic and crons.
+2. The target cell acknowledges that publication as `APPLIED` (`TARGET_APPLIED`);
+   if it rejects, the publication expires, or the Worker is no longer
+   transferable, the move ends `FAILED` with `reason` and routing never leaves
+   the source. The same transaction publishes a target cleanup revision (cause
+   `WORKER_MOVE_ABORT:{moveId}`) that drops the overlap replica from the target.
+3. `DONE`: the plane atomically moves `plane_workers.cluster_id` (which also
+   updates the edge route index, placement history and Worker tokens/deploy
+   hooks), publishes source removal, and publishes a target revision with
+   cron triggers enabled. If the source is unreachable, the move still completes
+   and its removal publication takes effect when the source next polls.
+   Concurrent edits while the move is pending trigger a fresh target
+   publication and re-wait for `APPLIED` before cutover.
+
+After cutover the old cell path `/api/v1/cells/{sourceCellId}/...` answers `404`
+(the Worker moved); clients should follow `GET /api/v1/worker-moves/{moveId}`
+and use the target cell path. The move is audited as `worker.move` with
+`sourceCellId`, `targetCellId` and the transferability `report` in the details;
+meter usage after cutover is attributed to the target through
+`plane_worker_placements`.
+
+API-key scopes use the existing `workers` resource: reading the report or move
+status needs `workers:read`; starting a move needs `workers:write` (there is no
+per-cell scope, so the same scope covers source and target cell operations).
+Stateful Workers remain refused with blockers and are out of scope.
 
 ### Cron triggers: manual "Run now" (test-scheduled)
 
@@ -2079,7 +2295,7 @@ in [log-exports.md](log-exports.md).
 
 `GET/POST /api/v1/metrics/alert-rules` and `PATCH/DELETE
 /api/v1/metrics/alert-rules/{ruleId}` manage threshold rules over any metrics
-bucket, alongside the compile-time built-ins (`disk_full`, `mem_low`,
+bucket, alongside the compile-time built-ins (`disk_full`, `disk_critical`, `mem_low`,
 `container_mem`, `cell_silent`). A rule tests a metric — or the ratio
 `metric / denominatorMetric` — against `comparison`/`threshold` sustained for
 `forMs`. Rules are evaluated on every metrics maintenance round

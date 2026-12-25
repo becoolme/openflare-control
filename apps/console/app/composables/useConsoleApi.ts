@@ -28,35 +28,14 @@ import {
   type DeployHookResult,
   type DeployHookTokenInfo,
 } from '~/utils/deployHook'
+import { isAccountSettingsLocation } from '~/utils/nav'
 import type {
   AppGitBindingInfo,
   AppGitBindingPayload,
   AppGitSourceInstallation,
   AppGitSourceJobInfo,
 } from '~/utils/appGitSource'
-
-export interface CellPublicTcpCapability {
-  address: string
-  portRange: [number, number]
-}
-
-export interface CellInfo {
-  cellId: string
-  clusterId: string
-  revision: number
-  /** Mostly boolean feature bits; public TCP is the one structured capability. */
-  capabilities: Record<string, boolean | CellPublicTcpCapability> | null
-  workerCount?: number
-  publicationCount?: number
-  /** Placement lifecycle: ACTIVE accepts new workers, DRAINING refuses them
-   *  (existing workers keep publishing). Absent on servers predating the
-   *  multi-server milestone. */
-  status?: 'ACTIVE' | 'DRAINING'
-  /** Edge-registry entries (`host:port`) the cell-router uses to reach this
-   *  cell's of-host ingress; null when the cell is not wired into the edge. */
-  endpoints?: string[] | null
-  endpointsUpdatedAt?: string | null
-}
+import type { CellInfo } from './cellApiTypes'
 
 export type WorkerInfo = import('~/types/worker').WorkerInfo
 
@@ -705,14 +684,13 @@ async function consoleApiOnce<T>(path: string, options: Record<string, unknown>)
   }
 }
 
-/** Send the browser to the security settings, where a second factor is set
- *  up, unless it is already there. */
+/** Send the browser to account security unless it is already selected. */
 function redirectToEnrollment() {
   if (typeof window === 'undefined') return
-  const { pathname } = window.location
-  if (pathname === '/settings' || pathname === '/settings/') return
+  const { pathname, search, hash } = window.location
+  if (isAccountSettingsLocation(pathname, search, hash)) return
   if (pathname === '/sign-in' || pathname === '/sign-in/') return
-  window.location.assign('/settings#security')
+  window.location.assign('/settings?tab=account#security')
 }
 
 export function useCellSelection() {
@@ -901,6 +879,8 @@ export interface UpdateStatus {
   incompleteVersion: string | null
   checkedAt: string | null
   support: { supported: boolean; reason: string | null }
+  /** How long cell-router holds tenant requests during the runtime restart. */
+  edgeUpstreamHoldMs?: number
   edgeMode?: { mode: string | null; baseDomain: string | null; available: boolean } | null
   scaleZero?: {
     enabled: boolean | null
@@ -1769,7 +1749,7 @@ export interface WorkerDetail {
 interface WorkerDetailState {
   detail: WorkerDetail | null
   pending: boolean
-  error: string | null
+  error: unknown
   notFound: boolean
   /** Generation within this cell/worker scope; stale same-scope reads never commit. */
   seq: number
@@ -1855,7 +1835,7 @@ export function useWorkerDetail(name: Ref<string>) {
       commit({
         detail: null,
         notFound: e instanceof ConsoleApiError && e.status === 404,
-        error: e instanceof Error ? e.message : String(e),
+        error: e,
         pending: false,
       })
     }

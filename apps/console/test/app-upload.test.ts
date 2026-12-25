@@ -306,7 +306,7 @@ describe('app upload panel', () => {
     })
 
     const result = w.get('[data-upload-result]')
-    expect(result.get('[data-upload-status]').text()).toBe('BUILDING')
+    expect(result.get('[data-upload-status]').text()).toBe('Building')
     expect(result.text()).toContain('dep_1')
     const logs = result.get('details')
     expect(logs.text()).toContain('Stage logs')
@@ -323,7 +323,7 @@ describe('app upload panel', () => {
     expect(w.text()).toContain('built ok')
 
     await vi.advanceTimersByTimeAsync(2500)
-    expect(w.get('[data-upload-status]').text()).toBe('ACTIVE')
+    expect(w.get('[data-upload-status]').text()).toBe('Active')
     w.unmount()
   })
 
@@ -671,7 +671,7 @@ describe('app upload panel', () => {
         dockerfile: 'Dockerfile',
       },
     })
-    expect(w.get('[data-upload-status]').text()).toBe('BUILDING')
+    expect(w.get('[data-upload-status]').text()).toBe('Building')
     expect(w.emitted('deployed')).toEqual([['dep_2']])
     w.unmount()
   })
@@ -724,7 +724,7 @@ describe('app upload panel', () => {
     await flushPromises()
     await w.get('[data-upload-submit]').trigger('click')
     await flushPromises()
-    expect(w.get('[data-upload-status]').text()).toBe('BUILDING')
+    expect(w.get('[data-upload-status]').text()).toBe('Building')
     expect(w.find('[data-upload-poll-error]').exists()).toBe(false)
 
     await vi.advanceTimersByTimeAsync(2500)
@@ -733,7 +733,7 @@ describe('app upload panel', () => {
     const warning = w.get('[data-upload-poll-error]')
     expect(warning.text()).toContain('Could not refresh the build status')
     expect(warning.text()).toContain('deployments endpoint down')
-    expect(w.get('[data-upload-status]').text()).toBe('BUILDING')
+    expect(w.get('[data-upload-status]').text()).toBe('Building')
     expect(w.text()).toContain('This status may be out of date.')
 
     // Automatic polling has stopped: no silent background retries.
@@ -745,7 +745,7 @@ describe('app upload panel', () => {
     await w.get('[data-upload-refresh-status]').trigger('click')
     await flushPromises()
     expect(deploymentReads()).toBe(2)
-    expect(w.get('[data-upload-status]').text()).toBe('ACTIVE')
+    expect(w.get('[data-upload-status]').text()).toBe('Active')
     expect(w.find('[data-upload-poll-error]').exists()).toBe(false)
     w.unmount()
   })
@@ -763,13 +763,17 @@ describe('app upload panel', () => {
       },
     })
     await flushPromises()
-    expect(w.get('[data-upload-secrets]').text()).toContain('Excluded 1 file(s)')
+    expect(w.get('[data-upload-secrets]').text()).toContain(
+      'Excluded 1 file that looks like a secret'
+    )
     expect(w.get('[data-upload-secrets]').text()).toContain('.env')
     const include = w.get('[data-upload-include-secrets]')
     await include.setValue(true)
     await flushPromises()
     expect((include.element as HTMLInputElement).checked).toBe(true)
-    expect(w.get('[data-upload-secrets]').text()).toContain('Included 1 file(s)')
+    expect(w.get('[data-upload-secrets]').text()).toContain(
+      'Included 1 file that looks like a secret'
+    )
   })
 })
 
@@ -840,5 +844,72 @@ describe('new app upload card', () => {
     })
     await flushPromises()
     expect(w.find('[data-upload-page]').exists()).toBe(false)
+  })
+})
+
+describe('new app validation timing', () => {
+  it('keeps the name error hidden while editing and shows it next to the field on blur', async () => {
+    routeQuery = { team: 'team-1', source: 'image' }
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+    await w
+      .findAll('button')
+      .find((button) => button.text() === 'Custom image')!
+      .trigger('click')
+    await flushPromises()
+
+    const input = w.get('[data-validate="custom-name"]')
+    await input.setValue('Bad_Name')
+    expect(w.find('#app-custom-name-error').exists()).toBe(false)
+
+    await input.trigger('focusout')
+    await flushPromises()
+    expect(w.get('#app-custom-name-error').text()).toContain('lowercase DNS label')
+    expect(w.get('[data-validate="custom-name"]').attributes('aria-invalid')).toBe('true')
+    expect(w.get('[data-validate="custom-name"]').attributes('aria-describedby')).toBe(
+      'app-custom-name-error'
+    )
+
+    await w.get('[data-validate="custom-name"]').setValue('good-name')
+    expect(w.find('#app-custom-name-error').exists()).toBe(false)
+
+    const image = w.get('[data-validate="image"]')
+    await image.setValue('bad image')
+    expect(w.text()).not.toContain('Image reference cannot contain spaces.')
+    await image.trigger('focusout')
+    await flushPromises()
+    expect(w.text()).toContain('Image reference cannot contain spaces.')
+    expect(w.get('[data-validate="image"]').attributes('aria-invalid')).toBe('true')
+  })
+
+  it('keeps blur validation attached to a repeatable row when an earlier row is removed', async () => {
+    routeQuery = { team: 'team-1', source: 'image' }
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+    await w
+      .findAll('button')
+      .find((button) => button.text() === 'Custom image')!
+      .trigger('click')
+    await flushPromises()
+    const addVariable = () =>
+      w.findAll('button').find((button) => button.text().includes('Add variable'))!
+    await addVariable().trigger('click')
+    await addVariable().trigger('click')
+    await flushPromises()
+
+    let rows = w.findAll('[data-env-row]')
+    expect(rows).toHaveLength(2)
+    const secondName = rows[1]!.findAll('input')[0]!
+    await secondName.setValue('bad-key')
+    await secondName.trigger('focusout')
+    await flushPromises()
+    expect(rows[1]!.text()).toContain('Use a letter or underscore first')
+
+    await rows[0]!.find('button').trigger('click')
+    await flushPromises()
+    rows = w.findAll('[data-env-row]')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.text()).toContain('Use a letter or underscore first')
+    expect(rows[0]!.findAll('input')[0]!.attributes('aria-invalid')).toBe('true')
   })
 })

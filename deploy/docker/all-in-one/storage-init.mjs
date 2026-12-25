@@ -3,9 +3,11 @@
 // The runtime services that touch host state run as unprivileged users, so
 // the host bind mounts and named volumes need stable ownership/modes before
 // they start. This helper runs as root in a short-lived offline container
-// (no network) and only adjusts permissions; it never reads or writes file
-// contents. It is idempotent and covers both fresh installs and upgrades
-// from releases whose files/volumes were root-owned.
+// (no network) and adjusts permissions. Its one content write is the fixed
+// host journald drop-in that caps SystemMaxUse (#2461), written only when
+// the /host-journald bind mount is present. It is idempotent and covers both
+// fresh installs and upgrades from releases whose files/volumes were
+// root-owned.
 //
 // Unprivileged services may still be running (a later `compose up` reruns
 // this one-shot) and can create, remove or swap entries while it walks.
@@ -33,7 +35,11 @@ import {
   fstatSync,
   lstatSync,
   openSync,
+  readFileSync,
   readdirSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
 } from 'node:fs'
 import { join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -53,6 +59,10 @@ const BACKUP_DIR = process.env.OPENFLARE_STORAGE_INIT_BACKUPS ?? '/backups'
 const ASSETS_DIR = process.env.OPENFLARE_STORAGE_INIT_ASSETS ?? '/assets'
 const BUNDLES_DIR = process.env.OPENFLARE_STORAGE_INIT_BUNDLES ?? '/bundles'
 const EDGE_DIR = process.env.OPENFLARE_STORAGE_INIT_EDGE ?? '/edge'
+
+export const JOURNALD_DROPIN_NAME = '60-openflare.conf'
+export const JOURNALD_DROPIN_CONTENT = '[Journal]\nSystemMaxUse=1G\n'
+const JOURNALD_DROPIN_DIR = process.env.OPENFLARE_STORAGE_INIT_JOURNALD ?? ''
 
 const { O_DIRECTORY, O_NOFOLLOW, O_NONBLOCK, O_RDONLY } = fsConstants
 // Linux exposes open descriptors as directories that resolve to the opened
@@ -315,6 +325,46 @@ function normalizeEdgeSecrets() {
   )
 }
 
+/** Write the fixed host journald size cap when the mount is present. */
+export function ensureJournaldDropIn(dir = JOURNALD_DROPIN_DIR) {
+  if (!dir) return false
+  let info
+  try {
+    info = lstatSync(dir)
+  } catch (error) {
+    if (error?.code === 'ENOENT') return false
+    throw error
+  }
+  if (info.isSymbolicLink() || !info.isDirectory()) {
+    throw new Error(`journald drop-in directory is not a real directory: ${dir}`)
+  }
+  const target = join(dir, JOURNALD_DROPIN_NAME)
+  let existing = null
+  try {
+    const targetInfo = lstatSync(target)
+    if (targetInfo.isSymbolicLink() || !targetInfo.isFile()) {
+      throw new Error(`journald drop-in target is not a regular file: ${target}`)
+    }
+    existing = readFileSync(target, 'utf8')
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error
+  }
+  if (existing === JOURNALD_DROPIN_CONTENT) return false
+  const temporary = join(dir, `.${JOURNALD_DROPIN_NAME}.${process.pid}.tmp`)
+  try {
+    writeFileSync(temporary, JOURNALD_DROPIN_CONTENT, { mode: 0o644, flag: 'wx' })
+    renameSync(temporary, target)
+  } catch (error) {
+    try {
+      unlinkSync(temporary)
+    } catch {
+      // Nothing to clean if the staging write failed before creating it.
+    }
+    throw error
+  }
+  return true
+}
+
 function normalizeWorkspace() {
   if (!existsSync(WORKSPACE_DIR)) return
   // The runner enforces a private 0700 root owned by its uid (1000). Old
@@ -427,6 +477,7 @@ function main(argv = process.argv.slice(2)) {
   normalizeEdgeSecrets()
   normalizeWorkspace()
   normalizeCheckout()
+  if (ensureJournaldDropIn()) console.log('[storage-init] wrote host journald size cap')
   console.log('[storage-init] runtime storage permissions normalized')
 }
 

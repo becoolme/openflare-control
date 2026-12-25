@@ -2,17 +2,14 @@
  * Cross-cell migration management API (containers-cross-cell-migration §API).
  *
  * This slice exposes the operator surface of the persisted migration state
- * machine: validate a migration request, resume an already-existing caller-key
- * row without a new side effect, read one migration with its step evidence,
- * request a pre-cutover rollback and confirm cutover from `awaiting-cutover`.
- * New active migration creation is deliberately fail-closed while target
- * preparation and the cell-side volume archive/restore executors are missing:
- * after request and target validation the route answers 501 before persisting
- * a row, because a `planned` row would freeze container writes without any
- * production executor able to advance it. Target deploy/verify, automatic
- * confirmation, placement cutover and rollback-compensation executors run
- * through the periodic migration reconciler for migrations that already
- * exist. Nothing in this management route itself drives a migration forward.
+ * machine: create a `planned` migration from the active frozen deployment,
+ * resume an already-existing caller-key row without a new side effect, read
+ * one migration with its step evidence, request a pre-cutover rollback and
+ * confirm cutover from `awaiting-cutover`. Target preparation, quiesce, data
+ * move, deploy/verify, automatic confirmation, placement cutover and
+ * rollback-compensation executors run through the periodic migration
+ * reconciler. Nothing in this management route itself drives a migration
+ * forward.
  *
  * Authorization is inherited from the container route template: API keys
  * need `containers:write` for the mutations and `containers:read` (or write)
@@ -22,14 +19,17 @@
  * docs/security/authorization-inventory.md.
  */
 import type { Context, Hono } from 'hono'
+import type { PoolClient } from 'pg'
 import { z } from 'zod'
 import { OfControlError, publicTcpCapabilityOf, type OfCellCapabilities } from 'openflare-control'
+import { evaluateCellVersionGate } from '../cellVersionGate.js'
 import { resolveAuditActor } from '../audit.js'
 import {
   type AdminDeps,
   type Row,
   cellId as cellIdInput,
   iso,
+  isUniqueViolation,
   parse,
   readJson,
   readJsonOrEmpty,
@@ -46,7 +46,10 @@ import {
   type ContainerMigrationJsonObject,
   type ContainerMigrationRecord,
 } from '../containerMigrationDriver.js'
-import { createPostgresContainerMigrationStore } from '../containerMigrationStore.js'
+import {
+  createContainerMigration,
+  createPostgresContainerMigrationStore,
+} from '../containerMigrationStore.js'
 import { preflightContainerMigration } from '../containerMigrationPreflight.js'
 import { cellCapabilityMissingError } from '../capabilityMissing.js'
 import {
@@ -188,7 +191,7 @@ function dateValue(value: unknown): Date {
   return value instanceof Date ? value : new Date(String(value))
 }
 
-function recordFromRow(row: Row): ContainerMigrationRecord {
+export function recordFromRow(row: Row): ContainerMigrationRecord {
   return {
     migrationId: s(row.migration_id),
     containerId: s(row.container_id),
@@ -201,6 +204,7 @@ function recordFromRow(row: Row): ContainerMigrationRecord {
     imageDigest: s(row.image_digest),
     specSha256: s(row.spec_sha256),
     envSnapshotId: row.env_snapshot_id == null ? null : s(row.env_snapshot_id),
+    recipientPublicKey: row.recipient_public_key == null ? null : s(row.recipient_public_key),
     sourceCommit: row.source_commit == null ? null : s(row.source_commit),
     callerKey: s(row.caller_key),
     publicTcpPlan: objectValue(row.public_tcp_plan),
@@ -224,6 +228,8 @@ function recordFromRow(row: Row): ContainerMigrationRecord {
       row.rollback_origin_state == null
         ? null
         : (s(row.rollback_origin_state) as ContainerMigrationRecord['rollbackOriginState']),
+    originKind:
+      s(row.origin_kind ?? 'migration') === 'lost-cell-restore' ? 'lost-cell-restore' : 'migration',
     actorKind: s(row.actor_kind) as ContainerMigrationRecord['actorKind'],
     actorId: s(row.actor_id),
     createdAt: dateValue(row.created_at),
@@ -263,6 +269,7 @@ export function mapContainerMigration(record: ContainerMigrationRecord, containe
     conflict: record.conflict,
     retryCount: record.retryCount,
     rollbackOriginState: record.rollbackOriginState,
+    originKind: record.originKind,
     actorKind: record.actorKind,
     actorId: record.actorId,
     createdAt: iso(record.createdAt),
@@ -353,7 +360,7 @@ function createInputMatches(row: Row, body: CreateContainerMigrationInput): bool
 }
 
 /** Load and fully validate the active deployment a migration would freeze. */
-async function frozenActiveDeployment(
+export async function frozenActiveDeployment(
   deps: AdminDeps,
   container: Row
 ): Promise<{
@@ -440,7 +447,7 @@ interface TargetCell {
 /** Target-cell preflight: existence, ACTIVE placement status, the
  * capabilities the frozen spec and its public exposures need, and the edge
  * registry when verified hostnames must keep routing after the move. */
-async function checkTargetCell(
+export async function checkTargetCell(
   deps: AdminDeps,
   container: Row,
   targetCellId: string,
@@ -464,43 +471,16 @@ async function checkTargetCell(
       'OF_CONTAINER_MIGRATION_TARGET_NOT_ACTIVE'
     )
   const capabilities = (cell.capabilities as OfCellCapabilities | null) ?? null
-  if (capabilities?.standaloneContainers !== true)
-    throw cellCapabilityMissingError(
-      targetCellId,
-      ['standaloneContainers'],
-      capabilities,
-      'Target cell lacks capability: standaloneContainers'
-    )
-  if (spec.ports.some((p) => p.protocol === 'tcp') && capabilities?.containerTcpPorts !== true)
-    throw cellCapabilityMissingError(
-      targetCellId,
-      ['containerTcpPorts'],
-      capabilities,
-      'Target cell lacks capability: containerTcpPorts'
-    )
-  // Volume payload verification uses the mediated fixed-template exec channel
-  // (never arbitrary shell). Containers without volumes need no exec capability.
-  if (spec.volumes.length > 0 && capabilities?.containerExec !== true)
-    throw cellCapabilityMissingError(
-      targetCellId,
-      ['containerExec'],
-      capabilities,
-      'Target cell lacks capability: containerExec'
-    )
   const publicPorts = await rows(
     deps,
     `select port_name, host_port, allow_cidrs from plane_container_public_ports
       where container_id=$1 and released_at is null order by port_name`,
     [container.container_id]
   )
+  assertTargetCellCapabilities(targetCellId, capabilities, spec, publicPorts, {
+    requireMigrationPrepare: true,
+  })
   const publicTcp = publicTcpCapabilityOf(capabilities)
-  if (publicPorts.length > 0 && !publicTcp)
-    throw cellCapabilityMissingError(
-      targetCellId,
-      ['standaloneContainersPublicTcp'],
-      capabilities,
-      'Target cell lacks capability: standaloneContainersPublicTcp'
-    )
   const [verified] = await rows(
     deps,
     "select 1 from plane_hostnames where container_id=$1 and status='VERIFIED' limit 1",
@@ -526,8 +506,8 @@ async function checkTargetCell(
  * the same allocation under the target cell lock and refuses to use this
  * confirmation when the mapping changed. Released rows still inside their
  * cooldown are busy here just as they are at cutover. */
-async function planMigrationPublicTcp(
-  deps: AdminDeps,
+export async function planMigrationPublicTcp(
+  deps: AdminDeps | PoolClient,
   input: {
     targetCellId: string
     sourceAddress: string | null
@@ -580,8 +560,68 @@ async function planMigrationPublicTcp(
   })
 }
 
-async function assertTargetNameFree(
-  deps: AdminDeps,
+/** Capability rules shared by migration admission and the locked restore
+ * transaction. They intentionally depend only on the frozen spec and current
+ * exposure rows so a transaction can re-evaluate them while holding the target
+ * cell row lock. */
+export function assertTargetCellCapabilities(
+  targetCellId: string,
+  capabilities: OfCellCapabilities | null,
+  spec: ContainerSpec,
+  publicPorts: Row[],
+  options: { requireMigrationPrepare?: boolean } = {}
+): void {
+  const versionGate = evaluateCellVersionGate(capabilities)
+  if (!versionGate.allowed)
+    throw new OfControlError(
+      409,
+      versionGate.reason ?? 'Target cell is outside the version-skew window',
+      'OF_CELL_VERSION_SKEW'
+    )
+  if (capabilities?.standaloneContainers !== true)
+    throw cellCapabilityMissingError(
+      targetCellId,
+      ['standaloneContainers'],
+      capabilities,
+      'Target cell lacks capability: standaloneContainers'
+    )
+  // Migration target preparation runs as a cell op; a cell that cannot answer
+  // it would leave the container frozen until the step gives up. Lost-cell
+  // restore stages volumes through the restore executor and does not need it.
+  if (options.requireMigrationPrepare === true && capabilities?.containerMigrationPrepare !== true)
+    throw cellCapabilityMissingError(
+      targetCellId,
+      ['containerMigrationPrepare'],
+      capabilities,
+      'Target cell lacks capability: containerMigrationPrepare'
+    )
+  if (spec.ports.some((p) => p.protocol === 'tcp') && capabilities?.containerTcpPorts !== true)
+    throw cellCapabilityMissingError(
+      targetCellId,
+      ['containerTcpPorts'],
+      capabilities,
+      'Target cell lacks capability: containerTcpPorts'
+    )
+  // Volume payload verification uses the mediated fixed-template exec channel
+  // (never arbitrary shell). Containers without volumes need no exec capability.
+  if (spec.volumes.length > 0 && capabilities?.containerExec !== true)
+    throw cellCapabilityMissingError(
+      targetCellId,
+      ['containerExec'],
+      capabilities,
+      'Target cell lacks capability: containerExec'
+    )
+  if (publicPorts.length > 0 && !publicTcpCapabilityOf(capabilities))
+    throw cellCapabilityMissingError(
+      targetCellId,
+      ['standaloneContainersPublicTcp'],
+      capabilities,
+      'Target cell lacks capability: standaloneContainersPublicTcp'
+    )
+}
+
+export async function assertTargetNameFree(
+  deps: AdminDeps | PoolClient,
   container: Row,
   targetCellId: string
 ): Promise<void> {
@@ -603,7 +643,10 @@ async function assertTargetNameFree(
 /** Project-network service bindings are cell-local: a worker on the source
  * cell bound to this container would silently break when it moves. Refuse
  * the plan while any such consumer exists (design decision 6). */
-async function assertNoServiceConsumers(deps: AdminDeps, container: Row): Promise<void> {
+export async function assertNoServiceConsumers(
+  deps: AdminDeps | PoolClient,
+  container: Row
+): Promise<void> {
   const consumers = await rows(
     deps,
     `select w.name from plane_workers w
@@ -662,6 +705,7 @@ export function registerContainerMigrations(app: Hono, deps: AdminDeps): void {
         'Invalid request: targetCellId must differ from the source cell'
       )
     const cutoverMode = body.cutoverMode
+    const sourceRetentionHours = body.sourceRetentionHours
     if (cutoverMode === 'manual' && body.acknowledgeEndpointChange !== undefined)
       throw new OfControlError(
         400,
@@ -797,6 +841,13 @@ export function registerContainerMigrations(app: Hono, deps: AdminDeps): void {
       targetCapabilities: target.capabilities,
       publicPorts: target.publicPorts,
     })
+    const confirmationDigest =
+      cutoverMode === 'automatic'
+        ? containerMigrationEndpointDigest({
+            targetCellId: body.targetCellId,
+            publicTcpPlan,
+          })
+        : null
     if (
       cutoverMode === 'automatic' &&
       migrationEndpointChangeNeedsAcknowledgement(publicTcpPlan) &&
@@ -821,21 +872,56 @@ export function registerContainerMigrations(app: Hono, deps: AdminDeps): void {
         'OF_CONTAINER_MIGRATION_ACTIVE_EXISTS'
       )
 
-    // The persisted state machine is ahead of the runtime capabilities it
-    // needs: target preparation (ephemeral migration key material and image
-    // pre-pull) is not implemented, and volume migration additionally depends
-    // on the cell-side staged-restore executor (the volume readiness gate
-    // above already requires the target restore capability, the source
-    // stopped-volume archive capability, backup encryption and destinations).
-    // Creating a row here would freeze every container mutation while the
-    // production reconciler could never advance `planned`. Validate and
-    // preflight above so the caller still gets the more specific input or
-    // target error, then fail closed before the persistent side effect.
-    throw new OfControlError(
-      501,
-      'Cross-cell container migration creation is unavailable: target preparation and volume restore execution are not installed; no migration was created',
-      'OF_CONTAINER_MIGRATION_UNAVAILABLE'
-    )
+    const actor = actorOf(c)
+    let migration: ContainerMigrationRecord
+    try {
+      migration = await createContainerMigration(deps.pool, {
+        containerId: s(container.container_id),
+        teamId: team,
+        environmentId: s(container.environment_id),
+        sourceCellId: cell,
+        targetCellId: body.targetCellId,
+        deploymentId: frozen.deploymentId,
+        imageDigest: frozen.imageDigest,
+        specSha256: frozen.specSha256,
+        envSnapshotId: frozen.envSnapshotId,
+        envSecretMeta: frozen.envSecretMeta,
+        sourceCommit: frozen.sourceCommit,
+        callerKey: body.callerKey,
+        publicTcpPlan,
+        confirmationDigest,
+        cutoverMode,
+        sourceRetentionHours,
+        actorKind: actor.actorKind,
+        actorId: actor.actorId,
+      })
+    } catch (error) {
+      if (!isUniqueViolation(error)) throw error
+      const raced = await migrationByCallerKey(
+        deps,
+        team,
+        s(container.container_id),
+        body.callerKey
+      )
+      if (raced) {
+        if (!createInputMatches(raced, body)) throw callerKeyConflict()
+        return c.json(
+          {
+            data: {
+              migration: mapContainerMigration(recordFromRow(raced), containerName),
+              resumed: true,
+            },
+          },
+          200
+        )
+      }
+      throw new OfControlError(
+        409,
+        'An active migration already exists for this container',
+        'OF_CONTAINER_MIGRATION_ACTIVE_EXISTS'
+      )
+    }
+    return c.json({ data: { migration: mapContainerMigration(migration, containerName) } }, 201)
   })
 
   app.get(`${base}/:migrationId`, async (c) => {

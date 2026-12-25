@@ -1,11 +1,10 @@
 /**
- * Periodic scanner for the migration states that have real plane
- * executors: source quiesce, target-volume probe and staged restore, target
- * deploy/verify, automatic cutover confirmation, placement cutover and
- * pre-cutover rollback compensation. `planned` waits for target preparation
- * that is not implemented yet; manual `awaiting-cutover` migrations advance
- * only through the operator confirm-cutover API. A no-op executor must never
- * fake any of them.
+ * Periodic scanner for the migration states that have real plane executors:
+ * target preparation, source quiesce, target-volume probe and staged restore,
+ * target deploy/verify, automatic cutover confirmation, placement cutover and
+ * pre-cutover rollback compensation. Manual `awaiting-cutover` migrations
+ * advance only through the operator confirm-cutover API. A no-op executor
+ * must never fake any of them.
  */
 import type { Pool } from 'pg'
 import {
@@ -22,6 +21,7 @@ export interface ContainerMigrationReconcileReport {
 }
 
 export type ContainerMigrationReconciledState =
+  | 'planned'
   | 'quiescing'
   | 'moving-data'
   | 'deploying'
@@ -31,6 +31,7 @@ export type ContainerMigrationReconciledState =
   | 'rolling-back'
 
 export const CONTAINER_MIGRATION_RECONCILED_STATES: readonly ContainerMigrationReconciledState[] = [
+  'planned',
   'quiescing',
   'moving-data',
   'deploying',
@@ -45,6 +46,7 @@ export interface ContainerMigrationReconcilerDeps {
   migrationStore: ContainerMigrationStore
   executors: Pick<
     ContainerMigrationStepExecutors,
+    | 'planned'
     | 'quiescing'
     | 'moving-data'
     | 'deploying'

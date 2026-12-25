@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import type { R2StatsInfo } from '~/composables/useConsoleApi'
 import { useI18n } from '~/composables/useI18n'
 
@@ -64,11 +65,16 @@ const outdated = computed(
     <p v-if="error || stats?.error" role="alert">{{ error || stats?.error }}</p>
     <template v-if="stats">
       <p v-if="stats.sampledAt" class="r2s-line">
-        {{ stats.truncated ? t('r2Stats.atLeast') : '' }}<UiNum :value="stats.objects" />
-        {{ t('r2Stats.objects') }} · {{ stats.truncated ? t('r2Stats.atLeast') : ''
-        }}<UiNum :value="stats.sizeBytes" kind="bytes" />
+        <I18nText v-if="stats.truncated" keypath="r2Stats.objectsLineAtLeast">
+          <template #count><UiNum :value="stats.objects" /></template>
+          <template #size><UiNum :value="stats.sizeBytes" kind="bytes" /></template>
+        </I18nText>
+        <I18nText v-else keypath="r2Stats.objectsLine">
+          <template #count><UiNum :value="stats.objects" /></template>
+          <template #size><UiNum :value="stats.sizeBytes" kind="bytes" /></template>
+        </I18nText>
         ·
-        <time :datetime="stats.sampledAt">{{ new Date(stats.sampledAt).toLocaleString() }}</time>
+        <time :datetime="stats.sampledAt">{{ formatDate(stats.sampledAt) }}</time>
         <UiBadge v-if="stats.stale" tone="warn">{{ t('r2Stats.stale') }}</UiBadge>
       </p>
       <p v-else class="pnl-empty">{{ t('r2Stats.noSample') }}</p>

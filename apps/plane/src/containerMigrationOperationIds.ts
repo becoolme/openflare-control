@@ -18,6 +18,13 @@ function uuidFromHash(hex: string): string {
   )}-${hex.slice(20, 32)}`
 }
 
+/** Stable UUID-shaped cell-op id for the target preparation step attempt. A
+ * rediscovered attempt attaches to the same prepare op instead of minting a
+ * second keypair/pre-pull request. */
+export function migrationPrepareOpId(idempotencyKey: string): string {
+  return uuidFromHash(hashHex(`${idempotencyKey}:prepare-target`))
+}
+
 /** Stable per-attempt backup identity: a rediscovered attempt attaches to the
  * same backup row/op instead of uploading a second archive. */
 export function migrationBackupId(idempotencyKey: string, volumeId: string): string {

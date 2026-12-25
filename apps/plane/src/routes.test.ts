@@ -181,6 +181,48 @@ maybe('reference plane routes', () => {
     ).toBe(401)
   })
 
+  it('healthz exposes live root and data-volume disk usage against alert thresholds', async () => {
+    const diskApp = createApp({
+      metrics: testMetricsStore(),
+      store,
+      pool,
+      bundleStore: bundles,
+      secrets: TEST_SECRETS_CIPHER,
+      signing,
+      activationAckTimeoutMs: 0,
+      alertConfig: { cellSilentPeriods: 4, diskRatio: 0.8, diskCriticalRatio: 0.9 },
+      diskReader: {
+        platform: 'linux',
+        statfs: (path: string) =>
+          path === '/'
+            ? { totalBytes: 1000, freeBytes: 150 }
+            : path === '/var/lib/openflare/plane-metrics'
+              ? { totalBytes: 2000, freeBytes: 100 }
+              : null,
+      },
+    })
+    const res = await diskApp.request('/healthz')
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as {
+      disk: {
+        status: string
+        thresholds: { warningRatio: number; criticalRatio: number }
+        mounts: Array<{ role: string; mount: string; usedRatio: number; level: string }>
+      }
+    }
+    expect(body.disk.status).toBe('critical')
+    expect(body.disk.thresholds).toEqual({ warningRatio: 0.8, criticalRatio: 0.9 })
+    expect(body.disk.mounts).toMatchObject([
+      { role: 'root', mount: '/', usedRatio: 0.85, level: 'warning' },
+      {
+        role: 'data',
+        mount: '/var/lib/openflare/plane-metrics',
+        usedRatio: 0.95,
+        level: 'critical',
+      },
+    ])
+  })
+
   it('healthz and metrics report the log reader state separately from writers', async () => {
     const logstore = testLogStore()
     try {
@@ -751,6 +793,12 @@ maybe('reference plane routes', () => {
             portRange: [20000, 20999],
             someFutureField: true,
           },
+          doPlacementStore: {
+            fingerprint: 'b'.repeat(64),
+            snapshotsEnabled: true,
+            walEnabled: false,
+            someFutureField: true,
+          },
         },
       }),
     })
@@ -760,9 +808,15 @@ maybe('reference plane routes', () => {
       cron: true,
       assets: true,
       standaloneContainersPublicTcp: { address: '203.0.113.10', portRange: [20000, 20999] },
+      doPlacementStore: {
+        fingerprint: 'b'.repeat(64),
+        snapshotsEnabled: true,
+        walEnabled: false,
+      },
     })
     expect(capabilities).not.toHaveProperty('someFutureBit')
     expect(capabilities?.standaloneContainersPublicTcp).not.toHaveProperty('someFutureField')
+    expect(capabilities?.doPlacementStore).not.toHaveProperty('someFutureField')
 
     const wrongType = await app.request(`/api/internal/clusters/${capsCell}/of/desired/ack`, {
       method: 'POST',
@@ -777,6 +831,31 @@ maybe('reference plane routes', () => {
       }),
     })
     expect(wrongType.status).toBe(400)
+
+    const wrongPlacementStore = await app.request(
+      `/api/internal/clusters/${capsCell}/of/desired/ack`,
+      {
+        method: 'POST',
+        headers: { ...auth, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          revision: envelope.revision,
+          payloadDigest: envelope.payloadDigest,
+          envelopeDigest: sha256(canonicalControlPlaneSnapshotV2(envelope)),
+          fenceRevision: envelope.revision,
+          status: 'APPLIED',
+          capabilities: {
+            cron: true,
+            assets: true,
+            doPlacementStore: {
+              fingerprint: 'not-hex',
+              snapshotsEnabled: true,
+              walEnabled: false,
+            },
+          },
+        }),
+      }
+    )
+    expect(wrongPlacementStore.status).toBe(400)
   })
 
   it('answers malformed bodies with 400, never 500', async () => {

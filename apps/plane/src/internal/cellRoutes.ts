@@ -26,6 +26,7 @@ import {
   registerCellOpsReadRoutes,
 } from './cellOpsRoutes.js'
 import { registerCellTelemetryRoutes } from './cellTelemetryRoutes.js'
+import { registerNodeUpdaterRoutes } from './nodeUpdaterRoutes.js'
 import { isD1SessionToken } from '../d1Session.js'
 
 import type { AppDeps } from '../routes.js'
@@ -37,7 +38,19 @@ type ErrorResponder = (c: Context, error: unknown) => Response
 // admin-only). A single global token would let any one cell's leaked
 // credential read every other cell's desired state — including every worker
 // secret via render-inputs. Unknown cells fail the same way as a bad token.
-async function auth(c: Context, deps: AppDeps): Promise<string> {
+//
+// A cell the operator declared LOST keeps a valid token (it may come back and
+// must converge on the empty loss projection), but that credential no longer
+// reaches tenant data or secrets: every route refuses it with OF_CELL_LOST
+// unless the route opts in with `allowLost`. Only the desired-state
+// convergence routes do (desired, desired/ack and render-inputs, whose
+// snapshot is empty for a LOST cell). The status is read after the token
+// comparison so an unauthenticated caller learns nothing about it.
+async function auth(
+  c: Context,
+  deps: AppDeps,
+  options: { allowLost?: boolean } = {}
+): Promise<string> {
   const header = c.req.header('authorization') ?? ''
   const got = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
   const cellId = c.req.param('clusterId')!
@@ -45,17 +58,31 @@ async function auth(c: Context, deps: AppDeps): Promise<string> {
     throw new OfControlError(401, 'Invalid cell controller token')
   }
   const { rows } = await deps.pool.query(
-    'select token_hash from plane_cell_tokens where cell_id=$1',
+    `select t.token_hash, c.status
+       from plane_cell_tokens t
+       left join plane_cells c on c.cell_id = t.cell_id
+      where t.cell_id=$1`,
     [cellId]
   )
-  const expected = (rows[0] as { token_hash?: string } | undefined)?.token_hash ?? ''
+  const row = rows[0] as { token_hash?: string; status?: string | null } | undefined
+  const expected = row?.token_hash ?? ''
   const a = Buffer.from(createHash('sha256').update(got).digest('hex'))
   const b = Buffer.from(expected)
   if (a.length !== b.length || !timingSafeEqual(a, b)) {
     throw new OfControlError(401, 'Invalid cell controller token')
   }
+  if (row?.status === 'LOST' && !options.allowLost) {
+    throw new OfControlError(
+      403,
+      'Cell has been declared lost; only desired-state convergence is served',
+      'OF_CELL_LOST'
+    )
+  }
   return cellId
 }
+
+/** Cell auth for the routes a LOST cell still needs to converge on its empty projection. */
+const authConverging = (c: Context, deps: AppDeps) => auth(c, deps, { allowLost: true })
 
 function desiredEntityTag(cellId: string, revision: string | number): string {
   return `"of-desired-${cellId}-${String(revision)}"`
@@ -68,6 +95,39 @@ async function latestPublicationRevision(deps: AppDeps, cellId: string): Promise
   )
   const revision = rows[0]?.revision
   return revision === undefined ? null : String(revision)
+}
+
+/** Minimum interval between stored desired-poll timestamps for one cell. */
+export const CELL_POLL_RECORD_INTERVAL_MS = 5_000
+
+/**
+ * Best-effort liveness stamp for a desired poll. Publishes hold the cell row
+ * lock for their whole transaction, so the update skips a locked row instead
+ * of waiting on it (the next poll records it), and a failed write is logged
+ * rather than failing the poll: liveness must never stop a cell from reading
+ * its desired state.
+ */
+async function recordCellPoll(deps: AppDeps, cellId: string): Promise<void> {
+  try {
+    await deps.pool.query(
+      `update plane_cells
+          set last_poll_at = now()
+        where cell_id = (
+          select cell_id
+            from plane_cells
+           where cell_id = $1
+             and (last_poll_at is null
+                  or last_poll_at <= now() - $2::int * interval '1 millisecond')
+           for update skip locked
+        )`,
+      [cellId, CELL_POLL_RECORD_INTERVAL_MS]
+    )
+  } catch (error) {
+    console.warn('[openflare-plane] recording cell desired poll failed', {
+      cellId,
+      error: error instanceof Error ? error.message : String(error),
+    })
+  }
 }
 
 function parsePromotionResult(
@@ -189,13 +249,14 @@ export function registerInternalCellRoutes(
 
   app.get('/api/internal/clusters/:clusterId/of/desired', async (c) => {
     try {
-      const cellId = await auth(c, deps)
+      const cellId = await authConverging(c, deps)
       const ifNoneMatch = c.req.header('if-none-match')
       if (ifNoneMatch) {
         const latestRevision = await latestPublicationRevision(deps, cellId)
         if (latestRevision !== null) {
           const etag = desiredEntityTag(cellId, latestRevision)
           if (ifNoneMatchMatches(ifNoneMatch, etag)) {
+            await recordCellPoll(deps, cellId)
             return c.body(null, 304, { ETag: etag })
           }
         }
@@ -262,6 +323,7 @@ export function registerInternalCellRoutes(
           headers['x-of-fence-revision'] = String(attestation.revision)
         }
       }
+      await recordCellPoll(deps, cellId)
       return c.body(JSON.stringify(envelope), 200, headers)
     } catch (error) {
       return respondError(c, error)
@@ -270,7 +332,7 @@ export function registerInternalCellRoutes(
 
   app.post('/api/internal/clusters/:clusterId/of/desired/ack', async (c) => {
     try {
-      const cellId = await auth(c, deps)
+      const cellId = await authConverging(c, deps)
       const parsed = ofDesiredAckSchema.safeParse(await readJson(c, MAX_BODY))
       if (!parsed.success) throw new OfControlError(400, 'Invalid ack payload')
       // The echoed cell id is untrusted; a mismatch is a cross-cell attempt.
@@ -335,7 +397,7 @@ export function registerInternalCellRoutes(
   const renderInputsCache = createRenderInputsCache()
   app.get('/api/internal/clusters/:clusterId/of/render-inputs', async (c) => {
     try {
-      const cellId = await auth(c, deps)
+      const cellId = await authConverging(c, deps)
       const snapshot = await loadRenderInputs(renderInputsCache, deps.pool, cellId, deps.secrets)
       if (ifNoneMatchMatches(c.req.header('if-none-match'), snapshot.etag)) {
         return c.body(null, 304, { ETag: snapshot.etag })
@@ -813,4 +875,6 @@ export function registerInternalCellRoutes(
   registerCellOpsAckRoutes(app, deps, auth, respondError)
 
   registerCellTelemetryRoutes(app, deps, auth, respondError)
+
+  registerNodeUpdaterRoutes(app, deps, auth, respondError)
 }

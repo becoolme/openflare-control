@@ -79,8 +79,8 @@ function onLiveChange(event: Event) {
       />
       <UiSelect v-model="form.level" :aria-label="t('common.level')"
         ><option value="">{{ t('logs.allLevels') }}</option
-        ><option v-for="level in ['debug', 'info', 'warn', 'error']" :key="level">
-          {{ level }}
+        ><option v-for="level in ['debug', 'info', 'warn', 'error']" :key="level" :value="level">
+          {{ t('common.logLevel.' + level) }}
         </option></UiSelect
       >
       <slot name="filters" />

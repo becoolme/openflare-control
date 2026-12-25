@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import { formatDate } from '~/utils/format'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from '~/composables/useI18n'
+import { useCopy } from '~/composables/useCopy'
 import {
   relativeTimeParts,
   shortId,
@@ -15,7 +17,7 @@ const props = defineProps<{
   error: string | null
 }>()
 const emit = defineEmits<{ refresh: [] }>()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 function relativeText(value: RelativeTimePart) {
   const direction = value.direction === 'future' ? 'in' : 'ago'
   return t(`doClass.time.${direction}.${value.unit}`, { count: value.count })
@@ -52,18 +54,17 @@ const entries = computed(() =>
     .sort((a, b) => a.atMs - b.atMs)
 )
 const total = computed(() => props.data?.snapshot.entries.length ?? 0)
-const fmt = (v: number | string) => new Date(v).toLocaleString(locale.value)
+const fmt = (v: number | string) => formatDate(v)
 
 const copied = ref('')
+const { copy: copyToClipboard } = useCopy()
 async function copy(text: string) {
-  try {
-    await navigator.clipboard.writeText(text)
-    copied.value = text
-    setTimeout(() => copied.value === text && (copied.value = ''), 1500)
-  } catch {
+  if (!(await copyToClipboard(text))) {
     copied.value = ''
-    useToasts().err(t('doAlarms.copyFailed'))
+    return
   }
+  copied.value = text
+  setTimeout(() => copied.value === text && (copied.value = ''), 1500)
 }
 </script>
 

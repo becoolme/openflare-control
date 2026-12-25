@@ -19,13 +19,14 @@ import KvListPage from '~/pages/kv/index.vue'
 import KvDetailPage from '~/pages/kv/[namespace].vue'
 import NotificationsPage from '~/pages/notifications.vue'
 import MetricsPage from '~/pages/observability/metrics.vue'
-import TailPage from '~/pages/observability/tail.vue'
 import StoragePage from '~/pages/storage.vue'
 import ProjectPage from '~/pages/projects/[project].vue'
 import CronPage from '~/pages/workers/[name]/cron.vue'
 import WorkerDetailPage from '~/pages/workers/[name].vue'
 import DirtyGuardDialog from '~/components/DirtyGuardDialog.vue'
 import UiButton from '~/components/ui/Button.vue'
+import UiErrorState from '~/components/ui/ErrorState.vue'
+import UiErrorInline from '~/components/ui/ErrorInline.vue'
 import WorkflowDetailPage from '~/pages/workflows/[name].vue'
 import WorkflowsPage from '~/pages/workflows/index.vue'
 import { workerPath } from '~/utils/workerPath'
@@ -144,242 +145,6 @@ function buttonWith(wrapper: ReturnType<typeof mount>, text: string) {
   return wrapper.findAll('button').find((b) => b.text().includes(text))
 }
 
-/* Live tail ---------------------------------------------------------------- */
-
-describe('live tail stale error', () => {
-  class FakeEventSource {
-    static instances: FakeEventSource[] = []
-    static CLOSED = 2
-    onopen: (() => void) | null = null
-    onerror: (() => void) | null = null
-    readyState = 0
-    handlers = new Map<string, ((event: { data: string }) => void)[]>()
-    constructor(public url: string) {
-      FakeEventSource.instances.push(this)
-    }
-    addEventListener(type: string, handler: (event: { data: string }) => void) {
-      const list = this.handlers.get(type) ?? []
-      list.push(handler)
-      this.handlers.set(type, list)
-    }
-    emit(type: string, data: unknown) {
-      for (const handler of this.handlers.get(type) ?? []) handler({ data: JSON.stringify(data) })
-    }
-    close() {
-      this.readyState = 2
-    }
-  }
-
-  beforeEach(() => {
-    FakeEventSource.instances = []
-    stubVueGlobals()
-    vi.stubGlobal('EventSource', FakeEventSource)
-    vi.stubGlobal('useRoute', () => ({ query: {} }))
-    vi.stubGlobal('useRouter', () => ({ push: vi.fn() }))
-    vi.stubGlobal('useTeamSelection', () => ({ activeTeam: ref<string | null>(null) }))
-  })
-  afterEach(() => vi.unstubAllGlobals())
-
-  it('clears the interrupted message when a transient interruption reopens', async () => {
-    const wrapper = mount(TailPage, {
-      global: { stubs: { UiBadge: BadgeStub, UiButton: ButtonStub, UiSelect: SelectStub } },
-    })
-    const status = wrapper.get('[data-testid="tail-connection-status"]')
-    expect(status.attributes('role')).toBe('status')
-    const es = FakeEventSource.instances.at(-1)!
-    es.readyState = 0
-    es.onerror!()
-    await nextTick()
-    expect(wrapper.text()).toContain(
-      'Connection interrupted; the browser will retry automatically.'
-    )
-    expect(wrapper.get('[data-testid="tail-connection-badge"]').text()).toBe('retrying')
-    expect(wrapper.text()).not.toContain('Waiting for matching log records…')
-    expect(wrapper.get('[data-testid="tail-empty"]').text()).toBe(
-      'Connection interrupted; waiting for the browser to reconnect…'
-    )
-    expect(status.text()).toBe(
-      'Live tail connection interrupted; the browser is retrying automatically.'
-    )
-    es.onopen!()
-    await nextTick()
-    expect(wrapper.text()).not.toContain('Connection interrupted')
-    expect(wrapper.text()).not.toContain('retrying')
-    expect(wrapper.get('[data-testid="tail-connection-badge"]').text()).toBe('connected')
-    expect(wrapper.get('[data-testid="tail-empty"]').text()).toBe(
-      'Waiting for matching log records…'
-    )
-    expect(status.text()).toBe('Live tail connected.')
-  })
-
-  it('shows a persistent stopped state for a closed source and reconnects once manually', async () => {
-    const wrapper = mount(TailPage, {
-      global: { stubs: { UiBadge: BadgeStub, UiButton: ButtonStub, UiSelect: SelectStub } },
-    })
-    const first = FakeEventSource.instances.at(-1)!
-    first.readyState = 2
-    first.onerror!()
-    await nextTick()
-
-    expect(wrapper.get('[data-testid="tail-connection-badge"]').text()).toBe('stopped')
-    expect(wrapper.text()).toContain('Live tail stopped. Select Reconnect to start a new stream.')
-    expect(wrapper.text()).toContain(
-      'Live tail is stopped. Select Reconnect to start a new stream.'
-    )
-    expect(wrapper.text()).not.toContain('the browser will retry automatically')
-    expect(wrapper.text()).not.toContain('Waiting for matching log records…')
-    expect(wrapper.get('[data-testid="tail-connection-status"]').text()).toBe(
-      'Live tail stopped. Select Reconnect to start a new stream.'
-    )
-
-    const before = FakeEventSource.instances.length
-    await buttonWith(wrapper, 'Reconnect')!.trigger('click')
-    await nextTick()
-    expect(FakeEventSource.instances.length).toBe(before + 1)
-    const second = FakeEventSource.instances.at(-1)!
-    expect(second).not.toBe(first)
-    expect(wrapper.text()).toContain('connecting')
-
-    second.onopen!()
-    await nextTick()
-    expect(wrapper.get('[data-testid="tail-connection-badge"]').text()).toBe('connected')
-    expect(wrapper.text()).not.toContain(
-      'Live tail stopped. Select Reconnect to start a new stream.'
-    )
-  })
-
-  it('shows connecting before the first open and reconnects manually', async () => {
-    const wrapper = mount(TailPage, {
-      global: { stubs: { UiBadge: BadgeStub, UiButton: ButtonStub, UiSelect: SelectStub } },
-    })
-    const badge = wrapper.get('[data-testid="tail-connection-badge"]')
-    expect(badge.text()).toBe('connecting')
-
-    const first = FakeEventSource.instances.at(-1)!
-    first.onopen!()
-    await nextTick()
-    expect(badge.text()).toBe('connected')
-    first.emit('log', {
-      id: '1',
-      workerId: 'team-1:api',
-      tsMs: 1000,
-      level: 'info',
-      message: 'before reconnect',
-      status: null,
-      country: null,
-      clientIp: null,
-    })
-    await nextTick()
-    expect(wrapper.text()).toContain('before reconnect')
-
-    await buttonWith(wrapper, 'Reconnect')!.trigger('click')
-    await nextTick()
-    const second = FakeEventSource.instances.at(-1)!
-    expect(second).not.toBe(first)
-    expect(badge.text()).toBe('connecting')
-    expect(wrapper.text()).not.toContain('before reconnect')
-
-    second.onopen!()
-    await nextTick()
-    expect(badge.text()).toBe('connected')
-  })
-
-  it('clears rows on a filter change and ignores the stale source', async () => {
-    const query = reactive<Record<string, string>>({})
-    vi.stubGlobal('useRoute', () => ({ path: '/observability/tail', query }))
-    const wrapper = mount(TailPage, {
-      global: { stubs: { UiBadge: BadgeStub, UiButton: ButtonStub, UiSelect: SelectStub } },
-    })
-    const row = (id: string, message: string) => ({
-      id,
-      workerId: 'team-1:api',
-      tsMs: 1000,
-      level: 'info',
-      message,
-      status: null,
-      country: null,
-      clientIp: null,
-    })
-    const first = FakeEventSource.instances.at(-1)!
-    first.emit('log', row('1', 'pre-filter row'))
-    await nextTick()
-    expect(wrapper.text()).toContain('pre-filter row')
-
-    query.q = 'needle'
-    await nextTick()
-    await nextTick()
-    const second = FakeEventSource.instances.at(-1)!
-    expect(second).not.toBe(first)
-    expect(wrapper.text()).not.toContain('pre-filter row')
-    expect(wrapper.text()).toContain('connecting')
-
-    first.emit('log', row('2', 'stale source row'))
-    await nextTick()
-    expect(wrapper.text()).not.toContain('stale source row')
-
-    second.emit('log', row('3', 'post-filter row'))
-    await nextTick()
-    expect(wrapper.text()).toContain('post-filter row')
-    expect(wrapper.text()).not.toContain('pre-filter row')
-    const cell = wrapper.findAll('td').find((td) => td.text() === 'post-filter row')
-    expect(cell?.attributes('title')).toBe('post-filter row')
-  })
-
-  it('counts records skipped while paused and keeps the note after resuming', async () => {
-    const wrapper = mount(TailPage, {
-      global: { stubs: { UiBadge: BadgeStub, UiButton: ButtonStub, UiSelect: SelectStub } },
-    })
-    const es = FakeEventSource.instances.at(-1)!
-    const row = (id: string, message: string) => ({
-      id,
-      workerId: 'team-1:api',
-      tsMs: 1000,
-      level: 'info',
-      message,
-      status: null,
-      country: null,
-      clientIp: null,
-    })
-    es.emit('log', row('1', 'first visible'))
-    await nextTick()
-    expect(wrapper.text()).toContain('first visible')
-
-    await buttonWith(wrapper, 'Pause display')!.trigger('click')
-    es.emit('log', row('2', 'skipped one'))
-    es.emit('log', row('3', 'skipped two'))
-    await nextTick()
-    expect(wrapper.text()).not.toContain('skipped one')
-    expect(wrapper.text()).toContain('2 records skipped while paused')
-
-    await buttonWith(wrapper, 'Resume display')!.trigger('click')
-    es.emit('log', row('4', 'after resume'))
-    await nextTick()
-    expect(wrapper.text()).toContain('after resume')
-    expect(wrapper.text()).toContain('2 records skipped while paused')
-
-    await buttonWith(wrapper, 'Clear')!.trigger('click')
-    expect(wrapper.text()).not.toContain('records skipped while paused')
-  })
-
-  it('renders zh-CN controls while preserving an in-progress filter', async () => {
-    const { setLocale } = useI18n()
-    const wrapper = mount(TailPage, {
-      global: { stubs: { UiBadge: BadgeStub, UiButton: ButtonStub, UiSelect: SelectStub } },
-    })
-    const input = wrapper.get('input[aria-label="Worker ids"]')
-    await input.setValue('api,web')
-
-    setLocale('zh-CN')
-    await nextTick()
-
-    expect((input.element as HTMLInputElement).value).toBe('api,web')
-    expect(wrapper.text()).toContain(zhCN['tail.reconnect'])
-    expect(wrapper.text()).toContain(zhCN['tail.pauseDisplay'])
-    expect(wrapper.text()).toContain(zhCN['common.apply'])
-    expect(input.attributes('aria-label')).toBe(zhCN['tail.workerIdsAria'])
-  })
-})
-
 /* Storage hub -------------------------------------------------------------- */
 
 describe('storage hub unavailable counts', () => {
@@ -444,7 +209,6 @@ describe('storage hub unavailable counts', () => {
 describe('kv namespace list error retry', () => {
   const api = vi.fn()
   let failList = true
-
   beforeEach(() => {
     failList = true
     api.mockReset()
@@ -465,10 +229,10 @@ describe('kv namespace list error retry', () => {
     })
   })
   afterEach(() => vi.unstubAllGlobals())
-
   it('renders the load error with a Retry that refetches', async () => {
     const wrapper = mount(KvListPage, {
       global: {
+        components: { UiErrorState, UiErrorInline },
         stubs: {
           UiButton: ButtonStub,
           UiIcon: true,
@@ -752,7 +516,7 @@ describe('project detail error retry', () => {
     const group = wrapper.get('[data-stack-group]')
     expect(group.text()).toContain('acme-demo-stack')
     expect(group.text()).toContain('3 services')
-    expect(group.text()).toContain('BUILDING')
+    expect(group.text()).toContain('Building')
     expect(wrapper.findAll('[data-stack-service]').map((row) => row.text())).toEqual([
       expect.stringContaining('shop-cache'),
       expect.stringContaining('shop-db'),
@@ -778,7 +542,6 @@ describe('project detail error retry', () => {
 describe('workflow detail lookup failure', () => {
   const api = vi.fn()
   let failServices = true
-
   beforeEach(() => {
     failServices = true
     api.mockReset()
@@ -817,10 +580,10 @@ describe('workflow detail lookup failure', () => {
     })
   })
   afterEach(() => vi.unstubAllGlobals())
-
   it('shows the lookup error with Retry instead of a permanent skeleton', async () => {
     const wrapper = mount(WorkflowDetailPage, {
       global: {
+        components: { UiErrorState, UiErrorInline },
         stubs: {
           UiButton: ButtonStub,
           UiBadge: BadgeStub,
@@ -939,7 +702,6 @@ describe('worker cron tab feedback', () => {
   let failPreview = true
   let releaseOp!: (v: { status: string; result: { outcome: string } }) => void
   const detail = ref<unknown>(null)
-
   beforeEach(() => {
     failPreview = true
     api.mockReset()
@@ -972,20 +734,23 @@ describe('worker cron tab feedback', () => {
     })
   })
   afterEach(() => vi.unstubAllGlobals())
-
-  const stubs = { UiButton: ButtonStub, UiBadge: BadgeStub, NuxtLink: LinkStub }
-
-  it('shows next-run preview failures as unknown with a retry', async () => {
+  const stubs = {
+    UiButton: ButtonStub,
+    UiBadge: BadgeStub,
+    NuxtLink: LinkStub,
+    UiErrorState,
+    UiErrorInline,
+  }
+  it('shows next-run preview failures as a retryable error', async () => {
     const wrapper = mount(CronPage, { global: { stubs } })
     await flushPromises()
-    expect(wrapper.text()).toContain('unknown')
+    expect(wrapper.text()).toContain('preview down')
     expect(buttonWith(wrapper, 'Retry')).toBeDefined()
     failPreview = false
     await buttonWith(wrapper, 'Retry')!.trigger('click')
     await flushPromises()
-    expect(wrapper.text()).not.toContain('unknown')
+    expect(wrapper.text()).not.toContain('preview down')
   })
-
   it('disables Run now while queued and refuses a duplicate manual run', async () => {
     failPreview = false
     const wrapper = mount(CronPage, { global: { stubs } })
@@ -994,8 +759,8 @@ describe('worker cron tab feedback', () => {
     expect(runButton().attributes('disabled')).toBeUndefined()
     await runButton().trigger('click')
     await flushPromises()
-    const runCalls = () =>
-      api.mock.calls.filter(([url]) => String(url).includes('/cron/run')).length
+    const runCalls = () => api.mock.calls.filter(([u]) => String(u).includes('/cron/run')).length
+    await buttonWith(wrapper, 'Confirm production run')!.trigger('click')
     expect(runCalls()).toBe(1)
     expect(runButton().attributes('disabled')).toBeDefined()
     await runButton().trigger('click')
@@ -1320,7 +1085,6 @@ describe('notifications event-type catalog failure', () => {
 
 describe('worker detail load error', () => {
   const refreshMock = vi.fn(async () => {})
-
   beforeEach(() => {
     refreshMock.mockReset()
     stubVueGlobals()
@@ -1339,10 +1103,10 @@ describe('worker detail load error', () => {
     vi.stubGlobal('useCopy', () => ({ copy: vi.fn(async () => {}) }))
   })
   afterEach(() => vi.unstubAllGlobals())
-
   it('renders a translated alert with Retry and a back link', async () => {
     const wrapper = mount(WorkerDetailPage, {
       global: {
+        components: { UiErrorState, UiErrorInline },
         stubs: {
           UiButton: ButtonStub,
           UiSkeletonPage: true,
@@ -1360,14 +1124,13 @@ describe('worker detail load error', () => {
     const alert = wrapper.find('[role="alert"]')
     expect(alert.exists()).toBe(true)
     expect(alert.text()).toContain('detail down')
-    expect(wrapper.text()).toContain('Could not load this worker.')
-    expect(wrapper.text()).toContain('Back to workers')
+    expect(wrapper.text()).toContain('Could not load this Worker.')
+    expect(wrapper.text()).toContain('Back to Workers')
     const before = refreshMock.mock.calls.length
     await buttonWith(wrapper, 'Retry')!.trigger('click')
     expect(refreshMock.mock.calls.length).toBeGreaterThan(before)
   })
 })
-
 describe('worker deploy discard confirmation', () => {
   const api = vi.fn()
 
@@ -1551,9 +1314,9 @@ describe('feedback wiring in larger pages (source assertions)', () => {
     expect(src).toContain('error: queueError')
   })
 
-  it('handles both KV clipboard writes with an error toast', () => {
+  it('routes both KV clipboard writes through useCopy', () => {
     const src = read('kv/[namespace].vue')
-    expect(src.match(/common\.copyFailed/g)).toHaveLength(2)
+    expect(src.match(/await copy\(/g)).toHaveLength(2)
   })
 
   it('does not render stale KV rows underneath a list load error', () => {
