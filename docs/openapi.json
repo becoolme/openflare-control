@@ -6280,6 +6280,9 @@
                     "data": {
                       "type": "object",
                       "properties": {
+                        "planeVersion": {
+                          "type": "string"
+                        },
                         "cells": {
                           "type": "array",
                           "items": {
@@ -6588,6 +6591,101 @@
                           "type": [
                             "number",
                             "null"
+                          ]
+                        },
+                        "trainVersion": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "placementGate": {
+                          "type": "object",
+                          "properties": {
+                            "allowed": {
+                              "type": "boolean"
+                            },
+                            "reason": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "allowed",
+                            "reason"
+                          ]
+                        },
+                        "placementBlockedReason": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "upgradeTargetVersion": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "canUpgrade": {
+                          "type": "boolean"
+                        },
+                        "lastUpgrade": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "seq": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "status": {
+                                  "type": "string"
+                                },
+                                "result": {},
+                                "error": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "version": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "createdAt": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "finishedAt": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "seq",
+                                "status",
+                                "result",
+                                "error",
+                                "version"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
                           ]
                         },
                         "latestPublication": {
@@ -46089,6 +46187,111 @@
         "x-mcp": false
       }
     },
+    "/api/v1/cells/{cellId}/upgrade": {
+      "post": {
+        "operationId": "post_cells_by_cellId_upgrade",
+        "summary": "Upgrade a remote node to the plane release version",
+        "description": "Needs `cells:write` and is audited. Refused unless the plane already runs `version`, the cell reports the `nodeUpdater` capability, and no other node upgrade is pending on that cell. Enqueues a `NODE_UPGRADE` cell op and returns its id; progress is read through the normal cell op endpoints.",
+        "tags": [
+          "cells"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "string",
+                    "pattern": "^v(0|[1-9]\\d{0,9})\\.(0|[1-9]\\d{0,9})\\.(0|[1-9]\\d{0,9})(?:-rc\\.(0|[1-9]\\d{0,9}))?$"
+                  }
+                },
+                "required": [
+                  "version"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "opId": {
+                          "type": "string"
+                        },
+                        "seq": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "channel": {
+                          "type": "string",
+                          "const": "cell"
+                        },
+                        "statusUrl": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "opId",
+                        "seq",
+                        "channel",
+                        "statusUrl"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "cells:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "cells:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
     "/api/v1/cells/{cellId}/usage": {
       "get": {
         "operationId": "get_cells_by_cellId_usage",
@@ -68319,6 +68522,101 @@
             "type": [
               "number",
               "null"
+            ]
+          },
+          "trainVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "placementGate": {
+            "type": "object",
+            "properties": {
+              "allowed": {
+                "type": "boolean"
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "allowed",
+              "reason"
+            ]
+          },
+          "placementBlockedReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "upgradeTargetVersion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "canUpgrade": {
+            "type": "boolean"
+          },
+          "lastUpgrade": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "seq": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "result": {},
+                  "error": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "version": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "createdAt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "finishedAt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "seq",
+                  "status",
+                  "result",
+                  "error",
+                  "version"
+                ]
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },

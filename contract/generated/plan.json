@@ -1818,6 +1818,20 @@
             "kind": "status-quo"
           },
           "evidence": "Production schema cellStatusInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; apps/plane/src/edgeMultiServer.e2e.test.ts exercises ACTIVE/DRAINING transitions and draining placement behavior."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/upgrade",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/upgrade",
+          "io": "body",
+          "fields": [
+            "version"
+          ],
+          "owner": "cells",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production schema cellUpgradeInput in apps/plane/src/admin/cells.ts is shared by the handler and OpenAPI registry; apps/plane/src/nodeUpgrade.e2e.test.ts exercises version validation, capability refusal, single-pending admission and op creation."
         }
       ],
       "responseCoverage": [
@@ -1946,6 +1960,23 @@
             "kind": "status-quo"
           },
           "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts mirrors the handler mapping in apps/plane/src/admin/cells.ts; apps/plane/src/adminRoutes.test.ts issues and rotates a cell token through the real route, proves the plaintext answers once and the previous token stops authenticating; apps/plane/src/openapi.unit.test.ts pins the generated document."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/upgrade",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/upgrade",
+          "fields": [
+            "channel",
+            "id",
+            "opId",
+            "seq",
+            "statusUrl"
+          ],
+          "owner": "cells",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production handler in apps/plane/src/admin/cells.ts returns {id, opId, seq, channel, statusUrl} with 202; apps/plane/src/nodeUpgrade.e2e.test.ts receives the op id, polls the unified op URL, and observes the NODE_UPGRADE row."
         }
       ],
       "file": "cell-protocol-typed.v1.json"
@@ -11291,6 +11322,7 @@
           "method": "GET",
           "path": "/api/v1/cells",
           "fields": [
+            "cells[].canUpgrade",
             "cells[].cellId",
             "cells[].cellOps",
             "cells[].clusterId",
@@ -11304,11 +11336,25 @@
             "cells[].health",
             "cells[].lastHeartbeatAt",
             "cells[].lastPollAt",
+            "cells[].lastUpgrade.createdAt",
+            "cells[].lastUpgrade.error",
+            "cells[].lastUpgrade.finishedAt",
+            "cells[].lastUpgrade.id",
+            "cells[].lastUpgrade.result",
+            "cells[].lastUpgrade.seq",
+            "cells[].lastUpgrade.status",
+            "cells[].lastUpgrade.version",
             "cells[].latestRevision",
+            "cells[].placementBlockedReason",
+            "cells[].placementGate.allowed",
+            "cells[].placementGate.reason",
             "cells[].publicationCount",
             "cells[].revision",
             "cells[].status",
-            "cells[].workerCount"
+            "cells[].trainVersion",
+            "cells[].upgradeTargetVersion",
+            "cells[].workerCount",
+            "planeVersion"
           ],
           "owner": "cells",
           "basis": {
@@ -11321,6 +11367,7 @@
           "method": "GET",
           "path": "/api/v1/cells/{cellId}",
           "fields": [
+            "canUpgrade",
             "cellId",
             "cellOps",
             "clusterId",
@@ -11334,14 +11381,27 @@
             "health",
             "lastHeartbeatAt",
             "lastPollAt",
+            "lastUpgrade.createdAt",
+            "lastUpgrade.error",
+            "lastUpgrade.finishedAt",
+            "lastUpgrade.id",
+            "lastUpgrade.result",
+            "lastUpgrade.seq",
+            "lastUpgrade.status",
+            "lastUpgrade.version",
             "latestPublication.ack_status",
             "latestPublication.expires_at",
             "latestPublication.issued_at",
             "latestPublication.revision",
             "latestRevision",
+            "placementBlockedReason",
+            "placementGate.allowed",
+            "placementGate.reason",
             "publicationCount",
             "revision",
             "status",
+            "trainVersion",
+            "upgradeTargetVersion",
             "workerCount"
           ],
           "owner": "cells",
@@ -472525,6 +472585,164 @@
         "name": "valid",
         "queueDepthLimit": 1,
         "scriptName": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_upgrade.body.version.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/upgrade",
+      "operationPart": "body",
+      "path": "version",
+      "derivedField": {
+        "path": "version",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^v(0|[1-9]\\d{0,9})\\.(0|[1-9]\\d{0,9})\\.(0|[1-9]\\d{0,9})(?:-rc\\.(0|[1-9]\\d{0,9}))?$"
+        }
+      },
+      "base": {
+        "version": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_upgrade.body.version.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/upgrade",
+      "operationPart": "body",
+      "path": "version",
+      "derivedField": {
+        "path": "version",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^v(0|[1-9]\\d{0,9})\\.(0|[1-9]\\d{0,9})\\.(0|[1-9]\\d{0,9})(?:-rc\\.(0|[1-9]\\d{0,9}))?$"
+        }
+      },
+      "base": {
+        "version": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_upgrade.body.version.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/upgrade",
+      "operationPart": "body",
+      "path": "version",
+      "derivedField": {
+        "path": "version",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^v(0|[1-9]\\d{0,9})\\.(0|[1-9]\\d{0,9})\\.(0|[1-9]\\d{0,9})(?:-rc\\.(0|[1-9]\\d{0,9}))?$"
+        }
+      },
+      "base": {
+        "version": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_upgrade.body.version.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/upgrade",
+      "operationPart": "body",
+      "path": "version",
+      "derivedField": {
+        "path": "version",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^v(0|[1-9]\\d{0,9})\\.(0|[1-9]\\d{0,9})\\.(0|[1-9]\\d{0,9})(?:-rc\\.(0|[1-9]\\d{0,9}))?$"
+        }
+      },
+      "base": {
+        "version": "valid"
       },
       "input": {
         "kind": "invalid",

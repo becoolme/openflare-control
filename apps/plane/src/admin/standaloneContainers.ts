@@ -205,6 +205,7 @@ import {
   sameEnvDiff,
   type ContainerRollbackEnvDiff,
 } from '../containerRollbackPlanner.js'
+import { assertCellVersionAllowsPlacement } from '../cellVersionGate.js'
 import { collectedBuildImageRef, isBuildImageCollected } from '../imageBuildGc.js'
 import {
   currentEnvSnapshot,
@@ -2947,6 +2948,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     } = {}
   ) {
     const template = opts.template ?? null
+    await assertCellVersionAllowsPlacement(deps.pool, cell)
     const image = await resolveImage(team, body.image, body.imageCredentialRef)
     const spec = specFromCreate(body, image)
     const secrets = body.secrets ?? []
@@ -3272,6 +3274,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     team: string,
     body: CreateContainerFromUploadInput
   ) {
+    await assertCellVersionAllowsPlacement(deps.pool, cell)
     const { source: _source, ...create } = body
     const spec = specFromCreate(
       { ...create, image: CONTAINER_PENDING_BUILD_IMAGE },
@@ -3360,6 +3363,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     team: string,
     body: CreateContainerFromGitHubInput
   ) {
+    await assertCellVersionAllowsPlacement(deps.pool, cell)
     const github = body.source.github
     const repository = repositoryOf(github.repository)
     if (!imageBuildsFeatureEnabled(deps)) {

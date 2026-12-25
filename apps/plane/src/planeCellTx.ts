@@ -31,7 +31,7 @@ import {
   type CreatePlaneCellPublicationInput,
 } from './planeCellPublication.js'
 import { buildPlaneCellView } from './planeCellView.js'
-import { appendPlaneEvent } from './planeEvents.js'
+import { recordCellControllerCapabilities } from './nodeUpdaterCapability.js'
 import {
   planeCellHasStandaloneCapability,
   planeCellRecordContainerDeletionDelivery,
@@ -747,27 +747,9 @@ class PlaneCellTx {
   }
 
   async setCapabilities(caps: OfCellCapabilities): Promise<void> {
-    const [previous] = await this.rows(
-      `select capabilities is distinct from $2::jsonb as changed, capabilities
-         from plane_cells where cluster_id=$1`,
-      [this.clusterId, JSON.stringify(caps)]
-    )
-    await this.client.query('update plane_cells set capabilities=$2 where cluster_id=$1', [
-      this.clusterId,
-      caps,
-    ])
-    if (previous?.changed === true) {
-      await appendPlaneEvent(this.client, {
-        kind: 'cell.capabilities.changed',
-        resourceKind: 'cell',
-        resourceId: this.clusterId,
-        payload: {
-          cellId: this.clusterId,
-          capabilities: caps,
-          previousCapabilities: previous.capabilities ?? null,
-        },
-      })
-    }
+    // Cell-controller ACK path: replaces the controller-owned bits and keeps
+    // the node updater's self-reported keys (see nodeUpdaterCapability.ts).
+    await recordCellControllerCapabilities(this.client, this.clusterId, caps)
   }
 
   async cellView(): Promise<readonly OfCellWorkerView[]> {

@@ -700,7 +700,7 @@ export const containersContracts: Record<string, OperationContract> = {
   // ------------------------------------------------------------ cells
   'GET /api/v1/cells': {
     summary: 'List cells',
-    response: z.looseObject({ cells: z.array(Cell) }),
+    response: z.looseObject({ planeVersion: z.string().optional(), cells: z.array(Cell) }),
   },
   'GET /api/v1/cells/:cellId': {
     summary: 'Get a cell with fleet counts and the latest publication marker',
@@ -735,6 +735,26 @@ export const containersContracts: Record<string, OperationContract> = {
       d1Ops: z.number().int(),
       cellOps: z.number().int(),
       latestRevision: z.number().nullable(),
+      trainVersion: z.string().nullable().optional(),
+      placementGate: z
+        .looseObject({ allowed: z.boolean(), reason: z.string().nullable() })
+        .optional(),
+      placementBlockedReason: z.string().nullable().optional(),
+      upgradeTargetVersion: z.string().nullable().optional(),
+      canUpgrade: z.boolean().optional(),
+      lastUpgrade: z
+        .looseObject({
+          id: z.string(),
+          seq: z.number().int(),
+          status: z.string(),
+          result: z.unknown(),
+          error: z.string().nullable(),
+          version: z.string().nullable(),
+          createdAt: z.string().nullable().optional(),
+          finishedAt: z.string().nullable().optional(),
+        })
+        .nullable()
+        .optional(),
       latestPublication: z
         .looseObject({
           revision: z.number(),

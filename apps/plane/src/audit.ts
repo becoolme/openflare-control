@@ -297,6 +297,7 @@ export async function recordAudit(
 /** Explicit names where the template-derived one would be vague. */
 const ACTION_OVERRIDES: Record<string, string> = {
   'POST /api/v1/cells/:cellId/token': 'cell.token.rotate',
+  'POST /api/v1/cells/:cellId/upgrade': 'cell.upgrade',
   'DELETE /api/v1/api-keys/:id': 'api_key.revoke',
   'POST /api/v1/cli-auth/requests/:id/approve': 'cli_auth.approve',
   'DELETE /api/v1/members/:login': 'member.revoke',

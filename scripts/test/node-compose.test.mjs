@@ -67,6 +67,16 @@ function renderCompose(envFile) {
   return { model: parseYaml(result.stdout), raw: result.stdout }
 }
 
+function renderUpdateProfile(envFile) {
+  const result = spawnSync(
+    'docker',
+    ['compose', '--env-file', envFile, '-f', composeFile, '--profile', 'update', 'config'],
+    { encoding: 'utf8' }
+  )
+  assert.equal(result.status, 0, `update profile render failed:\n${result.stderr}`)
+  return { model: parseYaml(result.stdout), raw: result.stdout }
+}
+
 test(
   'the compose file renders with exactly the env contract install-node.sh persists',
   {
@@ -310,3 +320,37 @@ test('the node root default matches between compose interpolation and the instal
   assert.match(source, /\$\{OPENFLARE_NODE_ROOT:-\/var\/lib\/openflare-node\}/)
   assert.match(installer, /CONFIG_ROOT='\/var\/lib\/openflare-node'/)
 })
+
+test(
+  'the opt-in update profile adds only the socket-mounted node updater with no published port',
+  { skip: skipCompose },
+  () => {
+    const envFile = writeFixtureEnv()
+    const { model } = renderUpdateProfile(envFile)
+    const updater = model.services.updater
+    assert.ok(updater, 'update profile must provide the updater service')
+    assert.equal(updater.image, 'ghcr.io/becoolme/openflare-updater:v0.19.5')
+    assert.deepEqual(updater.ports ?? [], [], 'the node updater must not publish any port')
+    assert.deepEqual(updater.profiles, ['update'])
+    assert.equal(updater.healthcheck?.disable, true)
+    const sources = (updater.volumes ?? []).map((volume) => volume.source)
+    assert.ok(sources.includes('/var/run/docker.sock'), 'updater mounts the Docker socket')
+    assert.ok(
+      sources.includes(NODE_ROOT),
+      'updater mounts the node state root at /node for compose and env pin access'
+    )
+    // The updater learns the stack's compose project from the pinned
+    // COMPOSE_PROJECT_NAME; it must not default to its /node mount name.
+    const pinnedEnv = writeFixtureEnv()
+    writeFileSync(
+      pinnedEnv,
+      `${readFileSync(pinnedEnv, 'utf8')}COMPOSE_PROJECT_NAME=fixture-node\n`
+    )
+    const pinned = renderUpdateProfile(pinnedEnv).model
+    assert.equal(pinned.name, 'fixture-node')
+    assert.equal(pinned.services.updater.environment?.OF_NODE_COMPOSE_PROJECT, 'fixture-node')
+    // The default render without the opt-in profile still has no updater.
+    const base = renderCompose(envFile).model
+    assert.equal(base.services.updater, undefined)
+  }
+)

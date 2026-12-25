@@ -34,6 +34,7 @@ import {
 } from 'openflare-control'
 import { isAnyPreviewWorkerName } from '../previewNaming.js'
 import { cellCapabilityMissingError } from '../capabilityMissing.js'
+import { evaluateCellVersionGate } from '../cellVersionGate.js'
 import { lockWorkerEnvBeforeCell, mutateCellAndPublish } from '../publish.js'
 import { purgeWorkerMetrics } from '../metrics/purge.js'
 import { purgeQueuedWorkerLogs } from '../logstore/purge.js'
@@ -270,13 +271,29 @@ export function registerWorkerLifecycleRoutes(app: Hono, deps: AdminDeps): void 
     // pre-check — drain is an operator workflow, so the millisecond race
     // against a concurrent status flip carries no meaningful correctness
     // weight and needs no row lock.
-    const [cellRow] = await rows(deps, 'select status from plane_cells where cell_id=$1', [cell])
+    const [cellRow] = await rows(
+      deps,
+      'select status, capabilities from plane_cells where cell_id=$1',
+      [cell]
+    )
     if (cellRow && String(cellRow.status) === 'DRAINING') {
       throw new OfControlError(
         409,
         'Cell is draining: new worker placement is refused until it is activated again',
         'OF_CELL_DRAINING'
       )
+    }
+    if (cellRow) {
+      const gate = evaluateCellVersionGate(
+        cellRow.capabilities as import('openflare-control').OfCellCapabilities | null
+      )
+      if (!gate.allowed) {
+        throw new OfControlError(
+          409,
+          gate.reason ?? 'Cell is outside the version-skew window',
+          'OF_CELL_VERSION_SKEW'
+        )
+      }
     }
     // Validate before inserting the worker: a reserved label, an invalid base
     // domain, or a generated name that violates the single-label managed

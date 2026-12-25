@@ -27,6 +27,7 @@ import {
 import { normalizeHostname } from './hostnames.js'
 import { dependentCounts, mapPublication, type Row } from './storeRows.js'
 import { runPlaneCellClientTransaction } from './planeCellTx.js'
+import { recordCellControllerCapabilities } from './nodeUpdaterCapability.js'
 import { appendPlaneEvent } from './planeEvents.js'
 
 export {
@@ -608,13 +609,12 @@ export class PlaneStore {
 
   async recordCellCapabilities(clusterId: string, caps: OfCellCapabilities): Promise<void> {
     // Every ACK carries the capability set; only a changed set notifies, so
-    // steady-state reports do not trigger extra feature-cache reloads.
-    const [before] = await this.rows(
-      'select capabilities is distinct from $2::jsonb as changed from plane_cells where cluster_id=$1',
-      [clusterId, JSON.stringify(caps)]
+    // steady-state reports do not trigger extra feature-cache reloads. The
+    // comparison runs on the merged set (updater-owned keys carried over).
+    const changed = await runPlaneCellClientTransaction(this.pool, clusterId, (_tx, client) =>
+      recordCellControllerCapabilities(client, clusterId, caps)
     )
-    await this.runCellTransaction(clusterId, (tx) => tx.setCapabilities(caps))
-    if (before?.changed !== false) this.options.onCellCapabilitiesChanged?.()
+    if (changed) this.options.onCellCapabilitiesChanged?.()
   }
 
   async pruneTerminalPublications(opts: {

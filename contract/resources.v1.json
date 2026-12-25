@@ -158,6 +158,7 @@
         "POST /api/v1/cells/{cellId}/cell-ops",
         "POST /api/v1/cells/{cellId}/publish",
         "POST /api/v1/cells/{cellId}/token",
+        "POST /api/v1/cells/{cellId}/upgrade",
         "PUT /api/v1/cells/{cellId}/bundles/{digest}",
         "PUT /api/v1/cells/{cellId}/endpoint",
         "PUT /api/v1/cells/{cellId}/status"

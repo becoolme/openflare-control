@@ -21,6 +21,7 @@
 import type { Context, Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError, publicTcpCapabilityOf, type OfCellCapabilities } from 'openflare-control'
+import { evaluateCellVersionGate } from '../cellVersionGate.js'
 import { resolveAuditActor } from '../audit.js'
 import {
   type AdminDeps,
@@ -466,6 +467,13 @@ async function checkTargetCell(
       'OF_CONTAINER_MIGRATION_TARGET_NOT_ACTIVE'
     )
   const capabilities = (cell.capabilities as OfCellCapabilities | null) ?? null
+  const versionGate = evaluateCellVersionGate(capabilities)
+  if (!versionGate.allowed)
+    throw new OfControlError(
+      409,
+      versionGate.reason ?? 'Target cell is outside the version-skew window',
+      'OF_CELL_VERSION_SKEW'
+    )
   if (capabilities?.standaloneContainers !== true)
     throw cellCapabilityMissingError(
       targetCellId,

@@ -1,9 +1,16 @@
 import type { Hono } from 'hono'
 import type { PoolClient } from 'pg'
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { OfControlError } from 'openflare-control'
+import {
+  OF_CELL_TRAIN_VERSION_PATTERN,
+  OfControlError,
+  type OfCellCapabilities,
+} from 'openflare-control'
 import { collectRenderInputs } from '../renderInputs.js'
+import { auditHint } from '../audit.js'
+import { cellCapabilityMissingError } from '../capabilityMissing.js'
+import { evaluateCellVersionGate, planeReleaseVersion } from '../cellVersionGate.js'
 import { deleteBatched, RETENTION_DELETE_BATCH_SIZE } from '../retentionBatch.js'
 import { validateCellEndpoints } from '../cellEndpoints.js'
 import { cellLiveness } from '../metrics/cellLiveness.js'
@@ -12,6 +19,10 @@ import {
   type AdminDeps,
   cellId,
   mapCell,
+  mapOp,
+  opStatusUrl,
+  opSubmitter,
+  opSubmitterValues,
   parse,
   readJson,
   requireMasterToken,
@@ -56,6 +67,65 @@ export const cellEndpointsInput = z
 
 export const cellStatusInput = z.object({ status: z.enum(['ACTIVE', 'DRAINING']) }).strict()
 
+const releaseVersion = z.string().regex(OF_CELL_TRAIN_VERSION_PATTERN)
+
+export const cellUpgradeInput = z.object({ version: releaseVersion }).strict()
+
+function mapLatestNodeUpgrade(row: Record<string, unknown> | null | undefined) {
+  if (!row) return null
+  const mapped = mapOp(row as never)
+  const payload = (row.payload ?? null) as { version?: unknown } | null
+  return {
+    ...mapped,
+    version: typeof payload?.version === 'string' ? payload.version : null,
+    finishedAt:
+      row.finished_at == null
+        ? null
+        : row.finished_at instanceof Date
+          ? row.finished_at.toISOString()
+          : new Date(String(row.finished_at)).toISOString(),
+  }
+}
+
+async function latestNodeUpgrades(
+  deps: AdminDeps,
+  cells: readonly string[]
+): Promise<Map<string, ReturnType<typeof mapLatestNodeUpgrade>>> {
+  const out = new Map<string, ReturnType<typeof mapLatestNodeUpgrade>>()
+  if (cells.length === 0) return out
+  const result = await deps.pool.query(
+    `select distinct on (cell_id) cell_id, id, seq, worker_id, resource_key, kind, payload,
+            status, result, error, expires_at, created_at, finished_at
+       from plane_cell_ops
+      where cell_id = any($1::text[]) and kind='NODE_UPGRADE'
+      order by cell_id, seq desc`,
+    [cells]
+  )
+  for (const row of result.rows as (Record<string, unknown> & { cell_id: string })[]) {
+    out.set(String(row.cell_id), mapLatestNodeUpgrade(row))
+  }
+  return out
+}
+
+function decorateCell(
+  cell: ReturnType<typeof mapCell>,
+  lastUpgrade: ReturnType<typeof mapLatestNodeUpgrade>,
+  planeVersion: string
+) {
+  const gate = evaluateCellVersionGate(cell.capabilities as OfCellCapabilities | null)
+  const capabilities = cell.capabilities as OfCellCapabilities | null
+  const canUpgrade = capabilities?.nodeUpdater === true
+  return {
+    ...cell,
+    trainVersion: gate.trainVersion,
+    placementGate: { allowed: gate.allowed, reason: gate.reason },
+    placementBlockedReason: gate.reason,
+    upgradeTargetVersion: planeVersion,
+    canUpgrade,
+    lastUpgrade,
+  }
+}
+
 export function registerCells(app: Hono, deps: AdminDeps): void {
   const livenessFields = (cell: string, now: number) => {
     const liveness = cellLiveness(deps.metrics, cell, now, deps.alertConfig?.cellSilentPeriods)
@@ -78,10 +148,19 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
          left join plane_cell_endpoints e on e.cell_id=c.cell_id
         order by c.cell_id`
     )
+    const planeVersion = planeReleaseVersion()
+    const upgrades = await latestNodeUpgrades(
+      deps,
+      list.map((row) => String(row.cell_id))
+    )
     const now = Date.now()
     return c.json({
       data: {
-        cells: list.map((row) => ({ ...mapCell(row), ...livenessFields(s(row.cell_id), now) })),
+        planeVersion,
+        cells: list.map((row) => ({
+          ...decorateCell(mapCell(row), upgrades.get(String(row.cell_id)) ?? null, planeVersion),
+          ...livenessFields(s(row.cell_id), now),
+        })),
       },
     })
   })
@@ -219,13 +298,92 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
         where cell_id=$1 order by revision desc limit 1`,
       [cell]
     )
+    const mappedCell = mapCell({ ...state, ...counts })
+    const planeVersion = planeReleaseVersion()
+    const upgrades = await latestNodeUpgrades(deps, [cell])
     return c.json({
       data: {
-        ...mapCell({ ...state, ...counts }),
+        ...decorateCell(mappedCell, upgrades.get(cell) ?? null, planeVersion),
         ...livenessFields(cell, Date.now()),
         latestPublication: latest ?? null,
       },
     })
+  })
+
+  // Upgrade one node to the plane's release train. The node updater pulls
+  // the resulting NODE_UPGRADE cell op, verifies the target release evidence
+  // and performs the rollback-safe recreate locally. Admission is deliberately
+  // strict: only the currently running plane version may be targeted, the
+  // cell must have reported the node-updater capability, and at most one node
+  // upgrade may be pending per cell.
+  app.post('/api/v1/cells/:cellId/upgrade', async (c) => {
+    const cell = c.req.param('cellId')
+    parse(cellId, cell)
+    const body = parse(cellUpgradeInput, await readJson(c))
+    const planeVersion = planeReleaseVersion()
+    auditHint(c, {
+      action: 'cell.upgrade',
+      resourceKind: 'cell',
+      resourceId: cell,
+      details: { version: body.version },
+    })
+    if (body.version !== planeVersion) {
+      throw new OfControlError(
+        409,
+        `Plane runs ${planeVersion}; it cannot ask cell ${cell} to upgrade to ${body.version}. Upgrade the plane first.`,
+        'OF_CELL_UPGRADE_PLANE_VERSION_MISMATCH'
+      )
+    }
+    const submitter = opSubmitter(c)
+    const op = await withTransaction(deps, async (db) => {
+      const [state] = await rows(
+        db,
+        'select capabilities from plane_cells where cell_id=$1 for update',
+        [cell]
+      )
+      if (!state) throw new OfControlError(404, 'Cell not found', 'OF_CELL_NOT_FOUND')
+      const caps = (state.capabilities as OfCellCapabilities | null) ?? null
+      if (caps?.nodeUpdater !== true) {
+        throw cellCapabilityMissingError(cell, ['nodeUpdater'], caps)
+      }
+      const [active] = await rows(
+        db,
+        `select id from plane_cell_ops
+          where cell_id=$1 and kind='NODE_UPGRADE' and status='PENDING'
+            and (expires_at is null or expires_at > now())
+          limit 1`,
+        [cell]
+      )
+      if (active) {
+        throw new OfControlError(
+          409,
+          `Cell ${cell} already has a node upgrade running (op ${String(active.id)})`,
+          'OF_CELL_UPGRADE_IN_PROGRESS'
+        )
+      }
+      const id = randomUUID()
+      const inserted = await db.query(
+        `insert into plane_cell_ops
+           (id, cell_id, worker_id, resource_key, kind, payload, expires_at,
+            team_id, submitter_kind, submitter_id, submitter_label)
+         values ($1,$2,'','','NODE_UPGRADE',$3::jsonb,now() + interval '24 hours',$4,$5,$6,$7)
+         returning seq`,
+        [id, cell, JSON.stringify({ version: body.version }), null, ...opSubmitterValues(submitter)]
+      )
+      return { id, seq: Number((inserted.rows[0] as { seq: number | string }).seq) }
+    })
+    return c.json(
+      {
+        data: {
+          id: op.id,
+          opId: op.id,
+          seq: op.seq,
+          channel: 'cell',
+          statusUrl: opStatusUrl(cell, op.id),
+        },
+      },
+      202
+    )
   })
 
   app.get('/api/v1/cells/:cellId/render-inputs', async (c) => {

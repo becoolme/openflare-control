@@ -29,6 +29,7 @@ import {
   type StepUpCatalogEntry,
   type StepUpRisk,
 } from './catalogCommon.js'
+import { CELL_OPERATION_ENTRIES } from './catalogCells.js'
 import { DO_CLASS_DESTRUCTIVE_ENTRIES, DO_CLASS_WORKER_ENTRIES } from './catalogDurableObjects.js'
 import { EXTENSION_CONFIG_ENTRIES, EXTENSION_INSTALLATION_ENTRIES } from './catalogExtensions.js'
 
@@ -1378,12 +1379,7 @@ const ENTRIES: Record<StepUpCategory, readonly StepUpCatalogEntry[]> = {
     ],
   ],
   operations: [
-    ['cells.create', 'medium', 'Register a cell', ['POST /api/v1/cells']],
-    ['cells.endpoint.set', 'medium', "Set a cell's endpoint", [`PUT ${CELL}/endpoint`]],
-    ['cells.endpoint.delete', 'medium', "Remove a cell's endpoint", [`DELETE ${CELL}/endpoint`]],
-    ['cells.status.set', 'medium', "Change a cell's status", [`PUT ${CELL}/status`]],
-    ['cells.publish', 'medium', 'Publish desired state to a cell', [`POST ${CELL}/publish`]],
-    ['cells.op.submit', 'medium', 'Submit a cell operation', [`POST ${CELL}/cell-ops`]],
+    ...CELL_OPERATION_ENTRIES,
     ['backups.create', 'low', 'Start a backup', ['POST /api/v1/backups']],
     [
       'system.settings.update',

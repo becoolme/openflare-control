@@ -25,6 +25,8 @@ export const NODE_IMAGE_NAMES = Object.freeze([
   'openflare-cell-controller',
   'openflare-provider',
   'openflare-sql',
+  // Opt-in `update` profile; still pinned so enabling it never pulls by tag.
+  'openflare-updater',
 ])
 
 const RELEASE_TAG_PATTERN =

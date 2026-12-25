@@ -25,6 +25,77 @@ Publishing, schema and key rotation are documented in
   distinct from the master admin token, before upgrading; all-in-one
   installations already generate and mount that pair.
 
+## Remote worker nodes
+
+Remote worker nodes are upgraded from the management plane instead of by
+re-running `install-node.sh` by hand. The node runs an opt-in updater
+container behind the `update` Compose profile:
+
+```sh
+sudo ./scripts/install-node.sh --with-updater \
+  --plane-url https://api.example.com --trusted-cidr 203.0.113.10/32
+```
+
+`--with-updater` copies the node compose project with the `update` profile,
+persists `COMPOSE_PROFILES=update` in the node env file and starts the
+`updater` service. That container publishes no port, mounts the Docker socket
+and the node state root, and only makes outbound HTTPS calls to the plane with
+the node's existing cell credential. On start and after each upgrade it reports
+the node's release train as `capabilities.trainVersion` and the
+`capabilities.nodeUpdater` bit. Those two keys belong to the updater: the cell
+controller's desired-state ACK replaces its own capability bits but keeps
+them.
+
+The installer pins the stack's Compose project as `COMPOSE_PROJECT_NAME` in
+the node env file: an existing value there wins, then a
+`COMPOSE_PROJECT_NAME` in the installer's environment, then the name Compose
+derives from the state root (`openflare-node` for the default
+`/var/lib/openflare-node`). The updater runs every compose call, rollback
+included, with `-p <that name>`. If the pin is missing it falls back to its
+own container's `com.docker.compose.project` label. A pin that disagrees
+with that label, an invalid name, or no name at all fails the upgrade
+before anything is pulled.
+
+The plane admits a node upgrade through:
+
+```sh
+POST /api/v1/cells/<cell-id>/upgrade
+{ "version": "vX.Y.Z" }
+```
+
+The call needs `cells:write` and is audited. It is refused unless the plane
+itself runs that exact release version, the cell reports `nodeUpdater`, and no
+other node upgrade is pending on the cell. It enqueues one `NODE_UPGRADE` cell
+op carrying only the target version; progress is read through the normal cell
+op endpoints (`GET /api/v1/cells/<cell-id>/ops/<op-id>`). The console Cells
+list shows each node's `trainVersion`, its latest upgrade result and an
+"Upgrade to vX" action targeting the plane's running version.
+
+The node updater pulls only `NODE_UPGRADE` ops and derives every image
+reference locally from the node compose model. It fetches that tag's
+`image-digests.txt`, verifies the release-evidence signature with the same
+pinned verifier and fail-closed checks as the management-node updater, requires
+entries for all five node images (`openflare-host`, `openflare-provider`,
+`openflare-sql`, `openflare-cell-controller`, `openflare-updater`) and checks
+every pulled image's digest against that evidence. A missing entry, tampered or unsigned evidence,
+or a digest mismatch fails the op before any rollout. It then recreates
+`of-sql`, `of-provider`, `of-host` and `cell-controller` in that order with
+`docker compose up -d --wait --no-deps`, waits for `/readyz/converged`, and
+reports the result through the op ACK (`DONE` with the new `trainVersion`, or
+`FAILED` with the failing step). On any failure after it changed the release
+pin, it restores the previous pin and recreates the previous release, then
+reports the rollback outcome.
+
+### Version skew gate
+
+The control plane allows cells at its own release or up to one minor release
+behind. A cell whose reported `trainVersion` is newer than the plane's, or
+more than one minor behind, receives no new placements (Workers, previews,
+standalone containers and container migration targets); existing workloads
+keep serving. The cells list API and console show the reported version and the
+gate reason. Upgrade the plane first when a cell is ahead, or upgrade the cell
+when it has fallen more than one minor behind.
+
 ## Architecture
 
 ```
@@ -534,8 +605,9 @@ The fixed sequence is:
 The last step is a tenant-traffic interruption window. If the job fails after
 the env write, the job record is authoritative about the incomplete
 convergence: the stored intent may differ from the still-running runtime until
-the operator repairs and retries. Remote worker nodes are outside this v1
-control boundary because their `of-host.toml` is node-local.
+the operator repairs and retries. Remote worker nodes are not part of this management-node compose
+reconcile; their own compose project and `of-host.toml` are handled by the
+node updater described under [Remote worker nodes](#remote-worker-nodes).
 
 ## The upgrade state machine
 

@@ -5,6 +5,7 @@ import {
   isOfPrefixedHostname,
   matchPrefixedRouteBase,
   normalizeOfCellCapabilities,
+  ofCellCapabilitiesSchema,
   validOfCronExpression,
   validOfServiceEntrypoint,
   ofQuotaSchema,
@@ -101,11 +102,34 @@ describe('capability bits', () => {
       containerStopTimeout: false,
       versionTrafficSplits: false,
       mtlsCertificates: false,
+      nodeUpdater: false,
       doExport: false,
       doPreDeployRestore: false,
     })
     expect(normalizeOfCellCapabilities(null)).toBeNull()
     expect(normalizeOfCellCapabilities([])).toBeNull()
+  })
+
+  it('preserves a release-train version and validates malformed trainVersion values', () => {
+    expect(
+      normalizeOfCellCapabilities({
+        cron: true,
+        assets: true,
+        nodeUpdater: true,
+        trainVersion: 'v2.1.0',
+      })
+    ).toMatchObject({ nodeUpdater: true, trainVersion: 'v2.1.0' })
+    expect(
+      normalizeOfCellCapabilities({ cron: true, assets: true, trainVersion: 'latest' })
+    ).not.toHaveProperty('trainVersion')
+    expect(
+      ofCellCapabilitiesSchema.safeParse({ cron: true, assets: true, trainVersion: 'v2.1.0-rc.2' })
+        .success
+    ).toBe(true)
+    expect(
+      ofCellCapabilitiesSchema.safeParse({ cron: true, assets: true, trainVersion: 'latest' })
+        .success
+    ).toBe(false)
   })
 })
 
