@@ -151,6 +151,8 @@ export async function recordDesiredAck(
     // RV-R58: a report REPLACES the stored set (setCapabilities writes the
     // whole object) — a bit the cell did not send is never carried over
     // from an older report, and every reader treats non-`true` as false.
+    // Exception: `nodeUpdater`/`trainVersion` belong to the node updater's
+    // own report and survive an ACK that does not mention them.
     await store.recordCellCapabilities(publication.clusterId, input.capabilities)
   }
   const now = new Date() // server clock — the cell's clock is untrusted

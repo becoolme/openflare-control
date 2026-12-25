@@ -13,8 +13,11 @@ import {
   nodeTargetImages,
   parseNodeControllerConfig,
   performNodeUpgrade,
+  pinnedComposeVersion,
   verifyNodeReleaseEvidence,
 } from '../lib/nodeUpgrade.mjs'
+import { pinNodeComposeText } from '../../../scripts/install-node-pin-images.mjs'
+import { RELEASE_TRAIN_IMAGE_NAMES } from '../../../scripts/release/stamp-compose-digests.mjs'
 import { sharedFixtureCosign } from './updateFixture.mjs'
 
 const TARGET = 'v2.0.0'
@@ -294,6 +297,176 @@ test('failure while recreating of-host rolls back the env pin and previous relea
   } finally {
     if (old === undefined) delete process.env.OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS
     else process.env.OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS = old
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+// install-node.sh writes the node project with literal `name:<tag>@sha256:`
+// pins (scripts/install-node-pin-images.mjs); the updater must move those
+// pins, not the (ignored) OPENFLARE_IMAGE_TAG env value.
+const previousDigestOf = (name) => createHash('sha256').update(`previous:${name}`).digest('hex')
+
+async function makePinnedNodeRoot() {
+  const root = await mkdtemp(join(tmpdir(), 'openflare-node-upgrade-pinned-'))
+  const env = [
+    `OPENFLARE_NODE_ROOT=${root}`,
+    'OF_BIND=192.0.2.10',
+    'OF_PORT=8080',
+    'REDIS_PASSWORD=redis-secret',
+    '',
+  ].join('\n')
+  await writeFile(join(root, '.env'), env, { mode: 0o600 })
+  const checkoutCompose = (
+    await readFile(
+      new URL('../../../deploy/docker/node/docker-compose.yml', import.meta.url),
+      'utf8'
+    )
+  ).replace(/\$\{OPENFLARE_IMAGE_TAG:-[^}\s]+\}/g, `\${OPENFLARE_IMAGE_TAG:-${PREVIOUS}}`)
+  const trainNames = [...new Set([...RELEASE_TRAIN_IMAGE_NAMES, ...NODE_REQUIRED_IMAGES])]
+  const previousRecord = `# tag: ${PREVIOUS}\n${trainNames
+    .map((name) => `ghcr.io/becoolme/${name}@sha256:${previousDigestOf(name)}`)
+    .join('\n')}\n`
+  const compose = pinNodeComposeText(checkoutCompose, previousRecord, PREVIOUS).text
+  await writeFile(join(root, 'docker-compose.yml'), compose)
+  return {
+    root,
+    envFile: join(root, '.env'),
+    composeFile: join(root, 'docker-compose.yml'),
+    env,
+    compose,
+  }
+}
+
+test('an installer-pinned node project reports its pinned release', async () => {
+  const { root, env, compose } = await makePinnedNodeRoot()
+  try {
+    assert.doesNotMatch(compose, /OPENFLARE_IMAGE_TAG/)
+    assert.equal(pinnedComposeVersion(compose), PREVIOUS)
+    assert.equal(detectNodeVersion(env, compose), PREVIOUS)
+    // The literal pin is what runs, so a stale env tag does not override it.
+    assert.equal(detectNodeVersion(`${env}OPENFLARE_IMAGE_TAG=v9.9.9\n`, compose), PREVIOUS)
+    assert.equal(
+      pinnedComposeVersion('image: ghcr.io/becoolme/openflare-host:${OPENFLARE_IMAGE_TAG:-v1.0.0}'),
+      null
+    )
+    const mixed = compose.replace(`openflare-sql:${PREVIOUS}@`, 'openflare-sql:v1.5.0@')
+    assert.throws(() => pinnedComposeVersion(mixed), /mixed release tags/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('upgrading an installer-pinned node re-pins every image to the verified target digests', async () => {
+  const { root, envFile, composeFile, env } = await makePinnedNodeRoot()
+  const { execTextImpl } = makeExec()
+  try {
+    const result = await performNodeUpgrade({
+      version: TARGET,
+      nodeRoot: root,
+      snapshotFile: join(root, 'state', 'rollback.json'),
+      sigstore: { allowUnsignedReleaseAssets: true },
+      fetchImpl: makeFetch(),
+      execTextImpl,
+      sleepImpl: async () => {},
+    })
+    assert.equal(result.previousVersion, PREVIOUS)
+    const compose = await readFile(composeFile, 'utf8')
+    for (const name of NODE_REQUIRED_IMAGES) {
+      assert.ok(compose.includes(`${name}:${TARGET}@sha256:${digestOf(name)}`), name)
+      assert.ok(!compose.includes(previousDigestOf(name)), name)
+    }
+    assert.equal(detectNodeVersion(env, compose), TARGET)
+    assert.equal(await readFile(envFile, 'utf8'), env)
+    await assert.rejects(readFile(join(root, 'state', 'rollback.json'), 'utf8'), /ENOENT/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a failed recreate restores the installer-pinned compose project', async () => {
+  const { root, composeFile, compose: originalCompose } = await makePinnedNodeRoot()
+  let failedOnce = false
+  const { execTextImpl } = makeExec({
+    onComposeUp: async ({ service }) => {
+      const current = await readFile(composeFile, 'utf8')
+      if (!failedOnce && service === 'of-host' && current.includes(`:${TARGET}@`)) {
+        failedOnce = true
+        throw new Error('of-host crashed on boot')
+      }
+    },
+  })
+  try {
+    await assert.rejects(
+      performNodeUpgrade({
+        version: TARGET,
+        nodeRoot: root,
+        sigstore: { allowUnsignedReleaseAssets: true },
+        fetchImpl: makeFetch(),
+        execTextImpl,
+        sleepImpl: async () => {},
+      }),
+      (error) => error instanceof NodeUpgradeFailed && error.rolledBack === true
+    )
+    assert.equal(await readFile(composeFile, 'utf8'), originalCompose)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a redelivered upgrade after a crash rolls back to the release before the first attempt', async () => {
+  const { root, composeFile, compose: originalCompose } = await makePinnedNodeRoot()
+  const snapshotFile = join(root, 'state', 'rollback.json')
+  // First attempt: the process dies right after re-pinning (first recreate).
+  const crash = makeExec({
+    onComposeUp: async () => {
+      throw Object.assign(new Error('updater killed'), { killed: true })
+    },
+  })
+  const writes = []
+  await performNodeUpgrade({
+    version: TARGET,
+    nodeRoot: root,
+    snapshotFile,
+    sigstore: { allowUnsignedReleaseAssets: true },
+    fetchImpl: makeFetch(),
+    execTextImpl: crash.execTextImpl,
+    // Simulate the kill: the rollback write never happens.
+    writeComposeImpl: async (file, text) => {
+      writes.push(text)
+      if (writes.length > 1) throw new Error('process gone')
+      await writeFile(file, text)
+    },
+    sleepImpl: async () => {},
+  }).catch(() => {})
+  assert.ok((await readFile(composeFile, 'utf8')).includes(`:${TARGET}@`))
+  assert.ok(JSON.parse(await readFile(snapshotFile, 'utf8')).previousVersion === PREVIOUS)
+
+  // Redelivery: the node now looks like the target, but a failure must still
+  // restore the original release.
+  const { execTextImpl } = makeExec({
+    onComposeUp: async ({ service }) => {
+      const current = await readFile(composeFile, 'utf8')
+      if (service === 'of-host' && current.includes(`:${TARGET}@`)) {
+        throw new Error('of-host crashed on boot')
+      }
+    },
+  })
+  try {
+    await assert.rejects(
+      performNodeUpgrade({
+        version: TARGET,
+        nodeRoot: root,
+        snapshotFile,
+        sigstore: { allowUnsignedReleaseAssets: true },
+        fetchImpl: makeFetch(),
+        execTextImpl,
+        sleepImpl: async () => {},
+      }),
+      (error) => error instanceof NodeUpgradeFailed && error.rolledBack === true
+    )
+    assert.equal(await readFile(composeFile, 'utf8'), originalCompose)
+    await assert.rejects(readFile(snapshotFile, 'utf8'), /ENOENT/)
+  } finally {
     await rm(root, { recursive: true, force: true })
   }
 })

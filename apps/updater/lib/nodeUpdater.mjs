@@ -178,6 +178,7 @@ export function createNodeUpdater({
       const result = await performUpgradeImpl({
         version,
         nodeRoot: settings.nodeRoot,
+        snapshotFile: join(settings.stateDir, 'node-upgrade-rollback.json'),
         env,
         readFileImpl,
         ...(writeEnvImpl ? { writeEnvImpl } : {}),

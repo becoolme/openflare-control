@@ -11,7 +11,7 @@
  * --wait`, wait for `/readyz/converged`, and on any failure after mutation
  * restore the previous env pin and recreate the previously running release.
  */
-import { readFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { readEnvValue, upsertEnvValue, writeEnvAtomic } from './envFile.mjs'
 import {
@@ -59,6 +59,7 @@ const SERVICE_IMAGE = Object.freeze({
   'cell-controller': 'openflare-cell-controller',
   updater: 'openflare-updater',
 })
+const SERVICE_NAMES_PINNED = new Set(Object.values(SERVICE_IMAGE))
 const COMPOSE_PULL_TIMEOUT_MS = 600_000
 const COMPOSE_UP_TIMEOUT_MS = 300_000
 const DOCKER_QUERY_TIMEOUT_MS = 30_000
@@ -121,8 +122,59 @@ export function parseNodeControllerConfig(text) {
   return { cellId, planeUrl }
 }
 
-/** Current release pin: explicit env wins, compose default is the fallback. */
+// install-node.sh pins every first-party image to `name:<tag>@sha256:<digest>`
+// (scripts/install-node-pin-images.mjs); such a project never interpolates
+// OPENFLARE_IMAGE_TAG, so the literal pin is what the node runs.
+const PINNED_NODE_IMAGE_PATTERN =
+  /(openflare-[a-z0-9-]+):(v[0-9A-Za-z.-]+)@sha256:[0-9a-f]{64}(?=[\s"'}]|$)/g
+
+/** Release tag of an installer-pinned compose project, or null when the
+ * project still interpolates OPENFLARE_IMAGE_TAG. */
+export function pinnedComposeVersion(composeText) {
+  const tags = new Set()
+  for (const match of String(composeText).matchAll(PINNED_NODE_IMAGE_PATTERN)) {
+    if (SERVICE_NAMES_PINNED.has(match[1])) tags.add(match[2])
+  }
+  if (tags.size === 0) return null
+  if (tags.size > 1) {
+    throw new Error(`node compose pins mixed release tags: ${[...tags].sort().join(', ')}`)
+  }
+  return [...tags][0]
+}
+
+/** Re-pin an installer-pinned compose project to the target release using
+ * the signature-verified release evidence; every cell service image must be
+ * re-pinned, and any first-party image without evidence fails closed. */
+export function repinNodeComposeText(composeText, version, releaseEntries) {
+  assertReleaseVersion(version)
+  const used = new Set()
+  const next = String(composeText).replace(PINNED_NODE_IMAGE_PATTERN, (_match, name) => {
+    const digest = releaseEntries.get(name)
+    if (typeof digest !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(digest)) {
+      throw new Error(`release image digest evidence has no digest for ${name}`)
+    }
+    used.add(name)
+    return `${name}:${version}@${digest}`
+  })
+  const missing = NODE_UPGRADE_SERVICES.map((service) => SERVICE_IMAGE[service]).filter(
+    (name) => !used.has(name)
+  )
+  if (missing.length > 0) {
+    throw new Error(`node compose does not pin ${missing.join(', ')}; refusing to re-pin`)
+  }
+  return next
+}
+
+/** Current release pin: an installer-pinned compose project wins (it is what
+ * actually runs), then an explicit env pin, then the compose default. */
 export function detectNodeVersion(envText, composeText) {
+  const pinned = pinnedComposeVersion(composeText)
+  if (pinned) {
+    if (!parseReleaseVersion(pinned)) {
+      throw new Error(`node release pin is not a readable release tag: ${pinned}`)
+    }
+    return pinned
+  }
   const envPin = readEnvValue(envText, 'OPENFLARE_IMAGE_TAG')
   const composeDefault = /\$\{OPENFLARE_IMAGE_TAG:-([^}\s]+)\}/.exec(composeText)?.[1] ?? null
   const version = envPin ?? composeDefault
@@ -261,6 +313,28 @@ async function waitForNodeConvergence({
   }
 }
 
+async function readSnapshot(file, readFileImpl) {
+  if (!file) return null
+  try {
+    const parsed = JSON.parse(await readFileImpl(file, 'utf8'))
+    return parsed && typeof parsed === 'object' ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+async function writeSnapshot(file, snapshot) {
+  if (!file) return
+  await mkdir(join(file, '..'), { recursive: true, mode: 0o700 })
+  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`
+  await writeFile(tmp, `${JSON.stringify(snapshot)}\n`, { mode: 0o600 })
+  await rename(tmp, file)
+}
+
+async function clearSnapshot(file) {
+  if (file) await rm(file, { force: true })
+}
+
 /**
  * Perform one node upgrade op. Returns `{ version, trainVersion, previousVersion }`
  * on success; throws `NodeUpgradeFailed` carrying the failing step and whether
@@ -272,6 +346,11 @@ export async function performNodeUpgrade({
   env = process.env,
   readFileImpl = readFile,
   writeEnvImpl = writeEnvAtomic,
+  writeComposeImpl = writeEnvAtomic,
+  // Durable pre-upgrade snapshot: if the updater dies after mutating the
+  // node and the op is redelivered, rollback still targets the release that
+  // ran before the first attempt, not the half-applied target.
+  snapshotFile = null,
   execTextImpl = defaultExecText,
   fetchImpl = fetch,
   sigstore = null,
@@ -288,6 +367,8 @@ export async function performNodeUpgrade({
   let composeText
   let previousVersion
   let originalEnvText
+  let originalComposeText
+  let composeMutated = false
   let mutated = false
   let currentStep = 'preflight'
   try {
@@ -296,7 +377,25 @@ export async function performNodeUpgrade({
     envText = await readFileImpl(envFile, 'utf8')
     originalEnvText = envText
     composeText = await readFileImpl(composeFile, 'utf8')
+    originalComposeText = composeText
     previousVersion = detectNodeVersion(envText, composeText)
+    const snapshot = await readSnapshot(snapshotFile, readFileImpl)
+    if (
+      snapshot?.version === version &&
+      typeof snapshot.envText === 'string' &&
+      typeof snapshot.composeText === 'string' &&
+      typeof snapshot.previousVersion === 'string'
+    ) {
+      // A previous attempt at this target mutated the node and never
+      // finished: roll back to what ran before it, if it comes to that.
+      originalEnvText = snapshot.envText
+      originalComposeText = snapshot.composeText
+      previousVersion = snapshot.previousVersion
+      mutated = true
+      composeMutated = snapshot.composeText !== composeText
+      await log(`preflight: resuming an interrupted upgrade from ${previousVersion}`)
+    }
+    const pinnedCompose = pinnedComposeVersion(composeText) !== null
     const registry = nodeRegistry(envText, composeText)
     const images = nodeTargetImages(registry, version)
     await log(`preflight: node upgrade ${previousVersion} -> ${version} (${images.length} images)`)
@@ -353,9 +452,24 @@ export async function performNodeUpgrade({
     await log(`verify: pulled node images match ${version} release evidence`)
 
     currentStep = 'recreate'
-    const nextEnvText = upsertEnvValue(originalEnvText, 'OPENFLARE_IMAGE_TAG', version)
-    await writeEnvImpl(envFile, nextEnvText)
-    mutated = true
+    await writeSnapshot(snapshotFile, {
+      version,
+      previousVersion,
+      envText: originalEnvText,
+      composeText: originalComposeText,
+    })
+    if (pinnedCompose) {
+      // The project names literal digests; moving it means re-pinning those
+      // digests to the verified target evidence (the env tag is ignored).
+      const nextComposeText = repinNodeComposeText(composeText, version, evidence.entries)
+      mutated = true
+      composeMutated = true
+      await writeComposeImpl(composeFile, nextComposeText)
+    } else {
+      const nextEnvText = upsertEnvValue(envText, 'OPENFLARE_IMAGE_TAG', version)
+      mutated = true
+      await writeEnvImpl(envFile, nextEnvText)
+    }
     for (const service of NODE_UPGRADE_SERVICES) {
       await log(`recreate: ${service} -> ${version}`)
       await execTextImpl(
@@ -377,6 +491,7 @@ export async function performNodeUpgrade({
       sleepImpl,
     })
     await log(`readyz: of-host converged on ${version}`)
+    await clearSnapshot(snapshotFile)
     return { version, trainVersion: version, previousVersion }
   } catch (error) {
     const failedStep = error instanceof NodeUpgradeFailed ? error.step : currentStep
@@ -395,6 +510,7 @@ export async function performNodeUpgrade({
     try {
       await log(`rollback: restoring ${previousVersion} after ${failedStep} failure`)
       await writeEnvImpl(envFile, originalEnvText)
+      if (composeMutated) await writeComposeImpl(composeFile, originalComposeText)
       for (const service of NODE_UPGRADE_SERVICES) {
         await execTextImpl(
           'docker',
@@ -410,6 +526,7 @@ export async function performNodeUpgrade({
         sleepImpl,
       })
       rolledBack = true
+      await clearSnapshot(snapshotFile)
       await log(`rollback: restored ${previousVersion}`)
     } catch (rollbackFailure) {
       rollbackError = messageOf(rollbackFailure)

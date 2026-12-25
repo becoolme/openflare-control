@@ -186,4 +186,19 @@ maybe('remote node upgrade e2e', () => {
     )
     expect(invalid.status).toBe(400)
   })
+
+  it('keeps the node updater capability across a desired-state ACK that omits it', async () => {
+    const report = await app.request(
+      `/api/internal/clusters/${cell}/of/node-updater/capabilities`,
+      { method: 'POST', headers: json, body: JSON.stringify({ trainVersion: 'v2.1.0' }) }
+    )
+    expect(report.status).toBe(200)
+    // The cell controller's ACK replaces its own bits but never mentions the
+    // updater's; those must survive it.
+    await createPlaneStore(pool).recordCellCapabilities(cell, { cron: false, assets: true })
+    const detail = await call('GET', base)
+    expect(detail.body.data.capabilities.cron).toBe(false)
+    expect(detail.body.data.capabilities.nodeUpdater).toBe(true)
+    expect(detail.body.data.trainVersion).toBe('v2.1.0')
+  })
 })
