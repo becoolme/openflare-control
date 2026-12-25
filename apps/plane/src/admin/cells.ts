@@ -67,6 +67,14 @@ export const declareCellLostInput = z
   })
   .strict()
 
+/**
+ * Clock skew tolerated between the operator's clock and the database clock
+ * for a declare-lost freshness fence. Any fence at or after the database's
+ * now fences nothing more than "now" does, so this only spares an operator
+ * whose clock runs slightly ahead; a fence beyond it is refused outright.
+ */
+export const CELL_LOST_FENCE_FUTURE_SKEW_MS = 5_000
+
 export function registerCells(app: Hono, deps: AdminDeps): void {
   const livenessFields = (cell: string, now: number) => {
     const liveness = cellLiveness(deps.metrics, cell, now, deps.alertConfig?.cellSilentPeriods)
@@ -230,9 +238,14 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
 
   // Explicit disaster declaration. The freshness expectation is the operator's
   // split-brain fence: a cell that authenticated after that instant may still
-  // be merely partitioned, so the declaration is refused. Once declared, the
-  // next desired document is an empty complete replacement; volumes on the
-  // cell are not tombstoned or purged by that document.
+  // be merely partitioned, so the declaration is refused. A fence later than
+  // the database clock (which also stamps last_poll_at), beyond a few seconds
+  // of skew, would accept every poll recorded so far and so fence nothing; it
+  // is refused outright. The fence is advisory: last_poll_at is throttled and
+  // best-effort, so passing it does not prove the cell is down, and the
+  // operator must confirm that out of band. Once declared, the next desired
+  // document is an empty complete replacement; volumes on the cell are not
+  // tombstoned or purged by that document.
   app.post('/api/v1/cells/:cellId/declare-lost', async (c) => {
     const cell = c.req.param('cellId')
     parse(cellId, cell)
@@ -242,10 +255,18 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
     const result = await withTransaction(deps, async (db) => {
       const [current] = await rows(
         db,
-        'select status, last_poll_at from plane_cells where cell_id=$1 for update',
+        'select status, last_poll_at, now() as db_now from plane_cells where cell_id=$1 for update',
         [cell]
       )
       if (!current) return null
+      const dbNow = current.db_now instanceof Date ? current.db_now : new Date()
+      if (expected.getTime() > dbNow.getTime() + CELL_LOST_FENCE_FUTURE_SKEW_MS) {
+        throw new OfControlError(
+          400,
+          'expectLastPollBefore is later than the control plane clock; pass the last_poll_at you observed',
+          'OF_CELL_LOST_FENCE_IN_FUTURE'
+        )
+      }
       if (String(current.status) === 'LOST') {
         const [existing] = await rows(
           db,

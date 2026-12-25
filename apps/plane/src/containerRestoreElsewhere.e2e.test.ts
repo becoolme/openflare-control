@@ -30,6 +30,7 @@ import { createContainerMigrationDataMoveExecutors } from './containerMigrationD
 import { createContainerMigrationTargetExecutors } from './containerMigrationTarget.js'
 import { createContainerMigrationCutoverExecutors } from './containerMigrationCutover.js'
 import { secretContexts } from './secretContexts.js'
+import { databaseNow } from './testing/databaseNow.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -313,7 +314,7 @@ maybe('container restore elsewhere e2e', () => {
 
   async function declareSourceLost() {
     const declared = await call('POST', `/api/v1/cells/${source}/declare-lost`, {
-      expectLastPollBefore: new Date(Date.now() + 60_000).toISOString(),
+      expectLastPollBefore: await databaseNow(pool),
       reason: 'restore elsewhere test host loss',
     })
     expect(declared.status, JSON.stringify(declared.body)).toBe(200)

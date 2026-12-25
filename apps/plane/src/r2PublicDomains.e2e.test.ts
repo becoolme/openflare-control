@@ -21,6 +21,7 @@ import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
 import { publishCell } from './publish.js'
 import { r2PublicWorkerId, sweepLegacyR2PublicDomainClaims } from './admin/r2Public.js'
+import { databaseNow } from './testing/databaseNow.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -647,7 +648,7 @@ maybe('R2 public bucket domain ownership', () => {
     })
     expect(created.status, JSON.stringify(created.body)).toBe(201)
     const declared = await call('POST', `/api/v1/cells/${lostCell}/declare-lost`, {
-      expectLastPollBefore: new Date(Date.now() + 60_000).toISOString(),
+      expectLastPollBefore: await databaseNow(pool),
       reason: 'r2 public worker placement test',
     })
     expect(declared.status, JSON.stringify(declared.body)).toBe(200)

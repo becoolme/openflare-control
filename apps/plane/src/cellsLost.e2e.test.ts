@@ -15,6 +15,7 @@ import { createSecretsCipher } from './secretsCipher.js'
 import { secretContexts } from './secretContexts.js'
 import { testMetricsStore } from './metrics/testing.js'
 import { MemoryContainerUploadStore } from './containerUploadStore.js'
+import { databaseNow } from './testing/databaseNow.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -75,6 +76,17 @@ maybe('lost cells e2e', () => {
     return (await res.json()) as any
   }
 
+  function cellGet(path: string) {
+    return app.request(path, { headers: { authorization: `Bearer ${TOKEN}` } })
+  }
+
+  function internalTenantDataPaths() {
+    return [
+      `/api/internal/clusters/${cell}/of/r2-mounts/missing-mount?team=${team}`,
+      `/api/internal/clusters/${cell}/of/bundles/${'a'.repeat(64)}`,
+    ]
+  }
+
   beforeAll(async () => {
     pool = new Pool({ connectionString: url })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
@@ -130,6 +142,20 @@ maybe('lost cells e2e', () => {
     expect(row.rows[0].status).toBe('ACTIVE')
   })
 
+  it('refuses a freshness fence later than the control plane clock', async () => {
+    const refused = await call('POST', `/api/v1/cells/${cell}/declare-lost`, {
+      expectLastPollBefore: new Date(Date.now() + 10 * 60_000).toISOString(),
+      reason: 'fence from the future',
+    })
+    expect(refused.status, JSON.stringify(refused.body)).toBe(400)
+    expect(refused.body.error.code).toBe('OF_CELL_LOST_FENCE_IN_FUTURE')
+    const row = await pool.query(
+      'select status, lost_reason from plane_cells where cluster_id=$1',
+      [cell]
+    )
+    expect(row.rows[0]).toMatchObject({ status: 'ACTIVE', lost_reason: null })
+  })
+
   it('publishes an empty replacement, refuses new placements and clears loss on ACTIVE', async () => {
     const created = await call('POST', `/api/v1/cells/${cell}/teams/${team}/containers`, {
       name: containerName,
@@ -151,6 +177,12 @@ maybe('lost cells e2e', () => {
         ),
       ]
     )
+    // Baseline: the cell credential passes auth on the tenant-data routes
+    // (an unknown mount or digest is a plain 404, not a credential refusal).
+    for (const path of internalTenantDataPaths()) {
+      const res = await cellGet(path)
+      expect(res.status, path).toBe(404)
+    }
     const beforeInputs = await cellRenderInputs()
     expect(beforeInputs.tenants[team].secrets[`ctrsec:${containerId}:API_KEY`]).toBe(
       'lost-cell-secret-value'
@@ -183,6 +215,32 @@ maybe('lost cells e2e', () => {
     expect(lossPublication.envelope.payload.tenants ?? []).toEqual([])
     const lostInputs = await cellRenderInputs()
     expect(lostInputs.tenants).toEqual({})
+
+    // The LOST cell's credential still converges on the empty projection...
+    const lostDesired = await cellGet(`/api/internal/clusters/${cell}/of/desired`)
+    expect(lostDesired.status).toBe(200)
+    const lostEnvelope = (await lostDesired.json()) as any
+    expect(Number(lostEnvelope.revision)).toBe(declared.body.data.publicationRevision)
+    // The poll is still stamped, so a later declaration needs a fresh fence.
+    const stamped = await pool.query('select last_poll_at from plane_cells where cluster_id=$1', [
+      cell,
+    ])
+    expect(stamped.rows[0].last_poll_at.getTime()).toBeGreaterThan(
+      Date.parse('2026-02-03T04:05:06.000Z')
+    )
+    const lostAck = await app.request(`/api/internal/clusters/${cell}/of/desired/ack`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
+      body: JSON.stringify({}),
+    })
+    // Past auth: an empty ack is rejected as a payload, not as a lost cell.
+    expect(lostAck.status).toBe(400)
+    // ...but no longer reaches tenant secrets or data.
+    for (const path of internalTenantDataPaths()) {
+      const res = await cellGet(path)
+      expect(res.status, path).toBe(403)
+      expect(((await res.json()) as any).error.code, path).toBe('OF_CELL_LOST')
+    }
 
     for (const path of ['/api/v1/cells', `/api/v1/cells/${cell}`]) {
       const read = await call('GET', path)
@@ -249,6 +307,10 @@ maybe('lost cells e2e', () => {
     expect(Number(restoredPublication.revision)).toBe(active.body.data.publicationRevision)
     expect(restoredPublication.cause).toBe('CELL_STATUS_ACTIVE')
     expect(containerEntries(restoredPublication, containerId)).toHaveLength(1)
+    for (const path of internalTenantDataPaths()) {
+      const res = await cellGet(path)
+      expect(res.status, path).toBe(404)
+    }
     const activeInputs = await cellRenderInputs()
     expect(activeInputs.tenants[team].secrets[`ctrsec:${containerId}:API_KEY`]).toBe(
       'lost-cell-secret-value'
@@ -265,7 +327,7 @@ maybe('lost cells e2e', () => {
     // projection. Unlike ACTIVE, DRAINING keeps the last declaration metadata
     // as operator diagnosis while new placements remain refused.
     const relost = await call('POST', `/api/v1/cells/${cell}/declare-lost`, {
-      expectLastPollBefore: '2026-02-03T04:05:06.000Z',
+      expectLastPollBefore: await databaseNow(pool),
       reason: 'second destruction during reactivation test',
     })
     expect(relost.status, JSON.stringify(relost.body)).toBe(200)

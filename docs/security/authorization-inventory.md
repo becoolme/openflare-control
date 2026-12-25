@@ -1493,17 +1493,28 @@ the migration block in `authz.e2e.test.ts`.
 
 `POST /api/v1/cells/:cellId/declare-lost` is a cell administration mutation
 outside the team resource model: API keys need `cells:write`, member grants do
-not make it team-accessible, and worker tokens are not admitted. It is a
-critical step-up action (`cells.declare_lost`). The request must carry the
-operator's freshness fence
+not make it team-accessible, and worker tokens are not admitted. It is the
+critical step-up action `cells.declare_lost` in the destructive category
+(Recommended `grace`, like `cells.delete`); reactivating a LOST cell stays on
+`cells.status.set`. The request must carry the operator's freshness fence
 (`expectLastPollBefore`) and reason; a cell observed after that fence is
-refused with `409 OF_CELL_LOST_FRESHNESS_MISMATCH`. A successful declaration
+refused with `409 OF_CELL_LOST_FRESHNESS_MISMATCH`, and a fence later than the
+control plane clock (which would fence nothing) with
+`400 OF_CELL_LOST_FENCE_IN_FUTURE`. The fence is advisory: `last_poll_at` is
+throttled and best-effort, so passing it does not prove the cell is down, and
+the operator must confirm the loss out of band. A successful declaration
 is audit-recorded as `cell.declare_lost` with the actor, reason, freshness
 fence and publication revision, never secret material. While the cell is
 `LOST`, desired state is an empty complete replacement and the internal
-render-inputs projection is empty too, so the cell credential no longer
-receives decrypted workload secrets; setting the cell `ACTIVE` again republishes
-the real projection and restores that trusted-side channel.
+render-inputs projection is empty too. Every other cell-credential internal
+route (`/api/internal/clusters/:clusterId/of/*`: R2 mount credentials,
+bundles, assets, D1 ops and writer promotion, alarms, cell ops, volume
+backups and restores, artifacts, telemetry) refuses the cell token with
+`403 OF_CELL_LOST`; only `desired`, `desired/ack` and the empty `render-inputs`
+still answer, so the cell can converge on the empty projection. The cell
+credential therefore receives no decrypted workload secrets or tenant data;
+setting the cell `ACTIVE` again republishes the real projection and restores
+that trusted-side channel. Pinned by `cellsLost.e2e.test.ts`.
 
 `POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/restore-elsewhere`
 sits under the `containers` API-key resource like every other container

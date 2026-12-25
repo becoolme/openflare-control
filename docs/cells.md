@@ -87,7 +87,12 @@ trusted to run workloads, for example after host destruction or permanent loss
 of control. It is stronger than silence or draining: the next desired-state
 document is an empty complete replacement, new workload placement is refused,
 and the internal render-inputs projection stops carrying decrypted workload
-secrets to that cell credential. Existing control-plane rows are not deleted.
+secrets to that cell credential. The cell credential is refused with
+`403 OF_CELL_LOST` on every other internal cell route (R2 mount credentials,
+bundles, assets, D1 operations, alarms, cell operations, volume backups and
+restores, telemetry); only the desired-state poll, its acknowledgement and the
+empty render-inputs projection still answer, so a returning cell converges on
+the empty document. Existing control-plane rows are not deleted.
 
 Declare the cell through the API:
 
@@ -102,8 +107,16 @@ printf 'authorization: Bearer %s\n' "$PLANE_ADMIN_TOKEN" |
 `expectLastPollBefore` is the split-brain fence. If the cell authenticated a
 desired-state poll after that instant, the declaration is refused with
 `409 OF_CELL_LOST_FRESHNESS_MISMATCH`; choose a later fence only after deciding
-that the observed cell is still safe to abandon. The declaration is a critical
-step-up operation and is audited with the actor, reason and fence.
+that the observed cell is still safe to abandon. A fence later than the control
+plane clock (beyond a few seconds of clock skew) would accept every poll
+recorded so far and is refused with `400 OF_CELL_LOST_FENCE_IN_FUTURE`. The declaration is a critical step-up
+operation (Recommended policy: `grace`) and is audited with the actor, reason
+and fence.
+
+The fence is advisory, not proof of death: `lastPollAt` is throttled and
+best-effort (a poll that races a publish or fails to record is skipped), so a
+cell can be alive with an older stamp. Confirm the loss out of band — the host
+is destroyed, powered off or fenced at the network — before declaring it.
 
 Use the fence against the recorded poll time, not against the wall clock: the
 stored `lastPollAt` is a liveness stamp written at most once every few seconds,

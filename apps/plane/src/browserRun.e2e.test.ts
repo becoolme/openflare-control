@@ -21,6 +21,7 @@ import {
   MemoryBrowserRunArtifactStore,
 } from './browserRunArtifacts.js'
 import { secretContexts } from './secretContexts.js'
+import { databaseNow } from './testing/databaseNow.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -671,7 +672,7 @@ maybe('browser-run management API', () => {
       (await call('POST', '/api/v1/teams', { teamId: lostTeam, name: 'Lost BR' })).status
     ).toBe(201)
     const declared = await call('POST', `/api/v1/cells/${lostCell}/declare-lost`, {
-      expectLastPollBefore: new Date(Date.now() + 60_000).toISOString(),
+      expectLastPollBefore: await databaseNow(pool),
       reason: 'browser runner placement test',
     })
     expect(declared.status, JSON.stringify(declared.body)).toBe(200)

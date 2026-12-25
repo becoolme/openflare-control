@@ -37,7 +37,19 @@ type ErrorResponder = (c: Context, error: unknown) => Response
 // admin-only). A single global token would let any one cell's leaked
 // credential read every other cell's desired state — including every worker
 // secret via render-inputs. Unknown cells fail the same way as a bad token.
-async function auth(c: Context, deps: AppDeps): Promise<string> {
+//
+// A cell the operator declared LOST keeps a valid token (it may come back and
+// must converge on the empty loss projection), but that credential no longer
+// reaches tenant data or secrets: every route refuses it with OF_CELL_LOST
+// unless the route opts in with `allowLost`. Only the desired-state
+// convergence routes do (desired, desired/ack and render-inputs, whose
+// snapshot is empty for a LOST cell). The status is read after the token
+// comparison so an unauthenticated caller learns nothing about it.
+async function auth(
+  c: Context,
+  deps: AppDeps,
+  options: { allowLost?: boolean } = {}
+): Promise<string> {
   const header = c.req.header('authorization') ?? ''
   const got = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
   const cellId = c.req.param('clusterId')!
@@ -45,17 +57,31 @@ async function auth(c: Context, deps: AppDeps): Promise<string> {
     throw new OfControlError(401, 'Invalid cell controller token')
   }
   const { rows } = await deps.pool.query(
-    'select token_hash from plane_cell_tokens where cell_id=$1',
+    `select t.token_hash, c.status
+       from plane_cell_tokens t
+       left join plane_cells c on c.cell_id = t.cell_id
+      where t.cell_id=$1`,
     [cellId]
   )
-  const expected = (rows[0] as { token_hash?: string } | undefined)?.token_hash ?? ''
+  const row = rows[0] as { token_hash?: string; status?: string | null } | undefined
+  const expected = row?.token_hash ?? ''
   const a = Buffer.from(createHash('sha256').update(got).digest('hex'))
   const b = Buffer.from(expected)
   if (a.length !== b.length || !timingSafeEqual(a, b)) {
     throw new OfControlError(401, 'Invalid cell controller token')
   }
+  if (row?.status === 'LOST' && !options.allowLost) {
+    throw new OfControlError(
+      403,
+      'Cell has been declared lost; only desired-state convergence is served',
+      'OF_CELL_LOST'
+    )
+  }
   return cellId
 }
+
+/** Cell auth for the routes a LOST cell still needs to converge on its empty projection. */
+const authConverging = (c: Context, deps: AppDeps) => auth(c, deps, { allowLost: true })
 
 function desiredEntityTag(cellId: string, revision: string | number): string {
   return `"of-desired-${cellId}-${String(revision)}"`
@@ -222,7 +248,7 @@ export function registerInternalCellRoutes(
 
   app.get('/api/internal/clusters/:clusterId/of/desired', async (c) => {
     try {
-      const cellId = await auth(c, deps)
+      const cellId = await authConverging(c, deps)
       const ifNoneMatch = c.req.header('if-none-match')
       if (ifNoneMatch) {
         const latestRevision = await latestPublicationRevision(deps, cellId)
@@ -305,7 +331,7 @@ export function registerInternalCellRoutes(
 
   app.post('/api/internal/clusters/:clusterId/of/desired/ack', async (c) => {
     try {
-      const cellId = await auth(c, deps)
+      const cellId = await authConverging(c, deps)
       const parsed = ofDesiredAckSchema.safeParse(await readJson(c, MAX_BODY))
       if (!parsed.success) throw new OfControlError(400, 'Invalid ack payload')
       // The echoed cell id is untrusted; a mismatch is a cross-cell attempt.
@@ -370,7 +396,7 @@ export function registerInternalCellRoutes(
   const renderInputsCache = createRenderInputsCache()
   app.get('/api/internal/clusters/:clusterId/of/render-inputs', async (c) => {
     try {
-      const cellId = await auth(c, deps)
+      const cellId = await authConverging(c, deps)
       const snapshot = await loadRenderInputs(renderInputsCache, deps.pool, cellId, deps.secrets)
       if (ifNoneMatchMatches(c.req.header('if-none-match'), snapshot.etag)) {
         return c.body(null, 304, { ETag: snapshot.etag })

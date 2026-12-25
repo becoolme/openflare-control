@@ -562,7 +562,12 @@
     },
     {
       "code": "OF_CELL_LOST",
-      "meaning": "A cell has explicitly been declared lost; new placements are refused and its desired document is empty until it is activated again.",
+      "meaning": "A cell has explicitly been declared lost; new placements are refused, its desired document is empty, and its cell credential is refused on every internal route except desired-state convergence until it is activated again.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_CELL_LOST_FENCE_IN_FUTURE",
+      "meaning": "A cell loss declaration was refused because the operator-provided freshness fence is later than the control plane clock and would fence nothing.",
       "stability": "contract"
     },
     {

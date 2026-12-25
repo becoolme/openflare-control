@@ -633,12 +633,17 @@ export const workersContracts: Record<string, OperationContract> = {
     summary: 'Declare a cell lost and publish an empty desired document',
     description:
       'Explicit disaster declaration. `expectLastPollBefore` is the split-brain fence: the request is ' +
-      'refused while the cell has authenticated a desired-state poll after that instant. On success ' +
+      'refused (409 `OF_CELL_LOST_FRESHNESS_MISMATCH`) while the cell has authenticated a desired-state ' +
+      'poll after that instant, and a fence later than the control plane clock is refused (400 ' +
+      '`OF_CELL_LOST_FENCE_IN_FUTURE`). The fence is advisory: `last_poll_at` is throttled and ' +
+      'best-effort, so passing it does not prove the cell is down; the operator must confirm the loss ' +
+      'out of band. On success ' +
       'the cell becomes LOST, the operator principal and reason are recorded, and the same transaction ' +
       'publishes an empty complete replacement desired document. The mutation fails closed when ' +
       'publication signing is unavailable. A LOST cell receives no workloads or decrypted render-input ' +
-      'secrets. Setting the cell ACTIVE again clears the declaration, republishes its real projection ' +
-      'and restores render inputs.',
+      'secrets, and its cell credential is refused (403 `OF_CELL_LOST`) on every internal cell route ' +
+      'except the desired-state poll, its ack and the empty render inputs. Setting the cell ACTIVE ' +
+      'again clears the declaration, republishes its real projection and restores render inputs.',
     body: declareCellLostInput,
     response: z.looseObject({
       cellId: z.string(),
