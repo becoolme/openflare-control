@@ -126,7 +126,8 @@ all-in-one 只是把所有角色恰好放在了同一台机器上。以下机制
   绑定的 worker 在迁移报告中返回对应 blocker，仍不做自动搬状态。
 - cell 失联时的语义**不是**在别处重建副本：有状态 worker 盲重建等于数据分裂。
   v1 的行为是诚实地标 unavailable，等运维介入（这与自动调度无关，即使将来做
-  自动调度这条也不变）。
+  自动调度这条也不变）。运维确认主机丢失并显式宣告 `LOST` 后，无状态 worker
+  可以按 §5.2 显式迁移；有状态绑定仍然是 blocker。
 
 ### 5.1 排空 cell：用迁移 API 搬走无状态 worker
 
@@ -174,6 +175,28 @@ all-in-one 只是把所有角色恰好放在了同一台机器上。以下机制
    迁移完成后旧 cell 路径（`/cells/$CELL_A/...`）回答 404，后续请使用
    `/cells/$CELL_B/...`。
 6. 所有 worker 迁移或删除后，可删除空 cell 或把它重新置为 `ACTIVE`。
+
+### 5.2 源 cell 丢失后的迁移
+
+主机毁坏或永久失控不是普通排空：先在带外确认主机确实不可恢复，再用
+`POST /api/v1/cells/{cellId}/declare-lost`（或 Cells 页的「标记为丢失」）
+宣告 `LOST`。console 会要求输入原因并逐字输入 cell 名称；请求必须携带
+`expectLastPollBefore` 新鲜度防线，cell 在该时刻之后仍轮询过 desired state
+时控制面拒绝声明。`LOST` cell 不会成为目标，收到空的完整替换 desired
+文档，也不能再接受新 placement。
+
+对源 cell 已 `LOST` 的无状态 worker，仍使用上面的 transferability 检查和
+move API。迁移语义保持 make-before-break：目标 cell 先收到 overlap
+publication 并 ack；只有目标 ack 后才在同一个事务里切换
+`plane_workers.cluster_id`、写源 cell removal 和目标 cell cutover publication。
+状态机从不等待源 cell 的 removal ack——源已经丢失，这个 ack 可能永远不存在。
+迁移完成后路由与后续管理路径都指向目标 cell；如果丢失主机后来又上线，它
+仍只会收敛到空的 loss projection，直到运维明确 reactivate。
+
+`LOST` 不绕过状态亲和性：KV/D1/R2/queue/DO/Workflow/container/volume 等
+cell-local 绑定依旧让 transferability 失败。对有状态负载必须使用相应恢复
+流程（例如卷备份的 restore-elsewhere）或应用自有重建计划，不能把 move 当作
+数据复制机制。
 
 权限：查询报告/状态需要 API key 的 `workers:read`，发起迁移需要
 `workers:write`（没有按 cell 细分的 scope，同一 scope 覆盖源和目标 cell）。
@@ -421,7 +444,7 @@ review 中确认的现状大多**不需要改**，明确列出的少数触点：
 | compose/traefik      | `docker-compose.all-in-one.yml`                                     | wildcard 上游 `of-host:8080` → `cell-router:8791`；init-cell 自动注册本地 endpoint + 签发 write-once edge token（edge-secrets 卷）                                                                                                  |
 | 节点安装             | `scripts/install-node.sh` + `deploy/docker/node/docker-compose.yml` | 7 服务 cell 栈、状态 bind-mount 在 `$OPENFLARE_NODE_ROOT`、https 强制、ingress 只发布在朝向管理节点的接口上（通配绑定需显式 `--allow-wildcard-bind` opt-in 且端口防火墙限制到 trusted CIDR；`OF_BIND` 缺失时 compose 渲染直接失败） |
 | 管理侧 provisioning  | `scripts/enroll-node.sh`                                            | 建 cell + 注册 endpoint + 签 token + 读 enrollment-info，输出节点环境                                                                                                                                                               |
-| console              | `apps/console/app/pages/cells.vue`                                  | `/cells` 管理页：状态徽章、endpoint 编辑、drain/activate；worker 创建对话框对 draining cell 提前警告                                                                                                                                |
+| console              | `apps/console/app/pages/cells.vue`                                  | `/cells` 管理页：状态徽章、endpoint 编辑、drain/activate、输入 cell 名称确认的「标记为丢失」；worker 创建对话框对 draining cell 提前警告                                                                                            |
 
 ### 12.2 实现期发现的关键约束（设计稿未预见）
 
@@ -479,7 +502,10 @@ publication 被 enrolled cell 自己 ACK（APPLIED）；worker 经 cell-router �
 伪造/被轮转吊销/跨 cell 的 token 在拉取边界一律 401；轮转吊销后运行中的 cell
 拉不到新 desired（never ack）但继续服务最后快照（fail-closed）；cell 死亡后边缘
 快速 502（绝不 black-hole）、plane 侧 metrics 读路径回落到无报告状态；重启后
-**无需重新 enrollment** 即可回归。
+**无需重新 enrollment** 即可回归。随后同一 harness 再停机一次：过期
+freshness fence 被 409 拒绝、cell 被宣告 `LOST`、无状态 worker 在目标 cell
+ack 后无需源 cell ack 即完成迁移并经 edge 继续服务；仍处 `LOST` 的 cell 重启后
+只拉取/ACK 空的完整替换文档，明确 reactivate 后才重新参与 placement。
 
 **这一层不覆盖什么**（诚实边界，需要真机 drill 才能断言）：
 

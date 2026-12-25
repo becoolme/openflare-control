@@ -7143,6 +7143,20 @@ export const en = {
   'cellsPage.lostTitle':
     'Declared lost; desired state is an empty replacement and volume data is retained for evidence',
   'cellsPage.lostDeclared': 'declared {time} by {actor}',
+  'cellsPage.markLost': 'Mark as lost',
+  'cellsPage.markLostTitle': 'Declare cell {cell} lost?',
+  'cellsPage.markLostBody':
+    'Use this only after confirming the host is gone out of band. The cell receives an empty desired-state replacement, refuses new placements, and keeps volume data as evidence. Stateless Workers can then move to another cell without waiting for this cell.',
+  'cellsPage.markLostFenceKnown':
+    'Freshness fence: the newest desired-state poll recorded on this page, {fence}. The request is refused if the plane has a newer poll when you confirm.',
+  'cellsPage.markLostFenceNever':
+    'No desired-state poll has been recorded. The fence is the epoch, so any recorded poll means the request is refused when you confirm.',
+  'cellsPage.markLostReasonLabel': 'Reason for the loss',
+  'cellsPage.markLostReasonAria': 'Reason for declaring the cell lost',
+  'cellsPage.markLostConfirm': 'Declare lost',
+  'cellsPage.markLostWorking': 'Declaring…',
+  'cellsPage.markLostInputAria': 'Type the cell name to confirm declaring {cell} lost',
+  'cellsPage.toast.lost': '{cell} declared lost',
   'appVolumes.lostRestore.title': 'Restore on another cell',
   'appVolumes.lostRestore.body':
     'This cell is lost. The app can be recreated on another cell only from completed volume backups. Data written after the recovery point is lost.',

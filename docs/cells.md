@@ -104,6 +104,15 @@ printf 'authorization: Bearer %s\n' "$PLANE_ADMIN_TOKEN" |
     "$PLANE_URL/api/v1/cells/<cell id>/declare-lost"
 ```
 
+The Cells page exposes the same operation as **Mark as lost** for an
+`ACTIVE` or `DRAINING` cell once its desired-state polling has stopped (or was
+never observed). The dialog requires the operator to enter a reason
+and type the exact cell name. It uses the newest desired-state poll shown on
+the page as `expectLastPollBefore`; when no poll has been recorded it uses the
+epoch, so a cell that has polled at all cannot be declared through a stale
+console snapshot. A freshness refusal stays in the dialog instead of being
+retried automatically.
+
 `expectLastPollBefore` is the split-brain fence. If the cell authenticated a
 desired-state poll after that instant, the declaration is refused with
 `409 OF_CELL_LOST_FRESHNESS_MISMATCH`; choose a later fence only after deciding
@@ -127,6 +136,17 @@ live cell polls and stamps again within that window, so a refusal — or a
 visible newer `lastPollAt` — means the cell is not dead and must not be
 declared lost. Continued silence means the fence is honest and the declaration
 will pass.
+
+Stateless workers are evacuated with the normal
+[worker move API](management-api.md#worker-moves-between-cells); the source
+being `LOST` does not block admission. The target cell still receives and must
+acknowledge the overlap publication first. Once it does, the control plane
+moves placement and routing, writes source removal and target cutover in one
+transaction, and finishes the move without waiting for the lost source to ack.
+The lost source's publication is already the empty complete replacement, so a
+host that returns before deliberate reactivation cannot resume the moved
+worker from desired state. Workers with cell-local state remain blocked by the
+transferability report; do not blind-recreate them elsewhere.
 
 A volume-backed standalone container on the lost cell can then be restored
 from the container's Volumes page. The console shows the newest restorable
@@ -174,8 +194,10 @@ empty desired document until the operator deliberately reactivates it.
 
 Reactivate a cell only when it is back under operator control. Setting it
 `ACTIVE` clears the loss metadata and immediately republishes the real desired
-projection. Setting it `DRAINING` also republishes that projection but refuses
-new placement and keeps the last loss metadata as diagnosis. Containers whose
+projection; the deliberate clear is audited as `cell.clear_lost` with the
+principal, original loss reason and publication revision. Setting it `DRAINING`
+also republishes that projection but refuses new placement and keeps the last
+loss metadata as diagnosis. Containers whose
 restore already cut over remain stopped source shadows on the returned cell;
 they do not move back automatically.
 

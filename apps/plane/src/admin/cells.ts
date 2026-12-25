@@ -267,7 +267,8 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
     const updated = await withTransaction(deps, async (db) => {
       const [current] = await rows(
         db,
-        'select status from plane_cells where cell_id=$1 for update',
+        `select status, lost_reason, lost_declared_by, lost_declared_at
+           from plane_cells where cell_id=$1 for update`,
         [cell]
       )
       if (!current) return false
@@ -303,6 +304,27 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
             signing: deps.signing,
             cause: `CELL_STATUS_${body.status}`,
           })
+          if (body.status === 'ACTIVE') {
+            await recordAudit(
+              c,
+              {
+                action: 'cell.clear_lost',
+                resourceKind: 'cell',
+                resourceId: cell,
+                details: {
+                  reason: current.lost_reason == null ? null : s(current.lost_reason),
+                  lostDeclaredBy:
+                    current.lost_declared_by == null ? null : s(current.lost_declared_by),
+                  lostDeclaredAt:
+                    current.lost_declared_at instanceof Date
+                      ? current.lost_declared_at.toISOString()
+                      : iso(current.lost_declared_at),
+                  publicationRevision,
+                },
+              },
+              db
+            )
+          }
         }
       }
       return { publicationRevision }

@@ -142,6 +142,92 @@ describe('cells health and lifecycle display', () => {
   })
 })
 
+describe('cells mark as lost', () => {
+  it('does not offer the disaster action while the cell is still polling', async () => {
+    cellsData.value = { cells: [{ ...cell(), lastPollAt: new Date().toISOString() }] }
+    const wrapper = await mountCells()
+    expect(wrapper.findAll('button').some((button) => button.text() === 'Mark as lost')).toBe(false)
+  })
+
+  async function openLostDialog(wrapper: ReturnType<typeof mount>) {
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Mark as lost')!
+      .trigger('click')
+    await flushPromises()
+  }
+
+  it('requires a reason and the exact cell name before declaring loss', async () => {
+    cellsData.value = {
+      cells: [{ ...cell(), lastPollAt: '2026-12-02T03:04:05.000Z' }],
+    }
+    api.mockResolvedValue({})
+    const wrapper = await mountCells()
+    await openLostDialog(wrapper)
+
+    expect(wrapper.text()).toContain('Declare cell cell-1 lost?')
+    expect(wrapper.text()).toContain('2026-12-02T03:04:05.000Z')
+    const reason = wrapper.get('textarea')
+    const confirm = () =>
+      wrapper.findAll('.dlg-backdrop button').find((button) => button.text() === 'Declare lost')!
+    expect((confirm().element as HTMLButtonElement).disabled).toBe(true)
+    await reason.setValue('host destroyed')
+    expect((confirm().element as HTMLButtonElement).disabled).toBe(true)
+    const typed = wrapper.get('[data-confirm-name]')
+    await typed.setValue('wrong-cell')
+    expect((confirm().element as HTMLButtonElement).disabled).toBe(true)
+    await typed.setValue('cell-1')
+    expect((confirm().element as HTMLButtonElement).disabled).toBe(false)
+
+    await wrapper.get('.dlg-backdrop form').trigger('submit')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith('/api/v1/cells/cell-1/declare-lost', {
+      method: 'POST',
+      body: JSON.stringify({
+        expectLastPollBefore: '2026-12-02T03:04:05.000Z',
+        reason: 'host destroyed',
+      }),
+    })
+    expect(toastOk).toHaveBeenCalledWith('cell-1 declared lost')
+    expect(refreshCells).toHaveBeenCalled()
+    expect(refreshCellSelection).toHaveBeenCalled()
+  })
+
+  it('uses the epoch fence when no desired-state poll was recorded', async () => {
+    api.mockResolvedValue({})
+    const wrapper = await mountCells()
+    await openLostDialog(wrapper)
+    expect(wrapper.text()).toContain('No desired-state poll has been recorded')
+
+    await wrapper.get('textarea').setValue('never booted')
+    await wrapper.get('[data-confirm-name]').setValue('cell-1')
+    await wrapper.get('.dlg-backdrop form').trigger('submit')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith('/api/v1/cells/cell-1/declare-lost', {
+      method: 'POST',
+      body: JSON.stringify({
+        expectLastPollBefore: '1970-01-01T00:00:00.000Z',
+        reason: 'never booted',
+      }),
+    })
+  })
+
+  it('keeps the freshness refusal visible inside the dialog', async () => {
+    api.mockRejectedValue(new Error('Cell polled desired state after expectLastPollBefore'))
+    const wrapper = await mountCells()
+    await openLostDialog(wrapper)
+    await wrapper.get('textarea').setValue('host destroyed')
+    await wrapper.get('[data-confirm-name]').setValue('cell-1')
+    await wrapper.get('.dlg-backdrop form').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Cell polled desired state after expectLastPollBefore')
+    expect(wrapper.text()).toContain('Declare cell cell-1 lost?')
+    expect(toastErr).toHaveBeenCalled()
+    expect(refreshCells).not.toHaveBeenCalled()
+  })
+})
+
 it('shows a lost cell distinctly and reactivates it rather than draining it', async () => {
   cellsData.value = {
     cells: [

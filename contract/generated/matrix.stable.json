@@ -8964,7 +8964,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production strict zod schema declareCellLostInput in apps/plane/src/admin/cells.ts, imported by both the route and the OpenAPI registry. apps/plane/src/cellsLost.e2e.test.ts covers strict validation, the freshness fence, audit details, the empty desired publication and clearing the declaration by setting the cell ACTIVE.",
+          "evidence": "Production strict zod schema declareCellLostInput in apps/plane/src/admin/cells.ts, imported by both the route and the OpenAPI registry. apps/plane/src/cellsLost.e2e.test.ts covers strict validation, the freshness fence, declare/clear audit details, the empty desired publication and clearing the declaration by setting the cell ACTIVE.",
           "fields": [
             "expectLastPollBefore",
             "reason"
@@ -29940,7 +29940,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production strict zod schema workerMoveInput in apps/plane/src/admin/workerMoves.ts is shared by the handler and OpenAPI registry. apps/plane/src/workerMoves.e2e.test.ts covers dry-run planning with no writes, Idempotency-Key and client move-id reuse/conflict, make-before-break cutover, rejected/expired targets, unreachable sources, cron handoff, render inputs, placement history, meter attribution, audit details and API-key scopes; apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document.",
+          "evidence": "Production strict zod schema workerMoveInput in apps/plane/src/admin/workerMoves.ts is shared by the handler and OpenAPI registry. apps/plane/src/workerMoves.e2e.test.ts covers dry-run planning with no writes, Idempotency-Key and client move-id reuse/conflict, make-before-break cutover, rejected/expired targets, unreachable and declared-lost sources, cron handoff, render inputs, placement history, meter attribution, audit details and API-key scopes; apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document.",
           "fields": [
             "dryRun",
             "moveId",

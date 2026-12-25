@@ -322,6 +322,19 @@ maybe('lost cells e2e', () => {
       lostDeclaredBy: null,
       lostDeclaredAt: null,
     })
+    const clearAudit = await pool.query(
+      `select actor_kind, actor_id, details from plane_audit_events
+        where action='cell.clear_lost' and resource_id=$1 and outcome='success'`,
+      [cell]
+    )
+    expect(clearAudit.rows).toHaveLength(1)
+    expect(clearAudit.rows[0]).toMatchObject({ actor_kind: 'admin', actor_id: 'master' })
+    expect(clearAudit.rows[0].details).toMatchObject({
+      reason: 'cell destroyed by host loss',
+      lostDeclaredBy: 'admin:master',
+      publicationRevision: active.body.data.publicationRevision,
+    })
+    expect(clearAudit.rows[0].details.lostDeclaredAt).toEqual(expect.any(String))
 
     // Reactivating directly into DRAINING still republishes the real
     // projection. Unlike ACTIVE, DRAINING keeps the last declaration metadata

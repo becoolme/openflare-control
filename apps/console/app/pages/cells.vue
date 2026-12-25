@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ConfirmDeleteDialog from '~/components/ConfirmDeleteDialog.vue'
 import { formatDate } from '~/utils/format'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { useI18n } from '~/composables/useI18n'
@@ -217,6 +218,59 @@ async function submitEndpointsInner(cell: CellInfo) {
   }
 }
 
+/* ---------- declare lost ---------- */
+const NEVER_POLLED_FENCE = '1970-01-01T00:00:00.000Z'
+// Matches the operator procedure in docs/cells.md: watch a supposedly dead
+// cell for at least half a minute before declaring loss. This is only a
+// console affordance; the plane's freshness fence remains the enforcement.
+const POLL_QUIET_BEFORE_LOST_MS = 30_000
+const lostTarget = ref<CellInfo | null>(null)
+const lostDialog = ref(false)
+const lostReason = ref('')
+const lostError = ref<string | null>(null)
+const lostFence = computed(() => lostTarget.value?.lastPollAt ?? NEVER_POLLED_FENCE)
+
+function stoppedPolling(cell: CellInfo) {
+  if (!cell.lastPollAt) return true
+  const polledAt = Date.parse(cell.lastPollAt)
+  if (!Number.isFinite(polledAt)) return true
+  return Date.now() - polledAt >= POLL_QUIET_BEFORE_LOST_MS
+}
+function lifecycleCanBeLost(cell: CellInfo) {
+  return (cell.status === 'ACTIVE' || cell.status === 'DRAINING') && stoppedPolling(cell)
+}
+function askMarkLost(cell: CellInfo) {
+  lostTarget.value = cell
+  lostReason.value = ''
+  lostError.value = null
+  lostDialog.value = true
+}
+function closeMarkLost() {
+  if (!action.pending.value) lostDialog.value = false
+}
+async function submitMarkLost() {
+  const cell = lostTarget.value
+  if (!cell) return
+  const reason = lostReason.value.trim()
+  if (!reason) return
+  lostError.value = null
+  const done = await action.run(
+    () =>
+      consoleApi(`/api/v1/cells/${encodeURIComponent(cell.cellId)}/declare-lost`, {
+        method: 'POST',
+        body: JSON.stringify({ expectLastPollBefore: lostFence.value, reason }),
+      }),
+    { success: t('cellsPage.toast.lost', { cell: cell.cellId }) }
+  )
+  if (done !== undefined) {
+    lostDialog.value = false
+    await refresh()
+    await refreshCellSelection()
+  } else {
+    lostError.value = action.error.value
+  }
+}
+
 /* ---------- drain / activate ---------- */
 const drainTarget = ref<CellInfo | null>(null)
 const drainDialog = ref(false)
@@ -404,6 +458,14 @@ async function submitUpgrade() {
               <UiButton variant="secondary" size="sm" @click="askToggleDrain(cell)">{{
                 lifecycleActivation(cell) ? t('cellsPage.activate') : t('cellsPage.drain')
               }}</UiButton>
+              <UiButton
+                v-if="lifecycleCanBeLost(cell)"
+                variant="danger"
+                size="sm"
+                :disabled="action.pending.value"
+                @click="askMarkLost(cell)"
+                >{{ t('cellsPage.markLost') }}</UiButton
+              >
             </div></td>
           </tr>
         </tbody>
@@ -467,6 +529,40 @@ async function submitUpgrade() {
             </div>
           </form>
     </UiDialog>
+
+    <ConfirmDeleteDialog
+      :open="lostDialog"
+      :name="lostTarget?.cellId ?? ''"
+      :title="t('cellsPage.markLostTitle', { cell: lostTarget?.cellId ?? '' })"
+      :body="t('cellsPage.markLostBody')"
+      :confirm-label="t('cellsPage.markLostConfirm')"
+      :deleting-label="t('cellsPage.markLostWorking')"
+      :pending="action.pending.value"
+      :error="lostError"
+      :confirm-disabled="lostReason.trim().length === 0"
+      :input-aria-label="t('cellsPage.markLostInputAria', { cell: lostTarget?.cellId ?? '' })"
+      width="500px"
+      @close="closeMarkLost"
+      @confirm="submitMarkLost"
+    >
+      <p v-if="lostTarget?.lastPollAt" class="muted" style="font-size: 12.5px; margin: 0">
+        {{ t('cellsPage.markLostFenceKnown', { fence: lostTarget.lastPollAt }) }}
+      </p>
+      <p v-else class="muted" style="font-size: 12.5px; margin: 0">
+        {{ t('cellsPage.markLostFenceNever') }}
+      </p>
+      <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
+        <span>{{ t('cellsPage.markLostReasonLabel') }}</span>
+        <textarea
+          v-model="lostReason"
+          class="inp"
+          rows="3"
+          maxlength="1024"
+          :disabled="action.pending.value"
+          :aria-label="t('cellsPage.markLostReasonAria')"
+        />
+      </label>
+    </ConfirmDeleteDialog>
 
     <UiDialog :open="drainDialog" width="420px" alert :static="action.pending.value" @close="closeDrain">
       <div class="dlg-h">

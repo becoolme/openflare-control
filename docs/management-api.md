@@ -867,6 +867,7 @@ The approval is only as live as the principal that granted it. A code approved t
 | PUT    | `/api/v1/cells/{cellId}/endpoint`      | `{endpoints: ["host:port", ...]}` edge-registry write (1-8 validated entries, bracketed IPv6 allowed)                                                      |
 | DELETE | `/api/v1/cells/{cellId}/endpoint`      | remove the cell from the edge registry                                                                                                                     |
 | PUT    | `/api/v1/cells/{cellId}/status`        | `{status: "ACTIVE" \| "DRAINING"}` — DRAINING refuses new worker placement (409 `OF_CELL_DRAINING`)                                                        |
+| POST   | `/api/v1/cells/{cellId}/declare-lost`  | `{expectLastPollBefore, reason}` declare disaster loss; audited, freshness-fenced and critical step-up                                                     |
 | POST   | `/api/v1/cells/{cellId}/upgrade`       | `{version}` node upgrade (needs `cells:write`, audited; 409 unless the plane runs that version, the cell reports `nodeUpdater`, and no upgrade is pending) |
 | GET    | `/api/v1/cells/{cellId}/render-inputs` | vars/secret values for the cell (management view)                                                                                                          |
 | DELETE | `/api/v1/cells/{cellId}`               | delete the cell and all cell-scoped rows                                                                                                                   |
@@ -891,6 +892,18 @@ state poll (`GET /api/internal/clusters/{cellId}/of/desired`, counting both
 `200` and `304` responses), or `null` before the first poll. Polls update the
 stored timestamp at most once every 5 seconds, so the value can lag the latest
 poll by up to that interval.
+
+`POST /api/v1/cells/{cellId}/declare-lost` is the disaster declaration used
+when the host must no longer be trusted. `expectLastPollBefore` is the
+operator's freshness fence: a recorded desired-state poll after it refuses the
+mutation with `409 OF_CELL_LOST_FRESHNESS_MISMATCH`, and a fence later than the
+control-plane clock is refused with `400 OF_CELL_LOST_FENCE_IN_FUTURE`. A lost
+cell refuses new placements, receives an empty complete desired-state
+replacement, and retains `lostReason`, `lostDeclaredBy` and `lostDeclaredAt` in
+cell reads. Setting the cell `ACTIVE` again clears those fields and republishes
+the real projection; both the declaration and that deliberate clear are audited
+with the principal and reason. See [Cell operations](cells.md#declare-a-cell-lost-and-restore-containers-elsewhere)
+for the required out-of-band loss confirmation procedure.
 
 They also include telemetry liveness: `lastHeartbeatAt` is the sample time of
 the newest periodic cell report ingested into plane metrics (`null` before the
@@ -1171,6 +1184,14 @@ Cutover is **make-before-break**:
    and its removal publication takes effect when the source next polls.
    Concurrent edits while the move is pending trigger a fresh target
    publication and re-wait for `APPLIED` before cutover.
+
+When the source cell is `LOST`, the source publication is the empty complete
+replacement produced by the loss projection. Source removal and target cutover
+are still written in the same transaction as the placement flip, and the state
+machine never waits for a source acknowledgement: only the target overlap
+`APPLIED` acknowledgement gates `DONE`. This is the evacuation path for a
+stateless Worker whose source host is gone; moves from an active or draining
+source use the same make-before-break ordering.
 
 After cutover the old cell path `/api/v1/cells/{sourceCellId}/...` answers `404`
 (the Worker moved); clients should follow `GET /api/v1/worker-moves/{moveId}`
