@@ -576,6 +576,11 @@
       "stability": "contract"
     },
     {
+      "code": "OF_CELL_LOST_REACTIVATION_REQUIRED",
+      "meaning": "A cell that has been declared lost cannot move directly to DRAINING, because that would republish its real desired document to an untrusted machine; set it ACTIVE only after it is back under operator control.",
+      "stability": "contract"
+    },
+    {
       "code": "OF_CELL_MISMATCH",
       "meaning": "",
       "stability": "undecided",

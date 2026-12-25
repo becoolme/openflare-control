@@ -267,11 +267,18 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
     const updated = await withTransaction(deps, async (db) => {
       const [current] = await rows(
         db,
-        'select status from plane_cells where cell_id=$1 for update',
+        'select status, lost_reason, lost_declared_by, lost_declared_at from plane_cells where cell_id=$1 for update',
         [cell]
       )
       if (!current) return false
       const previousStatus = String(current.status)
+      if (previousStatus === 'LOST' && body.status !== 'ACTIVE') {
+        throw new OfControlError(
+          409,
+          'A lost cell cannot be drained; set it ACTIVE only when it is back under operator control',
+          'OF_CELL_LOST_REACTIVATION_REQUIRED'
+        )
+      }
       let publicationRevision: number | null = null
       if (previousStatus !== body.status) {
         await db.query(
@@ -303,6 +310,24 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
             signing: deps.signing,
             cause: `CELL_STATUS_${body.status}`,
           })
+          await recordAudit(
+            c,
+            {
+              action: 'cell.status.set',
+              resourceKind: 'cell',
+              resourceId: cell,
+              details: {
+                status: body.status,
+                previousStatus,
+                reason: current.lost_reason == null ? null : s(current.lost_reason),
+                lostDeclaredBy:
+                  current.lost_declared_by == null ? null : s(current.lost_declared_by),
+                lostDeclaredAt: iso(current.lost_declared_at),
+                publicationRevision,
+              },
+            },
+            db
+          )
         }
       }
       return { publicationRevision }
@@ -334,12 +359,18 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
     const result = await withTransaction(deps, async (db) => {
       const [current] = await rows(
         db,
-        'select status, last_poll_at, now() as db_now from plane_cells where cell_id=$1 for update',
-        [cell]
+        `select status,
+            coalesce(
+              date_trunc('milliseconds', last_poll_at) > date_trunc('milliseconds', $2::timestamptz),
+              false
+            ) as poll_after_fence,
+            date_trunc('milliseconds', $2::timestamptz) >
+              now() + (($3::double precision) / 1000.0) * interval '1 second' as fence_in_future
+          from plane_cells where cell_id=$1 for update`,
+        [cell, body.expectLastPollBefore, CELL_LOST_FENCE_FUTURE_SKEW_MS]
       )
       if (!current) return null
-      const dbNow = current.db_now instanceof Date ? current.db_now : new Date()
-      if (expected.getTime() > dbNow.getTime() + CELL_LOST_FENCE_FUTURE_SKEW_MS) {
+      if (current.fence_in_future === true) {
         throw new OfControlError(
           400,
           'expectLastPollBefore is later than the control plane clock; pass the last_poll_at you observed',
@@ -354,8 +385,7 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
         )
         return { alreadyLost: true, row: existing, publicationRevision: null }
       }
-      const lastPollAt = current.last_poll_at instanceof Date ? current.last_poll_at : null
-      if (lastPollAt && lastPollAt.getTime() > expected.getTime()) {
+      if (current.poll_after_fence === true) {
         throw new OfControlError(
           409,
           'Cell polled desired state after expectLastPollBefore; refuse to declare it lost',

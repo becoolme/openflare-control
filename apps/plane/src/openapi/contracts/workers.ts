@@ -622,7 +622,7 @@ export const workersContracts: Record<string, OperationContract> = {
   'PUT /api/v1/cells/:cellId/status': {
     summary: 'Set the placement lifecycle status of a cell',
     description:
-      '`DRAINING` refuses new Worker placement while existing workers keep publishing; evacuation is an operator workflow rather than automatic migration.',
+      '`DRAINING` refuses new Worker placement while existing workers keep publishing; evacuation is an operator workflow rather than automatic migration. A LOST cell cannot move directly to DRAINING (409 `OF_CELL_LOST_REACTIVATION_REQUIRED`); only ACTIVE reactivates it after operator control is restored.',
     body: cellStatusInput,
     response: z.looseObject({
       cellId: z.string(),
@@ -636,7 +636,8 @@ export const workersContracts: Record<string, OperationContract> = {
       'Explicit disaster declaration. `expectLastPollBefore` is the split-brain fence: the request is ' +
       'refused (409 `OF_CELL_LOST_FRESHNESS_MISMATCH`) while the cell has authenticated a desired-state ' +
       'poll after that instant, and a fence later than the control plane clock is refused (400 ' +
-      '`OF_CELL_LOST_FENCE_IN_FUTURE`). The fence is advisory: `last_poll_at` is throttled and ' +
+      '`OF_CELL_LOST_FENCE_IN_FUTURE`). The comparison uses the millisecond precision exposed by the ' +
+      'cells API, so the exact `lastPollAt` value read back can be reused as an equality fence. The fence is advisory: `last_poll_at` is throttled and ' +
       'best-effort, so passing it does not prove the cell is down; the operator must confirm the loss ' +
       'out of band. On success ' +
       'the cell becomes LOST, the operator principal and reason are recorded, and the same transaction ' +
@@ -644,7 +645,9 @@ export const workersContracts: Record<string, OperationContract> = {
       'publication signing is unavailable. A LOST cell receives no workloads or decrypted render-input ' +
       'secrets, and its cell credential is refused (403 `OF_CELL_LOST`) on every internal cell route ' +
       'except the desired-state poll, its ack and the empty render inputs. Setting the cell ACTIVE ' +
-      'again clears the declaration, republishes its real projection and restores render inputs.',
+      'again clears the declaration, republishes its real projection and restores render inputs; ' +
+      'moving a lost cell directly to DRAINING is refused because that projection must not return ' +
+      'to an untrusted machine.',
     body: declareCellLostInput,
     response: z.looseObject({
       cellId: z.string(),

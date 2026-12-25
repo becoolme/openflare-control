@@ -6784,6 +6784,20 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'cellsPage.status.lost': '丢失',
   'cellsPage.lostTitle': '已声明丢失；期望状态为空替换文档，卷数据会保留作为证据',
   'cellsPage.lostDeclared': '由 {actor} 于 {time} 声明',
+  'cellsPage.markLost': '标记为丢失',
+  'cellsPage.markLostTitle': '将 {cell} 标记为丢失？',
+  'cellsPage.markLostBody':
+    '只有在机器永久丢失或不再可信时才应声明。平面会立即发布空期望文档、拒绝新放置，并停止向该单元凭据发送工作负载密钥。之后重新启用它是一个明确的运维决定。',
+  'cellsPage.markLostLastPoll':
+    '最近一次记录的期望状态轮询：{time}。这个精确时间会用作新鲜度围栏。',
+  'cellsPage.markLostNeverPolled': '尚未记录到此单元的期望状态轮询。',
+  'cellsPage.markLostReason': '原因（记录在审计日志中）',
+  'cellsPage.markLostReasonPlaceholder': '例如：主机已销毁并更换',
+  'cellsPage.markLostConfirmLabel': '输入 {cell} 以确认',
+  'cellsPage.markLostConfirmAria': '输入单元名称以确认声明其丢失',
+  'cellsPage.markLostStarting': '正在声明…',
+  'cellsPage.markLostSubmit': '声明丢失',
+  'cellsPage.toast.lost': '已声明 {cell} 丢失',
   'appVolumes.lostRestore.title': '在另一个单元上恢复',
   'appVolumes.lostRestore.body':
     '此单元已丢失。应用只能通过已完成的卷备份在另一个单元上重建。恢复点之后写入的数据会丢失。',

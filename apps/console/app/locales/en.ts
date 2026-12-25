@@ -7143,6 +7143,20 @@ export const en = {
   'cellsPage.lostTitle':
     'Declared lost; desired state is an empty replacement and volume data is retained for evidence',
   'cellsPage.lostDeclared': 'declared {time} by {actor}',
+  'cellsPage.markLost': 'Mark as lost',
+  'cellsPage.markLostTitle': 'Mark {cell} as lost?',
+  'cellsPage.markLostBody':
+    'Declare this only when the machine is permanently gone or untrusted. The plane immediately publishes an empty desired document, refuses new placements, and stops sending workload secrets to the cell credential. Reactivating it later is a deliberate operator decision.',
+  'cellsPage.markLostLastPoll':
+    'Last recorded desired-state poll: {time}. This exact time is used as the freshness fence.',
+  'cellsPage.markLostNeverPolled': 'No desired-state poll has been recorded for this cell.',
+  'cellsPage.markLostReason': 'Reason (recorded in the audit log)',
+  'cellsPage.markLostReasonPlaceholder': 'for example: host destroyed and replaced',
+  'cellsPage.markLostConfirmLabel': 'Type {cell} to confirm',
+  'cellsPage.markLostConfirmAria': 'Type the cell name to confirm declaring it lost',
+  'cellsPage.markLostStarting': 'Declaring…',
+  'cellsPage.markLostSubmit': 'Declare lost',
+  'cellsPage.toast.lost': '{cell} declared lost',
   'appVolumes.lostRestore.title': 'Restore on another cell',
   'appVolumes.lostRestore.body':
     'This cell is lost. The app can be recreated on another cell only from completed volume backups. Data written after the recovery point is lost.',

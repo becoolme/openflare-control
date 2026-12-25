@@ -22,6 +22,7 @@ import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
 import { sweepStuckJobs } from './jobSweeper.js'
 import { workerEnvRef } from './workerEnvRefs.js'
+import { databaseNow } from './testing/databaseNow.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -68,6 +69,7 @@ maybe('worker moves between cells e2e', () => {
   const cellB = `wm-b-${suffix}`
   const cellDraining = `wm-c-${suffix}`
   const cellMissingCaps = `wm-d-${suffix}`
+  const cellLost = `wm-lost-${suffix}`
   const auth = { authorization: `Bearer ${TOKEN}` }
   const json = { ...auth, 'content-type': 'application/json' }
 
@@ -271,6 +273,7 @@ maybe('worker moves between cells e2e', () => {
     await provisionCell(cellDraining, ALL_CAPS, 'DRAINING')
     // Deliberately missing cron/assets; used for target capability checks.
     await provisionCell(cellMissingCaps, { assets: true })
+    await provisionCell(cellLost, ALL_CAPS)
     await pool.query(
       `insert into plane_edge_tokens (token_hash) values ($1) on conflict do nothing`,
       [sha256(EDGE_TOKEN)]
@@ -829,6 +832,64 @@ maybe('worker moves between cells e2e', () => {
       (await pool.query('select cluster_id from plane_workers where id=$1', [workerId])).rows[0]
         .cluster_id
     ).toBe(cellB)
+  })
+
+  it('moves a stateless worker from a lost source once the target acknowledges', async () => {
+    const name = 'lost-source'
+    const workerId = await createWorker(cellLost, name)
+    const hostname = `lost-source-${suffix}.example.test`
+    await addVerifiedHostname(cellLost, name, hostname)
+    await deployWorker(cellLost, name)
+    const sourcePath = `/api/v1/cells/${cellLost}/teams/${team}/workers/${name}`
+    expect(await routeIndexCell(hostname)).toBe(cellLost)
+
+    const declared = await call('POST', `/api/v1/cells/${cellLost}/declare-lost`, {
+      expectLastPollBefore: await databaseNow(pool),
+      reason: 'source host destroyed during worker move test',
+    })
+    expect(declared.status, JSON.stringify(declared.body)).toBe(200)
+
+    const started = await call('POST', `${sourcePath}/move`, { targetCellId: cellB })
+    expect(started.status, JSON.stringify(started.body)).toBe(200)
+    expect(started.body.data).toMatchObject({
+      state: 'PENDING',
+      sourceCellId: cellLost,
+      targetCellId: cellB,
+    })
+    const moveId = started.body.data.moveId as string
+    const targetOverlap = await latestPublication(cellB)
+    expect(targetOverlap.cause).toBe(`WORKER_MOVE_TARGET:${moveId}`)
+    expect(desiredWorkerFromEnvelope(targetOverlap.envelope, workerId)).not.toBeNull()
+
+    await ackPublication(cellB, targetOverlap, 'APPLIED')
+    const done = await call('GET', `/api/v1/worker-moves/${moveId}`)
+    expect(done.status, JSON.stringify(done.body)).toBe(200)
+    expect(done.body.data).toEqual({
+      moveId,
+      state: 'DONE',
+      sourceCellId: cellLost,
+      targetCellId: cellB,
+      reason: null,
+    })
+
+    expect(
+      (await pool.query('select cluster_id from plane_workers where id=$1', [workerId])).rows[0]
+        .cluster_id
+    ).toBe(cellB)
+    expect(await routeIndexCell(hostname)).toBe(cellB)
+    expect((await call('GET', sourcePath)).status).toBe(404)
+    expect((await call('GET', `/api/v1/cells/${cellB}/teams/${team}/workers/${name}`)).status).toBe(
+      200
+    )
+
+    // The dead source never acknowledges anything. Its publication is still
+    // the empty LOST replacement, so a returning machine converges to nothing
+    // instead of restarting the moved worker.
+    const sourceLatest = await latestPublication(cellLost)
+    expect(sourceLatest.cause).toBe(`WORKER_MOVE_SOURCE:${moveId}`)
+    expect(sourceLatest.ack_status).toBe('PENDING')
+    expect(sourceLatest.envelope.payload.tenants ?? []).toEqual([])
+    expect(desiredWorkerFromEnvelope(sourceLatest.envelope, workerId)).toBeNull()
   })
 
   it('enforces workers API-key scopes on move endpoints', async () => {

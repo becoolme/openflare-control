@@ -1512,9 +1512,12 @@ bundles, assets, D1 ops and writer promotion, alarms, cell ops, volume
 backups and restores, artifacts, telemetry) refuses the cell token with
 `403 OF_CELL_LOST`; only `desired`, `desired/ack` and the empty `render-inputs`
 still answer, so the cell can converge on the empty projection. The cell
-credential therefore receives no decrypted workload secrets or tenant data;
-setting the cell `ACTIVE` again republishes the real projection and restores
-that trusted-side channel. Pinned by `cellsLost.e2e.test.ts`.
+credential therefore receives no decrypted workload secrets or tenant data.
+Setting the cell `ACTIVE` again is the only exit from `LOST`; it republishes
+the real projection, restores that trusted-side channel and is audit-recorded
+as `cell.status.set` with the prior declaration reason, declaring actor and
+declaration time. Moving it directly to `DRAINING` is refused with
+`409 OF_CELL_LOST_REACTIVATION_REQUIRED`. Pinned by `cellsLost.e2e.test.ts`.
 
 `POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/restore-elsewhere`
 sits under the `containers` API-key resource like every other container

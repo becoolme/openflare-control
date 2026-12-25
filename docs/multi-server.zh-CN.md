@@ -397,6 +397,31 @@ review 中确认的现状大多**不需要改**，明确列出的少数触点：
 | 有状态服务     | 禁止多机部署       | 手动选机           | placement constraints 钉死                 | 放置粘性 + 显式重建              |
 | 跨节点加密     | SSH/私网           | SSH/私网           | 官方建议私网或 WireGuard/Tailscale         | 同（§4）                         |
 
+### 5.2 源 cell 丢失：声明 LOST 后搬走无状态 worker
+
+机器销毁或永久失控时，不要使用普通的 DRAINING 流程等待源 cell 配合。先确认
+机器确实不可恢复，再在 Cells 页面选择 **标记为丢失**（或调用
+`POST /api/v1/cells/{cellId}/declare-lost`）。声明必须带
+`expectLastPollBefore` 新鲜度围栏与原因；若该 cell 在围栏之后仍成功轮询，
+plane 会拒绝声明，避免把仍活跃机器上的负载误判成可遗弃副本。控制台只对
+已经停止轮询的 cell 提供该动作，并要求输入完整 cell id 确认。
+
+`LOST` cell 的 signed desired document 立即变成空完整替换文档，新 worker 与
+系统负载放置都会被拒绝，render-inputs 也不再向该 cell 凭据投解密后的机密。
+如果机器稍后重新连上但尚未被运维重新启用，它只会收敛到空文档并停止所有
+工作负载。
+
+此后可以按 5.1 的同一个 worker move API 搬迁无状态 worker。目标 cell ack
+overlap publication 后，plane 在同一事务中完成路由与 worker 归属切换、发布
+源 cell 移除 revision、发布目标 cell cron 恢复 revision，并把 move 标为
+`DONE`；不会等待已经丢失的源 cell ack。对 LOST 源而言“移除 revision”本身
+就是空投影，因此源机器一旦回来也不会重新启动已经搬走的副本。
+
+重新启用必须由运维明确执行 `{"status":"ACTIVE"}`。该操作清除丢失元数据、
+重新发布真实投影，并把原声明原因、操作者和时间写进审计详情。禁止从
+`LOST` 直接改成 `DRAINING`（`409 OF_CELL_LOST_REACTIVATION_REQUIRED`），
+因为那会在机器尚未重新受控前把真实投影发回去。
+
 两点值得记录的反直觉事实：
 
 - **「按资源自动选服务器」超越了这两家的实际能力**——Coolify/Dokploy remote
@@ -413,7 +438,7 @@ review 中确认的现状大多**不需要改**，明确列出的少数触点：
 
 | 组件                 | 位置                                                                | 说明                                                                                                                                                                                                                                |
 | -------------------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| cell 注册表/生命周期 | `apps/plane/src/admin/cells.ts`                                     | `PUT/DELETE /api/v1/cells/:id/endpoint`（严格校验 host:port、IPv6 方括号、去重、1-8 个）；`PUT /api/v1/cells/:id/status`（ACTIVE/DRAINING）                                                                                         |
+| cell 注册表/生命周期 | `apps/plane/src/admin/cells.ts`                                     | `PUT/DELETE /api/v1/cells/:id/endpoint`（严格校验 host:port、IPv6 方括号、去重、1-8 个）；`PUT /api/v1/cells/:id/status`（ACTIVE/DRAINING；LOST 只能经 ACTIVE 重新启用）；`POST /api/v1/cells/:id/declare-lost`                     |
 | edge token 管理      | `apps/plane/src/admin/edge.ts`                                      | `POST/GET/DELETE /api/v1/edge/tokens`，hash-only 存储，明文仅签发时返回一次                                                                                                                                                         |
 | route index          | `apps/plane/src/routes.ts`                                          | `GET /api/internal/edge/route-index`，edge token 鉴权（sha256 查库，无比较 oracle）；version 为内容 sha256 前 32 hex，不变可跳过；ETag 由每表计数器与数据库 epoch 组成，恢复后不会重复旧值                                          |
 | enrollment discovery | `GET /api/v1/enrollment-info`                                       | 返回签名公钥+keyId（设计稿未列出，实现时发现节点自举必需）                                                                                                                                                                          |
@@ -421,7 +446,7 @@ review 中确认的现状大多**不需要改**，明确列出的少数触点：
 | compose/traefik      | `docker-compose.all-in-one.yml`                                     | wildcard 上游 `of-host:8080` → `cell-router:8791`；init-cell 自动注册本地 endpoint + 签发 write-once edge token（edge-secrets 卷）                                                                                                  |
 | 节点安装             | `scripts/install-node.sh` + `deploy/docker/node/docker-compose.yml` | 7 服务 cell 栈、状态 bind-mount 在 `$OPENFLARE_NODE_ROOT`、https 强制、ingress 只发布在朝向管理节点的接口上（通配绑定需显式 `--allow-wildcard-bind` opt-in 且端口防火墙限制到 trusted CIDR；`OF_BIND` 缺失时 compose 渲染直接失败） |
 | 管理侧 provisioning  | `scripts/enroll-node.sh`                                            | 建 cell + 注册 endpoint + 签 token + 读 enrollment-info，输出节点环境                                                                                                                                                               |
-| console              | `apps/console/app/pages/cells.vue`                                  | `/cells` 管理页：状态徽章、endpoint 编辑、drain/activate；worker 创建对话框对 draining cell 提前警告                                                                                                                                |
+| console              | `apps/console/app/pages/cells.vue`                                  | `/cells` 管理页：状态徽章、endpoint 编辑、drain/activate、停止轮询 cell 的 typed-confirmation“标记为丢失”；worker 创建对话框对 draining cell 提前警告                                                                               |
 
 ### 12.2 实现期发现的关键约束（设计稿未预见）
 

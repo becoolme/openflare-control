@@ -80,7 +80,7 @@ secret files under the node state root (default `/var/lib/openflare-node`);
 rerunning enrollment mints a new token, so update the node with the complete
 new export set in that case.
 
-## Declare a cell lost and restore containers elsewhere
+## Declare a cell lost and recover workloads elsewhere
 
 Use `LOST` only when the operator has decided that the cell must no longer be
 trusted to run workloads, for example after host destruction or permanent loss
@@ -94,7 +94,10 @@ restores, telemetry); only the desired-state poll, its acknowledgement and the
 empty render-inputs projection still answer, so a returning cell converges on
 the empty document. Existing control-plane rows are not deleted.
 
-Declare the cell through the API:
+Declare the cell from the Cells page with **Mark as lost**, or through the
+API. The console action appears only after the cell has stopped polling, shows
+the recorded poll time used as the fence, and requires the operator to type the
+cell id. The API form is:
 
 ```sh
 printf 'authorization: Bearer %s\n' "$PLANE_ADMIN_TOKEN" |
@@ -109,8 +112,10 @@ desired-state poll after that instant, the declaration is refused with
 `409 OF_CELL_LOST_FRESHNESS_MISMATCH`; choose a later fence only after deciding
 that the observed cell is still safe to abandon. A fence later than the control
 plane clock (beyond a few seconds of clock skew) would accept every poll
-recorded so far and is refused with `400 OF_CELL_LOST_FENCE_IN_FUTURE`. The declaration is a critical step-up
-operation (Recommended policy: `grace`) and is audited with the actor, reason
+recorded so far and is refused with `400 OF_CELL_LOST_FENCE_IN_FUTURE`. The
+freshness comparison uses the millisecond precision exposed in the cells API,
+so the exact `lastPollAt` value read back can be reused as an equality fence.
+The declaration is a critical step-up operation (Recommended policy: `grace`) and is audited with the actor, reason
 and fence.
 
 The fence is advisory, not proof of death: `lastPollAt` is throttled and
@@ -127,6 +132,15 @@ live cell polls and stamps again within that window, so a refusal — or a
 visible newer `lastPollAt` — means the cell is not dead and must not be
 declared lost. Continued silence means the fence is honest and the declaration
 will pass.
+
+A stateless worker on the lost cell can be moved with the normal
+[worker move API](management-api.md#worker-moves-between-cells). The move does
+not wait for the lost source to acknowledge removal: once the target applies
+its overlap publication, the routing/cell-ownership cutover, source removal
+publication and target cron-enabling publication are committed together and
+the move becomes `DONE`. Because a lost cell's projection is empty, its source
+removal publication is also empty; if the machine later reconnects before
+reactivation it stops every workload rather than resuming the moved copy.
 
 A volume-backed standalone container on the lost cell can then be restored
 from the container's Volumes page. The console shows the newest restorable
@@ -173,9 +187,12 @@ the container's control-plane intent to `ACTIVE`. The source still receives an
 empty desired document until the operator deliberately reactivates it.
 
 Reactivate a cell only when it is back under operator control. Setting it
-`ACTIVE` clears the loss metadata and immediately republishes the real desired
-projection. Setting it `DRAINING` also republishes that projection but refuses
-new placement and keeps the last loss metadata as diagnosis. Containers whose
+`ACTIVE` is the only way out of `LOST`: it clears the loss metadata,
+immediately republishes the real desired projection, and records the clearing
+transition in the audit log with the prior declaration reason, actor and time.
+Moving directly from `LOST` to `DRAINING` is refused with
+`409 OF_CELL_LOST_REACTIVATION_REQUIRED`, because that would send the real
+projection back to a machine the operator has not yet trusted. Containers whose
 restore already cut over remain stopped source shadows on the returned cell;
 they do not move back automatically.
 

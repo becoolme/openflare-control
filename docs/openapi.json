@@ -11189,7 +11189,7 @@
       "post": {
         "operationId": "post_cells_by_cellId_declare_lost",
         "summary": "Declare a cell lost and publish an empty desired document",
-        "description": "Explicit disaster declaration. `expectLastPollBefore` is the split-brain fence: the request is refused (409 `OF_CELL_LOST_FRESHNESS_MISMATCH`) while the cell has authenticated a desired-state poll after that instant, and a fence later than the control plane clock is refused (400 `OF_CELL_LOST_FENCE_IN_FUTURE`). The fence is advisory: `last_poll_at` is throttled and best-effort, so passing it does not prove the cell is down; the operator must confirm the loss out of band. On success the cell becomes LOST, the operator principal and reason are recorded, and the same transaction publishes an empty complete replacement desired document. The mutation fails closed when publication signing is unavailable. A LOST cell receives no workloads or decrypted render-input secrets, and its cell credential is refused (403 `OF_CELL_LOST`) on every internal cell route except the desired-state poll, its ack and the empty render inputs. Setting the cell ACTIVE again clears the declaration, republishes its real projection and restores render inputs.",
+        "description": "Explicit disaster declaration. `expectLastPollBefore` is the split-brain fence: the request is refused (409 `OF_CELL_LOST_FRESHNESS_MISMATCH`) while the cell has authenticated a desired-state poll after that instant, and a fence later than the control plane clock is refused (400 `OF_CELL_LOST_FENCE_IN_FUTURE`). The comparison uses the millisecond precision exposed by the cells API, so the exact `lastPollAt` value read back can be reused as an equality fence. The fence is advisory: `last_poll_at` is throttled and best-effort, so passing it does not prove the cell is down; the operator must confirm the loss out of band. On success the cell becomes LOST, the operator principal and reason are recorded, and the same transaction publishes an empty complete replacement desired document. The mutation fails closed when publication signing is unavailable. A LOST cell receives no workloads or decrypted render-input secrets, and its cell credential is refused (403 `OF_CELL_LOST`) on every internal cell route except the desired-state poll, its ack and the empty render inputs. Setting the cell ACTIVE again clears the declaration, republishes its real projection and restores render inputs; moving a lost cell directly to DRAINING is refused because that projection must not return to an untrusted machine.",
         "tags": [
           "cells"
         ],
@@ -20135,7 +20135,7 @@
       "put": {
         "operationId": "put_cells_by_cellId_status",
         "summary": "Set the placement lifecycle status of a cell",
-        "description": "`DRAINING` refuses new Worker placement while existing workers keep publishing; evacuation is an operator workflow rather than automatic migration.",
+        "description": "`DRAINING` refuses new Worker placement while existing workers keep publishing; evacuation is an operator workflow rather than automatic migration. A LOST cell cannot move directly to DRAINING (409 `OF_CELL_LOST_REACTIVATION_REQUIRED`); only ACTIVE reactivates it after operator control is restored.",
         "tags": [
           "cells"
         ],

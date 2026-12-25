@@ -188,15 +188,24 @@ maybe('lost cells e2e', () => {
       'lost-cell-secret-value'
     )
 
+    await pool.query('update plane_cells set last_poll_at=$2 where cluster_id=$1', [
+      cell,
+      '2026-02-03T04:05:06.123456Z',
+    ])
+    const observedBeforeLoss = await call('GET', `/api/v1/cells/${cell}`)
+    expect(observedBeforeLoss.status).toBe(200)
+    const exactObservedFence = observedBeforeLoss.body.data.lastPollAt as string
+    expect(exactObservedFence).toBe('2026-02-03T04:05:06.123Z')
+
     const invalid = await call('POST', `/api/v1/cells/${cell}/declare-lost`, {
-      expectLastPollBefore: '2026-02-03T04:05:06.000Z',
+      expectLastPollBefore: exactObservedFence,
       reason: 'cell destroyed',
       unexpected: true,
     })
     expect(invalid.status).toBe(400)
 
     const declared = await call('POST', `/api/v1/cells/${cell}/declare-lost`, {
-      expectLastPollBefore: '2026-02-03T04:05:06.000Z',
+      expectLastPollBefore: exactObservedFence,
       reason: 'cell destroyed by host loss',
     })
     expect(declared.status, JSON.stringify(declared.body)).toBe(200)
@@ -296,7 +305,7 @@ maybe('lost cells e2e', () => {
     expect(audit.rows[0]).toMatchObject({ actor_kind: 'admin' })
     expect(audit.rows[0].details).toMatchObject({
       reason: 'cell destroyed by host loss',
-      expectLastPollBefore: '2026-02-03T04:05:06.000Z',
+      expectLastPollBefore: exactObservedFence,
       publicationRevision: declared.body.data.publicationRevision,
     })
 
@@ -322,23 +331,38 @@ maybe('lost cells e2e', () => {
       lostDeclaredBy: null,
       lostDeclaredAt: null,
     })
+    const clearAudit = await pool.query(
+      `select actor_kind, actor_id, details from plane_audit_events
+        where action='cell.status.set' and resource_id=$1 and outcome='success'`,
+      [cell]
+    )
+    expect(clearAudit.rows).toHaveLength(1)
+    expect(clearAudit.rows[0]).toMatchObject({ actor_kind: 'admin', actor_id: 'master' })
+    expect(clearAudit.rows[0].details).toMatchObject({
+      status: 'ACTIVE',
+      previousStatus: 'LOST',
+      reason: 'cell destroyed by host loss',
+      lostDeclaredBy: 'admin:master',
+      lostDeclaredAt: declared.body.data.lostDeclaredAt,
+      publicationRevision: active.body.data.publicationRevision,
+    })
 
-    // Reactivating directly into DRAINING still republishes the real
-    // projection. Unlike ACTIVE, DRAINING keeps the last declaration metadata
-    // as operator diagnosis while new placements remain refused.
+    // A lost cell may only come back through ACTIVE. DRAINING would publish
+    // the real projection back to a machine the operator has not yet trusted.
     const relost = await call('POST', `/api/v1/cells/${cell}/declare-lost`, {
       expectLastPollBefore: await databaseNow(pool),
       reason: 'second destruction during reactivation test',
     })
     expect(relost.status, JSON.stringify(relost.body)).toBe(200)
     const draining = await call('PUT', `/api/v1/cells/${cell}/status`, { status: 'DRAINING' })
-    expect(draining.status, JSON.stringify(draining.body)).toBe(200)
-    const drainingPublication = await latestPublication(cell)
-    expect(drainingPublication.cause).toBe('CELL_STATUS_DRAINING')
-    expect(containerEntries(drainingPublication, containerId)).toHaveLength(1)
+    expect(draining.status, JSON.stringify(draining.body)).toBe(409)
+    expect(draining.body.error.code).toBe('OF_CELL_LOST_REACTIVATION_REQUIRED')
+    const stillLostPublication = await latestPublication(cell)
+    expect(stillLostPublication.cause).toBe('CELL_DECLARE_LOST')
+    expect(containerEntries(stillLostPublication, containerId)).toEqual([])
     const drainingRead = await call('GET', `/api/v1/cells/${cell}`)
     expect(drainingRead.body.data).toMatchObject({
-      status: 'DRAINING',
+      status: 'LOST',
       lostReason: 'second destruction during reactivation test',
     })
     expect(drainingRead.body.data.lostDeclaredBy).toEqual(expect.any(String))

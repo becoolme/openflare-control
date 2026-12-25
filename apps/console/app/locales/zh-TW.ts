@@ -6798,6 +6798,20 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'cellsPage.status.lost': '遺失',
   'cellsPage.lostTitle': '已宣告遺失；期望狀態為空白取代文件，磁碟區資料會保留作為證據',
   'cellsPage.lostDeclared': '由 {actor} 於 {time} 宣告',
+  'cellsPage.markLost': '標記為遺失',
+  'cellsPage.markLostTitle': '將 {cell} 標記為遺失？',
+  'cellsPage.markLostBody':
+    '只有在機器永久遺失或不再可信時才應宣告。平面會立即發佈空白期望文件、拒絕新放置，並停止向該單元憑證傳送工作負載機密。之後重新啟用它是一個明確的營運決定。',
+  'cellsPage.markLostLastPoll':
+    '最近一次記錄的期望狀態輪詢：{time}。這個精確時間會用作新鮮度圍欄。',
+  'cellsPage.markLostNeverPolled': '尚未記錄到此單元的期望狀態輪詢。',
+  'cellsPage.markLostReason': '原因（記錄在稽核日誌中）',
+  'cellsPage.markLostReasonPlaceholder': '例如：主機已銷毀並更換',
+  'cellsPage.markLostConfirmLabel': '輸入 {cell} 以確認',
+  'cellsPage.markLostConfirmAria': '輸入單元名稱以確認宣告其遺失',
+  'cellsPage.markLostStarting': '正在宣告…',
+  'cellsPage.markLostSubmit': '宣告遺失',
+  'cellsPage.toast.lost': '已宣告 {cell} 遺失',
   'appVolumes.lostRestore.title': '在另一個單元上還原',
   'appVolumes.lostRestore.body':
     '此單元已遺失。應用程式只能透過已完成的磁碟區備份在另一個單元上重建。還原點之後寫入的資料會遺失。',

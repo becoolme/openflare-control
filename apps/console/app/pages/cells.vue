@@ -253,6 +253,67 @@ async function submitToggleDrain() {
   }
 }
 
+/* ---------- declare lost ---------- */
+const CELL_POLL_STALE_MS = 30_000
+const NEVER_POLLED_FENCE = '1970-01-01T00:00:00.000Z'
+const lostTarget = ref<CellInfo | null>(null)
+const lostDialog = ref(false)
+const lostReason = ref('')
+const lostConfirm = ref('')
+const lostFence = ref<string | null>(null)
+
+function cellStoppedPolling(cell: CellInfo) {
+  if (!cell.lastPollAt) return true
+  const polledAt = Date.parse(cell.lastPollAt)
+  return Number.isFinite(polledAt) && Date.now() - polledAt >= CELL_POLL_STALE_MS
+}
+function canMarkLost(cell: CellInfo) {
+  return (
+    (cell.status === 'ACTIVE' || cell.status === 'DRAINING') && cellStoppedPolling(cell)
+  )
+}
+function askMarkLost(cell: CellInfo) {
+  lostTarget.value = cell
+  lostReason.value = ''
+  lostConfirm.value = ''
+  lostFence.value = cell.lastPollAt ?? NEVER_POLLED_FENCE
+  lostDialog.value = true
+}
+function closeLost() {
+  if (!action.pending.value) lostDialog.value = false
+}
+const lostCanConfirm = computed(() => {
+  const cell = lostTarget.value
+  return (
+    !!cell &&
+    !!lostFence.value &&
+    lostReason.value.trim().length > 0 &&
+    lostConfirm.value === cell.cellId &&
+    !action.pending.value
+  )
+})
+async function submitMarkLost() {
+  const cell = lostTarget.value
+  const fence = lostFence.value
+  if (!cell || !fence || !lostCanConfirm.value) return
+  const done = await action.run(
+    () =>
+      consoleApi(`/api/v1/cells/${encodeURIComponent(cell.cellId)}/declare-lost`, {
+        method: 'POST',
+        body: JSON.stringify({
+          expectLastPollBefore: fence,
+          reason: lostReason.value.trim(),
+        }),
+      }),
+    { success: t('cellsPage.toast.lost', { cell: cell.cellId }) }
+  )
+  if (done !== undefined) {
+    lostDialog.value = false
+    await refresh()
+    await refreshCellSelection()
+  }
+}
+
 /* ---------- node upgrade ---------- */
 const upgradeTarget = ref<NodeCellInfo | null>(null)
 const upgradeDialog = ref(false)
@@ -404,6 +465,14 @@ async function submitUpgrade() {
               <UiButton variant="secondary" size="sm" @click="askToggleDrain(cell)">{{
                 lifecycleActivation(cell) ? t('cellsPage.activate') : t('cellsPage.drain')
               }}</UiButton>
+              <UiButton
+                v-if="canMarkLost(cell)"
+                variant="danger"
+                size="sm"
+                :disabled="action.pending.value"
+                @click="askMarkLost(cell)"
+                >{{ t('cellsPage.markLost') }}</UiButton
+              >
             </div></td>
           </tr>
         </tbody>
@@ -499,6 +568,56 @@ async function submitUpgrade() {
               </UiButton>
             </div>
           </div>
+    </UiDialog>
+
+    <UiDialog :open="lostDialog" width="500px" alert :static="action.pending.value" @close="closeLost">
+      <div class="dlg-h">
+        {{ t('cellsPage.markLostTitle', { cell: lostTarget?.cellId ?? '' }) }}
+      </div>
+      <form class="dlg-body" @submit.prevent="submitMarkLost">
+        <p class="muted" style="font-size: 13px; margin: 0">
+          {{ t('cellsPage.markLostBody') }}
+        </p>
+        <p class="sm" style="margin: 0">
+          {{
+            lostTarget?.lastPollAt
+              ? t('cellsPage.markLostLastPoll', { time: fmtDate(lostTarget.lastPollAt) })
+              : t('cellsPage.markLostNeverPolled')
+          }}
+        </p>
+        <label style="display: flex; flex-direction: column; gap: 6px; font-size: 12.5px">
+          <span>{{ t('cellsPage.markLostReason') }}</span>
+          <textarea
+            v-model="lostReason"
+            rows="3"
+            class="inp"
+            required
+            maxlength="1024"
+            autofocus
+            :aria-label="t('cellsPage.markLostReason')"
+            :placeholder="t('cellsPage.markLostReasonPlaceholder')"
+          />
+        </label>
+        <label style="display: flex; flex-direction: column; gap: 6px; font-size: 12.5px">
+          <span>{{ t('cellsPage.markLostConfirmLabel', { cell: lostTarget?.cellId ?? '' }) }}</span>
+          <input
+            v-model="lostConfirm"
+            class="inp mono"
+            autocomplete="off"
+            spellcheck="false"
+            :aria-label="t('cellsPage.markLostConfirmAria')"
+          />
+        </label>
+        <p v-if="action.error.value" role="alert" style="color: var(--err); font-size: 12.5px; margin: 0">
+          {{ action.error.value }}
+        </p>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" type="button" :disabled="action.pending.value" @click="closeLost">{{ t('common.cancel') }}</UiButton>
+          <UiButton variant="danger" type="submit" :disabled="!lostCanConfirm">
+            {{ action.pending.value ? t('cellsPage.markLostStarting') : t('cellsPage.markLostSubmit') }}
+          </UiButton>
+        </div>
+      </form>
     </UiDialog>
 
     <UiDialog :open="upgradeDialog" width="420px" alert :static="action.pending.value" @close="closeUpgrade">

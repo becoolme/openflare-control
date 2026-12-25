@@ -866,7 +866,8 @@ The approval is only as live as the principal that granted it. A code approved t
 | GET    | `/api/v1/cells/{cellId}`               | cell state, counts, poll/report liveness, latest publication                                                                                               |
 | PUT    | `/api/v1/cells/{cellId}/endpoint`      | `{endpoints: ["host:port", ...]}` edge-registry write (1-8 validated entries, bracketed IPv6 allowed)                                                      |
 | DELETE | `/api/v1/cells/{cellId}/endpoint`      | remove the cell from the edge registry                                                                                                                     |
-| PUT    | `/api/v1/cells/{cellId}/status`        | `{status: "ACTIVE" \| "DRAINING"}` — DRAINING refuses new worker placement (409 `OF_CELL_DRAINING`)                                                        |
+| PUT    | `/api/v1/cells/{cellId}/status`        | `{status: "ACTIVE" \| "DRAINING"}` — DRAINING refuses new worker placement (409 `OF_CELL_DRAINING`); ACTIVE is also the only way out of LOST               |
+| POST   | `/api/v1/cells/{cellId}/declare-lost`  | `{expectLastPollBefore, reason}` declare the machine lost, publish empty desired state and fence later polls; critical step-up, audited                    |
 | POST   | `/api/v1/cells/{cellId}/upgrade`       | `{version}` node upgrade (needs `cells:write`, audited; 409 unless the plane runs that version, the cell reports `nodeUpdater`, and no upgrade is pending) |
 | GET    | `/api/v1/cells/{cellId}/render-inputs` | vars/secret values for the cell (management view)                                                                                                          |
 | DELETE | `/api/v1/cells/{cellId}`               | delete the cell and all cell-scoped rows                                                                                                                   |
@@ -1168,7 +1169,10 @@ Cutover is **make-before-break**:
    updates the edge route index, placement history and Worker tokens/deploy
    hooks), publishes source removal, and publishes a target revision with
    cron triggers enabled. If the source is unreachable, the move still completes
-   and its removal publication takes effect when the source next polls.
+   and its removal publication takes effect when the source next polls. A
+   declared-`LOST` source needs no special client flow: its removal publication
+   is the empty LOST projection, so a machine that returns before reactivation
+   stops all workloads rather than restarting the moved copy.
    Concurrent edits while the move is pending trigger a fresh target
    publication and re-wait for `APPLIED` before cutover.
 
