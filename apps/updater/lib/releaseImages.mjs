@@ -239,7 +239,7 @@ export async function pruneReleaseImages({
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       if (!/no such (image|object)/i.test(message)) {
-        skippedTags.push({ id, reason: redact(`reclaim-check-failed: ${message}`) })
+        skippedTags.push({ image: id, reason: redact(`reclaim-check-failed: ${message}`) })
         continue
       }
       removedImages.push(id)

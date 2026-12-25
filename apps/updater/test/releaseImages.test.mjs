@@ -180,3 +180,41 @@ test('prune refuses to remove anything when container references cannot be read'
     'nothing is removed when container references are unknown'
   )
 })
+
+test('prune reports a reclaim-check failure with the same skipped-entry shape', async () => {
+  const oldId = id('1')
+  const execTextImpl = async (cmd, args) => {
+    if (args[0] === 'image' && args[1] === 'ls') {
+      return { stdout: `${REGISTRY}/openflare-plane|v0.5.0|${oldId}\n`, stderr: '' }
+    }
+    if (args[0] === 'ps') return { stdout: '', stderr: '' }
+    if (args[0] === 'image' && args[1] === 'inspect') {
+      return { stdout: `${oldId}|400\n`, stderr: '' }
+    }
+    if (args[0] === 'image' && args[1] === 'rm') {
+      return { stdout: `Untagged: ${args[2]}\n`, stderr: '' }
+    }
+    throw new Error(`unexpected command: ${cmd} ${args.join(' ')}`)
+  }
+  // After the successful removal, the post-removal inspect cannot tell
+  // whether the image disappeared. The bytes stay unreported and the anomaly
+  // is recorded, not counted as reclaimed.
+  let inspectCount = 0
+  const wrapped = async (cmd, args, options) => {
+    if (args[0] === 'image' && args[1] === 'inspect') {
+      inspectCount += 1
+      if (inspectCount === 2) throw new Error('Error response from daemon: daemon busy')
+    }
+    return execTextImpl(cmd, args, options)
+  }
+  const result = await pruneReleaseImages({
+    envText: '',
+    currentVersion: 'v0.8.0',
+    previousVersion: 'v0.7.4',
+    execTextImpl: wrapped,
+  })
+  assert.equal(result.bytesReclaimed, 0)
+  assert.deepEqual(result.skippedTags, [
+    { image: oldId, reason: 'reclaim-check-failed: Error response from daemon: daemon busy' },
+  ])
+})
