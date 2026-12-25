@@ -57,7 +57,9 @@ the schema changes without that file changing too.
    `PUT /api/v1/system/extensions/{id}/config/{key}`.
 3. **Register.** The extension starts and sends its manifest to
    `POST /api/internal/extensions/register`. A new registration starts with
-   status `offline` until the first heartbeat.
+   status `offline` until the first heartbeat. The credential id used by the
+   registering or heartbeating key is stored as `identityKeyId` on the
+   registry row.
 4. **Run.** The extension sends a heartbeat at least every 90 seconds (the
    reference extension uses 30), reads its feature state and configuration,
    and follows the watch feed if it needs plane events.
@@ -167,6 +169,7 @@ time, while `registeredAt`, health status and status reason are kept.
       "displayName": "Hello",
       "version": "0.1.0",
       "extensionApi": 1,
+      "identityKeyId": "3f2a…",
       "manifest": { "features": [], "navItems": [], "ui": { "basePath": "/ext/hello" } },
       "status": "offline",
       "statusReason": null,
@@ -260,16 +263,16 @@ relist and resume from there.
 
 ## Owner endpoints
 
-| Method and path                                                | Purpose                                                                                |
-| -------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `GET /api/v1/system/extensions?limit=&cursor=`                 | Registry inventory with live status.                                                   |
-| `POST /api/v1/system/extensions/{id}/credentials`              | Mint a credential: `{ label, scopes, expiresAt? }`. Returns `201` with the token once. |
-| `GET /api/v1/system/extensions/{id}/credentials`               | Credential metadata (never the token).                                                 |
-| `DELETE /api/v1/system/extensions/{id}/credentials/{cred}`     | Revoke one credential.                                                                 |
-| `DELETE /api/v1/system/extensions/{id}`                        | Deregister and revoke every credential of the id.                                      |
-| `PUT /api/v1/system/extensions/{id}/config/{key}?revision=`    | Store a value (raw body, its `Content-Type` is kept). `revision=0` creates only.       |
-| `GET /api/v1/system/extensions/{id}/config/{key}`              | Value metadata only; the plaintext never appears on the management API.                |
-| `DELETE /api/v1/system/extensions/{id}/config/{key}?revision=` | Delete a value at the given revision.                                                  |
+| Method and path                                                | Purpose                                                                                                       |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/system/extensions?limit=&cursor=`                 | Registry inventory with live status and the credential id that last registered/heartbeated (`identityKeyId`). |
+| `POST /api/v1/system/extensions/{id}/credentials`              | Mint a credential: `{ label, scopes, expiresAt? }`. Returns `201` with the token once.                        |
+| `GET /api/v1/system/extensions/{id}/credentials`               | Credential metadata (never the token).                                                                        |
+| `DELETE /api/v1/system/extensions/{id}/credentials/{cred}`     | Revoke one credential.                                                                                        |
+| `DELETE /api/v1/system/extensions/{id}`                        | Deregister and revoke every credential of the id.                                                             |
+| `PUT /api/v1/system/extensions/{id}/config/{key}?revision=`    | Store a value (raw body, its `Content-Type` is kept). `revision=0` creates only.                              |
+| `GET /api/v1/system/extensions/{id}/config/{key}`              | Value metadata only; the plaintext never appears on the management API.                                       |
+| `DELETE /api/v1/system/extensions/{id}/config/{key}?revision=` | Delete a value at the given revision.                                                                         |
 
 Extension credentials do not appear in `/api/v1/api-keys`; the credentials
 route above is their only inventory.

@@ -71,6 +71,30 @@ export const UPDATER_PROXY_EXEMPTIONS = [
     reason: UPDATER_PROXY_REASON,
     serverEvidence: "decoded === '/api/update/channel'",
   },
+  {
+    method: 'GET',
+    pattern: '/api/update/extensions',
+    reason: UPDATER_PROXY_REASON,
+    serverEvidence: "decoded === '/api/update/extensions'",
+  },
+  {
+    method: 'POST',
+    pattern: '/api/update/extensions/install',
+    reason: UPDATER_PROXY_REASON,
+    serverEvidence: "decoded === '/api/update/extensions/install'",
+  },
+  {
+    method: 'POST',
+    pattern: '/api/update/extensions/upgrade',
+    reason: UPDATER_PROXY_REASON,
+    serverEvidence: "decoded === '/api/update/extensions/upgrade'",
+  },
+  {
+    method: 'POST',
+    pattern: '/api/update/extensions/remove',
+    reason: UPDATER_PROXY_REASON,
+    serverEvidence: "decoded === '/api/update/extensions/remove'",
+  },
 ]
 
 export const NON_REQUEST_PATH_EXEMPTIONS = [

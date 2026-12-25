@@ -381,6 +381,15 @@ describe('step-up action catalog', () => {
     expect(stepUpAction('installation.scale_zero.set')?.routes).toEqual([
       'POST /api/v1/system/update/scale-zero',
     ])
+    expect(stepUpAction('installation.extension.install')?.routes).toEqual([
+      'POST /api/v1/system/update/extensions/install',
+    ])
+    expect(stepUpAction('installation.extension.upgrade')?.routes).toEqual([
+      'POST /api/v1/system/update/extensions/upgrade',
+    ])
+    expect(stepUpAction('installation.extension.remove')?.routes).toEqual([
+      'POST /api/v1/system/update/extensions/remove',
+    ])
   })
 
   it('resolves ids from the matched route template, never from parameter values', async () => {

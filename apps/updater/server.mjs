@@ -481,8 +481,13 @@ const server = createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && url.pathname === '/v1/extensions') {
+      const latestExtensionJob =
+        (await store.list()).find(
+          (job) => typeof job?.kind === 'string' && job.kind.startsWith('extension.')
+        ) ?? null
       ok(res, {
         extensions: await listInstalledExtensions({ configRoot: extensionConfigRoot() }),
+        job: jobSummary(latestExtensionJob),
       })
       return
     }

@@ -180,6 +180,7 @@ maybe('extensions e2e', () => {
     )
     expect(registered.body.data.extensionApi).toBe(1)
     expect(registered.body.data.extension.status).toBe('offline')
+    expect(registered.body.data.extension.identityKeyId).toBe(credential.id)
 
     const repeated = await call(
       'POST',
@@ -274,6 +275,7 @@ maybe('extensions e2e', () => {
       status: 'degraded',
       statusReason: 'one replica is behind',
       displayName: 'Lifecycle extension',
+      identityKeyId: credential.id,
     })
 
     await pool.query(

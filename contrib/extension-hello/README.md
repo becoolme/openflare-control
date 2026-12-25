@@ -61,12 +61,15 @@ PLANE_URL=http://127.0.0.1:8787 EXTENSION_TOKEN=ofk_... \
   pnpm --filter openflare-extension-hello start
 ```
 
-| Variable                | Default                 | Purpose                                                                      |
-| ----------------------- | ----------------------- | ---------------------------------------------------------------------------- |
-| `PLANE_URL`             | `http://127.0.0.1:8787` | Plane base URL                                                               |
-| `EXTENSION_TOKEN`       | required                | `ofk_` credential bound to id `hello`                                        |
-| `EXTENSION_PORT`        | `8080`                  | Port of the extension's own HTTP server                                      |
-| `EXTENSION_UI_BASE_URL` | unset                   | Internal URL the console proxies `/ext/hello/*` to; enables the console page |
+| Variable                              | Default                 | Purpose                                                                         |
+| ------------------------------------- | ----------------------- | ------------------------------------------------------------------------------- |
+| `PLANE_URL`                           | `http://127.0.0.1:8787` | Plane base URL                                                                  |
+| `EXTENSION_TOKEN`                     | required unless file    | `ofk_` credential bound to id `hello`                                           |
+| `OPENFLARE_EXTENSION_CREDENTIAL_FILE` | unset                   | File carrying the credential, used by updater-installed containers              |
+| `OPENFLARE_EXTENSION_ID`              | `hello`                 | Extension id from the updater; overrides the reference id                       |
+| `EXTENSION_PORT`                      | `8080`                  | Port of the extension's own HTTP server                                         |
+| `EXTENSION_UI_BASE_URL`               | unset                   | Internal URL the console proxies `/ext/hello/*` to; enables the console page    |
+| `EXTENSION_VERSION`                   | `0.1.0`                 | Version reported in registration; the container image sets it for upgrade tests |
 
 The new `ext.hello.greeting` feature starts off. Enable it from the console's
 feature settings or with the management API (`revision` is the feature's

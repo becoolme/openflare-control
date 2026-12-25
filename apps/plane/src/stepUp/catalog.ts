@@ -658,6 +658,31 @@ const ENTRIES: Record<StepUpCategory, readonly StepUpCatalogEntry[]> = {
       ['POST /api/v1/system/update/scale-zero'],
     ],
     [
+      'installation.extension.install',
+      'high',
+      'Install an extension as a Compose service',
+      // Served by the console server's updater proxy, not a plane route. The
+      // plane route below is the step-up hook the console calls before it asks
+      // the updater to pull and start the extension image.
+      ['POST /api/v1/system/update/extensions/install'],
+    ],
+    [
+      'installation.extension.upgrade',
+      'high',
+      'Upgrade an installed extension image',
+      // Same console proxy pattern before the updater replaces the extension
+      // container with a new digest.
+      ['POST /api/v1/system/update/extensions/upgrade'],
+    ],
+    [
+      'installation.extension.remove',
+      'high',
+      'Remove an installed extension',
+      // Same console proxy pattern before the updater removes the extension
+      // service and deregisters it on the plane.
+      ['POST /api/v1/system/update/extensions/remove'],
+    ],
+    [
       'system.features.update',
       'high',
       'Change an installation feature',

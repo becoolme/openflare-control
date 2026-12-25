@@ -23,4 +23,7 @@ export function registerInstallationUpdate(app: Hono): void {
   app.post('/api/v1/system/update/channel', authorized)
   app.post('/api/v1/system/update/edge-mode', authorized)
   app.post('/api/v1/system/update/scale-zero', authorized)
+  app.post('/api/v1/system/update/extensions/install', authorized)
+  app.post('/api/v1/system/update/extensions/upgrade', authorized)
+  app.post('/api/v1/system/update/extensions/remove', authorized)
 }

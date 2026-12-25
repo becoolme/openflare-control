@@ -419,15 +419,17 @@ routine (`off` under Recommended).
   plane and then calls the privileged updater sidecar; the channel, edge-mode
   and scale-zero mutations call the same sidecar. Before any mutation the
   console calls the matching catalog hook (`POST
-/api/v1/system/update/start`, `/channel`, `/edge-mode` or `/scale-zero`) for
-  `installation.update.start`, `installation.update_channel.set`,
-  `installation.edge_mode.set` or `installation.scale_zero.set`, with the
-  caller's session. The middleware applies the same grace window or single-use
-  token check as any plane route and the console relays `403
+/api/v1/system/update/start`, `/channel`, `/edge-mode`, `/scale-zero` or
+  `/extensions/install|upgrade|remove`) for `installation.update.start`,
+  `installation.update_channel.set`, `installation.edge_mode.set`,
+  `installation.scale_zero.set` or `installation.extension.install|upgrade|remove`,
+  with the caller's session. The middleware applies the same grace window or
+  single-use token check as any plane route and the console relays `403
 OF_STEP_UP_REQUIRED` to the page, so a stolen admin session cannot start an
-  upgrade or rollback, change the update channel, switch edge DNS mode or
-  toggle scale-to-zero without a fresh factor confirmation. The hooks are
-  master-only and unavailable through MCP.
+  upgrade or rollback, change the update channel, switch edge DNS mode,
+  toggle scale-to-zero or install, upgrade or remove an extension without a
+  fresh factor confirmation. The hooks are master-only and unavailable
+  through MCP.
 - **`requireEnrollment`** (`off`, `admin`, `everyone`). While it applies to
   a session whose principal has no factor, the session reaches only session
   housekeeping and enrollment routes (`GET /auth/session`, `/auth/sign-out`,
@@ -632,6 +634,9 @@ when a new master-only operation is introduced.
 | POST   | `/api/v1/system/update/edge-mode`                                                       | Console updater proxy step-up hooks; interactive admin session only, not management API keys.   |
 | POST   | `/api/v1/system/update/scale-zero`                                                      | Console updater proxy step-up hooks; interactive admin session only, not management API keys.   |
 | POST   | `/api/v1/system/update/start`                                                           | Console updater proxy step-up hooks; interactive admin session only, not management API keys.   |
+| POST   | `/api/v1/system/update/extensions/install`                                              | Console updater proxy step-up hooks; interactive admin session only, not management API keys.   |
+| POST   | `/api/v1/system/update/extensions/upgrade`                                              | Console updater proxy step-up hooks; interactive admin session only, not management API keys.   |
+| POST   | `/api/v1/system/update/extensions/remove`                                               | Console updater proxy step-up hooks; interactive admin session only, not management API keys.   |
 | GET    | `/api/v1/teams/{teamId}/cloudflare-tokens`                                              | Sealed team Cloudflare DNS token management; external credential.                               |
 | POST   | `/api/v1/teams/{teamId}/cloudflare-tokens`                                              | Sealed team Cloudflare DNS token management; external credential.                               |
 | DELETE | `/api/v1/teams/{teamId}/cloudflare-tokens/{id}`                                         | Sealed team Cloudflare DNS token management; external credential.                               |

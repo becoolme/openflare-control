@@ -350,5 +350,8 @@ export const FEATURE_CORE_API_ROUTES = [
   'POST /api/v1/system/update/channel',
   'POST /api/v1/system/update/edge-mode',
   'POST /api/v1/system/update/scale-zero',
+  'POST /api/v1/system/update/extensions/install',
+  'POST /api/v1/system/update/extensions/upgrade',
+  'POST /api/v1/system/update/extensions/remove',
   'GET /api/v1/openapi.json',
 ] as const

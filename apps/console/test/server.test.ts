@@ -71,6 +71,9 @@ describe('console proxy surface', () => {
       ['/v1/update-channel', '/api/v1/system/update/channel'],
       ['/v1/edge-mode', '/api/v1/system/update/edge-mode'],
       ['/v1/scale-zero', '/api/v1/system/update/scale-zero'],
+      ['/v1/extensions/install', '/api/v1/system/update/extensions/install'],
+      ['/v1/extensions/upgrade', '/api/v1/system/update/extensions/upgrade'],
+      ['/v1/extensions/remove', '/api/v1/system/update/extensions/remove'],
     ] as const) {
       expect(source).toContain(`'${upstream}': '${hook}'`)
     }

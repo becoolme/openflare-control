@@ -322,6 +322,18 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
     available: false,
     reason: 'installation updates run outside the management API through the console updater proxy',
   },
+  'POST /api/v1/system/update/extensions/install': {
+    available: false,
+    reason: 'extension installs run outside the management API through the console updater proxy',
+  },
+  'POST /api/v1/system/update/extensions/upgrade': {
+    available: false,
+    reason: 'extension upgrades run outside the management API through the console updater proxy',
+  },
+  'POST /api/v1/system/update/extensions/remove': {
+    available: false,
+    reason: 'extension removals run outside the management API through the console updater proxy',
+  },
 
   // Extension configuration is opaque secret material. Writes are write-only
   // and metadata reads never decrypt or return the value.

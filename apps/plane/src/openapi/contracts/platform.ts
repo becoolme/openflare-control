@@ -573,6 +573,24 @@ export const platformContracts: Record<string, OperationContract> = {
       'Step-up authorization hook used by the console updater flow. Reaching this handler only proves the scale-to-zero policy was satisfied; the actual update is performed by the console/updater path.',
     response: installationUpdateAuthorized,
   },
+  'POST /api/v1/system/update/extensions/install': {
+    summary: 'Authorize installing an extension',
+    description:
+      'Step-up authorization hook used by the console extension flow. Reaching this handler only proves the extension-install policy was satisfied; the updater pull and start is performed by the console/updater path.',
+    response: installationUpdateAuthorized,
+  },
+  'POST /api/v1/system/update/extensions/upgrade': {
+    summary: 'Authorize upgrading an extension',
+    description:
+      'Step-up authorization hook used by the console extension flow. Reaching this handler only proves the extension-upgrade policy was satisfied; the updater replaces and restarts the extension.',
+    response: installationUpdateAuthorized,
+  },
+  'POST /api/v1/system/update/extensions/remove': {
+    summary: 'Authorize removing an extension',
+    description:
+      'Step-up authorization hook used by the console extension flow. Reaching this handler only proves the extension-remove policy was satisfied; the updater stops and deregisters the extension.',
+    response: installationUpdateAuthorized,
+  },
   'POST /api/v1/edge/tokens': {
     summary: 'Mint an edge-router token',
     description:

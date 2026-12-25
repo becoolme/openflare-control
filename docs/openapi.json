@@ -58439,6 +58439,162 @@
         "x-mcp": false
       }
     },
+    "/api/v1/system/update/extensions/install": {
+      "post": {
+        "operationId": "post_system_update_extensions_install",
+        "summary": "Authorize installing an extension",
+        "description": "Step-up authorization hook used by the console extension flow. Reaching this handler only proves the extension-install policy was satisfied; the updater pull and start is performed by the console/updater path.",
+        "tags": [
+          "management"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "authorized": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "authorized"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
+    "/api/v1/system/update/extensions/remove": {
+      "post": {
+        "operationId": "post_system_update_extensions_remove",
+        "summary": "Authorize removing an extension",
+        "description": "Step-up authorization hook used by the console extension flow. Reaching this handler only proves the extension-remove policy was satisfied; the updater stops and deregisters the extension.",
+        "tags": [
+          "management"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "authorized": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "authorized"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
+    "/api/v1/system/update/extensions/upgrade": {
+      "post": {
+        "operationId": "post_system_update_extensions_upgrade",
+        "summary": "Authorize upgrading an extension",
+        "description": "Step-up authorization hook used by the console extension flow. Reaching this handler only proves the extension-upgrade policy was satisfied; the updater replaces and restarts the extension.",
+        "tags": [
+          "management"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "authorized": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "authorized"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
     "/api/v1/system/update/scale-zero": {
       "post": {
         "operationId": "post_system_update_scale_zero",
@@ -74167,6 +74323,12 @@
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
           },
+          "identityKeyId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "manifest": {
             "type": "object",
             "properties": {
@@ -74347,6 +74509,7 @@
           "displayName",
           "version",
           "extensionApi",
+          "identityKeyId",
           "manifest",
           "status",
           "statusReason",
