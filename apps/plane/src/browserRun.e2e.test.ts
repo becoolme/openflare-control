@@ -662,4 +662,31 @@ maybe('browser-run management API', () => {
       browserRun: true,
     })
   })
+
+  it('refuses first runner placement on a lost cell', async () => {
+    const lostCell = `br-lost-${suffix}`
+    const lostTeam = `br-lost-team-${suffix}`
+    expect((await call('POST', '/api/v1/cells', { cellId: lostCell })).status).toBe(201)
+    expect(
+      (await call('POST', '/api/v1/teams', { teamId: lostTeam, name: 'Lost BR' })).status
+    ).toBe(201)
+    const declared = await call('POST', `/api/v1/cells/${lostCell}/declare-lost`, {
+      expectLastPollBefore: new Date(Date.now() + 60_000).toISOString(),
+      reason: 'browser runner placement test',
+    })
+    expect(declared.status, JSON.stringify(declared.body)).toBe(200)
+
+    const denied = await call(
+      'POST',
+      `/api/v1/cells/${lostCell}/teams/${lostTeam}/browser-run/runner`,
+      {}
+    )
+    expect(denied.status, JSON.stringify(denied.body)).toBe(409)
+    expect(denied.body.error.code).toBe('OF_CELL_LOST')
+    const worker = await pool.query('select 1 from plane_workers where team_id=$1 and name=$2', [
+      lostTeam,
+      'sys-browser-run-runner',
+    ])
+    expect(worker.rows).toEqual([])
+  })
 })
