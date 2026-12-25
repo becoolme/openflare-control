@@ -722,6 +722,10 @@ maybe('container restore elsewhere e2e', () => {
   }, 60_000)
 
   afterAll(async () => {
+    // The backup destination is installation-global: leaving it behind changes
+    // destination-dependent behaviour (admission, quiesce, listings) for every
+    // e2e file that runs after this one in the same database.
+    await pool.query(`delete from plane_backup_destinations where id='backup-destination'`)
     await pool.end()
     if (s3Server) {
       await new Promise<void>((resolve) => {
