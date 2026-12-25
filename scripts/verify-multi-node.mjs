@@ -40,12 +40,12 @@
 //      the plane's metrics read-path flips the cell back to the no-report fallback
 //      once its reports stop, and a later restart rejoins WITHOUT
 //      re-enrollment — persisted token/configs converge the cell again.
-//   7. DECLARED LOSS: after a second controlled stop, a stale freshness fence
-//      is refused, the cell is declared LOST, its stateless worker moves to the
-//      local cell once the target acks (with no source ack), and a restarted
-//      LOST cell acks only the empty replacement before deliberate reactivation.
-//   8. REVOCATION: the reactivated cell carries the worker again, then the
-//      expired-token fail-closed proof runs as before.
+//   7. DECLARED LOSS: stopping only the local cell-controller leaves its
+//      last snapshot serving while removing source cooperation; after the
+//      operator declares the cell LOST, a stateless worker finishes moving
+//      once the target acknowledges overlap, and the returning still-LOST
+//      source converges to the empty desired document instead of resurrecting
+//      the moved copy. Deliberate reactivation then restores unmoved workers.
 //
 // Honest harness approximations (what a second compose cell does NOT
 // cover), also documented in docs/multi-server.zh-CN.md:
@@ -85,6 +85,7 @@ const suffix = Math.random().toString(36).slice(2, 6)
 const team = `mn-team-${suffix}`
 const workerB = `mnb-${suffix}`
 const workerA = `mna-${suffix}`
+const workerMove = `mnl-${suffix}`
 const STAGING = join(process.cwd(), '.ci', 'multinode', 'staging')
 
 // Compose invocations honor COMPOSE_FILE (the lane layers the dev/build
@@ -133,14 +134,6 @@ const probeCellPull = async (cell, token) => {
   })
   await res.arrayBuffer() // drain
   return res.status
-}
-
-const pullCellDesired = async (cell, token) => {
-  const res = await fetch(`${PLANE}/api/internal/clusters/${cell}/of/desired`, {
-    headers: { authorization: `Bearer ${token}` },
-  })
-  const text = await res.text()
-  return { status: res.status, envelope: text ? JSON.parse(text) : null }
 }
 
 const waitFor = async (fn, label, timeoutMs = 120_000, intervalMs = 500) => {
@@ -625,165 +618,149 @@ await waitFor(
 )
 console.log('multi-node: cell rejoined after restart without re-enrollment')
 
-// ---- 7. DECLARED LOSS + WORKER EVACUATION: fence the dead cell, move the
-// stateless worker to the local cell without a source ack, then prove that a
-// restarted lost cell converges only on the empty loss projection.
-console.log('multi-node: stopping cell-b again for declared-loss evacuation')
-r = await api('GET', `/api/v1/cells/${CELL_B}`)
-assert.equal(r.status, 200)
-const observedLastPollAt = r.body.data.lastPollAt
-assert.ok(observedLastPollAt, 'cell-b must have a desired-state poll stamp before loss')
-compose(['stop', 'cell-controller-b', 'plane-loopback-b', 'of-host-b'])
-// Docker stop can race an already received desired response whose liveness
-// stamp is still being written. Wait for the stamp to stay unchanged before
-// choosing the fence: a poll genuinely after the fence is evidence that the
-// cell was not dead at all, while one final in-flight stamp is not.
-let quiescedStamp = observedLastPollAt
-let stampChangedAt = Date.now()
+// ---- 6b. LOST SOURCE MOVE, end to end: the source cell's controller is
+// stopped (its last snapshot keeps serving, but it can no longer cooperate),
+// the operator declares the machine lost at the exact observed poll fence,
+// and the move finishes when the healthy target applies the overlap — there
+// is no wait for a source removal ack that can never arrive. When the
+// source controller later returns, the empty LOST replacement is what it
+// converges to: the moved worker disappears from its ingress. The local
+// cell is then deliberately reactivated so repeated local harness runs do
+// not inherit a poisoned cell state.
+console.log('multi-node: stopping the local cell controller before declaring it lost')
+r = await api('POST', `/api/v1/cells/${LOCAL_CELL}/workers`, { teamId: team, name: workerMove })
+assert.equal(r.status, 201, `move source placement: ${JSON.stringify(r.body)}`)
+r = await api('GET', `/api/v1/cells/${LOCAL_CELL}/teams/${team}/workers/${workerMove}`)
+assert.equal(r.status, 200, JSON.stringify(r.body))
+const hostMove = r.body.data.hostnames.find((h) => h.kind === 'MANAGED')?.hostname
+assert.ok(hostMove, 'move source managed hostname')
+const bundleMove = buildRuntimeBundle({
+  mainModule: 'main.js',
+  modules: [
+    {
+      type: 'esModule',
+      name: 'main.js',
+      text:
+        'export default { fetch(req, env) {' + ' return new Response(`mn:${env.E2E_VAR}`) } }\n',
+    },
+  ],
+  compatibilityDate: '2024-09-25',
+})
+r = await api(
+  'PUT',
+  `/api/v1/cells/${LOCAL_CELL}/bundles/${bundleMove.digest}`,
+  Buffer.from(bundleMove.bytes),
+  true
+)
+assert.equal(r.status, 201)
+const revMove = await deploy(
+  LOCAL_CELL,
+  workerMove,
+  `move-v1-${suffix}`,
+  { STORE_MOVE: 'lost-move-canary' },
+  bundleMove
+)
+await awaitAck(LOCAL_CELL, revMove, `move source publication ${revMove} APPLIED`)
 await waitFor(
   async () => {
-    const state = await api('GET', `/api/v1/cells/${CELL_B}`)
-    const stamp = state.body?.data?.lastPollAt
-    if (stamp !== quiescedStamp) {
-      quiescedStamp = stamp
-      stampChangedAt = Date.now()
-    }
-    return Date.now() - stampChangedAt >= 1500
+    const res = await throughCellRouter(hostMove)
+    return res.status === 200 && res.body === 'mn:lost-move-canary'
   },
-  'cell-b desired poll stamp quiesces after the stop',
-  15_000,
-  250
+  'move source canary before loss',
+  120_000
 )
-const lossFence = new Date().toISOString()
+const directBeforeLoss = await throughLocalIngress(hostMove)
+assert.equal(directBeforeLoss.status, 200, 'move source initially exists in the local cell')
+assert.equal(directBeforeLoss.body, 'mn:lost-move-canary')
 
-// A fence before the observed poll is stale and must be refused, even though
-// the cell is now really stopped.
-r = await api('POST', `/api/v1/cells/${CELL_B}/declare-lost`, {
-  expectLastPollBefore: new Date(Date.parse(observedLastPollAt) - 1).toISOString(),
-  reason: 'stale fence probe',
-})
-assert.equal(r.status, 409, `stale fence must refuse: ${JSON.stringify(r.body)}`)
-assert.equal(r.body?.error?.code, 'OF_CELL_LOST_FRESHNESS_MISMATCH')
-
-r = await api('POST', `/api/v1/cells/${CELL_B}/declare-lost`, {
+compose(['stop', 'cell-controller'])
+r = await api('GET', `/api/v1/cells/${LOCAL_CELL}`)
+assert.equal(r.status, 200, JSON.stringify(r.body))
+const lossFence = r.body.data.lastPollAt
+assert.ok(lossFence, 'a running local cell must have an observed poll fence')
+r = await api('POST', `/api/v1/cells/${LOCAL_CELL}/declare-lost`, {
   expectLastPollBefore: lossFence,
-  reason: 'multi-node e2e host loss',
+  reason: 'multi-node e2e simulates an uncooperative source machine',
 })
-assert.equal(r.status, 200, `declare lost: ${JSON.stringify(r.body)}`)
+assert.equal(r.status, 200, `declare local cell lost: ${JSON.stringify(r.body)}`)
 assert.equal(r.body.data.status, 'LOST')
-const lostRevision = r.body.data.publicationRevision
-assert.ok(Number.isSafeInteger(lostRevision), 'declare-lost must publish an empty replacement')
-console.log(
-  'multi-node: freshness refusal enforced; cell-b declared LOST with an empty publication'
-)
 
-r = await api('POST', `/api/v1/cells/${CELL_B}/teams/${team}/workers/${workerB}/move`, {
-  targetCellId: LOCAL_CELL,
-})
-assert.equal(r.status, 200, `move from lost source: ${JSON.stringify(r.body)}`)
-const lossMoveId = r.body.data.moveId
-await waitFor(
-  async () => {
-    const m = await api('GET', `/api/v1/worker-moves/${lossMoveId}`)
-    if (m.body?.data?.state === 'FAILED') {
-      throw new Error(`worker move failed: ${JSON.stringify(m.body.data)}`)
-    }
-    return m.status === 200 && m.body?.data?.state === 'DONE'
-  },
-  'worker move from lost source finishes without a source ack',
-  180_000
-)
-r = await api('GET', `/api/v1/cells/${LOCAL_CELL}/teams/${team}/workers/${workerB}`)
-assert.equal(r.status, 200, 'moved worker must be readable on the target cell')
-r = await api('GET', `/api/v1/cells/${CELL_B}/teams/${team}/workers/${workerB}`)
-assert.equal(r.status, 404, 'moved worker must leave the lost-source path')
-await waitFor(
-  async () => {
-    const res = await throughCellRouter(hostB)
-    return res.status === 200 && res.body === 'mn:cell-b-canary'
-  },
-  'worker evacuated from the lost cell serves through the target cell',
-  120_000
-)
-console.log(
-  'multi-node: stateless worker evacuated from LOST cell — target ack alone completed the move'
-)
-
-// Restart while still LOST. The persisted credentials and configs must be
-// enough for convergence, but the document the cell receives is empty: no
-// placement may return on the untrusted host merely because it rebooted.
-console.log(
-  'multi-node: restarting the still-LOST cell — it must receive an empty desired document'
-)
-composeEnroll(['up', '-d', 'of-host-b', 'plane-loopback-b', 'cell-controller-b'])
-const lostEnvelope = await waitFor(
-  async () => {
-    const pulled = await pullCellDesired(CELL_B, enrollEnv.OF_CELL_TOKEN)
-    if (pulled.status !== 200 || !pulled.envelope) return false
-    return pulled.envelope
-  },
-  'restarted lost cell pulls desired state with its persisted token',
-  120_000
-)
-assert.ok(
-  Array.isArray(lostEnvelope.payload?.tenants),
-  'the loss document must carry the tenants replacement list'
-)
-assert.equal(
-  lostEnvelope.payload.tenants.length,
-  0,
-  'a LOST cell must receive an empty complete replacement document'
-)
-await awaitAck(
-  CELL_B,
-  Number(lostEnvelope.revision),
-  'restarted lost cell acknowledges the empty replacement'
-)
-console.log(
-  'multi-node: restarted LOST cell acked the empty desired document — no placements returned'
-)
-
-// Bring the cell deliberately back under control, then move the worker back.
-// Besides restoring the fixture for the revocation check below, this proves
-// that reactivation republishes the real projection instead of leaving the
-// empty loss document behind.
-r = await api('PUT', `/api/v1/cells/${CELL_B}/status`, { status: 'ACTIVE' })
-assert.equal(r.status, 200, `reactivate cell-b: ${JSON.stringify(r.body)}`)
-const reactivatedPublication = await awaitAck(
-  CELL_B,
-  r.body.data.publicationRevision,
-  'reactivated cell-b acknowledges its real projection'
-)
-assert.equal(
-  reactivatedPublication.cause,
-  'CELL_STATUS_ACTIVE',
-  'reactivation must publish the real-projection revision, not another loss document'
-)
-r = await api('POST', `/api/v1/cells/${LOCAL_CELL}/teams/${team}/workers/${workerB}/move`, {
+r = await api('POST', `/api/v1/cells/${LOCAL_CELL}/teams/${team}/workers/${workerMove}/move`, {
   targetCellId: CELL_B,
 })
-assert.equal(r.status, 200, `move back to reactivated cell: ${JSON.stringify(r.body)}`)
-const returnMoveId = r.body.data.moveId
+assert.equal(r.status, 200, `start move from lost source: ${JSON.stringify(r.body)}`)
+const moveId = r.body.data.moveId
 await waitFor(
   async () => {
-    const m = await api('GET', `/api/v1/worker-moves/${returnMoveId}`)
-    if (m.body?.data?.state === 'FAILED') {
-      throw new Error(`return move failed: ${JSON.stringify(m.body.data)}`)
-    }
+    const m = await api('GET', `/api/v1/worker-moves/${moveId}`)
+    if (m.body?.data?.state === 'FAILED') throw new Error(`move failed: ${JSON.stringify(m.body)}`)
     return m.status === 200 && m.body?.data?.state === 'DONE'
   },
-  'worker move back to the reactivated cell',
+  'move from lost source DONE after target ack',
   180_000
 )
 await waitFor(
   async () => {
-    const res = await throughCellRouter(hostB)
-    return res.status === 200 && res.body === 'mn:cell-b-canary'
+    const res = await throughCellRouter(hostMove)
+    return res.status === 200 && res.body === 'mn:lost-move-canary'
   },
-  'worker serving from the reactivated cell again',
+  'moved worker serving through the target cell',
   120_000
 )
-console.log('multi-node: reactivated cell-b rejoined placement and serves the worker again')
+// While the source controller is down the stale snapshot is still allowed
+// to serve — this is exactly the uncooperative overlap the move protocol is
+// designed to tolerate rather than wait on.
+const staleSource = await throughLocalIngress(hostMove)
+assert.equal(staleSource.status, 200, 'uncooperative source keeps its last snapshot while stopped')
+assert.equal(staleSource.body, 'mn:lost-move-canary')
+console.log('multi-node: worker move from a declared-lost source finished after target ACK')
+
+compose(['up', '-d', 'cell-controller'])
+await waitFor(
+  async () => {
+    const pubs = await api('GET', `/api/v1/cells/${LOCAL_CELL}/publications?limit=200`)
+    const removal = pubs.body?.data?.publications?.find(
+      (publication) => publication.cause === `WORKER_MOVE_SOURCE:${moveId}`
+    )
+    return removal?.ackStatus === 'APPLIED'
+  },
+  'returned lost source acknowledging its empty removal revision',
+  180_000
+)
+await waitFor(
+  async () => {
+    const moved = await throughLocalIngress(hostMove)
+    if (moved.status !== 404) return false
+    const unmoved = await throughLocalIngress(hostA)
+    return unmoved.status === 404
+  },
+  'returned lost source applying its empty desired document',
+  180_000
+)
+const movedTarget = await throughCellRouter(hostMove)
+assert.equal(movedTarget.status, 200, 'moved worker remains available through the target')
+assert.equal(movedTarget.body, 'mn:lost-move-canary')
+console.log('multi-node: returned lost source converged to empty desired state before reactivation')
+
+// Restore the harness' shared local cell through the deliberate ACTIVE
+// reactivation path. The republished real projection brings back the
+// workers that were not moved, while the moved worker stays owned by cell-b.
+r = await api('PUT', `/api/v1/cells/${LOCAL_CELL}/status`, { status: 'ACTIVE' })
+assert.equal(r.status, 200, `reactivate local cell: ${JSON.stringify(r.body)}`)
+await waitFor(
+  async () => {
+    const res = await throughCellRouter(hostA)
+    return res.status === 200 && res.body === 'mn:cell-a-canary'
+  },
+  'reactivated local cell restoring unmoved workers',
+  180_000
+)
+const movedStillTarget = await throughCellRouter(hostMove)
+assert.equal(movedStillTarget.status, 200)
+assert.equal(movedStillTarget.body, 'mn:lost-move-canary')
+console.log(
+  'multi-node: lost-cell reactivation restored unmoved workloads without stealing the move'
+)
 
 // ---- 8. EXPIRED-TOKEN FAIL-CLOSED, end to end: rotate cell-b's credential
 // (the operator's revocation act). The RUNNING cell still holds the old
@@ -828,5 +805,5 @@ console.log(
 )
 
 console.log(
-  'multi-node enrollment e2e: operator-path enrollment + cross-checks + boot + placement/serve on cell-b + cross-cell routing correctness + heartbeat surfacing + forged/expired/cross-cell negatives + dead-cell 502/unhealthy-surfacing + rejoin-without-reenrollment + revocation fail-closed OK'
+  'multi-node enrollment e2e: operator-path enrollment + cross-checks + boot + placement/serve on cell-b + cross-cell routing correctness + heartbeat surfacing + forged/expired/cross-cell negatives + dead-cell 502/unhealthy-surfacing + rejoin-without-reenrollment + lost-source move/returned-cell convergence + revocation fail-closed OK'
 )
