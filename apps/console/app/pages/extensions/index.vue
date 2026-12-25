@@ -27,7 +27,8 @@ definePageMeta({
 const EXTENSION_ID = /^[a-z][a-z0-9-]{0,47}$/
 const SCOPE = /^(?:\*|[a-z0-9][a-z0-9-]*:(?:read|write))$/
 const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/
-const DIGEST_IMAGE = /^[A-Za-z0-9][A-Za-z0-9._\-/:@]*@sha256:[0-9a-f]{64}$/
+const DIGEST_IMAGE = /^[A-Za-z0-9][A-Za-z0-9._\-/:]*@sha256:[0-9a-f]{64}$/
+const REGISTRY_SERVER = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/
 
 const { t } = useI18n()
 const installAction = useAction()
@@ -42,7 +43,6 @@ const loaded = ref(false)
 const registryError = ref<unknown>(null)
 const updaterError = ref<unknown>(null)
 const pollFailed = ref(false)
-const busyId = ref<string | null>(null)
 
 const STATUS_KEYS: Record<RegisteredExtension['status'], string> = {
   healthy: 'extensionsAdmin.status.healthy',
@@ -64,9 +64,9 @@ const JOB_STATUS_KEYS: Record<string, string> = {
   INTERRUPTED: 'extensionsAdmin.jobStatus.interrupted',
 }
 const JOB_ACTION_KEYS: Record<string, string> = {
-  install: 'extensionsAdmin.action.install',
-  upgrade: 'extensionsAdmin.action.upgrade',
-  remove: 'extensionsAdmin.action.remove',
+  install: 'extensionsAdmin.jobKind.install',
+  upgrade: 'extensionsAdmin.jobKind.upgrade',
+  remove: 'extensionsAdmin.jobKind.remove',
 }
 
 interface ExtensionRow {
@@ -90,6 +90,7 @@ const rows = computed<ExtensionRow[]>(() => {
 })
 
 const updaterAvailable = computed(() => updaterError.value === null)
+const registryAvailable = computed(() => registryError.value === null)
 const jobActive = computed(
   () => job.value?.status === 'QUEUED' || job.value?.status === 'RUNNING'
 )
@@ -132,13 +133,29 @@ const jobProgress = computed(() => {
 })
 
 const installOpen = ref(false)
-const installForm = reactive({ id: '', image: '', scopes: '', env: '' })
-const installErrors = reactive({ id: '', image: '', scopes: '', env: '' })
+const installForm = reactive({
+  id: '',
+  image: '',
+  scopes: '',
+  env: '',
+  registryUsername: '',
+  registryPassword: '',
+  registryServer: '',
+})
+const installErrors = reactive({
+  id: '',
+  image: '',
+  scopes: '',
+  env: '',
+  registry: '',
+})
 
 const upgradeOpen = ref(false)
 const upgradeTarget = ref<string>('')
 const upgradeImage = ref('')
 const upgradeError = ref('')
+const upgradeRegistry = reactive({ username: '', password: '', server: '' })
+const upgradeRegistryError = ref('')
 
 const removeOpen = ref(false)
 const removeTarget = ref<string>('')
@@ -146,6 +163,9 @@ const removePurge = ref(false)
 
 function extensionStateKey(row: ExtensionRow): string {
   if (!updaterAvailable.value) return 'extensionsAdmin.state.unknown'
+  if (!registryAvailable.value) {
+    return row.install ? 'extensionsAdmin.state.installedRegistrationUnknown' : 'extensionsAdmin.state.unknown'
+  }
   if (row.install && !row.registration) return 'extensionsAdmin.state.installedUnregistered'
   if (!row.install && row.registration) return 'extensionsAdmin.state.registeredUninstalled'
   if (row.registration) return STATUS_KEYS[row.registration.status]
@@ -153,7 +173,7 @@ function extensionStateKey(row: ExtensionRow): string {
 }
 
 function extensionStateTone(row: ExtensionRow): 'ok' | 'warn' | 'err' | 'neu' {
-  if (!updaterAvailable.value) return 'neu'
+  if (!updaterAvailable.value || !registryAvailable.value) return 'neu'
   if (row.install && !row.registration) return 'warn'
   if (!row.install && row.registration) return 'warn'
   if (row.registration) return STATUS_TONES[row.registration.status]
@@ -206,6 +226,8 @@ let pollTimer: ReturnType<typeof setTimeout> | null = null
 let pollingJobId: string | null = null
 let disposed = false
 let inFlight = false
+let queuedPoll = false
+const isHidden = () => typeof document !== 'undefined' && document.hidden
 
 function stopPolling() {
   if (pollTimer) clearTimeout(pollTimer)
@@ -217,15 +239,21 @@ function schedulePoll() {
   if (pollTimer) clearTimeout(pollTimer)
   pollTimer = setTimeout(() => {
     pollTimer = null
-    if (pollingJobId) void pollJob(pollingJobId)
+    if (!pollingJobId || isHidden()) return
+    void pollJob(pollingJobId)
   }, 1500)
 }
 async function pollJob(jobId: string) {
   if (pollingJobId !== jobId) {
-    stopPolling()
+    if (pollTimer) clearTimeout(pollTimer)
+    pollTimer = null
     pollingJobId = jobId
   }
-  if (disposed || inFlight) return
+  if (disposed) return
+  if (inFlight) {
+    queuedPoll = true
+    return
+  }
   inFlight = true
   try {
     const found = await apiExtensionJob(jobId)
@@ -244,7 +272,14 @@ async function pollJob(jobId: string) {
     schedulePoll()
   } finally {
     inFlight = false
+    if (queuedPoll) {
+      queuedPoll = false
+      if (pollingJobId) schedulePoll()
+    }
   }
+}
+function onVisibilityChange() {
+  if (!disposed && !isHidden() && pollingJobId && !inFlight) void pollJob(pollingJobId)
 }
 
 function resetInstallForm(id = '') {
@@ -252,11 +287,37 @@ function resetInstallForm(id = '') {
   installForm.image = ''
   installForm.scopes = ''
   installForm.env = ''
+  installForm.registryUsername = ''
+  installForm.registryPassword = ''
+  installForm.registryServer = ''
   installErrors.id = ''
   installErrors.image = ''
   installErrors.scopes = ''
   installErrors.env = ''
+  installErrors.registry = ''
   installAction.error.value = null
+}
+
+interface RegistryAuthInput {
+  username: string
+  password: string
+  server?: string
+}
+
+function buildRegistryAuth(
+  username: string,
+  password: string,
+  server: string
+): { auth?: RegistryAuthInput; invalid: boolean } {
+  const user = username.trim()
+  const host = server.trim()
+  if (!user && !password && !host) return { invalid: false }
+  if (!user || !password || /[\r\n]/.test(user)) return { invalid: true }
+  if (host && (!REGISTRY_SERVER.test(host) || host.includes('..'))) return { invalid: true }
+  return {
+    auth: { username: user, password, ...(host ? { server: host } : {}) },
+    invalid: false,
+  }
 }
 
 function openInstall(id = '') {
@@ -268,6 +329,10 @@ function openUpgrade(id: string, image: string) {
   upgradeTarget.value = id
   upgradeImage.value = image
   upgradeError.value = ''
+  upgradeRegistry.username = ''
+  upgradeRegistry.password = ''
+  upgradeRegistry.server = ''
+  upgradeRegistryError.value = ''
   upgradeAction.error.value = null
   upgradeOpen.value = true
 }
@@ -309,20 +374,35 @@ async function submitInstall() {
   installErrors.image = ''
   installErrors.scopes = ''
   installErrors.env = ''
+  installErrors.registry = ''
   const id = installForm.id.trim()
   const image = installForm.image.trim()
   const scopes = parseScopes(installForm.scopes)
   const env = parseEnv(installForm.env)
+  const registry = buildRegistryAuth(
+    installForm.registryUsername,
+    installForm.registryPassword,
+    installForm.registryServer
+  )
   if (!EXTENSION_ID.test(id) || id.endsWith('-')) installErrors.id = t('extensionsAdmin.invalidId')
   if (!DIGEST_IMAGE.test(image)) installErrors.image = t('extensionsAdmin.invalidImage')
   if (!scopes) installErrors.scopes = t('extensionsAdmin.invalidScopes')
   if (!env) installErrors.env = t('extensionsAdmin.invalidEnv')
-  if (installErrors.id || installErrors.image || installErrors.scopes || installErrors.env) return
+  if (registry.invalid) installErrors.registry = t('extensionsAdmin.invalidRegistry')
+  if (
+    installErrors.id ||
+    installErrors.image ||
+    installErrors.scopes ||
+    installErrors.env ||
+    installErrors.registry
+  )
+    return
   const input: ExtensionInstallInput = {
     id,
     image,
     scopes: scopes!,
     ...(env && Object.keys(env).length ? { env } : {}),
+    ...(registry.auth ? { registryAuth: registry.auth } : {}),
   }
   const result = await installAction.run(() => apiInstallExtension(input), {
     success: t('extensionsAdmin.installStarted'),
@@ -330,25 +410,35 @@ async function submitInstall() {
   if (!result) return
   installOpen.value = false
   job.value = result.job
-  busyId.value = id
   void pollJob(result.job.id)
 }
 
 async function submitUpgrade() {
   upgradeError.value = ''
+  upgradeRegistryError.value = ''
   const image = upgradeImage.value.trim()
   if (!DIGEST_IMAGE.test(image)) {
     upgradeError.value = t('extensionsAdmin.invalidImage')
-    return
   }
+  const registry = buildRegistryAuth(
+    upgradeRegistry.username,
+    upgradeRegistry.password,
+    upgradeRegistry.server
+  )
+  if (registry.invalid) upgradeRegistryError.value = t('extensionsAdmin.invalidRegistry')
+  if (upgradeError.value || upgradeRegistryError.value) return
   const result = await upgradeAction.run(
-    () => apiUpgradeExtension({ id: upgradeTarget.value, image }),
+    () =>
+      apiUpgradeExtension({
+        id: upgradeTarget.value,
+        image,
+        ...(registry.auth ? { registryAuth: registry.auth } : {}),
+      }),
     { success: t('extensionsAdmin.upgradeStarted') }
   )
   if (!result) return
   upgradeOpen.value = false
   job.value = result.job
-  busyId.value = upgradeTarget.value
   void pollJob(result.job.id)
 }
 
@@ -360,16 +450,19 @@ async function submitRemove() {
   if (!result) return
   removeOpen.value = false
   job.value = result.job
-  busyId.value = id
   void pollJob(result.job.id)
 }
 
 onMounted(() => {
+  if (typeof document !== 'undefined')
+    document.addEventListener('visibilitychange', onVisibilityChange)
   void refresh()
 })
 onBeforeUnmount(() => {
   disposed = true
   stopPolling()
+  if (typeof document !== 'undefined')
+    document.removeEventListener('visibilitychange', onVisibilityChange)
 })
 </script>
 
@@ -444,7 +537,13 @@ onBeforeUnmount(() => {
           <tbody>
             <UiSkeletonRows v-if="loading" :cols="4" :label="t('extensionsAdmin.loading')" />
             <tr v-else-if="rows.length === 0">
-              <td colspan="4" class="muted empty-cell">{{ t('extensionsAdmin.empty') }}</td>
+              <td colspan="4" class="muted empty-cell">
+                {{
+                  registryAvailable && updaterAvailable
+                    ? t('extensionsAdmin.empty')
+                    : t('extensionsAdmin.sourcesUnavailable')
+                }}
+              </td>
             </tr>
             <tr v-for="row in rows" v-else :key="row.id" :data-extension="row.id">
               <td>
@@ -490,7 +589,13 @@ onBeforeUnmount(() => {
                     }}
                   </div>
                 </template>
-                <span v-else class="muted">{{ t('extensionsAdmin.notRegistered') }}</span>
+                <span v-else class="muted">
+                  {{
+                    registryAvailable
+                      ? t('extensionsAdmin.notRegistered')
+                      : t('extensionsAdmin.state.unknown')
+                  }}
+                </span>
               </td>
               <td>
                 <template v-if="row.install">
@@ -517,7 +622,7 @@ onBeforeUnmount(() => {
                   <UiButton
                     v-if="row.install"
                     size="sm"
-                    :disabled="jobActive || busyId === row.id"
+                    :disabled="jobActive"
                     :data-test="`extension-upgrade-${row.id}`"
                     @click="openUpgrade(row.id, row.install.image)"
                   >
@@ -526,7 +631,7 @@ onBeforeUnmount(() => {
                   <UiButton
                     v-else
                     size="sm"
-                    :disabled="jobActive || busyId === row.id || loading"
+                    :disabled="jobActive || loading"
                     :data-test="`extension-install-${row.id}`"
                     @click="openInstall(row.id)"
                   >
@@ -536,7 +641,7 @@ onBeforeUnmount(() => {
                     v-if="row.install"
                     size="sm"
                     variant="danger"
-                    :disabled="jobActive || busyId === row.id"
+                    :disabled="jobActive"
                     :data-test="`extension-remove-${row.id}`"
                     @click="openRemove(row.id)"
                   >
@@ -633,6 +738,52 @@ onBeforeUnmount(() => {
             installErrors.env
           }}</span>
         </label>
+        <details class="registry-auth">
+          <summary>{{ t('extensionsAdmin.registryAuth') }}</summary>
+          <p class="hint">{{ t('extensionsAdmin.registryHint') }}</p>
+          <label class="field">
+            <span>{{ t('extensionsAdmin.registryUsername') }}</span>
+            <UiInputBox :invalid="Boolean(installErrors.registry)">
+              <input
+                v-model="installForm.registryUsername"
+                name="extension-registry-username"
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                class="mono"
+              />
+            </UiInputBox>
+          </label>
+          <label class="field">
+            <span>{{ t('extensionsAdmin.registryPassword') }}</span>
+            <UiInputBox :invalid="Boolean(installErrors.registry)">
+              <input
+                v-model="installForm.registryPassword"
+                name="extension-registry-password"
+                type="password"
+                autocomplete="new-password"
+                class="mono"
+              />
+            </UiInputBox>
+          </label>
+          <label class="field">
+            <span>{{ t('extensionsAdmin.registryServer') }}</span>
+            <UiInputBox :invalid="Boolean(installErrors.registry)">
+              <input
+                v-model="installForm.registryServer"
+                name="extension-registry-server"
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                class="mono"
+                :placeholder="t('extensionsAdmin.registryServerPlaceholder')"
+              />
+            </UiInputBox>
+          </label>
+          <span v-if="installErrors.registry" class="field-error" role="alert">{{
+            installErrors.registry
+          }}</span>
+        </details>
         <UiErrorState v-if="installAction.error.value" :error="installAction.error.value" inline />
         <div class="dlg-acts">
           <UiButton
@@ -679,6 +830,52 @@ onBeforeUnmount(() => {
           <span class="hint">{{ t('extensionsAdmin.imageHint') }}</span>
           <span v-if="upgradeError" class="field-error" role="alert">{{ upgradeError }}</span>
         </label>
+        <details class="registry-auth">
+          <summary>{{ t('extensionsAdmin.registryAuth') }}</summary>
+          <p class="hint">{{ t('extensionsAdmin.registryHint') }}</p>
+          <label class="field">
+            <span>{{ t('extensionsAdmin.registryUsername') }}</span>
+            <UiInputBox :invalid="Boolean(upgradeRegistryError)">
+              <input
+                v-model="upgradeRegistry.username"
+                name="extension-upgrade-registry-username"
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                class="mono"
+              />
+            </UiInputBox>
+          </label>
+          <label class="field">
+            <span>{{ t('extensionsAdmin.registryPassword') }}</span>
+            <UiInputBox :invalid="Boolean(upgradeRegistryError)">
+              <input
+                v-model="upgradeRegistry.password"
+                name="extension-upgrade-registry-password"
+                type="password"
+                autocomplete="new-password"
+                class="mono"
+              />
+            </UiInputBox>
+          </label>
+          <label class="field">
+            <span>{{ t('extensionsAdmin.registryServer') }}</span>
+            <UiInputBox :invalid="Boolean(upgradeRegistryError)">
+              <input
+                v-model="upgradeRegistry.server"
+                name="extension-upgrade-registry-server"
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                class="mono"
+                :placeholder="t('extensionsAdmin.registryServerPlaceholder')"
+              />
+            </UiInputBox>
+          </label>
+          <span v-if="upgradeRegistryError" class="field-error" role="alert">{{
+            upgradeRegistryError
+          }}</span>
+        </details>
         <UiErrorState v-if="upgradeAction.error.value" :error="upgradeAction.error.value" inline />
         <div class="dlg-acts">
           <UiButton
@@ -862,5 +1059,18 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   font-size: 13px;
+}
+.registry-auth {
+  display: grid;
+  gap: 10px;
+}
+.registry-auth summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--t2);
+}
+.registry-auth .hint {
+  margin: 0;
 }
 </style>

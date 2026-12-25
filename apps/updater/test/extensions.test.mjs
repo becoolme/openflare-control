@@ -661,7 +661,7 @@ test('upgrade replaces the digest, keeps config and env, and restores the old ov
     await upgrade.store.save(upgrade.job)
     const upgradeFake = fakeExec({ repoDir: deployment.repoDir })
     const upgradePlane = fakePlaneAdmin({
-      extensions: [{ id: 'sample', status: 'healthy' }],
+      extensions: [{ id: 'sample', status: 'healthy', version: '0.2.0' }],
     })
     await performExtensionUpgrade(upgrade.job, upgrade.store, {
       ...optionsFor(
@@ -684,7 +684,8 @@ test('upgrade replaces the digest, keeps config and env, and restores the old ov
     assert.equal(metadata.image, IMAGE_B)
     assert.equal(metadata.credentialId, 'cred-sample')
     assert.equal(metadata.env.KEEP, 'me')
-    assert.equal(metadata.version, null)
+    assert.equal(metadata.version, '0.2.0')
+    assert.equal((await upgrade.store.get(upgrade.job.id)).result.version, '0.2.0')
 
     // Failed upgrade puts the previous override back and re-creates it.
     const failed = await makeJob(deployment.stateDir, 'sample')

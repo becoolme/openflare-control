@@ -11714,8 +11714,15 @@ test_ofctl_ext_delegates_to_updater() {
       printf '{"data":{"extensions":[{"id":"sample-ext","image":"%s","version":"0.2.0","scopes":["kv:read"],"service":"ext-sample-ext","installedAt":null,"updatedAt":null,"cleanupPending":null},{"id":"local-only","image":"%s","version":null,"scopes":[],"service":"ext-local-only","installedAt":null,"updatedAt":null,"cleanupPending":null}]}}' "$OFCTL_TEST_IMAGE" "$OFCTL_TEST_IMAGE"
     }
     ofctl_plane_request() {
-      [[ $1 == GET && $2 == /api/v1/system/extensions\?limit=500 ]] || return 1
-      printf '{"data":{"extensions":[{"id":"sample-ext","status":"healthy","version":"0.2.0","lastSeenAt":"2026-01-01T00:01:00.000Z","identityKeyId":"cred-sample"},{"id":"plane-only","status":"degraded","version":"1.0.0","lastSeenAt":"2026-01-01T00:02:00.000Z","identityKeyId":"cred-plane"}],"hasMore":false,"nextCursor":null}}'
+      case "$1 $2" in
+        'GET /api/v1/system/extensions?limit=500')
+          printf '{"data":{"extensions":[{"id":"sample-ext","status":"healthy","version":"0.2.0","lastSeenAt":"2026-01-01T00:01:00.000Z","identityKeyId":"cred-sample"}],"hasMore":true,"nextCursor":"plane-only"}}'
+          ;;
+        'GET /api/v1/system/extensions?limit=500&cursor=plane-only')
+          printf '{"data":{"extensions":[{"id":"plane-only","status":"degraded","version":"1.0.0","lastSeenAt":"2026-01-01T00:02:00.000Z","identityKeyId":"cred-plane"}],"hasMore":false,"nextCursor":null}}'
+          ;;
+        *) return 1 ;;
+      esac
     }
     OFCTL_TEST_IMAGE=$image_a
     ofctl_cmd_ext list --json --config-root "$root/config" --env-file "$root/config/.env"

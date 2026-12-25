@@ -6925,6 +6925,18 @@ export const en = {
   'extensionsAdmin.removeBody':
     'This stops the extension container, deregisters it on the control plane and revokes its credentials.',
   'extensionsAdmin.purge': 'Also delete the extension data directory',
+  'extensionsAdmin.state.installedRegistrationUnknown': 'Installed, registration unknown',
+  'extensionsAdmin.sourcesUnavailable':
+    'Some extension state is unavailable because a data source could not be read.',
+  'extensionsAdmin.registryAuth': 'Registry credentials (optional)',
+  'extensionsAdmin.registryHint':
+    'Leave these empty for public images. Passwords are sent only to the updater and are never listed.',
+  'extensionsAdmin.registryUsername': 'Registry username',
+  'extensionsAdmin.registryPassword': 'Registry password',
+  'extensionsAdmin.registryServer': 'Registry server (optional)',
+  'extensionsAdmin.registryServerPlaceholder': 'registry.example',
+  'extensionsAdmin.invalidRegistry':
+    'Enter both a registry username and password, and use a valid registry server host when provided.',
   'extensionsAdmin.installTitle': 'Install extension',
   'extensionsAdmin.id': 'Extension ID',
   'extensionsAdmin.idPlaceholder': 'for example hello',

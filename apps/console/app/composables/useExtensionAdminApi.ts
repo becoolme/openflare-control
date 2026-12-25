@@ -41,24 +41,42 @@ export interface InstalledExtension {
   cleanupPending: string | null
 }
 
+export interface ExtensionRegistryAuth {
+  username: string
+  password: string
+  server?: string
+}
+
 export interface ExtensionInstallInput {
   id: string
   image: string
   scopes: string[]
   env?: Record<string, string>
+  registryAuth?: ExtensionRegistryAuth
 }
 
 export interface ExtensionUpgradeInput {
   id: string
   image: string
+  registryAuth?: ExtensionRegistryAuth
 }
 
-export function apiExtensionRegistry() {
-  return consoleApi<{
-    extensions: RegisteredExtension[]
-    hasMore: boolean
-    nextCursor: string | null
-  }>('/api/v1/system/extensions?limit=500')
+export async function apiExtensionRegistry() {
+  const extensions: RegisteredExtension[] = []
+  let cursor: string | null = null
+  for (let page = 0; page < 100; page++) {
+    const query = new URLSearchParams({ limit: '500' })
+    if (cursor) query.set('cursor', cursor)
+    const data = await consoleApi<{
+      extensions: RegisteredExtension[]
+      hasMore: boolean
+      nextCursor: string | null
+    }>(`/api/v1/system/extensions?${query}`)
+    if (Array.isArray(data.extensions)) extensions.push(...data.extensions)
+    cursor = data.hasMore ? data.nextCursor : null
+    if (!cursor) break
+  }
+  return { extensions }
 }
 
 export function apiInstalledExtensions() {

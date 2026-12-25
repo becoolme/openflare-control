@@ -15,22 +15,7 @@ import { en } from '~/locales/en'
 const mocks = vi.hoisted(() => ({ consoleApi: vi.fn() }))
 vi.mock('~/composables/useConsoleApi', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>()
-  return {
-    ...actual,
-    consoleApi: mocks.consoleApi,
-    apiExtensionRegistry: () => mocks.consoleApi('/api/v1/system/extensions?limit=500'),
-    apiInstalledExtensions: () => mocks.consoleApi('/api/update/extensions'),
-    apiInstallExtension: (body: unknown) =>
-      mocks.consoleApi('/api/update/extensions/install', { method: 'POST', body }),
-    apiUpgradeExtension: (body: unknown) =>
-      mocks.consoleApi('/api/update/extensions/upgrade', { method: 'POST', body }),
-    apiRemoveExtension: (id: string, purge = false) =>
-      mocks.consoleApi('/api/update/extensions/remove', {
-        method: 'POST',
-        body: { id, ...(purge ? { purge: true } : {}) },
-      }),
-    apiUpdateJob: (id: string) => mocks.consoleApi(`/api/update/jobs/${encodeURIComponent(id)}`),
-  }
+  return { ...actual, consoleApi: mocks.consoleApi }
 })
 vi.mock('~/composables/useI18n', () => ({
   activeLocale: { value: 'en' },
@@ -225,6 +210,9 @@ describe('extensions management page', () => {
     await wrapper.get('input[name="extension-image"]').setValue(`registry.example/new@${digestB}`)
     await wrapper.get('input[name="extension-scopes"]').setValue('events:read, workers:read')
     await wrapper.get('textarea[name="extension-env"]').setValue('FOO=bar\nBAZ=1')
+    await wrapper.get('input[name="extension-registry-username"]').setValue('robot')
+    await wrapper.get('input[name="extension-registry-password"]').setValue('secret')
+    await wrapper.get('input[name="extension-registry-server"]').setValue('registry.example')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
@@ -238,9 +226,11 @@ describe('extensions management page', () => {
         image: `registry.example/new@${digestB}`,
         scopes: ['events:read', 'workers:read'],
         env: { FOO: 'bar', BAZ: '1' },
+        registryAuth: { username: 'robot', password: 'secret', server: 'registry.example' },
       },
     })
     const jobCard = wrapper.get('[data-test="extension-last-job"]')
+    expect(jobCard.text()).toContain('Install new')
     expect(jobCard.text()).toContain('Running')
     expect(jobCard.text()).toContain('Step: pull')
     wrapper.unmount()
@@ -359,6 +349,20 @@ describe('extensions management page', () => {
       body: { id: 'hello', purge: true },
     })
     wrapper.unmount()
+  })
+
+  it('does not label installed extensions as unregistered when the plane registry is unreadable', async () => {
+    mocks.consoleApi.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/system/extensions?limit=500') throw new Error('plane unavailable')
+      if (path === '/api/update/extensions') return installedPayload
+      throw new Error(`unexpected ${path}`)
+    })
+    const wrapper = mountPage()
+    await flushPromises()
+    const row = wrapper.get('[data-extension="hello"]')
+    expect(row.text()).toContain('Installed, registration unknown')
+    expect(row.text()).not.toContain('Installed, never registered')
+    expect(row.text()).toContain('Unknown')
   })
 
   it('shows the failure reason of the last extension operation', async () => {
