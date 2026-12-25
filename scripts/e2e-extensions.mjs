@@ -4,7 +4,7 @@
 // identity key document, upgrade to a second digest, then remove it and prove
 // credentials and files are cleaned up. Requires Docker.
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
 import { join } from 'node:path'
@@ -36,6 +36,18 @@ const composeArgs = [
   '-f',
   COMPOSE_FILE,
 ]
+
+/** @param {string} root */
+function removeRoot(root) {
+  try {
+    rmSync(root, { recursive: true, force: true })
+  } catch (error) {
+    // The updater container writes the extension tree as root; CI runners
+    // clean up with passwordless sudo when the host uid differs.
+    const result = spawnSync('sudo', ['-n', 'rm', '-rf', root], { stdio: 'ignore' })
+    if (result.error || result.status !== 0) throw error
+  }
+}
 
 function run(command, args, options = {}) {
   return execFileSync(command, args, {
@@ -168,7 +180,7 @@ async function waitHealth(url, label, timeoutMs = 180_000) {
 let attemptedInstall = false
 
 try {
-  rmSync(ROOT, { recursive: true, force: true })
+  removeRoot(ROOT)
   mkdirSync(CONFIG_ROOT, { recursive: true })
   writeFileSync(
     ENV_FILE,
@@ -378,5 +390,5 @@ try {
   ]) {
     tryRun('docker', ['image', 'rm', '-f', image])
   }
-  rmSync(ROOT, { recursive: true, force: true })
+  removeRoot(ROOT)
 }
