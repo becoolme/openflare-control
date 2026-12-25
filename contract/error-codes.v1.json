@@ -2305,6 +2305,11 @@
       "grandfathered": true
     },
     {
+      "code": "OF_NODE_COMPOSE_PROJECT",
+      "meaning": "Environment variable naming the node's pinned Compose project for the node updater; an identifier surfaced in validation messages, not an error code.",
+      "stability": "internal"
+    },
+    {
       "code": "OF_NOT_FOUND",
       "meaning": "Requested resource does not exist.",
       "stability": "contract"
