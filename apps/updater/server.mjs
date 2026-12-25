@@ -1015,6 +1015,10 @@ const server = createServer(async (req, res) => {
 
     if (req.method === 'POST' && url.pathname === '/v1/update') {
       const body = await readJsonBody(req)
+      if (body.keepImages !== undefined && typeof body.keepImages !== 'boolean') {
+        fail(res, 400, 'KEEP_IMAGES_INVALID', 'keepImages must be a boolean')
+        return
+      }
       // Fail closed on an unresolved interruption before any other check: a
       // job interrupted mid-update means the deployment may be half-applied,
       // and no mutating update may start until the operator has inspected the
@@ -1126,7 +1130,7 @@ const server = createServer(async (req, res) => {
           return
         }
 
-        const job = await store.create(target)
+        const job = await store.create(target, { keepImages: body.keepImages === true })
         setImmediate(() => {
           void performUpdate(job, store, {
             repoDir,

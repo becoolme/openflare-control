@@ -35,6 +35,8 @@ import { createEnvSecretRedactor } from './redaction.mjs'
 import { executeRolloutStages, PLANE_STABILITY_WINDOW_MS } from './rollout.mjs'
 import { UpdateFailed } from './updateErrors.mjs'
 import { sleep } from './timers.mjs'
+import { pruneReleaseImagesForUpgrade } from './releaseImages.mjs'
+import { resolveOfctlPath } from './ofctlPath.mjs'
 import { collectFailureDiagnostics } from './failureDiagnostics.mjs'
 import {
   assertPullableImageReference,
@@ -137,7 +139,6 @@ const OFCTL_REFRESH_TIMEOUT_MS = 300_000
 // The rollback permission helper only fchown/fchmods the mounted config
 // root/env parent tree; a short bounded container run is generous.
 const ROLLBACK_PERMISSIONS_TIMEOUT_MS = 60_000
-const DEFAULT_OFCTL_PATH = '/usr/local/bin/ofctl'
 
 const lines = (text) =>
   text
@@ -191,32 +192,6 @@ async function helperSigstoreFileMounts(sigstore) {
     }
   }
   return files
-}
-
-/** The host CLI to replace after a successful upgrade. Only an absolute path
- *  ending in the expected asset name is accepted: the value becomes a Docker
- *  bind-mount source and a write target, so a relative or arbitrary path is
- *  refused instead of being guessed at. */
-function resolveOfctlPath(envText) {
-  const configured = readEnvValue(envText, 'OPENFLARE_OFCTL_PATH') ?? DEFAULT_OFCTL_PATH
-  if (!isAbsolute(configured)) {
-    return { error: `OPENFLARE_OFCTL_PATH must be absolute, got ${configured}` }
-  }
-  if (/[:\n\r\0]/.test(configured)) {
-    return { error: 'OPENFLARE_OFCTL_PATH must not contain colons or control characters' }
-  }
-  if (resolve(configured) !== configured) {
-    return { error: `OPENFLARE_OFCTL_PATH must be a normalized absolute path, got ${configured}` }
-  }
-  const base = configured.slice(configured.lastIndexOf('/') + 1)
-  const directory = dirname(configured)
-  if (base !== 'ofctl') {
-    return { error: `OPENFLARE_OFCTL_PATH must end in /ofctl, got ${configured}` }
-  }
-  if (directory === '/' || directory === '.') {
-    return { error: 'OPENFLARE_OFCTL_PATH must have a dedicated parent directory' }
-  }
-  return { path: configured, directory, name: base }
 }
 
 /** Compose must interpolate the authoritative env file, not whatever happened
@@ -2018,6 +1993,17 @@ export async function performUpdate(job, store, config) {
       )
     }
 
+    // All services are healthy; prune old release images unless opted out.
+    const imagePrune = await pruneReleaseImagesForUpgrade({
+      envText,
+      currentVersion: target,
+      previousVersion,
+      keepImages: job.keepImages === true,
+      execTextImpl,
+      log,
+      redact: redactSecrets,
+    })
+
     await store.transition(job, 'SUCCEEDED', 'done', {
       result: {
         backupFile,
@@ -2026,11 +2012,13 @@ export async function performUpdate(job, store, config) {
         updatedServices: updateServices,
         pulledServices: pullServices,
         verifiedServices: rollout.verifiedServices,
+        imagePrune,
       },
     })
     // The update has already succeeded and been recorded; a failing final
     // log line must not convert it into a failure (and a spurious rollback).
-    await log(`done: updated to ${target}`).catch((logError) => {
+    const pruneNote = imagePrune?.summary ? `; ${imagePrune.summary}` : ''
+    await log(`done: updated to ${target}${pruneNote}`).catch((logError) => {
       console.error(
         '[openflare-updater] update completion log persistence failed (non-fatal):',
         logError instanceof Error ? logError.message : logError

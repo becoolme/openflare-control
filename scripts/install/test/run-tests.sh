@@ -9096,6 +9096,7 @@ doctor_test_fixture() {
   INSTALLER_TMPDIR="$TEST_TMP/$name/work"
   mkdir -p "$INSTALLER_TMPDIR" "$OPENFLARE_INSTALL_DIR" "$OPENFLARE_CONFIG_ROOT"
   cat >"$OPENFLARE_ENV_FILE" <<EOF_DOCTOR
+OPENFLARE_IMAGE_TAG=v1.2.3
 OPENFLARE_INSTALL_DIR=$OPENFLARE_INSTALL_DIR
 OPENFLARE_CONSOLE_HOST=console.example.com
 OPENFLARE_API_HOST=api.example.com
@@ -9152,6 +9153,8 @@ cell-init|oa-cell-init-1|exited|Exited (0) 2 hours ago'
   DOCTOR_TEST_BUCKETS='{"data":{"buckets":[]}}'
   DOCTOR_TEST_R2_STATS='{"data":{"operations":[]}}'
   DOCTOR_TEST_PLANE_PROBE_RC=0
+  DOCTOR_TEST_DOCKER_IMAGES=''
+  DOCTOR_TEST_IMAGE_SIZES=''
 }
 
 # Runs doctor against the fixture with every host probe mocked. Prints the
@@ -9185,6 +9188,18 @@ doctor_test_run() {
             printf '%s\n' "${DOCTOR_TEST_RUNTIMES:-{\"runc\":{}}}"
           else
             printf '/var/lib/docker\n'
+          fi
+          ;;
+        image)
+          if [[ $2 == ls ]]; then
+            [[ -n ${DOCTOR_TEST_DOCKER_IMAGES:-} ]] && printf '%s\n' "$DOCTOR_TEST_DOCKER_IMAGES"
+            return 0
+          elif [[ $2 == inspect ]]; then
+            local wanted_id=$3 size
+            size=$(awk -F'|' -v wanted="$wanted_id" '$1 == wanted {print $2; exit}' <<<"${DOCTOR_TEST_IMAGE_SIZES:-}")
+            [[ -n $size ]] || return 1
+            printf '%s\n' "$size"
+            return 0
           fi
           ;;
         inspect)
@@ -9485,6 +9500,39 @@ test_doctor_reports_feature_defaults() {
   fi
 }
 
+test_doctor_reports_release_images() {
+  test_begin 'doctor dry-run lists old release images an upgrade would prune'
+  doctor_test_fixture doctor-release-images
+  DOCTOR_TEST_DOCKER_IMAGES='ghcr.io/becoolme/openflare-plane|v1.0.0|sha256:1111111111111111111111111111111111111111111111111111111111111111
+ghcr.io/becoolme/openflare-console|v1.1.0|sha256:2222222222222222222222222222222222222222222222222222222222222222
+ghcr.io/becoolme/openflare-plane|v1.2.3|sha256:3333333333333333333333333333333333333333333333333333333333333333
+ghcr.io/becoolme/openflare-plane|v1.2.4|sha256:4444444444444444444444444444444444444444444444444444444444444444
+ghcr.io/becoolme/openflare-plane|latest|sha256:5555555555555555555555555555555555555555555555555555555555555555
+ghcr.io/tenant/app|v1.0.0|sha256:6666666666666666666666666666666666666666666666666666666666666666'
+  DOCTOR_TEST_IMAGE_SIZES='sha256:1111111111111111111111111111111111111111111111111111111111111111|500
+sha256:2222222222222222222222222222222222222222222222222222222222222222|1000'
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" "release-images doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^INFO  release-images +next upgrade would remove 2 old release image\(s\) \(1500 bytes, 1\.4 KiB\): ghcr\.io/becoolme/openflare-plane:v1\.0\.0, ghcr\.io/becoolme/openflare-console:v1\.1\.0$' || return 1
+  doctor_test_expect_line 'run ofctl upgrade --keep-images to skip release image pruning' || return 1
+  if grep -Eq 'docker image (rm|prune)|(^| )(-f|--force)( |$)' "$DOCTOR_TEST_CALLS"; then
+    test_fail "doctor release-image dry-run issued a mutating command: $(cat "$DOCTOR_TEST_CALLS")"
+    return 1
+  fi
+
+  doctor_test_fixture doctor-release-images-none
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" "release-images empty exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^PASS  release-images +no unused release images older than v1\.2\.3$' || return 1
+
+  doctor_test_fixture doctor-release-images-dev
+  sed -i.bak 's/^OPENFLARE_IMAGE_TAG=.*/OPENFLARE_IMAGE_TAG=dev/' "$OPENFLARE_ENV_FILE"
+  rm -f "$OPENFLARE_ENV_FILE.bak"
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" "release-images dev exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^PASS  release-images +installed tag dev is not a release tag; release image pruning does not apply$' || return 1
+}
+
 test_doctor_healthy_install_passes() {
   test_begin 'doctor reports PASS on a healthy install, exits 0 and never prints secrets'
   doctor_test_fixture doctor-healthy
@@ -9501,6 +9549,7 @@ test_doctor_healthy_install_passes() {
   doctor_test_expect_line '^PASS  trust +mode single-owner \(Standalone containers disabled\)' || return 1
   doctor_test_expect_line '^PASS  memory ' || return 1
   doctor_test_expect_line '^PASS  disk ' || return 1
+  doctor_test_expect_line '^PASS  release-images +no unused release images older than v1\.2\.3$' || return 1
   doctor_test_expect_line '^PASS  host-state +8 host paths docker compose mounts are present' || return 1
   doctor_test_expect_line '^PASS  clock +clock skew 4s' || return 1
   doctor_test_expect_line '^PASS  dns +console console.example.com -> 203.0.113.10 \(this host\)' || return 1
@@ -11172,6 +11221,80 @@ test_ofctl_upgrade_delegates_to_updater() {
       OFCTL_POLL_INTERVAL=0
       ofctl_cmd_upgrade --to v1.2.4 --config-root "$2/config" --env-file "$2/config/.env"
     ' _ "$INSTALLER_ROOT" "$root"
+}
+
+test_ofctl_upgrade_keep_images_and_summary() {
+  test_begin 'ofctl upgrade --keep-images forwards the opt-out and prints bytes reclaimed'
+  local root
+  root=$(test_ofctl_fixture_installation ofctl-upgrade-keep-images)
+  local ofctl_test_root=$root
+  local post_body="$root/post-body" out counter="$root/status-count"
+  : >"$counter"
+  out=$(
+    installer_updater_exclusion_check() { return 0; }
+    ofctl_updater_require_container_or_die() { OFCTL_UPDATER_CONTAINER=ctr-updater; }
+    ofctl_updater_request() {
+      case "$1 $2" in
+        'POST /v1/update')
+          printf '%s' "$3" >"$post_body"
+          printf '{"data":{"job":{"id":"job-keep","status":"QUEUED","targetVersion":"v1.2.4"}}}'
+          ;;
+        'GET /v1/jobs/job-keep')
+          local count
+          count=$(wc -l <"$OFCTL_TEST_COUNTER" 2>/dev/null || printf 0)
+          if [[ $count -eq 0 ]]; then
+            printf '{"data":{"job":{"id":"job-keep","status":"RUNNING","step":"preflight"}}}'
+          else
+            printf '{"data":{"job":{"id":"job-keep","status":"SUCCEEDED","step":"done","result":{"imagePrune":{"ran":true,"bytesReclaimed":4096}}}}}'
+          fi
+          printf 'x\n' >>"$OFCTL_TEST_COUNTER"
+          ;;
+        *) return 1 ;;
+      esac
+    }
+    OFCTL_POLL_INTERVAL=0
+    OFCTL_TEST_COUNTER=$counter
+    ofctl_cmd_upgrade --keep-images --to v1.2.4 --config-root "$ofctl_test_root/config" --env-file "$ofctl_test_root/config/.env"
+  )
+  assert_eq '{"targetVersion":"v1.2.4","confirmTarget":"v1.2.4","keepImages":true}' \
+    "$(cat "$post_body" 2>/dev/null || printf '')" \
+    '--keep-images was not forwarded in the updater job request' || return 1
+  if [[ $out != *'upgrade v1.2.4 succeeded (4096 bytes reclaimed)'* ]]; then
+    test_fail "upgrade summary did not report reclaimed bytes: $out"
+    return 1
+  fi
+  rm -f -- "$root/config/.install.lock"
+
+  # The default request does not carry the opt-out.
+  local root_default
+  root_default=$(test_ofctl_fixture_installation ofctl-upgrade-default-images)
+  local ofctl_test_root_default=$root_default
+  local post_body_default="$root_default/post-body"
+  out=$(
+    installer_updater_exclusion_check() { return 0; }
+    ofctl_updater_require_container_or_die() { OFCTL_UPDATER_CONTAINER=ctr-updater; }
+    ofctl_updater_request() {
+      case "$1 $2" in
+        'POST /v1/update')
+          printf '%s' "$3" >"$post_body_default"
+          printf '{"data":{"job":{"id":"job-default","status":"QUEUED","step":"queued"}}}'
+          ;;
+        'GET /v1/jobs/job-default')
+          printf '{"data":{"job":{"id":"job-default","status":"SUCCEEDED","step":"done"}}}'
+          ;;
+        *) return 1 ;;
+      esac
+    }
+    OFCTL_POLL_INTERVAL=0
+    ofctl_cmd_upgrade --to v1.2.4 --config-root "$ofctl_test_root_default/config" --env-file "$ofctl_test_root_default/config/.env"
+  )
+  assert_eq '{"targetVersion":"v1.2.4","confirmTarget":"v1.2.4"}' \
+    "$(cat "$post_body_default" 2>/dev/null || printf '')" \
+    'default upgrade request unexpectedly enabled --keep-images' || return 1
+  if [[ $out != *'upgrade v1.2.4 succeeded'* || $out == *'bytes reclaimed'* ]]; then
+    test_fail "upgrade summary without prune evidence was wrong: $out"
+    return 1
+  fi
 }
 
 test_ofctl_upgrade_concurrent_job_refusal() {
@@ -12882,6 +13005,7 @@ INSTALLER_TESTS=(
   test_repair_updater
   test_doctor_cli_parsing
   test_doctor_healthy_install_passes
+  test_doctor_reports_release_images
   test_doctor_reports_feature_defaults
   test_doctor_reports_r2_stats
   test_doctor_reports_host_state
@@ -12927,6 +13051,7 @@ INSTALLER_TESTS=(
   test_ofctl_upgrade_enable_updater_holds_lock
   test_ofctl_config_root_default_without_env
   test_ofctl_upgrade_delegates_to_updater
+  test_ofctl_upgrade_keep_images_and_summary
   test_ofctl_upgrade_concurrent_job_refusal
   test_ofctl_rollback_delegates_to_updater
   test_ofctl_ext_delegates_to_updater

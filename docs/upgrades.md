@@ -184,6 +184,7 @@ sudo ofctl upgrade                      # newest eligible release
 sudo ofctl upgrade --to vX.Y.Z          # explicit target
 sudo ofctl upgrade --channel rc         # switch channel, then upgrade
 sudo ofctl upgrade --enable-updater     # enable the update profile first
+sudo ofctl upgrade --keep-images        # keep old release images after the upgrade
 sudo ofctl rollback                     # previous release of the latest update
 sudo ofctl rollback --to vX.Y.Z         # assert the recorded target explicitly
 ```
@@ -205,6 +206,21 @@ verification and rollback semantics apply unchanged. If a console-triggered
 job is already active, the terminal request is refused with a clear message;
 if both start at once, the updater's start mutex leaves exactly one running.
 The command exits non-zero when the job ends `FAILED` or `INTERRUPTED`.
+
+After every service is healthy on the new release, the updater removes local
+first-party release images (`${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-*:vX.Y.Z`,
+including rc tags) whose tag is older than the release it upgraded from. The
+target and previous release tags remain so an offline rollback still works.
+Untagged images, tenant and application images, third-party images and
+non-release tags are never touched. Removal is never forced: an image still
+referenced by a container is skipped, and a failed or rolled-back upgrade
+never prunes anything. The job log, the job result (`imagePrune`) and the final
+`done:` summary report the bytes reclaimed, and `ofctl upgrade` prints them
+after `succeeded`. Pass `--keep-images` to skip pruning for one upgrade; the
+same request is available as `keepImages: true` on the updater's
+`POST /v1/update` API. `ofctl doctor` includes a read-only dry-run listing of
+the release images the next upgrade would remove under its `release-images`
+check.
 
 The updater remains opt-in behind the `update` profile. Without it, `ofctl
 upgrade` explains how to enable it rather than inventing a direct-compose
@@ -820,8 +836,9 @@ automatic rollback:
 3. external env re-pinned to the previous version, again atomically;
 4. a root one-shot restores the legacy config ownership/modes when needed,
    then the previous release reconcile hook and requirements are validated;
-5. reconcile onto the previous images, which are immutable local tags and
-   were never pruned.
+5. reconcile onto the previous images, which are immutable local tags;
+   release image pruning only runs after a fully successful upgrade and keeps
+   the previous release tag, so a failed upgrade has pruned nothing.
 
 The job ends `FAILED` either way (the upgrade did fail), but its error text
 and log state explicitly whether the rollback completed:

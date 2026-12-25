@@ -45,6 +45,8 @@ Do not edit `COMPOSE_PROFILES=update` by hand: the installer treats `OPENFLARE_E
 
 The installation also needs the release's generated keys when upgrading an older install. `ofctl upgrade --enable-updater` runs the installer reconfigure, which performs the same add-only env backfill as `node scripts/all-in-one-setup.mjs --upgrade-env`.
 
+After a successful upgrade is verified healthy, the updater prunes local first-party release images older than the previous release, keeping the current and previous release tags for offline rollback, and reports the bytes reclaimed. Untagged, tenant, third-party and non-release-tagged images are never touched, removal is never forced, and a failed or rolled-back upgrade prunes nothing. Pass `--keep-images` to `ofctl upgrade` to skip pruning; `ofctl doctor` prints a read-only dry-run of the images the next upgrade would remove.
+
 ### Layout the updater expects
 
 | Path or name | Role |
