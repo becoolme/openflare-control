@@ -105,6 +105,7 @@ describe('capability bits', () => {
       nodeUpdater: false,
       doExport: false,
       doPreDeployRestore: false,
+      doFailoverFence: false,
     })
     expect(normalizeOfCellCapabilities(null)).toBeNull()
     expect(normalizeOfCellCapabilities([])).toBeNull()

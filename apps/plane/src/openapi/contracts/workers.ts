@@ -40,6 +40,7 @@ import {
 } from '../../admin/workers.js'
 import { createWorkerApiTokenInput } from '../../admin/workerTokens.js'
 import { workerMoveInput, workerTransferabilityQuery } from '../../admin/workerMoves.js'
+import { doFailoverInput } from '../../admin/doFailover.js'
 import { deploySourceInput } from '../../admin/workerVersionSchemas.js'
 import { LogPage, MetricsAggregate, OperationRecord, VersionPreview } from '../resourceSchemas.js'
 import {
@@ -54,7 +55,12 @@ import {
   WorkerVersionState,
 } from '../schemas.js'
 import { revision, timestamp } from '../schemaSupport.js'
-import { WorkerMove, WorkerMoveDryRun, WorkerTransferabilityReport } from '../workerMoveSchemas.js'
+import {
+  DoFailover,
+  WorkerMove,
+  WorkerMoveDryRun,
+  WorkerTransferabilityReport,
+} from '../workerMoveSchemas.js'
 import {
   cellAsyncOp,
   deleted,
@@ -224,6 +230,35 @@ export const workersContracts: Record<string, OperationContract> = {
       'Reports `PENDING` → `TARGET_APPLIED` → `DONE`, or `FAILED` with a reason. Reconciling on read advances ' +
       'the move when the target publication is already applied or terminal. Requires `workers:read`.',
     response: WorkerMove,
+  },
+  [`POST ${W}/do-failover`]: {
+    summary: 'Fail a Worker with Durable Object classes over from a LOST cell',
+    description:
+      'The path cell must be `LOST` (409 `OF_DO_FAILOVER_SOURCE_NOT_LOST`) and the target `ACTIVE`. Both cells ' +
+      'must report the same non-null `doPlacementStore.fingerprint` (409 `OF_DO_PLACEMENT_STORE_MISMATCH`, ' +
+      'refused before a run starts) and the target must report the `doFailoverFence` capability. A Worker ' +
+      'without Durable Object classes answers 409 `OF_DO_FAILOVER_NOT_NEEDED`; use the move endpoint instead. ' +
+      "Every other move blocker is checked first and answers 409 `OF_WORKER_MOVE_BLOCKED`; the Worker's own " +
+      'classes and bindings to them do not block, while classes transferred from or to another Worker and ' +
+      "bindings to another Worker's class still do. Publishing needs the plane signing key (503 " +
+      '`OF_WORKER_MOVE_SIGNING_UNAVAILABLE`). The run starts an ordinary Worker move at once (`MOVING`): once the ' +
+      "lost cell's placement leases expire the target takes every class over, applies its publication and the " +
+      'run ends `DONE`. If the target applies it only partially (a lease is still renewed, for example by a ' +
+      'partitioned lost cell), the run sends one `DO_FAILOVER_FENCE` op per class to the target (`FENCING`), ' +
+      'which stops the lost cell renewing and reserves the next epoch for the target; the run then ends with ' +
+      'the move. A fence the target refuses or never runs fails the move and ends the run `FAILED` with ' +
+      '`failedClass` and a reason, and the Worker stays on the lost cell. Idempotent through `Idempotency-Key` or body `failoverId`; reuse with different inputs ' +
+      'answers 409 `OF_DO_FAILOVER_IDEMPOTENCY_CONFLICT`. One run per Worker may be active ' +
+      '(409 `OF_DO_FAILOVER_ACTIVE`). Requires `workers:write`.',
+    body: doFailoverInput,
+    response: DoFailover,
+  },
+  'GET /api/v1/do-failovers/:failoverId': {
+    summary: 'Get one Durable Object failover status',
+    description:
+      'Reports `MOVING` (→ `FENCING`) → `DONE`, or `FAILED` with a reason, plus the status of every fence. ' +
+      'Reconciling on read advances the run and its move. Requires `workers:read`.',
+    response: DoFailover,
   },
   [`PUT ${W}/environment`]: {
     summary: 'Assign a Worker to a project environment',

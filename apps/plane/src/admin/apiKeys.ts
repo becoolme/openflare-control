@@ -196,6 +196,9 @@ export function opScope(input: OpAuthorizationInput): string | null {
     case 'EXPORT':
     case 'IMPORT':
       return 'd1:write'
+    // Server-minted by the Durable Object failover endpoint only.
+    case 'DO_FAILOVER_FENCE':
+      return 'workers:write'
     case 'CACHE_PURGE':
       return 'teams:write'
     case 'AE_QUERY':
@@ -504,14 +507,14 @@ export function staticScopeRequirement(
   const cellPath =
     segments.length >= 4 && segments[0] === 'api' && segments[1] === 'v1' && segments[2] === 'cells'
 
-  // Top-level worker move status route. Nested worker move/transferability
-  // routes derive their `workers` resource from their path segment; this
+  // Top-level worker move and Durable Object failover status routes. Nested
+  // worker move/transferability/do-failover routes derive their `workers` resource from their path segment; this
   // top-level route shape does not contain that literal.
   if (
     segments.length === 4 &&
     segments[0] === 'api' &&
     segments[1] === 'v1' &&
-    segments[2] === 'worker-moves'
+    (segments[2] === 'worker-moves' || segments[2] === 'do-failovers')
   ) {
     if (method === 'GET' || method === 'HEAD') return anyOf(['workers:read'])
     return none

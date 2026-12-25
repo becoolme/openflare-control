@@ -22824,6 +22824,21 @@
             "kind": "status-quo"
           },
           "evidence": "Production strict zod schema workerMoveInput in apps/plane/src/admin/workerMoves.ts is shared by the handler and OpenAPI registry. apps/plane/src/workerMoves.e2e.test.ts covers dry-run planning with no writes, Idempotency-Key and client move-id reuse/conflict, make-before-break cutover, rejected/expired targets, unreachable and declared-lost sources, cron handoff, render inputs, placement history, meter attribution, audit details and API-key scopes; apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema and apps/plane/src/openapi/openapi.unit.test.ts pins the generated document."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/do-failover",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/do-failover",
+          "io": "body",
+          "fields": [
+            "failoverId",
+            "targetCellId"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod schema doFailoverInput in apps/plane/src/admin/doFailover.ts is shared by the handler and OpenAPI registry. apps/plane/src/doFailover.e2e.test.ts covers the LOST-source, shared placement store, target capability, no-classes, move-blocker and signing preconditions, Idempotency-Key reuse and conflict, the one-active-run rule and API-key scopes; apps/plane/src/contractMatrix/replay.ts replays the derived parser cases against the schema."
         }
       ],
       "responseCoverage": [
@@ -22872,6 +22887,70 @@
             "kind": "status-quo"
           },
           "evidence": "Registered WorkerMove response schema in apps/plane/src/openapi/workerMoveSchemas.ts; apps/plane/src/workerMoves.e2e.test.ts advances PENDING moves through APPLIED target publications, observes FAILED reasons for rejected/expired targets and DONE cutover, and replays finished moves idempotently."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/do-failover",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/do-failover",
+          "fields": [
+            "classes[].alreadyFenced",
+            "classes[].className",
+            "classes[].error",
+            "classes[].fencedEpoch",
+            "classes[].noRecord",
+            "classes[].opId",
+            "classes[].status",
+            "classes[].targetEpoch",
+            "createdAt",
+            "failedClass",
+            "failoverId",
+            "finishedAt",
+            "moveId",
+            "name",
+            "reason",
+            "sourceCellId",
+            "state",
+            "targetCellId",
+            "teamId",
+            "workerId"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered DoFailover and DoFailoverClass response schemas in apps/plane/src/openapi/workerMoveSchemas.ts mapped by apps/plane/src/doFailover.ts; apps/plane/src/doFailover.e2e.test.ts asserts MOVING runs with their move id, DONE runs without fences, FENCING runs with per-class fence status and epochs, and FAILED runs with failedClass and reason; apps/plane/src/doFailover.test.ts pins the fence result parser and failure reasons."
+        },
+        {
+          "operation": "GET /api/v1/do-failovers/{failoverId}",
+          "method": "GET",
+          "path": "/api/v1/do-failovers/{failoverId}",
+          "fields": [
+            "classes[].alreadyFenced",
+            "classes[].className",
+            "classes[].error",
+            "classes[].fencedEpoch",
+            "classes[].noRecord",
+            "classes[].opId",
+            "classes[].status",
+            "classes[].targetEpoch",
+            "createdAt",
+            "failedClass",
+            "failoverId",
+            "finishedAt",
+            "moveId",
+            "name",
+            "reason",
+            "sourceCellId",
+            "state",
+            "targetCellId",
+            "teamId",
+            "workerId"
+          ],
+          "owner": "workers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered DoFailover and DoFailoverClass response schemas in apps/plane/src/openapi/workerMoveSchemas.ts mapped by apps/plane/src/doFailover.ts; apps/plane/src/doFailover.e2e.test.ts asserts MOVING runs with their move id, DONE runs without fences, FENCING runs with per-class fence status and epochs, and FAILED runs with failedClass and reason; apps/plane/src/doFailover.test.ts pins the fence result parser and failure reasons."
         }
       ],
       "file": "worker-moves.v1.json"
@@ -407026,6 +407105,330 @@
         },
         "versionId": "valid",
         "versionMetadata": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_do_failover.body.failoverId.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/do-failover",
+      "operationPart": "body",
+      "path": "failoverId",
+      "derivedField": {
+        "path": "failoverId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+        }
+      },
+      "base": {
+        "failoverId": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_do_failover.body.failoverId.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/do-failover",
+      "operationPart": "body",
+      "path": "failoverId",
+      "derivedField": {
+        "path": "failoverId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+        }
+      },
+      "base": {
+        "failoverId": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_do_failover.body.failoverId.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/do-failover",
+      "operationPart": "body",
+      "path": "failoverId",
+      "derivedField": {
+        "path": "failoverId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+        }
+      },
+      "base": {
+        "failoverId": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_do_failover.body.failoverId.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/do-failover",
+      "operationPart": "body",
+      "path": "failoverId",
+      "derivedField": {
+        "path": "failoverId",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+        }
+      },
+      "base": {
+        "failoverId": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_do_failover.body.targetCellId.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/do-failover",
+      "operationPart": "body",
+      "path": "targetCellId",
+      "derivedField": {
+        "path": "targetCellId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "failoverId": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_do_failover.body.targetCellId.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/do-failover",
+      "operationPart": "body",
+      "path": "targetCellId",
+      "derivedField": {
+        "path": "targetCellId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "failoverId": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_do_failover.body.targetCellId.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/do-failover",
+      "operationPart": "body",
+      "path": "targetCellId",
+      "derivedField": {
+        "path": "targetCellId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "failoverId": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_workers_name_do_failover.body.targetCellId.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/do-failover",
+      "operationPart": "body",
+      "path": "targetCellId",
+      "derivedField": {
+        "path": "targetCellId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "failoverId": "valid",
+        "targetCellId": "valid-name"
       },
       "input": {
         "kind": "invalid",

@@ -12,6 +12,7 @@ import { sweepNotificationOutbox, type OutboxSweepResult } from './notifications
 import { runVolumeBackupTick, type VolumeBackupDeps } from './volumeBackups.js'
 import { runWithJobContext } from './observability.js'
 import { reconcileActiveWorkerMoves, type WorkerMoveReconcileReport } from './workerMoves.js'
+import { reconcileActiveDoFailovers, type DoFailoverReconcileReport } from './doFailover.js'
 import type { SnapshotSigningContext } from 'openflare-control'
 import type { ComposeDeployRecoveryResult } from './admin/standaloneContainers.js'
 
@@ -157,6 +158,7 @@ export interface SweepResult {
   commitStatuses: CommitStatusSweepResult
   ops: OpExpiryResult
   workerMoves: WorkerMoveReconcileReport
+  doFailovers: DoFailoverReconcileReport
   composeDeploys?: ComposeDeployRecoveryResult
 }
 
@@ -190,6 +192,9 @@ export async function sweepStuckJobs(
   // the same transition happen even when neither occurs.
   await expireContainerExecs(pool)
   const ops = await expireUndeliveredOps(pool)
+  // Durable Object failovers first: a run whose fences all completed starts
+  // its worker move here, which the move reconcile below then advances.
+  const doFailovers = await reconcileActiveDoFailovers(pool, options.workerMoveSigning)
   const workerMoves = await reconcileActiveWorkerMoves(pool, options.workerMoveSigning)
   const composeDeploys = options.composeDeployRecovery
     ? await options.composeDeployRecovery()
@@ -203,6 +208,7 @@ export async function sweepStuckJobs(
     commitStatuses,
     ops,
     workerMoves,
+    doFailovers,
     composeDeploys,
   }
 }
@@ -280,6 +286,9 @@ export function startJobSweeper(opts: {
         r.workerMoves.done +
         r.workerMoves.failed +
         r.workerMoves.errors.length +
+        r.doFailovers.done +
+        r.doFailovers.failed +
+        r.doFailovers.errors.length +
         (r.composeDeploys?.interrupted ?? 0) +
         (r.composeDeploys?.rolledBack ?? 0) +
         (r.composeDeploys?.failed ?? 0)
@@ -297,6 +306,8 @@ export function startJobSweeper(opts: {
             `ops expired=${r.ops.cellOps + r.ops.d1Ops} (cell=${r.ops.cellOps} d1=${r.ops.d1Ops}); ` +
             `worker moves scanned=${r.workerMoves.scanned} done=${r.workerMoves.done} failed=${r.workerMoves.failed} ` +
             `errors=${r.workerMoves.errors.length}; ` +
+            `do failovers scanned=${r.doFailovers.scanned} done=${r.doFailovers.done} ` +
+            `failed=${r.doFailovers.failed} errors=${r.doFailovers.errors.length}; ` +
             `compose deploys interrupted=${r.composeDeploys?.interrupted ?? 0} ` +
             `rolledBack=${r.composeDeploys?.rolledBack ?? 0} failed=${r.composeDeploys?.failed ?? 0}`
         )

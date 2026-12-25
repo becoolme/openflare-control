@@ -419,6 +419,12 @@ const ENTRIES: Record<StepUpCategory, readonly StepUpCatalogEntry[]> = {
     // Declaring a cell LOST empties its desired document; like a delete it
     // removes every workload from that cell, so it gets the same grace default.
     ['cells.declare_lost', 'critical', 'Declare a cell lost', [`POST ${CELL}/declare-lost`]],
+    [
+      'workers.do_failover',
+      'critical',
+      "Fail a worker's Durable Objects over from a lost cell",
+      [`POST ${WORKER}/do-failover`],
+    ],
   ],
   secrets: [
     [

@@ -186,6 +186,11 @@ export const OF_CELL_CAPABILITY_KEYS = [
   /** The node runs the opt-in updater container and accepts `NODE_UPGRADE`
    * cell ops. Absent ⇒ the plane refuses to enqueue a node upgrade. */
   'nodeUpdater',
+  /** The cell runs `DO_FAILOVER_FENCE` cell ops: it fences a LOST cell's
+   * Durable Object placement lease in the shared placement store and
+   * reserves the next epoch for itself. Absent ⇒ the plane refuses a Durable
+   * Object failover onto it. */
+  'doFailoverFence',
 ] as const
 
 /** Body of the non-boolean `standaloneContainersPublicTcp` capability: the

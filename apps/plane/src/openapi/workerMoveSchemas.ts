@@ -59,3 +59,55 @@ export const WorkerMoveDryRun = named(
   }),
   'Dry-run move plan; no move row or publication is written.'
 )
+
+export const DoFailoverClass = named(
+  'DoFailoverClass',
+  z.looseObject({
+    className: z.string(),
+    opId: z.string().describe('The `DO_FAILOVER_FENCE` cell op sent to the target cell.'),
+    status: z.enum(['PENDING', 'DONE', 'FAILED', 'EXPIRED']),
+    fencedEpoch: z
+      .number()
+      .int()
+      .nullable()
+      .describe('Placement epoch of the lost cell that was fenced; null with `noRecord`.'),
+    targetEpoch: z
+      .number()
+      .int()
+      .nullable()
+      .describe('Placement epoch reserved for the target cell; null with `noRecord`.'),
+    alreadyFenced: z.boolean(),
+    noRecord: z
+      .boolean()
+      .describe('The class never held a placement lease, so there was nothing to fence.'),
+    error: z.string().nullable(),
+  }),
+  'Fence status of one Durable Object class in a failover.'
+)
+
+export const DoFailover = named(
+  'DoFailover',
+  z.looseObject({
+    failoverId: z.string(),
+    state: z.enum(['MOVING', 'FENCING', 'DONE', 'FAILED']),
+    workerId: z.string(),
+    teamId: z.string(),
+    name: z.string(),
+    sourceCellId: z.string(),
+    targetCellId: z.string(),
+    moveId: z.string().nullable().describe('Worker move the run drives; set when the run starts.'),
+    reason: z.string().nullable(),
+    failedClass: z
+      .string()
+      .nullable()
+      .describe('Durable Object class whose fence failed, when the run failed while fencing.'),
+    classes: z
+      .array(DoFailoverClass)
+      .describe(
+        'Fenced classes; empty unless the target could not take every class over on its own.'
+      ),
+    createdAt: z.string(),
+    finishedAt: z.string().nullable(),
+  }),
+  'Durable Object failover of one Worker off a LOST cell.'
+)

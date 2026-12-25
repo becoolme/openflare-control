@@ -582,6 +582,11 @@
       "grandfathered": true
     },
     {
+      "code": "OF_CELL_NOT_ACTIVE",
+      "meaning": "The target cell of the requested operation exists but is not ACTIVE, so it cannot take over workloads.",
+      "stability": "contract"
+    },
+    {
       "code": "OF_CELL_NOT_EMPTY",
       "meaning": "",
       "stability": "undecided",
@@ -1135,6 +1140,36 @@
     {
       "code": "OF_DO_EXPORT_UNSUPPORTED",
       "meaning": "Durable Object class does not support export (KV-only storage).",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_DO_FAILOVER_ACTIVE",
+      "meaning": "The Worker already has an active Durable Object failover run; only one may be active per Worker.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_DO_FAILOVER_IDEMPOTENCY_CONFLICT",
+      "meaning": "A client-supplied failover id or Idempotency-Key was reused with a different worker, source cell, or target cell.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_DO_FAILOVER_NOT_FOUND",
+      "meaning": "No Durable Object failover run exists for the requested failover id.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_DO_FAILOVER_NOT_NEEDED",
+      "meaning": "The Worker declares no Durable Object classes; use the worker move endpoint instead of a Durable Object failover.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_DO_FAILOVER_SOURCE_NOT_LOST",
+      "meaning": "A Durable Object failover was refused because the source cell has not been declared lost.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_DO_PLACEMENT_STORE_MISMATCH",
+      "meaning": "The source and target cells do not report the same non-null Durable Object placement store fingerprint, so the target cannot take the Worker's Durable Objects over.",
       "stability": "contract"
     },
     {
