@@ -222,6 +222,14 @@ same request is available as `keepImages: true` on the updater's
 the release images the next upgrade would remove under its `release-images`
 check.
 
+The updater also runs the same cleanup once a day (first pass 15 minutes after
+it starts), so images left behind by an older updater, a skipped prune or a
+manual pull do not wait for the next upgrade. The daily sweep uses the latest
+succeeded upgrade job as its evidence: it keeps that job's target and previous
+release, and it does nothing while an update job is running, when the
+deployment is no longer on that job's target, or when that upgrade was run
+with `--keep-images`. Sweep results go to the updater container log.
+
 The updater remains opt-in behind the `update` profile. Without it, `ofctl
 upgrade` explains how to enable it rather than inventing a direct-compose
 upgrade. After a successful upgrade, the installation is pinned to the target

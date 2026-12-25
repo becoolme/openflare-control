@@ -33,6 +33,8 @@ import {
   schemaMigrationRefusalMessage,
 } from './lib/rollback.mjs'
 import { execText } from './lib/proc.mjs'
+import { startReleaseImageSweep } from './lib/releaseImageSweep.mjs'
+import { createEnvSecretRedactor } from './lib/redaction.mjs'
 import { sigstoreConfigFromEnv } from './lib/releaseSignatureVerification.mjs'
 import { detectConfiguredVersion } from './lib/version.mjs'
 import { AdvisoryFeedStore, advisoryConfigFromEnv } from './lib/securityAdvisories.mjs'
@@ -1162,4 +1164,15 @@ const server = createServer(async (req, res) => {
 server.listen(port, () => {
   const bound = server.address()?.port ?? port
   console.log(`openflare-updater listening on :${bound} (registry ${registry})`)
+})
+
+// Daily sweep of old release images, using the same selection as the
+// post-upgrade prune, so the root disk does not wait for the next upgrade.
+startReleaseImageSweep({
+  store,
+  readEnvText: () => readFile(envFile, 'utf8'),
+  currentVersion: () => currentVersionInfo(),
+  execTextImpl: execText,
+  // A fresh redactor per message so rotated env secrets are still covered.
+  redact: (message) => createEnvSecretRedactor(envFile)(message),
 })
