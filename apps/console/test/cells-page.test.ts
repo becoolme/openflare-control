@@ -149,6 +149,14 @@ describe('cells mark as lost', () => {
     expect(wrapper.findAll('button').some((button) => button.text() === 'Mark as lost')).toBe(false)
   })
 
+  it('offers the disaster action for a draining cell whose polling has stopped', async () => {
+    cellsData.value = {
+      cells: [{ ...cell(), status: 'DRAINING', lastPollAt: '2026-12-02T03:04:05.000Z' }],
+    }
+    const wrapper = await mountCells()
+    expect(wrapper.findAll('button').some((button) => button.text() === 'Mark as lost')).toBe(true)
+  })
+
   async function openLostDialog(wrapper: ReturnType<typeof mount>) {
     await wrapper
       .findAll('button')
@@ -248,6 +256,7 @@ it('shows a lost cell distinctly and reactivates it rather than draining it', as
   expect(badge.classes()).toContain('err')
   expect(wrapper.text()).toContain('host destroyed')
   expect(wrapper.text()).toContain('admin:master')
+  expect(wrapper.findAll('button').some((button) => button.text() === 'Mark as lost')).toBe(false)
 
   await wrapper
     .findAll('button')

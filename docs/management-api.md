@@ -900,9 +900,12 @@ mutation with `409 OF_CELL_LOST_FRESHNESS_MISMATCH`, and a fence later than the
 control-plane clock is refused with `400 OF_CELL_LOST_FENCE_IN_FUTURE`. A lost
 cell refuses new placements, receives an empty complete desired-state
 replacement, and retains `lostReason`, `lostDeclaredBy` and `lostDeclaredAt` in
-cell reads. Setting the cell `ACTIVE` again clears those fields and republishes
-the real projection; both the declaration and that deliberate clear are audited
-with the principal and reason. See [Cell operations](cells.md#declare-a-cell-lost-and-restore-containers-elsewhere)
+cell reads. Setting a `LOST` cell `ACTIVE` again clears those fields,
+republishes the real projection, and writes a `cell.clear_lost` audit event
+with the principal, original loss reason and publication revision. Setting it
+`DRAINING` first also republishes the real projection but keeps the metadata;
+the later `ACTIVE` transition clears it and writes the same audit without
+another publication. See [Cell operations](cells.md#declare-a-cell-lost-and-restore-containers-elsewhere)
 for the required out-of-band loss confirmation procedure.
 
 They also include telemetry liveness: `lastHeartbeatAt` is the sample time of
