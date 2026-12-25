@@ -33,6 +33,8 @@ import {
   schemaMigrationRefusalMessage,
 } from './lib/rollback.mjs'
 import { execText } from './lib/proc.mjs'
+import { startReleaseImageSweep } from './lib/releaseImageSweep.mjs'
+import { createEnvSecretRedactor } from './lib/redaction.mjs'
 import { sigstoreConfigFromEnv } from './lib/releaseSignatureVerification.mjs'
 import { detectConfiguredVersion } from './lib/version.mjs'
 import { AdvisoryFeedStore, advisoryConfigFromEnv } from './lib/securityAdvisories.mjs'
@@ -1015,6 +1017,10 @@ const server = createServer(async (req, res) => {
 
     if (req.method === 'POST' && url.pathname === '/v1/update') {
       const body = await readJsonBody(req)
+      if (body.keepImages !== undefined && typeof body.keepImages !== 'boolean') {
+        fail(res, 400, 'KEEP_IMAGES_INVALID', 'keepImages must be a boolean')
+        return
+      }
       // Fail closed on an unresolved interruption before any other check: a
       // job interrupted mid-update means the deployment may be half-applied,
       // and no mutating update may start until the operator has inspected the
@@ -1126,7 +1132,7 @@ const server = createServer(async (req, res) => {
           return
         }
 
-        const job = await store.create(target)
+        const job = await store.create(target, { keepImages: body.keepImages === true })
         setImmediate(() => {
           void performUpdate(job, store, {
             repoDir,
@@ -1158,4 +1164,15 @@ const server = createServer(async (req, res) => {
 server.listen(port, () => {
   const bound = server.address()?.port ?? port
   console.log(`openflare-updater listening on :${bound} (registry ${registry})`)
+})
+
+// Daily sweep of old release images, using the same selection as the
+// post-upgrade prune, so the root disk does not wait for the next upgrade.
+startReleaseImageSweep({
+  store,
+  readEnvText: () => readFile(envFile, 'utf8'),
+  currentVersion: () => currentVersionInfo(),
+  execTextImpl: execText,
+  // A fresh redactor per message so rotated env secrets are still covered.
+  redact: (message) => createEnvSecretRedactor(envFile)(message),
 })

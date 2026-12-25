@@ -35,6 +35,20 @@ test('job store persists and summarizes jobs', async () => {
   }
 })
 
+test('job store persists the keepImages opt-out on created jobs', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'openflare-updater-jobs-'))
+  try {
+    const store = new JobStore(dir)
+    await store.init()
+    const defaultJob = await store.create('v1.2.3')
+    assert.equal((await store.get(defaultJob.id)).keepImages, undefined)
+    const keptJob = await store.create('v1.2.3', { keepImages: true })
+    assert.equal((await store.get(keptJob.id)).keepImages, true)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('concurrent saves of the same job leave valid JSON and no staging files', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'openflare-updater-jobs-'))
   try {

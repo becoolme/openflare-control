@@ -111,7 +111,7 @@ Commands:
   stop [service]                  stop the stack or one service
   restart [service]               restart the stack or one service
   logs [service] [-f] [--since T] stream or print service logs
-  upgrade [--to TAG] [--channel stable|rc] [--enable-updater]
+  upgrade [--to TAG] [--channel stable|rc] [--enable-updater] [--keep-images]
                                   start the updater's upgrade job and stream it
   rollback [--to TAG]             start the updater's rollback job to the
                                   previous release of the latest succeeded
@@ -1855,6 +1855,65 @@ ofctl_json_string_field_fallback() {
   return 1
 }
 
+# Read `result.imagePrune.bytesReclaimed` from a job response. Missing or
+# non-numeric values return 1 so callers can omit the summary suffix.
+ofctl_json_reclaimed_bytes() {
+  local body=$1 out='' rc=0
+  if command_exists node; then
+    out=$(printf '%s' "$body" | node -e '
+function main() {
+  const fs = require("node:fs")
+  let doc
+  try { doc = JSON.parse(fs.readFileSync(0, "utf8")) } catch { process.exit(3) }
+  const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v)
+  const roots = [doc]
+  if (isObject(doc)) {
+    if (isObject(doc.data)) roots.push(doc.data)
+    if (isObject(doc.data) && isObject(doc.data.job)) roots.push(doc.data.job)
+    if (isObject(doc.job)) roots.push(doc.job)
+  }
+  for (const root of roots) {
+    const value = root?.result?.imagePrune?.bytesReclaimed
+    if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) {
+      process.stdout.write(String(value))
+      return
+    }
+  }
+  process.exit(4)
+}
+main()
+') || rc=$?
+  elif command_exists jq; then
+    out=$(printf '%s' "$body" | jq -er '
+      first((., (.data? | objects), (.data? | objects | .job? | objects), (.job? | objects))
+        | .result?.imagePrune?.bytesReclaimed
+        | select(type == "number" and . >= 0 and . == floor))
+    ') || rc=$?
+  elif command_exists perl; then
+    out=$(printf '%s' "$body" | perl -MJSON::PP -0777 -e '
+my $raw = do { local $/; <STDIN> };
+my $doc = eval { JSON::PP->new->decode($raw) };
+exit 3 if $@;
+my @roots = ($doc);
+if (ref($doc) eq "HASH") {
+  push @roots, $doc->{data} if ref($doc->{data}) eq "HASH";
+  push @roots, $doc->{data}{job} if ref($doc->{data}) eq "HASH" && ref($doc->{data}{job}) eq "HASH";
+  push @roots, $doc->{job} if ref($doc->{job}) eq "HASH";
+}
+for my $root (@roots) {
+  next unless ref($root) eq "HASH" && ref($root->{result}) eq "HASH" && ref($root->{result}{imagePrune}) eq "HASH";
+  my $v = $root->{result}{imagePrune}{bytesReclaimed};
+  if (defined $v && $v =~ /^[0-9]+$/) { print $v; exit 0; }
+}
+exit 4;
+') || rc=$?
+  else
+    return 1
+  fi
+  ((rc == 0)) && [[ $out =~ ^[0-9]+$ ]] || return 1
+  printf '%s' "$out"
+}
+
 ofctl_json_string_field() {
   local body=$1 key=$2 out='' rc=0
   if command_exists node; then
@@ -1921,9 +1980,13 @@ ofctl_updater_latest_target_or_die() {
 }
 
 ofctl_updater_start_job_or_die() {
-  local target=$1 response rc=0 job_id
+  local target=$1 keep_images=${2:-0} response rc=0 job_id
   local body
-  body=$(printf '{"targetVersion":"%s","confirmTarget":"%s"}' "$target" "$target")
+  if [[ $keep_images == 1 ]]; then
+    body=$(printf '{"targetVersion":"%s","confirmTarget":"%s","keepImages":true}' "$target" "$target")
+  else
+    body=$(printf '{"targetVersion":"%s","confirmTarget":"%s"}' "$target" "$target")
+  fi
   response=$(ofctl_updater_request POST /v1/update "$body") || rc=$?
   if ((rc != 0)); then
     ofctl_updater_api_failure_or_die "updater refused the upgrade to $target" "$response" "$rc"
@@ -1999,7 +2062,15 @@ ofctl_updater_stream_job_or_die() {
     fi
     case $status in
       SUCCEEDED)
-        printf '%s %s succeeded\n' "$action" "$target"
+        local reclaimed=''
+        if [[ $action == upgrade ]]; then
+          reclaimed=$(ofctl_json_reclaimed_bytes "$response" 2>/dev/null) || reclaimed=''
+        fi
+        if [[ -n $reclaimed ]]; then
+          printf '%s %s succeeded (%s bytes reclaimed)\n' "$action" "$target" "$reclaimed"
+        else
+          printf '%s %s succeeded\n' "$action" "$target"
+        fi
         return 0
         ;;
       FAILED|INTERRUPTED)
@@ -2027,7 +2098,7 @@ ofctl_updater_stream_job_or_die() {
 ofctl_cmd_upgrade() {
   ofctl_parse_options "$@"
   set -- "${OFCTL_ARGS[@]}"
-  local target='' channel='' enable_updater=0
+  local target='' channel='' enable_updater=0 keep_images=0
   while (($#)); do
     case $1 in
       --to)
@@ -2048,6 +2119,9 @@ ofctl_cmd_upgrade() {
         ;;
       --enable-updater)
         enable_updater=1
+        ;;
+      --keep-images)
+        keep_images=1
         ;;
       -*)
         die_usage 'E_CLI' "unknown option: $1"
@@ -2123,7 +2197,7 @@ ofctl_cmd_upgrade() {
     return 0
   fi
   local job_id
-  job_id=$(ofctl_updater_start_job_or_die "$target")
+  job_id=$(ofctl_updater_start_job_or_die "$target" "$keep_images")
   ofctl_updater_stream_job_or_die "$job_id" "$target"
 
   local cli actual

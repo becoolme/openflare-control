@@ -145,7 +145,7 @@ export class JobStore {
     return join(this.jobsDir, `${id}.json`)
   }
 
-  async create(targetVersion) {
+  async create(targetVersion, { keepImages = false } = {}) {
     const now = new Date().toISOString()
     const job = {
       id: `${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`,
@@ -155,6 +155,7 @@ export class JobStore {
       createdAt: now,
       log: [],
     }
+    if (keepImages === true) job.keepImages = true
     await this.save(job)
     return job
   }
