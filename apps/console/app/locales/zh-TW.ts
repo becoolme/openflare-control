@@ -865,7 +865,7 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'containerMigration.lookup.invalid': '遷移 ID 不得包含空白字元，且最多 255 個字元。',
   'containerMigration.plan.title': '規劃遷移',
   'containerMigration.plan.body':
-    '規劃會驗證凍結的部署、目標端能力、服務綁定衝突、備份路徑與公開 TCP 容量。在未安裝遷移執行器的控制平面上，建立會以失敗即關閉的方式拒絕；此處會顯示控制平面的確切錯誤，而不會假裝遷移已經開始。',
+    '規劃會驗證凍結的部署、目標端能力、服務綁定衝突、備份路徑與公開 TCP 容量。建立遷移會持久化一筆 planned 遷移，並在目標端準備、資料搬移與驗證期間凍結應用變更；控制平面的任何拒絕都會顯示於此，而不會假裝遷移已經開始。',
   'containerMigration.plan.targetCell': '目標單元',
   'containerMigration.plan.chooseCell': '選擇單元',
   'containerMigration.plan.cutover': '切換方式',

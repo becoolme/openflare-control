@@ -423,6 +423,12 @@
       "reason": "requires a real isolated Postgres database because stopped-source publication evidence, deterministic backup identity and the migration volume row are SQL transaction semantics; run with DATABASE_URL in CI or a disposable local container"
     },
     {
+      "file": "apps/plane/src/containerMigrationPrepare.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because target preparation op identity, acknowledgement binding, provisioning the ephemeral recipient into quiesce/restore rows and rollback evidence are SQL transaction semantics; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
       "file": "apps/plane/src/containerMigrationDataMove.e2e.test.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres",

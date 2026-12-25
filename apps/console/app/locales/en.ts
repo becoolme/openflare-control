@@ -926,7 +926,7 @@ export const en = {
     'Migration ids cannot contain whitespace and are at most 255 characters.',
   'containerMigration.plan.title': 'Plan a migration',
   'containerMigration.plan.body':
-    'Planning validates the frozen deployment, target capabilities, service-binding conflicts, backup path and public TCP capacity. Creation is fail-closed on planes where the migration executors are not installed; the exact plane error is shown here instead of pretending that a migration started.',
+    'Planning validates the frozen deployment, target capabilities, service-binding conflicts, backup path and public TCP capacity. Creating a migration persists a planned migration and freezes app mutations while target preparation, data movement and verification run; any plane refusal is shown here instead of pretending that a migration started.',
   'containerMigration.plan.targetCell': 'Target cell',
   'containerMigration.plan.chooseCell': 'Choose a cell',
   'containerMigration.plan.cutover': 'Cutover',

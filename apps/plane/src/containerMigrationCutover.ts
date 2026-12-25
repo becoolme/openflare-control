@@ -61,7 +61,11 @@ import {
   type MigrationPublicPortAllocation,
   type MigrationPublicPortRequest,
 } from './containerMigrationEndpoints.js'
-import { migrationBackupId, migrationRestoreId } from './containerMigrationOperationIds.js'
+import {
+  migrationBackupId,
+  migrationPrepareOpId,
+  migrationRestoreId,
+} from './containerMigrationOperationIds.js'
 import { ACTIVE_STATUSES as ACTIVE_BACKUP_STATUSES } from './volumeBackups.js'
 import { RESTORE_ACTIVE_STATUSES } from './volumeRestores.js'
 import { logPlaneEvent } from './observability.js'
@@ -937,9 +941,10 @@ function integerField(value: unknown): number | null {
 async function collectMigrationDataOperationIds(
   deps: ContainerMigrationTargetExecutorDeps,
   migration: ContainerMigrationRecord
-): Promise<{ backupIds: string[]; restoreIds: string[] }> {
+): Promise<{ backupIds: string[]; restoreIds: string[]; prepareOpIds: string[] }> {
   const backupIds = new Set<string>()
   const restoreIds = new Set<string>()
+  const prepareOpIds = new Set<string>()
   const artifacts = await queryRows(
     deps.pool,
     `select backup_id, restore_id from plane_container_migration_volumes where migration_id=$1`,
@@ -960,26 +965,34 @@ async function collectMigrationDataOperationIds(
   const volumeIds = volumeRows.map((row) => String(row.volume_id))
   const steps = await queryRows(
     deps.pool,
-    `select step_key, idempotency_key from plane_container_migration_steps
-      where migration_id=$1 and step_key in ('quiescing','moving-data')`,
+    `select step_key, idempotency_key, cell_op_id from plane_container_migration_steps
+      where migration_id=$1 and step_key in ('planned','quiescing','moving-data')`,
     [migration.migrationId]
   )
   for (const step of steps) {
     const stepKey = String(step.step_key)
     const idempotencyKey = String(step.idempotency_key)
+    if (stepKey === 'planned') {
+      prepareOpIds.add(migrationPrepareOpId(idempotencyKey))
+      if (step.cell_op_id != null) prepareOpIds.add(String(step.cell_op_id))
+      continue
+    }
     for (const volumeId of volumeIds) {
       if (stepKey === 'quiescing') backupIds.add(migrationBackupId(idempotencyKey, volumeId))
       if (stepKey === 'moving-data') restoreIds.add(migrationRestoreId(idempotencyKey, volumeId))
     }
   }
-  return { backupIds: [...backupIds], restoreIds: [...restoreIds] }
+  return { backupIds: [...backupIds], restoreIds: [...restoreIds], prepareOpIds: [...prepareOpIds] }
 }
 
 async function supersedeMigrationDataOperations(
   deps: ContainerMigrationTargetExecutorDeps,
   migration: ContainerMigrationRecord
 ): Promise<SupersededOperationEvidence> {
-  const { backupIds, restoreIds } = await collectMigrationDataOperationIds(deps, migration)
+  const { backupIds, restoreIds, prepareOpIds } = await collectMigrationDataOperationIds(
+    deps,
+    migration
+  )
   const client = await deps.pool.connect()
   let backups: Row[]
   let restores: Row[]
@@ -1039,6 +1052,7 @@ async function supersedeMigrationDataOperations(
       : []
 
     const opIds = [
+      ...prepareOpIds,
       ...backups.map((row) => row.op_id).filter((value) => value != null),
       ...restores
         .flatMap((row) => [row.prepare_op_id, row.apply_op_id])

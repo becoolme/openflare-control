@@ -265,6 +265,7 @@ maybe('container migration target deploy/verify e2e', () => {
           cellId,
           JSON.stringify({
             standaloneContainers: true,
+            containerMigrationPrepare: true,
             containerTcpPorts: true,
             containerExec: true,
             containerStoppedState: true,

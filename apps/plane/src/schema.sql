@@ -3710,6 +3710,12 @@ create table if not exists plane_container_migrations (
   -- desired-state projection must not decrypt ciphertext; render-inputs still
   -- decrypts the snapshot itself before distributing values to the target.
   env_secret_meta jsonb,
+  -- Public age recipient of the ephemeral keypair the target cell generates
+  -- during planning for this migration. The private key never leaves the
+  -- target runner and is never stored by the plane.
+  recipient_public_key text check (
+    recipient_public_key is null or recipient_public_key ~ '^age1[02-9ac-hj-np-z]{58}$'
+  ),
   source_commit text check (source_commit is null or length(source_commit) <= 512),
   caller_key text not null check (length(caller_key) between 1 and 255),
   public_tcp_plan jsonb not null default '{}'::jsonb check (jsonb_typeof(public_tcp_plan) = 'object'),
@@ -3755,6 +3761,21 @@ alter table plane_container_migrations drop constraint if exists plane_container
 alter table plane_container_migrations add constraint plane_container_migrations_actor_kind_check
   check (actor_kind in ('admin','api_key','member_key','mcp','member','worker_token','cell','git_runner','system','extension'));
 alter table plane_container_migrations add column if not exists env_secret_meta jsonb;
+alter table plane_container_migrations add column if not exists recipient_public_key text;
+do $$ begin
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_container_migrations_recipient_public_key_check'
+       and conrelid = 'plane_container_migrations'::regclass
+  ) then
+    alter table plane_container_migrations
+      add constraint plane_container_migrations_recipient_public_key_check
+      check (
+        recipient_public_key is null
+        or recipient_public_key ~ '^age1[02-9ac-hj-np-z]{58}$'
+      );
+  end if;
+end $$;
 alter table plane_container_migrations
   add column if not exists cutover_mode text not null default 'manual'
     check (cutover_mode in ('manual','automatic'));

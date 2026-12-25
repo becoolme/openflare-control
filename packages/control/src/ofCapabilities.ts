@@ -148,6 +148,12 @@ export const OF_CELL_CAPABILITY_KEYS = [
   'containerExec',
   /** `CONTAINER_VOLUME_RESTORE` staged prepare/apply ops execute on this cell. */
   'containerVolumeRestore',
+  /** `CONTAINER_MIGRATION_PREPARE` ops execute on this cell: it pre-pulls the
+   * frozen image digest, generates the ephemeral migration age recipient and
+   * reports target-volume evidence. Without it a cross-cell container
+   * migration targeting the cell would freeze the container and never get an
+   * answer, so creation is refused up front. */
+  'containerMigrationPrepare',
   /** `StandaloneContainerDesired.stopped` is understood: the runner
    * converges stopped containers to zero instances without removing them
    * from desired state. Reported with `standaloneContainers`; an older
