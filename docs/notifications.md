@@ -40,6 +40,7 @@ the management API described below.
 | `cert.failed`                          | team   | error         | The TLS verification sweep moves a custom hostname to `FAILED`.                                                                                      |
 | `cell.offline`                         | global | error         | The `cell_silent` metrics alert fires (a cell stopped reporting).                                                                                    |
 | `cell.recovered`                       | global | info          | The `cell_silent` alert resolves.                                                                                                                    |
+| `host.disk`                            | global | warning/error | The `disk_full` (warning, default >85%) or `disk_critical` (error, default >95%) metric alert fires or resolves.                                     |
 | `alert.firing`                         | team   | warning       | A user-defined metric alert rule starts firing; platform-global rules fan out to global channels only.                                               |
 | `alert.resolved`                       | team   | info          | A firing user-defined alert recovers, or its rule is disabled or deleted.                                                                            |
 | `quota.threshold`                      | team   | warning/error | Periodic check: monthly `requests` or `cpuMs` usage crosses 80% (warning) or 100% (error) of the team quota.                                         |
@@ -59,6 +60,7 @@ The key names the condition, for example:
 - `quota:<team>:<metric>:<month>:<level>`;
 - `cert.expiring:<hostname>:<notAfter>`;
 - `cell.offline:<cell>:<startedAt>`;
+- `host.disk:<firing|resolved>:<rule>:<subject>:<startedAt>`;
 - `deploy:<id>:<outcome>`;
 - `container.build.failed:<build-id>`.
 

@@ -64,9 +64,9 @@ export interface AlertTransition {
 }
 
 /**
- * Map metric-alert transitions onto notification events. Only cell liveness
- * is a notification event today; disk/memory alerts stay on the alerts page.
- * The dedupe key pins one notification per firing episode (startedAt).
+ * Map metric-alert transitions onto notification events: user-defined rules,
+ * cell liveness and host disk threshold crossings. The dedupe key pins one
+ * notification per firing episode (startedAt).
  */
 export function alertNotifier(pool: Pick<Pool, 'query'>) {
   return async (event: AlertTransition): Promise<void> => {
@@ -86,6 +86,40 @@ export function alertNotifier(pool: Pick<Pool, 'query'>) {
           : `${ruleName}: ${event.subject} is back within its threshold.`,
         data: { ...event.detail, subject: event.subject },
         dedupeKey: `${firing ? 'alert.firing' : 'alert.resolved'}:${event.rule}:${event.subject}:${event.startedAt}`,
+      })
+      return
+    }
+    if (event.rule === 'disk_full' || event.rule === 'disk_critical') {
+      const firing = event.state === 'firing'
+      const critical = event.rule === 'disk_critical'
+      const ratio = typeof event.detail.ratio === 'number' ? event.detail.ratio : undefined
+      const threshold =
+        typeof event.detail.threshold === 'number' ? event.detail.threshold : undefined
+      const mount = typeof event.detail.mount === 'string' ? event.detail.mount : event.subject
+      const percent = (value: number) => `${(value * 100).toFixed(1)}%`
+      const reading =
+        ratio === undefined
+          ? 'usage above its threshold'
+          : `${percent(ratio)} used (threshold ${threshold === undefined ? '?' : percent(threshold)})`
+      await enqueueNotification(pool, {
+        type: 'host.disk',
+        teamId: null,
+        severity: firing ? (critical ? 'error' : 'warning') : 'info',
+        title: firing
+          ? critical
+            ? `Host disk critically full on ${mount}`
+            : `Host disk usage high on ${mount}`
+          : `Host disk usage recovered on ${mount}`,
+        summary: firing
+          ? `${event.subject} on the plane host is ${reading}.`
+          : `${event.subject} on the plane host returned below its threshold (${reading}).`,
+        data: {
+          ...event.detail,
+          subject: event.subject,
+          mount,
+          level: critical ? 'critical' : 'warning',
+        },
+        dedupeKey: `host.disk:${firing ? 'firing' : 'resolved'}:${event.rule}:${event.subject}:${event.startedAt}`,
       })
       return
     }

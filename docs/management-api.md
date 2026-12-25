@@ -2295,7 +2295,7 @@ in [log-exports.md](log-exports.md).
 
 `GET/POST /api/v1/metrics/alert-rules` and `PATCH/DELETE
 /api/v1/metrics/alert-rules/{ruleId}` manage threshold rules over any metrics
-bucket, alongside the compile-time built-ins (`disk_full`, `mem_low`,
+bucket, alongside the compile-time built-ins (`disk_full`, `disk_critical`, `mem_low`,
 `container_mem`, `cell_silent`). A rule tests a metric — or the ratio
 `metric / denominatorMetric` — against `comparison`/`threshold` sustained for
 `forMs`. Rules are evaluated on every metrics maintenance round

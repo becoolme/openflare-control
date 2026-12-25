@@ -1,6 +1,9 @@
 import type { MetricsStore } from './metrics/store.js'
 import type { LogStore, TailHub } from './logstore/index.js'
 import { createPrometheusApp } from './metrics/prometheusRoute.js'
+import { DEFAULT_ALERT_CONFIG } from './metrics/alerts.js'
+import { readDiskUsage } from './metrics/hostDisk.js'
+import { nodeProcReader, type ProcReader } from './metrics/hostSampler.js'
 import { Hono, type Context } from 'hono'
 import { createHash } from 'node:crypto'
 import { OfControlError, type BundleStore, type OfControlStore } from 'openflare-control'
@@ -66,9 +69,13 @@ export interface AppDeps {
   advisoryLockTimeoutMs?: number
   /** Per-bucket SQLite metrics (cell reports, host and container samples). */
   metrics: MetricsStore
-  /** Mutable built-in alert thresholds; the cell API reads the shared
-      missed-report count so its health state agrees with `cell_silent`. */
-  alertConfig?: Pick<import('./metrics/alerts.js').AlertConfig, 'cellSilentPeriods'>
+  /** Mutable built-in alert thresholds: the cell API reads the shared
+      missed-report count so its health state agrees with `cell_silent`, and
+      `/healthz` reports disk usage against the same warning/critical ratios. */
+  alertConfig?: Pick<import('./metrics/alerts.js').AlertConfig, 'cellSilentPeriods'> &
+    Partial<Pick<import('./metrics/alerts.js').AlertConfig, 'diskRatio' | 'diskCriticalRatio'>>
+  /** Test seam for live host disk usage on `/healthz`; defaults to Linux statfs. */
+  diskReader?: Pick<ProcReader, 'platform' | 'statfs'>
   /** Plane-local observability log store. Undefined only in legacy tests. */
   logstore?: LogStore
   /** In-process live-log fanout fed by successful ingest. */
@@ -394,8 +401,11 @@ export function createApp(deps: AppDeps): Hono {
     })
   }
 
-  app.get('/healthz', (c) =>
-    c.json({
+  app.get('/healthz', (c) => {
+    const warningRatio = deps.alertConfig?.diskRatio ?? DEFAULT_ALERT_CONFIG.diskRatio
+    const criticalRatio =
+      deps.alertConfig?.diskCriticalRatio ?? DEFAULT_ALERT_CONFIG.diskCriticalRatio
+    return c.json({
       ok: true,
       ingestWriters: {
         metrics: deps.metrics.ingestWriterStatus(),
@@ -404,6 +414,10 @@ export function createApp(deps: AppDeps): Hono {
       ingestReaders: {
         logs: deps.logstore?.readerStatus() ?? null,
       },
+      disk: readDiskUsage(deps.diskReader ?? nodeProcReader, undefined, {
+        warningRatio,
+        criticalRatio,
+      }),
       diagnostics: {
         gitRunnerAuth: gitRunnerAuthDiagnostics({
           adminToken: deps.adminToken,
@@ -411,7 +425,7 @@ export function createApp(deps: AppDeps): Hono {
         }),
       },
     })
-  )
+  })
 
   // Optional Prometheus exposition. The endpoint is not registered at all
   // without a token, so a stock installation cannot leak metrics by accident.

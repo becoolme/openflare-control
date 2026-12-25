@@ -64,6 +64,13 @@ export const NOTIFICATION_EVENTS = {
     emitted: true,
     description: 'A previously silent cell is reporting again.',
   },
+  'host.disk': {
+    scope: 'global',
+    severity: 'warning',
+    emitted: true,
+    description:
+      'Host filesystem usage crossed the warning or critical threshold (defaults 85% and 95%).',
+  },
   'quota.threshold': {
     scope: 'team',
     severity: 'warning',

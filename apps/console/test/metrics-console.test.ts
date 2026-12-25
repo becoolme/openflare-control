@@ -75,22 +75,27 @@ const alert = (rule: string, subject: string, startedAt = NOW) => ({
 describe('MetricAlertBanner', () => {
   it('shows the firing count and the first summary, expanding to the list on click', async () => {
     metricAlerts.mockResolvedValue({
-      alerts: [alert('disk_full', 'node-a'), alert('cell_silent', 'cell-9')],
+      alerts: [
+        alert('disk_full', 'node-a'),
+        alert('disk_critical', 'node-a'),
+        alert('cell_silent', 'cell-9'),
+      ],
     })
     const w = mount(MetricAlertBanner)
     await flushPromises()
     expect(metricAlerts).toHaveBeenCalledWith('firing')
     const bar = w.get('[data-alert-banner]')
-    expect(bar.text()).toContain('2')
+    expect(bar.text()).toContain('3')
     expect(bar.text()).toContain('Disk almost full')
     expect(bar.text()).not.toContain('disk_full')
     expect(bar.text()).toContain('node-a')
     expect(w.find('[data-alert-list]').exists()).toBe(false)
     await w.get('[data-alert-toggle]').trigger('click')
     const items = w.findAll('[data-alert-item]')
-    expect(items).toHaveLength(2)
-    expect(items[1]!.text()).toContain('cell-9')
-    expect(items[1]!.text()).toContain('Cell stopped reporting')
+    expect(items).toHaveLength(3)
+    expect(items[1]!.text()).toContain('Disk critically full')
+    expect(items[2]!.text()).toContain('cell-9')
+    expect(items[2]!.text()).toContain('Cell stopped reporting')
     expect(w.get('a[href="/alerts"]').text()).toBe('View alerts')
   })
 

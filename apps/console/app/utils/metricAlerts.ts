@@ -9,6 +9,7 @@ const english: Translate = (key, params) => translateMessage('en', key, params)
 const translator = (translate?: Translate): Translate => translate ?? english
 const BUILT_IN_LABEL_KEYS: Record<string, string> = {
   disk_full: 'metricAlerts.rule.diskFull',
+  disk_critical: 'metricAlerts.rule.diskCritical',
   mem_low: 'metricAlerts.rule.memLow',
   cell_silent: 'metricAlerts.rule.cellSilent',
   container_mem: 'metricAlerts.rule.containerMem',
