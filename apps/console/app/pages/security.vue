@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
-definePageMeta({ nav: 'Security', crumbs: () => [{ label: 'security' }] })
+definePageMeta({ nav: 'EdgeRules', crumbs: () => [{ label: 'edge rules' }] })
 const { t } = useI18n()
 const { activeTeam, teams, error, resolving, refresh } = useTeamSelection()
 onMounted(() => {
@@ -9,7 +9,7 @@ onMounted(() => {
 </script>
 <template>
   <div class="wrap">
-    <h1>{{ t('nav.Security') }}</h1>
+    <h1>{{ t('nav.EdgeRules') }}</h1>
     <EdgeSecurity v-if="activeTeam" :key="activeTeam" :team="activeTeam" />
     <UiSkeletonPage v-else-if="resolving" :tiles="0" :cards="2" />
     <template v-else-if="error">

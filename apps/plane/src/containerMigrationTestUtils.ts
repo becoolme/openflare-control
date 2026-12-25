@@ -1,8 +1,7 @@
 /**
- * Test-only helpers for seeding migrations that already exist in databases
- * written before public creation was fail-closed. They intentionally bypass
- * the management API: tests use them for rollback and executor evidence,
- * never as a way to bypass the production creation refusal.
+ * Test-only helpers for seeding migration rows directly when a test needs to
+ * start from a specific persisted state without driving the management API
+ * and earlier executors.
  */
 import type { Pool } from 'pg'
 import { publicTcpCapabilityOf, type OfCellCapabilities } from 'openflare-control'
@@ -38,8 +37,8 @@ async function publicTcpPool(pool: Pool, cellId: string) {
   return publicTcpCapabilityOf((rows[0]?.capabilities as OfCellCapabilities | null) ?? null)
 }
 
-/** Persist the same frozen migration coordinates the management route used
- * to derive, for tests that exercise already-present legacy migration rows. */
+/** Persist the same frozen migration coordinates the management route
+ * derives, for tests that exercise already-present migration rows. */
 export async function seedExistingContainerMigrationForTest(
   pool: Pool,
   secrets: SecretsCipher,

@@ -12,6 +12,7 @@ import {
   NAV_FOOTER,
   NAV_GROUPS,
   NAV_SETTINGS,
+  NAV_SETTINGS_SECTIONS,
   crumbDisplayLabel,
   crumbLabelKey,
 } from '~/utils/nav'
@@ -218,7 +219,7 @@ describe('console locale catalogs', () => {
         absent: [/\(\)\s*=>\s*'CPU'/, /title="CPU"/],
       },
       {
-        file: 'pages/settings.vue',
+        file: 'components/SettingsPlatform.vue',
         uses: [
           /\bt\(\s*'settings\.unknownWord'/,
           /\bt\(\s*'settings\.edgeTlsModeFull'/,
@@ -281,7 +282,12 @@ describe('console locale catalogs', () => {
   })
 
   it('resolves every navigation label and group heading', () => {
-    const items = [...NAV_GROUPS.flatMap((group) => group.items), ...NAV_FOOTER, ...NAV_SETTINGS]
+    const items = [
+      ...NAV_GROUPS.flatMap((group) => group.items),
+      ...NAV_FOOTER,
+      ...NAV_SETTINGS_SECTIONS,
+      ...NAV_SETTINGS,
+    ]
     for (const locale of ['en', 'zh-CN', 'zh-TW'] as const) {
       for (const item of items) {
         expect(translate(locale, navKey(item.key)), navKey(item.key)).not.toBe(navKey(item.key))
@@ -290,7 +296,6 @@ describe('console locale catalogs', () => {
         if (group.headingKey)
           expect(translate(locale, group.headingKey), group.headingKey).not.toBe(group.headingKey)
       }
-      expect(translate(locale, 'nav.general')).not.toBe('nav.general')
     }
   })
 })
@@ -481,6 +486,8 @@ const LOCALIZED_SOURCES = [
   'app/pages/notifications.vue',
   'app/pages/r2/index.vue',
   'app/pages/settings.vue',
+  'app/components/SettingsPlatform.vue',
+  'app/components/SettingsIntegrations.vue',
   'app/pages/sign-in.vue',
   'app/pages/setup.vue',
   'app/pages/forgot-password.vue',

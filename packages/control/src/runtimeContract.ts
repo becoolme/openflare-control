@@ -165,6 +165,15 @@ export const OF_PENDING_RUNTIME_CAPABILITIES: readonly OfPendingRuntimeCapabilit
     name: 'nodeUpdater',
     issue: 'becoolme/openflare#2420',
   },
+  {
+    // `CONTAINER_MIGRATION_PREPARE` has no runtime handler yet
+    // (becoolme/openflare#1390). The plane refuses to create a cross-cell
+    // container migration whose target does not report this bit, so until a
+    // pin bump first reports it, migrations are refused up front instead of
+    // freezing the source container.
+    name: 'containerMigrationPrepare',
+    issue: 'becoolme/openflare#1390',
+  },
 ]
 
 /**

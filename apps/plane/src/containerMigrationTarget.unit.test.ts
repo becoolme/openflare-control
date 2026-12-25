@@ -27,6 +27,7 @@ const migration = (): ContainerMigrationRecord => ({
   imageDigest: IMAGE_DIGEST,
   specSha256: 'b'.repeat(64),
   envSnapshotId: 'snap-1',
+  recipientPublicKey: null,
   sourceCommit: null,
   callerKey: 'caller',
   publicTcpPlan: {},

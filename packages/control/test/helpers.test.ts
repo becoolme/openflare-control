@@ -97,6 +97,7 @@ describe('capability bits', () => {
       containerStoppedVolumeArchive: true,
       containerExec: false,
       containerVolumeRestore: false,
+      containerMigrationPrepare: false,
       containerStoppedState: false,
       containerStopTimeout: false,
       versionTrafficSplits: false,

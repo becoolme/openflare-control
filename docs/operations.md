@@ -1386,23 +1386,18 @@ whether from several plane replicas or a sweep racing a claim, are harmless.
 The sweeper logs a line only when it changes a row, and it logs failures and
 retries them on the next tick.
 
-Container cross-cell migration quiesce, data move, deployment,
-verification, cutover and rollback have a separate idempotent reconciler
-because their evidence arrives through target-cell publications, runtime
-status pushes, cell-operation acknowledgements and mediated exec
-acknowledgements. The plane scans active migrations in `quiescing`,
-`moving-data`, `deploying`, `verifying`, `awaiting-cutover`, `cutover` or
-`rolling-back` every `PLANE_CONTAINER_MIGRATION_RECONCILE_MS` (default
-`5000`, bounded to one minute; `0` disables the periodic scan). `planned`
-still waits for target preparation, which is not implemented, so the public
-creation route is fail-closed: an otherwise valid request answers 501
-`OF_CONTAINER_MIGRATION_UNAVAILABLE` before writing a migration row or
-freezing container mutations. Existing migration rows remain available:
-operators can read them, roll them back, or advance them as far as the
-installed executors allow. Manual migrations in `awaiting-cutover` are
-excluded from the scan and advance only through the operator confirm-cutover
-API call; migrations created with `cutoverMode: automatic` are confirmed by
-the same reconciler. See the migration runbook below.
+Container cross-cell migration target preparation, quiesce, data move,
+deployment, verification, cutover and rollback have a separate idempotent
+reconciler because their evidence arrives through cell-operation
+acknowledgements, target-cell publications, runtime status pushes and mediated
+exec acknowledgements. The plane scans active migrations in `planned`,
+`quiescing`, `moving-data`, `deploying`, `verifying`, `awaiting-cutover`,
+`cutover` or `rolling-back` every `PLANE_CONTAINER_MIGRATION_RECONCILE_MS`
+(default `5000`, bounded to one minute; `0` disables the periodic scan). Manual
+migrations in `awaiting-cutover` are excluded from the scan and advance only
+through the operator confirm-cutover API call; migrations created with
+`cutoverMode: automatic` are confirmed by the same reconciler. See the
+migration runbook below.
 
 PostgreSQL template server certificates rotate through a separate bounded
 scan every `PLANE_POSTGRES_TLS_ROTATION_SCAN_MS` (default `60000`; `0`
@@ -1445,15 +1440,25 @@ Known follow-ups (not fixed here):
 A migration moves one standalone container between cells:
 `planned → quiescing → moving-data → deploying → verifying →
 awaiting-cutover → cutover → done`, with pre-cutover rollback through
-`rolling-back → rolled-back`. Until target preparation and the runtime-side
-volume archive/restore executors are installed, `POST .../migrations` does
-not create a new active migration: after validating the request it answers
-501 `OF_CONTAINER_MIGRATION_UNAVAILABLE`, leaving the container unfrozen.
-A `callerKey` that already belongs to an existing migration still resumes
-that row without creating anything. Read state and per-step evidence with
+`rolling-back → rolled-back`. `POST .../migrations` validates the frozen
+deployment, target capabilities, volume path and rollback planner, then
+persists a `planned` migration row and freezes container mutations; a
+`callerKey` that already belongs to an existing migration resumes that row.
+Read state and per-step evidence with
 `GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations/{migrationId}`;
 every transition is persisted and audited, and each step is idempotent, so
 re-driving after a plane crash resumes instead of duplicating work.
+
+- **Target preparation.** `planned` mints one `CONTAINER_MIGRATION_PREPARE`
+  cell operation on the target. The target pulls the exact frozen image digest
+  (registry credentials are exposed to the target for the planned migration
+  window), proves every target volume is absent or provably empty, and returns
+  the public recipient of an ephemeral migration age keypair while keeping the
+  private key on the runner. The plane stores only that public recipient and
+  rejects malformed, mismatched, unready or conflicted evidence without
+  stopping the source; a preparation failure retries with bounded attempts and
+  the operator may roll back while the source keeps running. Rollback cancels
+  a still-pending preparation operation.
 
 - **Cutover.** Migrations default to `cutoverMode: manual`; confirming
   cutover through the API binds the exact endpoint-diff digest, including
@@ -1536,21 +1541,15 @@ re-driving after a plane crash resumes instead of duplicating work.
   target may be partially written, so an operator must inspect and clean it
   before rolling back or retrying. Restore and op identities are
   deterministic per step attempt, so a plane crash resumes by observing the
-  existing prepare/apply instead of writing the target twice. The target
-  cell must be able to decrypt the final backup with an age identity for
-  the configured backup recipient; provisioning that identity is an
-  operational prerequisite of the target cell.
-- **Not yet installed:** `planned` target preparation (ephemeral
-  migration key material and image pre-pull) and the runtime-side restore
-  executor. Because those pieces are missing, public plan creation is
-  fail-closed with 501 `OF_CONTAINER_MIGRATION_UNAVAILABLE` rather than
-  freezing a container in `planned`. The control plane mints and tracks the
-  restore operations for migrations that already exist; a cell that does
-  not execute `CONTAINER_VOLUME_RESTORE` keeps the step pending until its
-  operation expires. Roll back such a migration before cutover instead of
-  moving data by hand. The target-volume rule
-  is absolute: unknown emptiness is treated as non-empty and stops with a
-  conflict, never an overwrite.
+  existing prepare/apply instead of writing the target twice. Each final
+  backup is sealed to the configured offline age recipients plus the
+  target's ephemeral recipient from preparation, and the staged restore uses
+  that same recipient so only this target cell can decrypt this migration's
+  archive. A cell that does not execute `CONTAINER_VOLUME_RESTORE` keeps the
+  step pending until its operation expires; roll back such a migration before
+  cutover instead of moving data by hand. The target-volume rule is absolute:
+  unknown emptiness is treated as non-empty and stops with a conflict, never
+  an overwrite.
 
 #### Console operator flow
 
@@ -1566,14 +1565,13 @@ container-scoped migration API described above.
    console without acknowledging a previewed edge-address change. The
    console keeps one browser-local caller key for the unchanged draft, so
    retrying the same interrupted submission asks the plane to
-   resume the same migration rather than creating a duplicate. If planning
-   answers 501 `OF_CONTAINER_MIGRATION_UNAVAILABLE`, no migration row was
-   created and the container was not frozen; do not treat the form as an
-   in-progress migration. A caller-key or active-migration conflict is a
-   refusal too. Retrying the unchanged draft resumes the migration that
-   caller key originally created; for an active-migration conflict, locate
-   the existing migration id through audit output or runbook evidence and
-   open it instead of planning a duplicate.
+   resume the same migration rather than creating a duplicate. A successful
+   creation returns 201 with a `planned` migration and starts target
+   preparation; a caller-key or active-migration conflict is a refusal too.
+   Retrying the unchanged draft resumes the migration that caller key
+   originally created; for an active-migration conflict, locate the existing
+   migration id through audit output or runbook evidence and open it instead
+   of planning a duplicate.
 2. **Open existing work.** There is no container-scoped migration list
    endpoint. Paste a migration id from audit output, a plane response, or
    the runbook evidence into the **Open migration id** form. Absence of the

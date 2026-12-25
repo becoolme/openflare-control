@@ -16,6 +16,11 @@ import { DO_EXPORT_OP_KIND, doExportResultRef } from '../doExport.js'
 import { VOLUME_BACKUP_OP_KIND } from '../volumeBackups.js'
 import { VOLUME_RESTORE_OP_KIND, markVolumeRestoreOpsDelivered } from '../volumeRestores.js'
 import {
+  CONTAINER_MIGRATION_PREPARE_OP_KIND,
+  parseContainerMigrationPrepareDoneResult,
+  verifyContainerMigrationPrepareDone,
+} from '../containerMigrationPrepare.js'
+import {
   CONTAINER_EXEC_OP_KIND,
   expireContainerExecs,
   parseContainerExecDoneResult,
@@ -717,6 +722,22 @@ export function registerCellOpsAckRoutes(
         const execDone =
           isContainerExec && status === 'DONE' ? parseContainerExecDoneResult(ack.result) : null
         if (isContainerExec && status === 'DONE' && !execDone) {
+          malformed++
+          continue
+        }
+        // Target preparation: DONE must carry the exact migration/image
+        // binding, an age recipient, readiness, and a safe target-volume
+        // preflight shape. The executor revalidates the same evidence.
+        const isMigrationPrepare = pendingLifecycle?.kind === CONTAINER_MIGRATION_PREPARE_OP_KIND
+        const prepareDone =
+          isMigrationPrepare && status === 'DONE'
+            ? parseContainerMigrationPrepareDoneResult(ack.result)
+            : null
+        if (
+          isMigrationPrepare &&
+          status === 'DONE' &&
+          (!prepareDone || !verifyContainerMigrationPrepareDone(lifecyclePayload, prepareDone))
+        ) {
           malformed++
           continue
         }

@@ -28,6 +28,7 @@ import {
   type DeployHookResult,
   type DeployHookTokenInfo,
 } from '~/utils/deployHook'
+import { isAccountSettingsLocation } from '~/utils/nav'
 import type {
   AppGitBindingInfo,
   AppGitBindingPayload,
@@ -683,14 +684,13 @@ async function consoleApiOnce<T>(path: string, options: Record<string, unknown>)
   }
 }
 
-/** Send the browser to the security settings, where a second factor is set
- *  up, unless it is already there. */
+/** Send the browser to account security unless it is already selected. */
 function redirectToEnrollment() {
   if (typeof window === 'undefined') return
-  const { pathname } = window.location
-  if (pathname === '/settings' || pathname === '/settings/') return
+  const { pathname, search, hash } = window.location
+  if (isAccountSettingsLocation(pathname, search, hash)) return
   if (pathname === '/sign-in' || pathname === '/sign-in/') return
-  window.location.assign('/settings#security')
+  window.location.assign('/settings?tab=account#security')
 }
 
 export function useCellSelection() {

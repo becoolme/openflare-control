@@ -433,7 +433,8 @@ async function ensureRestore(
     return { kind: 'ready', row: existing }
   }
 
-  const recipient = deps.restoreRecipientPublicKey ?? deps.backupAgeRecipients?.[0]
+  const recipient =
+    migration.recipientPublicKey ?? deps.restoreRecipientPublicKey ?? deps.backupAgeRecipients?.[0]
   if (!recipient || !AGE_RECIPIENT_SHAPE.test(recipient))
     return {
       kind: 'result',

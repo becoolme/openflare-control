@@ -2,7 +2,13 @@ import { mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, nextTick, ref } from 'vue'
 import SideNav from '~/components/shell/SideNav.vue'
-import { NAV_FOOTER, NAV_GROUPS, NAV_SETTINGS, type NavItem } from '~/utils/nav'
+import {
+  NAV_FOOTER,
+  NAV_GROUPS,
+  NAV_SETTINGS,
+  NAV_SETTINGS_SECTIONS,
+  type NavItem,
+} from '~/utils/nav'
 
 // SideNav relies on Nuxt auto-imports for feature state, auth and the update
 // hint; stub them out here.
@@ -66,6 +72,14 @@ describe('ShellSideNav', () => {
     )
   })
 
+  it('names the edge policy entry Edge rules while keeping its route', () => {
+    const nav = mountNav()
+    const edge = nav.get('[data-k="EdgeRules"]')
+    expect(edge.text()).toBe('Edge rules')
+    expect(edge.attributes('href')).toBe('/security')
+    expect(nav.find('nav.side > a[data-k="Security"]').exists()).toBe(false)
+  })
+
   it('opens the Settings pages in a popover from the Settings row', async () => {
     const nav = mountNav('Audit')
     expect(nav.find('.nv-pop').exists()).toBe(false)
@@ -76,10 +90,10 @@ describe('ShellSideNav', () => {
     expect(trigger.attributes('aria-expanded')).toBe('true')
     const items = nav.findAll('.nv-pop [role="menuitem"]')
     expect(items.map((item) => item.attributes('data-k'))).toEqual([
-      'General',
+      ...NAV_SETTINGS_SECTIONS.map((item) => item.key),
       ...NAV_SETTINGS.map((item) => item.key),
     ])
-    expect(items[0]!.attributes('href')).toBe('/settings')
+    expect(items[0]!.attributes('href')).toBe('/settings?tab=account')
     const audit = nav.find('.nv-pop [data-k="Audit"]')
     expect(audit.attributes('aria-current')).toBe('page')
     expect(audit.attributes('href')).toBe('/audit')
@@ -162,13 +176,13 @@ describe('ShellSideNav', () => {
     expect(keys.indexOf('Apps')).toBe(keys.indexOf('Workers') + 1)
   })
 
-  it('hides the admin settings pages from member principals', async () => {
+  it('keeps the settings sections but hides admin pages from member principals', async () => {
     principal.value = { kind: 'member', login: 'member' }
     const nav = mountNav('Audit')
     await nav.get('button[data-k="Settings"]').trigger('click')
     expect(
       nav.findAll('.nv-pop [role="menuitem"]').map((item) => item.attributes('data-k'))
-    ).toEqual(['General'])
+    ).toEqual(NAV_SETTINGS_SECTIONS.map((item) => item.key))
   })
 
   it('shows the admin settings pages to legacy basic-auth operators', async () => {
@@ -178,7 +192,10 @@ describe('ShellSideNav', () => {
     await nav.get('button[data-k="Settings"]').trigger('click')
     expect(
       nav.findAll('.nv-pop [role="menuitem"]').map((item) => item.attributes('data-k'))
-    ).toEqual(['General', ...NAV_SETTINGS.map((item) => item.key)])
+    ).toEqual([
+      ...NAV_SETTINGS_SECTIONS.map((item) => item.key),
+      ...NAV_SETTINGS.map((item) => item.key),
+    ])
   })
 
   it('has no Containers entry any more', () => {
@@ -206,15 +223,15 @@ describe('ShellSideNav', () => {
     expect(active[0]!.classes()).toContain('on')
   })
 
-  it('marks the General settings entry with the update dot too', async () => {
+  it('marks the Platform settings entry with the update dot too', async () => {
     vi.stubGlobal('useUpdateAvailable', () => ({ latest: ref<string | null>('v1.1.0') }))
     const nav = mountNav('Workers')
     const trigger = nav.get('button[data-k="Settings"]')
     expect(trigger.find('.upd-dot').exists()).toBe(true)
     await trigger.trigger('click')
-    const general = nav.get('.nv-pop [data-k="General"]')
-    expect(general.find('.upd-dot').exists()).toBe(true)
-    expect(general.get('.upd-dot').attributes('aria-label')).toBe('Update available: v1.1.0')
+    const platform = nav.get('.nv-pop [data-k="SettingsPlatform"]')
+    expect(platform.find('.upd-dot').exists()).toBe(true)
+    expect(platform.get('.upd-dot').attributes('aria-label')).toBe('Update available: v1.1.0')
   })
 
   it('renders counts only for entries that carry one', () => {
