@@ -192,12 +192,14 @@ migration-owned backup protection, leaves placement on the source and restores
 the container's control-plane intent to `ACTIVE`. The source still receives an
 empty desired document until the operator deliberately reactivates it.
 
-Reactivate a cell only when it is back under operator control. Setting it
-`ACTIVE` clears the loss metadata and immediately republishes the real desired
-projection; the deliberate clear is audited as `cell.clear_lost` with the
-principal, original loss reason and publication revision. Setting it `DRAINING`
-also republishes that projection but refuses new placement and keeps the last
-loss metadata as diagnosis. Containers whose
+Reactivate a cell only when it is back under operator control. Setting a
+`LOST` cell `ACTIVE` clears the loss metadata and immediately republishes the
+real desired projection; the deliberate clear is audited as `cell.clear_lost`
+with the principal, original loss reason and publication revision. Setting a
+`LOST` cell `DRAINING` also republishes that projection but refuses new
+placement and keeps the last loss metadata as diagnosis; a later `ACTIVE`
+transition clears that metadata and records the same audit, but needs no new
+revision because the projection is already real. Containers whose
 restore already cut over remain stopped source shadows on the returned cell;
 they do not move back automatically.
 

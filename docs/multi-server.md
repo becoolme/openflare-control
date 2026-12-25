@@ -92,13 +92,15 @@ partitioned and workloads must keep running there, do not reactivate it until
 the operator has regained control and decided which side of any divergence is
 authoritative.
 
-Setting the cell `ACTIVE` through the existing status endpoint is the
+Setting a `LOST` cell `ACTIVE` through the existing status endpoint is the
 deliberate rollback of the declaration. It clears the loss metadata,
 republishes the real desired projection, and writes a `cell.clear_lost` audit
 event carrying the principal, original loss reason and publication revision.
-Setting it `DRAINING` also republishes the real projection but keeps the loss
-metadata for diagnosis and continues to refuse new placement. Neither
-transition automatically moves workloads back; moved or restored workloads
+Setting it `DRAINING` instead also republishes the real projection but keeps
+the loss metadata for diagnosis and continues to refuse new placement;
+activating it later clears the metadata and records the same audit without a
+new publication. Neither transition
+automatically moves workloads back; moved or restored workloads
 remain where they cut over unless the operator moves them again.
 
 The detailed operator procedure, including container volume restore elsewhere,

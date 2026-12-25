@@ -950,8 +950,9 @@ to different tables never queue on one hot counter row, and it includes a
 database epoch that the plane rotates at every boot. A restore therefore
 cannot move the counters back to a value that was already served with
 different content: the new epoch produces a new `ETag` and routers refetch
-instead of trusting a stale `304`. See `docs/multi-server.zh-CN.md` for the
-full design and as-built record.
+instead of trusting a stale `304`. See [Multi-server operations](multi-server.md)
+for operator failure semantics and `docs/multi-server.zh-CN.md` for the full
+design and as-built record.
 
 ### Teams and quotas
 

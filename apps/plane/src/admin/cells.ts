@@ -273,6 +273,11 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
       )
       if (!current) return false
       const previousStatus = String(current.status)
+      const hadLossDeclaration =
+        previousStatus === 'LOST' ||
+        current.lost_reason != null ||
+        current.lost_declared_by != null ||
+        current.lost_declared_at != null
       let publicationRevision: number | null = null
       if (previousStatus !== body.status) {
         await db.query(
@@ -304,27 +309,27 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
             signing: deps.signing,
             cause: `CELL_STATUS_${body.status}`,
           })
-          if (body.status === 'ACTIVE') {
-            await recordAudit(
-              c,
-              {
-                action: 'cell.clear_lost',
-                resourceKind: 'cell',
-                resourceId: cell,
-                details: {
-                  reason: current.lost_reason == null ? null : s(current.lost_reason),
-                  lostDeclaredBy:
-                    current.lost_declared_by == null ? null : s(current.lost_declared_by),
-                  lostDeclaredAt:
-                    current.lost_declared_at instanceof Date
-                      ? current.lost_declared_at.toISOString()
-                      : iso(current.lost_declared_at),
-                  publicationRevision,
-                },
+        }
+        if (body.status === 'ACTIVE' && hadLossDeclaration) {
+          await recordAudit(
+            c,
+            {
+              action: 'cell.clear_lost',
+              resourceKind: 'cell',
+              resourceId: cell,
+              details: {
+                reason: current.lost_reason == null ? null : s(current.lost_reason),
+                lostDeclaredBy:
+                  current.lost_declared_by == null ? null : s(current.lost_declared_by),
+                lostDeclaredAt:
+                  current.lost_declared_at instanceof Date
+                    ? current.lost_declared_at.toISOString()
+                    : iso(current.lost_declared_at),
+                publicationRevision,
               },
-              db
-            )
-          }
+            },
+            db
+          )
         }
       }
       return { publicationRevision }

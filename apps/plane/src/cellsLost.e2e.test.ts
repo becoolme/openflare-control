@@ -356,5 +356,32 @@ maybe('lost cells e2e', () => {
     })
     expect(drainingRead.body.data.lostDeclaredBy).toEqual(expect.any(String))
     expect(drainingRead.body.data.lostDeclaredAt).toEqual(expect.any(String))
+
+    // The DRAINING detour must not bypass the clear audit: the metadata is
+    // still the operator's loss declaration, so activating the cell records
+    // who cleared that declaration even though no fresh publication is needed.
+    const reactivated = await call('PUT', `/api/v1/cells/${cell}/status`, { status: 'ACTIVE' })
+    expect(reactivated.status, JSON.stringify(reactivated.body)).toBe(200)
+    expect(reactivated.body.data.publicationRevision).toBeNull()
+    const reactivatedRead = await call('GET', `/api/v1/cells/${cell}`)
+    expect(reactivatedRead.body.data).toMatchObject({
+      status: 'ACTIVE',
+      lostReason: null,
+      lostDeclaredBy: null,
+      lostDeclaredAt: null,
+    })
+    const allClearAudit = await pool.query(
+      `select details from plane_audit_events
+        where action='cell.clear_lost' and resource_id=$1 and outcome='success'
+        order by id`,
+      [cell]
+    )
+    expect(allClearAudit.rows).toHaveLength(2)
+    expect(allClearAudit.rows[1].details).toMatchObject({
+      reason: 'second destruction during reactivation test',
+      publicationRevision: null,
+    })
+    expect(allClearAudit.rows[1].details.lostDeclaredBy).toEqual(expect.any(String))
+    expect(allClearAudit.rows[1].details.lostDeclaredAt).toEqual(expect.any(String))
   })
 })
