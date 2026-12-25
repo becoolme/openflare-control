@@ -943,6 +943,7 @@ installer_apply_configuration_or_die() {
   # .env is rewritten or any container restarts.
   installer_host_change_backup_or_die
   write_env_configuration
+  write_journald_cap_or_die
 }
 
 installer_run_install() {

@@ -1696,6 +1696,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'metricAlerts.viewAlerts': '查看告警',
   'metricAlerts.since': '自 {time}',
   'metricAlerts.rule.diskFull': '磁盘几乎已满',
+  'metricAlerts.rule.diskCritical': '磁盘空间严重不足',
   'metricAlerts.rule.memLow': '主机内存不足',
   'metricAlerts.rule.cellSilent': '单元停止上报',
   'metricAlerts.rule.containerMem': '容器内存过高',

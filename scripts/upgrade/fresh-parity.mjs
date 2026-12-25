@@ -175,9 +175,19 @@ export function checkFreshInstallParity({
   })
   try {
     log('normalizing fresh reference storage with the candidate storage-init')
-    run('docker', [...freshCompose, 'run', '--rm', '--no-deps', 'storage-init'], {
-      timeout: 300_000,
-    })
+    run(
+      'docker',
+      [
+        ...freshCompose,
+        'run',
+        '--rm',
+        '--no-deps',
+        '-e',
+        'OPENFLARE_STORAGE_INIT_JOURNALD=',
+        'storage-init',
+      ],
+      { timeout: 300_000 }
+    )
     const profileArgs = profiles.flatMap((profile) => ['--profile', profile])
     const modelOf = (args) =>
       JSON.parse(run('docker', [...args, ...profileArgs, 'config', '--format', 'json']))

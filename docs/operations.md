@@ -10,7 +10,14 @@ overloaded worker is visible without access to plane internals.
 `diagnostics.gitRunnerAuth` exposes only sanitized git-runner authentication
 state: whether the scoped token is configured, whether the deprecated
 `ADMIN_FALLBACK` path is active, its removal version and an operator warning.
-It never includes either credential. When the optional Prometheus exporter is
+It never includes either credential. `disk` reports live usage of the root
+filesystem and the plane data volume (`PLANE_METRICS_DIR`), each with
+total/free/used bytes, `usedRatio` and a `level` (`ok`, `warning` above 85%,
+`critical` above 95%), plus the active thresholds and an overall `status`
+(`unknown` when statfs is unavailable). The same thresholds drive the built-in
+`disk_full` warning and `disk_critical` critical metric alerts; the alert
+banner shows both, and crossings emit global `host.disk` notifications. When
+the optional Prometheus exporter is
 enabled, the same writer state is exported as
 `openflare_ingest_writer_*` gauges and the reader state as separate
 `openflare_ingest_reader_*` gauges. Each writer keeps at most 16 ingest write
@@ -99,7 +106,8 @@ it can gate a cron job or a monitoring probe. With `--repair-updater` or
 | `render-mtime`   | None of the four rendered cell configs is older than its template in the deployment checkout. A newer template means the checkout moved forward without a cell-init re-render.                                                                                                                                                                                                                                                                                                                                                                                            |
 | `standalone-tcp` | With Standalone containers on, reports the public TCP address and host port range, or warns when it is off with the `install.sh --reconfigure --standalone-public-tcp-address <address>` command that enables it. An explicit `off` opt-out passes. The line reminds the operator to allow the TCP range in the host firewall / cloud security group.                                                                                                                                                                                                                     |
 | `memory`         | `MemTotal` below 1 GiB or `MemAvailable` below 256 MiB fails; below 2 GiB total warns.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `disk`           | Free space under the config root, install dir and Docker root: below 2 GiB fails, below 10 GiB warns.                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `disk`           | Free space under the config root, install dir and Docker root: below 2 GiB fails; over 85% used or below 10 GiB warns.                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `reclaimable`    | Informational list of the largest reclaimable host items, sorted largest first: old OpenFlare release images no container uses, journald storage, and orphaned snapshot/backup staging directories.                                                                                                                                                                                                                                                                                                                                                                       |
 | `release-images` | Read-only dry-run listing of first-party release images older than the installed release that the next upgrade would prune, with the total image bytes; informational only. Reports the opt-out `ofctl upgrade --keep-images`.                                                                                                                                                                                                                                                                                                                                            |
 | `clock`          | Skew against the `Date` header of `https://github.com/`: over 300 s fails (the installer preflight bound), over 30 s warns.                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `dns`            | Console, API and webhook hosts and a fixed probe name under the worker wildcard (`openflare-doctor-probe.<worker base>`) resolve to this host: `OPENFLARE_PUBLIC_IPV4` in `dns-only` mode, the Cloudflare ranges in `OPENFLARE_TRAEFIK_TRUSTED_IPS` in `proxied` mode, either in `mixed`. Any other answer fails.                                                                                                                                                                                                                                                         |
@@ -121,6 +129,15 @@ destination with no upload yet warns until a manual backup runs. Every env
 value whose key names a secret (`*TOKEN*`, `*PASSWORD*`, `*SECRET*`,
 `*_KEY`, …) is registered for redaction before the first line is printed, and
 the report never shows destination endpoints or access keys.
+
+The installer also writes `/etc/systemd/journald.conf.d/60-openflare.conf`
+with `[Journal]` and `SystemMaxUse=1G` so an unbounded journal cannot fill the
+host root disk. Existing installs receive the same drop-in on upgrade through
+the root `storage-init` one-shot; a custom file at that path is replaced only
+when its bytes differ. journald reads drop-ins only when it starts: the installer
+also trims the existing journal to 1G right away (`journalctl --vacuum-size`),
+while on upgrades the cap applies at the next journald restart or reboot.
+Run `sudo journalctl --vacuum-size=1G` to reclaim the space sooner.
 
 DNS checks need `dig` (package `dnsutils`) or `getent`; without either they
 warn. Memory is read from `/proc/meminfo`, so the memory check warns on

@@ -9,6 +9,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   renameSync,
   rmSync,
   statSync,
@@ -19,7 +20,13 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { openEntry, walkTree } from '../../deploy/docker/all-in-one/storage-init.mjs'
+import {
+  JOURNALD_DROPIN_CONTENT,
+  JOURNALD_DROPIN_NAME,
+  ensureJournaldDropIn,
+  openEntry,
+  walkTree,
+} from '../../deploy/docker/all-in-one/storage-init.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const script = join(root, 'deploy', 'docker', 'all-in-one', 'storage-init.mjs')
@@ -298,4 +305,34 @@ test('storage-init refuses unknown arguments before touching storage', () => {
   const result = spawnSync(process.execPath, [script, '--unexpected'], { encoding: 'utf8' })
   assert.notEqual(result.status, 0)
   assert.match(result.stderr, /unknown storage-init arguments: --unexpected/)
+})
+
+test('storage-init writes the host journald drop-in when the mount is present', () => {
+  withTempDir((dir) => {
+    const journald = join(dir, 'journald')
+    mkdirSync(journald)
+    assert.equal(ensureJournaldDropIn(journald), true)
+    const path = join(journald, JOURNALD_DROPIN_NAME)
+    assert.equal(readFileSync(path, 'utf8'), JOURNALD_DROPIN_CONTENT)
+    assert.match(readFileSync(path, 'utf8'), /^\[Journal\]\nSystemMaxUse=1G\n$/)
+    assert.equal(mode(path), 0o644)
+    // Upgrades rerun storage-init; identical content is left untouched.
+    assert.equal(ensureJournaldDropIn(journald), false)
+    assert.equal(readFileSync(path, 'utf8'), JOURNALD_DROPIN_CONTENT)
+
+    // The mount may be absent (fresh-parity reference, non-systemd host).
+    assert.equal(ensureJournaldDropIn(join(dir, 'missing')), false)
+    assert.equal(ensureJournaldDropIn(''), false)
+
+    const linked = join(dir, 'journald-link')
+    symlinkSync(journald, linked)
+    assert.throws(() => ensureJournaldDropIn(linked), /not a real directory/)
+
+    const outside = join(dir, 'outside')
+    writeFileSync(outside, 'keep', { mode: 0o600 })
+    rmSync(path)
+    symlinkSync(outside, path)
+    assert.throws(() => ensureJournaldDropIn(journald), /not a regular file/)
+    assert.equal(readFileSync(outside, 'utf8'), 'keep')
+  })
 })

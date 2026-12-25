@@ -1791,6 +1791,7 @@ export const en = {
   'metricAlerts.viewAlerts': 'View alerts',
   'metricAlerts.since': 'since {time}',
   'metricAlerts.rule.diskFull': 'Disk almost full',
+  'metricAlerts.rule.diskCritical': 'Disk critically full',
   'metricAlerts.rule.memLow': 'Host memory low',
   'metricAlerts.rule.cellSilent': 'Cell stopped reporting',
   'metricAlerts.rule.containerMem': 'Container memory high',

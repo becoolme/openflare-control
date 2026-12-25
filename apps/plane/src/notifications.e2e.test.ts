@@ -856,11 +856,37 @@ maybe('notifications e2e', () => {
       kind: 'webhook',
       name: 'cells',
       url: `${base}/cells`,
-      events: ['cell.offline', 'cell.recovered', 'quota.threshold'],
+      events: [
+        'cell.offline',
+        'cell.recovered',
+        'host.disk_full',
+        'host.disk_recovered',
+        'quota.threshold',
+      ],
     })
     const notify = alertNotifier(pool)
     const startedAt = Date.now() - 600_000
-    await notify({ rule: 'disk_full', subject: 'host:x:/', state: 'firing', startedAt, detail: {} })
+    await notify({
+      rule: 'disk_full',
+      subject: 'host:x:/',
+      state: 'firing',
+      startedAt,
+      detail: { mount: '/', ratio: 0.9, threshold: 0.85, level: 'warning' },
+    })
+    await notify({
+      rule: 'disk_critical',
+      subject: 'host:x:/',
+      state: 'firing',
+      startedAt,
+      detail: { mount: '/', ratio: 0.97, threshold: 0.95, level: 'critical' },
+    })
+    await notify({
+      rule: 'disk_full',
+      subject: 'host:x:/',
+      state: 'resolved',
+      startedAt,
+      detail: { mount: '/', ratio: 0.5, threshold: 0.85, level: 'warning' },
+    })
     await notify({
       rule: 'cell_silent',
       subject: 'cell:c1',
@@ -905,9 +931,28 @@ maybe('notifications e2e', () => {
     expect(await checkQuotaThresholds(pool, later)).toBe(0)
 
     await runNotificationRound(deps())
-    const types = received.map((r) => JSON.parse(r.body).type).sort()
-    expect(types).toEqual(['cell.offline', 'cell.recovered', 'quota.threshold'])
-    const quota = received.map((r) => JSON.parse(r.body)).find((p) => p.type === 'quota.threshold')
+    const payloads = received.map((r) => JSON.parse(r.body))
+    expect(payloads.map((p) => p.type).sort()).toEqual([
+      'cell.offline',
+      'cell.recovered',
+      'host.disk_full',
+      'host.disk_full',
+      'host.disk_recovered',
+      'quota.threshold',
+    ])
+    const disk = payloads.filter((p) => p.type.startsWith('host.disk'))
+    expect(disk.find((p) => p.title.includes('critically'))).toMatchObject({
+      severity: 'error',
+      data: { level: 'critical', mount: '/', subject: 'host:x:/' },
+    })
+    expect(disk.find((p) => p.title.includes('almost full'))).toMatchObject({
+      severity: 'warning',
+      data: { level: 'warning', mount: '/', subject: 'host:x:/' },
+    })
+    expect(disk.find((p) => p.title.includes('recovered'))).toMatchObject({
+      severity: 'info',
+    })
+    const quota = payloads.find((p) => p.type === 'quota.threshold')
     expect(quota.data).toMatchObject({ metric: 'cpuMs', level: 80 })
     await pool.query(`delete from plane_team_quotas where team_id=$1`, [TEAM_A])
   })
@@ -970,7 +1015,7 @@ maybe('notifications e2e', () => {
     ])
     const full = payloads.find((p) => p.type === 'host.disk_full')
     expect(full).toMatchObject({
-      severity: 'error',
+      severity: 'warning',
       title: 'Disk / on local is almost full',
       data: { host: 'local', mount: '/', subject: 'host:local:/' },
     })

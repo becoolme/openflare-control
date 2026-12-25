@@ -168,6 +168,7 @@ export function settingGroups(target: {
       defaults: { ...alerts },
       fields: {
         diskRatio: ratio('Disk usage'),
+        diskCriticalRatio: ratio('Critical disk usage'),
         diskForMs: duration('Disk duration'),
         memRatio: ratio('Memory usage'),
         memForMs: duration('Memory duration'),

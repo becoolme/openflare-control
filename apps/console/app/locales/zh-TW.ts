@@ -1695,6 +1695,7 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'metricAlerts.viewAlerts': '檢視警示',
   'metricAlerts.since': '自 {time}',
   'metricAlerts.rule.diskFull': '磁碟幾乎已滿',
+  'metricAlerts.rule.diskCritical': '磁碟空間嚴重不足',
   'metricAlerts.rule.memLow': '主機記憶體不足',
   'metricAlerts.rule.cellSilent': '單元停止回報',
   'metricAlerts.rule.containerMem': '容器記憶體過高',

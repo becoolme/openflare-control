@@ -66,7 +66,7 @@ export interface AlertTransition {
 
 /**
  * Map metric-alert transitions onto notification events: user rules, cell
- * liveness and the host disk/memory rules. Container memory stays on the
+ * liveness and the host disk (warning and critical) and memory rules. Container memory stays on the
  * alerts page (it is per team workload, not an operator page).
  * The dedupe key pins one notification per firing episode (startedAt).
  */
@@ -91,7 +91,7 @@ export function alertNotifier(pool: Pick<Pool, 'query'>) {
       })
       return
     }
-    if (event.rule === 'disk_full' || event.rule === 'mem_low') {
+    if (event.rule === 'disk_full' || event.rule === 'disk_critical' || event.rule === 'mem_low') {
       await enqueueNotification(pool, hostAlertNotification(event))
       return
     }
@@ -116,11 +116,15 @@ function percent(value: unknown): string | null {
   return typeof value === 'number' && Number.isFinite(value) ? `${(value * 100).toFixed(1)}%` : null
 }
 
-/** Notification for a `disk_full` or `mem_low` transition. `detail` carries
+/** Notification for a `disk_full`, `disk_critical` or `mem_low` transition.
+ *  Both disk tiers share the host.disk_* events: `disk_full` (warning tier,
+ *  default 85%) fires at warning severity, `disk_critical` (default 95%) at
+ *  error severity, and `data.level` names the tier. `detail` carries
  *  `node`, optional `cell`/`mount`, `threshold`, `forMs` and the last `ratio`
  *  (disk: used fraction; memory: available fraction). */
 function hostAlertNotification(event: AlertTransition): NotificationEventInput {
-  const disk = event.rule === 'disk_full'
+  const critical = event.rule === 'disk_critical'
+  const disk = event.rule === 'disk_full' || critical
   const firing = event.state === 'firing'
   const d = event.detail
   const node = typeof d.node === 'string' && d.node ? d.node : event.subject
@@ -141,7 +145,9 @@ function hostAlertNotification(event: AlertTransition): NotificationEventInput {
   const what = disk ? `Disk ${mount ?? '/'} on ${host}` : `Memory on ${host}`
   const title = firing
     ? disk
-      ? `${what} is almost full`
+      ? critical
+        ? `${what} is critically full`
+        : `${what} is almost full`
       : `${what} is running low`
     : `${what} recovered`
   const reading = ratio ? (disk ? `${ratio} used` : `${ratio} available`) : null
@@ -159,10 +165,19 @@ function hostAlertNotification(event: AlertTransition): NotificationEventInput {
   return {
     type,
     teamId: null,
+    ...(disk ? { severity: firing ? (critical ? 'error' : 'warning') : 'info' } : {}),
     title,
     summary,
-    data: { ...d, subject: event.subject, host, since: new Date(event.startedAt).toISOString() },
-    dedupeKey: `${type}:${event.subject}:${event.startedAt}`,
+    data: {
+      ...d,
+      subject: event.subject,
+      host,
+      since: new Date(event.startedAt).toISOString(),
+      ...(disk ? { level: critical ? 'critical' : 'warning' } : {}),
+    },
+    dedupeKey: critical
+      ? `${type}:critical:${event.subject}:${event.startedAt}`
+      : `${type}:${event.subject}:${event.startedAt}`,
   }
 }
 

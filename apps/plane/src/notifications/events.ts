@@ -66,16 +66,17 @@ export const NOTIFICATION_EVENTS = {
   },
   'host.disk_full': {
     scope: 'global',
-    severity: 'error',
+    severity: 'warning',
     emitted: true,
     description:
-      'A host filesystem stayed above the disk_full alert threshold (default 90% used for 10 minutes).',
+      'A host filesystem stayed above the disk warning (default 85%) or critical (default 95%) usage threshold for 10 minutes.',
   },
   'host.disk_recovered': {
     scope: 'global',
     severity: 'info',
     emitted: true,
-    description: 'A host filesystem that was above the disk_full threshold is back below it.',
+    description:
+      'A host filesystem that was above the disk_full or disk_critical threshold is back below it.',
   },
   'host.memory_low': {
     scope: 'global',
