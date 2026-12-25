@@ -42,7 +42,8 @@
 //      re-enrollment — persisted token/configs converge the cell again.
 //   7. DECLARED LOSS: stopping only the local cell-controller leaves its
 //      last snapshot serving while removing source cooperation; after the
-//      operator declares the cell LOST, a stateless worker finishes moving
+//      operator declares the cell LOST after a stale-fence refusal and a
+//      quiesced exact fence, a stateless worker finishes moving
 //      once the target acknowledges overlap, and the returning still-LOST
 //      source converges to the empty desired document instead of resurrecting
 //      the moved copy. Deliberate reactivation then restores unmoved workers.
@@ -134,6 +135,14 @@ const probeCellPull = async (cell, token) => {
   })
   await res.arrayBuffer() // drain
   return res.status
+}
+
+const sleep = async (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+const cellPollStamp = async (cell) => {
+  const res = await api('GET', `/api/v1/cells/${cell}`)
+  assert.equal(res.status, 200, JSON.stringify(res.body))
+  return res.body.data.lastPollAt
 }
 
 const waitFor = async (fn, label, timeoutMs = 120_000, intervalMs = 500) => {
@@ -618,7 +627,7 @@ await waitFor(
 )
 console.log('multi-node: cell rejoined after restart without re-enrollment')
 
-// ---- 6b. LOST SOURCE MOVE, end to end: the source cell's controller is
+// ---- 7. LOST SOURCE MOVE, end to end: the source cell's controller is
 // stopped (its last snapshot keeps serving, but it can no longer cooperate),
 // the operator declares the machine lost at the exact observed poll fence,
 // and the move finishes when the healthy target applies the overlap — there
@@ -627,7 +636,6 @@ console.log('multi-node: cell rejoined after restart without re-enrollment')
 // converges to: the moved worker disappears from its ingress. The local
 // cell is then deliberately reactivated so repeated local harness runs do
 // not inherit a poisoned cell state.
-console.log('multi-node: stopping the local cell controller before declaring it lost')
 r = await api('POST', `/api/v1/cells/${LOCAL_CELL}/workers`, { teamId: team, name: workerMove })
 assert.equal(r.status, 201, `move source placement: ${JSON.stringify(r.body)}`)
 r = await api('GET', `/api/v1/cells/${LOCAL_CELL}/teams/${team}/workers/${workerMove}`)
@@ -673,11 +681,34 @@ const directBeforeLoss = await throughLocalIngress(hostMove)
 assert.equal(directBeforeLoss.status, 200, 'move source initially exists in the local cell')
 assert.equal(directBeforeLoss.body, 'mn:lost-move-canary')
 
+// A fence older than the observed poll is stale and must be refused even
+// before the controlled stop. This probe is non-mutating: only the exact,
+// quiesced fence below is allowed to declare loss.
+r = await api('POST', `/api/v1/cells/${LOCAL_CELL}/declare-lost`, {
+  expectLastPollBefore: '2000-01-01T00:00:00.000Z',
+  reason: 'stale fence probe',
+})
+assert.equal(r.status, 409, `stale fence must refuse: ${JSON.stringify(r.body)}`)
+assert.equal(r.body.error.code, 'OF_CELL_LOST_FRESHNESS_MISMATCH')
+
+console.log('multi-node: stopping the local cell controller before declaring it lost')
 compose(['stop', 'cell-controller'])
-r = await api('GET', `/api/v1/cells/${LOCAL_CELL}`)
-assert.equal(r.status, 200, JSON.stringify(r.body))
-const lossFence = r.body.data.lastPollAt
+// Docker stop can race a desired response whose liveness stamp the plane is
+// still writing. Use the exact observed fence only after the stamp remains
+// unchanged across a quiet window; a genuinely later poll would correctly
+// refuse the declaration instead.
+let lossFence = await cellPollStamp(LOCAL_CELL)
 assert.ok(lossFence, 'a running local cell must have an observed poll fence')
+const quiesceDeadline = Date.now() + 15_000
+for (;;) {
+  await sleep(1_200)
+  const current = await cellPollStamp(LOCAL_CELL)
+  if (current === lossFence) break
+  if (Date.now() > quiesceDeadline) {
+    throw new Error('local cell poll stamp did not quiesce after controller stop')
+  }
+  lossFence = current
+}
 r = await api('POST', `/api/v1/cells/${LOCAL_CELL}/declare-lost`, {
   expectLastPollBefore: lossFence,
   reason: 'multi-node e2e simulates an uncooperative source machine',

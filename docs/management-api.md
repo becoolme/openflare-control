@@ -897,7 +897,9 @@ poll by up to that interval.
 when the host must no longer be trusted. `expectLastPollBefore` is the
 operator's freshness fence: a recorded desired-state poll after it refuses the
 mutation with `409 OF_CELL_LOST_FRESHNESS_MISMATCH`, and a fence later than the
-control-plane clock is refused with `400 OF_CELL_LOST_FENCE_IN_FUTURE`. A lost
+control-plane clock is refused with `400 OF_CELL_LOST_FENCE_IN_FUTURE`. The
+comparison uses the millisecond precision exposed as `lastPollAt`, so the exact
+value read back can be reused as an equality fence. A lost
 cell refuses new placements, receives an empty complete desired-state
 replacement, and retains `lostReason`, `lostDeclaredBy` and `lostDeclaredAt` in
 cell reads. Setting a `LOST` cell `ACTIVE` again clears those fields,

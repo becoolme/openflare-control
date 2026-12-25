@@ -51,7 +51,9 @@ printf 'authorization: Bearer %s\n' "$PLANE_ADMIN_TOKEN" |
 
 `expectLastPollBefore` is the split-brain fence. If the plane has recorded a
 desired-state poll after that instant, the declaration is refused with
-`409 OF_CELL_LOST_FRESHNESS_MISMATCH`. The console's **Mark as lost** action
+`409 OF_CELL_LOST_FRESHNESS_MISMATCH`. The comparison uses the millisecond
+precision exposed in the cells API, so the exact displayed `lastPollAt` can be
+reused as an equality fence. The console's **Mark as lost** action
 uses the newest poll time it displays as that fence (or the epoch when no poll
 was ever recorded), requires a reason, and requires the operator to type the
 cell name. The action appears only after polling has stopped or was never
@@ -99,9 +101,9 @@ event carrying the principal, original loss reason and publication revision.
 Setting it `DRAINING` instead also republishes the real projection but keeps
 the loss metadata for diagnosis and continues to refuse new placement;
 activating it later clears the metadata and records the same audit without a
-new publication. Neither transition
-automatically moves workloads back; moved or restored workloads
-remain where they cut over unless the operator moves them again.
+new publication. Neither transition automatically moves workloads back; moved
+or restored workloads remain where they cut over unless the operator moves
+them again.
 
 The detailed operator procedure, including container volume restore elsewhere,
 is in [Declare a cell lost and restore containers elsewhere](cells.md#declare-a-cell-lost-and-restore-containers-elsewhere).

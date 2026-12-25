@@ -794,7 +794,13 @@ maybe('worker moves between cells e2e', () => {
     // Source removal is never acknowledged.
     const done = await call('GET', `/api/v1/worker-moves/${moveId}`)
     expect(done.status, JSON.stringify(done.body)).toBe(200)
-    expect(done.body.data.state).toBe('DONE')
+    expect(done.body.data).toEqual({
+      moveId,
+      state: 'DONE',
+      sourceCellId: cellA,
+      targetCellId: cellB,
+      reason: null,
+    })
     expect(await routeIndexCell(hostname)).toBe(cellB)
     expect(
       (await pool.query('select cluster_id from plane_workers where id=$1', [workerId])).rows[0]
@@ -839,13 +845,22 @@ maybe('worker moves between cells e2e', () => {
     // The source is still down and never acknowledges its removal revision.
     const done = await call('GET', `/api/v1/worker-moves/${moveId}`)
     expect(done.status, JSON.stringify(done.body)).toBe(200)
-    expect(done.body.data.state).toBe('DONE')
+    expect(done.body.data).toEqual({
+      moveId,
+      state: 'DONE',
+      sourceCellId: cellLostSource,
+      targetCellId: cellB,
+      reason: null,
+    })
     expect(await routeIndexCell(hostname)).toBe(cellB)
     expect(
       (await pool.query('select cluster_id from plane_workers where id=$1', [workerId])).rows[0]
         .cluster_id
     ).toBe(cellB)
     expect((await call('GET', workerPath)).status).toBe(404)
+    expect((await call('GET', `/api/v1/cells/${cellB}/teams/${team}/workers/${name}`)).status).toBe(
+      200
+    )
 
     const sourceAfter = await latestPublication(cellLostSource)
     expect(sourceAfter.cause).toBe(`WORKER_MOVE_SOURCE:${moveId}`)

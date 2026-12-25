@@ -182,8 +182,9 @@ all-in-one 只是把所有角色恰好放在了同一台机器上。以下机制
 `POST /api/v1/cells/{cellId}/declare-lost`（或 Cells 页的「标记为丢失」）
 宣告 `LOST`。console 会要求输入原因并逐字输入 cell 名称；请求必须携带
 `expectLastPollBefore` 新鲜度防线，cell 在该时刻之后仍轮询过 desired state
-时控制面拒绝声明。`LOST` cell 不会成为目标，收到空的完整替换 desired
-文档，也不能再接受新 placement。
+时控制面拒绝声明。比较精度与 cells API 暴露的毫秒精度一致，因此页面读到的
+精确 `lastPollAt` 可以直接作为相等防线复用。`LOST` cell 不会成为目标，收到
+空的完整替换 desired 文档，也不能再接受新 placement。
 
 对源 cell 已 `LOST` 的无状态 worker，仍使用上面的 transferability 检查和
 move API。迁移语义保持 make-before-break：目标 cell 先收到 overlap
@@ -502,10 +503,12 @@ publication 被 enrolled cell 自己 ACK（APPLIED）；worker 经 cell-router �
 伪造/被轮转吊销/跨 cell 的 token 在拉取边界一律 401；轮转吊销后运行中的 cell
 拉不到新 desired（never ack）但继续服务最后快照（fail-closed）；cell 死亡后边缘
 快速 502（绝不 black-hole）、plane 侧 metrics 读路径回落到无报告状态；重启后
-**无需重新 enrollment** 即可回归。随后同一 harness 再停机一次：过期
-freshness fence 被 409 拒绝、cell 被宣告 `LOST`、无状态 worker 在目标 cell
-ack 后无需源 cell ack 即完成迁移并经 edge 继续服务；仍处 `LOST` 的 cell 重启后
-只拉取/ACK 空的完整替换文档，明确 reactivate 后才重新参与 placement。
+**无需重新 enrollment** 即可回归。随后同一 harness 只停止本地 cell-controller，
+让 of-host 继续服务最后快照：过期 freshness fence 先被 409 拒绝，再用静止后的
+精确 poll 时间宣告 `LOST`；无状态 worker 在目标 cell ack 后无需源 cell ack 即完成
+迁移并经 edge 继续服务，而失控源仍短暂服务旧副本。controller 重新上线但 cell 仍是
+`LOST` 时，它只 ACK 空的完整替换文档并停掉旧副本；明确 reactivate 后未迁走的 worker
+恢复，已迁走的 worker 仍归目标 cell。
 
 **这一层不覆盖什么**（诚实边界，需要真机 drill 才能断言）：
 

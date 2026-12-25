@@ -636,7 +636,9 @@ export const workersContracts: Record<string, OperationContract> = {
       'Explicit disaster declaration. `expectLastPollBefore` is the split-brain fence: the request is ' +
       'refused (409 `OF_CELL_LOST_FRESHNESS_MISMATCH`) while the cell has authenticated a desired-state ' +
       'poll after that instant, and a fence later than the control plane clock is refused (400 ' +
-      '`OF_CELL_LOST_FENCE_IN_FUTURE`). The fence is advisory: `last_poll_at` is throttled and ' +
+      '`OF_CELL_LOST_FENCE_IN_FUTURE`). The comparison uses the millisecond precision exposed by the ' +
+      'cells API, so the exact `lastPollAt` value read back can be reused as an equality fence. ' +
+      'The fence is advisory: `last_poll_at` is throttled and ' +
       'best-effort, so passing it does not prove the cell is down; the operator must confirm the loss ' +
       'out of band. On success ' +
       'the cell becomes LOST, the operator principal and reason are recorded, and the same transaction ' +

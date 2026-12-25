@@ -188,15 +188,28 @@ maybe('lost cells e2e', () => {
       'lost-cell-secret-value'
     )
 
+    // PostgreSQL stores timestamptz at microsecond precision while the cells
+    // API exposes the millisecond precision of a JS Date. The exact value read
+    // back must therefore be usable as an equality fence, not refused as if
+    // the hidden sub-millisecond digits were a newer poll.
+    await pool.query('update plane_cells set last_poll_at=$2 where cluster_id=$1', [
+      cell,
+      '2026-02-03T04:05:06.123456Z',
+    ])
+    const observedBeforeLoss = await call('GET', `/api/v1/cells/${cell}`)
+    expect(observedBeforeLoss.status).toBe(200)
+    const exactObservedFence = observedBeforeLoss.body.data.lastPollAt as string
+    expect(exactObservedFence).toBe('2026-02-03T04:05:06.123Z')
+
     const invalid = await call('POST', `/api/v1/cells/${cell}/declare-lost`, {
-      expectLastPollBefore: '2026-02-03T04:05:06.000Z',
+      expectLastPollBefore: exactObservedFence,
       reason: 'cell destroyed',
       unexpected: true,
     })
     expect(invalid.status).toBe(400)
 
     const declared = await call('POST', `/api/v1/cells/${cell}/declare-lost`, {
-      expectLastPollBefore: '2026-02-03T04:05:06.000Z',
+      expectLastPollBefore: exactObservedFence,
       reason: 'cell destroyed by host loss',
     })
     expect(declared.status, JSON.stringify(declared.body)).toBe(200)
@@ -225,9 +238,7 @@ maybe('lost cells e2e', () => {
     const stamped = await pool.query('select last_poll_at from plane_cells where cluster_id=$1', [
       cell,
     ])
-    expect(stamped.rows[0].last_poll_at.getTime()).toBeGreaterThan(
-      Date.parse('2026-02-03T04:05:06.000Z')
-    )
+    expect(stamped.rows[0].last_poll_at.getTime()).toBeGreaterThan(Date.parse(exactObservedFence))
     const lostAck = await app.request(`/api/internal/clusters/${cell}/of/desired/ack`, {
       method: 'POST',
       headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
@@ -296,7 +307,7 @@ maybe('lost cells e2e', () => {
     expect(audit.rows[0]).toMatchObject({ actor_kind: 'admin' })
     expect(audit.rows[0].details).toMatchObject({
       reason: 'cell destroyed by host loss',
-      expectLastPollBefore: '2026-02-03T04:05:06.000Z',
+      expectLastPollBefore: exactObservedFence,
       publicationRevision: declared.body.data.publicationRevision,
     })
 

@@ -118,9 +118,11 @@ desired-state poll after that instant, the declaration is refused with
 `409 OF_CELL_LOST_FRESHNESS_MISMATCH`; choose a later fence only after deciding
 that the observed cell is still safe to abandon. A fence later than the control
 plane clock (beyond a few seconds of clock skew) would accept every poll
-recorded so far and is refused with `400 OF_CELL_LOST_FENCE_IN_FUTURE`. The declaration is a critical step-up
-operation (Recommended policy: `grace`) and is audited with the actor, reason
-and fence.
+recorded so far and is refused with `400 OF_CELL_LOST_FENCE_IN_FUTURE`. The
+freshness comparison uses the millisecond precision exposed in the cells API,
+so the exact `lastPollAt` value read back can be reused as an equality fence.
+The declaration is a critical step-up operation (Recommended policy: `grace`)
+and is audited with the actor, reason and fence.
 
 The fence is advisory, not proof of death: `lastPollAt` is throttled and
 best-effort (a poll that races a publish or fails to record is skipped), so a
