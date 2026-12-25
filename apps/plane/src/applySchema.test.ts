@@ -94,8 +94,13 @@ maybe('applySchema', () => {
       ])
       expect(await generationOf()).toBe(1)
 
-      // The trigger is the backstop for a future writer that changes the cell
-      // while forgetting the generation, and it also repairs a decrease.
+      // A generation that was already emitted must never regress, even before
+      // the next cell change; the trigger restores the high-water mark.
+      await pool.query('update plane_workers set placement_generation=0 where id=$1', [workerId])
+      expect(await generationOf()).toBe(1)
+
+      // The trigger is also the backstop for a future writer that changes the
+      // cell while forgetting the generation, and it repairs a decrease there.
       await pool.query(
         'update plane_workers set cluster_id=$2, placement_generation=0 where id=$1',
         [workerId, `pgen-c-${suffix}`]

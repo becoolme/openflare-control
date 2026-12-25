@@ -2347,24 +2347,29 @@ where not exists (
   select 1 from plane_worker_placements p where p.worker_id = w.id and p.removed_at is null
 );
 
--- Every cell change must move the fencing generation forward. Writer paths
--- increment it explicitly inside their placement transaction; this trigger is
--- the database backstop for any future path that updates cluster_id without
--- remembering the generation (or accidentally moves it backwards). A larger
--- explicit value is preserved because only monotonic ordering matters.
+-- Every cell change must move the fencing generation forward, and the
+-- generation must never regress once emitted. Writer paths increment it
+-- explicitly inside their placement transaction; this trigger is the database
+-- backstop for any future path that updates cluster_id without remembering
+-- the generation (or accidentally moves it backwards). A larger explicit
+-- value is preserved because only monotonic ordering matters.
 create or replace function plane_workers_placement_generation_track() returns trigger
 language plpgsql as $$
 begin
-  if new.placement_generation <= old.placement_generation then
-    new.placement_generation := old.placement_generation + 1;
+  if new.cluster_id is distinct from old.cluster_id then
+    if new.placement_generation <= old.placement_generation then
+      new.placement_generation := old.placement_generation + 1;
+    end if;
+  elsif new.placement_generation < old.placement_generation then
+    new.placement_generation := old.placement_generation;
   end if;
   return new;
 end
 $$;
 drop trigger if exists plane_workers_placement_generation on plane_workers;
-create trigger plane_workers_placement_generation before update of cluster_id on plane_workers
-  for each row when (old.cluster_id is distinct from new.cluster_id)
-  execute function plane_workers_placement_generation_track();
+create trigger plane_workers_placement_generation
+  before update of cluster_id, placement_generation on plane_workers
+  for each row execute function plane_workers_placement_generation_track();
 
 create or replace function plane_worker_placements_track() returns trigger
 language plpgsql as $$
