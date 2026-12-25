@@ -237,9 +237,20 @@ describe('step-up action catalog', () => {
     })
     expect(stepUpActionForRoute('POST', '/api/v1/cells/:cellId/declare-lost')).toMatchObject({
       id: 'cells.declare_lost',
-      category: 'operations',
+      category: 'destructive',
       risk: 'critical',
+      recommended: 'grace',
       mutation: true,
+    })
+    expect(requiredStepUp('cells.declare_lost', recommendedPolicy())).toEqual({
+      action: 'cells.declare_lost',
+      mode: 'grace',
+      graceMinutes: 5,
+    })
+    // Reactivation (LOST -> ACTIVE/DRAINING) stays on the generic status action.
+    expect(stepUpActionForRoute('PUT', '/api/v1/cells/:cellId/status')).toMatchObject({
+      id: 'cells.status.set',
+      category: 'operations',
     })
   })
 

@@ -5,7 +5,6 @@ export const OPERATIONS_ENTRIES: readonly StepUpCatalogEntry[] = [
   ['cells.endpoint.set', 'medium', "Set a cell's endpoint", [`PUT ${CELL}/endpoint`]],
   ['cells.endpoint.delete', 'medium', "Remove a cell's endpoint", [`DELETE ${CELL}/endpoint`]],
   ['cells.status.set', 'medium', "Change a cell's status", [`PUT ${CELL}/status`]],
-  ['cells.declare_lost', 'critical', 'Declare a cell lost', [`POST ${CELL}/declare-lost`]],
   ['cells.publish', 'medium', 'Publish desired state to a cell', [`POST ${CELL}/publish`]],
   ['cells.op.submit', 'medium', 'Submit a cell operation', [`POST ${CELL}/cell-ops`]],
   ['backups.create', 'low', 'Start a backup', ['POST /api/v1/backups']],

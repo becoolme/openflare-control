@@ -416,6 +416,9 @@ const ENTRIES: Record<StepUpCategory, readonly StepUpCatalogEntry[]> = {
     ['k2.stream.delete', 'high', 'Delete a stream', [`DELETE ${CELL}/k2/streams/:streamId`]],
     ['teams.delete', 'critical', 'Delete a team', ['DELETE /api/v1/teams/:teamId']],
     ['cells.delete', 'critical', 'Delete a cell', [`DELETE ${CELL}`]],
+    // Declaring a cell LOST empties its desired document; like a delete it
+    // removes every workload from that cell, so it gets the same grace default.
+    ['cells.declare_lost', 'critical', 'Declare a cell lost', [`POST ${CELL}/declare-lost`]],
   ],
   secrets: [
     [
