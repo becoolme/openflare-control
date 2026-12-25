@@ -159,6 +159,13 @@ export const OF_PENDING_RUNTIME_CAPABILITIES: readonly OfPendingRuntimeCapabilit
     issue: 'becoolme/openflare#583',
   },
   {
+    // `DO_FAILOVER_FENCE` lands with the runtime placement-fence work
+    // (becoolme/openflare#1396); until a pin bump reports the bit the plane
+    // refuses Durable Object failovers onto the cell.
+    name: 'doFailoverFence',
+    issue: 'becoolme/openflare#1396',
+  },
+  {
     // The opt-in node updater container reports this bit along with
     // trainVersion once its runtime-facing integration lands; the plane
     // already refuses NODE_UPGRADE ops unless the cell reports it.

@@ -49,6 +49,7 @@ import { registerBundles } from './bundles.js'
 import { registerDoClasses } from './doClasses.js'
 import { registerDoPreDeployRoutes } from './doPreDeploy.js'
 import { registerDoExportRoutes } from './doExport.js'
+import { registerDoFailoverRoutes } from './doFailover.js'
 import { registerFlagship } from './flagship.js'
 import { registerSecretsStore } from './secretsStore.js'
 import { registerCells } from './cells.js'
@@ -266,6 +267,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerTeamUsage(app, normalizedDeps)
   registerWorkers(app, normalizedDeps)
   registerWorkerMoves(app, normalizedDeps)
+  registerDoFailoverRoutes(app, normalizedDeps)
   registerBindingSizes(app, normalizedDeps)
   registerBrowserRun(app, normalizedDeps)
   registerCronRun(app, normalizedDeps)

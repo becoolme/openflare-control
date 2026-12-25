@@ -13,6 +13,7 @@ import { normalizeQueueDropAck } from './queueDropAck.js'
 import { readJson } from '../requestJson.js'
 import { DEFAULT_D1_TRANSFER_MAX_BYTES, d1TransferExportRef } from '../d1TransferArtifacts.js'
 import { DO_EXPORT_OP_KIND, doExportResultRef } from '../doExport.js'
+import { DO_FAILOVER_FENCE_OP_KIND, parseDoFailoverFenceDone } from '../doFailover.js'
 import { VOLUME_BACKUP_OP_KIND } from '../volumeBackups.js'
 import { VOLUME_RESTORE_OP_KIND, markVolumeRestoreOpsDelivered } from '../volumeRestores.js'
 import {
@@ -702,6 +703,17 @@ export function registerCellOpsAckRoutes(
         const volumeRef =
           isVolumeBackup && status === 'DONE' ? volumeBackupDoneRef(ack.result) : null
         if (isVolumeBackup && status === 'DONE' && !volumeRef) {
+          malformed++
+          continue
+        }
+        // Durable Object failover fence: DONE must name the fenced and reserved
+        // epochs (or that the class had no placement record); the failover
+        // run moves the Worker only on a well-formed DONE.
+        if (
+          pendingLifecycle?.kind === DO_FAILOVER_FENCE_OP_KIND &&
+          status === 'DONE' &&
+          !parseDoFailoverFenceDone(ack.result)
+        ) {
           malformed++
           continue
         }

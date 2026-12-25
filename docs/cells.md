@@ -230,6 +230,9 @@ uninstall Docker or erase the node state root on the machine.
    Workers with cell-local state (KV, D1, R2, queues, Durable Objects,
    workflows, containers or volumes) are not moved automatically; migrate or
    recreate them with an application-specific plan before deleting the cell.
+   After a cell is declared lost, Workers whose only state is Durable Objects
+   in a placement store shared with another cell can be moved with the
+   [Durable Object failover API](management-api.md#durable-object-failover-off-a-lost-cell).
    Live standalone containers must be deleted before the plane accepts the
    cell delete.
 

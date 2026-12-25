@@ -32,6 +32,7 @@ import { createPlaneCellTx } from './planeCellTx.js'
 import { logPlaneEvent } from './observability.js'
 import { publishCellInTransaction } from './publish.js'
 import { mapPublication, type Row } from './storeRows.js'
+import { doClassTransferability } from './workerMoveDoClasses.js'
 
 type Queryable = Pool | PoolClient
 
@@ -80,6 +81,8 @@ export interface WorkerMoveRow extends WorkerMoveView {
   actorKind: string | null
   actorId: string | null
   report: WorkerTransferabilityReport | null
+  /** Set when a Durable Object failover run started this move. */
+  doFailoverId: string | null
   createdAt: Date
   updatedAt: Date
   finishedAt: Date | null
@@ -184,6 +187,7 @@ function parseMoveRow(row: Row): WorkerMoveRow {
     actorKind: row.actor_kind == null ? null : String(row.actor_kind),
     actorId: row.actor_id == null ? null : String(row.actor_id),
     report: parseReport(row.report),
+    doFailoverId: row.do_failover_id == null ? null : String(row.do_failover_id),
     createdAt: dateValue(row.created_at),
     updatedAt: dateValue(row.updated_at),
     finishedAt: isoDateValue(row.finished_at),
@@ -315,6 +319,8 @@ export async function computeWorkerTransferability(
     worker: Row
     targetCellId?: string | null
     excludeMoveId?: string
+    /** Durable Object failover: see `doClassTransferability`. */
+    allowDoClasses?: boolean
   }
 ): Promise<WorkerTransferabilityReport> {
   const worker = input.worker
@@ -377,19 +383,8 @@ export async function computeWorkerTransferability(
     )
   }
 
-  const doClasses = await queryRows(
-    db,
-    'select class_name from plane_do_classes where worker_id=$1 order by class_name',
-    [workerId]
-  )
-  if (doClasses.length > 0) {
-    addBlocker(
-      'DO_CELL_LOCAL',
-      `Worker declares cell-local Durable Object classes: ${doClasses
-        .map((row) => String(row.class_name))
-        .join(', ')}`
-    )
-  }
+  const doCheck = await doClassTransferability(db, workerId, input.allowDoClasses === true)
+  for (const detail of doCheck.blockers) addBlocker('DO_CELL_LOCAL', detail)
 
   // Git bindings and their deployment history are keyed by
   // (team_id, cell_id, worker_name) with a non-updatable foreign key to
@@ -555,6 +550,7 @@ export async function computeWorkerTransferability(
             )
             break
           case 'DO':
+            if (doCheck.movableClassIds.has(resourceId)) break
             addBlocker(
               'DO_CELL_LOCAL',
               `Durable Object binding ${bindingName ?? ''} references cell-local class ${resourceId}`,
@@ -696,6 +692,7 @@ export async function computeWorkerTransferability(
         addBlocker('VOLUME_CELL_LOCAL', `Version ${versionId} declares cell-local volumes`)
       }
       if (
+        !input.allowDoClasses &&
         Array.isArray(rawVersion.durableObjectClasses) &&
         rawVersion.durableObjectClasses.length > 0
       ) {
@@ -773,6 +770,9 @@ export interface CreateWorkerMoveInput {
   moveId: string
   idempotencyKey?: string | null
   actor: { kind: string; id: string }
+  /** Durable Object failover run that owns this move; lets the Worker's own
+   * classes move (see `doClassTransferability`). */
+  doFailoverId?: string | null
   /** Runs inside the creation transaction after the move row and target
    * publication exist, so the handler can write audit atomically. */
   onCreated?: (
@@ -787,23 +787,23 @@ export interface CreateWorkerMoveResult {
   move: WorkerMoveView
 }
 
+type MoveMatchKeys = 'sourceCellId' | 'targetCellId' | 'teamId' | 'name' | 'doFailoverId'
+
 function existingMoveMatches(
   existing: WorkerMoveRow,
-  input: Pick<CreateWorkerMoveInput, 'sourceCellId' | 'targetCellId' | 'teamId' | 'name'>
+  input: Pick<CreateWorkerMoveInput, MoveMatchKeys>
 ): boolean {
   return (
     existing.workerId === workerIdOf(input.teamId, input.name) &&
     existing.sourceCellId === input.sourceCellId &&
-    existing.targetCellId === input.targetCellId
+    existing.targetCellId === input.targetCellId &&
+    existing.doFailoverId === (input.doFailoverId ?? null)
   )
 }
 
 async function findExistingMove(
   db: Queryable,
-  input: Pick<
-    CreateWorkerMoveInput,
-    'sourceCellId' | 'targetCellId' | 'teamId' | 'name' | 'moveId' | 'idempotencyKey'
-  >
+  input: Pick<CreateWorkerMoveInput, MoveMatchKeys | 'moveId' | 'idempotencyKey'>
 ): Promise<WorkerMoveView | null> {
   const byId = await getWorkerMoveRow(db, input.moveId)
   if (byId) {
@@ -876,14 +876,15 @@ export async function startWorkerMove(
       const report = await computeWorkerTransferability(client, {
         worker,
         targetCellId: input.targetCellId,
+        allowDoClasses: input.doFailoverId != null,
       })
       if (report.blockers.length > 0) throw new WorkerMoveBlockedError(report)
 
       await client.query(
         `insert into plane_worker_moves
            (move_id, worker_id, team_id, worker_name, source_cell_id, target_cell_id,
-            state, idempotency_key, actor_kind, actor_id, report)
-         values ($1,$2,$3,$4,$5,$6,'PENDING',$7,$8,$9,$10::jsonb)`,
+            state, idempotency_key, actor_kind, actor_id, report, do_failover_id)
+         values ($1,$2,$3,$4,$5,$6,'PENDING',$7,$8,$9,$10::jsonb,$11)`,
         [
           input.moveId,
           workerId,
@@ -895,6 +896,7 @@ export async function startWorkerMove(
           input.actor.kind,
           input.actor.id,
           JSON.stringify(report),
+          input.doFailoverId ?? null,
         ]
       )
 
@@ -1265,6 +1267,7 @@ async function reconcileTargetAppliedStep(
       worker,
       targetCellId: move.targetCellId,
       excludeMoveId: move.moveId,
+      allowDoClasses: move.doFailoverId != null,
     })
     if (!report.transferable) {
       const codes = [...new Set(report.blockers.map((blocker) => blocker.code))].join(', ')
@@ -1419,6 +1422,24 @@ export async function reconcileWorkerMove(
     break
   }
   return mapWorkerMove(row)
+}
+
+/** Fail an active move for the Durable Object failover run that owns it, and
+ * publish the target cleanup revision. Without signing the move stays active
+ * (the cleanup cannot publish); the caller retries. */
+export async function failWorkerMove(
+  pool: Pool,
+  signing: SnapshotSigningContext | null | undefined,
+  moveId: string,
+  reason: string
+): Promise<WorkerMoveView | null> {
+  const row = await withTransaction(pool, async (client) => {
+    const context = await lockMoveContext(client, moveId)
+    if (!context) return null
+    if (!WORKER_MOVE_ACTIVE_STATES.includes(context.move.state)) return context.move
+    return markMoveFailed(client, context, signing, reason)
+  })
+  return row ? mapWorkerMove(row) : null
 }
 
 export interface WorkerMoveReconcileReport {

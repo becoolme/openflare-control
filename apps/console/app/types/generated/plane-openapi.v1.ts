@@ -1422,6 +1422,33 @@ export type DeploymentStatePointer = {
   path: string
 }
 
+export type DoFailover = {
+  failoverId: string
+  state: 'MOVING' | 'FENCING' | 'DONE' | 'FAILED'
+  workerId: string
+  teamId: string
+  name: string
+  sourceCellId: string
+  targetCellId: string
+  moveId: string | null
+  reason: string | null
+  failedClass: string | null
+  classes: Array<DoFailoverClass>
+  createdAt: string
+  finishedAt: string | null
+}
+
+export type DoFailoverClass = {
+  className: string
+  opId: string
+  status: 'PENDING' | 'DONE' | 'FAILED' | 'EXPIRED'
+  fencedEpoch: number | null
+  targetEpoch: number | null
+  alreadyFenced: boolean
+  noRecord: boolean
+  error: string | null
+}
+
 export type DoPlacementStore = {
   fingerprint: string
   snapshotsEnabled: boolean

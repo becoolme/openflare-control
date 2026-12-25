@@ -2405,6 +2405,51 @@ create unique index if not exists plane_worker_moves_worker_idempotency
   on plane_worker_moves (worker_id, idempotency_key) where idempotency_key is not null;
 create index if not exists plane_worker_moves_active
   on plane_worker_moves (state, created_at) where state in ('PENDING','TARGET_APPLIED');
+-- Set when a Durable Object failover run (below) started the move.
+alter table plane_worker_moves add column if not exists do_failover_id text;
+
+-- Durable Object worker failover off a LOST cell (#2444). One run starts an
+-- ordinary worker move to the target cell (plane_worker_moves.do_failover_id).
+-- Once the target cell has installed the Worker but cannot take its classes
+-- over (publication PARTIAL), the run fences every class on the target through
+-- the placement store the two cells share (one DO_FAILOVER_FENCE cell op per
+-- class, rows in plane_do_failover_fences). The run ends with the move.
+create table if not exists plane_do_failovers (
+  failover_id text primary key,
+  worker_id text not null,
+  team_id text not null,
+  worker_name text not null,
+  source_cell_id text not null,
+  target_cell_id text not null,
+  state text not null default 'MOVING'
+    check (state in ('MOVING','FENCING','DONE','FAILED')),
+  reason text,
+  failed_class text,
+  move_id text,
+  idempotency_key text,
+  actor_kind text,
+  actor_id text,
+  submitter_kind text,
+  submitter_id text,
+  submitter_label text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  finished_at timestamptz
+);
+create unique index if not exists plane_do_failovers_one_active
+  on plane_do_failovers (worker_id) where state in ('FENCING','MOVING');
+create unique index if not exists plane_do_failovers_worker_idempotency
+  on plane_do_failovers (worker_id, idempotency_key) where idempotency_key is not null;
+create index if not exists plane_do_failovers_active
+  on plane_do_failovers (state, created_at) where state in ('FENCING','MOVING');
+
+create table if not exists plane_do_failover_fences (
+  failover_id text not null references plane_do_failovers(failover_id) on delete cascade,
+  class_name text not null,
+  unique_key text not null,
+  op_id text not null,
+  primary key (failover_id, class_name)
+);
 
 create table if not exists plane_cell_resources (
   cell_id text primary key,

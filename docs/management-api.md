@@ -1211,6 +1211,63 @@ status needs `workers:read`; starting a move needs `workers:write` (there is no
 per-cell scope, so the same scope covers source and target cell operations).
 Stateful Workers remain refused with blockers and are out of scope.
 
+### Durable Object failover off a lost cell
+
+A Worker with Durable Object classes cannot use the plain move: its objects
+live in the cell's placement store. When a cell is declared lost
+(`POST /api/v1/cells/{cellId}/declare-lost`) and another cell shares the same
+Durable Object placement store, the Worker can be failed over to that cell.
+
+| Method | Path                                                               | Purpose                                                         |
+| ------ | ------------------------------------------------------------------ | --------------------------------------------------------------- |
+| POST   | `/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/do-failover` | Start a failover (`{targetCellId, failoverId?}`)                |
+| GET    | `/api/v1/do-failovers/{failoverId}`                                | Read/advance the run `{failoverId,state,moveId,classes,reason}` |
+
+Preconditions, all checked before a run exists:
+
+- the path cell is `LOST` (`409 OF_DO_FAILOVER_SOURCE_NOT_LOST`) and the
+  target is `ACTIVE`;
+- both cells report the same non-null `doPlacementStore.fingerprint`
+  (`409 OF_DO_PLACEMENT_STORE_MISMATCH`) and the target reports the
+  `doFailoverFence` capability;
+- the Worker declares Durable Object classes (`409 OF_DO_FAILOVER_NOT_NEEDED`
+  otherwise; move it instead);
+- no other move blocker applies (`409 OF_WORKER_MOVE_BLOCKED`). The Worker's
+  own classes and its bindings to them do not block; classes transferred from
+  or to another Worker and bindings to another Worker's class still do;
+- the plane has its signing key (`503 OF_WORKER_MOVE_SIGNING_UNAVAILABLE`).
+
+The run then drives an ordinary [worker move](#worker-moves-between-cells)
+(`moveId` in the response):
+
+1. `MOVING`: the target installs the Worker. Once the lost cell's placement
+   leases expire, the target acquires every class, restores its committed
+   state and acknowledges the publication `APPLIED`; the move cuts over and
+   the run ends `DONE` with no fence.
+2. `FENCING`: if the target acknowledges `PARTIAL` instead (a lease is still
+   being renewed, for example by a lost cell that is only partitioned), the
+   plane sends one `DO_FAILOVER_FENCE` cell op per class to the target. The
+   target fences the lost cell's lease in the shared store, so the old holder
+   cannot renew it, and reserves the next epoch for itself; it then takes the
+   classes over and re-acknowledges `APPLIED`, and the run ends `DONE`. A fence
+   answered `precondition: record is held by another cell` means the target
+   already holds that class and does not fail the run.
+3. `FAILED`: the move failed, or a fence was refused or not run before it
+   expired. A failed fence also fails the move (its cleanup publication drops
+   the Worker from the target), sets `failedClass` and `reason`, and leaves
+   the Worker on the lost cell. A new run may be started afterwards.
+
+The fence does not shorten the wait for the old lease to expire; it only stops
+a lost cell that can still reach the store from keeping its leases. Each entry
+of `classes` reports one fence: `opId`, `status`, `fencedEpoch`, `targetEpoch`,
+`alreadyFenced`, `noRecord` and `error`.
+
+Runs are idempotent through `Idempotency-Key` or body `failoverId`; reusing one
+with different inputs answers `409 OF_DO_FAILOVER_IDEMPOTENCY_CONFLICT`, and a
+Worker may have one active run (`409 OF_DO_FAILOVER_ACTIVE`). The job sweeper
+advances active runs, like moves. Starting a run needs `workers:write`;
+reading one needs `workers:read`. The start is audited as `worker.do_failover`.
+
 ### Cron triggers: manual "Run now" (test-scheduled)
 
 | Method | Path                               | Purpose                                                                           |

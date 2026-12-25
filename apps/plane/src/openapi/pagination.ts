@@ -151,6 +151,7 @@ add(SINGLE, [
   '/api/v1/cells/:cellId/teams/:teamId/workers/:name/limits',
   '/api/v1/cells/:cellId/teams/:teamId/workers/:name/transferability',
   '/api/v1/worker-moves/:moveId',
+  '/api/v1/do-failovers/:failoverId',
   '/api/v1/cells/:cellId/teams/:teamId/workers/:name/metrics',
   '/api/v1/cells/:cellId/teams/:teamId/workers/:name/usage/series',
   '/api/v1/cells/:cellId/teams/:teamId/workers/:name/version-previews/:previewId',

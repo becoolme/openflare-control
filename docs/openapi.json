@@ -36600,6 +36600,106 @@
         }
       }
     },
+    "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/do-failover": {
+      "post": {
+        "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_do_failover",
+        "summary": "Fail a Worker with Durable Object classes over from a LOST cell",
+        "description": "The path cell must be `LOST` (409 `OF_DO_FAILOVER_SOURCE_NOT_LOST`) and the target `ACTIVE`. Both cells must report the same non-null `doPlacementStore.fingerprint` (409 `OF_DO_PLACEMENT_STORE_MISMATCH`, refused before a run starts) and the target must report the `doFailoverFence` capability. A Worker without Durable Object classes answers 409 `OF_DO_FAILOVER_NOT_NEEDED`; use the move endpoint instead. Every other move blocker is checked first and answers 409 `OF_WORKER_MOVE_BLOCKED`; the Worker's own classes and bindings to them do not block, while classes transferred from or to another Worker and bindings to another Worker's class still do. Publishing needs the plane signing key (503 `OF_WORKER_MOVE_SIGNING_UNAVAILABLE`). The run starts an ordinary Worker move at once (`MOVING`): once the lost cell's placement leases expire the target takes every class over, applies its publication and the run ends `DONE`. If the target applies it only partially (a lease is still renewed, for example by a partitioned lost cell), the run sends one `DO_FAILOVER_FENCE` op per class to the target (`FENCING`), which stops the lost cell renewing and reserves the next epoch for the target; the run then ends with the move. A fence the target refuses or never runs fails the move and ends the run `FAILED` with `failedClass` and a reason, and the Worker stays on the lost cell. Idempotent through `Idempotency-Key` or body `failoverId`; reuse with different inputs answers 409 `OF_DO_FAILOVER_IDEMPOTENCY_CONFLICT`. One run per Worker may be active (409 `OF_DO_FAILOVER_ACTIVE`). Requires `workers:write`.",
+        "tags": [
+          "cells",
+          "teams",
+          "workers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "targetCellId": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                  },
+                  "failoverId": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+                  }
+                },
+                "required": [
+                  "targetCellId"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/DoFailover"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "workers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "workers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes": {
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_workers_by_name_durable_object_classes",
@@ -48724,6 +48824,67 @@
         "x-openflare-scope-check": "master-only",
         "x-openflare-typed": true,
         "x-mcp": false
+      }
+    },
+    "/api/v1/do-failovers/{failoverId}": {
+      "get": {
+        "operationId": "get_do_failovers_by_failoverId",
+        "summary": "Get one Durable Object failover status",
+        "description": "Reports `MOVING` (→ `FENCING`) → `DONE`, or `FAILED` with a reason, plus the status of every fence. Reconciling on read advances the run and its move. Requires `workers:read`.",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "failoverId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/DoFailover"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "workers:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "workers:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true,
+        "x-openflare-pagination": {
+          "kind": "single"
+        }
       }
     },
     "/api/v1/edge/tokens": {
@@ -74163,6 +74324,154 @@
           "path"
         ],
         "description": "Pointer to the publication/readiness poll for a deployment mutation."
+      },
+      "DoFailover": {
+        "type": "object",
+        "properties": {
+          "failoverId": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "MOVING",
+              "FENCING",
+              "DONE",
+              "FAILED"
+            ]
+          },
+          "workerId": {
+            "type": "string"
+          },
+          "teamId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "sourceCellId": {
+            "type": "string"
+          },
+          "targetCellId": {
+            "type": "string"
+          },
+          "moveId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "failedClass": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "classes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DoFailoverClass"
+            }
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "finishedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "failoverId",
+          "state",
+          "workerId",
+          "teamId",
+          "name",
+          "sourceCellId",
+          "targetCellId",
+          "moveId",
+          "reason",
+          "failedClass",
+          "classes",
+          "createdAt",
+          "finishedAt"
+        ],
+        "description": "Durable Object failover of one Worker off a LOST cell."
+      },
+      "DoFailoverClass": {
+        "type": "object",
+        "properties": {
+          "className": {
+            "type": "string"
+          },
+          "opId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "DONE",
+              "FAILED",
+              "EXPIRED"
+            ]
+          },
+          "fencedEpoch": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "targetEpoch": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "alreadyFenced": {
+            "type": "boolean"
+          },
+          "noRecord": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "className",
+          "opId",
+          "status",
+          "fencedEpoch",
+          "targetEpoch",
+          "alreadyFenced",
+          "noRecord",
+          "error"
+        ],
+        "description": "Fence status of one Durable Object class in a failover."
       },
       "DoPlacementStore": {
         "type": "object",
