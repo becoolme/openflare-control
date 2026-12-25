@@ -1,4 +1,5 @@
 import type { Pool } from 'pg'
+import type { NotificationEventInput } from './events.js'
 import { enqueueNotification } from './outbox.js'
 
 /**
@@ -64,9 +65,10 @@ export interface AlertTransition {
 }
 
 /**
- * Map metric-alert transitions onto notification events: user-defined rules,
- * cell liveness and host disk threshold crossings. The dedupe key pins one
- * notification per firing episode (startedAt).
+ * Map metric-alert transitions onto notification events: user rules, cell
+ * liveness and the host disk (warning and critical) and memory rules. Container memory stays on the
+ * alerts page (it is per team workload, not an operator page).
+ * The dedupe key pins one notification per firing episode (startedAt).
  */
 export function alertNotifier(pool: Pick<Pool, 'query'>) {
   return async (event: AlertTransition): Promise<void> => {
@@ -89,38 +91,8 @@ export function alertNotifier(pool: Pick<Pool, 'query'>) {
       })
       return
     }
-    if (event.rule === 'disk_full' || event.rule === 'disk_critical') {
-      const firing = event.state === 'firing'
-      const critical = event.rule === 'disk_critical'
-      const ratio = typeof event.detail.ratio === 'number' ? event.detail.ratio : undefined
-      const threshold =
-        typeof event.detail.threshold === 'number' ? event.detail.threshold : undefined
-      const mount = typeof event.detail.mount === 'string' ? event.detail.mount : event.subject
-      const percent = (value: number) => `${(value * 100).toFixed(1)}%`
-      const reading =
-        ratio === undefined
-          ? 'usage above its threshold'
-          : `${percent(ratio)} used (threshold ${threshold === undefined ? '?' : percent(threshold)})`
-      await enqueueNotification(pool, {
-        type: 'host.disk',
-        teamId: null,
-        severity: firing ? (critical ? 'error' : 'warning') : 'info',
-        title: firing
-          ? critical
-            ? `Host disk critically full on ${mount}`
-            : `Host disk usage high on ${mount}`
-          : `Host disk usage recovered on ${mount}`,
-        summary: firing
-          ? `${event.subject} on the plane host is ${reading}.`
-          : `${event.subject} on the plane host returned below its threshold (${reading}).`,
-        data: {
-          ...event.detail,
-          subject: event.subject,
-          mount,
-          level: critical ? 'critical' : 'warning',
-        },
-        dedupeKey: `host.disk:${firing ? 'firing' : 'resolved'}:${event.rule}:${event.subject}:${event.startedAt}`,
-      })
+    if (event.rule === 'disk_full' || event.rule === 'disk_critical' || event.rule === 'mem_low') {
+      await enqueueNotification(pool, hostAlertNotification(event))
       return
     }
     if (event.rule !== 'cell_silent') return
@@ -137,6 +109,75 @@ export function alertNotifier(pool: Pick<Pool, 'query'>) {
       data: { ...event.detail, cell, since },
       dedupeKey: `${firing ? 'cell.offline' : 'cell.recovered'}:${cell}:${event.startedAt}`,
     })
+  }
+}
+
+function percent(value: unknown): string | null {
+  return typeof value === 'number' && Number.isFinite(value) ? `${(value * 100).toFixed(1)}%` : null
+}
+
+/** Notification for a `disk_full`, `disk_critical` or `mem_low` transition.
+ *  Both disk tiers share the host.disk_* events: `disk_full` (warning tier,
+ *  default 85%) fires at warning severity, `disk_critical` (default 95%) at
+ *  error severity, and `data.level` names the tier. `detail` carries
+ *  `node`, optional `cell`/`mount`, `threshold`, `forMs` and the last `ratio`
+ *  (disk: used fraction; memory: available fraction). */
+function hostAlertNotification(event: AlertTransition): NotificationEventInput {
+  const critical = event.rule === 'disk_critical'
+  const disk = event.rule === 'disk_full' || critical
+  const firing = event.state === 'firing'
+  const d = event.detail
+  const node = typeof d.node === 'string' && d.node ? d.node : event.subject
+  const cell = typeof d.cell === 'string' && d.cell && d.cell !== node ? d.cell : null
+  const host = cell ? `${cell}/${node}` : node
+  const mount = typeof d.mount === 'string' ? d.mount : null
+  const ratio = percent(d.ratio)
+  const threshold = percent(d.threshold)
+  const minutes =
+    typeof d.forMs === 'number' && Number.isFinite(d.forMs) ? Math.round(d.forMs / 60_000) : null
+  const type = disk
+    ? firing
+      ? 'host.disk_full'
+      : 'host.disk_recovered'
+    : firing
+      ? 'host.memory_low'
+      : 'host.memory_recovered'
+  const what = disk ? `Disk ${mount ?? '/'} on ${host}` : `Memory on ${host}`
+  const title = firing
+    ? disk
+      ? critical
+        ? `${what} is critically full`
+        : `${what} is almost full`
+      : `${what} is running low`
+    : `${what} recovered`
+  const reading = ratio ? (disk ? `${ratio} used` : `${ratio} available`) : null
+  const limit = threshold
+    ? disk
+      ? `above ${threshold} used${minutes ? ` for ${minutes} min` : ''}`
+      : `below ${threshold} available${minutes ? ` for ${minutes} min` : ''}`
+    : null
+  const summary = firing
+    ? `${what} has stayed ${limit ?? 'past its alert threshold'}${reading ? ` (now ${reading})` : ''}. ` +
+      (disk
+        ? 'When it fills, databases and Durable Objects on this host stop accepting writes; free space before that happens.'
+        : 'Processes on this host may be killed by the kernel when memory runs out.')
+    : `${what} is back within its threshold${reading ? ` (now ${reading})` : ''}.`
+  return {
+    type,
+    teamId: null,
+    ...(disk ? { severity: firing ? (critical ? 'error' : 'warning') : 'info' } : {}),
+    title,
+    summary,
+    data: {
+      ...d,
+      subject: event.subject,
+      host,
+      since: new Date(event.startedAt).toISOString(),
+      ...(disk ? { level: critical ? 'critical' : 'warning' } : {}),
+    },
+    dedupeKey: critical
+      ? `${type}:critical:${event.subject}:${event.startedAt}`
+      : `${type}:${event.subject}:${event.startedAt}`,
   }
 }
 

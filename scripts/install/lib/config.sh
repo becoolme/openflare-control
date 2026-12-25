@@ -2233,6 +2233,12 @@ write_journald_cap_or_die() {
   fi
   if [[ $existing != "$content" ]]; then
     atomic_write_text "$path" 0644 "$content"$'\n'
+    # journald reads drop-ins only when it starts, so trim the existing journal
+    # to the same cap now instead of waiting for its next restart.
+    if [[ -z ${INSTALLER_JOURNALD_DROPIN_PATH:-} ]] && command -v journalctl >/dev/null 2>&1; then
+      journalctl --vacuum-size="$JOURNALD_SYSTEM_MAX_USE" >/dev/null 2>&1 || \
+        log_verbose 'journalctl --vacuum-size failed; the cap applies when journald restarts'
+    fi
   fi
 }
 
