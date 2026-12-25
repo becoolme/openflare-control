@@ -387,6 +387,16 @@ export async function syncR2PublicAccess(
       // worker must exist to own the claim and hold the TXT challenge, so a
       // third party cannot take the name while the toggle is disabled.
       if (!worker) {
+        const {
+          rows: [cellRow],
+        } = await client.query('select status from plane_cells where cluster_id=$1', [cell])
+        if (cellRow?.status === 'LOST') {
+          throw new OfControlError(
+            409,
+            'Cell is lost: new worker placement is refused until it is activated again',
+            'OF_CELL_LOST'
+          )
+        }
         await lockTeamWorkerQuota(client, bucket.team_id)
         await assertTeamWorkerQuota(client, bucket.team_id)
         await client.query(

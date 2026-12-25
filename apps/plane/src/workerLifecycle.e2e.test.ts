@@ -625,4 +625,151 @@ maybe('worker lifecycle e2e', () => {
       await pool.query('delete from plane_workers where id=$1', [sysId])
     }
   })
+  it('refuses SERVICE binding activation while the target container migrates', async () => {
+    // Regression: binding admission must serialize with cross-cell container
+    // migration creation. A worker bound to a container that is moving would
+    // otherwise keep a same-cell service reference to a workload that is
+    // about to leave this cell.
+    const projectId = `migproj-${suffix}`
+    const environmentId = `migenv-${suffix}`
+    const containerId = `migctr-${suffix}`
+    await pool.query('insert into plane_projects (project_id, team_id, name) values ($1,$2,$3)', [
+      projectId,
+      team,
+      'migshop',
+    ])
+    await pool.query(
+      'insert into plane_project_environments (environment_id, project_id, name) values ($1,$2,$3)',
+      [environmentId, projectId, 'production']
+    )
+    const containerDeploymentId = `migdep-${suffix}`
+    await pool.query(
+      `insert into plane_containers (container_id, team_id, cluster_id, environment_id, name, active_deployment_id)
+       values ($1,$2,$3,$4,'migsvc',$5)`,
+      [containerId, team, cell, environmentId, containerDeploymentId]
+    )
+    await pool.query(
+      `insert into plane_container_deployments
+         (deployment_id, container_id, spec, cause, created_by, status, source, activated_at)
+       values ($1,$2,$3::jsonb,'CREATE','worker-lifecycle-test','ACTIVE','image',now())`,
+      [
+        containerDeploymentId,
+        containerId,
+        JSON.stringify({
+          image: `example.test/app@sha256:${'f'.repeat(64)}`,
+          env: [],
+          ports: [{ name: 'http', containerPort: 8080, protocol: 'http' }],
+          instance: { vcpuMicros: 250_000, memoryMib: 1024, diskMb: 4000 },
+          replicas: 1,
+          volumes: [],
+          restartPolicy: 'always',
+        }),
+      ]
+    )
+    await pool.query(
+      `update plane_cells
+          set capabilities=coalesce(capabilities,'{}'::jsonb) || '{"standaloneContainers":true}'::jsonb
+        where cluster_id=$1`,
+      [cell]
+    )
+    const workerName = 'migcaller'
+    const wid = `${team}:${workerName}`
+    const vid = `migver-${suffix}`
+    await pool.query(
+      `insert into plane_workers (id, team_id, cluster_id, name, environment_id)
+       values ($1,$2,$3,$4,$5)`,
+      [wid, team, cell, workerName, environmentId]
+    )
+    await pool.query(
+      `insert into plane_versions (version_id, worker_id, bundle_sha256, bindings_fingerprint, row)
+       values ($1,$2,$3,$4,$5)`,
+      [
+        vid,
+        wid,
+        '0'.repeat(64),
+        createHash('sha256').update(vid).digest('hex'),
+        {
+          compatibilityDate: '2026-01-01',
+          compatibilityFlags: [],
+          bundleSha256: '0'.repeat(64),
+          crons: [],
+          quotas: { cpuMs: 50, memoryMb: 128, subrequests: 50, outboundConnections: 16 },
+          bindings: [{ type: 'SERVICE', name: 'BACKEND', resourceId: `${team}:migsvc` }],
+        },
+      ]
+    )
+    const activate = () =>
+      call('POST', `${base}/teams/${team}/workers/${workerName}/versions/${vid}/activate`, {})
+    const unpublishedBundle = new TextEncoder().encode(
+      'export default { fetch: () => new Response("migration-binding") }'
+    )
+    const unpublishedDigest = sha256(unpublishedBundle)
+    expect(
+      (
+        await app.request(`${base}/bundles/${unpublishedDigest}`, {
+          method: 'PUT',
+          headers: auth,
+          body: unpublishedBundle,
+        })
+      ).status
+    ).toBe(201)
+    const deployUnpublished = () =>
+      call('POST', `${base}/teams/${team}/workers/${workerName}/deploy`, {
+        versionId: `migver-unpublished-${suffix}`,
+        bundleSha256: unpublishedDigest,
+        bundleBytes: unpublishedBundle.byteLength,
+        compatibilityDate: '2026-01-01',
+        vars: {},
+        bindings: [{ type: 'SERVICE', name: 'BACKEND', resourceId: `${team}:migsvc` }],
+        activate: true,
+        publish: false,
+      })
+    const migrationId = `cmig-${suffix}`
+    await pool.query(
+      `insert into plane_container_migrations
+        (migration_id, container_id, team_id, environment_id, source_cell_id, target_cell_id,
+         state, deployment_id, image_digest, spec_sha256, caller_key)
+       values ($1,$2,$3,$4,$5,$6,'moving-data',$7,$8,$9,$10)`,
+      [
+        migrationId,
+        containerId,
+        team,
+        environmentId,
+        cell,
+        `${cell}-target`,
+        `dep-${suffix}`,
+        'a'.repeat(64),
+        'b'.repeat(64),
+        `service-bind-${suffix}`,
+      ]
+    )
+    try {
+      const migrating = await activate()
+      expect(migrating.status).toBe(409)
+      expect(JSON.stringify(migrating.body)).toContain('OF_CONTAINER_MIGRATION_ACTIVE_EXISTS')
+      // `publish: false` still activates the version row. It must serialize
+      // with migration creation as well, because a later publication would
+      // serve this binding while the target container is moving.
+      const unpublished = await deployUnpublished()
+      expect(unpublished.status, JSON.stringify(unpublished.body)).toBe(409)
+      expect(JSON.stringify(unpublished.body)).toContain('OF_CONTAINER_MIGRATION_ACTIVE_EXISTS')
+    } finally {
+      // The database enforces the migration transition machine, so walk the
+      // legal rollback path instead of jumping straight to a terminal state.
+      await pool.query(
+        `update plane_container_migrations set state='rolling-back' where migration_id=$1`,
+        [migrationId]
+      )
+      await pool.query(
+        `update plane_container_migrations set state='rolled-back', terminal_at=now()
+          where migration_id=$1`,
+        [migrationId]
+      )
+    }
+    // Once the migration is terminal the same unpublished deploy and the
+    // original activation are admitted: the refusals above were caused by
+    // the active migration, not the binding.
+    expect((await deployUnpublished()).status).toBe(201)
+    expect((await activate()).status).toBe(202)
+  })
 })

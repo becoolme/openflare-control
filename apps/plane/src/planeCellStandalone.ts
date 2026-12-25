@@ -154,7 +154,10 @@ export async function planeCellStandaloneState(
          on d.deployment_id=mig.deployment_id and d.container_id=mig.container_id
       where mig.source_cell_id=$1 and mig.state = any($2::text[])
         and mig.source_cleanup_state='retained'
-        and mig.source_retain_until is not null and mig.source_retain_until > $3
+        and (
+          (mig.source_retain_until is not null and mig.source_retain_until > $3)
+          or (mig.origin_kind='lost-cell-restore' and mig.source_retain_until is null)
+        )
         and c.cluster_id <> $1 and c.deleted_at is null and c.status in ('ACTIVE','STOPPED')
       order by c.container_id`,
     [clusterId, [...CONTAINER_MIGRATION_SOURCE_SHADOW_STATES], now]

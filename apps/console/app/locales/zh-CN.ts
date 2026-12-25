@@ -6000,6 +6000,8 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'cellsPage.confirmClear': '确认清除端点',
   'cellsPage.activateTitle': '激活 {cell}？',
   'cellsPage.drainTitle': '排空 {cell}？',
+  'cellsPage.activateLostBody':
+    '只有确认该单元重新处于你的控制之下时才重新激活。系统会再次发布真实期望状态；已在别处恢复的容器会保留为已停止的源影子。',
   'cellsPage.activateBody': '该单元将重新接受新的 Worker 调度。',
   'cellsPage.drainBody':
     '排空会拒绝在此单元中进行{new} Worker 调度。现有 Worker 会继续发布和提供服务——迁出是需要运维人员有意执行的流程，因为单元本地状态（KV/D1/R2/队列）不会自动迁移。',
@@ -6779,4 +6781,27 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'volumeBackups.policy.summaryStops': '{cadence} · {keep} · {stops}',
   'volumeBackups.policy.summaryGate': '{cadence} · {keep} · {gate}',
   'volumeBackups.policy.summaryStopsGate': '{cadence} · {keep} · {stops} · {gate}',
+  'cellsPage.status.lost': '丢失',
+  'cellsPage.lostTitle': '已声明丢失；期望状态为空替换文档，卷数据会保留作为证据',
+  'cellsPage.lostDeclared': '由 {actor} 于 {time} 声明',
+  'appVolumes.lostRestore.title': '在另一个单元上恢复',
+  'appVolumes.lostRestore.body':
+    '此单元已丢失。应用只能通过已完成的卷备份在另一个单元上重建。恢复点之后写入的数据会丢失。',
+  'appVolumes.lostRestore.loading': '正在加载备份证据…',
+  'appVolumes.lostRestore.backupsUnavailable': '无法加载备份证据：{error}',
+  'appVolumes.lostRestore.backupAge': '最新备份 {time}（{age} 前）',
+  'appVolumes.lostRestore.noBackup': '没有已完成的备份',
+  'appVolumes.lostRestore.recoveryPoint': '恢复点——此时间之后写入的数据会丢失：',
+  'appVolumes.lostRestore.unavailable': '无法恢复：每个卷都必须有已完成的备份。',
+  'appVolumes.lostRestore.open': '在另一个单元上恢复',
+  'appVolumes.lostRestore.toast': '已开始将 {name} 恢复到另一个单元',
+  'appVolumes.lostRestore.dialogTitle': '在另一个单元上恢复 {name}？',
+  'appVolumes.lostRestore.dialogBody':
+    '这会使用每个卷的最新已完成备份在目标单元重建应用。此操作永远不会自动执行：只有明确确认后迁移才会开始。',
+  'appVolumes.lostRestore.targetCell': '目标单元',
+  'appVolumes.lostRestore.noTargetCells': '没有可用的活动目标单元',
+  'appVolumes.lostRestore.confirmLabel': '准确输入此恢复点，以确认数据丢失边界：',
+  'appVolumes.lostRestore.confirmAria': '确认数据丢失恢复点',
+  'appVolumes.lostRestore.starting': '正在开始…',
+  'appVolumes.lostRestore.submit': '确认恢复',
 }

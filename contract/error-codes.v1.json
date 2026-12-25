@@ -561,6 +561,21 @@
       "grandfathered": true
     },
     {
+      "code": "OF_CELL_LOST",
+      "meaning": "A cell has explicitly been declared lost; new placements are refused, its desired document is empty, and its cell credential is refused on every internal route except desired-state convergence until it is activated again.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_CELL_LOST_FENCE_IN_FUTURE",
+      "meaning": "A cell loss declaration was refused because the operator-provided freshness fence is later than the control plane clock and would fence nothing.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_CELL_LOST_FRESHNESS_MISMATCH",
+      "meaning": "A cell loss declaration was refused because the cell authenticated a desired-state poll after the operator-provided freshness fence.",
+      "stability": "contract"
+    },
+    {
       "code": "OF_CELL_MISMATCH",
       "meaning": "",
       "stability": "undecided",
@@ -877,6 +892,26 @@
       "meaning": "",
       "stability": "undecided",
       "grandfathered": true
+    },
+    {
+      "code": "OF_CONTAINER_RESTORE_BACKUP_MISSING",
+      "meaning": "Restore elsewhere was refused because a volume has no completed restorable backup recovery point.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_CONTAINER_RESTORE_CONFIRMATION_STALE",
+      "meaning": "Restore elsewhere was refused because confirmDataLossSince does not equal the backup recovery point that would be used.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_CONTAINER_RESTORE_NO_VOLUMES",
+      "meaning": "Restore elsewhere was refused because the frozen container deployment has no volumes to recover from backups.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_CONTAINER_RESTORE_SOURCE_NOT_LOST",
+      "meaning": "Restore elsewhere was refused because the source cell has not explicitly been declared LOST.",
+      "stability": "contract"
     },
     {
       "code": "OF_CONTAINER_SECRET_PLATFORM_MANAGED",

@@ -24,15 +24,19 @@ create table if not exists plane_cell_tokens (
 -- constrains cells an operator explicitly registered and marked.
 alter table plane_cells add column if not exists status text not null default 'ACTIVE';
 
-do $$
-begin
-  if not exists (
-    select 1 from pg_constraint where conname = 'plane_cells_status_check'
-  ) then
-    alter table plane_cells
-      add constraint plane_cells_status_check check (status in ('ACTIVE','DRAINING'));
-  end if;
-end $$;
+-- LOST is the explicit operator declaration that the cell is gone for good:
+-- it refuses placements and publishes an empty desired document until the
+-- operator sets the cell ACTIVE again. Reassert the constraint because
+-- installations created before LOST already carry the two-state check.
+alter table plane_cells drop constraint if exists plane_cells_status_check;
+alter table plane_cells
+  add constraint plane_cells_status_check check (status in ('ACTIVE','DRAINING','LOST'));
+
+-- Operator evidence for the explicit loss declaration. The fields clear when
+-- the cell is made ACTIVE again; DRAINING leaves them for diagnosis.
+alter table plane_cells add column if not exists lost_reason text;
+alter table plane_cells add column if not exists lost_declared_by text;
+alter table plane_cells add column if not exists lost_declared_at timestamptz;
 
 -- Last successful authenticated desired-state poll by the cell controller,
 -- whether it received the signed envelope (200) or a not-modified response
@@ -3778,6 +3782,23 @@ alter table plane_container_migrations
 alter table plane_container_migrations
   add column if not exists source_retention_hours integer not null default 24
     check (source_retention_hours between 1 and 168);
+
+-- Ordinary operator-planned migrations retain their stopped source only for
+-- a bounded window. A restore seeded from a lost cell keeps the stopped
+-- source shadow indefinitely: the bytes on the lost cell are operator evidence
+-- and must never be garbage-collected by the restore workflow.
+alter table plane_container_migrations
+  add column if not exists origin_kind text not null default 'migration';
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_container_migrations_origin_kind_check'
+  ) then
+    alter table plane_container_migrations
+      add constraint plane_container_migrations_origin_kind_check
+      check (origin_kind in ('migration','lost-cell-restore'));
+  end if;
+end $$;
 do $$ begin
   if not exists (
     select 1 from pg_constraint
@@ -6070,7 +6091,7 @@ update plane_deploy_hooks h
 -- plane_container_deployments, plane_container_env_snapshots,
 -- plane_container_migrations, plane_publications, plane_secrets_store,
 -- plane_hyperdrives, plane_pg_tenants, plane_registry_credentials and
--- plane_worker_moves, plane_cells (delete). The pull path compares the watermark against its
+-- plane_worker_moves, plane_cells (delete or status). The pull path compares the watermark against its
 -- in-memory snapshot and recomputes on mismatch, so a new or direct SQL write
 -- path cannot silently serve stale decrypted secrets. The version comes from
 -- a global sequence so deleting and recreating a cell or its dirty row can
@@ -6262,7 +6283,10 @@ begin
          and d.spec->>'imageCredentialRef' = p_ref
          and mig.state = any(array['cutover','done'])
          and mig.source_cleanup_state = 'retained'
-         and mig.source_retain_until is not null
+         and (
+           mig.source_retain_until is not null
+           or (mig.origin_kind = 'lost-cell-restore' and mig.source_retain_until is null)
+         )
     ) cells
     where cell_id is not null
   loop
@@ -6511,6 +6535,14 @@ begin
 end
 $$;
 
+create or replace function plane_render_inputs_cells_status_touch() returns trigger
+language plpgsql as $$
+begin
+  perform plane_render_inputs_mark(new.cell_id);
+  return null;
+end
+$$;
+
 drop trigger if exists plane_render_inputs_worker_moves on plane_worker_moves;
 create trigger plane_render_inputs_worker_moves after insert or update or delete on plane_worker_moves
   for each row execute function plane_render_inputs_worker_moves_touch();
@@ -6567,6 +6599,9 @@ create trigger plane_render_inputs_registry_credentials
 drop trigger if exists plane_render_inputs_cells_delete on plane_cells;
 create trigger plane_render_inputs_cells_delete after delete on plane_cells
   for each row execute function plane_render_inputs_cells_delete_touch();
+drop trigger if exists plane_render_inputs_cells_status on plane_cells;
+create trigger plane_render_inputs_cells_status after update of status on plane_cells
+  for each row execute function plane_render_inputs_cells_status_touch();
 
 -- Cursor-based watch log (GET /api/v1/watch). Append-only: mutations are
 -- refused by the guard trigger below; only the retention sweep deletes rows,

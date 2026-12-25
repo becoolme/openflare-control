@@ -942,6 +942,122 @@ doctor_check_reclaimable() {
   fi
 }
 
+# --------------------------------------------------------- release images
+
+DOCTOR_RELEASE_TAG_RE='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.(0|[1-9][0-9]*))?$'
+
+# True when release tag $1 sorts before release tag $2 (rc before its stable
+# release, like the updater's semver ordering).
+doctor_release_tag_older() {
+  local tag=$1 reference=$2
+  local t_major t_minor t_patch t_rc r_major r_minor r_patch r_rc
+  [[ $tag =~ $DOCTOR_RELEASE_TAG_RE ]] || return 1
+  t_major=$((10#${BASH_REMATCH[1]}))
+  t_minor=$((10#${BASH_REMATCH[2]}))
+  t_patch=$((10#${BASH_REMATCH[3]}))
+  t_rc=${BASH_REMATCH[5]:-}
+  [[ $reference =~ $DOCTOR_RELEASE_TAG_RE ]] || return 1
+  r_major=$((10#${BASH_REMATCH[1]}))
+  r_minor=$((10#${BASH_REMATCH[2]}))
+  r_patch=$((10#${BASH_REMATCH[3]}))
+  r_rc=${BASH_REMATCH[5]:-}
+  if ((t_major != r_major)); then ((t_major < r_major)); return; fi
+  if ((t_minor != r_minor)); then ((t_minor < r_minor)); return; fi
+  if ((t_patch != r_patch)); then ((t_patch < r_patch)); return; fi
+  if [[ -z $t_rc && -n $r_rc ]]; then return 1; fi
+  if [[ -n $t_rc && -z $r_rc ]]; then return 0; fi
+  if [[ -n $t_rc && -n $r_rc ]]; then ((10#$t_rc < 10#$r_rc)); return; fi
+  return 1
+}
+
+doctor_human_bytes() {
+  local bytes=$1 divisor=1 unit=B whole remainder
+  if ((bytes >= 1099511627776)); then
+    divisor=1099511627776 unit=TiB
+  elif ((bytes >= 1073741824)); then
+    divisor=1073741824 unit=GiB
+  elif ((bytes >= 1048576)); then
+    divisor=1048576 unit=MiB
+  elif ((bytes >= 1024)); then
+    divisor=1024 unit=KiB
+  fi
+  if [[ $unit == B ]]; then
+    printf '%d B' "$bytes"
+    return 0
+  fi
+  whole=$((bytes / divisor))
+  remainder=$(((bytes % divisor) * 10 / divisor))
+  printf '%d.%d %s' "$whole" "$remainder" "$unit"
+}
+
+# Dry-run listing of local release-train images older than the installed
+# release. The next upgrade keeps the current and target releases and prunes
+# tags older than the release it leaves, so this lists the tags an upgrade
+# from the current version would remove. Read-only and informational.
+doctor_check_release_images() {
+  local current registry out repo tag id name size total=0 count=0 limit=12
+  local shown='' seen=$'\n' index
+  local -a candidate_tags=() candidate_ids=()
+
+  ((DOCTOR_DOCKER_OK)) || return 0
+  current=$(doctor_env OPENFLARE_IMAGE_TAG)
+  registry=$(doctor_env OPENFLARE_REGISTRY ghcr.io/becoolme)
+  if [[ ! $current =~ $DOCTOR_RELEASE_TAG_RE ]]; then
+    doctor_report PASS release-images \
+      "installed tag ${current:-unknown} is not a release tag; release image pruning does not apply"
+    return 0
+  fi
+  if [[ ! $registry =~ ^[a-z0-9]([a-z0-9.-]{0,252}[a-z0-9])?(:[0-9]{1,5})?(/[a-z0-9]+([._-]*[a-z0-9]+)*)+$ ]]; then
+    doctor_report WARN release-images "OPENFLARE_REGISTRY is not a valid release image registry prefix: $registry" \
+      'fix OPENFLARE_REGISTRY in the env file through ofctl install --reconfigure'
+    return 0
+  fi
+  if ! out=$(installer_controlled_docker image ls --no-trunc \
+      --format '{{.Repository}}|{{.Tag}}|{{.ID}}' 2>/dev/null); then
+    doctor_report WARN release-images 'unable to list local Docker images' \
+      'check that the Docker daemon is reachable and rerun doctor'
+    return 0
+  fi
+
+  while IFS='|' read -r repo tag id; do
+    [[ -n $repo && -n $tag && -n $id ]] || continue
+    [[ $repo == "$registry"/openflare-* ]] || continue
+    name=${repo#"$registry"/}
+    [[ $name =~ ^openflare-[a-z0-9]+(-[a-z0-9]+)*$ ]] || continue
+    [[ $tag != "$current" ]] || continue
+    doctor_release_tag_older "$tag" "$current" || continue
+    candidate_tags+=("$repo:$tag")
+    candidate_ids+=("$id")
+  done <<<"$out"
+
+  count=${#candidate_tags[@]}
+  if ((count == 0)); then
+    doctor_report PASS release-images "no unused release images older than $current"
+    return 0
+  fi
+
+  for id in "${candidate_ids[@]}"; do
+    [[ $seen == *$'\n'"$id"$'\n'* ]] && continue
+    seen+="$id"$'\n'
+    size=$(installer_controlled_docker image inspect "$id" --format '{{.Size}}' 2>/dev/null || true)
+    if [[ $size =~ ^[0-9]+$ ]]; then
+      total=$((total + size))
+    fi
+  done
+
+  for index in "${!candidate_tags[@]}"; do
+    ((index >= limit)) && break
+    [[ -z $shown ]] || shown+=', '
+    shown+="${candidate_tags[$index]}"
+  done
+  if ((count > limit)); then
+    shown+=", and $((count - limit)) more"
+  fi
+  doctor_report INFO release-images \
+    "next upgrade would remove $count old release image(s) (${total} bytes, $(doctor_human_bytes "$total")): $shown" \
+    'run ofctl upgrade --keep-images to skip release image pruning'
+}
+
 # --------------------------------------------------------------- host state
 
 # Host paths docker compose needs but never creates (bind mounts with
@@ -1691,6 +1807,7 @@ installer_doctor_run() {
     doctor_check_standalone_public_tcp
     doctor_check_host_resources
     doctor_check_reclaimable
+    doctor_check_release_images
     doctor_check_host_state
     doctor_check_clock
     doctor_check_dns

@@ -651,7 +651,10 @@ export const Cell = named(
     lastHeartbeatAt: timestamp.describe(
       'Sample time of the newest periodic cell report ingested into plane metrics; null before the first report.'
     ),
-    status: z.enum(['ACTIVE', 'DRAINING']).optional(),
+    status: z.enum(['ACTIVE', 'DRAINING', 'LOST']).optional(),
+    lostReason: z.string().nullable().optional(),
+    lostDeclaredBy: z.string().nullable().optional(),
+    lostDeclaredAt: timestamp.optional(),
     endpoints: z.array(z.string()).nullable().optional(),
     endpointsUpdatedAt: timestamp.optional(),
     workerCount: z.number().int().optional(),

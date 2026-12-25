@@ -233,6 +233,18 @@ test('registry failures answer fixed 502 messages and log the raw cause server-s
   assert.match(stderr(), /\[openflare-updater\] pre-update release check failed:/)
 })
 
+test('POST /v1/update rejects a non-boolean keepImages flag before starting a job', async (t) => {
+  const state = await mkdtemp(join(tmpdir(), 'openflare-updater-server-state-'))
+  const envFile = join(state, '.env')
+  await writeFile(envFile, 'OPENFLARE_IMAGE_TAG=v1.0.0\n', { mode: 0o600 })
+  const { base } = await startServer(t, { stateDir: state, envFile })
+  const res = await api(base, 'POST', '/v1/update', {
+    body: { targetVersion: 'v1.1.0', confirmTarget: 'v1.1.0', keepImages: 'yes' },
+  })
+  assert.equal(res.status, 400)
+  assert.equal(res.body.error.code, 'KEEP_IMAGES_INVALID')
+})
+
 test('unexpected updater 500s answer fixed text and log the raw cause server-side', async (t) => {
   const state = await mkdtemp(join(tmpdir(), 'openflare-updater-server-state-'))
   // JobStore.list deliberately ignores corrupt job files at boot, but a direct

@@ -861,7 +861,7 @@ async function createAppPreviewResources(
   const base = (
     await client.query(
       `select c.container_id, c.name, c.status, c.active_deployment_id, c.environment_id,
-              e.project_id, e.egress_mode, d.spec as active_spec,
+              c.cluster_id, e.project_id, e.egress_mode, d.spec as active_spec,
               cell.status as cell_status, cell.capabilities
          from plane_containers c
          join plane_project_environments e on e.environment_id=c.environment_id
@@ -873,7 +873,19 @@ async function createAppPreviewResources(
   ).rows[0] as SqlRow | undefined
   const blocked = (reason: string) => ({ blocked: { status: 'BLOCKED' as const, reason } })
   if (!base) return blocked('Production app not found')
-  if (text(base.cell_status) === 'DRAINING') {
+  // Lock the placement cell before inserting the preview-owned app. The first
+  // join discovers which cell that is; the row lock then keeps declare-lost
+  // from committing in the gap before the insert.
+  const lockedCell = (
+    await client.query('select status from plane_cells where cell_id=$1 for update', [
+      text(base.cluster_id),
+    ])
+  ).rows[0] as SqlRow | undefined
+  const cellStatus = text(lockedCell?.status ?? base.cell_status)
+  if (cellStatus === 'LOST') {
+    return blocked('Cell is lost; new preview placement is refused')
+  }
+  if (cellStatus === 'DRAINING') {
     return blocked('Cell is draining; new preview placement is refused')
   }
   const capabilities = (base.capabilities ?? {}) as Record<string, unknown>
@@ -1126,7 +1138,19 @@ async function createPreviewWorker(
     )
   ).rows[0] as SqlRow | undefined
   if (!base) return { status: 'BLOCKED', reason: 'Production Worker not found' }
-  if (text(base.cell_status) === 'DRAINING') {
+  // The first join is only discovery. Lock the cell row for the rest of this
+  // webhook transaction before deciding placement; otherwise declare-lost can
+  // commit between the status read and the preview Worker insert.
+  const lockedCell = (
+    await client.query('select status from plane_cells where cell_id=$1 for update', [
+      text(base.cluster_id),
+    ])
+  ).rows[0] as SqlRow | undefined
+  const cellStatus = text(lockedCell?.status ?? base.cell_status)
+  if (cellStatus === 'LOST') {
+    return { status: 'BLOCKED', reason: 'Cell is lost; new preview placement is refused' }
+  }
+  if (cellStatus === 'DRAINING') {
     return { status: 'BLOCKED', reason: 'Cell is draining; new preview placement is refused' }
   }
   const versionGate = evaluateCellVersionGate(

@@ -1046,6 +1046,12 @@ describe('command palette keyboard interaction', () => {
     expect(draining.get('[data-test="cell-status"]').classes()).toContain('warn')
     draining.unmount()
 
+    cellRefs.cells.value = [{ cellId: 'cell-1', status: 'LOST' }]
+    const lost = mount(TopBar, { attachTo: document.body, props: { crumbs: [] } })
+    expect(lost.get('[data-test="cell-status"]').text()).toContain('lost')
+    expect(lost.get('[data-test="cell-status"]').classes()).toContain('err')
+    lost.unmount()
+
     cellRefs.cells.value = [{ cellId: 'cell-1' }]
     const unknown = mount(TopBar, { attachTo: document.body, props: { crumbs: [] } })
     expect(unknown.get('[data-test="cell-status"]').text()).toContain('status unknown')

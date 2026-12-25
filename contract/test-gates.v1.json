@@ -255,6 +255,12 @@
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
     },
     {
+      "file": "apps/plane/src/authzLostCellRestore.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
       "file": "apps/plane/src/autoPublish.test.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres",
@@ -345,6 +351,12 @@
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
     },
     {
+      "file": "apps/plane/src/cellsLost.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because signed publications, loss metadata and audit rows are SQL transaction behavior; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
       "file": "apps/plane/src/certificates.e2e.test.ts",
       "owner": "domains-tls",
       "environment": "scratch-postgres",
@@ -427,6 +439,12 @@
       "owner": "control-plane",
       "environment": "scratch-postgres",
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
+      "file": "apps/plane/src/containerRestoreElsewhere.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because migration locking, volume-backup rows and signed publications are SQL transaction behavior; run with DATABASE_URL in CI or a disposable local container"
     },
     {
       "file": "apps/plane/src/containers.e2e.test.ts",

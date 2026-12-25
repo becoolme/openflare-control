@@ -1,19 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { flushPromises, mount } from '@vue/test-utils'
-import {
-  computed,
-  defineComponent,
-  h,
-  onMounted,
-  onUnmounted,
-  reactive,
-  ref,
-  shallowRef,
-  watch,
-  type Ref,
-} from 'vue'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent, h } from 'vue'
+import { describe, expect, it, vi } from 'vitest'
 import VolumeBackups from '~/components/VolumeBackups.vue'
 import type { VolumeRestore } from '~/types/generated/plane-openapi.v1'
 import BackupSystemSettings from '~/components/BackupSystemSettings.vue'
@@ -23,11 +12,9 @@ import UiBanner from '~/components/ui/Banner.vue'
 import UiButton from '~/components/ui/Button.vue'
 import UiIcon from '~/components/ui/Icon.vue'
 import UiIconButton from '~/components/ui/IconButton.vue'
-import I18nText from '~/components/I18nText.vue'
 import UiSkeletonRows from '~/components/ui/SkeletonRows.vue'
 import UiErrorState from '~/components/ui/ErrorState.vue'
 import UiErrorInline from '~/components/ui/ErrorInline.vue'
-import { useAction } from '~/composables/useAction'
 import {
   backupFailure,
   policyFormFrom,
@@ -41,79 +28,22 @@ import {
   unavailableReason,
   type BackupableVolume,
   type VolumeBackup,
-  type VolumeBackupPolicy,
 } from '~/utils/volumeBackups'
+import {
+  activeCellRows,
+  api,
+  backup,
+  cellRows,
+  copy,
+  installVolumeBackupHarness,
+  listing,
+  mountIt,
+  policy,
+  route,
+  volume,
+} from './volume-backups-harness'
 
-const policy: VolumeBackupPolicy = {
-  enabled: true,
-  intervalHours: 6,
-  dailyAtUtc: null,
-  stopContainer: true,
-  beforeDeploy: false,
-  beforeDeployMode: 'always',
-  retentionCount: 7,
-  retentionDays: 30,
-  destinationId: null,
-  nextRunAt: null,
-  updatedAt: '2026-12-07T10:00:00.000Z',
-  updatedBy: null,
-}
-
-const backup = (over: Partial<VolumeBackup> = {}): VolumeBackup => ({
-  id: 'vbk_1',
-  volumeId: 'vol_pg',
-  teamId: 'team-1',
-  cellId: 'cell-1',
-  containerId: 'ctr_pg',
-  volumeName: 'data',
-  containerName: 'db',
-  kind: 'manual',
-  status: 'DONE',
-  destinationId: 'dest1',
-  objectKey: 'p/volumes/team-1/vol_pg/2026-12-07T10-00-00-000Z-vbk_1.tar.zst.age',
-  bytes: 2048,
-  sha256: 'a'.repeat(64),
-  stoppedContainer: true,
-  error: null,
-  errorCode: null,
-  createdAt: '2026-12-07T10:00:00.000Z',
-  startedAt: null,
-  finishedAt: '2026-12-07T10:01:00.000Z',
-  deletedAt: null,
-  protected: false,
-  protectedAt: null,
-  protectedBy: null,
-  payloadKind: 'volume-tar',
-  payloadFacts: {
-    description: 'Raw archive of a container volume mount path (tar + zstd + age).',
-    needsLiveContainer: false,
-    restartAfterWrite: true,
-    consistencyMode: 'crash-consistent',
-    restore: { strategy: 'volume-swap', validation: 'volume-shape', stage: 'docker-volume' },
-  },
-  ...over,
-})
-
-const volume = (over: Partial<BackupableVolume> = {}): BackupableVolume => ({
-  volumeId: 'vol_pg',
-  teamId: 'team-1',
-  cellId: 'cell-1',
-  containerId: 'ctr_pg',
-  containerName: 'db',
-  name: 'data',
-  sizeGb: 10,
-  mountPath: '/var/lib/postgresql/data',
-  templateId: 'postgres',
-  deleted: false,
-  purged: false,
-  capability: true,
-  defaultStopContainer: true,
-  policy: null,
-  lastBackup: null,
-  lastSuccessAt: null,
-  active: false,
-  ...over,
-})
+installVolumeBackupHarness()
 
 const restoreRecord = (over: Partial<VolumeRestore> = {}): VolumeRestore => ({
   id: 'vres_1',
@@ -312,87 +242,6 @@ describe('volume backup helpers', () => {
 })
 
 // ------------------------------------------------------------ components
-
-const api = vi.fn()
-const copy = vi.fn()
-const route = reactive<{ params: Record<string, string>; query: Record<string, string> }>({
-  params: {},
-  query: {},
-})
-const asyncData = new Map<string, Ref<unknown>>()
-
-beforeEach(() => {
-  api.mockReset()
-  copy.mockReset()
-  route.params = {}
-  route.query = {}
-  asyncData.clear()
-  for (const [name, value] of Object.entries({
-    computed,
-    ref,
-    shallowRef,
-    watch,
-    reactive,
-    onMounted,
-    onUnmounted,
-    definePageMeta: () => undefined,
-    useAction,
-    useToasts: () => ({ ok: vi.fn(), err: vi.fn() }),
-    useCopy: () => ({ copy }),
-    useRoute: () => route,
-    useStandaloneContainer: () => ({
-      apiPath: ref('/api/v1/cells/cell-1/teams/team-1/containers/db'),
-    }),
-    // Resolves through the api mock like the real composable resolves
-    // through consoleApi; refresh re-runs the fetcher.
-    useLazyAsyncData: (key: string, fn: () => Promise<unknown>) => {
-      const data = shallowRef<unknown>(null)
-      const pending = ref(false)
-      const error = ref<Error | null>(null)
-      const refresh = async () => {
-        pending.value = true
-        error.value = null
-        try {
-          data.value = await fn()
-        } catch (e) {
-          error.value = e as Error
-        } finally {
-          pending.value = false
-        }
-      }
-      void refresh()
-      asyncData.set(key, data)
-      return { data, pending, error, refresh }
-    },
-    consoleApi: api,
-  }))
-    vi.stubGlobal(name, value)
-})
-afterEach(() => vi.unstubAllGlobals())
-
-const mountIt = (c: Parameters<typeof mount>[0]) =>
-  mount(c, {
-    global: {
-      components: {
-        UiBanner,
-        UiButton,
-        UiErrorState,
-        UiErrorInline,
-        UiIcon,
-        UiIconButton,
-        I18nText,
-      },
-      stubs: { teleport: true },
-    },
-  })
-
-const listing = (
-  volumes: BackupableVolume[],
-  readiness = { encryption: true, destinations: [{ id: 'dest1', name: 'r2' }] }
-) => ({
-  volumes,
-  readiness,
-})
 
 type Deferred<T> = {
   promise: Promise<T>
@@ -1416,6 +1265,27 @@ describe('backups page tabs', () => {
 })
 
 describe('container volumes page', () => {
+  const pageVolumes = [
+    {
+      volumeId: 'vol_pg',
+      name: 'data',
+      mountPath: '/var/lib/postgresql/data',
+      sizeGb: 10,
+      readOnly: false,
+    },
+    { volumeId: 'vol_x', name: 'cache', mountPath: '/cache', sizeGb: 1, readOnly: false },
+  ]
+
+  function mockVolumePage(backups: BackupableVolume[]) {
+    api.mockImplementation(async (path: string, opts?: { method?: string }) => {
+      if (path === '/api/v1/backups/volumes') return listing(backups)
+      if (path.endsWith('/restore-elsewhere') && opts?.method === 'POST') {
+        return { migration: { migrationId: 'cmig_restore' }, recoveryPoint: null, volumes: [] }
+      }
+      return { volumes: pageVolumes }
+    })
+  }
+
   it('shows each volume’s backup policy and last backup with a link to Backups', async () => {
     route.params = { name: 'db' }
     route.query = { team: 'team-1' }
@@ -1446,5 +1316,77 @@ describe('container volumes page', () => {
     expect(rows[1]!.get('[data-backup-last]').text()).toBe('never')
     expect(w.text()).toContain('read-only; volumes are declared when creating the app')
     expect(w.get('[data-backups-link]').attributes('href')).toBe('/backups?tab=apps')
+    expect(w.find('[data-lost-restore]').exists()).toBe(false)
+  })
+
+  it('on a lost cell requires the exact oldest backup recovery point before restoring', async () => {
+    route.params = { name: 'db' }
+    route.query = { team: 'team-1' }
+    cellRows.value = activeCellRows('LOST')
+    const older = '2026-12-07T10:01:00.123Z'
+    const newer = '2026-12-08T11:02:00.456Z'
+    mockVolumePage([
+      volume({ volumeId: 'vol_pg', name: 'data', lastSuccessAt: older }),
+      volume({
+        volumeId: 'vol_x',
+        name: 'cache',
+        mountPath: '/cache',
+        lastSuccessAt: newer,
+      }),
+    ])
+    const w = mountIt(VolumesPage)
+    await flushPromises()
+
+    const card = w.get('[data-lost-restore]')
+    expect(card.text()).toContain('Restore on another cell')
+    expect(card.text()).toContain('newest backup')
+    expect(w.get('[data-restore-recovery-point]').text()).toBe(older)
+    expect(api.mock.calls.some(([path, opts]) => path.endsWith('/restore-elsewhere') && opts)).toBe(
+      false
+    )
+
+    await w.get('[data-restore-elsewhere-open]').trigger('click')
+    await flushPromises()
+    const target = w.get('[data-restore-target-cell]')
+    expect(target.findAll('option').map((option) => option.attributes('value'))).toEqual(['cell-2'])
+    const input = w.get('[data-restore-confirm-input]')
+    await input.setValue(newer)
+    expect(w.get('[data-restore-submit]').attributes('disabled')).toBeDefined()
+
+    await input.setValue(older)
+    expect(w.get('[data-restore-submit]').attributes('disabled')).toBeUndefined()
+    await w.get('.dlg-backdrop form').trigger('submit')
+    await flushPromises()
+    const post = api.mock.calls.find(
+      ([path, opts]) => path.endsWith('/restore-elsewhere') && opts?.method === 'POST'
+    ) as [string, { body: string }] | undefined
+    expect(post).toBeDefined()
+    expect(post![0]).toBe('/api/v1/cells/cell-1/teams/team-1/containers/db/restore-elsewhere')
+    expect(JSON.parse(post![1].body)).toEqual({
+      targetCellId: 'cell-2',
+      confirmDataLossSince: older,
+    })
+    expect(w.find('.dlg-backdrop').exists()).toBe(false)
+  })
+
+  it('shows a clear unavailable reason instead of enabling restore when a volume has no backup', async () => {
+    route.params = { name: 'db' }
+    route.query = { team: 'team-1' }
+    cellRows.value = activeCellRows('LOST')
+    mockVolumePage([
+      volume({ volumeId: 'vol_pg', name: 'data', lastSuccessAt: '2026-12-07T10:01:00.000Z' }),
+      volume({ volumeId: 'vol_x', name: 'cache', mountPath: '/cache', lastSuccessAt: null }),
+    ])
+    const w = mountIt(VolumesPage)
+    await flushPromises()
+
+    expect(w.get('[data-restore-unavailable]').text()).toContain(
+      'every volume needs a completed backup'
+    )
+    expect(w.text()).toContain('no completed backup')
+    expect(w.get('[data-restore-elsewhere-open]').attributes('disabled')).toBeDefined()
+    expect(api.mock.calls.some(([path, opts]) => path.endsWith('/restore-elsewhere') && opts)).toBe(
+      false
+    )
   })
 })

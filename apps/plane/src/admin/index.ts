@@ -29,6 +29,7 @@ import { registerContainerBuildEnvironment } from './containerBuildEnvironment.j
 import { registerImageBuilds } from './imageBuilds.js'
 import { registerContainerMigrations } from './containerMigrations.js'
 import { registerContainerMove } from './containerMove.js'
+import { registerContainerRestoreElsewhere } from './containerRestoreElsewhere.js'
 import { registerEdgeSecurity } from './edgeSecurity.js'
 import { registerCloudflareDns } from './cloudflareDns.js'
 import { registerRegistryCredentials } from './registryCredentials.js'
@@ -292,6 +293,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerContainerBuildEnvironment(app, normalizedDeps)
   registerContainerMigrations(app, normalizedDeps)
   registerContainerMove(app, normalizedDeps)
+  registerContainerRestoreElsewhere(app, normalizedDeps)
   registerEdgeSecurity(app, normalizedDeps)
   registerCloudflareDns(app, normalizedDeps)
   registerRegistryCredentials(app, normalizedDeps)

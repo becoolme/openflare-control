@@ -19,6 +19,7 @@
  * docs/security/authorization-inventory.md.
  */
 import type { Context, Hono } from 'hono'
+import type { PoolClient } from 'pg'
 import { z } from 'zod'
 import { OfControlError, publicTcpCapabilityOf, type OfCellCapabilities } from 'openflare-control'
 import { evaluateCellVersionGate } from '../cellVersionGate.js'
@@ -190,7 +191,7 @@ function dateValue(value: unknown): Date {
   return value instanceof Date ? value : new Date(String(value))
 }
 
-function recordFromRow(row: Row): ContainerMigrationRecord {
+export function recordFromRow(row: Row): ContainerMigrationRecord {
   return {
     migrationId: s(row.migration_id),
     containerId: s(row.container_id),
@@ -227,6 +228,8 @@ function recordFromRow(row: Row): ContainerMigrationRecord {
       row.rollback_origin_state == null
         ? null
         : (s(row.rollback_origin_state) as ContainerMigrationRecord['rollbackOriginState']),
+    originKind:
+      s(row.origin_kind ?? 'migration') === 'lost-cell-restore' ? 'lost-cell-restore' : 'migration',
     actorKind: s(row.actor_kind) as ContainerMigrationRecord['actorKind'],
     actorId: s(row.actor_id),
     createdAt: dateValue(row.created_at),
@@ -266,6 +269,7 @@ export function mapContainerMigration(record: ContainerMigrationRecord, containe
     conflict: record.conflict,
     retryCount: record.retryCount,
     rollbackOriginState: record.rollbackOriginState,
+    originKind: record.originKind,
     actorKind: record.actorKind,
     actorId: record.actorId,
     createdAt: iso(record.createdAt),
@@ -356,7 +360,7 @@ function createInputMatches(row: Row, body: CreateContainerMigrationInput): bool
 }
 
 /** Load and fully validate the active deployment a migration would freeze. */
-async function frozenActiveDeployment(
+export async function frozenActiveDeployment(
   deps: AdminDeps,
   container: Row
 ): Promise<{
@@ -443,7 +447,7 @@ interface TargetCell {
 /** Target-cell preflight: existence, ACTIVE placement status, the
  * capabilities the frozen spec and its public exposures need, and the edge
  * registry when verified hostnames must keep routing after the move. */
-async function checkTargetCell(
+export async function checkTargetCell(
   deps: AdminDeps,
   container: Row,
   targetCellId: string,
@@ -467,59 +471,16 @@ async function checkTargetCell(
       'OF_CONTAINER_MIGRATION_TARGET_NOT_ACTIVE'
     )
   const capabilities = (cell.capabilities as OfCellCapabilities | null) ?? null
-  const versionGate = evaluateCellVersionGate(capabilities)
-  if (!versionGate.allowed)
-    throw new OfControlError(
-      409,
-      versionGate.reason ?? 'Target cell is outside the version-skew window',
-      'OF_CELL_VERSION_SKEW'
-    )
-  if (capabilities?.standaloneContainers !== true)
-    throw cellCapabilityMissingError(
-      targetCellId,
-      ['standaloneContainers'],
-      capabilities,
-      'Target cell lacks capability: standaloneContainers'
-    )
-  // Target preparation runs as a cell op; a cell that cannot answer it would
-  // leave the container frozen until the step gives up.
-  if (capabilities?.containerMigrationPrepare !== true)
-    throw cellCapabilityMissingError(
-      targetCellId,
-      ['containerMigrationPrepare'],
-      capabilities,
-      'Target cell lacks capability: containerMigrationPrepare'
-    )
-  if (spec.ports.some((p) => p.protocol === 'tcp') && capabilities?.containerTcpPorts !== true)
-    throw cellCapabilityMissingError(
-      targetCellId,
-      ['containerTcpPorts'],
-      capabilities,
-      'Target cell lacks capability: containerTcpPorts'
-    )
-  // Volume payload verification uses the mediated fixed-template exec channel
-  // (never arbitrary shell). Containers without volumes need no exec capability.
-  if (spec.volumes.length > 0 && capabilities?.containerExec !== true)
-    throw cellCapabilityMissingError(
-      targetCellId,
-      ['containerExec'],
-      capabilities,
-      'Target cell lacks capability: containerExec'
-    )
   const publicPorts = await rows(
     deps,
     `select port_name, host_port, allow_cidrs from plane_container_public_ports
       where container_id=$1 and released_at is null order by port_name`,
     [container.container_id]
   )
+  assertTargetCellCapabilities(targetCellId, capabilities, spec, publicPorts, {
+    requireMigrationPrepare: true,
+  })
   const publicTcp = publicTcpCapabilityOf(capabilities)
-  if (publicPorts.length > 0 && !publicTcp)
-    throw cellCapabilityMissingError(
-      targetCellId,
-      ['standaloneContainersPublicTcp'],
-      capabilities,
-      'Target cell lacks capability: standaloneContainersPublicTcp'
-    )
   const [verified] = await rows(
     deps,
     "select 1 from plane_hostnames where container_id=$1 and status='VERIFIED' limit 1",
@@ -545,8 +506,8 @@ async function checkTargetCell(
  * the same allocation under the target cell lock and refuses to use this
  * confirmation when the mapping changed. Released rows still inside their
  * cooldown are busy here just as they are at cutover. */
-async function planMigrationPublicTcp(
-  deps: AdminDeps,
+export async function planMigrationPublicTcp(
+  deps: AdminDeps | PoolClient,
   input: {
     targetCellId: string
     sourceAddress: string | null
@@ -599,8 +560,68 @@ async function planMigrationPublicTcp(
   })
 }
 
-async function assertTargetNameFree(
-  deps: AdminDeps,
+/** Capability rules shared by migration admission and the locked restore
+ * transaction. They intentionally depend only on the frozen spec and current
+ * exposure rows so a transaction can re-evaluate them while holding the target
+ * cell row lock. */
+export function assertTargetCellCapabilities(
+  targetCellId: string,
+  capabilities: OfCellCapabilities | null,
+  spec: ContainerSpec,
+  publicPorts: Row[],
+  options: { requireMigrationPrepare?: boolean } = {}
+): void {
+  const versionGate = evaluateCellVersionGate(capabilities)
+  if (!versionGate.allowed)
+    throw new OfControlError(
+      409,
+      versionGate.reason ?? 'Target cell is outside the version-skew window',
+      'OF_CELL_VERSION_SKEW'
+    )
+  if (capabilities?.standaloneContainers !== true)
+    throw cellCapabilityMissingError(
+      targetCellId,
+      ['standaloneContainers'],
+      capabilities,
+      'Target cell lacks capability: standaloneContainers'
+    )
+  // Migration target preparation runs as a cell op; a cell that cannot answer
+  // it would leave the container frozen until the step gives up. Lost-cell
+  // restore stages volumes through the restore executor and does not need it.
+  if (options.requireMigrationPrepare === true && capabilities?.containerMigrationPrepare !== true)
+    throw cellCapabilityMissingError(
+      targetCellId,
+      ['containerMigrationPrepare'],
+      capabilities,
+      'Target cell lacks capability: containerMigrationPrepare'
+    )
+  if (spec.ports.some((p) => p.protocol === 'tcp') && capabilities?.containerTcpPorts !== true)
+    throw cellCapabilityMissingError(
+      targetCellId,
+      ['containerTcpPorts'],
+      capabilities,
+      'Target cell lacks capability: containerTcpPorts'
+    )
+  // Volume payload verification uses the mediated fixed-template exec channel
+  // (never arbitrary shell). Containers without volumes need no exec capability.
+  if (spec.volumes.length > 0 && capabilities?.containerExec !== true)
+    throw cellCapabilityMissingError(
+      targetCellId,
+      ['containerExec'],
+      capabilities,
+      'Target cell lacks capability: containerExec'
+    )
+  if (publicPorts.length > 0 && !publicTcpCapabilityOf(capabilities))
+    throw cellCapabilityMissingError(
+      targetCellId,
+      ['standaloneContainersPublicTcp'],
+      capabilities,
+      'Target cell lacks capability: standaloneContainersPublicTcp'
+    )
+}
+
+export async function assertTargetNameFree(
+  deps: AdminDeps | PoolClient,
   container: Row,
   targetCellId: string
 ): Promise<void> {
@@ -622,7 +643,10 @@ async function assertTargetNameFree(
 /** Project-network service bindings are cell-local: a worker on the source
  * cell bound to this container would silently break when it moves. Refuse
  * the plan while any such consumer exists (design decision 6). */
-async function assertNoServiceConsumers(deps: AdminDeps, container: Row): Promise<void> {
+export async function assertNoServiceConsumers(
+  deps: AdminDeps | PoolClient,
+  container: Row
+): Promise<void> {
   const consumers = await rows(
     deps,
     `select w.name from plane_workers w

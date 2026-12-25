@@ -420,7 +420,10 @@ export type Cell = {
   lastPollAt: string | null
   health: 'healthy' | 'stale' | 'silent'
   lastHeartbeatAt: string | null
-  status?: 'ACTIVE' | 'DRAINING'
+  status?: 'ACTIVE' | 'DRAINING' | 'LOST'
+  lostReason?: string | null
+  lostDeclaredBy?: string | null
+  lostDeclaredAt?: string | null
   endpoints?: Array<string> | null
   endpointsUpdatedAt?: string | null
   workerCount?: number
@@ -1055,6 +1058,7 @@ export type ContainerMigration = {
     | 'rolling-back'
     | 'rolled-back'
     | null
+  originKind: 'migration' | 'lost-cell-restore'
   actorKind: string
   actorId: string
   createdAt: string | null

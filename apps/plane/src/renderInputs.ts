@@ -60,6 +60,21 @@ export async function collectRenderInputs(
   cellId: string,
   secrets: SecretsCipher
 ): Promise<CellRenderInputs> {
+  // A LOST cell receives an empty desired-state document, so it must also
+  // stop receiving the decrypted secret inputs for workloads that document
+  // has torn down. Reactivating the cell dirties the render-input watermark
+  // and this same projection becomes available again.
+  const cellState = await pool.query<{ status: string }>(
+    'select status from plane_cells where cluster_id=$1',
+    [cellId]
+  )
+  if (cellState.rows[0]?.status === 'LOST') {
+    const tenants: CellRenderInputs['tenants'] = Object.create(null)
+    return {
+      fingerprint: createHash('sha256').update(JSON.stringify(tenants)).digest('hex'),
+      tenants,
+    }
+  }
   const workers = await pool.query(
     `select w.id, w.team_id from plane_workers w
      where (
@@ -223,7 +238,10 @@ export async function collectRenderInputs(
           or (
             mig.source_cell_id=$1 and mig.state = any($3::text[])
             and mig.source_cleanup_state='retained'
-            and mig.source_retain_until is not null
+            and (
+              mig.source_retain_until is not null
+              or (mig.origin_kind='lost-cell-restore' and mig.source_retain_until is null)
+            )
           )
         )
       order by mig.team_id, mig.container_id`,
@@ -512,7 +530,10 @@ export async function collectRenderInputs(
             or (
               mig.source_cell_id=$1 and mig.state = any($3::text[])
               and mig.source_cleanup_state='retained'
-              and mig.source_retain_until is not null
+              and (
+                mig.source_retain_until is not null
+                or (mig.origin_kind='lost-cell-restore' and mig.source_retain_until is null)
+              )
             )
           )
      )

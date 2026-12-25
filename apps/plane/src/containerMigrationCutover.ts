@@ -328,6 +328,23 @@ async function movePlacementInTransaction(
   evidence: MigrationShadowEvidence,
   migration: ContainerMigrationRecord
 ): Promise<PlacementMoveOutcome> {
+  // Cell rows are the outermost relational locks in every placement path
+  // (ordinary mutations, restore-elsewhere creation and this cutover). Take
+  // them first, in ascending id order, before the migration and container
+  // rows; the reverse order can deadlock with restore creation, whose resume
+  // path must lock the same cells before inspecting the container's active
+  // migration. Source/target placement is immutable after creation, so the
+  // already-loaded migration record is enough to name the rows to lock.
+  const cellIds = [migration.sourceCellId, migration.targetCellId].sort()
+  const cells = new Map<string, Row>()
+  for (const cellId of cellIds) {
+    const { rows } = await client.query(
+      'select status, capabilities from plane_cells where cluster_id=$1 for update',
+      [cellId]
+    )
+    if (rows[0]) cells.set(cellId, rows[0] as Row)
+  }
+
   const { rows: migrationRows } = await client.query(
     `select state, confirmation_digest, source_cell_id, target_cell_id
        from plane_container_migrations where migration_id=$1 for update`,
@@ -374,16 +391,6 @@ async function movePlacementInTransaction(
       false
     )
 
-  // Cell rows lock in ascending cell-id order, after container and migration.
-  const cellIds = [migration.sourceCellId, migration.targetCellId].sort()
-  const cells = new Map<string, Row>()
-  for (const cellId of cellIds) {
-    const { rows } = await client.query(
-      'select status, capabilities from plane_cells where cluster_id=$1 for update',
-      [cellId]
-    )
-    if (rows[0]) cells.set(cellId, rows[0] as Row)
-  }
   const targetCell = cells.get(migration.targetCellId)
   if (!targetCell)
     throw new PlacementFailure('MIGRATION_TARGET_MISSING', 'target cell is missing', true)
@@ -568,12 +575,17 @@ async function movePlacementInTransaction(
     [migration.containerId, migration.targetCellId]
   )
   const sourceRetentionMs = migration.sourceRetentionHours * 60 * 60 * 1000
+  // A lost-cell restore never retires the stopped source shadow. The volume
+  // bytes on the lost cell are the operator's only evidence of writes after
+  // the backup; when the cell returns they must still be attached to a
+  // stopped container instead of becoming eligible for garbage collection.
+  const disasterRestore = migration.originKind === 'lost-cell-restore'
   const armed = await client.query(
     `update plane_container_migrations
-        set source_retain_until=now() + ($2::bigint * interval '1 millisecond'),
+        set source_retain_until=case when $3 then null else now() + ($2::bigint * interval '1 millisecond') end,
             source_cleanup_state='retained', updated_at=now()
       where migration_id=$1 and state='cutover'`,
-    [migration.migrationId, sourceRetentionMs]
+    [migration.migrationId, sourceRetentionMs, disasterRestore]
   )
   if ((armed.rowCount ?? 0) !== 1)
     throw new PlacementFailure(
@@ -850,6 +862,19 @@ async function executeCutover(
           }
         : {}),
     }))
+  // Restore-elsewhere pins ordinary scheduled/manual backups only while the
+  // staged restore needs them. Once the target publication is APPLIED the
+  // data is independently in place, so the operator's backup history returns
+  // to its normal retention/protection state. Ordinary migration backups keep
+  // their existing retention semantics and are released only by rollback.
+  const releasedBackupProtections =
+    migration.originKind === 'lost-cell-restore'
+      ? await releaseMigrationBackupProtection(
+          deps,
+          migration,
+          'container-lost-cell-restore-cutover'
+        )
+      : []
   return {
     status: 'DONE',
     output: {
@@ -861,6 +886,7 @@ async function executeCutover(
         endpointChanged: allocation.endpointChanged,
       })),
       endpointChanges,
+      releasedBackupProtections,
       sourceRetainUntil:
         migrationRow?.source_retain_until == null
           ? null
@@ -1069,7 +1095,8 @@ interface ReleasedBackupProtectionEvidence {
 
 async function releaseMigrationBackupProtection(
   deps: ContainerMigrationTargetExecutorDeps,
-  migration: ContainerMigrationRecord
+  migration: ContainerMigrationRecord,
+  reason = 'container-migration-rollback'
 ): Promise<ReleasedBackupProtectionEvidence[]> {
   const actor = `${DRIVER_ACTOR}:${migration.migrationId}`
   const client = await deps.pool.connect()
@@ -1085,7 +1112,7 @@ async function releaseMigrationBackupProtection(
       client,
       `update plane_volume_backups
           set protected=false, protected_at=null, protected_by=null
-        where container_id=$1 and kind='migration' and protected=true and protected_by=$2
+        where container_id=$1 and protected=true and protected_by=$2
         returning id, volume_id`,
       [migration.containerId, actor]
     )
@@ -1098,7 +1125,7 @@ async function releaseMigrationBackupProtection(
         resourceKind: 'volume_backup',
         resourceId: String(row.id),
         details: {
-          reason: 'container-migration-rollback',
+          reason,
           migrationId: migration.migrationId,
           volumeId: String(row.volume_id),
         },
@@ -1139,10 +1166,10 @@ async function releaseMigrationBackupProtection(
     `select resource_id, details->>'volumeId' as volume_id
        from plane_audit_events
       where action='backup.volume.unprotect'
-        and details->>'reason'='container-migration-rollback'
+        and details->>'reason'=$2
         and details->>'migrationId'=$1
       order by resource_id`,
-    [migration.migrationId]
+    [migration.migrationId, reason]
   )
   return rows.map((row) => ({
     volumeId: String(row.volume_id),
@@ -1284,13 +1311,48 @@ async function executeRollback(
 
   // Quiescing stops the source and keeps it stopped through data move and
   // target deploy. Compensation must flip the canonical status back before
-  // the source publication, or the cell would keep it stopped forever.
-  if (origin !== 'planned') {
+  // the source publication, or the cell would keep it stopped forever. A
+  // LOST source is the explicit exception: its desired document is empty by
+  // design, so trying to prove an in-place restart would deadlock rollback
+  // forever. Once any target shadow is proved gone, rollback finishes with
+  // canonical placement still on the lost cell and leaves its bytes untouched.
+  const [sourceCell] = await queryRows(
+    deps.pool,
+    'select status from plane_cells where cluster_id=$1',
+    [migration.sourceCellId]
+  )
+  const sourceLost = String(sourceCell?.status ?? '') === 'LOST'
+  if (!sourceLost && origin !== 'planned') {
     await deps.pool.query(
       `update plane_containers set status='ACTIVE', updated_at=now()
         where container_id=$1 and status='STOPPED'`,
       [migration.containerId]
     )
+  }
+  if (sourceLost) {
+    // Restore-elsewhere admits only an originally ACTIVE container and stops
+    // the canonical row only to prevent a returning cell from reviving it
+    // beside the in-flight restore. Rollback abandons that restore, so the
+    // control-plane intent returns to ACTIVE even though the LOST cell cannot
+    // prove runtime evidence; its desired document stays empty until the
+    // operator deliberately reactivates it.
+    await deps.pool.query(
+      `update plane_containers set status='ACTIVE', updated_at=now()
+        where container_id=$1 and status='STOPPED'`,
+      [migration.containerId]
+    )
+    const releasedBackupProtections = await releaseMigrationBackupProtection(deps, migration)
+    return {
+      status: 'DONE',
+      output: {
+        ...baseOutput,
+        ...targetEvidence,
+        targetShadow,
+        sourceRestartMode: 'lost-source-not-restarted',
+        sourceCellStatus: 'LOST',
+        releasedBackupProtections,
+      },
+    }
   }
   const ensuredSource = await ensureCellPublication(
     deps,

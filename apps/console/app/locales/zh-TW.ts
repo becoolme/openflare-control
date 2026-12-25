@@ -5982,6 +5982,8 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'cellsPage.confirmClear': '確認清除端點',
   'cellsPage.activateTitle': '啟用 {cell}？',
   'cellsPage.drainTitle': '排空 {cell}？',
+  'cellsPage.activateLostBody':
+    '只有確認該單元重新處於你的控制之下時才重新啟用。系統會再次發佈真實期望狀態；已在別處還原的容器會保留為已停止的來源影子。',
   'cellsPage.activateBody': '此單元將重新接受新的 Worker 配置。',
   'cellsPage.drainBody':
     '排空會拒絕在此單元中進行{new} Worker 配置。現有 Worker 會繼續發佈與提供服務——撤離是需要維運人員刻意執行的流程，因為單元本機狀態（KV/D1/R2/佇列）不會自動移動。',
@@ -6793,4 +6795,27 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'volumeBackups.policy.summaryStops': '{cadence} · {keep} · {stops}',
   'volumeBackups.policy.summaryGate': '{cadence} · {keep} · {gate}',
   'volumeBackups.policy.summaryStopsGate': '{cadence} · {keep} · {stops} · {gate}',
+  'cellsPage.status.lost': '遺失',
+  'cellsPage.lostTitle': '已宣告遺失；期望狀態為空白取代文件，磁碟區資料會保留作為證據',
+  'cellsPage.lostDeclared': '由 {actor} 於 {time} 宣告',
+  'appVolumes.lostRestore.title': '在另一個單元上還原',
+  'appVolumes.lostRestore.body':
+    '此單元已遺失。應用程式只能透過已完成的磁碟區備份在另一個單元上重建。還原點之後寫入的資料會遺失。',
+  'appVolumes.lostRestore.loading': '正在載入備份證據…',
+  'appVolumes.lostRestore.backupsUnavailable': '無法載入備份證據：{error}',
+  'appVolumes.lostRestore.backupAge': '最新備份 {time}（{age} 前）',
+  'appVolumes.lostRestore.noBackup': '沒有已完成的備份',
+  'appVolumes.lostRestore.recoveryPoint': '還原點——此時間之後寫入的資料會遺失：',
+  'appVolumes.lostRestore.unavailable': '無法還原：每個磁碟區都必須有已完成的備份。',
+  'appVolumes.lostRestore.open': '在另一個單元上還原',
+  'appVolumes.lostRestore.toast': '已開始將 {name} 還原到另一個單元',
+  'appVolumes.lostRestore.dialogTitle': '在另一個單元上還原 {name}？',
+  'appVolumes.lostRestore.dialogBody':
+    '這會使用每個磁碟區的最新已完成備份在目標單元重建應用程式。此操作永遠不會自動執行：只有明確確認後遷移才會開始。',
+  'appVolumes.lostRestore.targetCell': '目標單元',
+  'appVolumes.lostRestore.noTargetCells': '沒有可用的活動目標單元',
+  'appVolumes.lostRestore.confirmLabel': '準確輸入此還原點，以確認資料遺失邊界：',
+  'appVolumes.lostRestore.confirmAria': '確認資料遺失還原點',
+  'appVolumes.lostRestore.starting': '正在開始…',
+  'appVolumes.lostRestore.submit': '確認還原',
 }
