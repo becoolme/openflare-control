@@ -42,7 +42,19 @@ persists `COMPOSE_PROFILES=update` in the node env file and starts the
 and the node state root, and only makes outbound HTTPS calls to the plane with
 the node's existing cell credential. On start and after each upgrade it reports
 the node's release train as `capabilities.trainVersion` and the
-`capabilities.nodeUpdater` bit.
+`capabilities.nodeUpdater` bit. Those two keys belong to the updater: the cell
+controller's desired-state ACK replaces its own capability bits but keeps
+them.
+
+The installer pins the stack's Compose project as `COMPOSE_PROJECT_NAME` in
+the node env file: an existing value there wins, then a
+`COMPOSE_PROJECT_NAME` in the installer's environment, then the name Compose
+derives from the state root (`openflare-node` for the default
+`/var/lib/openflare-node`). The updater runs every compose call, rollback
+included, with `-p <that name>`. If the pin is missing it falls back to its
+own container's `com.docker.compose.project` label. A pin that disagrees
+with that label, an invalid name, or no name at all fails the upgrade
+before anything is pulled.
 
 The plane admits a node upgrade through:
 

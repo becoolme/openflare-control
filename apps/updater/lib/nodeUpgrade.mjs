@@ -271,9 +271,83 @@ export async function verifyNodeReleaseEvidence({
   return evidence
 }
 
-function composeArgs(nodeRoot, ...args) {
+// Compose's own project-name charset. The updater never derives the name
+// from `--project-directory`: inside this container the node root is mounted
+// at /node, so the basename would name a fresh `node` project and `up` would
+// start a second stack next to the real one instead of upgrading it.
+const COMPOSE_PROJECT_NAME_RE = /^[a-z0-9][a-z0-9_-]*$/
+const COMPOSE_PROJECT_LABEL = 'com.docker.compose.project'
+const CONTAINER_REF_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/
+
+function assertComposeProjectName(name, source) {
+  if (!COMPOSE_PROJECT_NAME_RE.test(name)) {
+    throw new Error(
+      `node compose project name from ${source} is invalid (${JSON.stringify(name)}); expected ${COMPOSE_PROJECT_NAME_RE.source}`
+    )
+  }
+  return name
+}
+
+async function ownComposeProjectLabel({ env, execTextImpl }) {
+  // Docker sets HOSTNAME to the container id unless a hostname is
+  // configured; the node compose file sets none for the updater.
+  const self = String(env.HOSTNAME ?? '').trim()
+  if (!CONTAINER_REF_RE.test(self)) return { label: null, error: 'HOSTNAME is not a container id' }
+  try {
+    const { stdout } = await execTextImpl(
+      'docker',
+      ['inspect', '--format', `{{ index .Config.Labels "${COMPOSE_PROJECT_LABEL}" }}`, self],
+      { env, timeoutMs: DOCKER_QUERY_TIMEOUT_MS }
+    )
+    const label = String(stdout ?? '').trim()
+    return { label: label && label !== '<no value>' ? label : null, error: null }
+  } catch (error) {
+    return { label: null, error: messageOf(error) }
+  }
+}
+
+/**
+ * Resolve the Compose project the node stack runs under. The explicit
+ * `OF_NODE_COMPOSE_PROJECT` (install-node.sh pins COMPOSE_PROJECT_NAME in the
+ * node .env and the compose file hands it to this service) is preferred; the
+ * updater container's own `com.docker.compose.project` label covers nodes
+ * whose .env predates the pin. When both resolve they must agree. There is
+ * no directory-name fallback: an unresolvable name fails the upgrade before
+ * any pull or mutation.
+ */
+export async function resolveNodeComposeProject({
+  env = process.env,
+  execTextImpl = defaultExecText,
+} = {}) {
+  const explicitRaw = String(env.OF_NODE_COMPOSE_PROJECT ?? '').trim()
+  const explicit = explicitRaw
+    ? assertComposeProjectName(explicitRaw, 'OF_NODE_COMPOSE_PROJECT')
+    : null
+  const { label, error } = await ownComposeProjectLabel({ env, execTextImpl })
+  const labelled = label
+    ? assertComposeProjectName(label, `the ${COMPOSE_PROJECT_LABEL} label`)
+    : null
+  if (explicit && labelled && explicit !== labelled) {
+    throw new Error(
+      `OF_NODE_COMPOSE_PROJECT=${explicit} disagrees with this updater's ${COMPOSE_PROJECT_LABEL}=${labelled}; refusing to touch either stack`
+    )
+  }
+  const name = explicit ?? labelled
+  if (!name) {
+    throw new Error(
+      `cannot determine the node compose project name: OF_NODE_COMPOSE_PROJECT is unset and the updater container's ${COMPOSE_PROJECT_LABEL} label is unavailable (${error ?? 'label missing'}); re-run install-node.sh --with-updater to pin COMPOSE_PROJECT_NAME`
+    )
+  }
+  return name
+}
+
+/** argv for every node compose call; `-p` pins the real project. */
+export function nodeComposeArgs(project, nodeRoot, ...args) {
+  assertComposeProjectName(project, 'the resolved project')
   return [
     'compose',
+    '-p',
+    project,
     '--profile',
     'update',
     '--project-directory',
@@ -284,6 +358,17 @@ function composeArgs(nodeRoot, ...args) {
     join(nodeRoot, 'docker-compose.yml'),
     ...args,
   ]
+}
+
+async function recreateNodeServices({ project, nodeRoot, env, execTextImpl, log, step, target }) {
+  for (const service of NODE_UPGRADE_SERVICES) {
+    await log(`${step}: ${service} -> ${target}`)
+    await execTextImpl(
+      'docker',
+      nodeComposeArgs(project, nodeRoot, 'up', '-d', '--wait', '--no-deps', service),
+      { env, timeoutMs: COMPOSE_UP_TIMEOUT_MS }
+    )
+  }
 }
 
 async function waitForNodeConvergence({
@@ -369,6 +454,7 @@ export async function performNodeUpgrade({
   let originalEnvText
   let originalComposeText
   let composeMutated = false
+  let project
   let mutated = false
   let currentStep = 'preflight'
   try {
@@ -379,6 +465,9 @@ export async function performNodeUpgrade({
     composeText = await readFileImpl(composeFile, 'utf8')
     originalComposeText = composeText
     previousVersion = detectNodeVersion(envText, composeText)
+    // Resolve the compose project before anything else, including the
+    // crash-resume path: rollback must target the same stack.
+    project = await resolveNodeComposeProject({ env, execTextImpl })
     const snapshot = await readSnapshot(snapshotFile, readFileImpl)
     if (
       snapshot?.version === version &&
@@ -398,7 +487,9 @@ export async function performNodeUpgrade({
     const pinnedCompose = pinnedComposeVersion(composeText) !== null
     const registry = nodeRegistry(envText, composeText)
     const images = nodeTargetImages(registry, version)
-    await log(`preflight: node upgrade ${previousVersion} -> ${version} (${images.length} images)`)
+    await log(
+      `preflight: node upgrade ${previousVersion} -> ${version} (${images.length} images, compose project ${project})`
+    )
 
     const template = env.OPENFLARE_RELEASE_IMAGE_DIGESTS_URL_TEMPLATE || undefined
     const evidence = await verifyNodeReleaseEvidence({
@@ -470,17 +561,15 @@ export async function performNodeUpgrade({
       mutated = true
       await writeEnvImpl(envFile, nextEnvText)
     }
-    for (const service of NODE_UPGRADE_SERVICES) {
-      await log(`recreate: ${service} -> ${version}`)
-      await execTextImpl(
-        'docker',
-        composeArgs(nodeRoot, 'up', '-d', '--wait', '--no-deps', service),
-        {
-          env,
-          timeoutMs: COMPOSE_UP_TIMEOUT_MS,
-        }
-      )
-    }
+    await recreateNodeServices({
+      project,
+      nodeRoot,
+      env,
+      execTextImpl,
+      log,
+      step: 'recreate',
+      target: version,
+    })
 
     currentStep = 'readyz'
     await waitForNodeConvergence({
@@ -511,13 +600,15 @@ export async function performNodeUpgrade({
       await log(`rollback: restoring ${previousVersion} after ${failedStep} failure`)
       await writeEnvImpl(envFile, originalEnvText)
       if (composeMutated) await writeComposeImpl(composeFile, originalComposeText)
-      for (const service of NODE_UPGRADE_SERVICES) {
-        await execTextImpl(
-          'docker',
-          composeArgs(nodeRoot, 'up', '-d', '--wait', '--no-deps', service),
-          { env, timeoutMs: COMPOSE_UP_TIMEOUT_MS }
-        )
-      }
+      await recreateNodeServices({
+        project,
+        nodeRoot,
+        env,
+        execTextImpl,
+        log,
+        step: 'rollback',
+        target: previousVersion,
+      })
       await waitForNodeConvergence({
         url: readyzUrl,
         timeoutMs: readyTimeoutMs,

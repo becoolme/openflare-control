@@ -9,11 +9,13 @@ import {
   NODE_UPGRADE_SERVICES,
   NodeUpgradeFailed,
   detectNodeVersion,
+  nodeComposeArgs,
   nodeRegistry,
   nodeTargetImages,
   parseNodeControllerConfig,
   performNodeUpgrade,
   pinnedComposeVersion,
+  resolveNodeComposeProject,
   verifyNodeReleaseEvidence,
 } from '../lib/nodeUpgrade.mjs'
 import { pinNodeComposeText } from '../../../scripts/install-node-pin-images.mjs'
@@ -22,6 +24,12 @@ import { sharedFixtureCosign } from './updateFixture.mjs'
 
 const TARGET = 'v2.0.0'
 const PREVIOUS = 'v1.6.0'
+// The installer's default state root /var/lib/openflare-node yields this
+// project; the updater container mounts that root at /node, which must
+// never become the project name.
+const PROJECT = 'openflare-node'
+const SELF_CONTAINER = '0123456789ab'
+const NODE_ENV = Object.freeze({ OF_NODE_COMPOSE_PROJECT: PROJECT })
 const digestOf = (name) => createHash('sha256').update(`evidence:${name}`).digest('hex')
 
 function digestRecord(tag = TARGET, { omit = [], marker = '' } = {}) {
@@ -78,10 +86,20 @@ services:
   return { root, envFile: join(root, '.env'), originalEnv: env }
 }
 
-function makeExec({ onComposeUp = null, pulledDigest = (name) => digestOf(name) } = {}) {
+function makeExec({
+  onComposeUp = null,
+  pulledDigest = (name) => digestOf(name),
+  selfProjectLabel = null,
+} = {}) {
   const calls = []
   const execTextImpl = async (cmd, args, options = {}) => {
     calls.push({ cmd, args: [...args], options })
+    if (cmd === 'docker' && args[0] === 'inspect') {
+      if (args.at(-1) !== SELF_CONTAINER || selfProjectLabel === null) {
+        throw new Error(`Error: No such object: ${args.at(-1)}`)
+      }
+      return { stdout: `${selfProjectLabel}\n`, stderr: '' }
+    }
     if (cmd === 'docker' && args[0] === 'pull') {
       return { stdout: `pulled ${args[1]}\n`, stderr: '' }
     }
@@ -142,6 +160,7 @@ test('missing image-digests.txt entry is refused before anything is pulled', asy
       performNodeUpgrade({
         version: TARGET,
         nodeRoot: root,
+        env: NODE_ENV,
         sigstore: { allowUnsignedReleaseAssets: true },
         fetchImpl: makeFetch({ record: digestRecord(TARGET, { omit: ['openflare-host'] }) }),
         execTextImpl,
@@ -195,6 +214,7 @@ test('happy path pulls every node image first, recreates in order, and waits for
     const result = await performNodeUpgrade({
       version: TARGET,
       nodeRoot: root,
+      env: NODE_ENV,
       sigstore: { allowUnsignedReleaseAssets: true },
       fetchImpl: wrappedFetch,
       execTextImpl,
@@ -214,6 +234,8 @@ test('happy path pulls every node image first, recreates in order, and waits for
     for (const up of ups) {
       assert.ok(up.args.includes('--wait'))
       assert.ok(up.args.includes('--no-deps'))
+      assert.deepEqual(up.args.slice(0, 3), ['compose', '-p', PROJECT])
+      assert.ok(!up.args.includes('node'), 'the /node mount basename is never a project name')
     }
     // Pulls precede every recreate.
     const firstUpIndex = calls.findIndex((call) => call.args.includes('up'))
@@ -238,6 +260,7 @@ test('pull digest mismatch fails before env mutation and does not recreate anyth
       performNodeUpgrade({
         version: TARGET,
         nodeRoot: root,
+        env: NODE_ENV,
         sigstore: { allowUnsignedReleaseAssets: true },
         fetchImpl: makeFetch(),
         execTextImpl,
@@ -269,13 +292,12 @@ test('failure while recreating of-host rolls back the env pin and previous relea
       }
     },
   })
-  const old = process.env.OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS
-  process.env.OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS = '1'
   try {
     await assert.rejects(
       performNodeUpgrade({
         version: TARGET,
         nodeRoot: root,
+        env: { ...NODE_ENV, OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS: '1' },
         fetchImpl: makeFetch(),
         execTextImpl,
         sleepImpl: async () => {},
@@ -294,9 +316,111 @@ test('failure while recreating of-host rolls back the env pin and previous relea
       ups.map((call) => call.args.at(-1)),
       ['of-sql', 'of-provider', 'of-host', ...NODE_UPGRADE_SERVICES]
     )
+    // Rollback recreates go through the same pinned project as the rollout.
+    for (const up of ups) {
+      assert.deepEqual(up.args.slice(0, 3), ['compose', '-p', PROJECT])
+    }
   } finally {
-    if (old === undefined) delete process.env.OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS
-    else process.env.OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS = old
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('node compose argv always pins the project with -p and validates the name', () => {
+  const args = nodeComposeArgs(PROJECT, '/node', 'up', '-d', 'of-host')
+  assert.deepEqual(args.slice(0, 3), ['compose', '-p', PROJECT])
+  assert.deepEqual(args.slice(-3), ['up', '-d', 'of-host'])
+  assert.ok(args.includes('--project-directory'))
+  for (const bad of ['', 'Node', '-node', '_node', 'node root', 'node/x']) {
+    assert.throws(() => nodeComposeArgs(bad, '/node', 'ps'), /compose project name/)
+  }
+})
+
+test('compose project resolution prefers the pin, falls back to the own-container label, and fails closed', async () => {
+  // Explicit pin, no label reachable (HOSTNAME unset).
+  assert.equal(
+    await resolveNodeComposeProject({ env: NODE_ENV, execTextImpl: makeExec().execTextImpl }),
+    PROJECT
+  )
+  // Pre-pin node: the updater's own compose label is authoritative.
+  const labelled = makeExec({ selfProjectLabel: 'custom-root' })
+  assert.equal(
+    await resolveNodeComposeProject({
+      env: { HOSTNAME: SELF_CONTAINER },
+      execTextImpl: labelled.execTextImpl,
+    }),
+    'custom-root'
+  )
+  // Pin and label agree.
+  assert.equal(
+    await resolveNodeComposeProject({
+      env: { ...NODE_ENV, HOSTNAME: SELF_CONTAINER },
+      execTextImpl: makeExec({ selfProjectLabel: PROJECT }).execTextImpl,
+    }),
+    PROJECT
+  )
+  // Pin and label disagree: refuse rather than pick one.
+  await assert.rejects(
+    resolveNodeComposeProject({
+      env: { ...NODE_ENV, HOSTNAME: SELF_CONTAINER },
+      execTextImpl: makeExec({ selfProjectLabel: 'other-stack' }).execTextImpl,
+    }),
+    /disagrees/
+  )
+  // Neither source: no fallback to the /node directory name.
+  await assert.rejects(
+    resolveNodeComposeProject({ env: {}, execTextImpl: makeExec().execTextImpl }),
+    /cannot determine the node compose project name/
+  )
+  await assert.rejects(
+    resolveNodeComposeProject({
+      env: { HOSTNAME: SELF_CONTAINER },
+      execTextImpl: makeExec({ selfProjectLabel: '<no value>' }).execTextImpl,
+    }),
+    /cannot determine the node compose project name/
+  )
+  // Malformed names from either source are rejected.
+  await assert.rejects(
+    resolveNodeComposeProject({
+      env: { OF_NODE_COMPOSE_PROJECT: 'Bad Name' },
+      execTextImpl: makeExec().execTextImpl,
+    }),
+    /invalid/
+  )
+  await assert.rejects(
+    resolveNodeComposeProject({
+      env: { HOSTNAME: SELF_CONTAINER },
+      execTextImpl: makeExec({ selfProjectLabel: '-bad' }).execTextImpl,
+    }),
+    /invalid/
+  )
+})
+
+test('an unresolvable compose project fails preflight before any pull or env mutation', async () => {
+  const { root, envFile, originalEnv } = await makeNodeRoot()
+  const { calls, execTextImpl } = makeExec()
+  try {
+    await assert.rejects(
+      performNodeUpgrade({
+        version: TARGET,
+        nodeRoot: root,
+        env: { HOSTNAME: SELF_CONTAINER },
+        sigstore: { allowUnsignedReleaseAssets: true },
+        fetchImpl: makeFetch(),
+        execTextImpl,
+        sleepImpl: async () => {},
+      }),
+      (error) => {
+        assert.ok(error instanceof NodeUpgradeFailed)
+        assert.equal(error.step, 'preflight')
+        assert.equal(error.rolledBack, false)
+        assert.match(error.message, /cannot determine the node compose project name/)
+        return true
+      }
+    )
+    assert.equal(calls.filter((call) => call.args[0] === 'pull').length, 0)
+    assert.equal(calls.filter((call) => call.args[0] === 'compose').length, 0)
+    assert.equal(await readFile(envFile, 'utf8'), originalEnv)
+  } finally {
     await rm(root, { recursive: true, force: true })
   }
 })
@@ -363,6 +487,7 @@ test('upgrading an installer-pinned node re-pins every image to the verified tar
     const result = await performNodeUpgrade({
       version: TARGET,
       nodeRoot: root,
+      env: NODE_ENV,
       snapshotFile: join(root, 'state', 'rollback.json'),
       sigstore: { allowUnsignedReleaseAssets: true },
       fetchImpl: makeFetch(),
@@ -400,6 +525,7 @@ test('a failed recreate restores the installer-pinned compose project', async ()
       performNodeUpgrade({
         version: TARGET,
         nodeRoot: root,
+        env: NODE_ENV,
         sigstore: { allowUnsignedReleaseAssets: true },
         fetchImpl: makeFetch(),
         execTextImpl,
@@ -426,6 +552,7 @@ test('a redelivered upgrade after a crash rolls back to the release before the f
   await performNodeUpgrade({
     version: TARGET,
     nodeRoot: root,
+    env: NODE_ENV,
     snapshotFile,
     sigstore: { allowUnsignedReleaseAssets: true },
     fetchImpl: makeFetch(),
@@ -443,7 +570,10 @@ test('a redelivered upgrade after a crash rolls back to the release before the f
 
   // Redelivery: the node now looks like the target, but a failure must still
   // restore the original release.
-  const { execTextImpl } = makeExec({
+  // Resolve the project from the updater's own compose label this time, as
+  // on a node whose .env predates the COMPOSE_PROJECT_NAME pin.
+  const { calls, execTextImpl } = makeExec({
+    selfProjectLabel: PROJECT,
     onComposeUp: async ({ service }) => {
       const current = await readFile(composeFile, 'utf8')
       if (service === 'of-host' && current.includes(`:${TARGET}@`)) {
@@ -457,6 +587,7 @@ test('a redelivered upgrade after a crash rolls back to the release before the f
         version: TARGET,
         nodeRoot: root,
         snapshotFile,
+        env: { HOSTNAME: SELF_CONTAINER },
         sigstore: { allowUnsignedReleaseAssets: true },
         fetchImpl: makeFetch(),
         execTextImpl,
@@ -466,6 +597,12 @@ test('a redelivered upgrade after a crash rolls back to the release before the f
     )
     assert.equal(await readFile(composeFile, 'utf8'), originalCompose)
     await assert.rejects(readFile(snapshotFile, 'utf8'), /ENOENT/)
+    // Every compose call of the resumed attempt, rollback included, targets
+    // the real project.
+    const composeCalls = calls.filter((call) => call.args[0] === 'compose')
+    assert.ok(composeCalls.length > 0)
+    for (const call of composeCalls)
+      assert.deepEqual(call.args.slice(0, 3), ['compose', '-p', PROJECT])
   } finally {
     await rm(root, { recursive: true, force: true })
   }

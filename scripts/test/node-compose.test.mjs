@@ -339,6 +339,16 @@ test(
       sources.includes(NODE_ROOT),
       'updater mounts the node state root at /node for compose and env pin access'
     )
+    // The updater learns the stack's compose project from the pinned
+    // COMPOSE_PROJECT_NAME; it must not default to its /node mount name.
+    const pinnedEnv = writeFixtureEnv()
+    writeFileSync(
+      pinnedEnv,
+      `${readFileSync(pinnedEnv, 'utf8')}COMPOSE_PROJECT_NAME=fixture-node\n`
+    )
+    const pinned = renderUpdateProfile(pinnedEnv).model
+    assert.equal(pinned.name, 'fixture-node')
+    assert.equal(pinned.services.updater.environment?.OF_NODE_COMPOSE_PROJECT, 'fixture-node')
     // The default render without the opt-in profile still has no updater.
     const base = renderCompose(envFile).model
     assert.equal(base.services.updater, undefined)

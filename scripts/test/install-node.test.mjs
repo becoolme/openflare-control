@@ -340,5 +340,40 @@ test('--with-updater opts into the update profile and persists it', () => {
   assert.match(script, /persist_env COMPOSE_PROFILES update/)
   assert.match(script, /COMPOSE_PROFILE_ARGS=\(--profile update\)/)
   assert.match(script, /updater-state/)
-  assert.match(script, /docker compose "\$\{COMPOSE_PROFILE_ARGS\[@\]\}"/)
+  assert.match(
+    script,
+    /docker compose -p "\$NODE_COMPOSE_PROJECT" "\$\{COMPOSE_PROFILE_ARGS\[@\]\}"/
+  )
+})
+
+test('the compose project name is pinned in .env and every installer compose call uses it', () => {
+  assert.match(script, /persist_env COMPOSE_PROJECT_NAME "\$NODE_COMPOSE_PROJECT"/)
+  assert.match(script, /\^\[a-z0-9\]\[a-z0-9_-\]\*\$/)
+  const composeCalls = script
+    .split('\n')
+    .filter(
+      (line) =>
+        /^\s*(?:[A-Z_]+="[^"]*"\s+)*docker compose /.test(line) || /\$\(docker compose /.test(line)
+    )
+    .filter((line) => !line.includes('docker compose version'))
+  assert.ok(composeCalls.length >= 4, 'expected the pull/up/ps/logs compose calls')
+  for (const line of composeCalls) {
+    assert.match(line, /docker compose -p "\$NODE_COMPOSE_PROJECT" /, line)
+  }
+  // The fallback derivation reproduces compose's own directory-name
+  // normalization, so re-running on a node installed before the pin keeps
+  // the existing project instead of creating a second stack.
+  const derive = /NODE_COMPOSE_PROJECT="\$\(basename "\$CONFIG_ROOT" (\|[^)]*)\)"/.exec(script)
+  assert.ok(derive, 'basename derivation not found')
+  for (const [configRoot, expected] of [
+    ['/var/lib/openflare-node', 'openflare-node'],
+    ['/srv/OpenFlare.Node_2/', 'openflarenode_2'],
+    ['/data/-edge', 'edge'],
+  ]) {
+    const result = spawnSync('bash', ['-c', `basename "$1" ${derive[1]}`, 'derive', configRoot], {
+      encoding: 'utf8',
+    })
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(result.stdout, expected)
+  }
 })

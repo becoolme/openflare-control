@@ -253,8 +253,9 @@ export function isOfCellTrainVersion(value: unknown): value is string {
 export type OfCellCapabilities = Record<'cron' | 'assets', boolean> &
   Partial<Record<Exclude<OfCellCapabilityKey, 'cron' | 'assets'>, boolean>> & {
     readonly standaloneContainersPublicTcp?: OfPublicTcpCapability
-    /** Release train the cell node runs, as reported by the node updater or
-     * the cell's ACK. Used for skew visibility and placement gating. */
+    /** Release train the cell node runs, as self-reported by the node
+     * updater (a desired-state ACK never writes or clears it). Used for skew
+     * visibility and placement gating. */
     readonly trainVersion?: string
     readonly storageDomain?: string
     readonly doPlacementStore?: OfDoPlacementStoreCapability

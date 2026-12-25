@@ -229,6 +229,11 @@ services:
     environment:
       NODE_ROOT_DIR: /node
       NODE_UPDATER_STATE_DIR: /node/updater-state
+      # The stack's Compose project (install-node.sh pins COMPOSE_PROJECT_NAME
+      # in .env). The updater runs compose with `-p` this name; the /node
+      # mount basename would otherwise start a second `node` stack. Empty
+      # falls back to this container's com.docker.compose.project label.
+      OF_NODE_COMPOSE_PROJECT: ${COMPOSE_PROJECT_NAME:-}
       # Same release-evidence sigstore verification policy as the management
       # updater (docs/image-pinning.md).
       OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS: ${OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS:-0}

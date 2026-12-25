@@ -31,7 +31,7 @@ import {
   type CreatePlaneCellPublicationInput,
 } from './planeCellPublication.js'
 import { buildPlaneCellView } from './planeCellView.js'
-import { appendPlaneEvent } from './planeEvents.js'
+import { recordCellControllerCapabilities } from './nodeUpdaterCapability.js'
 import {
   planeCellHasStandaloneCapability,
   planeCellRecordContainerDeletionDelivery,
@@ -747,32 +747,9 @@ class PlaneCellTx {
   }
 
   async setCapabilities(caps: OfCellCapabilities): Promise<void> {
-    const [row] = await this.rows(
-      'select capabilities from plane_cells where cluster_id=$1 for update',
-      [this.clusterId]
-    )
-    const previous = (row?.capabilities ?? null) as OfCellCapabilities | null
-    const next = carryNodeUpdaterCapability(caps, previous)
-    const [diff] = await this.rows('select $1::jsonb is distinct from $2::jsonb as changed', [
-      JSON.stringify(previous),
-      JSON.stringify(next),
-    ])
-    await this.client.query('update plane_cells set capabilities=$2::jsonb where cluster_id=$1', [
-      this.clusterId,
-      JSON.stringify(next),
-    ])
-    if (diff?.changed === true) {
-      await appendPlaneEvent(this.client, {
-        kind: 'cell.capabilities.changed',
-        resourceKind: 'cell',
-        resourceId: this.clusterId,
-        payload: {
-          cellId: this.clusterId,
-          capabilities: next,
-          previousCapabilities: previous,
-        },
-      })
-    }
+    // Cell-controller ACK path: replaces the controller-owned bits and keeps
+    // the node updater's self-reported keys (see nodeUpdaterCapability.ts).
+    await recordCellControllerCapabilities(this.client, this.clusterId, caps)
   }
 
   async cellView(): Promise<readonly OfCellWorkerView[]> {
@@ -782,26 +759,6 @@ class PlaneCellTx {
   async createPublication(input: CreatePlaneCellPublicationInput): Promise<OfStorePublication> {
     return createPlaneCellPublication(this.client, this.cellId, input)
   }
-}
-
-/**
- * `nodeUpdater` and `trainVersion` are reported by the node updater over its
- * own channel (nodeUpdaterCapability.ts), not by the cell controller's ACK.
- * A desired-state ACK that does not mention them keeps the stored values, so
- * the next ACK cannot silently withdraw the updater capability.
- */
-export function carryNodeUpdaterCapability(
-  caps: OfCellCapabilities,
-  previous: OfCellCapabilities | null
-): OfCellCapabilities {
-  if (!previous || typeof previous !== 'object' || Array.isArray(previous)) return caps
-  const incoming = caps as Record<string, unknown>
-  const stored = previous as Record<string, unknown>
-  const next: Record<string, unknown> = { ...incoming }
-  for (const key of ['nodeUpdater', 'trainVersion'] as const) {
-    if (!(key in incoming) && key in stored) next[key] = stored[key]
-  }
-  return next as OfCellCapabilities
 }
 
 /**
