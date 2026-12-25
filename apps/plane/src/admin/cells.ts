@@ -267,11 +267,17 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
     const updated = await withTransaction(deps, async (db) => {
       const [current] = await rows(
         db,
-        'select status from plane_cells where cell_id=$1 for update',
+        `select status, lost_reason, lost_declared_by, lost_declared_at
+           from plane_cells where cell_id=$1 for update`,
         [cell]
       )
       if (!current) return false
       const previousStatus = String(current.status)
+      const hadLossDeclaration =
+        previousStatus === 'LOST' ||
+        current.lost_reason != null ||
+        current.lost_declared_by != null ||
+        current.lost_declared_at != null
       let publicationRevision: number | null = null
       if (previousStatus !== body.status) {
         await db.query(
@@ -304,6 +310,27 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
             cause: `CELL_STATUS_${body.status}`,
           })
         }
+        if (body.status === 'ACTIVE' && hadLossDeclaration) {
+          await recordAudit(
+            c,
+            {
+              action: 'cell.clear_lost',
+              resourceKind: 'cell',
+              resourceId: cell,
+              details: {
+                reason: current.lost_reason == null ? null : s(current.lost_reason),
+                lostDeclaredBy:
+                  current.lost_declared_by == null ? null : s(current.lost_declared_by),
+                lostDeclaredAt:
+                  current.lost_declared_at instanceof Date
+                    ? current.lost_declared_at.toISOString()
+                    : iso(current.lost_declared_at),
+                publicationRevision,
+              },
+            },
+            db
+          )
+        }
       }
       return { publicationRevision }
     })
@@ -320,9 +347,12 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
   // be merely partitioned, so the declaration is refused. A fence later than
   // the database clock (which also stamps last_poll_at), beyond a few seconds
   // of skew, would accept every poll recorded so far and so fence nothing; it
-  // is refused outright. The fence is advisory: last_poll_at is throttled and
-  // best-effort, so passing it does not prove the cell is down, and the
-  // operator must confirm that out of band. Once declared, the next desired
+  // is refused outright. Comparisons happen at the millisecond precision the
+  // cells API exposes, so an exact observed lastPollAt is an equality fence
+  // even when PostgreSQL stored extra sub-millisecond digits. The fence is
+  // advisory: last_poll_at is throttled and best-effort, so passing it does
+  // not prove the cell is down; the operator must confirm that out of band.
+  // Once declared, the next desired
   // document is an empty complete replacement; volumes on the cell are not
   // tombstoned or purged by that document.
   app.post('/api/v1/cells/:cellId/declare-lost', async (c) => {
@@ -334,12 +364,18 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
     const result = await withTransaction(deps, async (db) => {
       const [current] = await rows(
         db,
-        'select status, last_poll_at, now() as db_now from plane_cells where cell_id=$1 for update',
-        [cell]
+        `select status,
+            coalesce(
+              date_trunc('milliseconds', last_poll_at) > date_trunc('milliseconds', $2::timestamptz),
+              false
+            ) as poll_after_fence,
+            date_trunc('milliseconds', $2::timestamptz) >
+              now() + (($3::double precision) / 1000.0) * interval '1 second' as fence_in_future
+          from plane_cells where cell_id=$1 for update`,
+        [cell, body.expectLastPollBefore, CELL_LOST_FENCE_FUTURE_SKEW_MS]
       )
       if (!current) return null
-      const dbNow = current.db_now instanceof Date ? current.db_now : new Date()
-      if (expected.getTime() > dbNow.getTime() + CELL_LOST_FENCE_FUTURE_SKEW_MS) {
+      if (current.fence_in_future === true) {
         throw new OfControlError(
           400,
           'expectLastPollBefore is later than the control plane clock; pass the last_poll_at you observed',
@@ -354,8 +390,7 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
         )
         return { alreadyLost: true, row: existing, publicationRevision: null }
       }
-      const lastPollAt = current.last_poll_at instanceof Date ? current.last_poll_at : null
-      if (lastPollAt && lastPollAt.getTime() > expected.getTime()) {
+      if (current.poll_after_fence === true) {
         throw new OfControlError(
           409,
           'Cell polled desired state after expectLastPollBefore; refuse to declare it lost',

@@ -1514,7 +1514,10 @@ backups and restores, artifacts, telemetry) refuses the cell token with
 still answer, so the cell can converge on the empty projection. The cell
 credential therefore receives no decrypted workload secrets or tenant data;
 setting the cell `ACTIVE` again republishes the real projection and restores
-that trusted-side channel. Pinned by `cellsLost.e2e.test.ts`.
+that trusted-side channel. The deliberate clear is audit-recorded as
+`cell.clear_lost` with the actor, original loss reason and publication
+revision when the transition publishes one; the DRAINING detour cannot bypass
+that audit. Pinned by `cellsLost.e2e.test.ts`.
 
 `POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/restore-elsewhere`
 sits under the `containers` API-key resource like every other container

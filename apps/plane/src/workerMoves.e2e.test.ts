@@ -22,6 +22,7 @@ import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
 import { sweepStuckJobs } from './jobSweeper.js'
 import { workerEnvRef } from './workerEnvRefs.js'
+import { databaseNow } from './testing/databaseNow.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -68,6 +69,7 @@ maybe('worker moves between cells e2e', () => {
   const cellB = `wm-b-${suffix}`
   const cellDraining = `wm-c-${suffix}`
   const cellMissingCaps = `wm-d-${suffix}`
+  const cellLostSource = `wm-lost-${suffix}`
   const auth = { authorization: `Bearer ${TOKEN}` }
   const json = { ...auth, 'content-type': 'application/json' }
 
@@ -271,6 +273,7 @@ maybe('worker moves between cells e2e', () => {
     await provisionCell(cellDraining, ALL_CAPS, 'DRAINING')
     // Deliberately missing cron/assets; used for target capability checks.
     await provisionCell(cellMissingCaps, { assets: true })
+    await provisionCell(cellLostSource, ALL_CAPS)
     await pool.query(
       `insert into plane_edge_tokens (token_hash) values ($1) on conflict do nothing`,
       [sha256(EDGE_TOKEN)]
@@ -791,7 +794,13 @@ maybe('worker moves between cells e2e', () => {
     // Source removal is never acknowledged.
     const done = await call('GET', `/api/v1/worker-moves/${moveId}`)
     expect(done.status, JSON.stringify(done.body)).toBe(200)
-    expect(done.body.data.state).toBe('DONE')
+    expect(done.body.data).toEqual({
+      moveId,
+      state: 'DONE',
+      sourceCellId: cellA,
+      targetCellId: cellB,
+      reason: null,
+    })
     expect(await routeIndexCell(hostname)).toBe(cellB)
     expect(
       (await pool.query('select cluster_id from plane_workers where id=$1', [workerId])).rows[0]
@@ -801,6 +810,65 @@ maybe('worker moves between cells e2e', () => {
     expect(sourceLatest.cause).toBe(`WORKER_MOVE_SOURCE:${moveId}`)
     expect(sourceLatest.ack_status).toBe('PENDING')
     expect(desiredWorkerFromEnvelope(sourceLatest.envelope, workerId)).toBeNull()
+  })
+
+  it('finishes a move from a declared-lost source after the target ack without a source ack', async () => {
+    const name = 'lost-source'
+    const workerId = await createWorker(cellLostSource, name)
+    const hostname = `lost-source-${suffix}.example.test`
+    await addVerifiedHostname(cellLostSource, name, hostname)
+    await deployWorker(cellLostSource, name)
+    const workerPath = `/api/v1/cells/${cellLostSource}/teams/${team}/workers/${name}`
+
+    const declared = await call('POST', `/api/v1/cells/${cellLostSource}/declare-lost`, {
+      expectLastPollBefore: await databaseNow(pool),
+      reason: 'host destroyed during worker move e2e',
+    })
+    expect(declared.status, JSON.stringify(declared.body)).toBe(200)
+    const lossPublication = await latestPublication(cellLostSource)
+    expect(lossPublication.cause).toBe('CELL_DECLARE_LOST')
+    expect(lossPublication.envelope.payload.tenants ?? []).toEqual([])
+
+    const started = await call('POST', `${workerPath}/move`, { targetCellId: cellB })
+    expect(started.status, JSON.stringify(started.body)).toBe(200)
+    expect(started.body.data).toMatchObject({
+      state: 'PENDING',
+      sourceCellId: cellLostSource,
+      targetCellId: cellB,
+    })
+    const moveId = started.body.data.moveId as string
+    const overlap = await latestPublication(cellB)
+    expect(overlap.cause).toBe(`WORKER_MOVE_TARGET:${moveId}`)
+    expect(desiredWorkerFromEnvelope(overlap.envelope, workerId)).not.toBeNull()
+
+    await ackPublication(cellB, overlap, 'APPLIED')
+    // The source is still down and never acknowledges its removal revision.
+    const done = await call('GET', `/api/v1/worker-moves/${moveId}`)
+    expect(done.status, JSON.stringify(done.body)).toBe(200)
+    expect(done.body.data).toEqual({
+      moveId,
+      state: 'DONE',
+      sourceCellId: cellLostSource,
+      targetCellId: cellB,
+      reason: null,
+    })
+    expect(await routeIndexCell(hostname)).toBe(cellB)
+    expect(
+      (await pool.query('select cluster_id from plane_workers where id=$1', [workerId])).rows[0]
+        .cluster_id
+    ).toBe(cellB)
+    expect((await call('GET', workerPath)).status).toBe(404)
+    expect((await call('GET', `/api/v1/cells/${cellB}/teams/${team}/workers/${name}`)).status).toBe(
+      200
+    )
+
+    const sourceAfter = await latestPublication(cellLostSource)
+    expect(sourceAfter.cause).toBe(`WORKER_MOVE_SOURCE:${moveId}`)
+    expect(sourceAfter.ack_status).toBe('PENDING')
+    expect(sourceAfter.envelope.payload.tenants ?? []).toEqual([])
+    const targetAfter = await latestPublication(cellB)
+    expect(targetAfter.cause).toBe(`WORKER_MOVE_CUTOVER:${moveId}`)
+    expect(desiredWorkerFromEnvelope(targetAfter.envelope, workerId)).not.toBeNull()
   })
 
   it('advances active moves through the job sweeper and never fails on a signing-less sweep', async () => {

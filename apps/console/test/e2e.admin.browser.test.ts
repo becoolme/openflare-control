@@ -710,6 +710,54 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     await page.context().close()
   }, 60_000)
 
+  it('cells: mark as lost requires the typed name and records the declaration', async () => {
+    const lostCell = `lost-${randomBytes(3).toString('hex')}`
+    await h.pool.query(
+      `insert into plane_cells (cell_id, cluster_id, last_poll_at)
+       values ($1,$1,now() - interval '2 minutes')`,
+      [lostCell]
+    )
+    const page = await openPage('/cells')
+    const row = page.locator('tbody tr', { hasText: lostCell })
+    await expect.poll(() => row.count()).toBe(1)
+    await row.getByRole('button', { name: 'Mark as lost' }).click()
+
+    const dialog = page.getByRole('alertdialog')
+    await expect.poll(() => dialog.textContent()).toContain(`Declare cell ${lostCell} lost?`)
+    const confirm = dialog.getByRole('button', { name: 'Declare lost' })
+    expect(await confirm.isDisabled()).toBe(true)
+    await dialog.locator('textarea').fill('browser e2e host loss')
+    expect(await confirm.isDisabled()).toBe(true)
+    await dialog.locator('[data-confirm-name]').fill(`not-${lostCell}`)
+    expect(await confirm.isDisabled()).toBe(true)
+    await dialog.locator('[data-confirm-name]').fill(lostCell)
+    expect(await confirm.isDisabled()).toBe(false)
+    await confirm.click()
+    await expect.poll(() => dialog.count()).toBe(0)
+    await expect.poll(() => row.textContent()).toContain('browser e2e host loss')
+    await expect.poll(() => row.locator('td').nth(1).locator('.st').textContent()).toContain('lost')
+
+    const state = await h.pool.query(
+      `select status, lost_reason, lost_declared_by, lost_declared_at
+         from plane_cells where cell_id=$1`,
+      [lostCell]
+    )
+    expect(state.rows[0]).toMatchObject({
+      status: 'LOST',
+      lost_reason: 'browser e2e host loss',
+    })
+    expect(state.rows[0].lost_declared_by).toEqual(expect.any(String))
+    expect(state.rows[0].lost_declared_at).toBeInstanceOf(Date)
+    const audit = await h.pool.query(
+      `select actor_kind, details from plane_audit_events
+        where action='cell.declare_lost' and resource_id=$1`,
+      [lostCell]
+    )
+    expect(audit.rows).toHaveLength(1)
+    expect(audit.rows[0].details).toMatchObject({ reason: 'browser e2e host loss' })
+    await page.context().close()
+  }, 60_000)
+
   // ---------------------------------------------------------------- backups
   it('backups: back up now, destinations add/edit/toggle/remove, download', async () => {
     const page = await openPage('/backups')
