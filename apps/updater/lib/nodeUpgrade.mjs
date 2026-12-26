@@ -367,6 +367,9 @@ export function nodeComposeArgs(project, nodeRoot, ...args) {
   ]
 }
 
+/** Recreate the node cell services in dependency order for both upgrade and
+ * rollback. Services sharing `of-host`'s network namespace are forced after
+ * `of-host` so they join the replacement host container's namespace. */
 export async function recreateNodeServices({
   project,
   nodeRoot,

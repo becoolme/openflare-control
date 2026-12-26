@@ -80,8 +80,8 @@ entries for all five node images (`openflare-host`, `openflare-provider`,
 every pulled image's digest against that evidence. A missing entry, tampered or unsigned evidence,
 or a digest mismatch fails the op before any rollout. It then recreates
 `of-sql`, `of-host`, `of-provider` and `cell-controller` in that order with
-`docker compose up -d --wait --no-deps`, force-recreating `of-provider` and
-`cell-controller` after of-host is replaced so both rejoin its new network
+`docker compose up -d --wait --no-deps`, always force-recreating `of-provider`
+and `cell-controller` after of-host so they join its current network
 namespace, waits for `/readyz/converged`, and
 reports the result through the op ACK (`DONE` with the new `trainVersion`, or
 `FAILED` with the failing step). On any failure after it changed the release
