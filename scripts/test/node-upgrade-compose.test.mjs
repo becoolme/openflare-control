@@ -168,7 +168,11 @@ async function assertHostBindings(project, root) {
     { timeoutMs: 30_000 }
   )
   assert.equal(controllerResponse.stdout, 'controller')
-  return host
+  // Identify the replacement by container id. A network namespace inode is
+  // not a stable identity: once the old namespace has no members left (the
+  // updater stops the dependents before recreating of-host), the kernel may
+  // hand the same inode number to the replacement namespace.
+  return hostId
 }
 
 test(
