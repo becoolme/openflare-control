@@ -1142,7 +1142,9 @@ target cell.
 `GET .../transferability` accepts an optional `target`. Without it, only
 target-independent blockers are returned so the console and API clients can
 answer "can this Worker move at all?". Target blockers are `TARGET_NOT_ACTIVE`
-(missing or not ACTIVE), `TARGET_CAPABILITY_MISSING` (using the same required
+(missing or not ACTIVE), `TARGET_VERSION_SKEW` (using the same release-train
+gate as Worker creation, so a cell without a reported `trainVersion` stays
+allowed), `TARGET_CAPABILITY_MISSING` (using the same required
 cell capabilities as version creation, including `cron`, `assets`, `jsonBindings`,
 `versionTrafficSplits` and container capabilities), `NAME_TAKEN`, and
 `TARGET_SAME_CELL`. Resource blockers include `KV_CELL_LOCAL`,
@@ -1180,9 +1182,11 @@ Cutover is **make-before-break**:
    ownership moves at step 3. The source keeps serving traffic and crons.
 2. The target cell acknowledges that publication as `APPLIED` (`TARGET_APPLIED`);
    if it rejects, the publication expires, or the Worker is no longer
-   transferable, the move ends `FAILED` with `reason` and routing never leaves
-   the source. The same transaction publishes a target cleanup revision (cause
-   `WORKER_MOVE_ABORT:{moveId}`) that drops the overlap replica from the target.
+   transferable (including when the target's version moves outside the
+   release-train window during the move), the move ends `FAILED` with `reason`
+   and routing never leaves the source. The same transaction publishes a target
+   cleanup revision (cause `WORKER_MOVE_ABORT:{moveId}`) that drops the overlap
+   replica from the target, reconciling any publication already sent.
 3. `DONE`: the plane atomically moves `plane_workers.cluster_id` (which also
    updates the edge route index, placement history and Worker tokens/deploy
    hooks), publishes source removal, and publishes a target revision with

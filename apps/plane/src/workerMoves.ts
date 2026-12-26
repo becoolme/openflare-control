@@ -23,7 +23,6 @@ import {
   type OfCapabilityNeeds,
   type OfCellCapabilities,
   type OfCellCapabilityKey,
-  type OfStorePublicationDetail,
   type OfStoreVersion,
   type SnapshotSigningContext,
 } from 'openflare-control'
@@ -31,9 +30,17 @@ import { quotaNeeds } from './workerLimits.js'
 import { createPlaneCellTx } from './planeCellTx.js'
 import { logPlaneEvent } from './observability.js'
 import { publishCellInTransaction } from './publish.js'
-import { mapPublication, type Row } from './storeRows.js'
+import { type Row } from './storeRows.js'
 import { doClassTransferability } from './workerMoveDoClasses.js'
 import { workerMoveD1Context } from './workerMoveD1.js'
+import { evaluateCellVersionGate } from './cellVersionGate.js'
+import {
+  latestPublicationForCell,
+  markPublicationExpired,
+  publicationByRevision,
+  publicationExpired,
+  publicationFailureReason,
+} from './workerMovePublications.js'
 
 type Queryable = Pool | PoolClient
 
@@ -745,6 +752,13 @@ export async function computeWorkerTransferability(
       }
       if (targetCell && targetStatus === 'ACTIVE') {
         const caps = (targetCell.capabilities as OfCellCapabilities | null) ?? null
+        const versionGate = evaluateCellVersionGate(caps)
+        if (!versionGate.allowed) {
+          addBlocker(
+            'TARGET_VERSION_SKEW',
+            versionGate.reason ?? `Target cell ${targetCellId} is outside the version-skew window`
+          )
+        }
         const sortedRequired = [...requiredCapabilitiesForMove].sort() as OfCellCapabilityKey[]
         for (const capability of missingCapabilities(sortedRequired, caps)) {
           addBlocker(
@@ -936,75 +950,6 @@ export async function startWorkerMove(
   }
 }
 
-async function publicationByRevision(
-  db: Queryable,
-  cellId: string,
-  revision: number
-): Promise<OfStorePublicationDetail | null> {
-  const [row] = await queryRows(
-    db,
-    'select * from plane_publications where cell_id=$1 and revision=$2',
-    [cellId, revision]
-  )
-  return row ? mapPublication(row) : null
-}
-
-async function latestPublicationForCell(
-  db: Queryable,
-  cellId: string
-): Promise<OfStorePublicationDetail | null> {
-  const [row] = await queryRows(
-    db,
-    'select * from plane_publications where cell_id=$1 order by revision desc limit 1',
-    [cellId]
-  )
-  return row ? mapPublication(row) : null
-}
-
-function publicationExpired(publication: OfStorePublicationDetail, now: Date): boolean {
-  return (
-    ['PENDING', 'ACKED', 'PARTIAL'].includes(publication.ackStatus) &&
-    publication.expiresAt.getTime() <= now.getTime()
-  )
-}
-
-function publicationFailureReason(
-  publication: OfStorePublicationDetail,
-  cellId: string,
-  now: Date
-): string | null {
-  const reasonSuffix = publication.ackReason ? `: ${publication.ackReason}` : ''
-  if (publication.ackStatus === 'REJECTED') {
-    return (
-      `Target cell ${cellId} rejected publication revision ${publication.revision}` + reasonSuffix
-    )
-  }
-  if (publication.ackStatus === 'EXPIRED' || publicationExpired(publication, now)) {
-    return (
-      `Target cell ${cellId} publication revision ${publication.revision} expired before ` +
-      'the cell acknowledged it'
-    )
-  }
-  return null
-}
-
-async function markPublicationExpired(
-  client: PoolClient,
-  publication: OfStorePublicationDetail
-): Promise<void> {
-  if (publication.ackStatus !== 'PENDING') return
-  await client.query(
-    `update plane_publications
-        set ack_status='EXPIRED', ack_reason=$3
-      where cell_id=$1 and revision=$2 and ack_status='PENDING'`,
-    [
-      publication.cellId,
-      publication.revision,
-      'worker move target publication expired before the cell acknowledged this revision',
-    ]
-  )
-}
-
 /**
  * Fail an active move and, in the same transaction, publish a cleanup revision
  * to the target cell. While the move was active the target projection carried
@@ -1130,6 +1075,17 @@ async function reconcilePendingStep(
         context,
         signing,
         `Target cell ${move.targetCellId} no longer exists`
+      )
+    }
+    const versionGate = evaluateCellVersionGate(
+      (targetCell.capabilities as OfCellCapabilities | null) ?? null
+    )
+    if (!versionGate.allowed) {
+      return markMoveFailed(
+        client,
+        context,
+        signing,
+        `Worker is no longer transferable: TARGET_VERSION_SKEW`
       )
     }
 

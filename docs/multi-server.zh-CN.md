@@ -152,7 +152,8 @@ all-in-one 只是把所有角色恰好放在了同一台机器上。以下机制
    `QUEUE_CELL_LOCAL`、`DO_CELL_LOCAL`、`CONTAINER_CELL_LOCAL`、
    `VOLUME_CELL_LOCAL`、`SERVICE_CELL_LOCAL`、`WORKFLOW_CELL_LOCAL`、
    `GIT_BINDING_CELL_LOCAL`（Git 仓库绑定或 Git 部署记录）、`PREVIEW_CELL_LOCAL`（进行中的预览）、
-   `TARGET_NOT_ACTIVE`、`TARGET_CAPABILITY_MISSING`、`NAME_TAKEN`。有 blocker 的
+   `TARGET_NOT_ACTIVE`、`TARGET_VERSION_SKEW`（与新建 worker 使用同一版本偏差判定）、
+   `TARGET_CAPABILITY_MISSING`、`NAME_TAKEN`。有 blocker 的
    worker 需要先移除对应绑定或按业务重建。
 3. 先 dry-run 看计划发布：`POST .../workers/$NAME/move` body
    `{"targetCellId":"$CELL_B","dryRun":true}`，返回 `report` 与
