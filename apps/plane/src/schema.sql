@@ -5011,6 +5011,7 @@ begin
   if not exists (
     select 1 from pg_constraint
      where conname = 'plane_git_commit_statuses_claim_id_check'
+       and conrelid = 'plane_git_commit_statuses'::regclass
   ) then
     alter table plane_git_commit_statuses
       add constraint plane_git_commit_statuses_claim_id_check

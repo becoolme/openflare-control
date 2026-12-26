@@ -712,7 +712,7 @@ export async function sweepGitCommitStatusOutbox(db: Queryable): Promise<CommitS
   )
   const expired = await db.query(
     `update plane_git_commit_statuses
-        set status = 'failed', updated_at = now(),
+        set status = 'failed', claim_id = null, updated_at = now(),
             last_error = 'expired: not delivered within ${sqlFragment(COMMIT_STATUS_DELIVERY_DEADLINE_HOURS)}h'
                          || coalesce(' (last error: ' || last_error || ')', '')
       where status = 'pending'
