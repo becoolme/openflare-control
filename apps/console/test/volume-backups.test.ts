@@ -1471,10 +1471,13 @@ describe('container volumes page', () => {
       readOnly: false,
     }))
     api.mockImplementation(async (path: string) => {
-      if (path.startsWith('/api/v1/backups/volumes?volumeIds=')) return listing([])
+      if (path === '/api/v1/backups/volumes?volumeIds=vol_200')
+        return listing([volume({ volumeId: 'vol_200', name: 'v200', policy })])
+      if (path.startsWith('/api/v1/backups/volumes?volumeIds='))
+        return listing([volume({ volumeId: 'vol_000', name: 'v0', policy })])
       return { volumes: manyVolumes }
     })
-    mountIt(VolumesPage)
+    const w = mountIt(VolumesPage)
     await flushPromises()
 
     const lookups = api.mock.calls
@@ -1488,5 +1491,9 @@ describe('container volumes page', () => {
         .join(',')}`
     )
     expect(lookups[1]).toBe('/api/v1/backups/volumes?volumeIds=vol_200')
+    const rows = w.findAll('tr[data-volume]')
+    expect(rows).toHaveLength(201)
+    expect(rows[0]!.get('[data-backup-policy]').text()).toContain('every 6h')
+    expect(rows[200]!.get('[data-backup-policy]').text()).toContain('every 6h')
   })
 })

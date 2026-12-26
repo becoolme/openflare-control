@@ -134,7 +134,7 @@ maybe('volume backup inventory cap e2e', () => {
       volumes: [{ name: 'data', mountPath: '/var/lib/data', readOnly: false }],
     })
     // The fillers sort before both base containers. With 1,998 of them, a
-    // volume sharing vol_pg's full sort key can be placed on either side of
+    // volume sharing vol_vbipg's full sort key can be placed on either side of
     // the 2,000-row cap.
     await pool.query(
       `insert into plane_containers (container_id, team_id, cluster_id, environment_id, name, active_deployment_id)
@@ -150,27 +150,31 @@ maybe('volume backup inventory cap e2e', () => {
     )
     await pool.query(
       `insert into plane_container_volumes (volume_id, container_id, team_id, cluster_id, name, size_gb)
-       select 'vol_c' || lpad(n::text, 6, '0'), 'vbicap' || n, $1, $2, 'data', 1
+       select 'vol_vbic' || lpad(n::text, 6, '0'), 'vbicap' || n, $1, $2, 'data', 1
          from generate_series(1, $3) n`,
       [TEAM, CELL, FILLER_COUNT]
     )
-    await seedVolume({ containerId: 'vbi_ctr_app', volumeId: 'vol_app', containerName: 'ctr-app' })
-    await seedVolume({ containerId: 'vbi_ctr_pg', volumeId: 'vol_pg', containerName: 'ctr-pg' })
+    await seedVolume({
+      containerId: 'vbi_ctr_app',
+      volumeId: 'vol_vbiapp',
+      containerName: 'ctr-app',
+    })
+    await seedVolume({ containerId: 'vbi_ctr_pg', volumeId: 'vol_vbipg', containerName: 'ctr-pg' })
     await pool.query(
       `insert into plane_volume_backups
          (id, volume_id, team_id, cluster_id, container_id, volume_name, container_name,
           kind, status, destination_id, object_key, sha256, bytes, finished_at)
        values
-         ('vbk_cappg','vol_pg',$1,$2,'vbi_ctr_pg','data','ctr-pg','manual','DONE','dest1','volumes/vbk_cappg.tar.zst.age',$3,1,now()),
-         ('vbk_capgone','vol_capgone',$1,$2,'vbi_ctr_gone','data','ctr-gone','manual','DONE','dest1','volumes/vbk_capgone.tar.zst.age',$3,1,now())`,
+         ('vbk_vbicappg','vol_vbipg',$1,$2,'vbi_ctr_pg','data','ctr-pg','manual','DONE','dest1','volumes/vbk_vbicappg.tar.zst.age',$3,1,now()),
+         ('vbk_vbigone','vol_vbigone',$1,$2,'vbi_ctr_gone','data','ctr-gone','manual','DONE','dest1','volumes/vbk_vbigone.tar.zst.age',$3,1,now())`,
       [TEAM, CELL, SHA]
     )
     try {
-      // Same sort key as vol_pg, but a greater volume id: vol_pg is the last
+      // Same sort key as vol_vbipg, but a greater volume id: vol_vbipg is the last
       // row inside the cap and this live tie is the first row outside it.
       await seedVolume({
         containerId: 'vbi_ctr_tie_after',
-        volumeId: 'vol_zz',
+        volumeId: 'vol_vbizz',
         containerName: 'ctr-pg',
         cell: OTHER_CELL,
         environmentId: 'vbi-env-cap',
@@ -178,29 +182,29 @@ maybe('volume backup inventory cap e2e', () => {
       const inside = await call('GET', '/api/v1/backups/volumes')
       expect(inside.status).toBe(200)
       expect(inside.body.data.truncated).toBe(true)
-      expect(inside.body.data.volumes.find((v: any) => v.volumeId === 'vol_pg')).toMatchObject({
+      expect(inside.body.data.volumes.find((v: any) => v.volumeId === 'vol_vbipg')).toMatchObject({
         deleted: false,
         purged: false,
         capability: true,
       })
-      expect(inside.body.data.volumes.some((v: any) => v.volumeId === 'vol_zz')).toBe(false)
-      const insideLookup = await call('GET', '/api/v1/backups/volumes?volumeIds=vol_zz')
+      expect(inside.body.data.volumes.some((v: any) => v.volumeId === 'vol_vbizz')).toBe(false)
+      const insideLookup = await call('GET', '/api/v1/backups/volumes?volumeIds=vol_vbizz')
       expect(insideLookup.status).toBe(200)
       expect(insideLookup.body.data.volumes).toHaveLength(1)
       expect(insideLookup.body.data.volumes[0]).toMatchObject({
-        volumeId: 'vol_zz',
+        volumeId: 'vol_vbizz',
         deleted: false,
         purged: false,
         sizeGb: 1,
       })
 
       // Same sort key, but a smaller volume id: the tie now takes the last
-      // in-cap slot and vol_pg itself falls outside it. It must be absent
+      // in-cap slot and vol_vbipg itself falls outside it. It must be absent
       // from the capped inventory rather than reclassified as a dead archive.
       await pool.query(`delete from plane_containers where container_id='vbi_ctr_tie_after'`)
       await seedVolume({
         containerId: 'vbi_ctr_tie_before',
-        volumeId: 'vol_aa',
+        volumeId: 'vol_vbiaa',
         containerName: 'ctr-pg',
         cell: OTHER_CELL,
         environmentId: 'vbi-env-cap',
@@ -208,39 +212,39 @@ maybe('volume backup inventory cap e2e', () => {
       const outside = await call('GET', '/api/v1/backups/volumes')
       expect(outside.status).toBe(200)
       expect(outside.body.data.truncated).toBe(true)
-      expect(outside.body.data.volumes.some((v: any) => v.volumeId === 'vol_pg')).toBe(false)
-      expect(outside.body.data.volumes.find((v: any) => v.volumeId === 'vol_aa')).toMatchObject({
+      expect(outside.body.data.volumes.some((v: any) => v.volumeId === 'vol_vbipg')).toBe(false)
+      expect(outside.body.data.volumes.find((v: any) => v.volumeId === 'vol_vbiaa')).toMatchObject({
         deleted: false,
         purged: false,
       })
 
       const lookup = await call(
         'GET',
-        '/api/v1/backups/volumes?volumeIds=vol_pg,vol_capgone,vol_missing'
+        '/api/v1/backups/volumes?volumeIds=vol_vbipg,vol_vbigone,vol_vbimissing'
       )
       expect(lookup.status).toBe(200)
       expect(lookup.body.data.truncated).toBe(false)
       const byId = new Map<string, any>(
         lookup.body.data.volumes.map((v: any) => [String(v.volumeId), v] as const)
       )
-      expect(byId.get('vol_pg')).toMatchObject({
+      expect(byId.get('vol_vbipg')).toMatchObject({
         deleted: false,
         purged: false,
         capability: true,
         sizeGb: 1,
       })
-      expect(byId.get('vol_pg').lastSuccessAt).toBeTruthy()
+      expect(byId.get('vol_vbipg').lastSuccessAt).toBeTruthy()
       // A genuinely hard-deleted volume remains an orphan archive, including
       // in an exact lookup; a volume that never existed is simply absent.
-      expect(byId.get('vol_capgone')).toMatchObject({
+      expect(byId.get('vol_vbigone')).toMatchObject({
         deleted: true,
         purged: true,
         capability: false,
         sizeGb: 0,
       })
-      expect(byId.has('vol_missing')).toBe(false)
+      expect(byId.has('vol_vbimissing')).toBe(false)
 
-      expect((await call('GET', '/api/v1/backups/volumes?volumeIds=vol_pg,bad_id')).status).toBe(
+      expect((await call('GET', '/api/v1/backups/volumes?volumeIds=vol_vbipg,bad_id')).status).toBe(
         400
       )
       expect((await call('GET', '/api/v1/backups/volumes?volumeIds=')).status).toBe(400)
@@ -258,7 +262,9 @@ maybe('volume backup inventory cap e2e', () => {
         (await call('GET', `/api/v1/backups/volumes?volumeIds=${lookupIdList.join(',')}`)).status
       ).toBe(400)
     } finally {
-      await pool.query(`delete from plane_volume_backups where id in ('vbk_cappg','vbk_capgone')`)
+      await pool.query(
+        `delete from plane_volume_backups where id in ('vbk_vbicappg','vbk_vbigone')`
+      )
       await pool.query(`delete from plane_containers where team_id=$1`, [TEAM])
     }
   })
