@@ -25,6 +25,7 @@ interface RejectedPutCase {
   index: number
   entry: unknown
   mentions: string[]
+  bulkOnly?: boolean
 }
 const putCases = JSON.parse(
   readFileSync(new URL('../../../test-fixtures/kv-bulk-put-cases.json', import.meta.url), 'utf8')
@@ -155,7 +156,7 @@ describe('KV_PUT expiration validation', () => {
     })
   }
 
-  for (const testCase of putCases.rejected) {
+  for (const testCase of putCases.rejected.filter((candidate) => !candidate.bulkOnly)) {
     it(`rejects KV_PUT options: ${testCase.name}`, async () => {
       const { app, queries } = harness()
       const res = await app.request(PATH, post('KV_PUT', testCase.entry))

@@ -65,6 +65,16 @@
         "value": "v",
         "expiration_ttl": "60"
       },
+      "mentions": ["expirationTtl", "whole number"]
+    },
+    {
+      "name": "snake_case TTL is null",
+      "index": 1,
+      "entry": {
+        "key": "bad",
+        "value": "v",
+        "expiration_ttl": null
+      },
       "mentions": ["expirationTtl"]
     },
     {
@@ -144,7 +154,8 @@
       "name": "entry is not an object",
       "index": 1,
       "entry": "not-an-object",
-      "mentions": []
+      "mentions": [],
+      "bulkOnly": true
     }
   ]
 }

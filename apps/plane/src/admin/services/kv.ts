@@ -94,16 +94,17 @@ function kvPutEntry(input: unknown, label = 'entry'): Record<string, unknown> {
     normalized.expirationTtl = normalized.expiration_ttl
     delete normalized.expiration_ttl
   }
-  const parsed = kvPutEntryInput.safeParse(normalized)
-  if (!parsed.success) {
-    throw new OfControlError(400, `${label}: ${validationIssueDetail(parsed.error.issues[0])}`)
-  }
-  const entry = parsed.data
-  if (entry.expiration !== undefined && entry.expirationTtl !== undefined) {
+  const rawExpiration = normalized.expiration
+  const rawExpirationTtl = normalized.expirationTtl
+  if (rawExpiration !== undefined && rawExpirationTtl !== undefined) {
     throw new OfControlError(400, `${label}: choose expiration or expirationTtl, not both`)
   }
-  if (entry.expirationTtl !== undefined) {
-    if (!Number.isSafeInteger(entry.expirationTtl) || entry.expirationTtl < 60) {
+  if (rawExpirationTtl !== undefined) {
+    if (
+      typeof rawExpirationTtl !== 'number' ||
+      !Number.isSafeInteger(rawExpirationTtl) ||
+      rawExpirationTtl < 60
+    ) {
       throw new OfControlError(
         400,
         `${label}: expirationTtl must be a whole number of seconds, at least 60`
@@ -112,11 +113,12 @@ function kvPutEntry(input: unknown, label = 'entry'): Record<string, unknown> {
   }
   // The cell also enforces this floor when the op executes; rejecting here
   // gives the caller a synchronous 400 instead of a dead queued op.
-  if (entry.expiration !== undefined) {
+  if (rawExpiration !== undefined) {
     if (
-      !Number.isSafeInteger(entry.expiration) ||
-      entry.expiration <= 0 ||
-      entry.expiration < Math.ceil((Date.now() + 60_000) / 1000)
+      typeof rawExpiration !== 'number' ||
+      !Number.isSafeInteger(rawExpiration) ||
+      rawExpiration <= 0 ||
+      rawExpiration < Math.ceil((Date.now() + 60_000) / 1000)
     ) {
       throw new OfControlError(
         400,
@@ -124,7 +126,11 @@ function kvPutEntry(input: unknown, label = 'entry'): Record<string, unknown> {
       )
     }
   }
-  const { value, ...options } = entry
+  const parsed = kvPutEntryInput.safeParse(normalized)
+  if (!parsed.success) {
+    throw new OfControlError(400, `${label}: ${validationIssueDetail(parsed.error.issues[0])}`)
+  }
+  const { value, ...options } = parsed.data
   return { ...options, valueBase64: Buffer.from(value, 'utf8').toString('base64') }
 }
 
