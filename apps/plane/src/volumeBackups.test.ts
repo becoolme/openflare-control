@@ -322,6 +322,17 @@ describe('volumeBackupRecoveryPoint', () => {
     expect(recovery).toMatchObject({ basis: 'legacy-bound', uncertain: true })
     expect(recovery?.at.toISOString()).toBe('2026-01-01T00:00:00.000Z')
   })
+  it('ignores capture evidence that finishes after the observed completion', () => {
+    const recovery = volumeBackupRecoveryPoint({
+      ...base,
+      capture_started_at: '2026-01-01T02:30:00.000Z',
+      capture_finished_at: '2026-01-01T03:30:00.000Z',
+      capture_consistency: 'offline',
+      capture_reported: true,
+    })
+    expect(recovery).toMatchObject({ basis: 'legacy-bound', uncertain: true })
+    expect(recovery?.at.toISOString()).toBe('2026-01-01T00:00:00.000Z')
+  })
 })
 
 describe('verifyCompletedObject', () => {
