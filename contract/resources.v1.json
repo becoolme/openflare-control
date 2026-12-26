@@ -1382,6 +1382,7 @@
       "runtime.ack.containerMigrationPrepare": ["cells", "containers"],
       "runtime.ack.d1Takeover": ["cells", "d1"],
       "runtime.ack.doFailoverFence": ["cells", "durable-objects"],
+      "runtime.ack.placementGeneration": ["cells", "workers"],
       "runtime.cellOp.containerMigrationPrepare.errorCodes": ["cells", "containers"],
       "runtime.cellReport.queueMessageRetention": ["cells", "queues"]
     }

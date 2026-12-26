@@ -37,6 +37,7 @@
   "kv",
   "mtlsCertificates",
   "observability",
+  "placementGeneration",
   "queue",
   "queueDeliveryDelay",
   "queueHttpDlq",

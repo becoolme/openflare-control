@@ -1271,6 +1271,11 @@
         },
         {
           "repo": "runtime",
+          "id": "runtime.ack.placementGeneration",
+          "source": "contract/definitions/runtime-ack-placement-generation-capability.v1.json"
+        },
+        {
+          "repo": "runtime",
           "id": "runtime.ack.queueMessageRetention",
           "source": "contract/definitions/runtime-ack-queue-retention-capability.v1.json"
         },
@@ -12506,6 +12511,11 @@
           "repo": "control",
           "id": "worker-version-previews",
           "source": "contract/definitions/worker-version-previews.v1.json"
+        },
+        {
+          "repo": "runtime",
+          "id": "runtime.ack.placementGeneration",
+          "source": "contract/definitions/runtime-ack-placement-generation-capability.v1.json"
         },
         {
           "repo": "runtime",
