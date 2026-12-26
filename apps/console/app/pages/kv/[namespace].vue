@@ -503,6 +503,23 @@ const bulkDeleteCount = ref(0)
 /** The exact distinct keys previewed at arm time; the confirmed submit
  *  executes this snapshot, never a re-parse of possibly-changed text. */
 const bulkDeleteKeys = ref<string[]>([])
+/** True while a replacement file's text is being read; submit/preview stays
+ *  off until the read settles so it cannot arm against the previous text. */
+const bulkReading = ref(false)
+/** Invalidates in-flight file reads on another selection, close or scope change. */
+let bulkReadSeq = 0
+function clearBulkConfirmation() {
+  confirmBulkDelete.value = false
+  bulkDeleteCount.value = 0
+  bulkDeleteKeys.value = []
+}
+function cancelBulkRead() {
+  bulkReadSeq++
+  bulkReading.value = false
+}
+// Every content change, including a programmatic file replacement, invalidates
+// a preview/confirmation that was armed against the previous text.
+watch(bulkText, clearBulkConfirmation, { flush: 'sync' })
 const kvEditorDirty = computed(() => {
   const baseline = editorBaseline.value
   if (!editorOpen.value || !baseline) return false
@@ -519,30 +536,48 @@ const kvBulkDirty = computed(() => bulkMode.value !== null && bulkText.value !==
 useDirtyGuard(computed(() => kvEditorDirty.value || kvBulkDirty.value))
 function closeBulk() {
   if (bulkAction.pending.value) return
+  cancelBulkRead()
   bulkMode.value = null
-  confirmBulkDelete.value = false
-  bulkDeleteKeys.value = []
+  clearBulkConfirmation()
 }
 function openBulk(mode: 'write' | 'delete') {
+  cancelBulkRead()
   bulkText.value = ''
   bulkError.value = ''
-  confirmBulkDelete.value = false
-  bulkDeleteCount.value = 0
-  bulkDeleteKeys.value = []
+  clearBulkConfirmation()
   bulkMode.value = mode
+}
+function onBulkTextInput() {
+  // Manual editing supersedes a pending replacement file read.
+  cancelBulkRead()
+  clearBulkConfirmation()
 }
 async function chooseBulkFile(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
   if (!file) return
-  // Disarm before the async read so Confirm cannot fire on the old text.
-  confirmBulkDelete.value = false
-  bulkDeleteKeys.value = []
-  bulkText.value = await file.text()
+  const seq = ++bulkReadSeq
+  // Disarm before the async read and hold submit/preview until it settles.
+  clearBulkConfirmation()
+  bulkReading.value = true
   bulkError.value = ''
+  let text: string
+  try {
+    text = await file.text()
+  } catch {
+    if (seq !== bulkReadSeq) return
+    bulkReading.value = false
+    clearBulkConfirmation()
+    bulkError.value = t('kvDetail.error.bulkFileRead')
+    return
+  }
+  if (seq !== bulkReadSeq) return
+  bulkReading.value = false
+  bulkText.value = text
 }
 async function submitBulk() {
+  if (bulkReading.value) return
   bulkError.value = ''
   let items: unknown
   try {
@@ -594,16 +629,16 @@ async function submitBulk() {
   if (op.status === 'DONE') {
     const result = op.result as { stored?: number; deleted?: number }
     toasts.ok(write ? keyCount(result.stored ?? items.length, 'written') : keyCount(result.deleted ?? 0, 'deleted'))
+    cancelBulkRead()
     bulkMode.value = null
     bulkText.value = ''
-    confirmBulkDelete.value = false
-    bulkDeleteKeys.value = []
+    clearBulkConfirmation()
     if (write) await loadKeys()
     else removeLocally(deleteKeys ?? [])
   } else if (op.status === 'PENDING') {
+    cancelBulkRead()
     bulkMode.value = null
-    confirmBulkDelete.value = false
-    bulkDeleteKeys.value = []
+    clearBulkConfirmation()
   }
   else bulkError.value = op.error ?? t('kvDetail.batchStatus', { status: op.status.toLowerCase() })
 }
@@ -679,9 +714,9 @@ watch([activeCell, nsId], () => {
   recentOps.value = []
   if (opsOpen.value) void loadOps()
   editorOpen.value = false
+  cancelBulkRead()
   bulkMode.value = null
-  confirmBulkDelete.value = false
-  bulkDeleteKeys.value = []
+  clearBulkConfirmation()
   confirmKey.value = null
   confirmSelected.value = false
   confirmNsDelete.value = false
@@ -862,11 +897,11 @@ watch(
       <template #title>{{ bulkMode === 'write' ? t('kvDetail.bulk.writeTitle') : t('kvDetail.bulk.deleteTitle') }}</template>
       <form class="dlg-body" @submit.prevent="submitBulk">
         <label>{{ bulkMode === 'write' ? t('kvDetail.bulk.entriesJson') : t('kvDetail.bulk.keysToDeleteJson') }}
-          <textarea v-model="bulkText" class="inp mono" rows="8" required :placeholder="bulkMode === 'write' ? '[{&quot;key&quot;:&quot;name&quot;,&quot;value&quot;:&quot;text&quot;}]' : '[&quot;name&quot;]'" @input="confirmBulkDelete = false" />
+          <textarea v-model="bulkText" class="inp mono" rows="8" required :disabled="bulkReading" :placeholder="bulkMode === 'write' ? '[{&quot;key&quot;:&quot;name&quot;,&quot;value&quot;:&quot;text&quot;}]' : '[&quot;name&quot;]'" @input="onBulkTextInput" />
         </label>
         <div style="display: flex; gap: 8px; align-items: center">
           <input ref="bulkFile" type="file" accept=".json,application/json" hidden @change="chooseBulkFile" />
-          <UiButton variant="secondary" type="button" size="sm" @click="bulkFile?.click()">{{ t('kvDetail.bulk.loadFile') }}</UiButton>
+          <UiButton variant="secondary" type="button" size="sm" :disabled="bulkAction.pending.value" @click="bulkFile?.click()">{{ t('kvDetail.bulk.loadFile') }}</UiButton>
           <span class="dlg-hint">{{ t('kvDetail.bulk.limit', { count: BULK_LIMIT }) }}</span>
         </div>
         <p v-if="bulkError" style="color: var(--err); font-size: 12.5px; margin: 0">{{ bulkError }}</p>
@@ -881,11 +916,11 @@ watch(
         <div class="dlg-acts">
           <template v-if="confirmBulkDelete && bulkMode === 'delete'">
             <UiButton variant="secondary" type="button" :disabled="bulkAction.pending.value" @click="confirmBulkDelete = false">{{ t('common.back') }}</UiButton>
-            <UiButton type="submit" variant="danger" :disabled="bulkAction.pending.value">{{ t('kvDetail.bulk.confirmDelete') }}</UiButton>
+            <UiButton type="submit" variant="danger" :disabled="bulkAction.pending.value || bulkReading">{{ t('kvDetail.bulk.confirmDelete') }}</UiButton>
           </template>
           <template v-else>
             <UiButton variant="secondary" type="button" :disabled="bulkAction.pending.value" @click="closeBulk">{{ t('common.cancel') }}</UiButton>
-            <UiButton type="submit" variant="primary" :disabled="bulkAction.pending.value">{{ bulkMode === 'write' ? t('kvDetail.bulk.writeTitle') : t('kvDetail.bulk.deleteTitle') }}</UiButton>
+            <UiButton type="submit" variant="primary" :disabled="bulkAction.pending.value || bulkReading">{{ bulkMode === 'write' ? t('kvDetail.bulk.writeTitle') : t('kvDetail.bulk.deleteTitle') }}</UiButton>
           </template>
         </div>
       </form>

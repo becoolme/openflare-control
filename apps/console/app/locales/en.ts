@@ -5646,6 +5646,7 @@ export const en = {
     'Base64-encoded entries are not supported here; use UTF-8 text values.',
   'kvDetail.error.bulkKeyNames':
     'Keys to delete must be valid KV key names: non-empty strings up to 512 bytes, not "." or "..".',
+  'kvDetail.error.bulkFileRead': 'Could not read the selected file.',
   'kvDetail.keyWritten': 'key {key} written',
   'kvDetail.keyDeleted': 'key {key} deleted',
 
