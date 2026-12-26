@@ -27,6 +27,13 @@ import { fileURLToPath } from 'node:url'
 import { requireRuntimeRoot } from './contract-runtime-root.mjs'
 import { extractGitArchive } from './lib/git-archive.mjs'
 import {
+  STORAGE_LIST_CELL_TEST,
+  STORAGE_LIST_CELL_TEST_NAME,
+  STORAGE_LIST_FIXTURE,
+  storageListCellReplaySource,
+  validateStorageListFixture,
+} from './lib/storage-list-options-replay.mjs'
+import {
   addedKeys,
   expectedControlRejections,
   sameIssues,
@@ -405,6 +412,103 @@ requireOk(
   ])
 )
 
+// Shared KV_LIST / R2_LIST management corpus: the production plane validators
+// and the pinned Cell executors replay the same request examples, so neither
+// side can accept or reject a request independently of the other.
+const storageListOptions = {
+  fixture: STORAGE_LIST_FIXTURE,
+  fixtureSha256: null,
+  cases: { kv: 0, r2: 0 },
+  management: { ok: false },
+  cell: { ok: false, revision: RUNTIME_REVISIONS.pinned },
+}
+const storageListFixtureFile = path.join(root, STORAGE_LIST_FIXTURE)
+if (!existsSync(storageListFixtureFile)) {
+  failures.push(`missing shared storage list fixture: ${STORAGE_LIST_FIXTURE}`)
+} else {
+  const rawFixture = readFileSync(storageListFixtureFile, 'utf8')
+  storageListOptions.fixtureSha256 = sha(rawFixture)
+  let storageFixture = null
+  try {
+    storageFixture = JSON.parse(rawFixture)
+  } catch (error) {
+    failures.push(`shared storage list fixture is not valid JSON: ${error.message}`)
+  }
+  if (storageFixture) {
+    const problems = validateStorageListFixture(storageFixture)
+    for (const problem of problems) failures.push(`storage list fixture: ${problem}`)
+    storageListOptions.cases.kv = Array.isArray(storageFixture.kv) ? storageFixture.kv.length : 0
+    storageListOptions.cases.r2 = Array.isArray(storageFixture.r2) ? storageFixture.r2.length : 0
+    if (!problems.length) {
+      const managementResult = runCapture(
+        'typescript storage list options contract',
+        root,
+        'pnpm',
+        [
+          '--filter',
+          'openflare-plane',
+          'exec',
+          'vitest',
+          'run',
+          'src/admin/services/listLimits.test.ts',
+        ],
+        {},
+        180_000
+      )
+      requireOk(managementResult)
+      storageListOptions.management = { ok: managementResult.ok }
+
+      const pinnedRuntime = path.join(scratch, 'runtime/pinned')
+      const storageTestFile = path.join(
+        pinnedRuntime,
+        'cell-controller/tests',
+        STORAGE_LIST_CELL_TEST
+      )
+      if (existsSync(storageTestFile)) {
+        failures.push(
+          `pinned runtime storage list test path already exists: ${STORAGE_LIST_CELL_TEST}`
+        )
+      } else {
+        let cellResult
+        try {
+          mkdirSync(path.dirname(storageTestFile), { recursive: true })
+          writeFileSync(storageTestFile, storageListCellReplaySource())
+          cellResult = runCapture(
+            'rust storage list options cell executors',
+            pinnedRuntime,
+            'cargo',
+            [
+              'test',
+              '--locked',
+              '-p',
+              'cell-controller',
+              '--test',
+              STORAGE_LIST_CELL_TEST_NAME,
+              ...(process.env.OPENFLARE_CARGO_OFFLINE === '1' ? ['--offline'] : []),
+            ],
+            {
+              OPENFLARE_STORAGE_LIST_FIXTURE: storageListFixtureFile,
+              CARGO_NET_OFFLINE:
+                process.env.OPENFLARE_CARGO_OFFLINE === '1'
+                  ? 'true'
+                  : process.env.CARGO_NET_OFFLINE,
+              CARGO_TARGET_DIR: path.join(runtimeHarness, 'target'),
+            },
+            600_000
+          )
+        } finally {
+          rmSync(storageTestFile, { force: true })
+        }
+        requireOk(cellResult)
+        storageListOptions.cell = {
+          ok: cellResult.ok,
+          revision: RUNTIME_REVISIONS.pinned,
+        }
+      }
+    }
+  }
+}
+
 // Negative controls: each harness must reject deliberately invalid input.
 const negativeControls = []
 const badAck = path.join(scratch, 'bad-ack.json')
@@ -458,7 +562,7 @@ if (existsSync(goodDesired)) {
 }
 
 const report = {
-  schemaVersion: 2,
+  schemaVersion: 3,
   generatedAt: new Date().toISOString(),
   mechanism: 'D-versioned-cross-repo-fixture-and-byte-corpus',
   revisions: {
@@ -478,6 +582,7 @@ const report = {
   controlVersioned,
   runtimeVersioned,
   corpus,
+  storageListOptions,
   negativeControls,
   absent,
   results,
@@ -515,6 +620,9 @@ console.log(
       fixtureComparisons: comparisons.length,
       controlVersioned: controlVersioned.length,
       runtimeVersioned: runtimeVersioned.length,
+      storageListCases: storageListOptions.cases.kv + storageListOptions.cases.r2,
+      storageListManagementOk: storageListOptions.management.ok,
+      storageListCellOk: storageListOptions.cell.ok,
       negativeControls: negativeControls.length,
       absent: absent.length,
       failures,
