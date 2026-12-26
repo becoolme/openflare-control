@@ -20,7 +20,10 @@ const maybe = url ? describe : describe.skip
 const ADMIN = 'vbackup-inventory-admin-token-0123456789'
 const CELL = 'vbi-cell'
 const OTHER_CELL = 'vbi-other'
-const TEAM = 'vbiteam'
+// The capped inventory is global and ordered by team first. Earlier e2e files
+// in the same database leave live volumes behind, so this team must sort
+// before any of theirs or those rows take slots the cap arithmetic expects.
+const TEAM = '0000-vbiteam'
 const SHA = createHash('sha256').update(Buffer.alloc(10, 0x61)).digest('hex')
 const FILLER_COUNT = 1998
 
