@@ -1241,8 +1241,23 @@
         },
         {
           "repo": "runtime",
+          "id": "runtime.ack.containerMigrationPrepare",
+          "source": "contract/definitions/runtime-ack-container-migration-prepare-capability.v1.json"
+        },
+        {
+          "repo": "runtime",
+          "id": "runtime.ack.d1Takeover",
+          "source": "contract/definitions/runtime-ack-d1-takeover-capability.v1.json"
+        },
+        {
+          "repo": "runtime",
           "id": "runtime.ack.doExport",
           "source": "contract/definitions/runtime-ack-do-export-capability.v1.json"
+        },
+        {
+          "repo": "runtime",
+          "id": "runtime.ack.doFailoverFence",
+          "source": "contract/definitions/runtime-ack-do-failover-fence-capability.v1.json"
         },
         {
           "repo": "runtime",
@@ -1268,6 +1283,11 @@
           "repo": "runtime",
           "id": "runtime.ack.workflowsQueueAdmission",
           "source": "contract/definitions/runtime-ack-workflows-queue-admission-capability.v1.json"
+        },
+        {
+          "repo": "runtime",
+          "id": "runtime.cellOp.containerMigrationPrepare.errorCodes",
+          "source": "contract/definitions/runtime-cell-op-container-migration-prepare-error-codes.v1.json"
         },
         {
           "repo": "runtime",
@@ -2268,6 +2288,16 @@
           "repo": "control",
           "id": "tls-verification",
           "source": "contract/definitions/tls-verification.v1.json"
+        },
+        {
+          "repo": "runtime",
+          "id": "runtime.ack.containerMigrationPrepare",
+          "source": "contract/definitions/runtime-ack-container-migration-prepare-capability.v1.json"
+        },
+        {
+          "repo": "runtime",
+          "id": "runtime.cellOp.containerMigrationPrepare.errorCodes",
+          "source": "contract/definitions/runtime-cell-op-container-migration-prepare-error-codes.v1.json"
         }
       ],
       "bindingScenarios": [],
@@ -4123,6 +4153,11 @@
           "repo": "control",
           "id": "storage-lifecycle-typed",
           "source": "contract/definitions/storage-lifecycle-typed.v1.json"
+        },
+        {
+          "repo": "runtime",
+          "id": "runtime.ack.d1Takeover",
+          "source": "contract/definitions/runtime-ack-d1-takeover-capability.v1.json"
         }
       ],
       "bindingScenarios": [],
@@ -4636,6 +4671,11 @@
           "repo": "runtime",
           "id": "runtime.ack.doExport",
           "source": "contract/definitions/runtime-ack-do-export-capability.v1.json"
+        },
+        {
+          "repo": "runtime",
+          "id": "runtime.ack.doFailoverFence",
+          "source": "contract/definitions/runtime-ack-do-failover-fence-capability.v1.json"
         },
         {
           "repo": "runtime",

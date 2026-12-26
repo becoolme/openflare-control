@@ -159,20 +159,6 @@ export const OF_PENDING_RUNTIME_CAPABILITIES: readonly OfPendingRuntimeCapabilit
     issue: 'becoolme/openflare#583',
   },
   {
-    // `D1` writer takeover lands with the runtime takeover capability work
-    // (becoolme/openflare#1399); until a pin bump reports the bit the plane
-    // refuses D1 takeovers onto the cell.
-    name: 'd1Takeover',
-    issue: 'becoolme/openflare#1399',
-  },
-  {
-    // `DO_FAILOVER_FENCE` lands with the runtime placement-fence work
-    // (becoolme/openflare#1396); until a pin bump reports the bit the plane
-    // refuses Durable Object failovers onto the cell.
-    name: 'doFailoverFence',
-    issue: 'becoolme/openflare#1396',
-  },
-  {
     // `WorkerDesired.placementGeneration` exists in the pinned runtime but no
     // ACK bit advertises it yet (becoolme/openflare#1401). Older cells reject
     // the unknown field, so until a pin bump reports the bit the plane omits
@@ -187,25 +173,17 @@ export const OF_PENDING_RUNTIME_CAPABILITIES: readonly OfPendingRuntimeCapabilit
     name: 'nodeUpdater',
     issue: 'becoolme/openflare#2420',
   },
-  {
-    // `CONTAINER_MIGRATION_PREPARE` has no runtime handler yet
-    // (becoolme/openflare#1390). The plane refuses to create a cross-cell
-    // container migration whose target does not report this bit, so until a
-    // pin bump first reports it, migrations are refused up front instead of
-    // freezing the source container.
-    name: 'containerMigrationPrepare',
-    issue: 'becoolme/openflare#1390',
-  },
 ]
 
 /**
  * Runtime ACK capabilities that are real but not plain booleans in
  * `OF_CELL_CAPABILITY_KEYS`; the control plane reads them through a dedicated
- * accessor instead. `doPlacementStore` joins this list once the pinned
- * runtime reports it: the runtime-capability classification test fails on
- * that pin bump until it is added here.
+ * accessor instead (`storageDomain`, `doPlacementStore`, `d1Store` and
+ * `standaloneContainersPublicTcp`).
  */
 export const OF_NON_BOOLEAN_RUNTIME_CAPABILITIES: readonly string[] = [
+  'd1Store',
+  'doPlacementStore',
   'standaloneContainersPublicTcp',
   'storageDomain',
 ]

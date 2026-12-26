@@ -1379,6 +1379,10 @@
       "runtime.ack.doExport": ["cells", "durable-objects"],
       "runtime.ack.mtlsCertificates": ["cells", "mtls-certificates"],
       "runtime.ack.workflowsQueueAdmission": ["cells", "workflows"],
+      "runtime.ack.containerMigrationPrepare": ["cells", "containers"],
+      "runtime.ack.d1Takeover": ["cells", "d1"],
+      "runtime.ack.doFailoverFence": ["cells", "durable-objects"],
+      "runtime.cellOp.containerMigrationPrepare.errorCodes": ["cells", "containers"],
       "runtime.cellReport.queueMessageRetention": ["cells", "queues"]
     }
   }

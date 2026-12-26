@@ -22,6 +22,7 @@ test('VMRule carries the runtime alert groups', () => {
   assert.equal(rules.length, 11)
   assert.ok(rules.every((r) => r.alert && r.expr))
   assert.ok(rules.some((r) => r.alert === 'OpenflareAlarmWakeSlow'))
+  assert.ok(rules.some((r) => r.alert === 'OpenflareDoRestoreIntegrityDamaged'))
 })
 
 const openflare = process.env.OPENFLARE_DIR
