@@ -246,9 +246,9 @@ uninstall Docker or erase the node state root on the machine.
    [D1 takeover flow](management-api.md#d1-database-takeover-off-a-lost-cell).
    Takeover rebuilds from the newest committed object-store snapshot and
    segment tail, so acknowledged writes are kept; only in-flight
-   unacknowledged writes may be absent. A database with no shared `d1Store`
-   or a target without `d1Takeover` is refused rather than silently sent the
-   op.
+   unacknowledged writes may be absent. A database with no shared `d1Store`,
+   a target without `d1Takeover`, or an existing same-team database name on
+   the target is refused rather than silently sent the op.
    Live standalone containers must be deleted before the plane accepts the
    cell delete.
 
@@ -263,7 +263,8 @@ uninstall Docker or erase the node state root on the machine.
    ```
 
    The delete refuses `409 OF_CELL_NOT_EMPTY` while live standalone
-   containers remain. Once accepted it cannot be undone by recreating the
+   containers remain or an active D1 database takeover names the cell as its
+   source or target. Once accepted it cannot be undone by recreating the
    same cell id: the new cell starts with an empty catalog and a new token.
 
 4. Clean up the machine separately. The plane cannot reach back into the

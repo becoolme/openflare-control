@@ -24,6 +24,7 @@ import { OfControlError, type SnapshotSigningContext } from 'openflare-control'
 import { logPlaneEvent } from './observability.js'
 import { publishCellInTransaction } from './publish.js'
 import { createPlaneCellTx } from './planeCellTx.js'
+import { findD1DestinationConflict } from './d1Names.js'
 import type { Row } from './storeRows.js'
 
 type Queryable = Pool | PoolClient
@@ -67,6 +68,7 @@ export interface D1TakeoverView {
 interface D1TakeoverRow {
   takeoverId: string
   databaseId: string
+  databaseName: string
   teamId: string
   sourceCellId: string
   targetCellId: string
@@ -205,6 +207,7 @@ function parseRow(row: Row): D1TakeoverRow {
   return {
     takeoverId: String(row.takeover_id),
     databaseId: String(row.database_id),
+    databaseName: String(row.database_name),
     teamId: String(row.team_id),
     sourceCellId: String(row.source_cell_id),
     targetCellId: String(row.target_cell_id),
@@ -310,52 +313,336 @@ async function markFailed(
 
 /**
  * Bring a takeover's state in line with its op without consuming anything:
- * a delivered op reads RUNNING and an expired/failed op becomes FAILED.
+ * a delivered op reads RUNNING, an expired/failed op becomes FAILED, and a
+ * promotion whose publication was blocked by a late destination-name conflict
+ * is retried once the conflict is gone.
  */
 export async function reconcileD1Takeover(
   db: Queryable,
-  takeoverId: string
+  takeoverId: string,
+  signing?: SnapshotSigningContext | null
 ): Promise<D1TakeoverView | null> {
-  const row = await getRow(db, takeoverId)
-  if (!row) return null
+  const outcome = await reconcileD1TakeoverOutcome(db, takeoverId, signing)
+  return outcome.view
+}
+
+interface D1TakeoverReconcileOutcome {
+  view: D1TakeoverView | null
+  published: boolean
+}
+
+async function reconcileD1TakeoverOutcome(
+  db: Queryable,
+  takeoverId: string,
+  signing?: SnapshotSigningContext | null
+): Promise<D1TakeoverReconcileOutcome> {
+  let row = await getRow(db, takeoverId)
+  if (!row) return { view: null, published: false }
+  if (
+    (row.state === 'PENDING' || row.state === 'RUNNING') &&
+    (row.epoch === null) !== (row.lsn === null)
+  ) {
+    await markFailed(db, takeoverId, {
+      errorCode: 'D1_TAKEOVER_STALE_EPOCH',
+      errorMessage: 'stored takeover promotion result is incomplete',
+    })
+    row = (await getRow(db, takeoverId)) ?? row
+  }
   if (row.state === 'PENDING' || row.state === 'RUNNING') {
-    const { rows } = await db.query(
-      `select status, error, delivered_at,
-              (expires_at is not null and expires_at <= now()) as expired
-         from plane_d1_ops where id=$1`,
-      [row.opId]
-    )
-    const op = rows[0] as Row | undefined
-    if (!op) {
-      await markFailed(db, takeoverId, {
-        errorCode: 'D1_TAKEOVER_EXPIRED',
-        errorMessage: 'takeover operation no longer exists',
-      })
-    } else if (op.status === 'FAILED' || op.status === 'EXPIRED') {
-      await markFailed(
-        db,
-        takeoverId,
-        d1TakeoverFailure(op.status === 'EXPIRED' ? 'EXPIRED' : 'FAILED', op.error)
+    if (row.epoch === null || row.lsn === null) {
+      const { rows } = await db.query(
+        `select status, error, delivered_at,
+                (expires_at is not null and expires_at <= now()) as expired
+           from plane_d1_ops where id=$1`,
+        [row.opId]
       )
-    } else if (op.status === 'PENDING' && op.delivered_at == null && op.expired === true) {
-      await markFailed(db, takeoverId, {
-        errorCode: 'D1_TAKEOVER_EXPIRED',
-        errorMessage: 'takeover operation expired before the target cell received it',
-      })
-    } else if (op.status === 'PENDING' && op.delivered_at != null && row.state === 'PENDING') {
-      await db.query(
-        `update plane_d1_takeovers
-            set state='RUNNING', updated_at=now()
-          where takeover_id=$1 and state='PENDING'`,
-        [takeoverId]
-      )
+      const op = rows[0] as Row | undefined
+      if (!op) {
+        await markFailed(db, takeoverId, {
+          errorCode: 'D1_TAKEOVER_EXPIRED',
+          errorMessage: 'takeover operation no longer exists',
+        })
+      } else if (op.status === 'FAILED' || op.status === 'EXPIRED') {
+        await markFailed(
+          db,
+          takeoverId,
+          d1TakeoverFailure(op.status === 'EXPIRED' ? 'EXPIRED' : 'FAILED', op.error)
+        )
+      } else if (op.status === 'PENDING' && op.delivered_at == null && op.expired === true) {
+        await markFailed(db, takeoverId, {
+          errorCode: 'D1_TAKEOVER_EXPIRED',
+          errorMessage: 'takeover operation expired before the target cell received it',
+        })
+      } else if (op.status === 'PENDING' && op.delivered_at != null && row.state === 'PENDING') {
+        await db.query(
+          `update plane_d1_takeovers
+              set state='RUNNING', updated_at=now()
+            where takeover_id=$1 and state='PENDING'`,
+          [takeoverId]
+        )
+      }
+      row = (await getRow(db, takeoverId)) ?? row
+    }
+
+    // A valid DONE ack whose destination name conflicted keeps the promoted
+    // epoch/lsn on the active row. Retry the catalog move and publication once
+    // the conflict is removed, without requiring the target cell to resend the
+    // ack.
+    if (row.state !== 'DONE' && row.state !== 'FAILED' && row.epoch !== null && row.lsn !== null) {
+      const done = parseD1TakeoverDone(row.expectedEpoch, { epoch: row.epoch, lsn: row.lsn })
+      if (!done) {
+        await markFailed(db, takeoverId, {
+          errorCode: 'D1_TAKEOVER_STALE_EPOCH',
+          errorMessage: 'stored takeover promotion result is invalid',
+        })
+      } else if (signing) {
+        const published = await completeStoredD1TakeoverPromotion(db, row, signing)
+        return { view: await readViewRow(db, takeoverId), published }
+      }
     }
   }
+  const next = await getRow(db, takeoverId)
+  return { view: next ? mapView(next) : null, published: false }
+}
+
+async function readViewRow(db: Queryable, takeoverId: string): Promise<D1TakeoverView | null> {
   const next = await getRow(db, takeoverId)
   return next ? mapView(next) : null
 }
 
+async function completeStoredD1TakeoverPromotion(
+  db: Queryable,
+  row: D1TakeoverRow,
+  signing: SnapshotSigningContext
+): Promise<boolean> {
+  const connect = (db as { connect?: unknown }).connect
+  const complete = async (client: PoolClient): Promise<boolean> => {
+    const locked = await getRow(client, row.takeoverId, true)
+    if (
+      !locked ||
+      locked.state === 'DONE' ||
+      locked.state === 'FAILED' ||
+      locked.epoch === null ||
+      locked.lsn === null
+    ) {
+      return false
+    }
+    const stored = parseD1TakeoverDone(locked.expectedEpoch, {
+      epoch: locked.epoch,
+      lsn: locked.lsn,
+    })
+    if (!stored) return false
+    // Keep the preserved promotion until the target is ACTIVE again, the
+    // same rule the ack path applies.
+    if ((await d1TakeoverTargetStatus(client, locked.targetCellId)) !== 'ACTIVE') return false
+    const outcome = await applyD1TakeoverPromotion(client, locked, stored, signing)
+    return outcome.published
+  }
+  if (typeof connect === 'function') {
+    // Same lock order as the ack path: target cell row first, then the
+    // takeover row, database row and publication. Unlike a cell request, a
+    // status read or sweep must not resurrect a deleted target cell row, so
+    // fail the preserved promotion instead of using the cell-transaction
+    // bootstrap insert.
+    const client = await (db as Pool).connect()
+    try {
+      await client.query('begin')
+      const cell = await client.query('select 1 from plane_cells where cluster_id=$1 for update', [
+        row.targetCellId,
+      ])
+      let published = false
+      if ((cell.rowCount ?? 0) === 0) {
+        const locked = await getRow(client, row.takeoverId, true)
+        if (locked && locked.state !== 'DONE' && locked.state !== 'FAILED') {
+          await markFailed(
+            client,
+            row.takeoverId,
+            {
+              errorCode: 'D1_TAKEOVER_FAILED',
+              errorMessage: `target cell ${row.targetCellId} no longer exists`,
+            },
+            true
+          )
+        }
+      } else {
+        published = await complete(client)
+      }
+      await client.query('commit')
+      return published
+    } catch (error) {
+      await client.query('rollback').catch(() => undefined)
+      throw error
+    } finally {
+      client.release()
+    }
+  }
+  // A caller-supplied PoolClient owns its transaction and lock order.
+  return complete(db as PoolClient)
+}
+
+async function recordD1TakeoverConflict(
+  client: PoolClient,
+  row: D1TakeoverRow,
+  done: D1TakeoverDone,
+  message: string
+): Promise<void> {
+  const text = cleanText(message, ERROR_MESSAGE_MAX)
+  if (
+    row.state === 'RUNNING' &&
+    row.epoch === done.epoch &&
+    row.lsn === done.lsn &&
+    row.errorCode === 'D1_TAKEOVER_NAME_CONFLICT' &&
+    row.errorMessage === text
+  )
+    return
+  await client.query(
+    `update plane_d1_takeovers
+        set state='RUNNING', epoch=$2, lsn=$3,
+            error_code='D1_TAKEOVER_NAME_CONFLICT', error_message=$4,
+            updated_at=now()
+      where takeover_id=$1 and state in ('PENDING','RUNNING')`,
+    [row.takeoverId, done.epoch, done.lsn, text]
+  )
+  logPlaneEvent('warn', 'd1 database takeover promotion blocked by name conflict', {
+    details: { takeoverId: row.takeoverId, databaseId: row.databaseId, ...done },
+  })
+}
+
+async function applyD1TakeoverPromotion(
+  client: PoolClient,
+  row: D1TakeoverRow,
+  done: D1TakeoverDone,
+  signing: SnapshotSigningContext
+): Promise<{ published: boolean; state: 'RUNNING' | 'DONE' | 'FAILED' }> {
+  const { rows: dbRows } = await client.query(
+    `select database_id, team_id, name, cluster_id, writer_epoch
+       from plane_d1_databases where database_id=$1 for update`,
+    [row.databaseId]
+  )
+  const database = dbRows[0] as Row | undefined
+  if (!database) {
+    await markFailed(client, row.takeoverId, {
+      errorCode: 'D1_TAKEOVER_STALE_EPOCH',
+      errorMessage: 'D1 database no longer exists',
+    })
+    return { published: false, state: 'FAILED' }
+  }
+  if (String(database.cluster_id) !== row.sourceCellId) {
+    await markFailed(client, row.takeoverId, {
+      errorCode: 'D1_TAKEOVER_STALE_EPOCH',
+      errorMessage: `D1 database no longer lives on source cell ${row.sourceCellId}`,
+    })
+    return { published: false, state: 'FAILED' }
+  }
+  if (String(database.name) !== row.databaseName) {
+    await markFailed(client, row.takeoverId, {
+      errorCode: 'D1_TAKEOVER_STALE_EPOCH',
+      errorMessage: `D1 database was renamed to ${String(database.name)} after takeover admission`,
+    })
+    return { published: false, state: 'FAILED' }
+  }
+  const { rows: sourceCells } = await client.query(
+    'select status from plane_cells where cell_id=$1',
+    [row.sourceCellId]
+  )
+  if (String((sourceCells[0] as Row | undefined)?.status ?? '') !== 'LOST') {
+    await markFailed(
+      client,
+      row.takeoverId,
+      {
+        errorCode: 'D1_TAKEOVER_SOURCE_NOT_LOST',
+        errorMessage: `source cell ${row.sourceCellId} is no longer LOST`,
+      },
+      true
+    )
+    return { published: false, state: 'FAILED' }
+  }
+  const conflict = await findD1DestinationConflict(client, {
+    teamId: String(database.team_id),
+    cellId: row.targetCellId,
+    name: row.databaseName,
+    exceptDatabaseId: row.databaseId,
+    exceptTakeoverId: row.takeoverId,
+  })
+  if (conflict) {
+    const message =
+      conflict.kind === 'database'
+        ? `target cell ${row.targetCellId} already has a D1 database named ${row.databaseName}`
+        : `target cell ${row.targetCellId} already reserves D1 database name ${row.databaseName} for takeover ${conflict.id}`
+    await recordD1TakeoverConflict(client, row, done, message)
+    return { published: false, state: 'RUNNING' }
+  }
+  const changed = await client.query(
+    `update plane_d1_databases
+        set cluster_id=$2,
+            writer_epoch=$3,
+            writer_addr=$4,
+            writer_lsn=$5,
+            writer_updated_at=now()
+      where database_id=$1 and cluster_id=$6 and writer_epoch < $3
+      returning database_id`,
+    [row.databaseId, row.targetCellId, done.epoch, row.writerAddr, done.lsn, row.sourceCellId]
+  )
+  if ((changed.rowCount ?? 0) === 0) {
+    await markFailed(
+      client,
+      row.takeoverId,
+      {
+        errorCode: 'D1_TAKEOVER_STALE_EPOCH',
+        errorMessage: `writer epoch advanced past ${row.expectedEpoch} before the takeover completed`,
+      },
+      true
+    )
+    return { published: false, state: 'FAILED' }
+  }
+  // Publishing in the same transaction is the split-brain fence: a moved
+  // database is never committed without the signed desired revision that
+  // points the target cell at the new writer.
+  await publishCellInTransaction(createPlaneCellTx(client, row.targetCellId), {
+    cellId: row.targetCellId,
+    signing,
+    cause: 'D1_TAKEOVER',
+  })
+  await client.query(
+    `update plane_d1_takeovers
+        set state='DONE', epoch=$2, lsn=$3, error_code=null, error_message=null,
+            updated_at=now()
+      where takeover_id=$1 and state in ('PENDING','RUNNING')`,
+    [row.takeoverId, done.epoch, done.lsn]
+  )
+  logPlaneEvent('info', 'd1 database takeover completed', {
+    details: {
+      takeoverId: row.takeoverId,
+      databaseId: row.databaseId,
+      sourceCellId: row.sourceCellId,
+      targetCellId: row.targetCellId,
+      epoch: done.epoch,
+      lsn: done.lsn,
+    },
+  })
+  return { published: true, state: 'DONE' }
+}
+
 export class D1TakeoverRejected extends Error {}
+
+/** A takeover only publishes on an ACTIVE target: a legacy or manual drain
+ *  must not receive the promoted database. Leaves the op and takeover active
+ *  so the promotion can be retried once an operator reactivates the cell. */
+async function d1TakeoverTargetStatus(client: Queryable, targetCellId: string): Promise<string> {
+  const { rows } = await client.query('select status from plane_cells where cell_id=$1', [
+    targetCellId,
+  ])
+  return String((rows[0] as Row | undefined)?.status ?? 'ACTIVE')
+}
+
+async function assertD1TakeoverTargetActive(client: Queryable, row: D1TakeoverRow): Promise<void> {
+  const targetStatus = await d1TakeoverTargetStatus(client, row.targetCellId)
+  if (targetStatus !== 'ACTIVE') {
+    throw new D1TakeoverRejected(
+      `target cell ${row.targetCellId} status is ${targetStatus}, not ACTIVE`
+    )
+  }
+}
 
 /**
  * Apply a terminal TAKEOVER op ack to its takeover row. Runs inside the ack
@@ -363,8 +650,10 @@ export class D1TakeoverRejected extends Error {}
  *
  * DONE moves the database to the target cell, applies the writer epoch/lsn
  * and the target writer address with a monotonic epoch CAS, and publishes
- * the target cell in the same transaction. FAILED/EXPIRED and a lost epoch
- * CAS change nothing about the database.
+ * the target cell in the same transaction. A late destination-name conflict
+ * keeps the promoted epoch/lsn on the active takeover row so a later
+ * reconcile can complete the move and publication once the conflict is gone.
+ * FAILED/EXPIRED and a lost epoch CAS change nothing about the database.
  */
 export async function applyD1TakeoverAck(
   client: PoolClient,
@@ -389,138 +678,75 @@ export async function applyD1TakeoverAck(
   const done = parseD1TakeoverDone(row.expectedEpoch, input.result)
   if (!done || !input.signing) throw new D1TakeoverRejected('invalid takeover result or no signing')
 
-  const { rows: targetCells } = await client.query(
-    'select status from plane_cells where cell_id=$1',
-    [row.targetCellId]
-  )
-  const targetStatus = String((targetCells[0] as Row | undefined)?.status ?? 'ACTIVE')
-  if (targetStatus !== 'ACTIVE') {
-    // Leave the op and takeover active so a legacy or manual drain cannot
-    // publish on a non-placement target, and the promotion can be retried
-    // once an operator reactivates the cell.
-    throw new D1TakeoverRejected(
-      `target cell ${row.targetCellId} status is ${targetStatus}, not ACTIVE`
-    )
-  }
+  await assertD1TakeoverTargetActive(client, row)
 
-  const { rows: dbRows } = await client.query(
-    `select database_id, team_id, name, cluster_id, writer_epoch
-       from plane_d1_databases where database_id=$1 for update`,
-    [row.databaseId]
+  const outcome = await applyD1TakeoverPromotion(client, row, done, input.signing)
+  return { published: outcome.published }
+}
+
+/** Reconcile preserved promotions whose destination is this cell, used before
+ *  a reconnecting cell pulls its desired state. */
+export async function reconcilePromotedD1TakeoversForCell(
+  db: Queryable,
+  targetCellId: string,
+  signing?: SnapshotSigningContext | null
+): Promise<{ completed: number; errors: string[] }> {
+  const report = { completed: 0, errors: [] as string[] }
+  if (!signing) return report
+  const { rows } = await db.query(
+    `select takeover_id from plane_d1_takeovers
+      where target_cell_id=$1 and state in ('PENDING','RUNNING')
+        and epoch is not null and lsn is not null
+      order by created_at, takeover_id limit 100`,
+    [targetCellId]
   )
-  const database = dbRows[0] as Row | undefined
-  if (!database) {
-    await markFailed(client, row.takeoverId, {
-      errorCode: 'D1_TAKEOVER_STALE_EPOCH',
-      errorMessage: 'D1 database no longer exists',
-    })
-    return { published: false }
-  }
-  if (String(database.cluster_id) !== row.sourceCellId) {
-    await markFailed(client, row.takeoverId, {
-      errorCode: 'D1_TAKEOVER_STALE_EPOCH',
-      errorMessage: `D1 database no longer lives on source cell ${row.sourceCellId}`,
-    })
-    return { published: false }
-  }
-  const { rows: sourceCells } = await client.query(
-    'select status from plane_cells where cell_id=$1',
-    [row.sourceCellId]
-  )
-  if (String((sourceCells[0] as Row | undefined)?.status ?? '') !== 'LOST') {
-    await markFailed(
-      client,
-      row.takeoverId,
-      {
-        errorCode: 'D1_TAKEOVER_SOURCE_NOT_LOST',
-        errorMessage: `source cell ${row.sourceCellId} is no longer LOST`,
-      },
-      true
-    )
-    return { published: false }
-  }
-  const { rows: conflicts } = await client.query(
-    `select 1 from plane_d1_databases
-      where team_id=$1 and cluster_id=$2 and name=$3 and database_id<>$4 limit 1`,
-    [database.team_id, row.targetCellId, database.name, row.databaseId]
-  )
-  if (conflicts.length > 0) {
-    const failure = {
-      errorCode: 'D1_TAKEOVER_NAME_CONFLICT',
-      errorMessage: `target cell ${row.targetCellId} already has a D1 database named ${String(
-        database.name
-      )}`,
+  for (const row of rows as Row[]) {
+    const takeoverId = String(row.takeover_id)
+    try {
+      const outcome = await reconcileD1TakeoverOutcome(db, takeoverId, signing)
+      if (outcome.published) report.completed += 1
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      logPlaneEvent('error', 'd1 database takeover reconcile on desired pull failed', {
+        details: { takeoverId, targetCellId, error: message },
+      })
+      report.errors.push(message)
     }
-    await markFailed(client, row.takeoverId, failure, true)
-    return { published: false }
   }
-  const changed = await client.query(
-    `update plane_d1_databases
-        set cluster_id=$2,
-            writer_epoch=$3,
-            writer_addr=$4,
-            writer_lsn=$5,
-            writer_updated_at=now()
-      where database_id=$1 and cluster_id=$6 and writer_epoch < $3
-      returning database_id`,
-    [row.databaseId, row.targetCellId, done.epoch, row.writerAddr, done.lsn, row.sourceCellId]
-  )
-  if ((changed.rowCount ?? 0) === 0) {
-    await markFailed(
-      client,
-      row.takeoverId,
-      {
-        errorCode: 'D1_TAKEOVER_STALE_EPOCH',
-        errorMessage: `writer epoch advanced past ${row.expectedEpoch} before the takeover completed`,
-      },
-      true
-    )
-    return { published: false }
-  }
-  // Publishing in the same transaction is the split-brain fence: a moved
-  // database is never committed without the signed desired revision that
-  // points the target cell at the new writer.
-  await publishCellInTransaction(createPlaneCellTx(client, row.targetCellId), {
-    cellId: row.targetCellId,
-    signing: input.signing,
-    cause: 'D1_TAKEOVER',
-  })
-  await client.query(
-    `update plane_d1_takeovers
-        set state='DONE', epoch=$2, lsn=$3, error_code=null, error_message=null,
-            updated_at=now()
-      where takeover_id=$1 and state in ('PENDING','RUNNING')`,
-    [row.takeoverId, done.epoch, done.lsn]
-  )
-  logPlaneEvent('info', 'd1 database takeover completed', {
-    details: {
-      takeoverId: row.takeoverId,
-      databaseId: row.databaseId,
-      sourceCellId: row.sourceCellId,
-      targetCellId: row.targetCellId,
-      epoch: done.epoch,
-      lsn: done.lsn,
-    },
-  })
-  return { published: true }
+  return report
 }
 
 export interface D1TakeoverReconcileReport {
+  completed: number
   failed: number
+  errors: { takeoverId: string; error: string }[]
 }
 
-/** Sweep active takeovers whose op expired without an ack. */
+/** Sweep active takeovers whose op expired without an ack or whose completed
+ * promotion is waiting for a destination-name conflict to clear. */
 export async function reconcileActiveD1Takeovers(
-  db: Queryable
+  db: Queryable,
+  signing?: SnapshotSigningContext | null
 ): Promise<D1TakeoverReconcileReport> {
   const { rows } = await db.query(
-    `select takeover_id from plane_d1_takeovers where state in ('PENDING','RUNNING') limit 500`
+    `select takeover_id from plane_d1_takeovers
+      where state in ('PENDING','RUNNING')
+      order by created_at, takeover_id limit 500`
   )
-  let failed = 0
+  const report: D1TakeoverReconcileReport = { completed: 0, failed: 0, errors: [] }
   for (const row of rows as Row[]) {
-    const before = String(row.takeover_id)
-    const view = await reconcileD1Takeover(db, before)
-    if (view?.state === 'FAILED') failed += 1
+    const takeoverId = String(row.takeover_id)
+    try {
+      const outcome = await reconcileD1TakeoverOutcome(db, takeoverId, signing)
+      if (outcome.published) report.completed += 1
+      if (outcome.view?.state === 'FAILED') report.failed += 1
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      logPlaneEvent('error', 'd1 database takeover reconcile failed', {
+        details: { takeoverId, error: message },
+      })
+      report.errors.push({ takeoverId, error: message })
+    }
   }
-  return { failed }
+  return report
 }

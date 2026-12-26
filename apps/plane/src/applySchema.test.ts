@@ -70,6 +70,74 @@ maybe('applySchema', () => {
     ])
   })
 
+  it('backfills the commit status delivery deadline on upgrade', async () => {
+    await applySchema(pool)
+    const statusId = `cs${randomBytes(12).toString('hex')}`
+    const retriedStatusId = `cs${randomBytes(12).toString('hex')}`
+    await pool.query('alter table plane_git_commit_statuses drop column pending_since')
+    let upgraded = false
+    try {
+      for (const row of [
+        {
+          statusId,
+          attempts: 0,
+          createdAt: '2025-01-02T03:04:05.000Z',
+          updatedAt: '2025-01-03T03:04:05.000Z',
+        },
+        {
+          statusId: retriedStatusId,
+          attempts: 1,
+          createdAt: '2025-01-02T03:04:05.000Z',
+          updatedAt: '2025-01-04T03:04:05.000Z',
+        },
+      ]) {
+        await pool.query(
+          `insert into plane_git_commit_statuses
+             (status_id, external_id, provider, repo_owner, repo_name, commit_sha, context,
+              state, description, payload_digest, attempts, created_at, updated_at)
+           values ($1,$2,'github','acme','site',$3,'openflare/git-deploy','pending',
+                   'deployment queued',$4,$5,$6,$7)`,
+          [
+            row.statusId,
+            randomBytes(32).toString('hex'),
+            randomBytes(20).toString('hex'),
+            randomBytes(32).toString('hex'),
+            row.attempts,
+            new Date(row.createdAt),
+            new Date(row.updatedAt),
+          ]
+        )
+      }
+
+      await applySchema(pool)
+      upgraded = true
+      const { rows } = await pool.query(
+        `select status_id, created_at, updated_at, pending_since
+           from plane_git_commit_statuses where status_id = any($1::text[])`,
+        [[statusId, retriedStatusId]]
+      )
+      expect(rows).toHaveLength(2)
+      const byId = new Map(rows.map((row) => [row.status_id, row]))
+      expect(byId.get(statusId).pending_since.toISOString()).toBe(
+        byId.get(statusId).updated_at.toISOString()
+      )
+      expect(byId.get(retriedStatusId).pending_since.toISOString()).toBe(
+        byId.get(retriedStatusId).created_at.toISOString()
+      )
+      const column = await pool.query(
+        `select is_nullable, column_default
+           from information_schema.columns
+          where table_name='plane_git_commit_statuses' and column_name='pending_since'`
+      )
+      expect(column.rows[0]).toMatchObject({ is_nullable: 'NO', column_default: 'now()' })
+    } finally {
+      await pool.query('delete from plane_git_commit_statuses where status_id = any($1::text[])', [
+        [statusId, retriedStatusId],
+      ])
+      if (!upgraded) await applySchema(pool).catch(() => undefined)
+    }
+  })
+
   it('backfills commit order on an existing plane event log', async () => {
     const suffix = Math.random().toString(16).slice(2, 10)
     const schema = `plane_events_upgrade_${suffix}`

@@ -622,6 +622,23 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
           'OF_CELL_NOT_EMPTY'
         )
       }
+      // Deleting either side of an active D1 takeover would drop its
+      // reservation and the preserved promotion state while the target cell
+      // may still promote the writer from the shared object store.
+      const takeovers = await client.query(
+        `select takeover_id from plane_d1_takeovers
+          where (source_cell_id=$1 or target_cell_id=$1)
+            and state in ('PENDING','RUNNING')
+          order by created_at, takeover_id limit 1`,
+        [cell]
+      )
+      if (takeovers.rowCount && takeovers.rowCount > 0) {
+        throw new OfControlError(
+          409,
+          `Cell has an active D1 database takeover: ${String(takeovers.rows[0]?.takeover_id)}`,
+          'OF_CELL_NOT_EMPTY'
+        )
+      }
       // Cell deletion bypasses the per-worker DELETE route, but it removes
       // the same worker incarnations. Match exactly the rows this delete
       // removes rather than only the denormalized hook cell: hooks for
