@@ -13,6 +13,7 @@ import { runVolumeBackupTick, type VolumeBackupDeps } from './volumeBackups.js'
 import { runWithJobContext } from './observability.js'
 import { reconcileActiveWorkerMoves, type WorkerMoveReconcileReport } from './workerMoves.js'
 import { reconcileActiveDoFailovers, type DoFailoverReconcileReport } from './doFailover.js'
+import { reconcileActiveD1Takeovers, type D1TakeoverReconcileReport } from './d1Takeover.js'
 import type { SnapshotSigningContext } from 'openflare-control'
 import type { ComposeDeployRecoveryResult } from './admin/standaloneContainers.js'
 
@@ -189,6 +190,7 @@ export interface SweepResult {
   notifications: OutboxSweepResult
   commitStatuses: CommitStatusSweepResult
   ops: OpExpiryResult
+  d1Takeovers: D1TakeoverReconcileReport
   workerMoves: WorkerMoveReconcileReport
   doFailovers: DoFailoverReconcileReport
   composeDeploys?: ComposeDeployRecoveryResult
@@ -224,6 +226,7 @@ export async function sweepStuckJobs(
   // the same transition happen even when neither occurs.
   await expireContainerExecs(pool)
   const ops = await expireUndeliveredOps(pool)
+  const d1Takeovers = await reconcileActiveD1Takeovers(pool, options.workerMoveSigning)
   // Durable Object failovers first: a run whose fences all completed starts
   // its worker move here, which the move reconcile below then advances.
   const doFailovers = await reconcileActiveDoFailovers(pool, options.workerMoveSigning)
@@ -239,6 +242,7 @@ export async function sweepStuckJobs(
     notifications,
     commitStatuses,
     ops,
+    d1Takeovers,
     workerMoves,
     doFailovers,
     composeDeploys,
@@ -315,6 +319,9 @@ export function startJobSweeper(opts: {
         r.commitStatuses.expired +
         r.ops.cellOps +
         r.ops.d1Ops +
+        r.d1Takeovers.completed +
+        r.d1Takeovers.failed +
+        r.d1Takeovers.errors.length +
         r.workerMoves.done +
         r.workerMoves.failed +
         r.workerMoves.errors.length +
@@ -336,6 +343,8 @@ export function startJobSweeper(opts: {
             `notifications reclaimed=${r.notifications.reclaimed} expired=${r.notifications.expired}; ` +
             `commit statuses reclaimed=${r.commitStatuses.reclaimed} expired=${r.commitStatuses.expired}; ` +
             `ops expired=${r.ops.cellOps + r.ops.d1Ops} (cell=${r.ops.cellOps} d1=${r.ops.d1Ops}); ` +
+            `d1 takeovers completed=${r.d1Takeovers.completed} failed=${r.d1Takeovers.failed} ` +
+            `errors=${r.d1Takeovers.errors.length}; ` +
             `worker moves scanned=${r.workerMoves.scanned} done=${r.workerMoves.done} failed=${r.workerMoves.failed} ` +
             `errors=${r.workerMoves.errors.length}; ` +
             `do failovers scanned=${r.doFailovers.scanned} done=${r.doFailovers.done} ` +
