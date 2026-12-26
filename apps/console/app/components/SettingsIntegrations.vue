@@ -33,6 +33,7 @@ import {
   type GitConnectionValidationField,
   type GitInstallationValidationField,
 } from '~/utils/gitDeploy'
+import type { GitProviderRemoveTarget } from '~/components/GitProviderRemoveDialog.vue'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -497,6 +498,38 @@ const gitInstallationFormDisplayError = computed(
   () => gitInstallationFormActionError.value?.message ?? null
 )
 
+/* Removed installations stay readable through the API (deployments still
+ * reference them) but are no longer something to manage here. */
+const visibleGitInstallations = computed(() =>
+  gitInstallations.value.filter((installation) => installation.status !== 'REMOVED')
+)
+
+const gitProviderRemoveTarget = ref<GitProviderRemoveTarget | null>(null)
+
+function removeGitConnection(connection: GitConnectionInfo) {
+  gitProviderRemoveTarget.value = {
+    kind: 'connection',
+    id: connection.connectionId,
+    name: connection.displayName,
+    bindings: connection.bindings,
+  }
+}
+
+function removeGitInstallation(installation: GitInstallationInfo) {
+  gitProviderRemoveTarget.value = {
+    kind: 'installation',
+    id: installation.installationId,
+    name: installation.accountLogin,
+    bindings: installation.bindings,
+  }
+}
+
+async function gitProviderRemoved(target: GitProviderRemoveTarget) {
+  gitProviderRemoveTarget.value = null
+  if (target.kind === 'connection') await refreshGitConnections()
+  else await refreshGitInstallations()
+}
+
 onMounted(() => {
   void refreshGitHubApps()
   void refreshGitInstallations()
@@ -519,68 +552,91 @@ onMounted(() => {
 
 <template>
   <div class="settings-integrations" style="display: flex; flex-direction: column; gap: 20px">
-    <GitHubAppSettings
-      :apps="gitHubApps"
-      :loading="gitHubAppsLoading"
-      :error="gitHubAppsError"
-      @refresh="refreshGitHubApps"
-    />
+    <section
+      id="git-providers"
+      class="git-providers"
+      aria-labelledby="git-providers-title"
+      style="display: flex; flex-direction: column; gap: 12px"
+    >
+      <header>
+        <h2 id="git-providers-title" class="sec-t" style="font-size: 15px; margin: 0">
+          {{ t('gitProviders.title') }}
+        </h2>
+        <p class="muted" style="margin: 4px 0 0; font-size: 12.5px">
+          {{ t('gitProviders.subtitle') }}
+        </p>
+      </header>
+      <GitHubAppSettings
+        :apps="gitHubApps"
+        :loading="gitHubAppsLoading"
+        :error="gitHubAppsError"
+        @refresh="refreshGitHubApps"
+      />
 
-    <GitConnections
-      v-model:provider="gitConnectionForm.provider"
-      v-model:display-name="gitConnectionForm.displayName"
-      v-model:base-url="gitConnectionForm.baseUrl"
-      v-model:token-username="gitConnectionForm.tokenUsername"
-      v-model:access-token="gitConnectionForm.accessToken"
-      v-model:status="gitConnectionForm.status"
-      v-model:rotate-webhook-secret="gitConnectionForm.rotateWebhookSecret"
-      :connections="gitConnections"
-      :loading="gitConnectionsLoading"
-      :error="gitConnectionsDisplayError"
-      :error-code="gitConnectionsActionError?.code ?? null"
-      :pending="gitConnectionAction.pending.value || gitConnectionItemLoading"
-      :dialog-open="gitConnectionDialogOpen"
-      :editing="Boolean(gitConnectionEditingId)"
-      :form-error="gitConnectionFormDisplayError"
-      :form-error-code="gitConnectionFormActionError?.code ?? null"
-      :field-errors="gitConnectionFieldErrors"
-      :webhook-secret="gitConnectionWebhookSecret"
-      :webhook-secret-path="gitConnectionWebhookSecretPath"
-      @add="openGitConnectionAdd"
-      @edit="openGitConnectionEdit"
-      @cancel="closeGitConnectionDialog"
-      @save="saveGitConnection"
-      @dismiss-secret="dismissGitConnectionWebhookSecret"
-      @clear-field="gitConnectionFieldErrors[$event] = ''"
-    />
+      <GitInstallations
+        v-model:installation-id="gitInstallationForm.installationId"
+        v-model:app-id="gitInstallationForm.appId"
+        v-model:account-login="gitInstallationForm.accountLogin"
+        v-model:account-type="gitInstallationForm.accountType"
+        v-model:status="gitInstallationForm.status"
+        v-model:private-key-secret-ref="gitInstallationForm.privateKeySecretRef"
+        v-model:webhook-secret-ref="gitInstallationForm.webhookSecretRef"
+        :installations="visibleGitInstallations"
+        :loading="gitInstallationsLoading"
+        :unavailable="gitInstallationsUnavailable"
+        :error="gitInstallationsDisplayError"
+        :load-error="gitInstallationsError"
+        :error-code="gitInstallationsActionError?.code ?? null"
+        :pending="gitInstallationAction.pending.value"
+        :dialog-open="gitInstallationDialogOpen"
+        :editing="gitInstallationEditing"
+        :form-error="gitInstallationFormDisplayError"
+        :form-error-code="gitInstallationFormActionError?.code ?? null"
+        :field-errors="gitInstallationFieldErrors"
+        @add="openGitInstallationAdd"
+        @edit="openGitInstallationEdit"
+        @cancel="closeGitInstallationDialog"
+        @save="saveGitInstallation"
+        @transition="transitionGitInstallation"
+        @remove="removeGitInstallation"
+        @refresh="refreshGitInstallations"
+        @clear-field="gitInstallationFieldErrors[$event] = ''"
+      />
 
-    <GitInstallations
-      v-model:installation-id="gitInstallationForm.installationId"
-      v-model:app-id="gitInstallationForm.appId"
-      v-model:account-login="gitInstallationForm.accountLogin"
-      v-model:account-type="gitInstallationForm.accountType"
-      v-model:status="gitInstallationForm.status"
-      v-model:private-key-secret-ref="gitInstallationForm.privateKeySecretRef"
-      v-model:webhook-secret-ref="gitInstallationForm.webhookSecretRef"
-      :installations="gitInstallations"
-      :loading="gitInstallationsLoading"
-      :unavailable="gitInstallationsUnavailable"
-      :error="gitInstallationsDisplayError"
-      :load-error="gitInstallationsError"
-      :error-code="gitInstallationsActionError?.code ?? null"
-      :pending="gitInstallationAction.pending.value"
-      :dialog-open="gitInstallationDialogOpen"
-      :editing="gitInstallationEditing"
-      :form-error="gitInstallationFormDisplayError"
-      :form-error-code="gitInstallationFormActionError?.code ?? null"
-      :field-errors="gitInstallationFieldErrors"
-      @add="openGitInstallationAdd"
-      @edit="openGitInstallationEdit"
-      @cancel="closeGitInstallationDialog"
-      @save="saveGitInstallation"
-      @transition="transitionGitInstallation"
-      @refresh="refreshGitInstallations"
-      @clear-field="gitInstallationFieldErrors[$event] = ''"
+      <GitConnections
+        v-model:provider="gitConnectionForm.provider"
+        v-model:display-name="gitConnectionForm.displayName"
+        v-model:base-url="gitConnectionForm.baseUrl"
+        v-model:token-username="gitConnectionForm.tokenUsername"
+        v-model:access-token="gitConnectionForm.accessToken"
+        v-model:status="gitConnectionForm.status"
+        v-model:rotate-webhook-secret="gitConnectionForm.rotateWebhookSecret"
+        :connections="gitConnections"
+        :loading="gitConnectionsLoading"
+        :error="gitConnectionsDisplayError"
+        :error-code="gitConnectionsActionError?.code ?? null"
+        :pending="gitConnectionAction.pending.value || gitConnectionItemLoading"
+        :dialog-open="gitConnectionDialogOpen"
+        :editing="Boolean(gitConnectionEditingId)"
+        :form-error="gitConnectionFormDisplayError"
+        :form-error-code="gitConnectionFormActionError?.code ?? null"
+        :field-errors="gitConnectionFieldErrors"
+        :webhook-secret="gitConnectionWebhookSecret"
+        :webhook-secret-path="gitConnectionWebhookSecretPath"
+        @add="openGitConnectionAdd"
+        @edit="openGitConnectionEdit"
+        @remove="removeGitConnection"
+        @cancel="closeGitConnectionDialog"
+        @save="saveGitConnection"
+        @dismiss-secret="dismissGitConnectionWebhookSecret"
+        @clear-field="gitConnectionFieldErrors[$event] = ''"
+      />
+    </section>
+
+    <GitProviderRemoveDialog
+      :target="gitProviderRemoveTarget"
+      @close="gitProviderRemoveTarget = null"
+      @removed="gitProviderRemoved"
     />
 
     <UiDialog

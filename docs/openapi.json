@@ -50068,6 +50068,75 @@
       }
     },
     "/api/v1/git-deploy/connections/{connectionId}": {
+      "delete": {
+        "operationId": "delete_git_deploy_connections_by_connectionId",
+        "summary": "Remove a GitLab/Gitea connection",
+        "description": "Master token only. Soft delete: the connection moves to `REMOVED`, leaves the list and stops verifying webhooks; deploy history stays. Refused (409 `OF_GIT_CONNECTION_IN_USE`) while any repository binding, active or disabled, still uses it.",
+        "tags": [
+          "git-deploy"
+        ],
+        "parameters": [
+          {
+            "name": "connectionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "connectionId": {
+                          "type": "string"
+                        },
+                        "deleted": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "connectionId",
+                        "deleted"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "git-deploy:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "git-deploy:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      },
       "get": {
         "operationId": "get_git_deploy_connections_by_connectionId",
         "summary": "Get a GitLab/Gitea connection",
@@ -50868,6 +50937,75 @@
       }
     },
     "/api/v1/git-deploy/installations/{installationId}": {
+      "delete": {
+        "operationId": "delete_git_deploy_installations_by_installationId",
+        "summary": "Remove a GitHub App installation",
+        "description": "Soft delete: the installation moves to `REMOVED`; deploy history stays and the same id can be registered again. It does not uninstall the App on GitHub. Refused (409 `OF_GITHUB_INSTALLATION_IN_USE`) while any repository binding, active or disabled, still uses it.",
+        "tags": [
+          "git-deploy"
+        ],
+        "parameters": [
+          {
+            "name": "installationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "installationId": {
+                          "type": "string"
+                        },
+                        "deleted": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "installationId",
+                        "deleted"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "git-deploy:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "git-deploy:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      },
       "get": {
         "operationId": "get_git_deploy_installations_by_installationId",
         "summary": "Get one registered git installation",

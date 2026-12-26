@@ -1,0 +1,105 @@
+<script setup lang="ts">
+/* Confirm and run removal of a forge connection or a GitHub App installation.
+ * The plane soft-deletes the row and refuses (409) while a repository binding
+ * still uses it, so the dialog blocks a known-bound provider up front and
+ * shows the server's in-use message if the count was stale. */
+import { apiDeleteGitConnection, apiDeleteGitInstallation } from '~/composables/useConsoleApi'
+import { useI18n } from '~/composables/useI18n'
+import { useAction } from '~/composables/useAction'
+
+export interface GitProviderRemoveTarget {
+  kind: 'connection' | 'installation'
+  id: string
+  name: string
+  bindings?: number | null
+}
+
+const props = defineProps<{ target: GitProviderRemoveTarget | null }>()
+const emit = defineEmits<{ close: []; removed: [target: GitProviderRemoveTarget] }>()
+
+const { t } = useI18n()
+const action = useAction()
+const error = ref<string | null>(null)
+
+watch(
+  () => props.target,
+  () => {
+    error.value = null
+  }
+)
+
+const bound = computed(() => {
+  const count = props.target?.bindings
+  return typeof count === 'number' && count > 0 ? count : 0
+})
+
+function close() {
+  if (!action.pending.value) emit('close')
+}
+
+async function confirmRemove() {
+  const target = props.target
+  if (!target || bound.value > 0 || action.pending.value) return
+  error.value = null
+  const done = await action.run(
+    async (): Promise<true> => {
+      if (target.kind === 'connection') await apiDeleteGitConnection(target.id)
+      else await apiDeleteGitInstallation(target.id)
+      return true
+    },
+    { success: t('gitProviders.removed', { name: target.name }) }
+  )
+  if (done !== undefined) emit('removed', target)
+  else error.value = action.errorDetail.value?.message ?? action.error.value
+}
+</script>
+
+<template>
+  <UiDialog
+    :open="target !== null"
+    :label="t('gitProviders.removeDialogLabel')"
+    width="460px"
+    alert
+    :static="action.pending.value"
+    @close="close"
+  >
+    <template #title>
+      {{
+        target?.kind === 'installation'
+          ? t('gitProviders.removeInstallationTitle', { name: target?.name ?? '' })
+          : t('gitProviders.removeConnectionTitle', { name: target?.name ?? '' })
+      }}
+    </template>
+    <div class="dlg-body">
+      <p v-if="bound > 0" class="muted" style="font-size: 13px; margin: 0" role="alert">
+        {{
+          t(bound === 1 ? 'gitProviders.removeBlockedOne' : 'gitProviders.removeBlockedMany', {
+            count: bound,
+          })
+        }}
+      </p>
+      <p v-else class="muted" style="font-size: 13px; margin: 0">
+        {{ t('gitProviders.removeBody') }}
+      </p>
+      <span
+        v-if="error"
+        role="alert"
+        data-test="git-provider-remove-error"
+        style="color: var(--err); font-size: 12.5px"
+        >{{ error }}</span
+      >
+      <div class="dlg-acts">
+        <UiButton variant="secondary" :disabled="action.pending.value" @click="close">{{
+          t('common.cancel')
+        }}</UiButton>
+        <UiButton
+          variant="danger"
+          data-test="git-provider-remove-confirm"
+          :disabled="action.pending.value || bound > 0"
+          @click="confirmRemove"
+          >{{ action.pending.value ? t('common.deleting') : t('common.delete') }}</UiButton
+        >
+      </div>
+    </div>
+  </UiDialog>
+</template>

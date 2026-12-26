@@ -549,6 +549,12 @@ const ENTRIES: Record<StepUpCategory, readonly StepUpCatalogEntry[]> = {
       ['PATCH /api/v1/git-deploy/connections/:connectionId'],
     ],
     [
+      'git.connection.delete',
+      'high',
+      'Remove a git connection',
+      ['DELETE /api/v1/git-deploy/connections/:connectionId'],
+    ],
+    [
       'git.app.create',
       'high',
       'Create a GitHub App through the manifest flow',
@@ -989,6 +995,12 @@ const ENTRIES: Record<StepUpCategory, readonly StepUpCatalogEntry[]> = {
       'medium',
       'Register a git provider installation',
       ['PUT /api/v1/git-deploy/installations/:installationId'],
+    ],
+    [
+      'git.installation.delete',
+      'medium',
+      'Remove a git provider installation',
+      ['DELETE /api/v1/git-deploy/installations/:installationId'],
     ],
     [
       'browser_run.quick_action.run',

@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import SettingsIntegrations from '~/components/SettingsIntegrations.vue'
 import GitConnections from '~/components/GitConnections.vue'
 import GitInstallations from '~/components/GitInstallations.vue'
+import GitProviderRemoveDialog from '~/components/GitProviderRemoveDialog.vue'
 import { useAction } from '~/composables/useAction'
 import {
   ConsoleApiError,
@@ -41,6 +42,8 @@ const mocks = vi.hoisted(() => ({
   gitInstallations: vi.fn(),
   gitHubApps: vi.fn(),
   putGitInstallation: vi.fn(),
+  deleteGitConnection: vi.fn(),
+  deleteGitInstallation: vi.fn(),
   switchEdgeMode: vi.fn(),
   switchScaleZero: vi.fn(),
   switchChannel: vi.fn(),
@@ -59,6 +62,8 @@ vi.mock('~/composables/useConsoleApi', () => ({
   apiGitInstallations: mocks.gitInstallations,
   apiGitHubApps: mocks.gitHubApps,
   apiPutGitInstallation: mocks.putGitInstallation,
+  apiDeleteGitConnection: mocks.deleteGitConnection,
+  apiDeleteGitInstallation: mocks.deleteGitInstallation,
   apiSwitchEdgeMode: mocks.switchEdgeMode,
   apiSwitchScaleZero: mocks.switchScaleZero,
   apiSwitchUpdateChannel: mocks.switchChannel,
@@ -122,6 +127,7 @@ function mountPage(attach = false) {
       components: {
         GitConnections,
         GitInstallations,
+        GitProviderRemoveDialog,
         UiButton: { template: '<button v-bind="$attrs"><slot /></button>' },
         UiBadge: { template: '<span><slot /></span>' },
         UiBanner: { template: '<div><slot /></div>' },
@@ -424,5 +430,91 @@ describe('settings git connection management', () => {
     const section = page.get('section.git-installations')
     expect(section.text()).toContain('Not configured')
     expect(section.find('[data-test="git-installations-load-error"]').exists()).toBe(false)
+  })
+
+  it('groups every Git provider under one section and tucks manual registration under Advanced', async () => {
+    mocks.gitInstallations.mockResolvedValue({
+      installations: [
+        installation,
+        { ...installation, installationId: '999', accountLogin: 'gone-org', status: 'REMOVED' },
+      ],
+    })
+    const page = mountPage()
+    await flushPromises()
+
+    const providers = page.get('section#git-providers')
+    expect(providers.get('h2').text()).toBe('Git providers')
+    expect(providers.find('section.git-installations').exists()).toBe(true)
+    expect(providers.find('section.git-connections').exists()).toBe(true)
+    const installations = providers.get('section.git-installations')
+    // A removed installation is history, not something to manage.
+    expect(installations.text()).toContain('openflare-test')
+    expect(installations.text()).not.toContain('gone-org')
+    const advanced = installations.get('[data-test="git-installations-advanced"]')
+    expect(advanced.element.tagName).toBe('DETAILS')
+    expect(advanced.find('[data-test="git-installation-register"]').exists()).toBe(true)
+  })
+
+  it('deletes an unbound connection after confirmation and reloads the list', async () => {
+    mocks.deleteGitConnection.mockResolvedValue({
+      connectionId: connection.connectionId,
+      deleted: true,
+    })
+    const page = mountPage()
+    await flushPromises()
+
+    const remove = page.get('[data-test="git-connection-delete"]')
+    expect(remove.attributes('aria-label')).toBe('Delete connection Corp GitLab')
+    await remove.trigger('click')
+    await flushPromises()
+    expect(mocks.deleteGitConnection).not.toHaveBeenCalled()
+    expect(page.text()).toContain('Delete connection Corp GitLab?')
+
+    mocks.gitConnections.mockResolvedValue({ connections: [] })
+    await page.get('[data-test="git-provider-remove-confirm"]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.deleteGitConnection).toHaveBeenCalledWith(connection.connectionId)
+    expect(mocks.gitConnections).toHaveBeenCalledTimes(2)
+    expect(page.find('[data-test="git-provider-remove-confirm"]').exists()).toBe(false)
+  })
+
+  it('blocks deleting an installation that still backs bindings', async () => {
+    mocks.gitInstallations.mockResolvedValue({ installations: [installation] })
+    const page = mountPage()
+    await flushPromises()
+
+    await page.get('[data-test="git-installation-delete"]').trigger('click')
+    await flushPromises()
+
+    expect(page.text()).toContain('Delete installation openflare-test?')
+    expect(page.text()).toContain('2 repository bindings still use it.')
+    const confirm = page.get('[data-test="git-provider-remove-confirm"]')
+    expect(confirm.attributes('disabled')).toBeDefined()
+    await confirm.trigger('click')
+    expect(mocks.deleteGitInstallation).not.toHaveBeenCalled()
+  })
+
+  it('shows the in-use refusal when the binding count was stale', async () => {
+    mocks.gitInstallations.mockResolvedValue({ installations: [{ ...installation, bindings: 0 }] })
+    mocks.deleteGitInstallation.mockRejectedValue(
+      new mocks.ConsoleApiError(
+        409,
+        'This GitHub installation still backs 1 repository binding; disconnect them before removing it'
+      )
+    )
+    const page = mountPage()
+    await flushPromises()
+
+    await page.get('[data-test="git-installation-delete"]').trigger('click')
+    await flushPromises()
+    await page.get('[data-test="git-provider-remove-confirm"]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.deleteGitInstallation).toHaveBeenCalledWith('12345')
+    expect(page.get('[data-test="git-provider-remove-error"]').text()).toContain(
+      'still backs 1 repository binding'
+    )
+    expect(mocks.gitInstallations).toHaveBeenCalledTimes(1)
   })
 })

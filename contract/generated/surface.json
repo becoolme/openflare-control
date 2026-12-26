@@ -180,6 +180,14 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/v1/git-deploy/connections/{connectionId}"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/git-deploy/installations/{installationId}"
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v1/invites/{id}"
     },
     {
@@ -6439,6 +6447,66 @@
           "values": [
             true
           ]
+        }
+      ]
+    },
+    {
+      "key": "DELETE /api/v1/git-deploy/connections/{connectionId}",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "connectionId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deleted",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [
+              true
+            ]
+          },
+          "values": [
+            true
+          ]
+        }
+      ]
+    },
+    {
+      "key": "DELETE /api/v1/git-deploy/installations/{installationId}",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "deleted",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [
+              true
+            ]
+          },
+          "values": [
+            true
+          ]
+        },
+        {
+          "path": "installationId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },

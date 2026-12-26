@@ -913,6 +913,8 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
       expect(await failure.innerText()).toContain('installations unavailable')
       expect(await card.getByText('No installations', { exact: true }).count()).toBe(0)
       expect(await card.getByText('Not configured', { exact: true }).count()).toBe(0)
+      // manual registration sits under the Advanced disclosure and stays disabled
+      await card.locator('[data-test="git-installations-advanced"] summary').click()
       expect(
         await card.getByRole('button', { name: 'Add installation', exact: true }).isDisabled()
       ).toBe(true)

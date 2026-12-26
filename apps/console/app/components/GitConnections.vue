@@ -33,6 +33,7 @@ const status = defineModel<GitInstallationStatus>('status', { required: true })
 const rotateWebhookSecret = defineModel<boolean>('rotateWebhookSecret', { required: true })
 
 const emit = defineEmits<{
+  remove: [connection: GitConnectionInfo]
   add: []
   edit: [connection: GitConnectionInfo]
   cancel: []
@@ -140,6 +141,18 @@ function formatTimestamp(value: string | null | undefined): string {
                 @click="emit('edit', connection)"
               >
                 {{ t('common.edit') }}
+              </UiButton>
+              <UiButton
+                variant="secondary"
+                size="sm"
+                :disabled="pending"
+                :aria-label="
+                  t('gitProviders.deleteConnectionAria', { name: connection.displayName })
+                "
+                data-test="git-connection-delete"
+                @click="emit('remove', connection)"
+              >
+                {{ t('common.delete') }}
               </UiButton>
             </div>
           </td>

@@ -194,6 +194,14 @@ export const gitContracts: Record<string, OperationContract> = {
     body: patchGitConnectionInput,
     response: z.looseObject({ connection: GitConnection, webhookSecret: z.string().optional() }),
   },
+  'DELETE /api/v1/git-deploy/connections/:connectionId': {
+    summary: 'Remove a GitLab/Gitea connection',
+    description:
+      'Master token only. Soft delete: the connection moves to `REMOVED`, leaves the list and stops ' +
+      'verifying webhooks; deploy history stays. Refused (409 `OF_GIT_CONNECTION_IN_USE`) while any ' +
+      'repository binding, active or disabled, still uses it.',
+    response: z.looseObject({ connectionId: z.string(), deleted: z.literal(true) }),
+  },
   // ---------------------------------------------------------- GitHub Apps
   'POST /api/v1/git-deploy/github-app/manifest': {
     summary: 'Start creating a GitHub App from a manifest',
@@ -243,6 +251,14 @@ export const gitContracts: Record<string, OperationContract> = {
     status: 201,
     alsoStatus: [200],
     response: z.looseObject({ installation: GitHubInstallation }),
+  },
+  'DELETE /api/v1/git-deploy/installations/:installationId': {
+    summary: 'Remove a GitHub App installation',
+    description:
+      'Soft delete: the installation moves to `REMOVED`; deploy history stays and the same id can be ' +
+      'registered again. It does not uninstall the App on GitHub. Refused (409 ' +
+      '`OF_GITHUB_INSTALLATION_IN_USE`) while any repository binding, active or disabled, still uses it.',
+    response: z.looseObject({ installationId: z.string(), deleted: z.literal(true) }),
   },
   'GET /api/v1/cells/:cellId/teams/:teamId/git-deploy/detection-preview': {
     summary: 'Preview app build detection for a GitHub repository',

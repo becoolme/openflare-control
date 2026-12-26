@@ -461,6 +461,8 @@
       "owner": "git-deploy",
       "api": [
         "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews/{previewId}",
+        "DELETE /api/v1/git-deploy/connections/{connectionId}",
+        "DELETE /api/v1/git-deploy/installations/{installationId}",
         "GET /api/v1/cells/{cellId}/git-deploy/bindings",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/binding",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/build-environment",
@@ -1311,6 +1313,7 @@
       "git-detection-preview": ["git-deploy"],
       "git-source-discovery": ["containers"],
       "github-app-setup": ["git-deploy"],
+      "git-provider-removal": ["git-deploy"],
       "runtime-settings": ["runtime-settings"],
       "volume-backups": ["backups"],
       "auth-sessions": ["auth-sessions"],

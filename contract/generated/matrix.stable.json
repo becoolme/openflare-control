@@ -17171,6 +17171,43 @@
       "version": 1
     },
     {
+      "file": "git-provider-removal.v1.json",
+      "id": "git-provider-removal",
+      "owner": "git-deploy",
+      "responseCoverage": [
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The DELETE contract response schema in apps/plane/src/openapi/contracts/git.ts; apps/plane/src/gitProviderRemoval.e2e.test.ts asserts the 409 OF_GIT_CONNECTION_IN_USE refusal while a binding exists, the master-only gate for API keys, the soft-deleted row leaving the list and a repeated delete returning 404.",
+          "fields": [
+            "connectionId",
+            "deleted"
+          ],
+          "method": "DELETE",
+          "operation": "DELETE /api/v1/git-deploy/connections/{connectionId}",
+          "owner": "git-deploy",
+          "path": "/api/v1/git-deploy/connections/{connectionId}"
+        },
+        {
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The DELETE contract response schema in apps/plane/src/openapi/contracts/git.ts; apps/plane/src/gitProviderRemoval.e2e.test.ts asserts the 409 OF_GITHUB_INSTALLATION_IN_USE refusal while bound, the REMOVED status after deletion, 404 for repeated and unknown ids, and re-registration with PUT.",
+          "fields": [
+            "deleted",
+            "installationId"
+          ],
+          "method": "DELETE",
+          "operation": "DELETE /api/v1/git-deploy/installations/{installationId}",
+          "owner": "git-deploy",
+          "path": "/api/v1/git-deploy/installations/{installationId}"
+        }
+      ],
+      "schemaVersion": 1,
+      "version": 1
+    },
+    {
       "file": "git-source-discovery.v1.json",
       "id": "git-source-discovery",
       "inputCoverage": [
