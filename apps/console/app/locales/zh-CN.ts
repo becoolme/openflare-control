@@ -5351,7 +5351,16 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'kvDetail.error.bulkJson': '输入有效的 JSON 数组。',
   'kvDetail.error.bulkNonempty': '输入非空 JSON 数组。',
   'kvDetail.error.bulkLimit': '每批最多 {count} 个条目。',
-  'kvDetail.error.bulkBase64': '此处不支持 Base64 编码条目；请使用 UTF-8 文本值。',
+  'kvDetail.error.bulkEntryObject': '条目 {index}：必须是 JSON 对象。',
+  'kvDetail.error.bulkEntryUnknown': '条目 {index}：未知选项“{option}”。',
+  'kvDetail.error.bulkEntryAliasConflict':
+    '条目 {index}：请选择 expirationTtl 或 expiration_ttl 之一，不能同时选择。',
+  'kvDetail.error.bulkEntryTtlConflict':
+    '条目 {index}：请选择 expiration 或 expirationTtl 之一，不能同时选择。',
+  'kvDetail.error.bulkEntryTtl': '条目 {index}：expirationTtl 必须是整数秒，且至少为 60。',
+  'kvDetail.error.bulkEntryExpiration':
+    '条目 {index}：expiration 必须是整数 Unix 时间戳，且至少在 60 秒之后。',
+  'kvDetail.error.bulkBase64': '条目 {index}：此处不支持 base64 编码；请使用 UTF-8 文本值。',
   'kvDetail.error.bulkKeyNames':
     '要删除的键必须是有效的 KV 键名：非空字符串，最长 512 字节，且不能为“.”或“..”。',
   'kvDetail.error.bulkFileRead': '无法读取所选文件。',
