@@ -112,10 +112,20 @@ function writeEnv(root, { release, hostConfig = 'a' }) {
 }
 
 function ensureFixtureImage() {
-  const inspect = spawnSync('docker', ['image', 'inspect', ALPINE_IMAGE], { encoding: 'utf8' })
+  const inspect = spawnSync('docker', ['image', 'inspect', ALPINE_IMAGE], {
+    encoding: 'utf8',
+    timeout: 30_000,
+  })
   if (inspect.status === 0) return { pulled: false }
-  const pull = spawnSync('docker', ['pull', ALPINE_IMAGE], { encoding: 'utf8' })
-  assert.equal(pull.status, 0, `could not pull fixture image:\n${pull.stderr}`)
+  const pull = spawnSync('docker', ['pull', ALPINE_IMAGE], {
+    encoding: 'utf8',
+    timeout: 120_000,
+  })
+  assert.equal(
+    pull.status,
+    0,
+    `could not pull fixture image:\n${pull.stderr || pull.error?.message || 'unknown error'}`
+  )
   return { pulled: true }
 }
 

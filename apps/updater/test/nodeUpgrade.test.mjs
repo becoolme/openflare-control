@@ -353,6 +353,64 @@ test('failure while recreating of-host rolls back the env pin and previous relea
   }
 })
 
+test('failure after the full recreate rollback also rebinds host-dependent services', async () => {
+  const { root, envFile, originalEnv } = await makeNodeRoot()
+  const { calls, execTextImpl } = makeExec()
+  const baseFetch = makeFetch()
+  let readyzAttempts = 0
+  const fetchImpl = async (url, init) => {
+    if (String(url).endsWith('/readyz/converged')) {
+      readyzAttempts += 1
+      if (readyzAttempts === 1) return { ok: false, status: 503 }
+      return { ok: true, status: 200 }
+    }
+    return baseFetch(url, init)
+  }
+  try {
+    await assert.rejects(
+      performNodeUpgrade({
+        version: TARGET,
+        nodeRoot: root,
+        env: NODE_ENV,
+        sigstore: { allowUnsignedReleaseAssets: true },
+        fetchImpl,
+        execTextImpl,
+        readyTimeoutMs: 0,
+        sleepImpl: async () => {},
+      }),
+      (error) => {
+        assert.ok(error instanceof NodeUpgradeFailed)
+        assert.equal(error.step, 'readyz')
+        assert.equal(error.rolledBack, true)
+        return true
+      }
+    )
+    assert.equal(await readFile(envFile, 'utf8'), originalEnv)
+    const ups = calls.filter((call) => call.args[0] === 'compose' && call.args.includes('up'))
+    assert.deepEqual(
+      ups.map((call) => call.args.at(-1)),
+      [...NODE_UPGRADE_SERVICES, ...NODE_UPGRADE_SERVICES]
+    )
+    for (const up of ups) {
+      const service = up.args.at(-1)
+      assert.equal(
+        up.args.includes('--force-recreate'),
+        service === 'of-provider' || service === 'cell-controller',
+        `${service} recreate flags`
+      )
+    }
+    for (const phase of [0, 1]) {
+      const phaseServices = ups
+        .slice(phase * NODE_UPGRADE_SERVICES.length, (phase + 1) * NODE_UPGRADE_SERVICES.length)
+        .map((call) => call.args.at(-1))
+      assert.ok(phaseServices.indexOf('of-host') < phaseServices.indexOf('of-provider'))
+      assert.ok(phaseServices.indexOf('of-host') < phaseServices.indexOf('cell-controller'))
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('node compose argv always pins the project with -p and validates the name', () => {
   const args = nodeComposeArgs(PROJECT, '/node', 'up', '-d', 'of-host')
   assert.deepEqual(args.slice(0, 3), ['compose', '-p', PROJECT])
