@@ -27,6 +27,7 @@ export interface RegisteredExtension {
   statusReason: string | null
   registeredAt: string
   lastSeenAt: string | null
+  lastHeartbeatAt: string | null
 }
 
 /** Updater install record from `GET /v1/extensions`. */

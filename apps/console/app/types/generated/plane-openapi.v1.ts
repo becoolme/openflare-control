@@ -1529,6 +1529,7 @@ export type Extension = {
   statusReason: string | null
   registeredAt: string | null
   lastSeenAt: string | null
+  lastHeartbeatAt: string | null
 }
 
 export type ExtensionCredential = {

@@ -737,9 +737,10 @@ export async function performExtensionUpgrade(job, store, options) {
     step = 'start'
     await store.transition(job, 'RUNNING', step)
     // Stop the old container first, then read the plane's lastSeenAt for the
-    // id: only a container started after this point can move it forward, so
-    // the old one cannot satisfy the registration wait. Both timestamps come
-    // from the plane's clock.
+    // id: only a healthy heartbeat recorded after this point can satisfy the
+    // registration wait, so neither the old container nor a re-registration
+    // that keeps its stale status can advance it. Both timestamps come from
+    // the plane's clock.
     await composeCtx.run(paths.overrideFile, ['stop', service], {
       timeoutMs: COMPOSE_TIMEOUT_MS,
     })

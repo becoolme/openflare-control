@@ -129,9 +129,11 @@ create table if not exists plane_extensions (
   status text not null default 'offline' check (status in ('healthy','degraded','unhealthy','offline')),
   status_reason text,
   registered_at timestamptz not null default now(),
-  last_seen_at timestamptz
+  last_seen_at timestamptz,
+  last_heartbeat_at timestamptz
 );
 alter table plane_extensions add column if not exists identity_key_id text;
+alter table plane_extensions add column if not exists last_heartbeat_at timestamptz;
 -- Console user whose session minted the key (`POST /api/v1/api-keys` or an
 -- approved `of login`); null when the master token minted it directly.
 -- Disabling that user revokes its keys.

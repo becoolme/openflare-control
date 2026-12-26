@@ -34240,6 +34240,13 @@
           "defaulted": false
         },
         {
+          "path": "extensions[].lastHeartbeatAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "extensions[].lastSeenAt",
           "type": "string",
           "optional": false,

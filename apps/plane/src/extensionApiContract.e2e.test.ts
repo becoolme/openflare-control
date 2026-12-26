@@ -109,6 +109,7 @@ const EXTENSION_KEYS = [
   'displayName',
   'extensionApi',
   'id',
+  'lastHeartbeatAt',
   'lastSeenAt',
   'manifest',
   'registeredAt',
@@ -277,15 +278,18 @@ maybe('extension API v1 contract (contrib/extension-hello)', () => {
     )
     expect(Date.parse(registered.extension.registeredAt)).not.toBeNaN()
     expect(Date.parse(registered.extension.lastSeenAt ?? '')).not.toBeNaN()
+    expect(registered.extension.lastHeartbeatAt).toBeNull()
     const again = await client.register()
     expect(again.installationId).toBe(registered.installationId)
     expect(again.extension.registeredAt).toBe(registered.extension.registeredAt)
+    expect(again.extension.lastHeartbeatAt).toBeNull()
 
     // heartbeat
     const beat = await client.heartbeat('healthy')
     expectV1Keys(beat, ['extension'])
     expectV1Keys(beat.extension, EXTENSION_KEYS)
     expect(beat.extension).toMatchObject({ id, status: 'healthy', statusReason: null })
+    expect(Date.parse(beat.extension.lastHeartbeatAt ?? '')).not.toBeNaN()
 
     // features: declared labs feature, default off until the owner enables it
     const before = await client.features()

@@ -75053,6 +75053,12 @@
               "string",
               "null"
             ]
+          },
+          "lastHeartbeatAt": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -75065,9 +75071,10 @@
           "status",
           "statusReason",
           "registeredAt",
-          "lastSeenAt"
+          "lastSeenAt",
+          "lastHeartbeatAt"
         ],
-        "description": "Registered out-of-process plane extension metadata and derived health. `status` becomes `offline` in reads when no heartbeat arrived for 90 seconds."
+        "description": "Registered out-of-process plane extension metadata and derived health. `status` becomes `offline` in reads when no heartbeat arrived for 90 seconds; `lastHeartbeatAt` is null until the first heartbeat and does not advance on registration."
       },
       "ExtensionCredential": {
         "type": "object",

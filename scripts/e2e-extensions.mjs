@@ -296,7 +296,8 @@ try {
   assert.equal(installedList.body.data.job?.status, 'SUCCEEDED')
 
   // ---- upgrade ------------------------------------------------------------
-  const beforeUpgrade = Date.parse(registered.lastSeenAt)
+  const beforeUpgrade = Date.parse(registered.lastHeartbeatAt)
+  assert.ok(Number.isFinite(beforeUpgrade), 'installed extension reported a heartbeat')
   const upgraded = await startExtensionJob(
     '/v1/extensions/upgrade',
     { id: 'hello', image: image2 },
@@ -311,7 +312,7 @@ try {
       assert.equal(response.status, 200, response.text)
       const entry = response.body.data.extensions.find((candidate) => candidate.id === 'hello')
       if (!entry || entry.status !== 'healthy' || entry.version !== '0.2.0') return null
-      if (!(Date.parse(entry.lastSeenAt) > beforeUpgrade)) return null
+      if (!(Date.parse(entry.lastHeartbeatAt) > beforeUpgrade)) return null
       return entry
     },
     'plane shows the upgraded registration',

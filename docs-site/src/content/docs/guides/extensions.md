@@ -158,7 +158,8 @@ do not know.
 
 Body: the register object above. Registering is idempotent per id: it replaces
 display name, version, API major and manifest and refreshes the last-seen
-time, while `registeredAt`, health status and status reason are kept.
+time, while `registeredAt`, health status, status reason and `lastHeartbeatAt`
+are kept.
 
 ```json
 {
@@ -174,19 +175,23 @@ time, while `registeredAt`, health status and status reason are kept.
       "status": "offline",
       "statusReason": null,
       "registeredAt": "…",
-      "lastSeenAt": "…"
+      "lastSeenAt": "…",
+      "lastHeartbeatAt": null
     }
   }
 }
 ```
 
 `installationId` is stable for the plane installation. `manifest` is returned
-with defaults filled in.
+with defaults filled in. `lastHeartbeatAt` is the time of the newest heartbeat
+report, or `null` until the extension sends one; registration refreshes
+`lastSeenAt` without advancing it.
 
 ### `POST /api/internal/extensions/heartbeat`
 
 Body: `{ "status": "healthy" | "degraded" | "unhealthy" | "offline", "statusReason"?: string | null }`,
-`statusReason` up to 500 characters, body up to 8 KiB. Response:
+`statusReason` up to 500 characters, body up to 8 KiB. Each report updates
+`status`, `statusReason`, `lastSeenAt` and `lastHeartbeatAt`. Response:
 `{ "data": { "extension": { … } } }` with the same extension object. An id that
 is not registered gets `404 OF_EXTENSION_NOT_FOUND`; register again.
 

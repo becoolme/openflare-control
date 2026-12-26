@@ -53,6 +53,7 @@ const registryPayload = {
       statusReason: null,
       registeredAt: '2026-01-01T00:00:00.000Z',
       lastSeenAt: '2026-01-01T00:01:00.000Z',
+      lastHeartbeatAt: '2026-01-01T00:01:00.000Z',
     },
     {
       id: 'orphan',
@@ -64,6 +65,7 @@ const registryPayload = {
       statusReason: 'one replica is behind',
       registeredAt: '2026-01-01T00:00:00.000Z',
       lastSeenAt: '2026-01-01T00:01:00.000Z',
+      lastHeartbeatAt: '2026-01-01T00:01:00.000Z',
     },
   ],
   hasMore: false,

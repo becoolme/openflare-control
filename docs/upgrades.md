@@ -997,9 +997,11 @@ out may still have committed). A failed revoke leaves `cleanupPending` in the
 extension state so `ext remove` can finish it.
 
 An upgrade stops the old container before it reads the plane's `lastSeenAt` for
-the extension, then waits for a registration newer than that, so the old
-container can never satisfy the health wait. A failed upgrade restores the
-previous override and re-creates the previous service. Removing an extension
+the extension, then waits for a healthy heartbeat with `lastHeartbeatAt` newer
+than that, so neither the old container nor a re-registration that keeps its
+stale healthy status can satisfy the health wait without a fresh report. A
+failed upgrade restores the previous override and re-creates the previous
+service. Removing an extension
 deregisters it from the plane (which revokes all of its credentials), keeps
 the extension directory unless `--purge` is passed, and leaves its stored
 plane configuration values untouched. Core release upgrades only reconcile
