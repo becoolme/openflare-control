@@ -428,7 +428,7 @@ jobs:
     needs: [changes, quality]
     if: ${{ !cancelled() && needs.quality.result == 'success' && needs.changes.outputs.e2e != 'false' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The drill drives the real updater image through its authenticated HTTP
@@ -436,6 +436,12 @@ jobs:
       # fail-closed required-config scenarios against real Docker.
       - run: docker build -f apps/updater/Dockerfile -t openflare-updater:test .
       - run: bash scripts/updater-drill.sh
+      # Remote-node rollout/rollback regression in the shipped shared-network
+      # shape: reuse the updater image built above rather than compiling it twice.
+      - run: bash scripts/node-upgrade-drill.sh
+        env:
+          UPDATER_IMAGE_LOCAL: openflare-updater:test
+          NODE_UPGRADE_DRILL_BUILD_UPDATER: '0'
 
   e2e-docker:
     needs: [changes, quality]
