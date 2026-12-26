@@ -97,6 +97,12 @@ test('shared storage list fixture validation rejects contradictory or duplicate 
     validateStorageListFixture(duplicate).some((problem) => problem.includes('duplicate id'))
   )
 
+  const crossDuplicate = structuredClone(fixture)
+  crossDuplicate.r2[0].id = crossDuplicate.kv[0].id
+  assert.ok(
+    validateStorageListFixture(crossDuplicate).some((problem) => problem.includes('duplicate id'))
+  )
+
   const scoped = structuredClone(fixture)
   scoped.kv[0].payload.namespaceId = 'ofkv_injected'
   assert.ok(

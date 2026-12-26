@@ -52,13 +52,13 @@ export function validateStorageListFixture(fixture) {
       problems.push(`scopes.${operation} must provide string tenantId and ${field}`)
     }
   }
+  const seenIds = new Set()
   for (const operation of ['kv', 'r2']) {
     const cases = fixture[operation]
     if (!Array.isArray(cases) || cases.length === 0) {
       problems.push(`${operation} must contain at least one case`)
       continue
     }
-    const seen = new Set()
     for (const [index, entry] of cases.entries()) {
       const label = `${operation}[${index}]`
       if (!isRecord(entry)) {
@@ -67,8 +67,8 @@ export function validateStorageListFixture(fixture) {
       }
       const id = typeof entry.id === 'string' ? entry.id : ''
       if (!id) problems.push(`${label} missing id`)
-      else if (seen.has(id)) problems.push(`${operation} duplicate id ${id}`)
-      else seen.add(id)
+      else if (seenIds.has(id)) problems.push(`${operation} duplicate id ${id}`)
+      else seenIds.add(id)
       if (!isRecord(entry.payload)) {
         problems.push(`${label} payload must be an object`)
       } else {
