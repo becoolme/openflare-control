@@ -413,13 +413,24 @@ describe('invocationPage aggregation queries', () => {
       expect(third.hasMore).toBe(false)
       expect(third.nextCursor).toBeNull()
 
-      const manual = f.store.invocationPageInline({
-        ...window,
-        limit: 1,
-        cursor: `${midnight + 100}:b`,
-      })
-      expect(manual.invocations.map((row) => row.invocationId)).toEqual(['c'])
-      expect(manual.hasMore).toBe(false)
+      const prepare = vi.spyOn(DatabaseSync.prototype, 'prepare')
+      try {
+        const manual = f.store.invocationPageInline({
+          ...window,
+          limit: 1,
+          cursor: `${midnight + 100}:b`,
+        })
+        expect(manual.invocations.map((row) => row.invocationId)).toEqual(['c'])
+        expect(manual.hasMore).toBe(false)
+        // The refill is allowed a bounded extra round over the two day files,
+        // not one aggregation query for every disqualified local candidate.
+        expect(prepare.mock.calls.length).toBeLessThanOrEqual(8)
+        expect(
+          prepare.mock.calls.some((call) => String(call[0]).includes('invocation_id = ?'))
+        ).toBe(false)
+      } finally {
+        prepare.mockRestore()
+      }
     } finally {
       f.cleanup()
     }
