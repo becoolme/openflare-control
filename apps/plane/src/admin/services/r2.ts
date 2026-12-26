@@ -111,25 +111,34 @@ export function r2CellPayload(
       throw new OfControlError(400, 'key or keys is required')
     }
     case 'R2_LIST': {
-      // Same boundary as KV_LIST: the cell accepts `limit` only in 1..=1000
-      // and prefixes of at most 512 bytes. Anything else must fail here with
-      // a field-level 400, not as a dead async op. The cursor is a
-      // cell-issued opaque token, so it gets a generous bound instead of the
-      // prefix bound — a token the cell itself issued must always round-trip.
+      // Same boundary as KV_LIST but with the R2 object-key bounds: the cell
+      // accepts `limit` only in 1..=1000, prefixes and cursors of at most
+      // 1024 bytes with no NUL, and a non-empty delimiter of 1..=16 bytes with
+      // no NUL. Anything else must fail here with a field-level 400, not as a
+      // dead async op.
       const list = parse(
         z.object({
           prefix: z
             .string()
-            .refine((v) => Buffer.byteLength(v, 'utf8') <= 512, 'prefix exceeds 512 bytes')
+            .refine(
+              (v) => Buffer.byteLength(v, 'utf8') <= 1024 && !v.includes('\0'),
+              'prefix must be at most 1024 bytes and contain no NUL'
+            )
             .optional(),
           cursor: z
             .string()
-            .refine((v) => Buffer.byteLength(v, 'utf8') <= 4096, 'cursor exceeds 4096 bytes')
+            .refine(
+              (v) => Buffer.byteLength(v, 'utf8') <= 1024 && !v.includes('\0'),
+              'cursor must be at most 1024 bytes and contain no NUL'
+            )
             .optional(),
           limit: z.number().int().min(1).max(1000).optional(),
           delimiter: z
             .string()
-            .refine((v) => Buffer.byteLength(v, 'utf8') <= 512, 'delimiter exceeds 512 bytes')
+            .refine((v) => {
+              const bytes = Buffer.byteLength(v, 'utf8')
+              return bytes >= 1 && bytes <= 16 && !v.includes('\0')
+            }, 'delimiter must be 1-16 bytes and contain no NUL')
             .optional(),
         }),
         payload
