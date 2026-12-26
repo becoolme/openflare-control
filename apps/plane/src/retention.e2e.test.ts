@@ -220,6 +220,66 @@ maybe('retention e2e', () => {
     expect((await call('DELETE', `/api/v1/cells/${cell}`)).status).toBe(200)
   })
 
+  it('keeps D1 takeover operation evidence while reconciliation is active', async () => {
+    const teamId = `ret-takeover-team-${suffix}`
+    const databaseId = `d1tr${suffix}`
+      .replace(/[^a-z0-9]/g, '0')
+      .padEnd(26, '0')
+      .slice(0, 26)
+    const takeoverId = `d1t-ret-${suffix}`
+    const terminalOp = `d1t-op-terminal-${suffix}`
+    const pendingOp = `d1t-op-pending-${suffix}`
+    await pool.query(
+      'insert into plane_teams (team_id, name) values ($1,$1) on conflict do nothing',
+      [teamId]
+    )
+    await pool.query(
+      `insert into plane_d1_databases (database_id, team_id, cluster_id, name)
+       values ($1,$2,$3,$4)`,
+      [databaseId, teamId, `${cell}-src`, `ret-takeover-${suffix}`.slice(0, 63)]
+    )
+    await pool.query(
+      `insert into plane_d1_ops
+         (id, cell_id, database_id, kind, payload, status, error, expires_at, created_at, team_id, takeover_id)
+       values
+         ($1,$3,$4,'TAKEOVER','{"expectedEpoch":1}','FAILED','takeover job lost writer-side',now(),now()-interval '40 days',$5,$6),
+         ($2,$3,$4,'TAKEOVER','{"expectedEpoch":1}','PENDING',null,now()-interval '2 days',now(),$5,$6)`,
+      [terminalOp, pendingOp, `${cell}-tgt`, databaseId, teamId, takeoverId]
+    )
+    await pool.query(
+      `insert into plane_d1_takeovers
+         (takeover_id, database_id, team_id, source_cell_id, target_cell_id,
+          op_id, caller_key, state, expected_epoch)
+       values ($1,$2,$3,$4,$5,$6,'retention-key','RUNNING',1)`,
+      [takeoverId, databaseId, teamId, `${cell}-src`, `${cell}-tgt`, pendingOp]
+    )
+
+    const prune = () =>
+      call('POST', '/api/v1/maintenance/prune', {
+        logRetentionDays: 7,
+        opsRetentionDays: 30,
+        keepPerCell: 20,
+      })
+    const activePrune = await prune()
+    expect(activePrune.status).toBe(200)
+    const activeRows = await pool.query(
+      'select id from plane_d1_ops where id = any($1::text[]) order by id',
+      [[terminalOp, pendingOp]]
+    )
+    expect(activeRows.rows.map((row) => row.id).sort()).toEqual([pendingOp, terminalOp].sort())
+
+    await pool.query(`update plane_d1_takeovers set state='FAILED' where takeover_id=$1`, [
+      takeoverId,
+    ])
+    const terminalPrune = await prune()
+    expect(terminalPrune.status).toBe(200)
+    const remaining = await pool.query(
+      'select count(*)::int as n from plane_d1_ops where id = any($1::text[])',
+      [[terminalOp, pendingOp]]
+    )
+    expect(remaining.rows[0].n).toBe(0)
+  })
+
   it('prunes expired unused OAuth registrations and keeps used or unexpired clients', async () => {
     const expiredUnused = `mcp_client_expunused${suffix}`.slice(0, 64)
     const expiredUsedByCode = `mcp_client_expcode${suffix}`.slice(0, 64)

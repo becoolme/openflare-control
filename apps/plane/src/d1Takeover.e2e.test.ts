@@ -127,7 +127,7 @@ maybe('d1 database takeover e2e', () => {
 
   async function takeoverOp(databaseId: string, cellId = target) {
     const { rows } = await pool.query(
-      `select id, seq, cell_id, kind, payload, status, expires_at
+      `select id, seq, cell_id, kind, payload, status, expires_at, takeover_id, delivered_at
          from plane_d1_ops
         where database_id=$1 and cell_id=$2 and kind='TAKEOVER'
         order by seq desc limit 1`,
@@ -152,6 +152,26 @@ maybe('d1 database takeover e2e', () => {
     })
     expect(res.status, JSON.stringify(res.body)).toBe(200)
     return res.body.data
+  }
+
+  async function takeoverRow(takeoverId: string) {
+    const { rows } = await pool.query(
+      `select state, op_id, op_attempt, error_code, error_message
+         from plane_d1_takeovers where takeover_id=$1`,
+      [takeoverId]
+    )
+    return rows[0]
+  }
+
+  async function takeoverOps(databaseId: string, cellId = target) {
+    const { rows } = await pool.query(
+      `select id, seq, cell_id, kind, payload, status, error, expires_at, takeover_id, delivered_at
+         from plane_d1_ops
+        where database_id=$1 and cell_id=$2 and kind='TAKEOVER'
+        order by seq`,
+      [databaseId, cellId]
+    )
+    return rows
   }
 
   async function databaseRow(databaseId: string) {
@@ -453,6 +473,243 @@ maybe('d1 database takeover e2e', () => {
     expect(await publicationCount(target)).toBe(publicationsBefore + 1)
   })
 
+  it('redelivers an expired delivered op and completes without a status read', async () => {
+    const dbId = await createDatabase(lost, 'expired-delivered-db')
+    await markLost(lost)
+    const publicationsBefore = await publicationCount(target)
+    const started = await startPending(dbId, 'expired-delivered-key')
+    const takeoverId = started.takeoverId as string
+    const op = await takeoverOp(dbId)
+    expect(op.takeover_id).toBe(takeoverId)
+
+    const firstPull = await pullOp(target, op.id)
+    expect(firstPull).toBeTruthy()
+    // The target disappears before acknowledging. Once the original dispatch
+    // deadline passes, expiry alone must not decide whether the writer job ran.
+    await pool.query(
+      `update plane_d1_ops set expires_at = now() - interval '26 hours' where id=$1`,
+      [op.id]
+    )
+    const swept = await sweepStuckJobs(pool, { workerMoveSigning: signing })
+    expect(swept.d1Takeovers.errors).toEqual([])
+    expect(swept.d1Takeovers.failed).toBe(0)
+    expect((await takeoverRow(takeoverId)).state).toBe('RUNNING')
+
+    const blocked = await takeover(lost, dbId, { targetCellId: target, callerKey: 'another-key' })
+    expect(blocked.status).toBe(409)
+    expect(blocked.body.error.code).toBe('OF_D1_TAKEOVER_ACTIVE')
+
+    // No status read is needed: the next pull is the restart/replay path. The
+    // same op id lets the controller ack a journaled outcome instead of
+    // re-executing blindly, and its deadline is moved back into the future.
+    const repulled = await pullOp(target, op.id)
+    expect(repulled).toBeTruthy()
+    expect(repulled.expiresAt).toBeGreaterThan(Math.floor(Date.now() / 1000) + 3000)
+    const done = await ackOp(target, Number(repulled.seq), {
+      status: 'DONE',
+      result: { epoch: 2, lsn: 11 },
+    })
+    expect(done).toMatchObject({ acked: 1, published: 1 })
+    expect((await takeoverRow(takeoverId)).state).toBe('DONE')
+    expect(await databaseRow(dbId)).toMatchObject({
+      cluster_id: target,
+      writer_epoch: 2,
+      writer_addr: WRITER_ADDR,
+      writer_lsn: '11',
+    })
+    expect(await publicationCount(target)).toBe(publicationsBefore + 1)
+  })
+
+  it('reconciles an unknown terminal outcome through a fresh target consultation', async () => {
+    const dbId = await createDatabase(lost, 'unknown-outcome-db')
+    await markLost(lost)
+    const publicationsBefore = await publicationCount(target)
+    const started = await startPending(dbId, 'unknown-outcome-key', 'reconcile me')
+    const takeoverId = started.takeoverId as string
+    const first = await takeoverOp(dbId)
+    const pulled = await pullOp(target, first.id)
+
+    const acked = await ackOp(target, Number(pulled.seq), {
+      status: 'FAILED',
+      error:
+        'takeover job lost writer-side (OF_TAKEOVER_UNKNOWN_JOB: unknown takeoverId); retry the op to resume',
+    })
+    expect(acked).toMatchObject({ acked: 1, published: 0 })
+    expect((await takeoverRow(takeoverId)).state).toBe('RUNNING')
+    const blocked = await takeover(lost, dbId, { targetCellId: target, callerKey: 'unknown-other' })
+    expect(blocked.status).toBe(409)
+
+    const firstSweep = await sweepStuckJobs(pool, { workerMoveSigning: signing })
+    expect(firstSweep.d1Takeovers.errors).toEqual([])
+    expect(firstSweep.d1Takeovers.retried).toBeGreaterThanOrEqual(1)
+    let row = await takeoverRow(takeoverId)
+    expect(row.state).toBe('RUNNING')
+    expect(Number(row.op_attempt)).toBe(2)
+    expect(row.op_id).not.toBe(first.id)
+    let ops = await takeoverOps(dbId)
+    expect(ops).toHaveLength(2)
+    expect(ops[0]).toMatchObject({ id: first.id, status: 'FAILED', takeover_id: takeoverId })
+    expect(ops[0].error).toContain('takeover job lost writer-side')
+    expect(ops[1]).toMatchObject({
+      id: row.op_id,
+      status: 'PENDING',
+      takeover_id: takeoverId,
+      payload: { expectedEpoch: 1, writerAddr: WRITER_ADDR, reason: 'reconcile me' },
+    })
+
+    // If that consultation expires before delivery, only the consultation is
+    // unexecuted; it does not erase the unknown outcome of the first delivered
+    // attempt. The sweep must consult again rather than fail the takeover.
+    await pool.query(
+      `update plane_d1_ops set expires_at = now() - interval '1 minute' where id=$1`,
+      [row.op_id]
+    )
+    const secondSweep = await sweepStuckJobs(pool, { workerMoveSigning: signing })
+    expect(secondSweep.d1Takeovers.errors).toEqual([])
+    expect(secondSweep.d1Takeovers.retried).toBeGreaterThanOrEqual(1)
+    row = await takeoverRow(takeoverId)
+    expect(row.state).toBe('RUNNING')
+    expect(Number(row.op_attempt)).toBe(3)
+    ops = await takeoverOps(dbId)
+    expect(ops).toHaveLength(3)
+    expect(ops[1].status).toBe('EXPIRED')
+    expect(ops[2]).toMatchObject({ id: row.op_id, status: 'PENDING', takeover_id: takeoverId })
+
+    const retryPull = await pullOp(target, row.op_id)
+    expect(retryPull).toBeTruthy()
+    const done = await ackOp(target, Number(retryPull.seq), {
+      status: 'DONE',
+      result: { epoch: 2, lsn: 12 },
+    })
+    expect(done).toMatchObject({ acked: 1, published: 1 })
+    expect((await takeoverRow(takeoverId)).state).toBe('DONE')
+    expect(await databaseRow(dbId)).toMatchObject({
+      cluster_id: target,
+      writer_epoch: 2,
+      writer_addr: WRITER_ADDR,
+      writer_lsn: '12',
+    })
+    expect(await publicationCount(target)).toBe(publicationsBefore + 1)
+  })
+
+  it('fails after a fresh consultation proves the chain never promoted', async () => {
+    const dbId = await createDatabase(lost, 'chain-unexecuted-db')
+    await markLost(lost)
+    const publicationsBefore = await publicationCount(target)
+    const started = await startPending(dbId, 'chain-unexecuted-key')
+    const first = await takeoverOp(dbId)
+    const firstPull = await pullOp(target, first.id)
+    const lostJob = await ackOp(target, Number(firstPull.seq), {
+      status: 'FAILED',
+      error:
+        'takeover job lost writer-side (OF_TAKEOVER_UNKNOWN_JOB: unknown takeoverId); retry the op to resume',
+    })
+    expect(lostJob).toMatchObject({ acked: 1, published: 0 })
+    expect((await takeoverRow(started.takeoverId)).state).toBe('RUNNING')
+
+    await sweepStuckJobs(pool, { workerMoveSigning: signing })
+    const reconciled = await takeoverRow(started.takeoverId)
+    expect(Number(reconciled.op_attempt)).toBe(2)
+    const consultationPull = await pullOp(target, reconciled.op_id)
+    const refused = await ackOp(target, Number(consultationPull.seq), {
+      status: 'FAILED',
+      error: 'manifest does not exist',
+    })
+    expect(refused).toMatchObject({ acked: 1, published: 0 })
+    expect((await takeoverRow(started.takeoverId)).state).toBe('FAILED')
+    expect(await databaseRow(dbId)).toMatchObject({ cluster_id: lost, writer_epoch: 1 })
+
+    // The consultation was the target/manifest check. Once it proves the
+    // chain never promoted, a different caller key may start a fresh takeover.
+    const fresh = await startPending(dbId, 'chain-unexecuted-fresh-key')
+    expect(fresh.takeoverId).not.toBe(started.takeoverId)
+    const retryOp = await takeoverOp(dbId)
+    const retryPull = await pullOp(target, retryOp.id)
+    const done = await ackOp(target, Number(retryPull.seq), {
+      status: 'DONE',
+      result: { epoch: 2, lsn: 15 },
+    })
+    expect(done).toMatchObject({ acked: 1, published: 1 })
+    expect(await databaseRow(dbId)).toMatchObject({ cluster_id: target, writer_epoch: 2 })
+    expect(await publicationCount(target)).toBe(publicationsBefore + 1)
+  })
+
+  it('reconciles a missing delivered op row in the background instead of unblocking retry', async () => {
+    const dbId = await createDatabase(lost, 'missing-op-db')
+    await markLost(lost)
+    const publicationsBefore = await publicationCount(target)
+    const started = await startPending(dbId, 'missing-op-key')
+    const takeoverId = started.takeoverId as string
+    const op = await takeoverOp(dbId)
+    const pulled = await pullOp(target, op.id)
+    expect(pulled).toBeTruthy()
+
+    // Simulate the pre-fix retention predicate deleting the only op row after
+    // delivery. This is legacy evidence loss the background reconciler must
+    // survive; new retention rules separately prevent it from recurring.
+    await pool.query('delete from plane_d1_ops where id=$1', [op.id])
+    const swept = await sweepStuckJobs(pool, { workerMoveSigning: signing })
+    expect(swept.d1Takeovers.errors).toEqual([])
+    expect(swept.d1Takeovers.retried).toBeGreaterThanOrEqual(1)
+    const row = await takeoverRow(takeoverId)
+    expect(row.state).toBe('RUNNING')
+    expect(Number(row.op_attempt)).toBe(2)
+    expect(row.op_id).not.toBe(op.id)
+
+    const blocked = await takeover(lost, dbId, { targetCellId: target, callerKey: 'fresh-key' })
+    expect(blocked.status).toBe(409)
+    expect(blocked.body.error.code).toBe('OF_D1_TAKEOVER_ACTIVE')
+
+    const retryPull = await pullOp(target, row.op_id)
+    expect(retryPull).toBeTruthy()
+    const done = await ackOp(target, Number(retryPull.seq), {
+      status: 'DONE',
+      result: { epoch: 2, lsn: 13 },
+    })
+    expect(done).toMatchObject({ acked: 1, published: 1 })
+    expect((await takeoverRow(takeoverId)).state).toBe('DONE')
+    expect(await databaseRow(dbId)).toMatchObject({
+      cluster_id: target,
+      writer_epoch: 2,
+      writer_addr: WRITER_ADDR,
+      writer_lsn: '13',
+    })
+    expect(await publicationCount(target)).toBe(publicationsBefore + 1)
+  })
+
+  it('applies a retained terminal DONE result in the background without a status read', async () => {
+    const dbId = await createDatabase(lost, 'terminal-evidence-db')
+    await markLost(lost)
+    const publicationsBefore = await publicationCount(target)
+    const started = await startPending(dbId, 'terminal-evidence-key')
+    const takeoverId = started.takeoverId as string
+    const op = await takeoverOp(dbId)
+    const pulled = await pullOp(target, op.id)
+    expect(pulled).toBeTruthy()
+
+    // Simulate the inconsistent-but-possible evidence shape reconciliation is
+    // meant to survive: the operation and its well-formed result are terminal,
+    // while the takeover row has not caught up. Nothing may delete or ignore
+    // that result merely because the ack path is no longer involved.
+    await pool.query(
+      `update plane_d1_ops
+          set status='DONE', result=$2::jsonb, finished_at=clock_timestamp()
+        where id=$1`,
+      [op.id, JSON.stringify({ epoch: 2, lsn: 14 })]
+    )
+    const swept = await sweepStuckJobs(pool, { workerMoveSigning: signing })
+    expect(swept.d1Takeovers.errors).toEqual([])
+    expect(swept.d1Takeovers.done).toBeGreaterThanOrEqual(1)
+    expect((await takeoverRow(takeoverId)).state).toBe('DONE')
+    expect(await databaseRow(dbId)).toMatchObject({
+      cluster_id: target,
+      writer_epoch: 2,
+      writer_addr: WRITER_ADDR,
+      writer_lsn: '14',
+    })
+    expect(await publicationCount(target)).toBe(publicationsBefore + 1)
+  })
+
   it('marks a FAILED or expired op as failed without changing the database', async () => {
     const failedDb = await createDatabase(lost, 'failed-db')
     await markLost(lost)
@@ -463,7 +720,7 @@ maybe('d1 database takeover e2e', () => {
     const pulled = await pullOp(target, op.id)
     const acked = await ackOp(target, Number(pulled.seq), {
       status: 'FAILED',
-      error: 'store: object store unavailable',
+      error: 'manifest does not exist',
     })
     expect(acked).toMatchObject({ acked: 1, published: 0 })
     const failed = (await status(started.takeoverId)).body.data
@@ -473,7 +730,7 @@ maybe('d1 database takeover e2e', () => {
       lsn: null,
       errorCode: 'D1_TAKEOVER_FAILED',
     })
-    expect(failed.errorMessage).toContain('object store unavailable')
+    expect(failed.errorMessage).toContain('manifest does not exist')
     expect(await databaseRow(failedDb)).toMatchObject({
       cluster_id: lost,
       writer_epoch: 1,

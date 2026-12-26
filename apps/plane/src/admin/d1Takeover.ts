@@ -187,8 +187,8 @@ export function registerD1TakeoverRoutes(app: Hono, deps: AdminDeps): void {
         await client.query(
           `insert into plane_d1_ops
              (id, cell_id, database_id, kind, payload, expires_at, team_id,
-              submitter_kind, submitter_id, submitter_label)
-           values ($1,$2,$3,$4,$5, now() + interval '1 hour', $6,$7,$8,$9)`,
+              submitter_kind, submitter_id, submitter_label, takeover_id)
+           values ($1,$2,$3,$4,$5, now() + interval '1 hour', $6,$7,$8,$9,$10)`,
           [
             opId,
             body.targetCellId,
@@ -197,6 +197,7 @@ export function registerD1TakeoverRoutes(app: Hono, deps: AdminDeps): void {
             payload,
             database.team_id,
             ...opSubmitterValues(opSubmitter(c)),
+            takeoverId,
           ]
         )
         await client.query(

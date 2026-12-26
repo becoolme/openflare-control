@@ -615,7 +615,7 @@ export const D1Takeover = named(
     state: z
       .enum(['PENDING', 'RUNNING', 'DONE', 'FAILED'])
       .describe(
-        'PENDING before the target pulls the op, RUNNING while it runs, DONE after the database moved and the target was published, FAILED without changing anything.'
+        'PENDING before the target pulls the op, RUNNING while it executes or is reconciled after an unknown delivered outcome, DONE after the database moved and the target was published, FAILED after work proven not to have promoted a writer.'
       ),
     epoch: z.number().int().nullable().describe('Writer epoch after a successful takeover.'),
     lsn: z.number().int().nullable().describe('Writer LSN reported by the target cell.'),

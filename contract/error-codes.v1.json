@@ -2900,6 +2900,21 @@
       "stability": "contract"
     },
     {
+      "code": "OF_TAKEOVER_BAD_ID",
+      "meaning": "The writer takeover endpoint rejected a malformed database or takeover id before accepting work.",
+      "stability": "internal"
+    },
+    {
+      "code": "OF_TAKEOVER_MALFORMED",
+      "meaning": "The writer takeover endpoint rejected a body that was not JSON with the required expectedEpoch field before accepting work.",
+      "stability": "internal"
+    },
+    {
+      "code": "OF_TAKEOVER_OVERSIZED",
+      "meaning": "The writer takeover endpoint rejected a request body over its size bound before accepting work.",
+      "stability": "internal"
+    },
+    {
       "code": "OF_TEAM_EXISTS",
       "meaning": "",
       "stability": "undecided",

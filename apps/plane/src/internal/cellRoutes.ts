@@ -593,17 +593,45 @@ export function registerInternalCellRoutes(
       // what lets the job sweeper tell an expired op the cell never saw
       // (safe to expire) from one that may still ack late. The update is
       // coalesce-only, so re-offering a pending op never moves the stamp.
+      // A delivered TAKEOVER is different: expiry no longer proves the
+      // writer-side job did not start, so an active takeover's op stays
+      // redeliverable and its deadline rolls forward on each offer. That lets
+      // a restarted controller replay its journaled outcome — or safely rerun
+      // the manifest-resumable takeover — instead of answering EXPIRED before
+      // the target has had a chance to reconcile.
       const { rows: offered } = await deps.pool.query(
-        `update plane_d1_ops set delivered_at = coalesce(delivered_at, now())
-          where cell_id=$1 and status='PENDING'
-            and (expires_at is null or expires_at > now())
-            and id in (
-              select id from plane_d1_ops
-               where cell_id=$1 and status='PENDING'
-                 and (expires_at is null or expires_at > now())
-               order by seq limit $2
-            )
-          returning id, seq, database_id, kind, payload, expires_at`,
+        `with candidates as (
+           select p.id
+             from plane_d1_ops p
+            where p.cell_id=$1 and p.status='PENDING'
+              and (
+                p.expires_at is null or p.expires_at > now()
+                or (
+                  p.kind='TAKEOVER'
+                  and p.delivered_at is not null
+                  and exists (
+                    select 1 from plane_d1_takeovers t
+                     where t.op_id=p.id and t.state in ('PENDING','RUNNING')
+                  )
+                )
+              )
+            order by p.seq limit $2
+         )
+         update plane_d1_ops o
+            set delivered_at = coalesce(o.delivered_at, now()),
+                expires_at = case
+                  when o.kind='TAKEOVER'
+                       and exists (
+                         select 1 from plane_d1_takeovers t
+                          where t.op_id=o.id and t.state in ('PENDING','RUNNING')
+                       )
+                       and (o.expires_at is null or o.expires_at < now() + interval '1 hour')
+                    then now() + interval '1 hour'
+                  else o.expires_at
+                end
+           from candidates
+          where o.id=candidates.id
+          returning o.id, o.seq, o.database_id, o.kind, o.payload, o.expires_at`,
         [cellId, limit]
       )
       const rows = [...offered].sort((a, b) => Number(a.seq) - Number(b.seq))

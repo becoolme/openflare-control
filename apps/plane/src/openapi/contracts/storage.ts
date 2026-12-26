@@ -323,14 +323,14 @@ export const storageContracts: Record<string, OperationContract> = {
   'POST /api/v1/cells/:cellId/d1/databases/:databaseId/takeover': {
     summary: 'Take over a D1 database from a LOST cell',
     description:
-      'Starts a durable takeover: the source cell must be `LOST` (409 `OF_D1_TAKEOVER_SOURCE_NOT_LOST`), the target `ACTIVE` (409 `OF_CELL_NOT_ACTIVE`), and the target must report the `d1Takeover` capability (409 `OF_CELL_CAPABILITY_MISSING`). When both cells report a `d1Store` fingerprint they must match (409 `OF_D1_STORE_MISMATCH`). Pending D1 work or another active takeover on the database answers 409 `OF_D1_TAKEOVER_ACTIVE`. `callerKey` is idempotent: the same key returns the same takeover. The target runs a `TAKEOVER` op from the shared object store; on a DONE ack whose epoch is the expected epoch + 1 the database moves to the target cell, its writer epoch/LSN/address are applied and the target cell is published in one transaction. A FAILED or EXPIRED op or a stale writer epoch fails the takeover without changing the database. Acknowledged writes committed before the loss are kept by the object-store head; only in-flight unacknowledged writes may be absent. Requires `d1:write`.',
+      'Starts a durable takeover: the source cell must be `LOST` (409 `OF_D1_TAKEOVER_SOURCE_NOT_LOST`), the target `ACTIVE` (409 `OF_CELL_NOT_ACTIVE`), and the target must report the `d1Takeover` capability (409 `OF_CELL_CAPABILITY_MISSING`). When both cells report a `d1Store` fingerprint they must match (409 `OF_D1_STORE_MISMATCH`). Pending D1 work or another active takeover on the database answers 409 `OF_D1_TAKEOVER_ACTIVE`. `callerKey` is idempotent: the same key returns the same takeover. The target runs a `TAKEOVER` op from the shared object store; on a DONE ack whose epoch is the expected epoch + 1 the database moves to the target cell, its writer epoch/LSN/address are applied and the target cell is published in one transaction. A failure or expiry that proves no chain attempt reached writer-side promotion, or a stale writer epoch, fails the takeover without changing the database. Once delivery has happened, expiry or a lost acknowledgement instead keeps the takeover active: the background reconciler retains the operation evidence and consults the target again before another caller key can start a promotion. Acknowledged writes committed before the loss are kept by the object-store head; only in-flight unacknowledged writes may be absent. Requires `d1:write`.',
     body: d1TakeoverInput,
     response: D1Takeover,
   },
   'GET /api/v1/d1-takeovers/:takeoverId': {
     summary: 'Get one D1 database takeover status',
     description:
-      'Reports `PENDING` → `RUNNING` → `DONE`, or `FAILED` with `errorCode` and `errorMessage` while leaving the database unchanged. Reconciling on read advances an expired or failed op to `FAILED`. Requires `d1:read`.',
+      'Reports `PENDING` → `RUNNING` → `DONE`, or `FAILED` with `errorCode` and `errorMessage` while leaving the database unchanged. `RUNNING` also covers background reconciliation of a delivered attempt whose writer outcome is unknown; `FAILED` is reserved for work proven not to have promoted a writer, or for a stale catalog epoch. Requires `d1:read`.',
     response: D1Takeover,
   },
   'POST /api/v1/cells/:cellId/d1/databases/:databaseId/time-travel': {

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   D1_TAKEOVER_ID_RE,
   d1TakeoverFailure,
+  d1TakeoverUnexecutedProof,
   generateD1TakeoverId,
   parseD1TakeoverDone,
 } from './d1Takeover.js'
@@ -61,6 +62,59 @@ describe('d1TakeoverFailure', () => {
     expect(d1TakeoverFailure('FAILED', `internal:\n${'x'.repeat(5000)}`).errorMessage.length).toBe(
       1024
     )
+  })
+})
+
+describe('d1TakeoverUnexecutedProof', () => {
+  it('recognizes outcomes that cannot have started writer-side promotion work', () => {
+    for (const [status, error, proof] of [
+      ['EXPIRED', null, 'attempt'],
+      ['EXPIRED', 'dispatch deadline passed', 'attempt'],
+      ['FAILED', 'invalid resourceId', 'chain'],
+      ['FAILED', 'takeover payload must be an object', 'chain'],
+      ['FAILED', "takeover payload key 'surprise' unknown", 'chain'],
+      ['FAILED', 'expectedEpoch must be u64', 'chain'],
+      [
+        'FAILED',
+        'OF_TAKEOVER_MALFORMED: takeover body must be JSON with expectedEpoch (HTTP 400)',
+        'chain',
+      ],
+      ['FAILED', 'manifest does not exist', 'chain'],
+    ] as const) {
+      expect(d1TakeoverUnexecutedProof(status, error, false), `${status}: ${error}`).toBe(proof)
+    }
+  })
+
+  it('treats transport, lost-job, poll-timeout and CAS/adoption outcomes as unknown', () => {
+    expect(d1TakeoverUnexecutedProof('EXPIRED', 'dispatch deadline passed', true)).toBe('unknown')
+    for (const error of [
+      null,
+      '',
+      'request timeout',
+      'transport: connection reset',
+      'of-sql takeover non-JSON response',
+      'takeover response missing takeoverId',
+      'takeover job lost writer-side (OF_TAKEOVER_UNKNOWN_JOB: unknown takeoverId); retry the op to resume',
+      'OF_TAKEOVER_UNAUTHORIZED: invalid service auth (HTTP 401)',
+      'OF_TAKEOVER_NO_PERSISTENCE: takeover requires object-store persistence (HTTP 503)',
+      'OF_TAKEOVER_TIMEOUT: takeover body read timed out (HTTP 408)',
+      'OF_TAKEOVER_NO_ID: takeover id randomness unavailable (HTTP 500)',
+      'OF_TAKEOVER_TOO_MANY_JOBS: too many takeover jobs (HTTP 429)',
+      'object-store materialization failed: store unavailable',
+      'local io: takeover work dir unavailable',
+      'OF_TAKEOVER_DRAINING: of-sql is draining (HTTP 503)',
+      'writer takeover gate: another takeover is already running',
+      'live writer did not drain; takeover aborted before lease release',
+      'writer database is open by a live writer',
+      'expected epoch 4 does not match manifest epoch 2',
+      'takeover did not finish within the op deadline; it may still complete writer-side (check database state before retrying)',
+      'takeover CAS/adoption failed: store: object store unavailable',
+      'takeover CAS/adoption failed: local io: rename generation',
+      'takeover task panicked',
+      'store: object store unavailable',
+    ]) {
+      expect(d1TakeoverUnexecutedProof('FAILED', error, false), String(error)).toBe('unknown')
+    }
   })
 })
 
