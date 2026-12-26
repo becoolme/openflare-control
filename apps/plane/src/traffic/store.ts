@@ -530,32 +530,35 @@ export async function rollupTrafficDay(
   }
   try {
     const { rows } = await client.query(
-      `select cell_id, hostname, claim_id, day from plane_traffic_rollup_dirty
-        where day < $3::date
-       union
-       select distinct cell_id, hostname, claim_id, (bucket at time zone 'UTC')::date as day
-         from plane_traffic_minute
-        where bucket >= $1 and bucket < $2
-       union
-       select cell_id, hostname, claim_id, day from (
-         select distinct m.cell_id, m.hostname, m.claim_id,
-                (m.bucket at time zone 'UTC')::date as day
-           from plane_traffic_minute m
-          where m.bucket < $1
-       ) days
-        where not exists (
-          select 1 from plane_traffic_day d
-           where d.cell_id = days.cell_id and d.hostname = days.hostname
-             and d.day = days.day
-        )
-       order by day, hostname, cell_id`,
+      `select cell_id, hostname, claim_id, to_char(day, 'YYYY-MM-DD') as day
+         from (
+           select cell_id, hostname, claim_id, day from plane_traffic_rollup_dirty
+            where day < $3::date
+           union
+           select distinct cell_id, hostname, claim_id, (bucket at time zone 'UTC')::date as day
+             from plane_traffic_minute
+            where bucket >= $1 and bucket < $2
+           union
+           select cell_id, hostname, claim_id, day from (
+             select distinct m.cell_id, m.hostname, m.claim_id,
+                    (m.bucket at time zone 'UTC')::date as day
+               from plane_traffic_minute m
+              where m.bucket < $1
+           ) days
+            where not exists (
+              select 1 from plane_traffic_day d
+               where d.cell_id = days.cell_id and d.hostname = days.hostname
+                 and d.day = days.day
+            )
+         ) candidates
+        order by candidates.day, hostname, cell_id`,
       [yesterday, endOfYesterday, endOfYesterday.toISOString().slice(0, 10)]
     )
     const hosts = rows as Array<{
       cell_id: string
       hostname: string
       claim_id: string
-      day: string | Date
+      day: string
     }>
     let paths = 0
     let countries = 0
@@ -563,7 +566,7 @@ export async function rollupTrafficDay(
       await client.query('begin')
       try {
         for (const row of hosts.slice(offset, offset + batchSize)) {
-          const day = utcDateString(row.day)
+          const day = row.day
           const startMs = Date.parse(`${day}T00:00:00.000Z`)
           const start = new Date(startMs)
           const end = new Date(startMs + DAY_MS)
@@ -652,15 +655,6 @@ export async function rollupTrafficDay(
     }
     client.release(destroy ? true : undefined)
   }
-}
-
-function utcDateString(value: string | Date): string {
-  if (value instanceof Date) {
-    return new Date(Date.UTC(value.getUTCFullYear(), value.getUTCMonth(), value.getUTCDate()))
-      .toISOString()
-      .slice(0, 10)
-  }
-  return value.slice(0, 10)
 }
 
 export interface TrafficPruneOptions {
@@ -916,7 +910,7 @@ const METHOD_SUM_M = METHODS.map(
 
 interface MinuteAggregateRow extends Record<string, unknown> {
   t?: Date | string
-  day?: Date | string
+  day?: string
   requests?: unknown
   bytes_in?: unknown
   bytes_out?: unknown
@@ -926,10 +920,7 @@ interface MinuteAggregateRow extends Record<string, unknown> {
 
 function aggregateKey(row: MinuteAggregateRow, granularity: Granularity): number {
   if (granularity === 'day') {
-    const value = row.day
-    if (value instanceof Date)
-      return Date.UTC(value.getUTCFullYear(), value.getUTCMonth(), value.getUTCDate())
-    return Date.parse(`${String(value)}T00:00:00.000Z`)
+    return Date.parse(`${String(row.day)}T00:00:00.000Z`)
   }
   return new Date(row.t as Date | string).getTime()
 }
@@ -1025,7 +1016,8 @@ async function queryDaySeries(
           and d.day < ($3::timestamptz at time zone 'UTC')::date
           and d.day < (now() at time zone 'UTC')::date
      )
-     select day, sum(requests) as requests, sum(bytes_in) as bytes_in,
+     select to_char(day, 'YYYY-MM-DD') as day, sum(requests) as requests,
+            sum(bytes_in) as bytes_in,
             sum(bytes_out) as bytes_out, ${sqlFragment(STATUS_CLASSES.map((key) => `sum(status_${key}) as status_${key}`).join(', '))},
             ${sqlFragment(METHODS.map((key) => `sum(method_${key.toLowerCase()}) as method_${key.toLowerCase()}`).join(', '))},
             sum(visitors) as visitors, bool_or(approximate) as approximate
