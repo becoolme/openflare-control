@@ -616,19 +616,29 @@ interface InvocationOrderKey {
   invocationId: string
 }
 
-type InvocationCandidateStream = InvocationOrderKey
+type InvocationCandidate = InvocationOrderKey
 
 interface InvocationDayStream {
   day: string
   position: InvocationOrderKey | null
   exhausted: boolean
+  batchSize: number
+}
+
+/** SQLite's BINARY text ordering. Invocation streams and cursor comparisons
+ * are evaluated inside SQLite, so the JavaScript merge must use the same
+ * ordering; locale-aware collation orders common mixed-case ids differently
+ * and can make a cursor skip rows. */
+function compareSqliteText(a: string, b: string): number {
+  if (a === b) return 0
+  return Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'))
 }
 
 /** Newest-first invocation ordering: finish time descending, then invocation
  * id descending as the deterministic cursor tie-break. A positive result means
  * `a` is older than `b` and therefore appears after it in the result list. */
 function compareInvocationOrder(a: InvocationOrderKey, b: InvocationOrderKey): number {
-  return b.ts - a.ts || b.invocationId.localeCompare(a.invocationId)
+  return b.ts - a.ts || compareSqliteText(b.invocationId, a.invocationId)
 }
 
 function invocationSummaryOrderKey(row: InvocationSummary): InvocationOrderKey {
@@ -768,7 +778,7 @@ function invocationCandidateBatch(
   filter: { sql: string; params: SqlValue[] },
   position: InvocationOrderKey | null,
   limit: number
-): InvocationCandidateStream[] {
+): InvocationCandidate[] {
   const having = position ? 'having max(ts_ms) < ? or (max(ts_ms) = ? and invocation_id < ?)' : ''
   const params: SqlValue[] = position
     ? [...filter.params, position.ts, position.ts, position.invocationId, limit]
@@ -823,11 +833,16 @@ export function invocationPageLogs(
   // `targetCount` exact summaries. An exact summary outside that set already
   // has `targetCount` exact rows ahead of it and can never re-enter the page
   // window as more candidates are discovered.
-  const batchSize = Math.max(targetCount, MIN_INVOCATION_CANDIDATE_BATCH)
+  // The first read stays at the page size: in the common no-refill case it
+  // is already enough. Once a stream has to be refilled, widen its following
+  // batches so a tiny page does not cause one full scan for every false
+  // positive left behind by already-returned spanning calls.
+  const refillBatchSize = Math.max(targetCount, MIN_INVOCATION_CANDIDATE_BATCH)
   const streams: InvocationDayStream[] = days.map((day) => ({
     day,
     position: cursor,
     exhausted: false,
+    batchSize: targetCount,
   }))
   const exactGroups = new Map<string, InvocationSummary>()
 
@@ -852,8 +867,9 @@ export function invocationPageLogs(
         stream.exhausted = true
         continue
       }
-      const rows = invocationCandidateBatch(db, filter, stream.position, batchSize)
-      if (rows.length < batchSize) stream.exhausted = true
+      const rows = invocationCandidateBatch(db, filter, stream.position, stream.batchSize)
+      if (rows.length < stream.batchSize) stream.exhausted = true
+      stream.batchSize = refillBatchSize
       if (rows.length) stream.position = rows.at(-1)!
       for (const row of rows) batchIds.add(row.invocationId)
     }

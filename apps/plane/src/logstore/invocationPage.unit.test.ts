@@ -323,6 +323,26 @@ describe('invocationPage aggregation queries', () => {
     }
   })
 
+  it('uses SQLite byte ordering for invocation id cursor ties', () => {
+    const f = fixture()
+    try {
+      const ts = Date.parse('2026-01-10T00:00:00Z')
+      f.store.writeBatchInline('cell-a', 'boot-1', [
+        record({ seq: 1, tsMs: ts, invocationId: 'a', message: 'lowercase' }),
+        record({ seq: 2, tsMs: ts, invocationId: 'Z', message: 'uppercase' }),
+      ])
+      const window = { teamIds: ['team-a'], since: ts - 1000, until: ts + 1000, limit: 1 }
+      const first = f.store.invocationPageInline(window)
+      expect(first.invocations.map((row) => row.invocationId)).toEqual(['a'])
+      expect(first.hasMore).toBe(true)
+      const second = f.store.invocationPageInline({ ...window, cursor: first.nextCursor! })
+      expect(second.invocations.map((row) => row.invocationId)).toEqual(['Z'])
+      expect(second.hasMore).toBe(false)
+    } finally {
+      f.cleanup()
+    }
+  })
+
   it('follows cursors through calls spanning UTC midnight exactly once', () => {
     const f = fixture()
     try {
@@ -406,8 +426,8 @@ describe('invocationPage aggregation queries', () => {
   })
 
   it('refills around a multi-page group of spanning calls and matches the single-day control', () => {
-    // Exceeds the 128-row minimum refill batch, so the cross-day case cannot
-    // pass merely because the first candidate read was widened.
+    // Large enough to force repeated refill rounds rather than pass through
+    // the first page-sized candidate read alone.
     const spanningCount = 140
     const oldOnlyCount = 6
     const writeScenario = (store: LogStore, base: number) => {
