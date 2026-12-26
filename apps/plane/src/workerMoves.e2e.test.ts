@@ -476,6 +476,22 @@ maybe('worker moves between cells e2e', () => {
       })
       expect(created.status, JSON.stringify(created.body)).toBe(201)
     }
+
+    // Move admission and completion also accept a target inside the window.
+    const admitted = await call('POST', `${workerPath}/move`, { targetCellId: cellWithin })
+    expect(admitted.status, JSON.stringify(admitted.body)).toBe(200)
+    const admittedMoveId = admitted.body.data.moveId as string
+    expect(admitted.body.data.state).toBe('PENDING')
+    const admittedTarget = await latestPublication(cellWithin)
+    expect(admittedTarget.cause).toBe(`WORKER_MOVE_TARGET:${admittedMoveId}`)
+    await ackPublication(cellWithin, admittedTarget, 'APPLIED')
+    const admittedDone = await call('GET', `/api/v1/worker-moves/${admittedMoveId}`)
+    expect(admittedDone.status, JSON.stringify(admittedDone.body)).toBe(200)
+    expect(admittedDone.body.data.state).toBe('DONE')
+    expect(
+      (await pool.query('select cluster_id from plane_workers where id=$1', [workerId])).rows[0]
+        .cluster_id
+    ).toBe(cellWithin)
   })
 
   it('fails moves and cleans up target publications when target eligibility changes during a move', async () => {
