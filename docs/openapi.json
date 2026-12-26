@@ -5544,6 +5544,59 @@
                                   "null"
                                 ]
                               },
+                              "capturedAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "capturedUntil": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "captureConsistency": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "offline",
+                                      "crash-consistent"
+                                    ]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "recoveryPoint": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "recoveryPointBasis": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "captured",
+                                      "capture-window",
+                                      "legacy-bound"
+                                    ]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "recoveryPointUncertain": {
+                                "type": [
+                                  "boolean",
+                                  "null"
+                                ]
+                              },
                               "stoppedContainer": {
                                 "type": [
                                   "boolean",
@@ -5627,6 +5680,12 @@
                               "objectKey",
                               "bytes",
                               "sha256",
+                              "capturedAt",
+                              "capturedUntil",
+                              "captureConsistency",
+                              "recoveryPoint",
+                              "recoveryPointBasis",
+                              "recoveryPointUncertain",
                               "stoppedContainer",
                               "error",
                               "errorCode",
@@ -29123,7 +29182,7 @@
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_restore_elsewhere",
         "summary": "Restore a volume-backed container from backups onto another cell",
-        "description": "Disaster recovery for a container whose source cell has explicitly been declared LOST. The request selects the newest completed restorable backup of every frozen volume, or pins the volume owning `backupId` to that backup while the other volumes use their newest completed backups. `confirmDataLossSince` must equal the recovery point exactly; for multiple volumes that point is the oldest selected backup finish time, the conservative point after which data may be lost. The operation seeds the durable migration workflow at moving-data, restores every volume through staged prepare/apply on the target, verifies the frozen deployment, and then performs the same placement/publication cutover as a migration. The target runner must already hold the age identity for the first configured native backup recipient. The source volume is never deleted; a stopped source shadow is retained indefinitely in case the lost cell returns. Because creation quiesces the control-plane row, repeating the same request while that exact restore is still active returns the in-flight migration with 200 and `resumed: true` instead of a stopped-container conflict; a different active migration answers 409 `OF_CONTAINER_MIGRATION_ACTIVE_EXISTS`. Once the restore is terminal, the same request is a new operation: after a rollback it re-attempts the restore.",
+        "description": "Disaster recovery for a container whose source cell has explicitly been declared LOST. The request selects the newest completed restorable backup of every frozen volume, or pins the volume owning `backupId` to that backup while the other volumes use their newest completed backups. `confirmDataLossSince` must equal the recovery point exactly; that point comes from recorded capture evidence (or a conservative bound with `recoveryPointUncertain` for online and legacy backups), and for multiple volumes it is the oldest selected recovery point. `deploymentId` and `backups` bind the confirmation to the frozen deployment and every selected backup id/sha256; a changed deployment or selection answers 409 `OF_CONTAINER_RESTORE_CONFIRMATION_STALE`. The operation seeds the durable migration workflow at moving-data, restores every volume through staged prepare/apply on the target, verifies the frozen deployment, and then performs the same placement/publication cutover as a migration. The target runner must already hold the age identity for the first configured native backup recipient. The source volume is never deleted; a stopped source shadow is retained indefinitely in case the lost cell returns. Because creation quiesces the control-plane row, repeating the same request while that exact restore is still active returns the in-flight migration with 200 and `resumed: true` instead of a stopped-container conflict; a different active migration answers 409 `OF_CONTAINER_MIGRATION_ACTIVE_EXISTS`. Once the restore is terminal, the same request is a new operation: after a rollback it re-attempts the restore.",
         "tags": [
           "cells",
           "teams",
@@ -29170,15 +29229,50 @@
                     "type": "string",
                     "pattern": "^vbk_[0-9a-z]{1,64}$"
                   },
+                  "deploymentId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
                   "confirmDataLossSince": {
                     "type": "string",
                     "format": "date-time",
                     "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                  },
+                  "backups": {
+                    "minItems": 1,
+                    "maxItems": 200,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "volumeId": {
+                          "type": "string",
+                          "pattern": "^vol_[0-9a-z]{1,64}$"
+                        },
+                        "backupId": {
+                          "type": "string",
+                          "pattern": "^vbk_[0-9a-z]{1,64}$"
+                        },
+                        "sha256": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        }
+                      },
+                      "required": [
+                        "volumeId",
+                        "backupId",
+                        "sha256"
+                      ],
+                      "additionalProperties": false
+                    }
                   }
                 },
                 "required": [
                   "targetCellId",
-                  "confirmDataLossSince"
+                  "deploymentId",
+                  "confirmDataLossSince",
+                  "backups"
                 ],
                 "additionalProperties": false
               }
@@ -29205,6 +29299,9 @@
                             "null"
                           ]
                         },
+                        "recoveryPointUncertain": {
+                          "type": "boolean"
+                        },
                         "volumes": {
                           "type": "array",
                           "items": {
@@ -29219,10 +29316,56 @@
                               "backupId": {
                                 "type": "string"
                               },
+                              "backupSha256": {
+                                "type": "string"
+                              },
                               "backupFinishedAt": {
                                 "type": [
                                   "string",
                                   "null"
+                                ]
+                              },
+                              "recoveryPoint": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "recoveryPointBasis": {
+                                "type": "string",
+                                "enum": [
+                                  "captured",
+                                  "capture-window",
+                                  "legacy-bound"
+                                ]
+                              },
+                              "recoveryPointUncertain": {
+                                "type": "boolean"
+                              },
+                              "capturedAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "capturedUntil": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "captureConsistency": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "offline",
+                                      "crash-consistent"
+                                    ]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
                                 ]
                               }
                             },
@@ -29230,7 +29373,14 @@
                               "volumeId",
                               "volumeName",
                               "backupId",
-                              "backupFinishedAt"
+                              "backupSha256",
+                              "backupFinishedAt",
+                              "recoveryPoint",
+                              "recoveryPointBasis",
+                              "recoveryPointUncertain",
+                              "capturedAt",
+                              "capturedUntil",
+                              "captureConsistency"
                             ]
                           }
                         },
@@ -29241,6 +29391,7 @@
                       "required": [
                         "migration",
                         "recoveryPoint",
+                        "recoveryPointUncertain",
                         "volumes"
                       ]
                     }
@@ -29271,6 +29422,9 @@
                             "null"
                           ]
                         },
+                        "recoveryPointUncertain": {
+                          "type": "boolean"
+                        },
                         "volumes": {
                           "type": "array",
                           "items": {
@@ -29285,10 +29439,56 @@
                               "backupId": {
                                 "type": "string"
                               },
+                              "backupSha256": {
+                                "type": "string"
+                              },
                               "backupFinishedAt": {
                                 "type": [
                                   "string",
                                   "null"
+                                ]
+                              },
+                              "recoveryPoint": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "recoveryPointBasis": {
+                                "type": "string",
+                                "enum": [
+                                  "captured",
+                                  "capture-window",
+                                  "legacy-bound"
+                                ]
+                              },
+                              "recoveryPointUncertain": {
+                                "type": "boolean"
+                              },
+                              "capturedAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "capturedUntil": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "captureConsistency": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "offline",
+                                      "crash-consistent"
+                                    ]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
                                 ]
                               }
                             },
@@ -29296,7 +29496,14 @@
                               "volumeId",
                               "volumeName",
                               "backupId",
-                              "backupFinishedAt"
+                              "backupSha256",
+                              "backupFinishedAt",
+                              "recoveryPoint",
+                              "recoveryPointBasis",
+                              "recoveryPointUncertain",
+                              "capturedAt",
+                              "capturedUntil",
+                              "captureConsistency"
                             ]
                           }
                         },
@@ -29307,6 +29514,7 @@
                       "required": [
                         "migration",
                         "recoveryPoint",
+                        "recoveryPointUncertain",
                         "volumes"
                       ]
                     }
@@ -68527,6 +68735,16 @@
               "null"
             ]
           },
+          "lastSuccessBackup": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VolumeBackup"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "active": {
             "type": "boolean"
           }
@@ -68550,6 +68768,7 @@
           "policy",
           "lastBackup",
           "lastSuccessAt",
+          "lastSuccessBackup",
           "active"
         ],
         "description": "A container volume with its backup policy and latest backup."
@@ -79396,6 +79615,59 @@
               "null"
             ]
           },
+          "capturedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "capturedUntil": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "captureConsistency": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "offline",
+                  "crash-consistent"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recoveryPoint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recoveryPointBasis": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "captured",
+                  "capture-window",
+                  "legacy-bound"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recoveryPointUncertain": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "stoppedContainer": {
             "type": [
               "boolean",
@@ -79473,6 +79745,12 @@
           "objectKey",
           "bytes",
           "sha256",
+          "capturedAt",
+          "capturedUntil",
+          "captureConsistency",
+          "recoveryPoint",
+          "recoveryPointBasis",
+          "recoveryPointUncertain",
           "stoppedContainer",
           "error",
           "errorCode",

@@ -59,6 +59,7 @@ const volume = (over: Partial<BackupableVolume> = {}): BackupableVolume => ({
   policy: null,
   lastBackup: null,
   lastSuccessAt: null,
+  lastSuccessBackup: null,
   active: false,
   ...over,
 })
@@ -77,6 +78,12 @@ const backup = (over: Partial<VolumeBackup> = {}): VolumeBackup => ({
   objectKey: 'p/volumes/team-1/vol_pg/backup.tar.zst.age',
   bytes: 2048,
   sha256: 'a'.repeat(64),
+  capturedAt: '2026-12-07T10:00:00.000Z',
+  capturedUntil: '2026-12-07T10:01:00.000Z',
+  captureConsistency: 'offline',
+  recoveryPoint: '2026-12-07T10:00:00.000Z',
+  recoveryPointBasis: 'captured',
+  recoveryPointUncertain: false,
   stoppedContainer: true,
   error: null,
   errorCode: null,
@@ -129,6 +136,7 @@ beforeEach(() => {
     }),
     useStandaloneContainer: () => ({
       apiPath: ref('/api/v1/cells/cell-1/teams/team-1/containers/db'),
+      detail: computed(() => ({ container: { activeDeploymentId: 'cd_dep1' } })),
     }),
     useLazyAsyncData: (_key: string, fn: () => Promise<unknown>) => {
       const data = shallowRef<unknown>(null)

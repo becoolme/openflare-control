@@ -1326,12 +1326,31 @@ describe('container volumes page', () => {
     const older = '2026-12-07T10:01:00.123Z'
     const newer = '2026-12-08T11:02:00.456Z'
     mockVolumePage([
-      volume({ volumeId: 'vol_pg', name: 'data', lastSuccessAt: older }),
+      volume({
+        volumeId: 'vol_pg',
+        name: 'data',
+        lastSuccessAt: older,
+        lastSuccessBackup: backup({
+          id: 'vbk_pg',
+          volumeId: 'vol_pg',
+          volumeName: 'data',
+          sha256: 'b'.repeat(64),
+          finishedAt: newer,
+          recoveryPoint: older,
+        }),
+      }),
       volume({
         volumeId: 'vol_x',
         name: 'cache',
         mountPath: '/cache',
         lastSuccessAt: newer,
+        lastSuccessBackup: backup({
+          id: 'vbk_cache',
+          volumeId: 'vol_x',
+          volumeName: 'cache',
+          sha256: 'c'.repeat(64),
+          recoveryPoint: newer,
+        }),
       }),
     ])
     const w = mountIt(VolumesPage)
@@ -1339,7 +1358,7 @@ describe('container volumes page', () => {
 
     const card = w.get('[data-lost-restore]')
     expect(card.text()).toContain('Restore on another cell')
-    expect(card.text()).toContain('newest backup')
+    expect(card.text()).toContain('backup recovery point')
     expect(w.get('[data-restore-recovery-point]').text()).toBe(older)
     expect(api.mock.calls.some(([path, opts]) => path.endsWith('/restore-elsewhere') && opts)).toBe(
       false
@@ -1364,7 +1383,12 @@ describe('container volumes page', () => {
     expect(post![0]).toBe('/api/v1/cells/cell-1/teams/team-1/containers/db/restore-elsewhere')
     expect(JSON.parse(post![1].body)).toEqual({
       targetCellId: 'cell-2',
+      deploymentId: 'cd_dep1',
       confirmDataLossSince: older,
+      backups: [
+        { volumeId: 'vol_pg', backupId: 'vbk_pg', sha256: 'b'.repeat(64) },
+        { volumeId: 'vol_x', backupId: 'vbk_cache', sha256: 'c'.repeat(64) },
+      ],
     })
     expect(w.find('.dlg-backdrop').exists()).toBe(false)
   })
@@ -1374,7 +1398,12 @@ describe('container volumes page', () => {
     route.query = { team: 'team-1' }
     cellRows.value = activeCellRows('LOST')
     mockVolumePage([
-      volume({ volumeId: 'vol_pg', name: 'data', lastSuccessAt: '2026-12-07T10:01:00.000Z' }),
+      volume({
+        volumeId: 'vol_pg',
+        name: 'data',
+        lastSuccessAt: '2026-12-07T10:01:00.000Z',
+        lastSuccessBackup: backup({ id: 'vbk_pg', volumeId: 'vol_pg' }),
+      }),
       volume({ volumeId: 'vol_x', name: 'cache', mountPath: '/cache', lastSuccessAt: null }),
     ])
     const w = mountIt(VolumesPage)
@@ -1388,5 +1417,46 @@ describe('container volumes page', () => {
     expect(api.mock.calls.some(([path, opts]) => path.endsWith('/restore-elsewhere') && opts)).toBe(
       false
     )
+  })
+
+  it('surfaces conservative capture bounds on legacy or online backups', async () => {
+    route.params = { name: 'db' }
+    route.query = { team: 'team-1' }
+    cellRows.value = activeCellRows('LOST')
+    const point = '2026-12-07T10:00:00.000Z'
+    mockVolumePage([
+      volume({
+        volumeId: 'vol_pg',
+        name: 'data',
+        lastSuccessAt: '2026-12-07T10:01:00.000Z',
+        lastSuccessBackup: backup({
+          id: 'vbk_legacy',
+          volumeId: 'vol_pg',
+          recoveryPoint: point,
+          recoveryPointBasis: 'legacy-bound',
+          recoveryPointUncertain: true,
+          capturedAt: null,
+          capturedUntil: null,
+          captureConsistency: null,
+        }),
+      }),
+      volume({
+        volumeId: 'vol_x',
+        name: 'cache',
+        mountPath: '/cache',
+        lastSuccessAt: '2026-12-07T10:05:00.000Z',
+        lastSuccessBackup: backup({
+          id: 'vbk_cache2',
+          volumeId: 'vol_x',
+          volumeName: 'cache',
+          recoveryPoint: '2026-12-07T10:05:00.000Z',
+        }),
+      }),
+    ])
+    const w = mountIt(VolumesPage)
+    await flushPromises()
+    expect(w.get('[data-restore-recovery-point]').text()).toBe(point)
+    expect(w.find('[data-restore-entry-uncertain]').exists()).toBe(true)
+    expect(w.get('[data-restore-uncertain-note]').text()).toContain('conservative lower bound')
   })
 })

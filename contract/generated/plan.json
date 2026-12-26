@@ -4834,14 +4834,19 @@
           "io": "body",
           "fields": [
             "backupId",
+            "backups",
+            "backups[].backupId",
+            "backups[].sha256",
+            "backups[].volumeId",
             "confirmDataLossSince",
+            "deploymentId",
             "targetCellId"
           ],
           "owner": "containers",
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production strict zod schema restoreContainerElsewhereInput in apps/plane/src/admin/containerRestoreElsewhere.ts, imported by both the route and the OpenAPI registry. apps/plane/src/containerRestoreElsewhere.e2e.test.ts covers strict unknown-key refusal, target/source validation, backup selection, exact confirmDataLossSince matching, stale confirmation refusal and missing-completed-backup refusal."
+          "evidence": "Production strict zod schema restoreContainerElsewhereInput in apps/plane/src/admin/containerRestoreElsewhere.ts, imported by both the route and the OpenAPI registry. apps/plane/src/containerRestoreElsewhere.e2e.test.ts covers strict unknown-key refusal, target/source validation, backup selection, deployment/backup-id/digest binding, capture-based recovery points, exact confirmDataLossSince matching, stale confirmation refusal and missing-completed-backup refusal."
         }
       ],
       "responseCoverage": [
@@ -4890,8 +4895,16 @@
             "migration.updatedAt",
             "resumed",
             "recoveryPoint",
+            "recoveryPointUncertain",
             "volumes[].backupFinishedAt",
             "volumes[].backupId",
+            "volumes[].backupSha256",
+            "volumes[].captureConsistency",
+            "volumes[].capturedAt",
+            "volumes[].capturedUntil",
+            "volumes[].recoveryPoint",
+            "volumes[].recoveryPointBasis",
+            "volumes[].recoveryPointUncertain",
             "volumes[].volumeId",
             "volumes[].volumeName"
           ],
@@ -21232,6 +21245,7 @@
             "readiness.destinations[].id",
             "readiness.destinations[].name",
             "readiness.encryption",
+            "truncated",
             "volumes[].active",
             "volumes[].capability",
             "volumes[].cellId",
@@ -21240,6 +21254,9 @@
             "volumes[].defaultStopContainer",
             "volumes[].deleted",
             "volumes[].lastBackup.bytes",
+            "volumes[].lastBackup.captureConsistency",
+            "volumes[].lastBackup.capturedAt",
+            "volumes[].lastBackup.capturedUntil",
             "volumes[].lastBackup.cellId",
             "volumes[].lastBackup.containerId",
             "volumes[].lastBackup.containerName",
@@ -21257,6 +21274,9 @@
             "volumes[].lastBackup.protected",
             "volumes[].lastBackup.protectedAt",
             "volumes[].lastBackup.protectedBy",
+            "volumes[].lastBackup.recoveryPoint",
+            "volumes[].lastBackup.recoveryPointBasis",
+            "volumes[].lastBackup.recoveryPointUncertain",
             "volumes[].lastBackup.sha256",
             "volumes[].lastBackup.startedAt",
             "volumes[].lastBackup.status",
@@ -21265,6 +21285,37 @@
             "volumes[].lastBackup.volumeId",
             "volumes[].lastBackup.volumeName",
             "volumes[].lastSuccessAt",
+            "volumes[].lastSuccessBackup.bytes",
+            "volumes[].lastSuccessBackup.captureConsistency",
+            "volumes[].lastSuccessBackup.capturedAt",
+            "volumes[].lastSuccessBackup.capturedUntil",
+            "volumes[].lastSuccessBackup.cellId",
+            "volumes[].lastSuccessBackup.containerId",
+            "volumes[].lastSuccessBackup.containerName",
+            "volumes[].lastSuccessBackup.createdAt",
+            "volumes[].lastSuccessBackup.deletedAt",
+            "volumes[].lastSuccessBackup.destinationId",
+            "volumes[].lastSuccessBackup.error",
+            "volumes[].lastSuccessBackup.errorCode",
+            "volumes[].lastSuccessBackup.finishedAt",
+            "volumes[].lastSuccessBackup.id",
+            "volumes[].lastSuccessBackup.kind",
+            "volumes[].lastSuccessBackup.objectKey",
+            "volumes[].lastSuccessBackup.opId",
+            "volumes[].lastSuccessBackup.payloadKind",
+            "volumes[].lastSuccessBackup.protected",
+            "volumes[].lastSuccessBackup.protectedAt",
+            "volumes[].lastSuccessBackup.protectedBy",
+            "volumes[].lastSuccessBackup.recoveryPoint",
+            "volumes[].lastSuccessBackup.recoveryPointBasis",
+            "volumes[].lastSuccessBackup.recoveryPointUncertain",
+            "volumes[].lastSuccessBackup.sha256",
+            "volumes[].lastSuccessBackup.startedAt",
+            "volumes[].lastSuccessBackup.status",
+            "volumes[].lastSuccessBackup.stoppedContainer",
+            "volumes[].lastSuccessBackup.teamId",
+            "volumes[].lastSuccessBackup.volumeId",
+            "volumes[].lastSuccessBackup.volumeName",
             "volumes[].mountPath",
             "volumes[].name",
             "volumes[].policy.beforeDeploy",
@@ -21285,8 +21336,7 @@
             "volumes[].templateId",
             "volumes[].usedBytes",
             "volumes[].usedBytesAt",
-            "volumes[].volumeId",
-            "truncated"
+            "volumes[].volumeId"
           ],
           "owner": "backups",
           "basis": {
@@ -21326,6 +21376,9 @@
           "path": "/api/v1/backups/volumes/{volumeId}/run",
           "fields": [
             "backup.bytes",
+            "backup.captureConsistency",
+            "backup.capturedAt",
+            "backup.capturedUntil",
             "backup.cellId",
             "backup.containerId",
             "backup.containerName",
@@ -21343,6 +21396,9 @@
             "backup.protected",
             "backup.protectedAt",
             "backup.protectedBy",
+            "backup.recoveryPoint",
+            "backup.recoveryPointBasis",
+            "backup.recoveryPointUncertain",
             "backup.sha256",
             "backup.startedAt",
             "backup.status",
@@ -21363,6 +21419,9 @@
           "path": "/api/v1/backups/volumes/{volumeId}/history",
           "fields": [
             "backups[].bytes",
+            "backups[].captureConsistency",
+            "backups[].capturedAt",
+            "backups[].capturedUntil",
             "backups[].cellId",
             "backups[].containerId",
             "backups[].containerName",
@@ -21381,6 +21440,9 @@
             "backups[].protected",
             "backups[].protectedAt",
             "backups[].protectedBy",
+            "backups[].recoveryPoint",
+            "backups[].recoveryPointBasis",
+            "backups[].recoveryPointUncertain",
             "backups[].sha256",
             "backups[].startedAt",
             "backups[].status",
@@ -21583,6 +21645,9 @@
           "path": "/api/v1/backups/volumes/{volumeId}/backups/{backupId}/protection",
           "fields": [
             "backup.bytes",
+            "backup.captureConsistency",
+            "backup.capturedAt",
+            "backup.capturedUntil",
             "backup.cellId",
             "backup.containerId",
             "backup.containerName",
@@ -21600,6 +21665,9 @@
             "backup.protected",
             "backup.protectedAt",
             "backup.protectedBy",
+            "backup.recoveryPoint",
+            "backup.recoveryPointBasis",
+            "backup.recoveryPointUncertain",
             "backup.sha256",
             "backup.startedAt",
             "backup.status",
@@ -218961,8 +219029,16 @@
         }
       },
       "base": {
-        "backupId": "valid",
+        "backupId": "vbk_contract",
+        "backups": [
+          {
+            "backupId": "vbk_contract",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "volumeId": "vol_contract"
+          }
+        ],
         "confirmDataLossSince": "2025-01-01T00:00:00Z",
+        "deploymentId": "valid",
         "targetCellId": "valid-name"
       },
       "input": {
@@ -219001,8 +219077,16 @@
         }
       },
       "base": {
-        "backupId": "valid",
+        "backupId": "vbk_contract",
+        "backups": [
+          {
+            "backupId": "vbk_contract",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "volumeId": "vol_contract"
+          }
+        ],
         "confirmDataLossSince": "2025-01-01T00:00:00Z",
+        "deploymentId": "valid",
         "targetCellId": "valid-name"
       },
       "input": {
@@ -219041,8 +219125,16 @@
         }
       },
       "base": {
-        "backupId": "valid",
+        "backupId": "vbk_contract",
+        "backups": [
+          {
+            "backupId": "vbk_contract",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "volumeId": "vol_contract"
+          }
+        ],
         "confirmDataLossSince": "2025-01-01T00:00:00Z",
+        "deploymentId": "valid",
         "targetCellId": "valid-name"
       },
       "input": {
@@ -219084,8 +219176,610 @@
         }
       },
       "base": {
-        "backupId": "valid",
+        "backupId": "vbk_contract",
+        "backups": [
+          {
+            "backupId": "vbk_contract",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "volumeId": "vol_contract"
+          }
+        ],
         "confirmDataLossSince": "2025-01-01T00:00:00Z",
+        "deploymentId": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.backups[].backupId.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere",
+      "operationPart": "body",
+      "path": "backups[].backupId",
+      "derivedField": {
+        "path": "backups[].backupId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^vbk_[0-9a-z]{1,64}$"
+        }
+      },
+      "base": {
+        "backupId": "vbk_contract",
+        "backups": [
+          {
+            "backupId": "vbk_contract",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "volumeId": "vol_contract"
+          }
+        ],
+        "confirmDataLossSince": "2025-01-01T00:00:00Z",
+        "deploymentId": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.backups[].backupId.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere",
+      "operationPart": "body",
+      "path": "backups[].backupId",
+      "derivedField": {
+        "path": "backups[].backupId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^vbk_[0-9a-z]{1,64}$"
+        }
+      },
+      "base": {
+        "backupId": "vbk_contract",
+        "backups": [
+          {
+            "backupId": "vbk_contract",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "volumeId": "vol_contract"
+          }
+        ],
+        "confirmDataLossSince": "2025-01-01T00:00:00Z",
+        "deploymentId": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.backups[].backupId.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere",
+      "operationPart": "body",
+      "path": "backups[].backupId",
+      "derivedField": {
+        "path": "backups[].backupId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^vbk_[0-9a-z]{1,64}$"
+        }
+      },
+      "base": {
+        "backupId": "vbk_contract",
+        "backups": [
+          {
+            "backupId": "vbk_contract",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "volumeId": "vol_contract"
+          }
+        ],
+        "confirmDataLossSince": "2025-01-01T00:00:00Z",
+        "deploymentId": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.backups[].backupId.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere",
+      "operationPart": "body",
+      "path": "backups[].backupId",
+      "derivedField": {
+        "path": "backups[].backupId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^vbk_[0-9a-z]{1,64}$"
+        }
+      },
+      "base": {
+        "backupId": "vbk_contract",
+        "backups": [
+          {
+            "backupId": "vbk_contract",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "volumeId": "vol_contract"
+          }
+        ],
+        "confirmDataLossSince": "2025-01-01T00:00:00Z",
+        "deploymentId": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.backups[].sha256.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere",
+      "operationPart": "body",
+      "path": "backups[].sha256",
+      "derivedField": {
+        "path": "backups[].sha256",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "base": {
+        "backupId": "vbk_contract",
+        "backups": [
+          {
+            "backupId": "vbk_contract",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "volumeId": "vol_contract"
+          }
+        ],
+        "confirmDataLossSince": "2025-01-01T00:00:00Z",
+        "deploymentId": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.backups[].sha256.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere",
+      "operationPart": "body",
+      "path": "backups[].sha256",
+      "derivedField": {
+        "path": "backups[].sha256",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "base": {
+        "backupId": "vbk_contract",
+        "backups": [
+          {
+            "backupId": "vbk_contract",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "volumeId": "vol_contract"
+          }
+        ],
+        "confirmDataLossSince": "2025-01-01T00:00:00Z",
+        "deploymentId": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.backups[].sha256.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere",
+      "operationPart": "body",
+      "path": "backups[].sha256",
+      "derivedField": {
+        "path": "backups[].sha256",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "base": {
+        "backupId": "vbk_contract",
+        "backups": [
+          {
+            "backupId": "vbk_contract",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "volumeId": "vol_contract"
+          }
+        ],
+        "confirmDataLossSince": "2025-01-01T00:00:00Z",
+        "deploymentId": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.backups[].sha256.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere",
+      "operationPart": "body",
+      "path": "backups[].sha256",
+      "derivedField": {
+        "path": "backups[].sha256",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "base": {
+        "backupId": "vbk_contract",
+        "backups": [
+          {
+            "backupId": "vbk_contract",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "volumeId": "vol_contract"
+          }
+        ],
+        "confirmDataLossSince": "2025-01-01T00:00:00Z",
+        "deploymentId": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.backups[].volumeId.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere",
+      "operationPart": "body",
+      "path": "backups[].volumeId",
+      "derivedField": {
+        "path": "backups[].volumeId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^vol_[0-9a-z]{1,64}$"
+        }
+      },
+      "base": {
+        "backupId": "vbk_contract",
+        "backups": [
+          {
+            "backupId": "vbk_contract",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "volumeId": "vol_contract"
+          }
+        ],
+        "confirmDataLossSince": "2025-01-01T00:00:00Z",
+        "deploymentId": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.backups[].volumeId.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere",
+      "operationPart": "body",
+      "path": "backups[].volumeId",
+      "derivedField": {
+        "path": "backups[].volumeId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^vol_[0-9a-z]{1,64}$"
+        }
+      },
+      "base": {
+        "backupId": "vbk_contract",
+        "backups": [
+          {
+            "backupId": "vbk_contract",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "volumeId": "vol_contract"
+          }
+        ],
+        "confirmDataLossSince": "2025-01-01T00:00:00Z",
+        "deploymentId": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.backups[].volumeId.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere",
+      "operationPart": "body",
+      "path": "backups[].volumeId",
+      "derivedField": {
+        "path": "backups[].volumeId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^vol_[0-9a-z]{1,64}$"
+        }
+      },
+      "base": {
+        "backupId": "vbk_contract",
+        "backups": [
+          {
+            "backupId": "vbk_contract",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "volumeId": "vol_contract"
+          }
+        ],
+        "confirmDataLossSince": "2025-01-01T00:00:00Z",
+        "deploymentId": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.backups[].volumeId.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere",
+      "operationPart": "body",
+      "path": "backups[].volumeId",
+      "derivedField": {
+        "path": "backups[].volumeId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^vol_[0-9a-z]{1,64}$"
+        }
+      },
+      "base": {
+        "backupId": "vbk_contract",
+        "backups": [
+          {
+            "backupId": "vbk_contract",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "volumeId": "vol_contract"
+          }
+        ],
+        "confirmDataLossSince": "2025-01-01T00:00:00Z",
+        "deploymentId": "valid",
         "targetCellId": "valid-name"
       },
       "input": {
@@ -219127,8 +219821,16 @@
         }
       },
       "base": {
-        "backupId": "valid",
+        "backupId": "vbk_contract",
+        "backups": [
+          {
+            "backupId": "vbk_contract",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "volumeId": "vol_contract"
+          }
+        ],
         "confirmDataLossSince": "2025-01-01T00:00:00Z",
+        "deploymentId": "valid",
         "targetCellId": "valid-name"
       },
       "input": {
@@ -219167,8 +219869,16 @@
         }
       },
       "base": {
-        "backupId": "valid",
+        "backupId": "vbk_contract",
+        "backups": [
+          {
+            "backupId": "vbk_contract",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "volumeId": "vol_contract"
+          }
+        ],
         "confirmDataLossSince": "2025-01-01T00:00:00Z",
+        "deploymentId": "valid",
         "targetCellId": "valid-name"
       },
       "input": {
@@ -219207,8 +219917,16 @@
         }
       },
       "base": {
-        "backupId": "valid",
+        "backupId": "vbk_contract",
+        "backups": [
+          {
+            "backupId": "vbk_contract",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "volumeId": "vol_contract"
+          }
+        ],
         "confirmDataLossSince": "2025-01-01T00:00:00Z",
+        "deploymentId": "valid",
         "targetCellId": "valid-name"
       },
       "input": {
@@ -219250,8 +219968,365 @@
         }
       },
       "base": {
-        "backupId": "valid",
+        "backupId": "vbk_contract",
+        "backups": [
+          {
+            "backupId": "vbk_contract",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "volumeId": "vol_contract"
+          }
+        ],
         "confirmDataLossSince": "2025-01-01T00:00:00Z",
+        "deploymentId": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.deploymentId.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere",
+      "operationPart": "body",
+      "path": "deploymentId",
+      "derivedField": {
+        "path": "deploymentId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "base": {
+        "backupId": "vbk_contract",
+        "backups": [
+          {
+            "backupId": "vbk_contract",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "volumeId": "vol_contract"
+          }
+        ],
+        "confirmDataLossSince": "2025-01-01T00:00:00Z",
+        "deploymentId": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.deploymentId.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere",
+      "operationPart": "body",
+      "path": "deploymentId",
+      "derivedField": {
+        "path": "deploymentId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "base": {
+        "backupId": "vbk_contract",
+        "backups": [
+          {
+            "backupId": "vbk_contract",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "volumeId": "vol_contract"
+          }
+        ],
+        "confirmDataLossSince": "2025-01-01T00:00:00Z",
+        "deploymentId": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.deploymentId.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere",
+      "operationPart": "body",
+      "path": "deploymentId",
+      "derivedField": {
+        "path": "deploymentId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "base": {
+        "backupId": "vbk_contract",
+        "backups": [
+          {
+            "backupId": "vbk_contract",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "volumeId": "vol_contract"
+          }
+        ],
+        "confirmDataLossSince": "2025-01-01T00:00:00Z",
+        "deploymentId": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.deploymentId.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere",
+      "operationPart": "body",
+      "path": "deploymentId",
+      "derivedField": {
+        "path": "deploymentId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "base": {
+        "backupId": "vbk_contract",
+        "backups": [
+          {
+            "backupId": "vbk_contract",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "volumeId": "vol_contract"
+          }
+        ],
+        "confirmDataLossSince": "2025-01-01T00:00:00Z",
+        "deploymentId": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.deploymentId.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere",
+      "operationPart": "body",
+      "path": "deploymentId",
+      "derivedField": {
+        "path": "deploymentId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "base": {
+        "backupId": "vbk_contract",
+        "backups": [
+          {
+            "backupId": "vbk_contract",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "volumeId": "vol_contract"
+          }
+        ],
+        "confirmDataLossSince": "2025-01-01T00:00:00Z",
+        "deploymentId": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.deploymentId.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere",
+      "operationPart": "body",
+      "path": "deploymentId",
+      "derivedField": {
+        "path": "deploymentId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "base": {
+        "backupId": "vbk_contract",
+        "backups": [
+          {
+            "backupId": "vbk_contract",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "volumeId": "vol_contract"
+          }
+        ],
+        "confirmDataLossSince": "2025-01-01T00:00:00Z",
+        "deploymentId": "valid",
+        "targetCellId": "valid-name"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_restore_elsewhere.body.deploymentId.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere",
+      "operationPart": "body",
+      "path": "deploymentId",
+      "derivedField": {
+        "path": "deploymentId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "base": {
+        "backupId": "vbk_contract",
+        "backups": [
+          {
+            "backupId": "vbk_contract",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "volumeId": "vol_contract"
+          }
+        ],
+        "confirmDataLossSince": "2025-01-01T00:00:00Z",
+        "deploymentId": "valid",
         "targetCellId": "valid-name"
       },
       "input": {
@@ -219293,8 +220368,16 @@
         }
       },
       "base": {
-        "backupId": "valid",
+        "backupId": "vbk_contract",
+        "backups": [
+          {
+            "backupId": "vbk_contract",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "volumeId": "vol_contract"
+          }
+        ],
         "confirmDataLossSince": "2025-01-01T00:00:00Z",
+        "deploymentId": "valid",
         "targetCellId": "valid-name"
       },
       "input": {
@@ -219333,8 +220416,16 @@
         }
       },
       "base": {
-        "backupId": "valid",
+        "backupId": "vbk_contract",
+        "backups": [
+          {
+            "backupId": "vbk_contract",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "volumeId": "vol_contract"
+          }
+        ],
         "confirmDataLossSince": "2025-01-01T00:00:00Z",
+        "deploymentId": "valid",
         "targetCellId": "valid-name"
       },
       "input": {
@@ -219373,8 +220464,16 @@
         }
       },
       "base": {
-        "backupId": "valid",
+        "backupId": "vbk_contract",
+        "backups": [
+          {
+            "backupId": "vbk_contract",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "volumeId": "vol_contract"
+          }
+        ],
         "confirmDataLossSince": "2025-01-01T00:00:00Z",
+        "deploymentId": "valid",
         "targetCellId": "valid-name"
       },
       "input": {
@@ -219416,8 +220515,16 @@
         }
       },
       "base": {
-        "backupId": "valid",
+        "backupId": "vbk_contract",
+        "backups": [
+          {
+            "backupId": "vbk_contract",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "volumeId": "vol_contract"
+          }
+        ],
         "confirmDataLossSince": "2025-01-01T00:00:00Z",
+        "deploymentId": "valid",
         "targetCellId": "valid-name"
       },
       "input": {

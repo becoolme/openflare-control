@@ -26,7 +26,7 @@ const { t } = useI18n()
 const action = useAction()
 const name = computed(() => String((route.params as { name?: string }).name))
 const cellSelection = useCellSelection()
-const { apiPath } = useStandaloneContainer(name)
+const { apiPath, detail } = useStandaloneContainer(name)
 const volumes = ref<StandaloneVolume[]>([])
 const loaded = ref(false)
 const loadError = ref<string | null>(null)
@@ -103,20 +103,38 @@ const targetCells = computed(() =>
 const restoreEvidence = computed(() => {
   if (volumes.value.length === 0) return null
   const entries = volumes.value.map((volume) => {
-    const backup = backupOf(volume)
+    const backup = backupOf(volume)?.lastSuccessBackup ?? null
+    const recoveryPoint = backup?.recoveryPoint ?? null
     return {
       volume,
-      backupAt: backup?.lastSuccessAt ?? null,
+      backup,
+      backupAt: recoveryPoint,
+      recoveryPoint,
+      uncertain: backup?.recoveryPointUncertain === true,
+      bound:
+        !!volume.volumeId &&
+        !!backup?.id &&
+        !!backup?.sha256 &&
+        recoveryPoint !== null,
     }
   })
   const times = entries
-    .map((entry) => (entry.backupAt ? new Date(entry.backupAt).getTime() : Number.NaN))
+    .map((entry) => (entry.recoveryPoint ? new Date(entry.recoveryPoint).getTime() : Number.NaN))
     .filter((time) => Number.isFinite(time))
+  const deploymentId = detail?.value?.container.activeDeploymentId ?? null
   const recoveryPoint =
-    times.length === entries.length && times.length > 0
+    entries.length > 0 &&
+    times.length === entries.length &&
+    entries.every((entry) => entry.bound)
       ? new Date(Math.min(...times)).toISOString()
       : null
-  return { entries, recoveryPoint }
+  return {
+    entries,
+    recoveryPoint,
+    uncertain: entries.some((entry) => entry.uncertain),
+    deploymentId,
+    confirmable: recoveryPoint !== null && deploymentId !== null,
+  }
 })
 const restoreDialog = ref(false)
 const restoreTargetCell = ref('')
@@ -136,14 +154,23 @@ function closeRestoreElsewhere() {
 }
 const canSubmitRestore = computed(
   () =>
+    restoreEvidence.value?.confirmable === true &&
     restoreEvidence.value?.recoveryPoint != null &&
     restoreTargetCell.value.length > 0 &&
     restoreConfirm.value === restoreEvidence.value.recoveryPoint
 )
 async function submitRestoreElsewhere() {
   const path = apiPath.value
-  const recoveryPoint = restoreEvidence.value?.recoveryPoint
-  if (!path || !recoveryPoint || !canSubmitRestore.value) return
+  const evidence = restoreEvidence.value
+  const recoveryPoint = evidence?.recoveryPoint
+  if (!path || !evidence?.confirmable || !recoveryPoint || !canSubmitRestore.value) return
+  const deploymentId = evidence.deploymentId
+  if (!deploymentId) return
+  const backups = evidence.entries.map((entry) => ({
+    volumeId: entry.volume!.volumeId!,
+    backupId: entry.backup!.id,
+    sha256: entry.backup!.sha256!,
+  }))
   restoreError.value = null
   const done = await action.run(
     () =>
@@ -151,7 +178,9 @@ async function submitRestoreElsewhere() {
         method: 'POST',
         body: JSON.stringify({
           targetCellId: restoreTargetCell.value,
+          deploymentId,
           confirmDataLossSince: recoveryPoint,
+          backups,
         }),
       }),
     { success: t('appVolumes.lostRestore.toast', { name: name.value }) }
@@ -208,6 +237,9 @@ async function submitRestoreElsewhere() {
               }}</span
             >
             <span v-else style="color: var(--err)"> — {{ t('appVolumes.lostRestore.noBackup') }}</span>
+            <span v-if="entry.uncertain" class="muted" data-restore-entry-uncertain>
+              — {{ t('appVolumes.lostRestore.uncertain') }}</span
+            >
           </li>
         </ul>
         <p v-if="restoreEvidence.recoveryPoint" style="margin: 0; font-size: 13px">
@@ -217,12 +249,20 @@ async function submitRestoreElsewhere() {
         <p v-else style="margin: 0; font-size: 13px; color: var(--err)" data-restore-unavailable>
           {{ t('appVolumes.lostRestore.unavailable') }}
         </p>
+        <p
+          v-if="restoreEvidence.recoveryPoint && restoreEvidence.uncertain"
+          class="muted"
+          data-restore-uncertain-note
+          style="margin: 0; font-size: 12.5px"
+        >
+          {{ t('appVolumes.lostRestore.uncertainNote') }}
+        </p>
         <div>
           <UiButton
             variant="danger"
             size="sm"
             data-restore-elsewhere-open
-            :disabled="!restoreEvidence.recoveryPoint"
+            :disabled="!restoreEvidence.confirmable"
             @click="openRestoreElsewhere"
             >{{ t('appVolumes.lostRestore.open') }}</UiButton
           >
@@ -332,8 +372,19 @@ async function submitRestoreElsewhere() {
               }}</span
             >
             <span v-else style="color: var(--err)"> — {{ t('appVolumes.lostRestore.noBackup') }}</span>
+            <span v-if="entry.uncertain" class="muted">
+              — {{ t('appVolumes.lostRestore.uncertain') }}</span
+            >
           </li>
         </ul>
+        <p
+          v-if="restoreEvidence?.uncertain"
+          class="muted"
+          data-restore-dialog-uncertain
+          style="margin: 0; font-size: 12.5px"
+        >
+          {{ t('appVolumes.lostRestore.uncertainNote') }}
+        </p>
         <label style="display: flex; flex-direction: column; gap: 5px; font-size: 13px">
           <span>{{ t('appVolumes.lostRestore.targetCell') }}</span>
           <select v-model="restoreTargetCell" class="inp" data-restore-target-cell :disabled="action.pending.value || targetCells.length === 0">

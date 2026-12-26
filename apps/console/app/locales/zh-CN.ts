@@ -6883,8 +6883,11 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
     '此单元已丢失。应用只能通过已完成的卷备份在另一个单元上重建。恢复点之后写入的数据会丢失。',
   'appVolumes.lostRestore.loading': '正在加载备份证据…',
   'appVolumes.lostRestore.backupsUnavailable': '无法加载备份证据：{error}',
-  'appVolumes.lostRestore.backupAge': '最新备份 {time}（{age} 前）',
+  'appVolumes.lostRestore.backupAge': '备份恢复点 {time}（{age} 前）',
   'appVolumes.lostRestore.noBackup': '没有已完成的备份',
+  'appVolumes.lostRestore.uncertain': '保守边界',
+  'appVolumes.lostRestore.uncertainNote':
+    '至少一个选中的备份没有经过验证的离线抓取时刻（它是在线抓取的，或早于抓取证据记录功能），因此恢复点是保守下界。',
   'appVolumes.lostRestore.recoveryPoint': '恢复点——此时间之后写入的数据会丢失：',
   'appVolumes.lostRestore.unavailable': '无法恢复：每个卷都必须有已完成的备份。',
   'appVolumes.lostRestore.open': '在另一个单元上恢复',

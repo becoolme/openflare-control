@@ -236,11 +236,133 @@ export async function resolveTargetDestination(
   return rows[0] ? toDestination(rows[0] as Row, secrets) : null
 }
 
+// --------------------------------------------------- capture evidence
+
+export const CAPTURE_CONSISTENCIES = ['offline', 'crash-consistent'] as const
+export type CaptureConsistency = (typeof CAPTURE_CONSISTENCIES)[number]
+
+/** Capture timing a cell may report when opening an upload (and optionally
+ * repeating in the terminal ack). It describes the archive, not the upload:
+ * `startedAtMs` is when reading the volume began; `finishedAtMs` is when the
+ * archive was sealed and the workload could resume. `consistency` is
+ * `offline` only when the workload was stopped for the whole capture. */
+export interface CaptureEvidence {
+  startedAtMs: number
+  finishedAtMs: number
+  consistency: CaptureConsistency
+}
+
+/** Shape/order check for cell-reported capture evidence. Evidence that
+ * finishes after the plane observed the upload (more than a small clock-skew
+ * tolerance) is not trusted. */
+export function captureEvidenceValid(
+  capture: CaptureEvidence | null | undefined,
+  nowMs = Date.now()
+): capture is CaptureEvidence {
+  return (
+    !!capture &&
+    Number.isSafeInteger(capture.startedAtMs) &&
+    capture.startedAtMs >= 0 &&
+    Number.isSafeInteger(capture.finishedAtMs) &&
+    capture.finishedAtMs >= capture.startedAtMs &&
+    capture.finishedAtMs <= nowMs + 60_000 &&
+    (CAPTURE_CONSISTENCIES as readonly string[]).includes(capture.consistency)
+  )
+}
+
+export type RecoveryPointBasis = 'captured' | 'capture-window' | 'legacy-bound'
+
+export interface VolumeBackupRecoveryPoint {
+  /** Conservative boundary: data written after this instant may be absent
+   * from the archive. */
+  at: Date
+  /** How the boundary was established. */
+  basis: RecoveryPointBasis
+  /** True when the archive is not a proven point-in-time offline copy, or
+   * when only a conservative bound (not a reported capture instant) exists. */
+  uncertain: boolean
+  consistency: CaptureConsistency | null
+  /** Reported or plane-bounded capture interval, null for legacy rows. */
+  capturedAt: Date | null
+  capturedUntil: Date | null
+}
+
+const asDate = (value: unknown): Date | null => {
+  if (value == null) return null
+  const date = value instanceof Date ? value : new Date(String(value))
+  return Number.isNaN(date.getTime()) ? null : date
+}
+
+function storedConsistency(value: unknown): CaptureConsistency | null {
+  return value === 'offline' || value === 'crash-consistent' ? value : null
+}
+
+function effectiveConsistency(
+  row: Row,
+  stored: CaptureConsistency | null
+): CaptureConsistency | null {
+  if (stored) return stored
+  if (row.stopped_container === true) return 'offline'
+  if (row.stopped_container === false) return 'crash-consistent'
+  return null
+}
+
+/**
+ * Derive the conservative data-loss boundary of one completed backup.
+ *
+ * - Cell-reported evidence (`capture_reported`): use the reported capture
+ *   start. Only an `offline` capture is a reliable point-in-time copy; an
+ *   online archive keeps its conservative bound and is marked uncertain.
+ * - Plane-recorded capture window (upload start observed, no cell report):
+ *   the window records the latest possible capture start (op delivery or
+ *   creation) and the upload start that is after the archive was sealed.
+ *   The start is a conservative bound and remains uncertain.
+ * - Legacy rows with neither: earliest known timestamp (created, started or
+ *   finished) is the only safe lower bound and is marked uncertain.
+ */
+export function volumeBackupRecoveryPoint(row: Row): VolumeBackupRecoveryPoint | null {
+  if (row.status !== 'DONE') return null
+  const started = asDate(row.capture_started_at)
+  const finished = asDate(row.capture_finished_at)
+  const completion = asDate(row.finished_at)
+  const stored = storedConsistency(row.capture_consistency)
+  const saneWindow =
+    started !== null &&
+    finished !== null &&
+    started.getTime() <= finished.getTime() &&
+    (completion === null || finished.getTime() <= completion.getTime())
+  if (saneWindow) {
+    const reported = row.capture_reported === true
+    const consistency = reported ? stored : effectiveConsistency(row, stored)
+    return {
+      at: started,
+      basis: reported ? 'captured' : 'capture-window',
+      uncertain: !reported || consistency !== 'offline',
+      consistency,
+      capturedAt: started,
+      capturedUntil: finished,
+    }
+  }
+  const candidates = [asDate(row.created_at), asDate(row.started_at), completion].filter(
+    (value): value is Date => value !== null
+  )
+  if (candidates.length === 0) return null
+  return {
+    at: new Date(Math.min(...candidates.map((value) => value.getTime()))),
+    basis: 'legacy-bound',
+    uncertain: true,
+    consistency: effectiveConsistency(row, stored),
+    capturedAt: null,
+    capturedUntil: null,
+  }
+}
+
 // -------------------------------------------------------------- wire maps
 
 const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null)
 
 export function mapVolumeBackup(r: Row) {
+  const recovery = volumeBackupRecoveryPoint(r)
   return {
     id: String(r.id),
     volumeId: String(r.volume_id),
@@ -265,6 +387,12 @@ export function mapVolumeBackup(r: Row) {
     startedAt: iso(r.started_at),
     finishedAt: iso(r.finished_at),
     deletedAt: iso(r.deleted_at),
+    capturedAt: recovery?.capturedAt ? recovery.capturedAt.toISOString() : null,
+    capturedUntil: recovery?.capturedUntil ? recovery.capturedUntil.toISOString() : null,
+    captureConsistency: recovery?.consistency ?? storedConsistency(r.capture_consistency),
+    recoveryPoint: recovery ? recovery.at.toISOString() : null,
+    recoveryPointBasis: recovery?.basis ?? null,
+    recoveryPointUncertain: recovery ? recovery.uncertain : null,
     protected: r.protected === true,
     protectedAt: iso(r.protected_at),
     protectedBy: r.protected_by ? String(r.protected_by) : null,

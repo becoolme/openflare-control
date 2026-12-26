@@ -16,13 +16,17 @@ import {
   type S3Destination,
 } from './s3Client.js'
 import {
+  CAPTURE_CONSISTENCIES,
   VOLUME_BACKUP_MAX_PARTS,
   VOLUME_BACKUP_OP_KIND,
   VOLUME_BACKUP_PART_URL_TTL_SEC,
+  captureEvidenceValid,
   loadDestination,
   notifyVolumeBackupFailed,
   releaseUpload,
   volumeObjectKey,
+  type CaptureEvidence,
+  type CaptureConsistency,
   type VolumeBackupDeps,
 } from './volumeBackups.js'
 
@@ -55,11 +59,22 @@ const completeInput = z
     sha256: z.string().regex(/^[0-9a-f]{64}$/),
   })
   .strict()
+export const captureEvidenceInput = z
+  .object({
+    startedAtMs: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    finishedAtMs: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    consistency: z.enum(CAPTURE_CONSISTENCIES),
+  })
+  .strict()
+  .refine((value) => value.finishedAtMs >= value.startedAtMs, {
+    message: 'capture.finishedAtMs must not precede capture.startedAtMs',
+  })
 const startInput = z
   .object({
     bytes: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
     sha256: z.string().regex(/^[0-9a-f]{64}$/),
     parts: z.number().int().min(1).max(VOLUME_BACKUP_MAX_PARTS),
+    capture: captureEvidenceInput.optional(),
   })
   .strict()
 const abortInput = z.object({ error: z.string().max(2000).optional() }).strict()
@@ -324,12 +339,45 @@ export function registerCellVolumeBackupRoutes(
       } catch (error) {
         throw s3Failure(error)
       }
+      // Capture/consistency evidence belongs to the archive, not to the
+      // upload: persist it when the upload opens (and never overwrite a
+      // cell-reported interval with the weaker plane bound). Without a cell
+      // report, bound the capture window between when the op reached the cell
+      // and this upload start; the archive was sealed before either upload
+      // part could be sent, so this bound is independent of upload completion.
+      const now = new Date()
+      let captureStartedAt: Date | null = row.capture_started_at
+        ? new Date(String(row.capture_started_at))
+        : null
+      let captureFinishedAt: Date | null = row.capture_finished_at
+        ? new Date(String(row.capture_finished_at))
+        : null
+      let captureConsistency = (row.capture_consistency ?? null) as CaptureConsistency | null
+      let captureReported = row.capture_reported === true
+      const reported = body.capture
+      if (reported && captureEvidenceValid(reported, now.getTime())) {
+        captureStartedAt = new Date(reported.startedAtMs)
+        captureFinishedAt = new Date(reported.finishedAtMs)
+        captureConsistency = reported.consistency
+        captureReported = true
+      } else if (!captureReported) {
+        if (!captureStartedAt) {
+          captureStartedAt = row.started_at
+            ? new Date(String(row.started_at))
+            : row.created_at
+              ? new Date(String(row.created_at))
+              : now
+        }
+        if (!captureFinishedAt) captureFinishedAt = now
+      }
       const res = await deps.pool.query(
         `update plane_volume_backups
             set status='UPLOADING', object_key=$2, upload_id=$3, bytes=null, sha256=null,
                 upload_completed_at=null, started_at=coalesce(started_at, now()),
                 declared_bytes=$5, declared_sha256=$6, declared_parts=$7,
-                destination_endpoint=$8, destination_bucket=$9, destination_region=$10
+                destination_endpoint=$8, destination_bucket=$9, destination_region=$10,
+                capture_started_at=$11, capture_finished_at=$12, capture_consistency=$13,
+                capture_reported=$14
           where id=$1 and upload_id is not distinct from $4
             and status in ('PENDING','RUNNING','UPLOADING')
           returning id`,
@@ -344,6 +392,10 @@ export function registerCellVolumeBackupRoutes(
           target.dest.endpoint,
           target.dest.bucket,
           target.dest.region,
+          captureStartedAt,
+          captureFinishedAt,
+          captureConsistency,
+          captureReported,
         ]
       )
       if (!res.rowCount) {
@@ -605,6 +657,7 @@ export interface VolumeBackupDoneRef {
   sha256: string
   stoppedContainer: boolean
   durationMs: number
+  capture?: CaptureEvidence
 }
 
 /** Shape check of a DONE result; null = malformed. */
@@ -622,11 +675,18 @@ export function volumeBackupDoneRef(result: unknown): VolumeBackupDoneRef | null
   ) {
     return null
   }
+  let capture: CaptureEvidence | undefined
+  if (r.capture !== undefined && r.capture !== null) {
+    const parsed = captureEvidenceInput.safeParse(r.capture)
+    if (!parsed.success) return null
+    capture = parsed.data as CaptureEvidence
+  }
   return {
     bytes: r.bytes as number,
     sha256: r.sha256,
     stoppedContainer: r.stoppedContainer,
     durationMs: r.durationMs as number,
+    ...(capture ? { capture } : {}),
   }
 }
 
@@ -664,11 +724,28 @@ export async function applyVolumeBackupAck(
   error: string | null
 ): Promise<Row | null> {
   if (status === 'DONE' && ref) {
+    const reportedCapture = ref.capture && captureEvidenceValid(ref.capture) ? ref.capture : null
     await tx.query(
       `update plane_volume_backups
-          set status='DONE', stopped_container=$2, finished_at=now(), upload_id=null, error=null
+          set status='DONE', stopped_container=$2, finished_at=now(), upload_id=null, error=null,
+              capture_started_at=case when $3::boolean then $4::timestamptz else capture_started_at end,
+              capture_finished_at=case when $3::boolean then $5::timestamptz else capture_finished_at end,
+              capture_consistency=case
+                when $3::boolean then $6
+                when capture_consistency is null then $7
+                else capture_consistency
+              end,
+              capture_reported=case when $3::boolean then true else capture_reported end
         where op_id=$1 and status in ('PENDING','RUNNING','UPLOADING')`,
-      [opId, ref.stoppedContainer]
+      [
+        opId,
+        ref.stoppedContainer,
+        reportedCapture !== null,
+        reportedCapture ? new Date(reportedCapture.startedAtMs) : null,
+        reportedCapture ? new Date(reportedCapture.finishedAtMs) : null,
+        reportedCapture ? reportedCapture.consistency : null,
+        ref.stoppedContainer ? 'offline' : 'crash-consistent',
+      ]
     )
     return null
   }
@@ -711,6 +788,7 @@ export async function auditVolumeBackupDone(
       sha256: ref.sha256,
       stoppedContainer: ref.stoppedContainer,
       durationMs: ref.durationMs,
+      ...(ref.capture ? { capture: ref.capture } : {}),
     })
   }
 }
