@@ -150,6 +150,39 @@ describe('eviction planning', () => {
     expect(result.remainingBytes).toBe(10)
   })
 
+  it('fails closed when protected state is only partially measured', () => {
+    const result = plan(
+      [
+        entry(1, { sizeBytes: 64, measurable: false, protected: true }),
+        entry(2, { sizeBytes: 32 }),
+      ],
+      { capBytes: 192, targetBytes: 128 }
+    )
+
+    expect(result.evictions).toEqual([])
+    expect(result.remainingBytes).toBe(96)
+    expect(result.capacityEstablished).toBe(false)
+    expect(result.unmeasurableRetainedCount).toBe(1)
+    expect(result.overCapacity).toBe(true)
+    expect(result.targetMet).toBe(false)
+    expect(result.admitNewWrites).toBe(false)
+  })
+
+  it('does not treat an unmeasurable idle state as retained once it is planned for deletion', () => {
+    const result = plan(
+      [entry(1, { sizeBytes: 64, measurable: false }), entry(2, { sizeBytes: 32 })],
+      { capBytes: 192, targetBytes: 128 }
+    )
+
+    expect(result.evictions).toMatchObject([{ storageId: id(1), reason: 'corrupt' }])
+    expect(result.remainingBytes).toBe(32)
+    expect(result.capacityEstablished).toBe(true)
+    expect(result.unmeasurableRetainedCount).toBe(0)
+    expect(result.overCapacity).toBe(false)
+    expect(result.targetMet).toBe(true)
+    expect(result.admitNewWrites).toBe(true)
+  })
+
   it('protects attached state when the protected set exceeds the hard cap', () => {
     const result = plan(
       [

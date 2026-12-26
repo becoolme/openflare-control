@@ -74,6 +74,8 @@ const STORAGE_ID = /^[0-9a-f]{64}$/
  * @property {number} remainingBytes
  * @property {boolean} overCapacity
  * @property {boolean} admitNewWrites
+ * @property {boolean} capacityEstablished
+ * @property {number} unmeasurableRetainedCount
  * @property {boolean} degraded
  * @property {number} enqueuedOwners
  */
@@ -254,7 +256,8 @@ export class BuildCacheEvictionManager {
     /** @type {import('./cacheSlots.mjs').BuildCacheOwner[]} */
     this.protectedOwners = []
     this.protectedOwnersAvailable = false
-    this.admitWrites = true
+    // No pass has established capacity yet, so admission starts closed.
+    this.admitWrites = false
     /** @type {Promise<BuildCacheEvictionResult> | null} */
     this.inFlight = null
     /** @type {unknown} */
@@ -373,7 +376,12 @@ export class BuildCacheEvictionManager {
       this.counters.singleFlightSkips += 1
       return this.inFlight
     }
-    const pass = this.runPass(reason)
+    const pass = this.runPass(reason).catch((error) => {
+      // A scan or deletion-pass error leaves capacity unestablished. Keep the
+      // admission gate closed instead of reusing a stale successful result.
+      this.admitWrites = false
+      throw error
+    })
     this.inFlight = pass
     pass
       .then(
@@ -446,10 +454,17 @@ export class BuildCacheEvictionManager {
       }
     }
 
-    const allDeleted = deleted === plan.evictions.length
-    const remainingBytes = allDeleted ? plan.remainingBytes : plan.totalBytes - freedBytes
-    const overCapacity = allDeleted ? plan.overCapacity : remainingBytes > this.capBytes
-    this.admitWrites = allDeleted ? plan.admitNewWrites : remainingBytes < this.capBytes
+    const remainingEntries = entries.filter((entry) => !deletedStorageIds.has(entry.storageId))
+    const unmeasurableRetainedCount = remainingEntries.filter(
+      (entry) => entry.measurable === false
+    ).length
+    const capacityEstablished = unmeasurableRetainedCount === 0
+    // Measured bytes are exact for measurable entries but only a lower bound
+    // for unmeasurable ones. Deletion outcomes therefore decide capacity from
+    // the entries that actually remain, not from the optimistic plan.
+    const remainingBytes = plan.totalBytes - freedBytes
+    const overCapacity = remainingBytes > this.capBytes || !capacityEstablished
+    this.admitWrites = capacityEstablished && remainingBytes < this.capBytes
 
     const degraded = !this.protectedOwnersAvailable
     this.counters.degradedPasses += degraded ? 1 : 0
@@ -457,9 +472,13 @@ export class BuildCacheEvictionManager {
     this.counters.evictions += deleted
     this.counters.freedBytes += freedBytes
 
-    if (overCapacity) {
+    if (!capacityEstablished) {
       this.logger.warn(
-        `build cache is over capacity: ${remainingBytes} of ${this.capBytes} bytes protected; new cache writes are refused`
+        `build cache capacity cannot be established: ${unmeasurableRetainedCount} retained owner state(s) are unmeasurable; new cache writes are refused`
+      )
+    } else if (overCapacity) {
+      this.logger.warn(
+        `build cache is over capacity: at least ${remainingBytes} of ${this.capBytes} bytes retained; new cache writes are refused`
       )
     }
     if (degraded) {
@@ -470,7 +489,7 @@ export class BuildCacheEvictionManager {
     this.logger.info(
       `cache eviction (${reason}): deleted ${deleted} of ${plan.evictions.length} owner states, ` +
         `freed ${freedBytes} bytes, remaining ${remainingBytes}, protected ${plan.protectedBytes}, ` +
-        `over capacity: ${overCapacity}, degraded: ${degraded}`
+        `unmeasurable retained: ${unmeasurableRetainedCount}, over capacity: ${overCapacity}, degraded: ${degraded}`
     )
 
     if (this.metrics !== null) {
@@ -492,7 +511,6 @@ export class BuildCacheEvictionManager {
             }
           }
         }
-        const remainingEntries = entries.filter((entry) => !deletedStorageIds.has(entry.storageId))
         this.metrics.setSnapshot({
           // Corrupt entries have no trustworthy owner (their placeholder
           // embeds a storage id fragment) and must never become metric
@@ -526,6 +544,8 @@ export class BuildCacheEvictionManager {
       remainingBytes,
       overCapacity,
       admitNewWrites: this.admitWrites,
+      capacityEstablished,
+      unmeasurableRetainedCount,
       degraded,
       enqueuedOwners: this.protectedOwners.length,
     }

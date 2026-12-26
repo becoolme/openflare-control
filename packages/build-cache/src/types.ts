@@ -242,10 +242,14 @@ export interface BuildCacheSizeMeasurement {
 export interface BuildCacheEvictionEntry {
   readonly storageId: string
   readonly owner: BuildCacheOwner
+  /**
+   * Measured allocated bytes. For an unmeasurable entry this is only the
+   * observed lower bound, not the state's true size.
+   */
   readonly sizeBytes: number
   /** Epoch milliseconds of the last attach or build completion. */
   readonly lastUsedAt: number
-  /** False means the directory could not be measured and is eviction-eligible. */
+  /** False means the directory could not be fully measured and is eviction-eligible when idle. */
   readonly measurable?: boolean
   readonly protected?: boolean
 }
@@ -279,8 +283,14 @@ export interface BuildCacheEvictionPlan {
   readonly evictions: readonly BuildCacheEviction[]
   readonly totalBytes: number
   readonly freedBytes: number
+  /** Measured bytes retained after the planned deletions; a lower bound while any retained state is unmeasurable. */
   readonly remainingBytes: number
   readonly protectedBytes: number
+  /** Number of retained states whose true size is unknown. */
+  readonly unmeasurableRetainedCount: number
+  /** False when an unmeasurable retained state prevents proving capacity or target use. */
+  readonly capacityEstablished: boolean
+  /** Conservative capacity state: true when measured bytes exceed the cap or unknown retained bytes prevent proving otherwise. */
   readonly overCapacity: boolean
   readonly admitNewWrites: boolean
   readonly targetMet: boolean
