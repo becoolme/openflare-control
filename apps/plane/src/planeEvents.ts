@@ -6,6 +6,10 @@
  * existing transaction client and issues exactly one INSERT; it never opens a
  * connection or queues work after commit. Cell operation events are emitted
  * by database triggers on the two op tables for the same guarantee.
+ *
+ * A deferred constraint trigger assigns each row's `commit_seq` at commit
+ * time, under a transaction-scoped advisory lock, so `commit_seq` and Watch
+ * cursors order events by commit order rather than by INSERT allocation.
  */
 import type { Pool, PoolClient } from 'pg'
 import { resolveBatchedDeleteOptions, type BatchedDeleteResult } from './retentionBatch.js'
@@ -78,11 +82,12 @@ export function mapPlaneEvent(row: PlaneEventRow) {
 }
 
 export interface PlaneEventHead {
-  /** Highest seq that has ever been retained or deleted (the cursor to hand
-   * clients when they must relist or start watching from the current head). */
+  /** Highest committed commit_seq that has ever been retained (the cursor to
+   * hand clients when they must relist or start watching from the current
+   * head). */
   head: number
-  /** Lowest seq that is not known to be deleted; cursors below `floor - 1`
-   * miss at least one event. */
+  /** Lowest commit_seq that is not known to be deleted; cursors below
+   * `floor - 1` miss at least one event. */
   floor: number
 }
 
@@ -92,7 +97,7 @@ export async function readPlaneEventHead(pool: Pick<Pool, 'query'>): Promise<Pla
     max_seq: string | number | null
   }>(
     `select (select floor_seq from plane_event_retention where id=true) as floor_seq,
-            (select max(seq) from plane_events) as max_seq`
+            (select max(commit_seq) from plane_events) as max_seq`
   )
   const floor = Math.max(1, Number(rows[0]?.floor_seq ?? 1))
   const maxSeq = Number(rows[0]?.max_seq ?? 0)
@@ -119,9 +124,9 @@ async function pruneEventBatch(
     await client.query("select set_config('openflare.events_prune', 'on', true)")
     const res = await client.query<{ deleted: number | string }>(
       `with removed as (
-         ${sqlFragment(query.text)} returning seq
+         ${sqlFragment(query.text)} returning commit_seq
        ), summary as (
-         select coalesce(max(seq), 0) as max_seq, count(*)::int as deleted from removed
+         select coalesce(max(commit_seq), 0) as max_seq, count(*)::int as deleted from removed
        ), advance as (
          insert into plane_event_retention (id, floor_seq, updated_at)
          select true, max_seq + 1, now() from summary where max_seq > 0
@@ -180,10 +185,10 @@ export async function prunePlaneEvents(
   const age = await prunePlaneEventsLoop(
     pool,
     (limit) => ({
-      text: `delete from plane_events where seq in (
-               select seq from plane_events
+      text: `delete from plane_events where commit_seq in (
+               select commit_seq from plane_events
                 where created_at < now() - ($1::double precision * interval '1 hour')
-                order by seq limit $2
+                order by commit_seq limit $2
              )`,
       values: [maxAgeHours, limit],
     }),
@@ -193,7 +198,7 @@ export async function prunePlaneEvents(
   let truncated = age.truncated
   if (!truncated) {
     const { rows } = await pool.query<{ max_seq: string | number | null }>(
-      'select max(seq) as max_seq from plane_events'
+      'select max(commit_seq) as max_seq from plane_events'
     )
     const maxSeq = Number(rows[0]?.max_seq ?? 0)
     const cutoff = maxSeq - maxRows
@@ -201,10 +206,10 @@ export async function prunePlaneEvents(
       const rowsResult = await prunePlaneEventsLoop(
         pool,
         (limit) => ({
-          text: `delete from plane_events where seq in (
-                   select seq from plane_events
-                    where seq <= $1
-                    order by seq limit $2
+          text: `delete from plane_events where commit_seq in (
+                   select commit_seq from plane_events
+                    where commit_seq <= $1
+                    order by commit_seq limit $2
                  )`,
           values: [cutoff, limit],
         }),

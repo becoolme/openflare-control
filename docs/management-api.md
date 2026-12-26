@@ -89,7 +89,11 @@ Query parameters:
 
 The response is `{"data":{"events":[{"seq","kind","resourceKind","resourceId","teamId","payload","createdAt"}],"cursor":N}}`.
 Pass `cursor` as the next `since`; events are delivered once in ascending `seq`
-order with no duplicates. Each page carries at most 200 events.
+order with no duplicates. Each page carries at most 200 events. `seq` is
+assigned in commit order at transaction commit for every writer (application
+calls and SQL triggers alike), so a returned cursor never passes an earlier
+transaction that has not committed yet. Rollbacks can leave gaps in `seq`;
+`since` pages over them without treating them as events.
 
 Retention keeps the last 24 hours or the newest 1,000,000 events, whichever is
 smaller, swept by the background retention job. A cursor older than the

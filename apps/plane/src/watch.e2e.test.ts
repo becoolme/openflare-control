@@ -217,7 +217,7 @@ maybe('watch endpoint e2e', () => {
             if (
               armed &&
               typeof args[0] === 'string' &&
-              args[0].includes('order by seq asc') &&
+              args[0].includes('order by commit_seq asc') &&
               result.rows.length === 0
             ) {
               armed = false
@@ -243,6 +243,204 @@ maybe('watch endpoint e2e', () => {
     expect(res.status, JSON.stringify(body)).toBe(200)
     expect(armed).toBe(false)
     expect(body.data.events.map((event: any) => event.resourceId)).toEqual([resourceId])
+  })
+
+  it('pages reverse commits and kind filters across two connections', async () => {
+    const base = await watch('')
+    const since = base.body.data.cursor as number
+    const pageKind = `test.page.${suffix}`
+    const otherKind = `test.other.${suffix}`
+    const held = `held-${randomUUID()}`
+    const a = await pool.connect()
+    const b = await pool.connect()
+    try {
+      // A inserts first and stays open while B commits 205 matching events and
+      // 5 events for another kind. The subsequence committed first fills two
+      // pages; A's later commit must follow the last returned cursor.
+      await a.query('begin')
+      await appendPlaneEvent(a, { kind: pageKind, resourceKind: 'test', resourceId: held })
+      await b.query('begin')
+      for (let i = 0; i < 205; i++) {
+        await appendPlaneEvent(b, {
+          kind: pageKind,
+          resourceKind: 'test',
+          resourceId: `page-${i}`,
+        })
+      }
+      for (let i = 0; i < 5; i++) {
+        await appendPlaneEvent(b, {
+          kind: otherKind,
+          resourceKind: 'test',
+          resourceId: `other-${i}`,
+        })
+      }
+      await b.query('commit')
+
+      const other = await watch(`kinds=${otherKind}&since=${since}`)
+      expect(other.status, JSON.stringify(other.body)).toBe(200)
+      expect(other.body.data.events.map((event: any) => event.resourceId)).toEqual([
+        'other-0',
+        'other-1',
+        'other-2',
+        'other-3',
+        'other-4',
+      ])
+
+      const first = await watch(`kinds=${pageKind}&since=${since}`)
+      expect(first.status, JSON.stringify(first.body)).toBe(200)
+      expect(first.body.data.events).toHaveLength(200)
+      const firstCursor = first.body.data.cursor as number
+      expect(firstCursor).toBe(first.body.data.events[199].seq)
+
+      const second = await watch(`kinds=${pageKind}&since=${firstCursor}`)
+      expect(second.status, JSON.stringify(second.body)).toBe(200)
+      expect(second.body.data.events).toHaveLength(5)
+      const secondCursor = second.body.data.cursor as number
+      expect(secondCursor).toBeGreaterThanOrEqual(second.body.data.events[4].seq)
+
+      const empty = await watch(`kinds=${pageKind}&since=${secondCursor}`)
+      expect(empty.body.data.events).toEqual([])
+      expect(empty.body.data.cursor).toBe(secondCursor)
+
+      await a.query('commit')
+      const late = await watch(`kinds=${pageKind}&since=${secondCursor}`)
+      expect(late.status, JSON.stringify(late.body)).toBe(200)
+      expect(late.body.data.events.map((event: any) => event.resourceId)).toEqual([held])
+      const lateCursor = late.body.data.cursor as number
+
+      const all = [...first.body.data.events, ...second.body.data.events, ...late.body.data.events]
+      expect(all.map((event: any) => event.resourceId).sort()).toEqual(
+        [...Array.from({ length: 205 }, (_, i) => `page-${i}`), held].sort()
+      )
+      const seqs = all.map((event: any) => event.seq as number)
+      expect([...seqs].sort((left, right) => left - right)).toEqual(seqs)
+      expect(new Set(seqs).size).toBe(all.length)
+      expect(lateCursor).toBeGreaterThan(secondCursor)
+    } finally {
+      await a.query('rollback').catch(() => undefined)
+      a.release()
+      b.release()
+    }
+  })
+
+  it('orders SQL trigger writers by commit and skips rolled-back or failed commits', async () => {
+    const base = await watch('')
+    const since = base.body.data.cursor as number
+    const heldOp = `op-held-${randomUUID()}`
+    const committedOp = `op-committed-${randomUUID()}`
+    const a = await pool.connect()
+    const b = await pool.connect()
+    try {
+      // Both events are written by the trigger on plane_cell_ops, not by
+      // appendPlaneEvent. B commits second at INSERT time but first by commit
+      // order, and A must still be reachable from the cursor B returned.
+      await a.query('begin')
+      await a.query(
+        `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, team_id)
+         values ($1,$2,'','', 'WF_GET', '{}'::jsonb, $3)`,
+        [heldOp, cell, teamA]
+      )
+      await b.query(
+        `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, team_id)
+         values ($1,$2,'','', 'WF_GET', '{}'::jsonb, $3)`,
+        [committedOp, cell, teamA]
+      )
+      const first = await watch(`kinds=cell_op.state_changed&since=${since}`)
+      expect(first.status, JSON.stringify(first.body)).toBe(200)
+      expect(first.body.data.events.map((event: any) => event.resourceId)).toEqual([committedOp])
+      const firstCursor = first.body.data.cursor as number
+      expect(firstCursor).toBe(first.body.data.events[0].seq)
+
+      await a.query('commit')
+      const second = await watch(`kinds=cell_op.state_changed&since=${firstCursor}`)
+      expect(second.status, JSON.stringify(second.body)).toBe(200)
+      expect(second.body.data.events.map((event: any) => event.resourceId)).toEqual([heldOp])
+      expect(second.body.data.events[0].seq).toBeGreaterThan(firstCursor)
+    } finally {
+      await a.query('rollback').catch(() => undefined)
+      a.release()
+      b.release()
+    }
+
+    const rolledBackKind = `test.rollback.${suffix}`
+    const rolledBackId = `rolled-back-${randomUUID()}`
+    const keptId = `kept-${randomUUID()}`
+    const c = await pool.connect()
+    const d = await pool.connect()
+    try {
+      // An uncommitted event on C must not hold back D's committed event, and
+      // rolling C back must leave the cursor chain unchanged.
+      await c.query('begin')
+      await appendPlaneEvent(c, {
+        kind: rolledBackKind,
+        resourceKind: 'test',
+        resourceId: rolledBackId,
+      })
+      await appendPlaneEvent(d, {
+        kind: rolledBackKind,
+        resourceKind: 'test',
+        resourceId: keptId,
+      })
+      const committed = await watch(`kinds=${rolledBackKind}&since=${since}`)
+      expect(committed.status, JSON.stringify(committed.body)).toBe(200)
+      expect(committed.body.data.events.map((event: any) => event.resourceId)).toEqual([keptId])
+      await c.query('rollback')
+      const afterRollback = await watch(`kinds=${rolledBackKind}&since=${since}`)
+      expect(afterRollback.status, JSON.stringify(afterRollback.body)).toBe(200)
+      expect(afterRollback.body.data.events.map((event: any) => event.resourceId)).toEqual([keptId])
+    } finally {
+      await c.query('rollback').catch(() => undefined)
+      c.release()
+      d.release()
+    }
+
+    const gapKind = `test.gap.${suffix}`
+    const gapId = `gap-${randomUUID()}`
+    const goodId = `after-gap-${randomUUID()}`
+    const {
+      rows: [before],
+    } = await pool.query('select coalesce(max(commit_seq), 0)::bigint as max_seq from plane_events')
+    const failFunction = `zz_watch_fail_commit_${suffix.replace(/-/g, '_')}`
+    const failTrigger = `zz_watch_fail_commit_${suffix.replace(/-/g, '_')}`
+    await pool.query(
+      `create or replace function ${failFunction}() returns trigger
+       language plpgsql as $$
+       begin
+         if new.kind = '${gapKind}' then
+           raise exception 'forced rollback gap';
+         end if;
+         return null;
+       end
+       $$`
+    )
+    await pool.query(
+      `create constraint trigger ${failTrigger}
+         after insert on plane_events
+         deferrable initially deferred
+         for each row execute function ${failFunction}()`
+    )
+    try {
+      await expect(
+        pool.query(
+          `insert into plane_events (kind, resource_kind, resource_id)
+           values ($1, 'test', $2)`,
+          [gapKind, gapId]
+        )
+      ).rejects.toThrow(/forced rollback gap/)
+    } finally {
+      await pool.query(`drop trigger if exists ${failTrigger} on plane_events`)
+      await pool.query(`drop function if exists ${failFunction}()`)
+    }
+
+    await pool.query(
+      `insert into plane_events (kind, resource_kind, resource_id)
+       values ($1, 'test', $2)`,
+      [gapKind, goodId]
+    )
+    const gapEvents = await watch(`kinds=${gapKind}&since=${since}`)
+    expect(gapEvents.status, JSON.stringify(gapEvents.body)).toBe(200)
+    expect(gapEvents.body.data.events.map((event: any) => event.resourceId)).toEqual([goodId])
+    expect(gapEvents.body.data.events[0].seq).toBeGreaterThanOrEqual(Number(before.max_seq) + 2)
   })
 
   it('emits cell status and capability changes only when the value changes', async () => {
@@ -463,7 +661,7 @@ maybe('watch endpoint e2e', () => {
     const capped = await prunePlaneEvents(pool, { maxAgeHours: 24, maxRows: 3, budgetMs: 0 })
     expect(capped.deleted).toBe(2)
     const remaining = await pool.query(
-      `select resource_id from plane_events where kind=$1 order by seq asc`,
+      `select resource_id from plane_events where kind=$1 order by commit_seq asc`,
       [marker]
     )
     expect(remaining.rows.map((row) => String(row.resource_id))).toEqual([
