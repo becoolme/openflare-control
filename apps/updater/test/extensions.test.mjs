@@ -1278,3 +1278,31 @@ test('registration wait requires a fresh healthy heartbeat after the upgrade flo
     /did not register healthy within 0ms: last status healthy without a fresh healthy heartbeat/
   )
 })
+
+test('registration wait falls back to lastSeenAt on a plane without lastHeartbeatAt', async () => {
+  const since = '2026-01-01T00:00:00.000Z'
+  // An older plane omits the field entirely: a row seen after the floor is
+  // accepted, one seen before it is not.
+  const snapshots = [
+    [{ id: 'sample', status: 'healthy', lastSeenAt: '2025-12-31T23:59:59.000Z' }],
+    [{ id: 'sample', status: 'healthy', version: '2.0.0', lastSeenAt: '2026-01-01T00:00:00.010Z' }],
+  ]
+  let calls = 0
+  const entry = await waitForExtensionRegistration({
+    planeAdmin: {
+      async listExtensions() {
+        const snapshot = snapshots[Math.min(calls, snapshots.length - 1)]
+        calls += 1
+        return snapshot
+      },
+    },
+    id: 'sample',
+    since,
+    timeoutMs: 1000,
+    pollIntervalMs: 1,
+    sleepImpl: async () => {},
+    now: () => Date.now(),
+  })
+  assert.equal(entry.version, '2.0.0')
+  assert.equal(calls, 2)
+})

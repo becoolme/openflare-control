@@ -232,7 +232,13 @@ function healthyReportFresh(entry, since) {
   if (!since) return true
   const floor = Date.parse(since)
   if (!Number.isFinite(floor)) return true
-  const reported = Date.parse(String(entry?.lastHeartbeatAt ?? ''))
+  // A plane older than this updater (for example after a rolled-back release,
+  // which keeps the newer updater sidecar) does not report `lastHeartbeatAt`
+  // at all; fall back to its `lastSeenAt` rather than failing every upgrade.
+  // An explicit null still means "no heartbeat yet" and is never fresh.
+  const field =
+    entry && Object.hasOwn(entry, 'lastHeartbeatAt') ? entry.lastHeartbeatAt : entry?.lastSeenAt
+  const reported = Date.parse(String(field ?? ''))
   return Number.isFinite(reported) && reported > floor
 }
 
