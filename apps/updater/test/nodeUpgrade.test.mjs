@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   NODE_REQUIRED_IMAGES,
+  NODE_UPGRADE_SERVICES,
   NodeUpgradeFailed,
   detectNodeVersion,
   nodeComposeArgs,
@@ -324,6 +325,20 @@ test('happy path pulls every node image first, recreates in order, and waits for
       assert.deepEqual(up.args.slice(0, 3), ['compose', '-p', PROJECT])
       assert.ok(!up.args.includes('node'), 'the /node mount basename is never a project name')
     }
+    // of-host must be recreated before the services sharing its network
+    // namespace, and those dependents must be force-recreated after it so
+    // they bind to the replacement host container.
+    const services = ups.map((call) => call.args.at(-1))
+    assert.ok(services.indexOf('of-host') < services.indexOf('of-provider'))
+    assert.ok(services.indexOf('of-host') < services.indexOf('cell-controller'))
+    for (const service of ['of-provider', 'cell-controller']) {
+      const up = ups.find((call) => call.args.at(-1) === service)
+      assert.ok(up.args.includes('--force-recreate'), service)
+    }
+    for (const service of ['of-sql', 'of-host']) {
+      const up = ups.find((call) => call.args.at(-1) === service)
+      assert.ok(!up.args.includes('--force-recreate'), service)
+    }
     // Pulls precede every recreate.
     const firstUpIndex = calls.findIndex((call) => call.args.includes('up'))
     const lastPullIndex = Math.max(
@@ -618,13 +633,86 @@ test('failure while recreating of-host rolls back the env pin and previous relea
     )
     assert.equal(await readFile(envFile, 'utf8'), originalEnv)
     const ups = calls.filter((call) => call.args[0] === 'compose' && call.args.includes('up'))
+    // The upgrade fails at of-host after of-sql and of-host; rollback then
+    // recreates the full release in the same host-first order.
     assert.deepEqual(
       ups.map((call) => call.args.at(-1)),
-      ['of-sql', 'of-host', 'of-sql', 'of-host', 'of-provider', 'cell-controller']
+      ['of-sql', 'of-host', ...NODE_UPGRADE_SERVICES]
     )
-    // Rollback recreates go through the same pinned project as the rollout.
+    // Rollback recreates go through the same pinned project as the rollout,
+    // and every recreate forces host-dependent services after of-host.
     for (const up of ups) {
       assert.deepEqual(up.args.slice(0, 3), ['compose', '-p', PROJECT])
+      const service = up.args.at(-1)
+      assert.equal(
+        up.args.includes('--force-recreate'),
+        service === 'of-provider' || service === 'cell-controller',
+        `${service} recreate flags`
+      )
+    }
+    const rollbackServices = ups
+      .slice(-NODE_UPGRADE_SERVICES.length)
+      .map((call) => call.args.at(-1))
+    assert.ok(rollbackServices.indexOf('of-host') < rollbackServices.indexOf('of-provider'))
+    assert.ok(rollbackServices.indexOf('of-host') < rollbackServices.indexOf('cell-controller'))
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('failure after the full recreate rollback also rebinds host-dependent services', async () => {
+  const { root, envFile, originalEnv } = await makeNodeRoot()
+  // The in-namespace probe fails for the new release only, so the upgrade
+  // reaches readyz, rolls back, and the restored release probes ready.
+  const { calls, execTextImpl } = makeExec({
+    onDockerRun: async ({ deployedTags }) => {
+      if (deployedTags['cell-controller'] === TARGET) {
+        const error = new Error('probe failed')
+        error.stderr = 'HTTP 503\n'
+        throw error
+      }
+    },
+  })
+  try {
+    await assert.rejects(
+      performNodeUpgrade({
+        version: TARGET,
+        nodeRoot: root,
+        env: NODE_ENV,
+        sigstore: { allowUnsignedReleaseAssets: true },
+        fetchImpl: makeFetch(),
+        execTextImpl,
+        readyTimeoutMs: 1,
+        readyPollMs: 1,
+        sleepImpl: async () => {},
+      }),
+      (error) => {
+        assert.ok(error instanceof NodeUpgradeFailed)
+        assert.equal(error.step, 'readyz')
+        assert.equal(error.rolledBack, true)
+        return true
+      }
+    )
+    assert.equal(await readFile(envFile, 'utf8'), originalEnv)
+    const ups = calls.filter((call) => call.args[0] === 'compose' && call.args.includes('up'))
+    assert.deepEqual(
+      ups.map((call) => call.args.at(-1)),
+      [...NODE_UPGRADE_SERVICES, ...NODE_UPGRADE_SERVICES]
+    )
+    for (const up of ups) {
+      const service = up.args.at(-1)
+      assert.equal(
+        up.args.includes('--force-recreate'),
+        service === 'of-provider' || service === 'cell-controller',
+        `${service} recreate flags`
+      )
+    }
+    for (const phase of [0, 1]) {
+      const phaseServices = ups
+        .slice(phase * NODE_UPGRADE_SERVICES.length, (phase + 1) * NODE_UPGRADE_SERVICES.length)
+        .map((call) => call.args.at(-1))
+      assert.ok(phaseServices.indexOf('of-host') < phaseServices.indexOf('of-provider'))
+      assert.ok(phaseServices.indexOf('of-host') < phaseServices.indexOf('cell-controller'))
     }
   } finally {
     await rm(root, { recursive: true, force: true })

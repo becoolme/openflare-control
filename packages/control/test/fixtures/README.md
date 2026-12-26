@@ -5,7 +5,10 @@ the periodic `cell-report`, the `CONTAINER_VOLUME_BACKUP` upload and restore
 channels (`volume-backup-{start,complete}-body.json`, `volume-backup-ack-{done,failed}.json`,
 `volume-restore-ack-{prepare,apply}-done.json`,
 `volume-restore-ack-failed.json`, fed through the real
-handlers in `apps/plane/src/volumeBackups.e2e.test.ts`), and the scoped Durable
+handlers in `apps/plane/src/volumeBackups.e2e.test.ts`), the container
+migration preparation terminal acks (`migration-prepare-ack-{done,failed}.json`,
+validated against the plane parsers in
+`apps/plane/src/containerMigrationPrepare.unit.test.ts`), and the scoped Durable
 Object pre-deploy relay (`do-pre-deploy-*.json`, validated against the plane
 parsers in `apps/plane/src/doPreDeploy.unit.test.ts` and exercised through the
 control-plane cell-operation boundary in `apps/plane/src/doPreDeploy.e2e.test.ts`).

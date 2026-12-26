@@ -20,6 +20,7 @@ import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parse as parseYaml } from 'yaml'
+import { NODE_UPGRADE_SERVICES } from '../../apps/updater/lib/nodeUpgrade.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const composeFile = join(root, 'deploy', 'docker', 'node', 'docker-compose.yml')
@@ -176,6 +177,30 @@ test(
         model.services[name].network_mode,
         undefined,
         `${name} must keep its own network namespace`
+      )
+    }
+  }
+)
+
+test(
+  'node upgrade recreates every shared-netns service after its host',
+  {
+    skip: skipCompose,
+  },
+  () => {
+    const { model } = renderCompose(writeFixtureEnv())
+    for (const [name, service] of Object.entries(model.services)) {
+      const shared = /^service:(.+)$/.exec(service.network_mode ?? '')
+      if (!shared) continue
+      const hostIndex = NODE_UPGRADE_SERVICES.indexOf(shared[1])
+      const dependentIndex = NODE_UPGRADE_SERVICES.indexOf(name)
+      assert.ok(
+        hostIndex >= 0,
+        `${name} shares ${shared[1]} netns, which node upgrade never recreates`
+      )
+      assert.ok(
+        dependentIndex > hostIndex,
+        `${name} shares ${shared[1]} netns and must be recreated after it`
       )
     }
   }

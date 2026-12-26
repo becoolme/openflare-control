@@ -82,9 +82,10 @@ or a digest mismatch fails the op before any rollout. Because `of-provider` and
 `cell-controller` share `of-host`'s network namespace, the updater stops those two
 dependents before replacing `of-host`, then recreates `of-sql`, `of-host`,
 `of-provider` and `cell-controller` in that dependency order with
-`docker compose up -d --wait --no-deps --pull never`, verifies the running image
-identities, waits for the cell-controller's loopback `/readyz/converged` inside the
-shared network namespace, and reports the
+`docker compose up -d --wait --no-deps --pull never`, always force-recreating
+`of-provider` and `cell-controller` after of-host so they join its current network
+namespace, verifies the running image identities, waits for the cell-controller's
+loopback `/readyz/converged` inside the shared network namespace, and reports the
 result through the op ACK (`DONE` with the new `trainVersion`, or
 `FAILED` with the failing step). On any failure after it changed the release
 pin, it restores the previous pin and recreates the previous release, then
