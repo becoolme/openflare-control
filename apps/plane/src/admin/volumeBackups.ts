@@ -60,6 +60,18 @@ export const volumeBackupRunInput = z.object({ stopContainer: z.boolean().option
 export const volumeBackupPolicyDeleteInput = z.object({ volumeIds }).strict()
 export const volumeBackupProtectionInput = z.object({ protected: z.boolean() }).strict()
 
+/** Exact-volume inventory lookup used by app detail pages. The comma-separated
+ * form keeps the public read a single GET while the same 200-volume bound as
+ * policy batching caps the fan-out. */
+export const volumeBackupListQuery = z
+  .object({
+    volumeIds: z
+      .string()
+      .regex(/^vol_[0-9a-z]{1,64}(?:,vol_[0-9a-z]{1,64}){0,199}$/)
+      .optional(),
+  })
+  .strict()
+
 const HISTORY_DEFAULT_LIMIT = 100
 const HISTORY_MAX_LIMIT = 1000
 const HISTORY_CURSOR_SHAPE = /^[A-Za-z0-9_-]{1,512}$/
@@ -197,6 +209,8 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
   // ---- container volumes --------------------------------------------------
 
   app.get('/api/v1/backups/volumes', async (c) => {
+    const query = parse(volumeBackupListQuery, c.req.query())
+    const lookupIds = query.volumeIds ? [...new Set(query.volumeIds.split(','))] : null
     const volumes = await rows(
       deps,
       `select v.volume_id, v.team_id, v.cluster_id, v.container_id, v.name, v.size_gb,
@@ -212,34 +226,35 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
          left join plane_container_deployments d on d.deployment_id=c.active_deployment_id
          left join plane_cells cl on cl.cluster_id=v.cluster_id
          left join plane_volume_backup_policies p on p.volume_id=v.volume_id
-        where v.purged_at is null
+        where (v.purged_at is null
            or exists (select 1 from plane_volume_backups b
                        where b.volume_id=v.volume_id and b.status='DONE' and b.deleted_at is null
                          and b.object_key is not null and b.destination_id is not null
-                         and b.bytes is not null and b.sha256 is not null and b.finished_at is not null)
-        order by v.team_id, c.name, v.name
-        limit $1`,
-      [VOLUME_BACKUP_LIST_LIMIT + 1]
+                         and b.bytes is not null and b.sha256 is not null and b.finished_at is not null))
+          and ($1::text[] is null or v.volume_id = any($1::text[]))
+        order by v.team_id, c.name, v.name, v.volume_id
+        limit $2`,
+      [lookupIds, VOLUME_BACKUP_LIST_LIMIT + 1]
     )
     const volumesTruncated = volumes.length > VOLUME_BACKUP_LIST_LIMIT
     if (volumesTruncated) volumes.length = VOLUME_BACKUP_LIST_LIMIT
-    const volumeIds = volumes.map((r) => String(r.volume_id))
+    const listedVolumeIds = volumes.map((r) => String(r.volume_id))
     // Only the listed volumes need their newest backup rows: an unfiltered
     // DISTINCT ON scans the whole history (up to retention_count rows per
     // volume ever backed up) on every poll, for rows the response cannot show.
     const latest =
-      volumeIds.length === 0
+      listedVolumeIds.length === 0
         ? []
         : await rows(
             deps,
             `select distinct on (volume_id) * from plane_volume_backups
               where volume_id = any($1::text[])
               order by volume_id, created_at desc, id desc`,
-            [volumeIds]
+            [listedVolumeIds]
           )
     const lastByVolume = new Map(latest.map((r) => [String(r.volume_id), r]))
     const lastDone =
-      volumeIds.length === 0
+      listedVolumeIds.length === 0
         ? []
         : await rows(
             deps,
@@ -248,13 +263,17 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
                 and object_key is not null and destination_id is not null
                 and bytes is not null and sha256 is not null and finished_at is not null
               order by volume_id, finished_at desc, created_at desc, id desc`,
-            [volumeIds]
+            [listedVolumeIds]
           )
     const doneByVolume = new Map(lastDone.map((r) => [String(r.volume_id), r]))
     // Archives whose volume row is gone entirely (container hard-deleted)
     // stay listed from their denormalised names until retention removes them.
-    // This listing is capped on its own so the response stays proportional to
-    // the volume-list cap instead of every archive ever taken.
+    // Orphanhood is checked against the complete volume relation, not only the
+    // page above: a live volume beyond the cap is absent from this response,
+    // but it must not reappear with synthetic deletion flags when a caller
+    // looks it up exactly. This listing is capped on its own so the response
+    // stays proportional to the volume-list cap instead of every archive ever
+    // taken.
     const orphanArchives = await rows(
       deps,
       `select distinct on (b.volume_id) b.*,
@@ -264,14 +283,16 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
                   and d.bytes is not null and d.sha256 is not null and d.finished_at is not null
                 order by d.finished_at desc, d.created_at desc, d.id desc limit 1) as last_done_backup
          from plane_volume_backups b
-        where not (b.volume_id = any($1::text[]))
+        where not exists (select 1 from plane_container_volumes v
+                           where v.volume_id=b.volume_id)
+          and ($1::text[] is null or b.volume_id = any($1::text[]))
           and exists (select 1 from plane_volume_backups d
                        where d.volume_id=b.volume_id and d.status='DONE' and d.deleted_at is null
                          and d.object_key is not null and d.destination_id is not null
                          and d.bytes is not null and d.sha256 is not null and d.finished_at is not null)
         order by b.volume_id, b.created_at desc, b.id desc
         limit $2`,
-      [volumeIds, VOLUME_BACKUP_LIST_LIMIT + 1]
+      [lookupIds, VOLUME_BACKUP_LIST_LIMIT + 1]
     )
     const orphansTruncated = orphanArchives.length > VOLUME_BACKUP_LIST_LIMIT
     if (orphansTruncated) orphanArchives.length = VOLUME_BACKUP_LIST_LIMIT

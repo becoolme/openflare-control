@@ -81,27 +81,16 @@ export function mapPlaneEvent(row: PlaneEventRow) {
   }
 }
 
-export interface PlaneEventHead {
-  /** Highest committed commit_seq that has ever been retained (the cursor to
-   * hand clients when they must relist or start watching from the current
-   * head). */
-  head: number
-  /** Lowest commit_seq that is not known to be deleted; cursors below
-   * `floor - 1` miss at least one event. */
-  floor: number
-}
-
-export async function readPlaneEventHead(pool: Pick<Pool, 'query'>): Promise<PlaneEventHead> {
-  const { rows } = await pool.query<{
-    floor_seq: string | number | null
-    max_seq: string | number | null
-  }>(
-    `select (select floor_seq from plane_event_retention where id=true) as floor_seq,
-            (select max(commit_seq) from plane_events) as max_seq`
-  )
-  const floor = Math.max(1, Number(rows[0]?.floor_seq ?? 1))
-  const maxSeq = Number(rows[0]?.max_seq ?? 0)
-  return { head: Math.max(maxSeq, floor - 1), floor }
+/** Derive the watch head and retention floor from the stored floor and the
+ * highest retained commit_seq. `head` is the cursor to hand clients when they
+ * relist or start watching; cursors below `floor - 1` miss a deleted event. */
+export function planeEventHead(
+  floorSeq: string | number | null | undefined,
+  maxSeq: string | number | null | undefined
+): { head: number; floor: number } {
+  const floor = Math.max(1, Number(floorSeq ?? 1))
+  const highest = Number(maxSeq ?? 0)
+  return { head: Math.max(highest, floor - 1), floor }
 }
 
 export interface PrunePlaneEventsOptions {

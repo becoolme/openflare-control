@@ -8068,7 +8068,19 @@
       "key": "GET /api/v1/backups/volumes",
       "typed": true,
       "bodyFields": [],
-      "queryFields": [],
+      "queryFields": [
+        {
+          "path": "volumeIds",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^vol_[0-9a-z]{1,64}(?:,vol_[0-9a-z]{1,64}){0,199}$"
+          }
+        }
+      ],
       "responseFields": [
         {
           "path": "readiness.destinations[].id",

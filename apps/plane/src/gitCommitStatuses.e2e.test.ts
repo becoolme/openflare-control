@@ -73,6 +73,9 @@ maybe('commit status outbox', () => {
     ...overrides,
   })
 
+  const timestampMs = (value: unknown): number =>
+    value instanceof Date ? value.getTime() : new Date(String(value)).getTime()
+
   it('coalesces an unchanged payload and resets delivery only for a new payload', async () => {
     const status = input()
     await enqueueGitCommitStatus(pool, status)
@@ -117,6 +120,155 @@ maybe('commit status outbox', () => {
     )
     expect(changed.rows[0]).toMatchObject({ status: 'pending', attempts: 0, state: 'success' })
     expect(changed.rows[0].delivered_digest).toBe(afterDelivery.rows[0].delivered_digest)
+  })
+
+  it('restarts the delivery deadline when a new payload replaces a terminal row', async () => {
+    const status = input()
+    await enqueueGitCommitStatus(pool, status)
+    const delivered = await claimNextGitCommitStatusDelivery(pool, 'runner-a')
+    await finishGitCommitStatusDelivery(pool, delivered!.statusId, 'runner-a', {
+      delivered: true,
+    })
+
+    // Simulate a status first delivered more than one deadline ago. The row's
+    // original creation time stays diagnostic evidence; it must not measure
+    // the replacement payload's delivery window.
+    await pool.query(
+      `update plane_git_commit_statuses
+          set created_at = now() - interval '25 hours',
+              delivered_at = now() - interval '25 hours',
+              updated_at = now() - interval '25 hours',
+              pending_since = now() - interval '25 hours'
+        where status_id=$1`,
+      [delivered!.statusId]
+    )
+    const beforeReplacement = await deliveryRow(delivered!.externalId)
+
+    await enqueueGitCommitStatus(pool, {
+      ...status,
+      state: 'success',
+      description: 'deployment succeeded',
+    })
+    const replacement = await deliveryRow(delivered!.externalId)
+    expect(replacement).toMatchObject({ status: 'pending', attempts: 0, state: 'success' })
+    expect(timestampMs(replacement!.created_at)).toBe(timestampMs(beforeReplacement!.created_at))
+    const recent = await pool.query(
+      `select pending_since > now() - interval '1 minute' as recent
+         from plane_git_commit_statuses where status_id=$1`,
+      [delivered!.statusId]
+    )
+    expect(recent.rows[0].recent).toBe(true)
+
+    expect(await sweepGitCommitStatusOutbox(pool)).toEqual({
+      reclaimed: 0,
+      expired: 0,
+      pruned: 0,
+    })
+    expect(
+      (
+        await pool.query('select status from plane_git_commit_statuses where status_id=$1', [
+          delivered!.statusId,
+        ])
+      ).rows[0].status
+    ).toBe('pending')
+  })
+
+  it('does not extend the delivery deadline for an unchanged overdue payload', async () => {
+    const status = input()
+    await enqueueGitCommitStatus(pool, status)
+    await pool.query(
+      `update plane_git_commit_statuses
+          set created_at = now() - interval '25 hours',
+              updated_at = now() - interval '25 hours',
+              pending_since = now() - interval '25 hours'`
+    )
+    const aged = (
+      await pool.query('select created_at, pending_since from plane_git_commit_statuses')
+    ).rows[0]
+
+    await enqueueGitCommitStatus(pool, status)
+    const unchanged = (
+      await pool.query('select created_at, pending_since from plane_git_commit_statuses')
+    ).rows[0]
+    expect(timestampMs(unchanged.pending_since)).toBe(timestampMs(aged.pending_since))
+    expect(timestampMs(unchanged.created_at)).toBe(timestampMs(aged.created_at))
+
+    expect(await sweepGitCommitStatusOutbox(pool)).toEqual({
+      reclaimed: 0,
+      expired: 1,
+      pruned: 0,
+    })
+    expect(
+      (await pool.query('select status, attempts, last_error from plane_git_commit_statuses'))
+        .rows[0]
+    ).toMatchObject({
+      status: 'failed',
+      attempts: 0,
+      last_error: 'expired: not delivered within 24h',
+    })
+  })
+
+  it('expires an overdue payload after retries without extending its deadline', async () => {
+    const status = input()
+    await enqueueGitCommitStatus(pool, status)
+    const initial = (await pool.query('select pending_since from plane_git_commit_statuses'))
+      .rows[0]
+
+    const first = await claimNextGitCommitStatusDelivery(pool, 'runner-a')
+    expect(first?.attempts).toBe(1)
+    await finishGitCommitStatusDelivery(pool, first!.statusId, 'runner-a', {
+      delivered: false,
+      error: 'forge returned HTTP 503',
+      statusCode: 503,
+    })
+    const afterFirst = (
+      await pool.query('select pending_since from plane_git_commit_statuses where status_id=$1', [
+        first!.statusId,
+      ])
+    ).rows[0]
+    expect(timestampMs(afterFirst.pending_since)).toBe(timestampMs(initial.pending_since))
+
+    await pool.query(
+      'update plane_git_commit_statuses set next_attempt_at=now() where status_id=$1',
+      [first!.statusId]
+    )
+    const second = await claimNextGitCommitStatusDelivery(pool, 'runner-a')
+    expect(second?.attempts).toBe(2)
+    await finishGitCommitStatusDelivery(pool, second!.statusId, 'runner-a', {
+      delivered: false,
+      error: 'forge returned HTTP 503',
+      statusCode: 503,
+    })
+    const afterSecond = (
+      await pool.query('select pending_since from plane_git_commit_statuses where status_id=$1', [
+        first!.statusId,
+      ])
+    ).rows[0]
+    expect(timestampMs(afterSecond.pending_since)).toBe(timestampMs(initial.pending_since))
+
+    // Simulate time passing beyond the real deadline. The retries above must
+    // not have moved the window, so the sweeper fails the row even though its
+    // next backoff attempt is still in the future.
+    await pool.query(
+      `update plane_git_commit_statuses
+          set pending_since = now() - interval '24 hours 1 minute'
+        where status_id=$1`,
+      [first!.statusId]
+    )
+    expect(await sweepGitCommitStatusOutbox(pool)).toEqual({
+      reclaimed: 0,
+      expired: 1,
+      pruned: 0,
+    })
+    const expired = (
+      await pool.query(
+        'select status, attempts, last_error from plane_git_commit_statuses where status_id=$1',
+        [first!.statusId]
+      )
+    ).rows[0]
+    expect(expired).toMatchObject({ status: 'failed', attempts: 2 })
+    expect(expired.last_error).toContain('expired: not delivered within 24h')
+    expect(expired.last_error).toContain('forge returned HTTP 503')
   })
 
   it('delivers one app preview pending state and one terminal state per commit', async () => {
@@ -344,6 +496,7 @@ maybe('commit status outbox', () => {
 
   it('reclaims a lapsed send and prunes nothing before the retention window', async () => {
     await enqueueGitCommitStatus(pool, input())
+    const queued = (await pool.query('select pending_since from plane_git_commit_statuses')).rows[0]
     const claimed = await claimNextGitCommitStatusDelivery(pool, 'runner-a')
     expect(claimed).not.toBeNull()
     await pool.query(
@@ -354,8 +507,9 @@ maybe('commit status outbox', () => {
       expired: 0,
       pruned: 0,
     })
-    const row = await pool.query('select status from plane_git_commit_statuses')
+    const row = await pool.query('select status, pending_since from plane_git_commit_statuses')
     expect(row.rows[0].status).toBe('pending')
+    expect(timestampMs(row.rows[0].pending_since)).toBe(timestampMs(queued.pending_since))
   })
 
   it('surfaces delivery state and a count summary for the deployment detail view', async () => {

@@ -1964,6 +1964,11 @@ create index if not exists plane_d1_ops_team_created
 create table if not exists plane_d1_takeovers (
   takeover_id text primary key,
   database_id text not null references plane_d1_databases(database_id) on delete cascade,
+  -- Destination-name reservation snapshot. A rename of the source database is
+  -- refused while a takeover is active and this name keeps competing create,
+  -- rename and takeover requests on the target cell serialized.
+  database_name text not null constraint plane_d1_takeovers_database_name_check
+    check (database_name ~ '^[a-z0-9][a-z0-9-]{0,62}$'),
   team_id text not null,
   source_cell_id text not null,
   target_cell_id text not null,
@@ -1982,10 +1987,65 @@ create table if not exists plane_d1_takeovers (
   updated_at timestamptz not null default now(),
   check (source_cell_id <> target_cell_id)
 );
+-- Existing installations predate the stored destination name. Backfill from
+-- the owning database before enforcing the column; the source catalog row is
+-- still present until a takeover completes.
+alter table plane_d1_takeovers add column if not exists database_name text;
+update plane_d1_takeovers t
+   set database_name = d.name
+  from plane_d1_databases d
+ where d.database_id = t.database_id and t.database_name is null;
+alter table plane_d1_takeovers alter column database_name set not null;
+alter table plane_d1_takeovers drop constraint if exists plane_d1_takeovers_database_name_check;
+alter table plane_d1_takeovers
+  add constraint plane_d1_takeovers_database_name_check
+  check (database_name ~ '^[a-z0-9][a-z0-9-]{0,62}$');
 create unique index if not exists plane_d1_takeovers_caller_key
   on plane_d1_takeovers(database_id, caller_key);
 create unique index if not exists plane_d1_takeovers_one_active
   on plane_d1_takeovers(database_id)
+  where state in ('PENDING','RUNNING');
+-- One active takeover reserves the destination (team, target cell, name).
+-- Pre-fix installations could already hold two active takeovers for one
+-- destination name; keep the earliest reservation and terminalize the rest
+-- (and their undelivered ops) so creating the unique index cannot fail an
+-- upgrade.
+with ranked_takeovers as (
+  select takeover_id, op_id,
+         row_number() over (
+           partition by team_id, target_cell_id, database_name
+           order by created_at, takeover_id
+         ) as rn
+    from plane_d1_takeovers
+   where state in ('PENDING','RUNNING')
+),
+superseded as (
+  select takeover_id, op_id from ranked_takeovers where rn > 1
+)
+update plane_d1_ops o
+   set status='FAILED',
+       error=coalesce(o.error, 'D1_TAKEOVER_NAME_CONFLICT: superseded destination reservation'),
+       finished_at=coalesce(o.finished_at, clock_timestamp())
+  from superseded s
+ where o.id=s.op_id and o.status='PENDING';
+with ranked_takeovers as (
+  select takeover_id,
+         row_number() over (
+           partition by team_id, target_cell_id, database_name
+           order by created_at, takeover_id
+         ) as rn
+    from plane_d1_takeovers
+   where state in ('PENDING','RUNNING')
+)
+update plane_d1_takeovers t
+   set state='FAILED',
+       error_code='D1_TAKEOVER_NAME_CONFLICT',
+       error_message='superseded destination reservation during upgrade',
+       updated_at=now()
+  from ranked_takeovers r
+ where t.takeover_id=r.takeover_id and r.rn > 1;
+create unique index if not exists plane_d1_takeovers_target_name
+  on plane_d1_takeovers(team_id, target_cell_id, database_name)
   where state in ('PENDING','RUNNING');
 create index if not exists plane_d1_takeovers_state
   on plane_d1_takeovers(state, updated_at)
@@ -4992,6 +5052,7 @@ create table if not exists plane_git_commit_statuses (
   attempts integer not null default 0 check (attempts >= 0),
   max_attempts integer not null default 8 check (max_attempts between 1 and 100),
   next_attempt_at timestamptz not null default now(),
+  pending_since timestamptz not null default now(),
   lease_expires_at timestamptz,
   runner_id text check (runner_id is null or length(runner_id) <= 128),
   last_error text check (last_error is null or length(last_error) <= 1000),
@@ -5000,6 +5061,20 @@ create table if not exists plane_git_commit_statuses (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+-- The delivery-deadline start was added after rows already existed. An
+-- unattempted pending row's updated_at is still its enqueue/replacement time;
+-- for every other row created_at is the only conservative evidence that does
+-- not grant a fresh 24-hour window at upgrade. Backfill before enforcing the
+-- same shape a fresh install gets.
+alter table plane_git_commit_statuses add column if not exists pending_since timestamptz;
+update plane_git_commit_statuses
+   set pending_since = case
+     when status = 'pending' and attempts = 0 then updated_at
+     else created_at
+   end
+ where pending_since is null;
+alter table plane_git_commit_statuses alter column pending_since set default now();
+alter table plane_git_commit_statuses alter column pending_since set not null;
 create index if not exists plane_git_commit_statuses_due
   on plane_git_commit_statuses (status, next_attempt_at);
 create index if not exists plane_git_commit_statuses_deployment

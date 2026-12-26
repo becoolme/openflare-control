@@ -49,10 +49,15 @@ function sumBytes(states: readonly State[]): number {
 /**
  * Plan one eviction pass. Never selects an attached or queued entry.
  *
- * Order: TTL-expired oldest-first, unmeasurable idle states, the optional
- * per-owner byte and identity-count ceilings, then global LRU down to the
- * target. If protected state alone exceeds the hard cap, the plan refuses new
- * cache writes instead of deleting it.
+ * Order: TTL-expired oldest-first, corrupt or unmeasurable idle states, the
+ * optional per-owner byte and identity-count ceilings, then global LRU down to
+ * the target. If protected state alone exceeds the hard cap, the plan refuses
+ * new cache writes instead of deleting it.
+ *
+ * The measured size of an unmeasurable state is only a lower bound. When such
+ * a state is retained (normally because it is protected), capacity and target
+ * use cannot be proven from that lower bound, so the plan fails closed until a
+ * later pass measures the state completely or deletes it.
  */
 export function planBuildCacheEviction(input: BuildCacheEvictionInput): BuildCacheEvictionPlan {
   const now = requireNonNegativeSafeInteger(input.now, 'now')
@@ -116,7 +121,12 @@ export function planBuildCacheEviction(input: BuildCacheEvictionInput): BuildCac
   for (const state of expired) evict(state, 'ttl')
 
   const corrupt = states
-    .filter((state) => !state.deleted && !state.protected && state.entry.measurable === false)
+    .filter(
+      (state) =>
+        !state.deleted &&
+        !state.protected &&
+        (state.entry.corrupt === true || state.entry.measurable === false)
+    )
     .sort(olderFirst)
   for (const state of corrupt) evict(state, 'corrupt')
 
@@ -174,7 +184,11 @@ export function planBuildCacheEviction(input: BuildCacheEvictionInput): BuildCac
 
   remainingBytes = sumBytes(states.filter((state) => !state.deleted))
   const protectedBytes = sumBytes(states.filter((state) => state.protected && !state.deleted))
-  const overCapacity = remainingBytes > capBytes
+  const unmeasurableRetainedCount = states.filter(
+    (state) => !state.deleted && state.entry.measurable === false
+  ).length
+  const capacityEstablished = unmeasurableRetainedCount === 0
+  const overCapacity = remainingBytes > capBytes || !capacityEstablished
 
   return {
     evictions,
@@ -182,9 +196,11 @@ export function planBuildCacheEviction(input: BuildCacheEvictionInput): BuildCac
     freedBytes: totalBytes - remainingBytes,
     remainingBytes,
     protectedBytes,
+    unmeasurableRetainedCount,
+    capacityEstablished,
     overCapacity,
-    admitNewWrites: remainingBytes < capBytes,
-    targetMet: remainingBytes <= targetBytes,
+    admitNewWrites: capacityEstablished && remainingBytes < capBytes,
+    targetMet: capacityEstablished && remainingBytes <= targetBytes,
   }
 }
 

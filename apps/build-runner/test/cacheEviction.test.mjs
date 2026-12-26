@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  chmod,
   link,
   lstat,
   stat,
@@ -422,6 +423,243 @@ test('over-capacity state refuses new writes, then admits again after protected 
     const second = await later.run('manual')
     assert.equal(second.admitNewWrites, true)
     assert.equal(await stateExists(cacheRoot, attached), false)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('full and truncated scans refuse writes while protected usage cannot be proven safe', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'of-cache-evict-truncated-protected-'))
+  try {
+    const cacheRoot = join(root, 'cache')
+    const leased = storageId('a')
+    await writeState(cacheRoot, {
+      storageId: leased,
+      lastUsedAt: START - HOUR,
+      lease: { buildId: 'bld_0123456789abcdef01234567', expiresAt: START + HOUR },
+      bytes: BLOCK,
+    })
+    const stateDirectory = join(cacheRoot, 'state', leased)
+    for (let index = 0; index < 9; index += 1) {
+      await writeFile(join(stateDirectory, `extra-${index}`), Buffer.alloc(BLOCK, 2))
+    }
+    const config = { capBytes: 192 * 1024, targetBytes: 128 * 1024 }
+
+    const { manager: fullScan } = manager(cacheRoot, config, { measureMaxEntries: 100 })
+    const full = await fullScan.run('manual')
+    assert.equal(full.plan.capacityEstablished, true)
+    assert.equal(full.overCapacity, true)
+    assert.equal(full.admitNewWrites, false)
+    assert.equal(await stateExists(cacheRoot, leased), true)
+
+    const { manager: truncatedScan } = manager(cacheRoot, config, { measureMaxEntries: 1 })
+    const truncated = await truncatedScan.run('manual')
+    assert.ok(
+      truncated.remainingBytes < config.capBytes,
+      `test setup expected a partial measurement below the cap, got ${truncated.remainingBytes}`
+    )
+    assert.equal(truncated.plan.capacityEstablished, false)
+    assert.equal(truncated.plan.unmeasurableRetainedCount, 1)
+    assert.equal(truncated.plan.overCapacity, true)
+    assert.equal(truncated.plan.targetMet, false)
+    assert.equal(truncated.admitNewWrites, false)
+    assert.equal(truncatedScan.admitNewWrites(), false)
+    assert.equal(await stateExists(cacheRoot, leased), true)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('write admission recovers when a later complete scan shows headroom', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'of-cache-evict-scan-recovers-'))
+  try {
+    const cacheRoot = join(root, 'cache')
+    const leased = storageId('a')
+    await writeState(cacheRoot, {
+      storageId: leased,
+      lastUsedAt: START - HOUR,
+      lease: { buildId: 'bld_0123456789abcdef01234567', expiresAt: START + HOUR },
+      bytes: BLOCK,
+    })
+    const stateDirectory = join(cacheRoot, 'state', leased)
+    for (let index = 0; index < 3; index += 1) {
+      await writeFile(join(stateDirectory, `temporary-${index}`), Buffer.alloc(BLOCK, 3))
+    }
+
+    const config = { capBytes: 256 * 1024, targetBytes: 128 * 1024 }
+    const { manager: eviction } = manager(cacheRoot, config, { measureMaxEntries: 2 })
+    const truncated = await eviction.run('manual')
+    assert.equal(truncated.plan.capacityEstablished, false)
+    assert.equal(truncated.admitNewWrites, false)
+    assert.equal(eviction.admitNewWrites(), false)
+
+    for (let index = 0; index < 3; index += 1) {
+      await rm(join(stateDirectory, `temporary-${index}`), { force: true })
+    }
+    const complete = await eviction.run('manual')
+    assert.equal(complete.plan.capacityEstablished, true)
+    assert.equal(complete.overCapacity, false)
+    assert.equal(complete.admitNewWrites, true)
+    assert.equal(eviction.admitNewWrites(), true)
+    assert.equal(await stateExists(cacheRoot, leased), true)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('an unreadable leased scan refuses writes and preserves the state', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'of-cache-evict-unreadable-protected-'))
+  try {
+    const cacheRoot = join(root, 'cache')
+    const leased = storageId('a')
+    await writeState(cacheRoot, {
+      storageId: leased,
+      lastUsedAt: START - HOUR,
+      lease: { buildId: 'bld_0123456789abcdef01234567', expiresAt: START + HOUR },
+      bytes: BLOCK,
+    })
+    const stateDirectory = join(cacheRoot, 'state', leased)
+    await chmod(stateDirectory, 0o000)
+    try {
+      const { manager: eviction } = manager(cacheRoot, {
+        capBytes: 256 * 1024,
+        targetBytes: 128 * 1024,
+      })
+      const result = await eviction.run('manual')
+      assert.equal(result.plan.evictions.length, 0)
+      assert.equal(result.plan.capacityEstablished, false)
+      assert.equal(result.plan.unmeasurableRetainedCount, 1)
+      assert.equal(result.plan.overCapacity, true)
+      assert.equal(result.plan.targetMet, false)
+      assert.equal(result.admitNewWrites, false)
+      assert.equal(eviction.admitNewWrites(), false)
+      assert.equal(await stateExists(cacheRoot, leased), true)
+    } finally {
+      await chmod(stateDirectory, 0o700).catch(() => {})
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a scan failure closes admission until a complete scan succeeds', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'of-cache-evict-scan-error-'))
+  try {
+    const cacheRoot = join(root, 'cache')
+    const idle = storageId('a')
+    await writeState(cacheRoot, { storageId: idle })
+    const { manager: eviction } = manager(cacheRoot)
+    assert.equal(eviction.admitNewWrites(), false)
+
+    const established = await eviction.run('manual')
+    assert.equal(established.capacityEstablished, true)
+    assert.equal(established.admitNewWrites, true)
+    assert.equal(eviction.admitNewWrites(), true)
+
+    const stateRoot = join(cacheRoot, 'state')
+    await chmod(stateRoot, 0o400)
+    try {
+      await assert.rejects(() => eviction.run('manual'))
+    } finally {
+      await chmod(stateRoot, 0o700).catch(() => {})
+    }
+    assert.equal(eviction.admitNewWrites(), false)
+    assert.equal(await stateExists(cacheRoot, idle), true)
+
+    const recovered = await eviction.run('manual')
+    assert.equal(recovered.capacityEstablished, true)
+    assert.equal(recovered.admitNewWrites, true)
+    assert.equal(eviction.admitNewWrites(), true)
+    assert.equal(await stateExists(cacheRoot, idle), true)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('an unsuccessful deletion of unmeasurable idle state keeps writes disabled', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'of-cache-evict-unmeasurable-delete-'))
+  try {
+    const cacheRoot = join(root, 'cache')
+    const idle = storageId('a')
+    await writeState(cacheRoot, { storageId: idle, bytes: BLOCK })
+    const stateDirectory = join(cacheRoot, 'state', idle)
+    for (let index = 0; index < 3; index += 1) {
+      await writeFile(join(stateDirectory, `extra-${index}`), Buffer.alloc(BLOCK, 4))
+    }
+
+    let failDeletion = true
+    const slots = {
+      protectedStorageIds: () => [],
+      isStorageAttached: () => false,
+      /**
+       * @param {string} _storageId
+       * @param {() => Promise<{ deleted: boolean, reason?: string }>} task
+       */
+      withStorageLock: async (_storageId, task) => {
+        if (!failDeletion) return task()
+        const stateRoot = join(cacheRoot, 'state')
+        await chmod(stateRoot, 0o555)
+        try {
+          return await task()
+        } finally {
+          await chmod(stateRoot, 0o700)
+        }
+      },
+    }
+    const { manager: eviction } = manager(
+      cacheRoot,
+      { capBytes: 256 * 1024, targetBytes: 128 * 1024 },
+      { slots, measureMaxEntries: 1 }
+    )
+
+    const failed = await eviction.run('manual')
+    assert.deepEqual(
+      failed.plan.evictions.map((entry) => [entry.storageId, entry.reason]),
+      [[idle, 'corrupt']]
+    )
+    assert.equal(failed.deleted, 0)
+    assert.equal(failed.failed, 1)
+    assert.equal(failed.capacityEstablished, false)
+    assert.equal(failed.unmeasurableRetainedCount, 1)
+    assert.equal(failed.admitNewWrites, false)
+    assert.equal(eviction.admitNewWrites(), false)
+    assert.equal(await stateExists(cacheRoot, idle), true)
+
+    failDeletion = false
+    const removed = await eviction.run('manual')
+    assert.equal(removed.deleted, 1)
+    assert.equal(removed.capacityEstablished, true)
+    assert.equal(removed.unmeasurableRetainedCount, 0)
+    assert.equal(removed.admitNewWrites, true)
+    assert.equal(eviction.admitNewWrites(), true)
+    assert.equal(await stateExists(cacheRoot, idle), false)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a complete scan of protected corrupt state still establishes capacity', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'of-cache-evict-corrupt-measured-'))
+  try {
+    const cacheRoot = join(root, 'cache')
+    const attached = storageId('a')
+    await writeState(cacheRoot, { storageId: attached, metadata: false })
+    const slots = {
+      protectedStorageIds: () => [attached],
+      isStorageAttached: () => true,
+    }
+    const { manager: eviction } = manager(
+      cacheRoot,
+      { capBytes: 256 * 1024, targetBytes: 128 * 1024 },
+      { slots }
+    )
+
+    const result = await eviction.run('manual')
+    assert.equal(result.plan.evictions.length, 0)
+    assert.equal(result.plan.capacityEstablished, true)
+    assert.equal(result.plan.unmeasurableRetainedCount, 0)
+    assert.equal(result.admitNewWrites, true)
+    assert.equal(await stateExists(cacheRoot, attached), true)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
