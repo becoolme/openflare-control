@@ -682,8 +682,11 @@ extension restores the previous overrides.
 
 `POST /api/internal/extensions/heartbeat` accepts `{status, statusReason?}`
 where status is `healthy`, `degraded`, `unhealthy` or `offline`, and updates
-`lastSeenAt`. Inventory reads derive `offline` when no heartbeat or
-registration arrived for 90 seconds, regardless of the last stored status.
+`lastSeenAt` and `lastHeartbeatAt`. Registration refreshes `lastSeenAt` while
+keeping health status, status reason and `lastHeartbeatAt`, so an upgrade wait
+requires a healthy heartbeat newer than the stopped container's last seen
+time. Inventory reads derive `offline` when no heartbeat or registration
+arrived for 90 seconds, regardless of the last stored status.
 Registration, deregistration and credential create/revoke are audited as
 `extension.register`, `extension.deregister`, `extension.credential.create`
 and `extension.credential.revoke`; audited requests made with an extension

@@ -176,6 +176,9 @@ export interface OfExtensionV1 {
   readonly statusReason: string | null
   readonly registeredAt: string
   readonly lastSeenAt: string | null
+  /** Newest heartbeat report; null until the extension reports health.
+   *  Registration refreshes `lastSeenAt` but does not advance this. */
+  readonly lastHeartbeatAt: string | null
 }
 
 /** `data` of a successful register call. */

@@ -18,9 +18,11 @@ export const Extension = named(
     statusReason: z.string().nullable(),
     registeredAt: timestamp,
     lastSeenAt: timestamp,
+    lastHeartbeatAt: timestamp,
   }),
   'Registered out-of-process plane extension metadata and derived health. ' +
-    '`status` becomes `offline` in reads when no heartbeat arrived for 90 seconds.'
+    '`status` becomes `offline` in reads when no heartbeat arrived for 90 seconds; ' +
+    '`lastHeartbeatAt` is null until the first heartbeat and does not advance on registration.'
 )
 
 export const ExtensionNav = named(

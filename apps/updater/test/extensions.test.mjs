@@ -114,12 +114,13 @@ function fakePlaneAdmin({
 } = {}) {
   const state = { created: [], revoked: [], sweeps: [], deregistered: [], listCalls: 0 }
   // Every read is one plane tick later, so a container that is "running"
-  // keeps moving lastSeenAt forward like a heartbeating extension would.
+  // keeps moving lastSeenAt and lastHeartbeatAt forward like a heartbeating
+  // extension would.
   const snapshot = () => {
     state.listCalls += 1
     if (listError) throw listError
     const seen = new Date(Date.UTC(2026, 0, 1) + state.listCalls * 1000).toISOString()
-    return extensions.map((entry) => ({ lastSeenAt: seen, ...entry }))
+    return extensions.map((entry) => ({ lastSeenAt: seen, lastHeartbeatAt: seen, ...entry }))
   }
   return {
     state,
@@ -723,6 +724,66 @@ test('upgrade replaces the digest, keeps config and env, and restores the old ov
   }
 })
 
+test('upgrade rolls back when re-registration is healthy but has no fresh heartbeat', async () => {
+  const deployment = await makeDeployment()
+  try {
+    const install = await makeJob(deployment.stateDir, 'sample')
+    const installFake = fakeExec({ repoDir: deployment.repoDir })
+    const installPlane = fakePlaneAdmin({
+      extensions: [{ id: 'sample', status: 'healthy', version: '0.1.0' }],
+    })
+    await performExtensionInstall(install.job, install.store, {
+      ...optionsFor(
+        deployment,
+        { id: 'sample', image: IMAGE_A, scopes: ['kv:read'], env: {} },
+        {
+          execTextImpl: installFake.execTextImpl,
+          planeAdmin: installPlane.admin,
+          registrationTimeoutMs: 100,
+          pollIntervalMs: 1,
+        }
+      ),
+    })
+    assert.equal((await install.store.get(install.job.id)).status, 'SUCCEEDED')
+    const overridePath = join(deployment.configRoot, 'extensions', 'sample', 'extension.yml')
+    const previousOverride = await readFile(overridePath, 'utf8')
+
+    const upgrade = await makeJob(deployment.stateDir, 'sample')
+    upgrade.job.kind = 'extension.upgrade'
+    await upgrade.store.save(upgrade.job)
+    const stalePlane = fakePlaneAdmin({
+      extensions: [
+        {
+          id: 'sample',
+          status: 'healthy',
+          version: '2.0.0',
+          lastHeartbeatAt: '2025-12-31T00:00:00.000Z',
+        },
+      ],
+    })
+    await performExtensionUpgrade(upgrade.job, upgrade.store, {
+      ...optionsFor(
+        deployment,
+        { id: 'sample', image: IMAGE_B },
+        {
+          execTextImpl: fakeExec({ repoDir: deployment.repoDir }).execTextImpl,
+          planeAdmin: stalePlane.admin,
+          registrationTimeoutMs: 15,
+          pollIntervalMs: 1,
+        }
+      ),
+    })
+    const failedJob = await upgrade.store.get(upgrade.job.id)
+    assert.equal(failedJob.status, 'FAILED')
+    assert.match(failedJob.error, /did not register healthy/)
+    assert.match(failedJob.error, /without a fresh healthy heartbeat/)
+    assert.equal(await readFile(overridePath, 'utf8'), previousOverride)
+    assert.equal(stalePlane.state.revoked.length, 0)
+  } finally {
+    await rm(deployment.root, { recursive: true, force: true })
+  }
+})
+
 test('remove stops the service, deregisters the extension, keeps config unless purged', async () => {
   const deployment = await makeDeployment()
   try {
@@ -1081,9 +1142,23 @@ test('registration wait ignores an old healthy row during upgrade and reports ti
     async listExtensions() {
       calls += 1
       if (calls === 1) {
-        return [{ id: 'sample', status: 'healthy', lastSeenAt: '2025-12-31T23:59:00.000Z' }]
+        return [
+          {
+            id: 'sample',
+            status: 'healthy',
+            lastSeenAt: '2025-12-31T23:59:00.000Z',
+            lastHeartbeatAt: '2025-12-31T23:59:00.000Z',
+          },
+        ]
       }
-      return [{ id: 'sample', status: 'healthy', lastSeenAt: '2026-01-01T00:00:01.000Z' }]
+      return [
+        {
+          id: 'sample',
+          status: 'healthy',
+          lastSeenAt: '2026-01-01T00:00:01.000Z',
+          lastHeartbeatAt: '2026-01-01T00:00:01.000Z',
+        },
+      ]
     },
   }
   const entry = await waitForExtensionRegistration({
@@ -1112,4 +1187,122 @@ test('registration wait ignores an old healthy row during upgrade and reports ti
     }),
     /not registered/
   )
+})
+
+test('registration wait requires a fresh healthy heartbeat after the upgrade floor', async () => {
+  const since = '2026-01-01T00:00:00.000Z'
+  const snapshots = [
+    // Re-registration alone advances lastSeenAt and keeps the old healthy
+    // status, but its heartbeat timestamp is still from before the stop.
+    [
+      {
+        id: 'sample',
+        status: 'healthy',
+        version: '2.0.0',
+        lastSeenAt: '2026-01-01T00:00:00.025Z',
+        lastHeartbeatAt: '2025-12-31T23:59:59.000Z',
+      },
+    ],
+    // A healthy row with no heartbeat timestamp yet is not fresh evidence.
+    [
+      {
+        id: 'sample',
+        status: 'healthy',
+        version: '2.0.0',
+        lastSeenAt: '2026-01-01T00:00:00.030Z',
+        lastHeartbeatAt: null,
+      },
+    ],
+    // A fresh report is evidence, but degraded health must keep the wait open.
+    [
+      {
+        id: 'sample',
+        status: 'degraded',
+        statusReason: 'warming up',
+        version: '2.0.0',
+        lastSeenAt: '2026-01-01T00:00:00.035Z',
+        lastHeartbeatAt: '2026-01-01T00:00:00.035Z',
+      },
+    ],
+    // The first fresh healthy heartbeat after the floor is accepted.
+    [
+      {
+        id: 'sample',
+        status: 'healthy',
+        version: '2.0.0',
+        lastSeenAt: '2026-01-01T00:00:00.040Z',
+        lastHeartbeatAt: '2026-01-01T00:00:00.040Z',
+      },
+    ],
+  ]
+  let calls = 0
+  const entry = await waitForExtensionRegistration({
+    planeAdmin: {
+      async listExtensions() {
+        const snapshot = snapshots[Math.min(calls, snapshots.length - 1)]
+        calls += 1
+        return snapshot
+      },
+    },
+    id: 'sample',
+    since,
+    timeoutMs: 1000,
+    pollIntervalMs: 1,
+    sleepImpl: async () => {},
+    now: () => Date.now(),
+  })
+  assert.equal(entry.version, '2.0.0')
+  assert.equal(entry.lastHeartbeatAt, '2026-01-01T00:00:00.040Z')
+  assert.equal(calls, 4)
+
+  await assert.rejects(
+    waitForExtensionRegistration({
+      planeAdmin: {
+        async listExtensions() {
+          return [
+            {
+              id: 'sample',
+              status: 'healthy',
+              lastSeenAt: '2026-01-01T00:00:00.050Z',
+              lastHeartbeatAt: '2025-12-31T23:59:59.000Z',
+            },
+          ]
+        },
+      },
+      id: 'sample',
+      since,
+      timeoutMs: 0,
+      pollIntervalMs: 1,
+      sleepImpl: async () => {},
+    }),
+    /did not register healthy within 0ms: last status healthy without a fresh healthy heartbeat/
+  )
+})
+
+test('registration wait falls back to lastSeenAt on a plane without lastHeartbeatAt', async () => {
+  const since = '2026-01-01T00:00:00.000Z'
+  // An older plane omits the field entirely: a row seen after the floor is
+  // accepted, one seen before it is not.
+  const snapshots = [
+    [{ id: 'sample', status: 'healthy', lastSeenAt: '2025-12-31T23:59:59.000Z' }],
+    [{ id: 'sample', status: 'healthy', version: '2.0.0', lastSeenAt: '2026-01-01T00:00:00.010Z' }],
+  ]
+  let calls = 0
+  const entry = await waitForExtensionRegistration({
+    planeAdmin: {
+      async listExtensions() {
+        const snapshot = snapshots[Math.min(calls, snapshots.length - 1)]
+        calls += 1
+        return snapshot
+      },
+    },
+    id: 'sample',
+    since,
+    timeoutMs: 1000,
+    pollIntervalMs: 1,
+    sleepImpl: async () => {},
+    now: () => Date.now(),
+  })
+  assert.equal(entry.version, '2.0.0')
+  assert.equal(calls, 2)
 })

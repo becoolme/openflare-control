@@ -202,6 +202,7 @@ const mapExtension = (
   statusReason: row.status_reason,
   registeredAt: row.registered_at,
   lastSeenAt: row.last_seen_at,
+  lastHeartbeatAt: row.last_heartbeat_at,
 })
 
 /** Revoked credentials are kept for audit, so one extension's history grows;
@@ -308,6 +309,9 @@ export function registerExtensions(app: Hono, deps: AdminDeps): void {
       if ((valid.rowCount ?? 0) === 0) {
         throw new OfControlError(401, 'Invalid extension credential')
       }
+      // Registration refreshes liveness but deliberately leaves last_heartbeat_at
+      // untouched: a re-registration with a preserved healthy status is not new
+      // health evidence for the updater's post-stop wait.
       const result = await db.query(
         `insert into plane_extensions
            (id, display_name, version, extension_api_version, identity_key_id, manifest, status, status_reason, last_seen_at)
@@ -356,7 +360,7 @@ export function registerExtensions(app: Hono, deps: AdminDeps): void {
     if (!extensionId) throw new OfControlError(401, 'Invalid extension credential')
     const result = await deps.pool.query(
       `update plane_extensions
-          set status=$2, status_reason=$3, identity_key_id=$4, last_seen_at=now()
+          set status=$2, status_reason=$3, identity_key_id=$4, last_seen_at=now(), last_heartbeat_at=now()
         where id=$1
         returning *, false as offline`,
       [extensionId, body.status, body.statusReason ?? null, c.get('apiKey')?.id ?? null]

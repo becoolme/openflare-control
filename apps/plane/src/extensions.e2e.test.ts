@@ -15,6 +15,8 @@ import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
+// @ts-expect-error the updater ships typed-via-JSDoc .mjs modules without .d.ts
+import { planeLastSeen, waitForExtensionRegistration } from '../../updater/lib/extensionPlane.mjs'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -181,6 +183,7 @@ maybe('extensions e2e', () => {
     expect(registered.body.data.extensionApi).toBe(1)
     expect(registered.body.data.extension.status).toBe('offline')
     expect(registered.body.data.extension.identityKeyId).toBe(credential.id)
+    expect(registered.body.data.extension.lastHeartbeatAt).toBeNull()
 
     const repeated = await call(
       'POST',
@@ -194,6 +197,7 @@ maybe('extensions e2e', () => {
     expect(repeated.body.data.extension.registeredAt).toBe(
       registered.body.data.extension.registeredAt
     )
+    expect(repeated.body.data.extension.lastHeartbeatAt).toBeNull()
 
     const mismatch = await call(
       'POST',
@@ -223,6 +227,7 @@ maybe('extensions e2e', () => {
     )
     expect(heartbeat.status).toBe(200)
     expect(heartbeat.body.data.extension.status).toBe('healthy')
+    expect(Date.parse(heartbeat.body.data.extension.lastHeartbeatAt)).not.toBeNaN()
 
     const heartbeatAuditCount = async () => {
       const result = await pool.query(
@@ -358,6 +363,95 @@ maybe('extensions e2e', () => {
     expect(
       rows.some((entry) => entry.action === 'extension.create' || entry.action === 'extension.set')
     ).toBe(false)
+  })
+
+  it('requires a fresh healthy heartbeat before the updater accepts an upgraded registration', async () => {
+    const inventory = async () => {
+      const listed = await call('GET', '/api/v1/system/extensions')
+      expect(listed.status, listed.body?.error?.message).toBe(200)
+      return listed.body.data.extensions as any[]
+    }
+    const planeAdmin = {
+      async listExtensions() {
+        return inventory()
+      },
+      async getExtension({ id }: { id: string }) {
+        return (await inventory()).find((entry) => entry.id === id) ?? null
+      },
+    }
+    for (const version of ['1.0.0', '2.0.0']) {
+      const extensionId = `ext-${randomBytes(4).toString('hex')}`
+      const credential = await createCredential(extensionId, ['workers:read'])
+      const auth = extensionAuth(credential.token)
+      expect(
+        (await call('POST', '/api/internal/extensions/register', registration(extensionId), auth))
+          .status
+      ).toBe(200)
+      const oldHealthy = await call(
+        'POST',
+        '/api/internal/extensions/heartbeat',
+        { status: 'healthy', statusReason: null },
+        auth
+      )
+      expect(oldHealthy.status).toBe(200)
+      // The old container stops without a final offline report.
+      const since = await planeLastSeen(planeAdmin, extensionId)
+      expect(since).toEqual(expect.any(String))
+      expect(Date.parse(since!)).toBe(Date.parse(oldHealthy.body.data.extension.lastSeenAt))
+      const waitOptions = () => ({
+        planeAdmin,
+        id: extensionId,
+        since,
+        timeoutMs: 0,
+        pollIntervalMs: 1,
+        sleepImpl: async () => {},
+        now: () => Date.now(),
+      })
+      await expect(waitForExtensionRegistration(waitOptions())).rejects.toThrow(
+        /did not register healthy/
+      )
+
+      // Re-registration alone keeps the old healthy status while refreshing
+      // lastSeenAt, even when the replacement advertises the same version.
+      await new Promise((resolve) => setTimeout(resolve, 25))
+      const reregistered = await call(
+        'POST',
+        '/api/internal/extensions/register',
+        registration(extensionId, { version }),
+        auth
+      )
+      expect(reregistered.status).toBe(200)
+      expect(reregistered.body.data.extension).toMatchObject({ status: 'healthy', version })
+      expect(Date.parse(reregistered.body.data.extension.lastHeartbeatAt)).toBe(Date.parse(since!))
+      expect(Date.parse(reregistered.body.data.extension.lastSeenAt)).toBeGreaterThan(
+        Date.parse(since!)
+      )
+      await expect(waitForExtensionRegistration(waitOptions())).rejects.toThrow(
+        /did not register healthy/
+      )
+
+      const degraded = await call(
+        'POST',
+        '/api/internal/extensions/heartbeat',
+        { status: 'degraded', statusReason: 'warming up' },
+        auth
+      )
+      expect(degraded.status).toBe(200)
+      await expect(waitForExtensionRegistration(waitOptions())).rejects.toThrow(
+        /did not register healthy/
+      )
+
+      const healthy = await call(
+        'POST',
+        '/api/internal/extensions/heartbeat',
+        { status: 'healthy', statusReason: null },
+        auth
+      )
+      expect(healthy.status).toBe(200)
+      const accepted = await waitForExtensionRegistration(waitOptions())
+      expect(accepted).toMatchObject({ id: extensionId, status: 'healthy', version })
+      await call('DELETE', `/api/v1/system/extensions/${extensionId}`)
+    }
   })
 
   it('revokes the credentials of an extension that never registered', async () => {

@@ -9039,7 +9039,7 @@
             "apps/plane/src/extensions.e2e.test.ts",
             "apps/plane/src/extensionApiContract.e2e.test.ts"
           ],
-          "description": "Extension credential-bound idempotent registration. Strict v1 manifest validation rejects unknown keys and collisions with core feature ids; unsupported extensionApi majors return 409 with the supported range."
+          "description": "Extension credential-bound idempotent registration. Strict v1 manifest validation rejects unknown keys and collisions with core feature ids; unsupported extensionApi majors return 409 with the supported range. Re-registration keeps registeredAt, health status, statusReason and lastHeartbeatAt while refreshing lastSeenAt."
         },
         {
           "id": "extensions.heartbeat",
@@ -9055,7 +9055,7 @@
             "apps/plane/src/extensions.e2e.test.ts",
             "apps/plane/src/extensionApiContract.e2e.test.ts"
           ],
-          "description": "Extension health heartbeat. Updates status, statusReason and lastSeenAt for the credential-bound extension."
+          "description": "Extension health heartbeat. Updates status, statusReason, lastSeenAt and lastHeartbeatAt for the credential-bound extension."
         },
         {
           "id": "extensions.list",
@@ -9255,6 +9255,7 @@
             "extension.extensionApi",
             "extension.id",
             "extension.identityKeyId",
+            "extension.lastHeartbeatAt",
             "extension.lastSeenAt",
             "extension.manifest.features[].consoleRoutes[]",
             "extension.manifest.features[].description",
@@ -9291,6 +9292,7 @@
             "extension.extensionApi",
             "extension.id",
             "extension.identityKeyId",
+            "extension.lastHeartbeatAt",
             "extension.lastSeenAt",
             "extension.manifest.features[].consoleRoutes[]",
             "extension.manifest.features[].description",
@@ -9325,6 +9327,7 @@
             "extensions[].extensionApi",
             "extensions[].id",
             "extensions[].identityKeyId",
+            "extensions[].lastHeartbeatAt",
             "extensions[].lastSeenAt",
             "extensions[].manifest.features[].consoleRoutes[]",
             "extensions[].manifest.features[].description",
@@ -23618,7 +23621,7 @@
         "apps/plane/src/extensions.e2e.test.ts",
         "apps/plane/src/extensionApiContract.e2e.test.ts"
       ],
-      "description": "Extension credential-bound idempotent registration. Strict v1 manifest validation rejects unknown keys and collisions with core feature ids; unsupported extensionApi majors return 409 with the supported range."
+      "description": "Extension credential-bound idempotent registration. Strict v1 manifest validation rejects unknown keys and collisions with core feature ids; unsupported extensionApi majors return 409 with the supported range. Re-registration keeps registeredAt, health status, statusReason and lastHeartbeatAt while refreshing lastSeenAt."
     },
     {
       "id": "extensions.heartbeat",
@@ -23634,7 +23637,7 @@
         "apps/plane/src/extensions.e2e.test.ts",
         "apps/plane/src/extensionApiContract.e2e.test.ts"
       ],
-      "description": "Extension health heartbeat. Updates status, statusReason and lastSeenAt for the credential-bound extension."
+      "description": "Extension health heartbeat. Updates status, statusReason, lastSeenAt and lastHeartbeatAt for the credential-bound extension."
     },
     {
       "id": "extensions.list",

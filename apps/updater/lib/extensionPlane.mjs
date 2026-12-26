@@ -221,16 +221,25 @@ export function createPlaneExtensionAdmin({ request }) {
   return admin
 }
 
-/** A registration is fresh when the plane saw the extension after `since`,
- *  the plane's own `lastSeenAt` read once the previous container had stopped.
- *  Both timestamps come from the plane's clock; `registeredAt` is not used
- *  because the plane keeps it across re-registrations. */
-function registrationFresh(entry, since) {
+/** A healthy report is fresh when the plane recorded a heartbeat after
+ *  `since`, the plane's own `lastSeenAt` read once the previous container had
+ *  stopped. Registration also refreshes `lastSeenAt` while preserving the
+ *  previous status, so only `lastHeartbeatAt` proves the replacement itself
+ *  reported health. All timestamps come from the plane's clock;
+ *  `registeredAt` and `version` are not used because the plane keeps both
+ *  across re-registrations. */
+function healthyReportFresh(entry, since) {
   if (!since) return true
-  const seen = Date.parse(String(entry?.lastSeenAt ?? ''))
   const floor = Date.parse(since)
   if (!Number.isFinite(floor)) return true
-  return Number.isFinite(seen) && seen > floor
+  // A plane older than this updater (for example after a rolled-back release,
+  // which keeps the newer updater sidecar) does not report `lastHeartbeatAt`
+  // at all; fall back to its `lastSeenAt` rather than failing every upgrade.
+  // An explicit null still means "no heartbeat yet" and is never fresh.
+  const field =
+    entry && Object.hasOwn(entry, 'lastHeartbeatAt') ? entry.lastHeartbeatAt : entry?.lastSeenAt
+  const reported = Date.parse(String(field ?? ''))
+  return Number.isFinite(reported) && reported > floor
 }
 
 /** The plane's `lastSeenAt` for `id`, or null when it has never registered. */
@@ -240,10 +249,11 @@ export async function planeLastSeen(planeAdmin, id) {
   return typeof value === 'string' && value.length > 0 ? value : null
 }
 
-/** Wait for the extension to show up healthy. Pass `since`, the plane's
+/** Wait for the extension to report healthy. Pass `since`, the plane's
  *  `lastSeenAt` for this id read after the previous container stopped (see
- *  planeLastSeen), so an old registration cannot satisfy the wait before the
- *  new container has talked to the plane. */
+ *  planeLastSeen), so an old registration or a re-registration with no fresh
+ *  health report cannot satisfy the wait before the new container has
+ *  heartbeated to the plane. */
 export async function waitForExtensionRegistration({
   planeAdmin,
   id,
@@ -272,17 +282,21 @@ export async function waitForExtensionRegistration({
     const entry = extensions.find((candidate) => candidate?.id === id)
     if (entry) {
       const status = String(entry.status ?? '').toLowerCase()
-      if (status === 'healthy' && registrationFresh(entry, since)) return entry
+      const fresh = healthyReportFresh(entry, since)
+      if (status === 'healthy' && fresh) return entry
       last = {
         status: status || 'unknown',
         reason: entry.statusReason ?? null,
+        staleHealthy: status === 'healthy' && !fresh,
       }
     } else {
       last = null
     }
     if (now() >= deadline) {
       const detail = last
-        ? `last status ${last.status}${last.reason ? ` (${last.reason})` : ''}`
+        ? `last status ${last.status}${last.reason ? ` (${last.reason})` : ''}${
+            last.staleHealthy ? ' without a fresh healthy heartbeat' : ''
+          }`
         : 'the extension is not registered'
       throw new ExtensionPlaneError(
         `extension ${id} did not register healthy within ${timeoutMs}ms: ${detail}`
