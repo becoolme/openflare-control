@@ -9,6 +9,13 @@ import { useI18n } from '~/composables/useI18n'
 import { useDirtyGuard } from '~/composables/useDirtyGuard'
 import { sameVersionValue } from '~/utils/versionDiff'
 import type { MetricAlert } from '~/composables/useConsoleApi'
+import {
+  alertRecipients,
+  presetsForScope,
+  type AlertRulePreset,
+  type ChannelLists,
+  type RecipientChannel,
+} from '~/utils/alertRules'
 
 definePageMeta({
   nav: 'Alerts',
@@ -77,8 +84,59 @@ const alerts = computed(() =>
 const firingCount = computed(() => allAlerts.value.filter((a) => a.state === 'firing').length)
 const refreshing = computed(() => rulesPending.value || alertsPending.value)
 async function refresh() {
-  await Promise.all([refreshRules(), refreshAlerts()])
+  await Promise.all([refreshRules(), refreshAlerts(), loadChannels(true)])
 }
+
+/* ---------- who each rule notifies ---------- */
+// Channel lists per scope, read to show which channels receive each rule's
+// event. undefined = loading, null = unreadable (a member cannot list the
+// platform-wide channels, say), so an empty answer is only trusted when every
+// list it depends on was read.
+const channelLists = ref<ChannelLists>({ global: undefined, teams: {} })
+const readChannels = (path: string) =>
+  consoleApi<RecipientChannel[]>(path).then(
+    (list) => (Array.isArray(list) ? list : null),
+    () => null
+  )
+// Scopes already requested ('' = platform-wide); a forced reload starts a new
+// generation so a slower answer from before it cannot land on top.
+const requested = new Set<string>()
+let channelGeneration = 0
+async function loadChannels(force = false) {
+  if (force) {
+    channelGeneration++
+    requested.clear()
+    channelLists.value = { global: undefined, teams: {} }
+  }
+  const generation = channelGeneration
+  const teamIds = rules.value.map((r) => r.teamId).filter((id): id is string => !!id)
+  const keys = [...new Set(['', ...teamIds])].filter((key) => !requested.has(key))
+  if (!keys.length) return
+  for (const key of keys) requested.add(key)
+  const lists = await Promise.all(
+    keys.map((key) =>
+      readChannels(
+        key
+          ? `/api/v1/teams/${encodeURIComponent(key)}/notifications/channels`
+          : '/api/v1/notifications/channels'
+      )
+    )
+  )
+  if (generation !== channelGeneration) return
+  const next: ChannelLists = {
+    global: channelLists.value.global,
+    teams: { ...channelLists.value.teams },
+  }
+  keys.forEach((key, i) => {
+    if (key) next.teams[key] = lists[i]
+    else next.global = lists[i]
+  })
+  channelLists.value = next
+}
+onMounted(() => void loadChannels())
+watch(rules, () => void loadChannels())
+const ruleRecipients = (rule: AlertRule) =>
+  alertRecipients('alert.firing', rule.teamId, channelLists.value)
 
 const teamName = (id: string | null) =>
   id === null ? t('alerts.platform') : (teams.value.find((t) => t.teamId === id)?.name || id)
@@ -130,6 +188,27 @@ watch(teams, (t) => {
 })
 
 const teamBuckets = ['container', 'tenant']
+const presets = computed(() => presetsForScope(!!draft.value.scope))
+// The label of the preset last applied: a name it filled in is replaced by
+// the next preset, while a name the operator typed is kept.
+const presetName = ref('')
+function applyPreset(preset: AlertRulePreset) {
+  const label = t(preset.labelKey)
+  const name = draft.value.name.trim()
+  draft.value = {
+    ...draft.value,
+    name: !name || name === presetName.value ? label : draft.value.name,
+    bucket: preset.bucket,
+    metric: preset.metric,
+    denominatorMetric: preset.denominatorMetric,
+    comparison: preset.comparison,
+    threshold: preset.threshold,
+    forMinutes: preset.forMinutes,
+    groupBy: preset.groupBy,
+    rate: preset.rate,
+  }
+  presetName.value = label
+}
 const platformBuckets = ['host', 'cell', 'container', 'worker', 'tenant', 'resource']
 watch(
   () => draft.value.scope,
@@ -206,6 +285,7 @@ async function focusForm() {
 
 async function openForm() {
   editingRule.value = null
+  presetName.value = ''
   draft.value = defaults()
   draftBaseline.value = JSON.parse(JSON.stringify(draft.value)) as typeof draft.value
   scopeIsDefault.value = true
@@ -467,6 +547,16 @@ const matchText = (rule: AlertRule) =>
         <p v-if="editingRule" class="csf-hint span-all">
           {{ t('alerts.lockedHint') }}
         </p>
+        <div v-else class="presets span-all" role="group" :aria-label="t('alerts.presets')" data-test="alert-presets">
+          <span class="muted sm">{{ t('alerts.presets') }}</span>
+          <UiButton
+            v-for="p in presets"
+            :key="p.id"
+            size="sm"
+            :data-preset="p.id"
+            @click="applyPreset(p)"
+          >{{ t(p.labelKey) }}</UiButton>
+        </div>
         <label class="control-field">{{ t('common.name') }}
           <input
             v-model="draft.name"
@@ -634,7 +724,13 @@ const matchText = (rule: AlertRule) =>
             <td colspan="6" class="muted" style="padding: 18px">{{ t('alerts.emptyRules') }}</td>
           </tr>
           <tr v-for="r in rules" v-else :key="r.ruleId" data-rule-row>
-            <td style="font-weight: 500; min-width: 160px">{{ r.name }}</td>
+            <td style="min-width: 160px">
+              <div style="font-weight: 500">{{ r.name }}</div>
+              <div class="rule-rcp">
+                <span class="muted sm">{{ t('alerts.col.notifies') }}</span>
+                <AlertRecipients :recipients="ruleRecipients(r)" />
+              </div>
+            </td>
             <td>{{ teamName(r.teamId) }}</td>
             <td class="sm mono">
               <div>{{ describe(r) }}</div>
@@ -651,6 +747,7 @@ const matchText = (rule: AlertRule) =>
         </tbody>
       </table>
     </section>
+    <AlertBuiltInRules :lists="channelLists" />
     <UiDialog
       :open="!!removingRule"
       :title="removingRule ? t('alerts.deleteTitle', { name: removingRule.name }) : ''"
@@ -697,6 +794,13 @@ const matchText = (rule: AlertRule) =>
   padding: 10px 16px;
   border-top: 1px solid var(--b1);
 }
+.rule-rcp {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+}
 .al-sub {
   margin-top: 2px;
   color: var(--t3);
@@ -710,6 +814,12 @@ const matchText = (rule: AlertRule) =>
 .alert-error {
   color: var(--err);
   font-size: 12px;
+}
+.presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 .err-list {
   color: var(--err);
