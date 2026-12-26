@@ -11049,7 +11049,7 @@
       "post": {
         "operationId": "post_cells_by_cellId_d1_databases_by_databaseId_takeover",
         "summary": "Take over a D1 database from a LOST cell",
-        "description": "Starts a durable takeover: the source cell must be `LOST` (409 `OF_D1_TAKEOVER_SOURCE_NOT_LOST`), the target `ACTIVE` (409 `OF_CELL_NOT_ACTIVE`), and the target must report the `d1Takeover` capability (409 `OF_CELL_CAPABILITY_MISSING`). When both cells report a `d1Store` fingerprint they must match (409 `OF_D1_STORE_MISMATCH`). Pending D1 work or another active takeover on the database answers 409 `OF_D1_TAKEOVER_ACTIVE`. `callerKey` is idempotent: the same key returns the same takeover. The target runs a `TAKEOVER` op from the shared object store; on a DONE ack whose epoch is the expected epoch + 1 the database moves to the target cell, its writer epoch/LSN/address are applied and the target cell is published in one transaction. A FAILED or EXPIRED op or a stale writer epoch fails the takeover without changing the database. Acknowledged writes committed before the loss are kept by the object-store head; only in-flight unacknowledged writes may be absent. Requires `d1:write`.",
+        "description": "Starts a durable takeover: the source cell must be `LOST` (409 `OF_D1_TAKEOVER_SOURCE_NOT_LOST`), the target `ACTIVE` (409 `OF_CELL_NOT_ACTIVE`), and the target must report the `d1Takeover` capability (409 `OF_CELL_CAPABILITY_MISSING`). When both cells report a `d1Store` fingerprint they must match (409 `OF_D1_STORE_MISMATCH`). Pending D1 work or another active takeover on the database answers 409 `OF_D1_TAKEOVER_ACTIVE`. While the takeover is PENDING or RUNNING the target is reserved: changing it to DRAINING answers 409 `OF_CELL_DRAIN_BLOCKED` with `blockingOperations`. Once the takeover is DONE the target may drain; the committed database and publication stay on the target and a dependent Worker move can resume after the target is ACTIVE again. `callerKey` is idempotent: the same key returns the same takeover. The target runs a `TAKEOVER` op from the shared object store; on a DONE ack whose epoch is the expected epoch + 1 the database moves to the target cell, its writer epoch/LSN/address are applied and the target cell is published in one transaction. A DONE ack for a target that is not ACTIVE is refused without consuming the op, so it can be retried after reactivation. A FAILED or EXPIRED op or a stale writer epoch fails the takeover without changing the database. Acknowledged writes committed before the loss are kept by the object-store head; only in-flight unacknowledged writes may be absent. Requires `d1:write`.",
         "tags": [
           "cells",
           "d1"
@@ -20292,7 +20292,7 @@
       "put": {
         "operationId": "put_cells_by_cellId_status",
         "summary": "Set the placement lifecycle status of a cell",
-        "description": "`DRAINING` refuses new Worker placement while existing workers keep publishing; evacuation is an operator workflow rather than automatic migration.",
+        "description": "`DRAINING` refuses new Worker placement while existing workers keep publishing; evacuation is an operator workflow rather than automatic migration. While an active D1 takeover targets the cell, changing it to `DRAINING` is refused with 409 `OF_CELL_DRAIN_BLOCKED` and the blocking operations are reported in `error.blockingOperations`.",
         "tags": [
           "cells"
         ],

@@ -555,6 +555,11 @@
       "grandfathered": true
     },
     {
+      "code": "OF_CELL_DRAIN_BLOCKED",
+      "meaning": "A cell status change to DRAINING was refused because active target operations, such as a D1 takeover, reserve the cell as their destination. The error object lists them in `blockingOperations`; the drain can be retried after they finish, fail or expire.",
+      "stability": "contract"
+    },
+    {
       "code": "OF_CELL_ID",
       "meaning": "",
       "stability": "undecided",

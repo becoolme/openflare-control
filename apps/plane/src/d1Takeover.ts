@@ -87,6 +87,57 @@ export function d1TakeoverNotFound(): OfControlError {
   return new OfControlError(404, 'D1 database takeover not found', 'OF_D1_TAKEOVER_NOT_FOUND')
 }
 
+export interface CellBlockingOperation {
+  kind: 'D1_TAKEOVER'
+  takeoverId: string
+  databaseId: string
+  sourceCellId: string
+  state: D1TakeoverState
+}
+
+/** 409 with the active operations that reserve a cell from draining. */
+export class CellDrainBlockedError extends OfControlError {
+  readonly blockingOperations: CellBlockingOperation[]
+
+  constructor(cellId: string, blockingOperations: CellBlockingOperation[]) {
+    const operations = blockingOperations
+      .map((operation) => `${operation.kind} ${operation.takeoverId}`)
+      .join(', ')
+    super(
+      409,
+      `Cell ${cellId} cannot drain while target operations are active: ${operations}`,
+      'OF_CELL_DRAIN_BLOCKED'
+    )
+    this.name = 'CellDrainBlockedError'
+    this.blockingOperations = blockingOperations
+  }
+
+  get responseFields(): { blockingOperations: CellBlockingOperation[] } {
+    return { blockingOperations: this.blockingOperations }
+  }
+}
+
+/** Active D1 takeovers that reserve a cell as their target. */
+export async function activeCellBlockingOperations(
+  db: Queryable,
+  cellId: string
+): Promise<CellBlockingOperation[]> {
+  const { rows } = await db.query(
+    `select takeover_id, database_id, source_cell_id, state
+       from plane_d1_takeovers
+      where target_cell_id=$1 and state in ('PENDING','RUNNING')
+      order by created_at, takeover_id`,
+    [cellId]
+  )
+  return (rows as Row[]).map((row) => ({
+    kind: 'D1_TAKEOVER',
+    takeoverId: String(row.takeover_id),
+    databaseId: String(row.database_id),
+    sourceCellId: String(row.source_cell_id),
+    state: String(row.state) as D1TakeoverState,
+  }))
+}
+
 export function generateD1TakeoverId(): string {
   return `d1t_${randomUUID()}`
 }
@@ -337,6 +388,20 @@ export async function applyD1TakeoverAck(
 
   const done = parseD1TakeoverDone(row.expectedEpoch, input.result)
   if (!done || !input.signing) throw new D1TakeoverRejected('invalid takeover result or no signing')
+
+  const { rows: targetCells } = await client.query(
+    'select status from plane_cells where cell_id=$1',
+    [row.targetCellId]
+  )
+  const targetStatus = String((targetCells[0] as Row | undefined)?.status ?? 'ACTIVE')
+  if (targetStatus !== 'ACTIVE') {
+    // Leave the op and takeover active so a legacy or manual drain cannot
+    // publish on a non-placement target, and the promotion can be retried
+    // once an operator reactivates the cell.
+    throw new D1TakeoverRejected(
+      `target cell ${row.targetCellId} status is ${targetStatus}, not ACTIVE`
+    )
+  }
 
   const { rows: dbRows } = await client.query(
     `select database_id, team_id, name, cluster_id, writer_epoch
