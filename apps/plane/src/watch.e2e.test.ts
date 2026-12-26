@@ -107,6 +107,10 @@ maybe('watch endpoint e2e', () => {
     expect([200, 410], JSON.stringify(result)).toContain(result.status)
     if (result.status === 200) {
       expect(result.body.data.events.map((event: any) => event.resourceId)).toEqual(resourceIds)
+      const seqs = result.body.data.events.map((event: any) => event.seq)
+      expect(seqs).toEqual([...seqs].sort((left, right) => left - right))
+      expect(Number.isSafeInteger(result.body.data.cursor)).toBe(true)
+      expect(result.body.data.cursor).toBeGreaterThanOrEqual(seqs.at(-1))
     } else {
       expect(result.body.error.code).toBe('OF_WATCH_CURSOR_EXPIRED')
       expect(Number.isSafeInteger(result.body.error.cursor)).toBe(true)

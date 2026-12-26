@@ -198,7 +198,7 @@ async function readWatchSnapshot(
   const { head, floor } = planeEventHead(first?.floor_seq, first?.max_seq)
   const events: PlaneEventRow[] = []
   for (const row of rows) {
-    if (row.seq === null) continue
+    if (row.seq == null) continue
     events.push({
       seq: row.seq,
       kind: row.kind ?? '',
