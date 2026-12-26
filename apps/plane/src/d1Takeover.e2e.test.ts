@@ -683,6 +683,13 @@ maybe('d1 database takeover e2e', () => {
     expect(await publicationCount(target)).toBe(beforePublications)
     expect(await statusEventCount()).toBe(eventsBefore)
 
+    // The reservation is scoped to the takeover target: an unrelated cell
+    // can still drain and reactivate while the takeover is active.
+    const otherDrain = await call('PUT', `/api/v1/cells/${live}/status`, { status: 'DRAINING' })
+    expect(otherDrain.status, JSON.stringify(otherDrain.body)).toBe(200)
+    const otherActivate = await call('PUT', `/api/v1/cells/${live}/status`, { status: 'ACTIVE' })
+    expect(otherActivate.status, JSON.stringify(otherActivate.body)).toBe(200)
+
     // A target left draining by a pre-upgrade overlap refuses DONE without
     // consuming the op, so the acknowledged promotion stays retryable.
     await pool.query(`update plane_cells set status='DRAINING' where cell_id=$1`, [target])
