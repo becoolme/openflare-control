@@ -132,6 +132,8 @@ export function planBuildCacheEviction(input: BuildCacheEvictionInput): BuildCac
     for (const key of [...groups.keys()].sort()) {
       const group = groups.get(key)
       if (!group) continue
+      // Order eligible entries once per owner; the byte and identity ceilings
+      // consume the same oldest-first prefix, leaving protected state in place.
       const ordered = group.filter((state) => !state.deleted && !state.protected).sort(olderFirst)
       let nextVictim = 0
       if (perOwnerMaxBytes > 0) {
