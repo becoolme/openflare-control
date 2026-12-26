@@ -106,6 +106,20 @@ maybe('applySchema', () => {
         { resource_id: 'one', commit_seq: '1' },
         { resource_id: 'two', commit_seq: '2' },
       ])
+      const indexes = await upgradePool.query<{ indexname: string }>(
+        `select indexname from pg_indexes where schemaname=$1 and tablename='plane_events'`,
+        [schema]
+      )
+      const indexNames = indexes.rows.map((row) => row.indexname)
+      expect(indexNames).toEqual(
+        expect.arrayContaining([
+          'plane_events_commit_seq_key',
+          'plane_events_kind_commit_seq',
+          'plane_events_team_commit_seq',
+        ])
+      )
+      expect(indexNames).not.toContain('plane_events_kind_seq')
+      expect(indexNames).not.toContain('plane_events_team_seq')
       await upgradePool.query(
         `insert into plane_events (kind, resource_kind, resource_id)
          values ('legacy.event', 'test', 'three')`
