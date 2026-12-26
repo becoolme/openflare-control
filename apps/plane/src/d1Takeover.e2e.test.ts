@@ -520,6 +520,53 @@ maybe('d1 database takeover e2e', () => {
     expect(await publicationCount(target)).toBe(publicationsBefore + 1)
   })
 
+  it('does not re-offer an op consumed while a pull waits on its row', async () => {
+    const dbId = await createDatabase(lost, 'pull-ack-race-db')
+    await markLost(lost)
+    const started = await startPending(dbId, 'pull-ack-race-key')
+    const takeoverId = started.takeoverId as string
+    const op = await takeoverOp(dbId)
+    const client = await pool.connect()
+    let transactionOpen = false
+    try {
+      // Hold the row lock as a stand-in for an acknowledgement transaction,
+      // start a pull that selects the still-PENDING row and blocks behind that
+      // lock, then consume the row before releasing it. The outer update must
+      // re-check eligibility rather than return the candidate it picked before
+      // waiting.
+      await client.query('begin')
+      transactionOpen = true
+      await client.query(
+        `update plane_d1_ops
+            set status='DONE', finished_at=now(), result=$2::jsonb
+          where id=$1`,
+        [op.id, JSON.stringify({ epoch: 2, lsn: 12 })]
+      )
+      const pullPromise = call('GET', `/api/internal/clusters/${target}/of/d1-ops`, undefined, auth)
+      let blocked = false
+      for (let attempt = 0; attempt < 50 && !blocked; attempt += 1) {
+        const { rows } = await pool.query(
+          `select count(*)::int as n from pg_stat_activity
+            where wait_event_type='Lock' and query ilike '%update plane_d1_ops o%'`
+        )
+        blocked = Number(rows[0].n) > 0
+        if (!blocked) await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+      await client.query('commit')
+      transactionOpen = false
+      const pulled = await pullPromise
+      expect(blocked).toBe(true)
+      expect(pulled.status, JSON.stringify(pulled.body)).toBe(200)
+      expect(pulled.body.data.ops.some((row: any) => row.id === op.id)).toBe(false)
+    } finally {
+      if (transactionOpen) await client.query('rollback')
+      client.release()
+      await pool.query(`update plane_d1_takeovers set state='FAILED' where takeover_id=$1`, [
+        takeoverId,
+      ])
+    }
+  })
+
   it('reconciles an unknown terminal outcome through a fresh target consultation', async () => {
     const dbId = await createDatabase(lost, 'unknown-outcome-db')
     await markLost(lost)

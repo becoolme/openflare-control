@@ -85,6 +85,7 @@ export async function expireUnacknowledgedPublications(
 export interface OpExpiryResult {
   cellOps: number
   d1Ops: number
+  d1Takeovers: D1TakeoverReconcileReport
 }
 
 /** Kinds whose expiry mirrors onto side tables in a dedicated path
@@ -108,7 +109,10 @@ const DEDICATED_OP_EXPIRY_KINDS = [
  *  sweeps instead of one unbounded update holding row locks. */
 const OP_EXPIRY_BATCH = 1_000
 
-export async function expireUndeliveredOps(pool: Pool): Promise<OpExpiryResult> {
+export async function expireUndeliveredOps(
+  pool: Pool,
+  signing?: SnapshotSigningContext | null
+): Promise<OpExpiryResult> {
   const cell = await pool.query(
     `update plane_cell_ops
         set status='EXPIRED', finished_at=clock_timestamp(),
@@ -147,7 +151,11 @@ export async function expireUndeliveredOps(pool: Pool): Promise<OpExpiryResult> 
        where o.id=ranked.id and ranked.rn>1`
     )
   }
-  return { cellOps: cell.rowCount ?? 0, d1Ops: d1.rowCount ?? 0 }
+  // Keep the takeover transition coupled to the expiry pass: direct callers
+  // of this recovery helper must get the same background reconciliation as
+  // the full job sweep, including after legacy retention removed an op row.
+  const d1Takeovers = await reconcileActiveD1Takeovers(pool, signing)
+  return { cellOps: cell.rowCount ?? 0, d1Ops: d1.rowCount ?? 0, d1Takeovers }
 }
 
 export interface SweepResult {
@@ -193,10 +201,8 @@ export async function sweepStuckJobs(
   // Container execs expire on cell polls and team reads; the sweep makes
   // the same transition happen even when neither occurs.
   await expireContainerExecs(pool)
-  const ops = await expireUndeliveredOps(pool)
-  // D1 takeovers next: op expiry above may make a first undelivered attempt
-  // safely terminal, while delivered/unknown work gets a fresh consultation.
-  const d1Takeovers = await reconcileActiveD1Takeovers(pool, options.workerMoveSigning)
+  const ops = await expireUndeliveredOps(pool, options.workerMoveSigning)
+  const d1Takeovers = ops.d1Takeovers
   // Durable Object failovers first: a run whose fences all completed starts
   // its worker move here, which the move reconcile below then advances.
   const doFailovers = await reconcileActiveDoFailovers(pool, options.workerMoveSigning)

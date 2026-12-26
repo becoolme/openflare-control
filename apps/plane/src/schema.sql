@@ -1961,10 +1961,10 @@ create index if not exists plane_d1_ops_observability
 create index if not exists plane_d1_ops_team_created
   on plane_d1_ops (team_id, created_at desc, id desc) where team_id is not null;
 
--- D1 database takeover off a LOST cell (#2468). One durable row per attempt;
--- the TAKEOVER op rides plane_d1_ops on the target cell. The database moves to
--- the target cell only after a well-formed DONE ack commits its epoch/lsn CAS
--- and the target publication in the same transaction.
+-- D1 database takeover off a LOST cell (#2468). One durable row per takeover;
+-- op_id points at the current TAKEOVER consultation op on the target cell.
+-- The database moves to the target cell only after a well-formed DONE ack
+-- commits its epoch/lsn CAS and the target publication in the same transaction.
 create table if not exists plane_d1_takeovers (
   takeover_id text primary key,
   database_id text not null references plane_d1_databases(database_id) on delete cascade,

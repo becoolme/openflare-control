@@ -598,7 +598,9 @@ export function registerInternalCellRoutes(
       // redeliverable and its deadline rolls forward on each offer. That lets
       // a restarted controller replay its journaled outcome — or safely rerun
       // the manifest-resumable takeover — instead of answering EXPIRED before
-      // the target has had a chance to reconcile.
+      // the target has had a chance to reconcile. The outer update repeats the
+      // eligibility predicate so a racing ack cannot be re-offered after the
+      // candidate CTE picked it but before this statement takes its row lock.
       const { rows: offered } = await deps.pool.query(
         `with candidates as (
            select p.id
@@ -631,6 +633,19 @@ export function registerInternalCellRoutes(
                 end
            from candidates
           where o.id=candidates.id
+            and o.cell_id=$1
+            and o.status='PENDING'
+            and (
+              o.expires_at is null or o.expires_at > now()
+              or (
+                o.kind='TAKEOVER'
+                and o.delivered_at is not null
+                and exists (
+                  select 1 from plane_d1_takeovers t
+                   where t.op_id=o.id and t.state in ('PENDING','RUNNING')
+                )
+              )
+            )
           returning o.id, o.seq, o.database_id, o.kind, o.payload, o.expires_at`,
         [cellId, limit]
       )
