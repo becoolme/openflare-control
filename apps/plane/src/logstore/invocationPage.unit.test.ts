@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it, vi } from 'vitest'
 import { LogStore } from './store.js'
-import type { LogWriteRecord } from './types.js'
+import type { InvocationSummary, LogWriteRecord } from './types.js'
 
 const DAY = 24 * 60 * 60 * 1000
 const now = Date.parse('2026-01-10T12:00:00Z')
@@ -320,6 +320,186 @@ describe('invocationPage aggregation queries', () => {
       })
     } finally {
       f.cleanup()
+    }
+  })
+
+  it('follows cursors through calls spanning UTC midnight exactly once', () => {
+    const f = fixture()
+    try {
+      const midnight = Date.parse('2026-01-10T00:00:00Z')
+      f.store.writeBatchInline('cell-a', 'boot-1', [
+        record({ seq: 1, tsMs: midnight - 400, invocationId: 'c', message: 'c before midnight' }),
+        record({ seq: 2, tsMs: midnight - 200, invocationId: 'b', message: 'b before midnight' }),
+        record({ seq: 3, tsMs: midnight - 100, invocationId: 'a', message: 'a before midnight' }),
+        record({ seq: 4, tsMs: midnight + 100, invocationId: 'b', message: 'b after midnight' }),
+        record({ seq: 5, tsMs: midnight + 200, invocationId: 'a', message: 'a after midnight' }),
+      ])
+      const window = {
+        teamIds: ['team-a'],
+        since: midnight - 1000,
+        until: midnight + 1000,
+      }
+
+      const all = f.store.invocationPageInline({ ...window, limit: 10 })
+      expect(all.invocations.map((row) => row.invocationId)).toEqual(['a', 'b', 'c'])
+      expect(all.invocations).toMatchObject([
+        {
+          invocationId: 'a',
+          startedAtMs: midnight - 100,
+          finishedAtMs: midnight + 200,
+          logCount: 2,
+        },
+        {
+          invocationId: 'b',
+          startedAtMs: midnight - 200,
+          finishedAtMs: midnight + 100,
+          logCount: 2,
+        },
+        {
+          invocationId: 'c',
+          startedAtMs: midnight - 400,
+          finishedAtMs: midnight - 400,
+          logCount: 1,
+        },
+      ])
+
+      const first = f.store.invocationPageInline({ ...window, limit: 1 })
+      expect(first.invocations.map((row) => row.invocationId)).toEqual(['a'])
+      expect(first.hasMore).toBe(true)
+      const second = f.store.invocationPageInline({
+        ...window,
+        limit: 1,
+        cursor: first.nextCursor!,
+      })
+      expect(second.invocations.map((row) => row.invocationId)).toEqual(['b'])
+      expect(second.invocations[0]).toMatchObject({
+        startedAtMs: midnight - 200,
+        finishedAtMs: midnight + 100,
+        logCount: 2,
+      })
+      expect(second.hasMore).toBe(true)
+      expect(second.nextCursor).toBe(`${midnight + 100}:b`)
+      const third = f.store.invocationPageInline({
+        ...window,
+        limit: 1,
+        cursor: second.nextCursor!,
+      })
+      expect(third.invocations.map((row) => row.invocationId)).toEqual(['c'])
+      expect(third.invocations[0]).toMatchObject({
+        startedAtMs: midnight - 400,
+        finishedAtMs: midnight - 400,
+        logCount: 1,
+      })
+      expect(third.hasMore).toBe(false)
+      expect(third.nextCursor).toBeNull()
+
+      const manual = f.store.invocationPageInline({
+        ...window,
+        limit: 1,
+        cursor: `${midnight + 100}:b`,
+      })
+      expect(manual.invocations.map((row) => row.invocationId)).toEqual(['c'])
+      expect(manual.hasMore).toBe(false)
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  it('refills around a multi-page group of spanning calls and matches the single-day control', () => {
+    // Exceeds the 128-row minimum refill batch, so the cross-day case cannot
+    // pass merely because the first candidate read was widened.
+    const spanningCount = 140
+    const oldOnlyCount = 6
+    const writeScenario = (store: LogStore, base: number) => {
+      const rows: LogWriteRecord[] = []
+      let seq = 1
+      for (let i = 0; i < spanningCount; i++) {
+        rows.push(
+          record({
+            seq: seq++,
+            tsMs: base - 100 - i * 10,
+            invocationId: `span-${i}`,
+            message: `span-${i} first half`,
+          })
+        )
+      }
+      for (let i = 0; i < oldOnlyCount; i++) {
+        rows.push(
+          record({
+            seq: seq++,
+            tsMs: base - 3000 - i * 10,
+            invocationId: `old-${i}`,
+            message: `old-${i}`,
+          })
+        )
+      }
+      for (let i = 0; i < spanningCount; i++) {
+        rows.push(
+          record({
+            seq: seq++,
+            tsMs: base + (spanningCount - i) * 10,
+            invocationId: `span-${i}`,
+            message: `span-${i} second half`,
+          })
+        )
+      }
+      store.writeBatchInline('cell-a', 'boot-1', rows)
+    }
+    const expectedOrder = [
+      ...Array.from({ length: spanningCount }, (_, i) => `span-${i}`),
+      ...Array.from({ length: oldOnlyCount }, (_, i) => `old-${i}`),
+    ]
+    const expectScenario = (store: LogStore, base: number) => {
+      const window = { teamIds: ['team-a'], since: base - 4000, until: base + 4000 }
+      const seen: string[] = []
+      const summaries = new Map<string, InvocationSummary>()
+      let cursor: string | undefined
+      for (let page = 0; page < 10; page++) {
+        const result = store.invocationPageInline({ ...window, limit: 25, cursor })
+        seen.push(...result.invocations.map((row) => row.invocationId))
+        for (const row of result.invocations) summaries.set(row.invocationId, row)
+        if (!result.hasMore) {
+          expect(result.nextCursor).toBeNull()
+          break
+        }
+        expect(result.nextCursor).toBeTruthy()
+        cursor = result.nextCursor!
+        if (page === 9) throw new Error('pagination did not terminate')
+      }
+      expect(seen).toEqual(expectedOrder)
+      expect(new Set(seen).size).toBe(seen.length)
+      for (let i = 0; i < spanningCount; i++) {
+        expect(summaries.get(`span-${i}`)).toMatchObject({
+          startedAtMs: base - 100 - i * 10,
+          finishedAtMs: base + (spanningCount - i) * 10,
+          logCount: 2,
+        })
+      }
+      for (let i = 0; i < oldOnlyCount; i++) {
+        expect(summaries.get(`old-${i}`)).toMatchObject({
+          startedAtMs: base - 3000 - i * 10,
+          finishedAtMs: base - 3000 - i * 10,
+          logCount: 1,
+        })
+      }
+    }
+
+    const acrossMidnight = fixture()
+    try {
+      const midnight = Date.parse('2026-01-10T00:00:00Z')
+      writeScenario(acrossMidnight.store, midnight)
+      expectScenario(acrossMidnight.store, midnight)
+    } finally {
+      acrossMidnight.cleanup()
+    }
+
+    const singleDay = fixture()
+    try {
+      const midday = Date.parse('2026-01-10T12:00:00Z')
+      writeScenario(singleDay.store, midday)
+      expectScenario(singleDay.store, midday)
+    } finally {
+      singleDay.cleanup()
     }
   })
 })
