@@ -427,8 +427,14 @@ maybe('traffic analytics e2e', () => {
       return rows as Array<Record<string, unknown>>
     }
     try {
-      for (const [index, timeZone] of ['UTC', 'Asia/Shanghai', 'America/Los_Angeles'].entries()) {
+      const timeZones = [
+        ['UTC', '2026-04-12T00:00:00.000Z'],
+        ['Asia/Shanghai', '2026-04-11T16:00:00.000Z'],
+        ['America/Los_Angeles', '2026-04-12T07:00:00.000Z'],
+      ] as const
+      for (const [index, [timeZone, localMidnight]] of timeZones.entries()) {
         process.env.TZ = timeZone
+        expect(new Date(2026, 3, 12).toISOString()).toBe(localMidnight)
         const host = `tz-${index}-${suffix}.example.com`
         const claimId = `hst_tz_${index}_${suffix}`
         await pool.query(
