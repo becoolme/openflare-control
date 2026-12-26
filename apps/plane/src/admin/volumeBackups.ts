@@ -271,7 +271,7 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
     // Orphanhood is checked against the complete volume relation, not only the
     // page above: a live volume beyond the cap is absent from this response,
     // but it must not reappear with synthetic deletion flags when a caller
-    // pages or looks it up. This listing is capped on its own so the response
+    // looks it up exactly. This listing is capped on its own so the response
     // stays proportional to the volume-list cap instead of every archive ever
     // taken.
     const orphanArchives = await rows(

@@ -195,6 +195,11 @@ the OpenAPI document nor explicitly excluded.
 | `GET /api/v1/backups/volumes/{volumeId}/restores`                                                                                                                                                                                                                                                       | 100 rows, newest first                                                                    | `data.truncated`         |
 | `GET /api/v1/system/extensions/{id}/credentials`                                                                                                                                                                                                                                                        | 200 rows, newest first, revoked included                                                  | `data.truncated`         |
 
+`GET /api/v1/backups/volumes` also accepts `volumeIds`, a comma-separated exact
+lookup of at most 200 volume IDs. The lookup filters both the volume list and
+orphan-archive list before their caps, so a detail page can inspect volumes
+that are outside the first 2,000 rows of the global inventory.
+
 ### Existing fixed caps without a truncation signal
 
 These older endpoints have fixed caps but no `truncated`/continuation marker yet;

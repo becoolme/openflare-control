@@ -160,6 +160,11 @@ maybe('volume backup inventory cap e2e', () => {
       containerName: 'ctr-app',
     })
     await seedVolume({ containerId: 'vbi_ctr_pg', volumeId: 'vol_vbipg', containerName: 'ctr-pg' })
+    await seedVolume({
+      containerId: 'vbi_ctr_gone',
+      volumeId: 'vol_vbigone',
+      containerName: 'ctr-gone',
+    })
     await pool.query(
       `insert into plane_volume_backups
          (id, volume_id, team_id, cluster_id, container_id, volume_name, container_name,
@@ -169,6 +174,9 @@ maybe('volume backup inventory cap e2e', () => {
          ('vbk_vbigone','vol_vbigone',$1,$2,'vbi_ctr_gone','data','ctr-gone','manual','DONE','dest1','volumes/vbk_vbigone.tar.zst.age',$3,1,now())`,
       [TEAM, CELL, SHA]
     )
+    // Hard-delete the container row after its backup exists; the cascade
+    // removes the volume row while the denormalised archive stays behind.
+    await pool.query(`delete from plane_containers where container_id='vbi_ctr_gone'`)
     try {
       // Same sort key as vol_vbipg, but a greater volume id: vol_vbipg is the last
       // row inside the cap and this live tie is the first row outside it.
