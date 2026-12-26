@@ -6925,4 +6925,20 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'appVolumes.lostRestore.confirmAria': '確認資料遺失還原點',
   'appVolumes.lostRestore.starting': '正在開始…',
   'appVolumes.lostRestore.submit': '確認還原',
+  'gitProviders.title': 'Git 提供者',
+  'gitProviders.subtitle':
+    '透過 GitHub App 連接 GitHub，或新增自行託管的 GitLab、Gitea。Worker 與容器透過這些提供者綁定儲存庫。',
+  'gitProviders.advanced': '進階',
+  'gitProviders.manualInstallationHint':
+    '僅在 GitHub App 安裝回呼無法到達此控制平面時，才手動登記安裝。',
+  'gitProviders.deleteConnectionAria': '刪除連線 {name}',
+  'gitProviders.deleteInstallationAria': '刪除安裝 {name}',
+  'gitProviders.removeDialogLabel': '刪除 Git 提供者',
+  'gitProviders.removeConnectionTitle': '刪除連線 {name}？',
+  'gitProviders.removeInstallationTitle': '刪除安裝 {name}？',
+  'gitProviders.removeBody':
+    '刪除後它不再出現在清單中，也無法再用於新的儲存庫綁定。過往部署的紀錄會保留。',
+  'gitProviders.removeBlockedOne': '仍有 1 個儲存庫綁定在使用它。請先中斷該綁定再刪除。',
+  'gitProviders.removeBlockedMany': '仍有 {count} 個儲存庫綁定在使用它。請先中斷這些綁定再刪除。',
+  'gitProviders.removed': '已刪除 {name}',
 }

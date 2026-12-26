@@ -6911,4 +6911,20 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'appVolumes.lostRestore.confirmAria': '确认数据丢失恢复点',
   'appVolumes.lostRestore.starting': '正在开始…',
   'appVolumes.lostRestore.submit': '确认恢复',
+  'gitProviders.title': 'Git 提供方',
+  'gitProviders.subtitle':
+    '通过 GitHub App 连接 GitHub，或添加自托管的 GitLab、Gitea。Worker 和容器通过这些提供方绑定仓库。',
+  'gitProviders.advanced': '高级',
+  'gitProviders.manualInstallationHint':
+    '仅当 GitHub App 安装回调无法到达本控制平面时，才手动登记安装。',
+  'gitProviders.deleteConnectionAria': '删除连接 {name}',
+  'gitProviders.deleteInstallationAria': '删除安装 {name}',
+  'gitProviders.removeDialogLabel': '删除 Git 提供方',
+  'gitProviders.removeConnectionTitle': '删除连接 {name}？',
+  'gitProviders.removeInstallationTitle': '删除安装 {name}？',
+  'gitProviders.removeBody':
+    '删除后它不再出现在列表中，也不能再用于新的仓库绑定。过往部署的记录会保留。',
+  'gitProviders.removeBlockedOne': '仍有 1 个仓库绑定在使用它。请先断开该绑定再删除。',
+  'gitProviders.removeBlockedMany': '仍有 {count} 个仓库绑定在使用它。请先断开这些绑定再删除。',
+  'gitProviders.removed': '已删除 {name}',
 }

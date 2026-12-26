@@ -54,6 +54,7 @@ import {
   verifyGitHubBindingRepository,
 } from './githubBindingCheck.js'
 import { registerGitConnections } from './gitConnections.js'
+import { registerGitProviderRemoval } from './gitProviderRemoval.js'
 import { registerGitPreviews } from './gitPreviews.js'
 import { registerAppGitSources } from './appGitSources.js'
 import { registerGitDeploymentArtifacts } from './gitDeploymentArtifacts.js'
@@ -786,6 +787,7 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
   registerGitCatalog(app, deps)
   registerGitSourceDiscovery(app, deps)
   registerGitConnections(app, deps)
+  registerGitProviderRemoval(app, deps)
 
   app.put('/api/v1/git-deploy/installations/:installationId', async (c) => {
     const id = parse(installationId, c.req.param('installationId'))

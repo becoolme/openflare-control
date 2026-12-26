@@ -2516,6 +2516,8 @@ maybe('console browser e2e (real chromium clicks)', () => {
     const settings = await openPage('/settings#github')
     settings.setDefaultTimeout(7500)
     try {
+      // manual registration sits under the installations card's Advanced disclosure
+      await settings.locator('[data-test="git-installations-advanced"] summary').click()
       await settings.getByRole('button', { name: 'Add installation', exact: true }).click()
       const add = settings.getByRole('dialog', { name: 'Add installation' })
       await add.getByRole('button', { name: 'Find installations' }).click()

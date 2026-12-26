@@ -12,7 +12,7 @@ import { existsSync } from 'node:fs'
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { chromium, type Browser, type Page } from 'playwright'
+import { chromium, type Browser, type Locator, type Page } from 'playwright'
 import { GitHubAppClient } from '../../git-runner/lib/githubApp.mjs'
 import { createCatalogServer } from '../../git-runner/lib/catalogServer.mjs'
 import { adminCookie, api, bootHarness, type Harness, signedInContext } from './harness.js'
@@ -218,6 +218,14 @@ describe.skipIf(!run)('git deploy browser e2e (gap coverage)', () => {
     page
       .locator('section.card')
       .filter({ has: page.getByText('GitHub deployments', { exact: true }) })
+
+  /** Manual registration lives under the installations card's Advanced
+   *  disclosure; expand it (once) and open the Add installation dialog. */
+  const openManualRegistration = async (scope: Locator) => {
+    const advanced = scope.locator('[data-test="git-installations-advanced"]')
+    if ((await advanced.getAttribute('open')) === null) await advanced.locator('summary').click()
+    await scope.getByRole('button', { name: 'Add installation', exact: true }).click()
+  }
 
   let jobSeq = 0
   async function insertJob(
@@ -484,7 +492,7 @@ describe.skipIf(!run)('git deploy browser e2e (gap coverage)', () => {
       const add = page.getByRole('dialog', { name: 'Add installation' })
 
       // --- More installations: page 2 adds a choice; Cancel writes nothing
-      await card.getByRole('button', { name: 'Add installation', exact: true }).click()
+      await openManualRegistration(card)
       await add.getByRole('button', { name: 'Find installations' }).click()
       const account = add.getByLabel('GitHub account')
       await account
@@ -507,7 +515,7 @@ describe.skipIf(!run)('git deploy browser e2e (gap coverage)', () => {
       expect((await readInstallations()).map((i) => i.installationId)).not.toContain(PAGE2_INSTALL)
 
       // a reopened dialog starts clean, then registers the page-2 installation
-      await card.getByRole('button', { name: 'Add installation', exact: true }).click()
+      await openManualRegistration(card)
       expect(await add.getByLabel('Installation ID').inputValue()).toBe('')
       await add.getByRole('button', { name: 'Find installations' }).click()
       await add.getByRole('button', { name: 'More installations' }).click()

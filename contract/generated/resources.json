@@ -5597,6 +5597,16 @@
           "typed": true
         },
         {
+          "key": "DELETE /api/v1/git-deploy/connections/{connectionId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "DELETE /api/v1/git-deploy/installations/{installationId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "GET /api/v1/cells/{cellId}/git-deploy/bindings",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -5798,6 +5808,11 @@
           "repo": "control",
           "id": "git-detection-preview",
           "source": "contract/definitions/git-detection-preview.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "git-provider-removal",
+          "source": "contract/definitions/git-provider-removal.v1.json"
         },
         {
           "repo": "control",

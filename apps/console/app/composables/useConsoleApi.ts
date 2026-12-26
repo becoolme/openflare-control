@@ -1023,6 +1023,14 @@ export function apiPatchGitConnection(connectionId: string, input: GitConnection
   )
 }
 
+/** Soft-delete a forge connection. The plane refuses (409) while a binding uses it. */
+export function apiDeleteGitConnection(connectionId: string) {
+  return consoleApi<{ connectionId: string; deleted: true }>(
+    `/api/v1/git-deploy/connections/${enc(connectionId)}`,
+    { method: 'DELETE' }
+  )
+}
+
 export function apiGitInstallations() {
   return consoleApi<{ installations: GitInstallationInfo[] }>('/api/v1/git-deploy/installations')
 }
@@ -1092,6 +1100,14 @@ export function apiPutGitInstallation(installationId: string, input: GitInstalla
   return consoleApi<{ installation: GitInstallationInfo }>(
     `/api/v1/git-deploy/installations/${enc(installationId)}`,
     { method: 'PUT', body: input }
+  )
+}
+
+/** Soft-delete an installation. The plane refuses (409) while a binding uses it. */
+export function apiDeleteGitInstallation(installationId: string) {
+  return consoleApi<{ installationId: string; deleted: true }>(
+    `/api/v1/git-deploy/installations/${enc(installationId)}`,
+    { method: 'DELETE' }
   )
 }
 

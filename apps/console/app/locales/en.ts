@@ -7283,6 +7283,24 @@ export const en = {
   'appVolumes.lostRestore.confirmAria': 'Confirm the data-loss recovery point',
   'appVolumes.lostRestore.starting': 'Starting…',
   'appVolumes.lostRestore.submit': 'Confirm restore',
+  'gitProviders.title': 'Git providers',
+  'gitProviders.subtitle':
+    'Connect GitHub through a GitHub App, or add a self-hosted GitLab or Gitea forge. Workers and containers bind repositories through these providers.',
+  'gitProviders.advanced': 'Advanced',
+  'gitProviders.manualInstallationHint':
+    'Register an installation by hand only when the GitHub App install callback cannot reach this control plane.',
+  'gitProviders.deleteConnectionAria': 'Delete connection {name}',
+  'gitProviders.deleteInstallationAria': 'Delete installation {name}',
+  'gitProviders.removeDialogLabel': 'Delete Git provider',
+  'gitProviders.removeConnectionTitle': 'Delete connection {name}?',
+  'gitProviders.removeInstallationTitle': 'Delete installation {name}?',
+  'gitProviders.removeBody':
+    'It leaves this list and can no longer back new repository bindings. Past deployments keep their history.',
+  'gitProviders.removeBlockedOne':
+    '1 repository binding still uses it. Disconnect that binding before deleting.',
+  'gitProviders.removeBlockedMany':
+    '{count} repository bindings still use it. Disconnect them before deleting.',
+  'gitProviders.removed': 'Deleted {name}',
 } as const
 
 export type ConsoleMessages = typeof en

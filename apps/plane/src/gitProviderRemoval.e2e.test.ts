@@ -1,0 +1,220 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- JSON assertions in route tests */
+/**
+ * Removing a forge connection or a GitHub App installation: a soft delete that
+ * is refused while a repository binding still uses the provider.
+ */
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { Pool } from 'pg'
+import type { BundleStore } from 'openflare-control'
+import { createApp } from './routes.js'
+import { createPlaneStore } from './store.js'
+import { createSecretsCipher } from './secretsCipher.js'
+import { testMetricsStore } from './metrics/testing.js'
+import { createGitHubBindingTestDeps } from './gitProviders/githubBindingTesting.js'
+
+const url = process.env.DATABASE_URL
+const maybe = url ? describe : describe.skip
+const TOKEN = 'git-provider-removal-admin-token'
+
+class NoBundles implements BundleStore {
+  async put(): Promise<never> {
+    throw new Error('not used')
+  }
+  async get() {
+    return null
+  }
+}
+
+let installationCounter = 3_000_000_000 + (randomBytes(2).readUInt16BE(0) % 1000)
+
+maybe('git provider removal', () => {
+  let pool: Pool
+  let app: ReturnType<typeof createApp>
+  const json = { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: url })
+    await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
+    app = createApp({
+      metrics: testMetricsStore(),
+      store: createPlaneStore(pool),
+      pool,
+      bundleStore: new NoBundles(),
+      adminToken: TOKEN,
+      secrets: createSecretsCipher('git-provider-removal-secrets-key-01'),
+      githubAppId: '123456',
+      gitBinding: createGitHubBindingTestDeps().deps,
+    })
+  })
+
+  afterAll(async () => {
+    await pool.end()
+  })
+
+  async function api(
+    method: string,
+    path: string,
+    body?: unknown,
+    headers: Record<string, string> = json
+  ): Promise<{ status: number; body: any }> {
+    const res = await app.request(path, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    const text = await res.text()
+    return { status: res.status, body: text ? JSON.parse(text) : null }
+  }
+
+  async function createWorker() {
+    const suffix = randomUUID().replaceAll('-', '').slice(0, 12)
+    const cell = `rc${suffix}`
+    const team = `rt${suffix}`
+    const worker = `w${suffix}`
+    await pool.query('insert into plane_cells (cell_id, cluster_id) values ($1,$1)', [cell])
+    await pool.query('insert into plane_teams (team_id, name) values ($1,$2)', [team, 'Removal'])
+    await pool.query(
+      'insert into plane_workers (id, team_id, cluster_id, name) values ($1,$2,$3,$4)',
+      [`${team}:${worker}`, team, cell, worker]
+    )
+    return `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/git-deploy/binding`
+  }
+
+  async function createConnection() {
+    const created = await api('POST', '/api/v1/git-deploy/connections', {
+      provider: 'gitlab',
+      displayName: 'removal test',
+      baseUrl: 'https://git.example.test/forge/',
+      accessToken: 'glpat-removal-access-token-01',
+    })
+    expect(created.status).toBe(201)
+    return created.body.data.connection.connectionId as string
+  }
+
+  async function createInstallation() {
+    const id = String(installationCounter++)
+    const created = await api('PUT', `/api/v1/git-deploy/installations/${id}`, {
+      appId: '123456',
+      accountLogin: 'openflare-removal',
+      accountType: 'Organization',
+      privateKeySecretRef: 'env-file:GITHUB_APP_PRIVATE_KEY_FILE',
+      webhookSecretRef: 'env-file:GITHUB_WEBHOOK_SECRET_FILE',
+    })
+    expect(created.status).toBe(201)
+    return id
+  }
+
+  it('refuses to remove a connection a binding still uses, then removes it once unbound', async () => {
+    const connectionId = await createConnection()
+    const binding = await createWorker()
+    const bound = await api('PUT', binding, {
+      provider: 'gitlab',
+      connectionId,
+      repositoryOwner: 'platform',
+      repositoryName: `removal-${randomUUID().slice(0, 8)}`,
+      branch: 'main',
+      status: 'DISABLED',
+    })
+    expect(bound.status).toBe(201)
+    const path = `/api/v1/git-deploy/connections/${connectionId}`
+
+    // A disabled binding keeps its claim, so it still blocks removal.
+    const refused = await api('DELETE', path)
+    expect(refused.status).toBe(409)
+    expect(refused.body.error.code).toBe('OF_GIT_CONNECTION_IN_USE')
+    expect(refused.body.error.message).toContain('1 repository binding;')
+
+    // Worker bindings have no delete route; drop the row the way an operator would.
+    await pool.query('delete from plane_git_repositories where binding_id=$1', [
+      bound.body.data.binding.bindingId,
+    ])
+    const removed = await api('DELETE', path)
+    expect(removed.status).toBe(200)
+    expect(removed.body.data).toEqual({ connectionId, deleted: true })
+
+    const listed = await api('GET', '/api/v1/git-deploy/connections')
+    expect(
+      listed.body.data.connections.map((c: { connectionId: string }) => c.connectionId)
+    ).not.toContain(connectionId)
+    const [row] = (
+      await pool.query('select status from plane_git_connections where connection_id=$1', [
+        connectionId,
+      ])
+    ).rows
+    expect(row.status).toBe('REMOVED')
+    // Removing twice reports the connection as gone.
+    const again = await api('DELETE', path)
+    expect(again.status).toBe(404)
+    expect(again.body.error.code).toBe('OF_GIT_CONNECTION_NOT_FOUND')
+  })
+
+  it('keeps connection removal master-only', async () => {
+    const connectionId = await createConnection()
+    const token = `ofk_${randomBytes(24).toString('hex')}`
+    await pool.query(
+      'insert into plane_api_keys (id, label, token_hash, scopes) values ($1,$2,$3,$4)',
+      [
+        `key-${randomUUID().slice(0, 12)}`,
+        'git provider removal e2e',
+        createHash('sha256').update(token).digest('hex'),
+        JSON.stringify(['git-deploy:read', 'git-deploy:write']),
+      ]
+    )
+    const refused = await api(
+      'DELETE',
+      `/api/v1/git-deploy/connections/${connectionId}`,
+      undefined,
+      {
+        authorization: `Bearer ${token}`,
+      }
+    )
+    expect(refused.status).toBe(403)
+    expect(refused.body.error.code).toBe('OF_GIT_CONNECTION_MASTER_ONLY')
+    const [row] = (
+      await pool.query('select status from plane_git_connections where connection_id=$1', [
+        connectionId,
+      ])
+    ).rows
+    expect(row.status).toBe('ACTIVE')
+  })
+
+  it('removes an unused installation, keeps a bound one, and lets a removed id register again', async () => {
+    const bound = await createInstallation()
+    const binding = await createWorker()
+    expect(
+      (
+        await api('PUT', binding, {
+          installationId: bound,
+          repositoryOwner: 'OpenFlare-Test',
+          repositoryName: `removal-${randomUUID().slice(0, 8)}`,
+          branch: 'main',
+        })
+      ).status
+    ).toBe(201)
+    const refused = await api('DELETE', `/api/v1/git-deploy/installations/${bound}`)
+    expect(refused.status).toBe(409)
+    expect(refused.body.error.code).toBe('OF_GITHUB_INSTALLATION_IN_USE')
+
+    const unused = await createInstallation()
+    const path = `/api/v1/git-deploy/installations/${unused}`
+    const removed = await api('DELETE', path)
+    expect(removed.status).toBe(200)
+    expect(removed.body.data).toEqual({ installationId: unused, deleted: true })
+    expect((await api('GET', path)).body.data.installation.status).toBe('REMOVED')
+    expect((await api('DELETE', path)).status).toBe(404)
+    expect((await api('DELETE', '/api/v1/git-deploy/installations/999999999999')).status).toBe(404)
+
+    const restored = await api('PUT', path, {
+      appId: '123456',
+      accountLogin: 'openflare-removal',
+      accountType: 'Organization',
+      status: 'ACTIVE',
+      privateKeySecretRef: 'env-file:GITHUB_APP_PRIVATE_KEY_FILE',
+      webhookSecretRef: 'env-file:GITHUB_WEBHOOK_SECRET_FILE',
+    })
+    expect(restored.status).toBe(200)
+    expect(restored.body.data.installation.status).toBe('ACTIVE')
+  })
+})

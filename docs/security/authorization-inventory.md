@@ -948,12 +948,15 @@ active/disabled refusals and concurrent first-claim serialization for forge
 connections).
 
 The connections themselves are installation-global credential material, so
-`POST /api/v1/git-deploy/connections` and
-`PATCH /api/v1/git-deploy/connections/:connectionId` run the master-token
+`POST /api/v1/git-deploy/connections`,
+`PATCH /api/v1/git-deploy/connections/:connectionId` and
+`DELETE /api/v1/git-deploy/connections/:connectionId` run the master-token
 gate (`OF_GIT_CONNECTION_MASTER_ONLY`), mirroring the GitHub App surfaces
 below: a `git-deploy:write` API key, member or worker token cannot create a
-connection, replace its stored forge token, suspend it, or rotate its
-webhook secret. Connection reads and the deploy/binding operations above
+connection, replace its stored forge token, suspend it, rotate its
+webhook secret or remove it. Removal is a soft delete that is refused with
+`OF_GIT_CONNECTION_IN_USE` while any repository binding still references
+the connection (`gitProviderRemoval.e2e.test.ts`). Connection reads and the deploy/binding operations above
 keep their `git-deploy:read`/`git-deploy:write` rules.
 
 ## Standalone app manual redeploy

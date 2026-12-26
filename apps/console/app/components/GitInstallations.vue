@@ -62,6 +62,7 @@ function pickInstallation(
 }
 
 const emit = defineEmits<{
+  remove: [installation: GitInstallationInfo]
   add: []
   edit: [installation: GitInstallationInfo]
   cancel: []
@@ -103,15 +104,6 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
     >
       <span class="sec-t" style="font-size: 14px">{{ t('gitInstallations.title') }}</span>
       <span class="mono dim" style="font-size: 12px">{{ installations.length }}</span>
-      <div style="flex: 1"></div>
-      <UiButton
-        variant="primary"
-        size="sm"
-        :disabled="loading || unavailable || Boolean(loadError) || pending"
-        @click="emit('add')"
-      >
-        {{ t('gitInstallations.add') }}
-      </UiButton>
     </div>
 
     <p
@@ -233,11 +225,38 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
                 @click="emit('transition', installation, 'ACTIVE')"
                 >{{ t('gitInstallations.activate') }}</UiButton
               >
+              <UiButton
+                variant="secondary"
+                size="sm"
+                :disabled="pending"
+                :aria-label="
+                  t('gitProviders.deleteInstallationAria', { name: installation.accountLogin })
+                "
+                data-test="git-installation-delete"
+                @click="emit('remove', installation)"
+                >{{ t('common.delete') }}</UiButton
+              >
             </div></td
           >
         </tr>
       </tbody>
     </table>
+
+    <details class="git-advanced" data-test="git-installations-advanced">
+      <summary>{{ t('gitProviders.advanced') }}</summary>
+      <div class="git-advanced-body">
+        <p class="muted">{{ t('gitProviders.manualInstallationHint') }}</p>
+        <UiButton
+          variant="secondary"
+          size="sm"
+          data-test="git-installation-register"
+          :disabled="loading || unavailable || Boolean(loadError) || pending"
+          @click="emit('add')"
+        >
+          {{ t('gitInstallations.add') }}
+        </UiButton>
+      </div>
+    </details>
 
     <div
       v-if="props.error"
@@ -430,5 +449,24 @@ function tone(installationStatus: GitInstallationStatus): 'ok' | 'warn' | 'neu' 
 .git-field-error {
   color: var(--err);
   font-size: 12px;
+}
+.git-advanced {
+  border-top: 1px solid var(--b1);
+  padding: 10px 16px;
+  font-size: 12.5px;
+}
+.git-advanced summary {
+  cursor: pointer;
+  color: var(--t2);
+}
+.git-advanced-body {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+}
+.git-advanced-body p {
+  margin: 0;
+  flex: 1;
 }
 </style>
