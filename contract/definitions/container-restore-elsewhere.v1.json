@@ -9,12 +9,21 @@
       "method": "POST",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restore-elsewhere",
       "io": "body",
-      "fields": ["backupId", "confirmDataLossSince", "targetCellId"],
+      "fields": [
+        "backupId",
+        "backups",
+        "backups[].backupId",
+        "backups[].sha256",
+        "backups[].volumeId",
+        "confirmDataLossSince",
+        "deploymentId",
+        "targetCellId"
+      ],
       "owner": "containers",
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Production strict zod schema restoreContainerElsewhereInput in apps/plane/src/admin/containerRestoreElsewhere.ts, imported by both the route and the OpenAPI registry. apps/plane/src/containerRestoreElsewhere.e2e.test.ts covers strict unknown-key refusal, target/source validation, backup selection, exact confirmDataLossSince matching, stale confirmation refusal and missing-completed-backup refusal."
+      "evidence": "Production strict zod schema restoreContainerElsewhereInput in apps/plane/src/admin/containerRestoreElsewhere.ts, imported by both the route and the OpenAPI registry. apps/plane/src/containerRestoreElsewhere.e2e.test.ts covers strict unknown-key refusal, target/source validation, backup selection, deployment/backup-id/digest binding, capture-based recovery points, exact confirmDataLossSince matching, stale confirmation refusal and missing-completed-backup refusal."
     }
   ],
   "responseCoverage": [
@@ -63,8 +72,16 @@
         "migration.updatedAt",
         "resumed",
         "recoveryPoint",
+        "recoveryPointUncertain",
         "volumes[].backupFinishedAt",
         "volumes[].backupId",
+        "volumes[].backupSha256",
+        "volumes[].captureConsistency",
+        "volumes[].capturedAt",
+        "volumes[].capturedUntil",
+        "volumes[].recoveryPoint",
+        "volumes[].recoveryPointBasis",
+        "volumes[].recoveryPointUncertain",
         "volumes[].volumeId",
         "volumes[].volumeName"
       ],

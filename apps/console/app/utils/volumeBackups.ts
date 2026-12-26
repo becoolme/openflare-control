@@ -44,6 +44,12 @@ export interface VolumeBackup {
   objectKey: string | null
   bytes: number | null
   sha256: string | null
+  capturedAt: string | null
+  capturedUntil: string | null
+  captureConsistency: 'offline' | 'crash-consistent' | null
+  recoveryPoint: string | null
+  recoveryPointBasis: 'captured' | 'capture-window' | 'legacy-bound' | null
+  recoveryPointUncertain: boolean | null
   stoppedContainer: boolean | null
   error: string | null
   errorCode: string | null
@@ -79,6 +85,7 @@ export interface BackupableVolume {
   policy: VolumeBackupPolicy | null
   lastBackup: VolumeBackup | null
   lastSuccessAt: string | null
+  lastSuccessBackup: VolumeBackup | null
   active: boolean
 }
 

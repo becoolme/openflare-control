@@ -673,9 +673,12 @@ export const containersContracts: Record<string, OperationContract> = {
       'Disaster recovery for a container whose source cell has explicitly been declared LOST. ' +
       'The request selects the newest completed restorable backup of every frozen volume, or pins ' +
       'the volume owning `backupId` to that backup while the other volumes use their newest completed ' +
-      'backups. `confirmDataLossSince` must equal the recovery point exactly; for multiple volumes ' +
-      'that point is the oldest selected backup finish time, the conservative point after which data ' +
-      'may be lost. The operation seeds the durable migration workflow at moving-data, restores every ' +
+      'backups. `confirmDataLossSince` must equal the recovery point exactly; that point comes from ' +
+      'recorded capture evidence (or a conservative bound with `recoveryPointUncertain` for online ' +
+      'and legacy backups), and for multiple volumes it is the oldest selected recovery point. ' +
+      '`deploymentId` and `backups` bind the confirmation to the frozen deployment and every selected ' +
+      'backup id/sha256; a changed deployment or selection answers 409 ' +
+      '`OF_CONTAINER_RESTORE_CONFIRMATION_STALE`. The operation seeds the durable migration workflow at moving-data, restores every ' +
       'volume through staged prepare/apply on the target, verifies the frozen deployment, and then ' +
       'performs the same placement/publication cutover as a migration. The target runner must ' +
       'already hold the age identity for the first configured native backup recipient. The source ' +
@@ -690,12 +693,20 @@ export const containersContracts: Record<string, OperationContract> = {
     response: z.looseObject({
       migration: ContainerMigration,
       recoveryPoint: timestamp,
+      recoveryPointUncertain: z.boolean(),
       volumes: z.array(
         z.looseObject({
           volumeId: z.string(),
           volumeName: z.string(),
           backupId: z.string(),
+          backupSha256: z.string(),
           backupFinishedAt: timestamp,
+          recoveryPoint: timestamp,
+          recoveryPointBasis: z.enum(['captured', 'capture-window', 'legacy-bound']),
+          recoveryPointUncertain: z.boolean(),
+          capturedAt: timestamp,
+          capturedUntil: timestamp,
+          captureConsistency: z.enum(['offline', 'crash-consistent']).nullable(),
         })
       ),
       resumed: z.boolean().optional(),

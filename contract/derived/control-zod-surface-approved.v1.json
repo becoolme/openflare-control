@@ -8159,6 +8159,31 @@
           }
         },
         {
+          "path": "volumes[].lastBackup.captureConsistency",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": ["offline", "crash-consistent"]
+          },
+          "values": ["offline", "crash-consistent"]
+        },
+        {
+          "path": "volumes[].lastBackup.capturedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastBackup.capturedUntil",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "volumes[].lastBackup.cellId",
           "type": "string",
           "optional": false,
@@ -8282,6 +8307,31 @@
           "defaulted": false
         },
         {
+          "path": "volumes[].lastBackup.recoveryPoint",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastBackup.recoveryPointBasis",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": ["captured", "capture-window", "legacy-bound"]
+          },
+          "values": ["captured", "capture-window", "legacy-bound"]
+        },
+        {
+          "path": "volumes[].lastBackup.recoveryPointUncertain",
+          "type": "boolean",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "volumes[].lastBackup.sha256",
           "type": "string",
           "optional": false,
@@ -8339,6 +8389,243 @@
           "type": "string",
           "optional": false,
           "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastSuccessBackup.bytes",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "volumes[].lastSuccessBackup.captureConsistency",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": ["offline", "crash-consistent"]
+          },
+          "values": ["offline", "crash-consistent"]
+        },
+        {
+          "path": "volumes[].lastSuccessBackup.capturedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastSuccessBackup.capturedUntil",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastSuccessBackup.cellId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastSuccessBackup.containerId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastSuccessBackup.containerName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastSuccessBackup.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastSuccessBackup.deletedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastSuccessBackup.destinationId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastSuccessBackup.error",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastSuccessBackup.errorCode",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastSuccessBackup.finishedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastSuccessBackup.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastSuccessBackup.kind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["manual", "scheduled", "pre-deploy", "host-change", "migration"]
+          },
+          "values": ["manual", "scheduled", "pre-deploy", "host-change", "migration"]
+        },
+        {
+          "path": "volumes[].lastSuccessBackup.objectKey",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastSuccessBackup.opId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastSuccessBackup.payloadKind",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastSuccessBackup.protected",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastSuccessBackup.protectedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastSuccessBackup.protectedBy",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastSuccessBackup.recoveryPoint",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastSuccessBackup.recoveryPointBasis",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": ["captured", "capture-window", "legacy-bound"]
+          },
+          "values": ["captured", "capture-window", "legacy-bound"]
+        },
+        {
+          "path": "volumes[].lastSuccessBackup.recoveryPointUncertain",
+          "type": "boolean",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastSuccessBackup.sha256",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastSuccessBackup.startedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastSuccessBackup.status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["PENDING", "RUNNING", "UPLOADING", "DONE", "FAILED", "EXPIRED"]
+          },
+          "values": ["PENDING", "RUNNING", "UPLOADING", "DONE", "FAILED", "EXPIRED"]
+        },
+        {
+          "path": "volumes[].lastSuccessBackup.stoppedContainer",
+          "type": "boolean",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastSuccessBackup.teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastSuccessBackup.volumeId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastSuccessBackup.volumeName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
           "defaulted": false
         },
         {
@@ -8567,6 +8854,31 @@
           }
         },
         {
+          "path": "backups[].captureConsistency",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": ["offline", "crash-consistent"]
+          },
+          "values": ["offline", "crash-consistent"]
+        },
+        {
+          "path": "backups[].capturedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backups[].capturedUntil",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "backups[].cellId",
           "type": "string",
           "optional": false,
@@ -8692,6 +9004,31 @@
         {
           "path": "backups[].protectedBy",
           "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backups[].recoveryPoint",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backups[].recoveryPointBasis",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": ["captured", "capture-window", "legacy-bound"]
+          },
+          "values": ["captured", "capture-window", "legacy-bound"]
+        },
+        {
+          "path": "backups[].recoveryPointUncertain",
+          "type": "boolean",
           "optional": false,
           "nullable": true,
           "defaulted": false
@@ -44881,6 +45218,31 @@
           }
         },
         {
+          "path": "backup.captureConsistency",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": ["offline", "crash-consistent"]
+          },
+          "values": ["offline", "crash-consistent"]
+        },
+        {
+          "path": "backup.capturedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backup.capturedUntil",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "backup.cellId",
           "type": "string",
           "optional": false,
@@ -44999,6 +45361,31 @@
         {
           "path": "backup.protectedBy",
           "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backup.recoveryPoint",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backup.recoveryPointBasis",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": ["captured", "capture-window", "legacy-bound"]
+          },
+          "values": ["captured", "capture-window", "legacy-bound"]
+        },
+        {
+          "path": "backup.recoveryPointUncertain",
+          "type": "boolean",
           "optional": false,
           "nullable": true,
           "defaulted": false
@@ -62147,6 +62534,39 @@
           }
         },
         {
+          "path": "backups[].backupId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^vbk_[0-9a-z]{1,64}$"
+          }
+        },
+        {
+          "path": "backups[].sha256",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        {
+          "path": "backups[].volumeId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^vol_[0-9a-z]{1,64}$"
+          }
+        },
+        {
           "path": "confirmDataLossSince",
           "type": "string",
           "optional": false,
@@ -62155,6 +62575,17 @@
           "constraints": {
             "stringFormat": "datetime",
             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          }
+        },
+        {
+          "path": "deploymentId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 128
           }
         },
         {
@@ -62523,6 +62954,13 @@
           "defaulted": false
         },
         {
+          "path": "recoveryPointUncertain",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "resumed",
           "type": "boolean",
           "optional": true,
@@ -62539,6 +62977,63 @@
         {
           "path": "volumes[].backupId",
           "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].backupSha256",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].captureConsistency",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": ["offline", "crash-consistent"]
+          },
+          "values": ["offline", "crash-consistent"]
+        },
+        {
+          "path": "volumes[].capturedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].capturedUntil",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].recoveryPoint",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].recoveryPointBasis",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["captured", "capture-window", "legacy-bound"]
+          },
+          "values": ["captured", "capture-window", "legacy-bound"]
+        },
+        {
+          "path": "volumes[].recoveryPointUncertain",
+          "type": "boolean",
           "optional": false,
           "nullable": false,
           "defaulted": false
@@ -80925,6 +81420,31 @@
           }
         },
         {
+          "path": "backup.captureConsistency",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": ["offline", "crash-consistent"]
+          },
+          "values": ["offline", "crash-consistent"]
+        },
+        {
+          "path": "backup.capturedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backup.capturedUntil",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "backup.cellId",
           "type": "string",
           "optional": false,
@@ -81043,6 +81563,31 @@
         {
           "path": "backup.protectedBy",
           "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backup.recoveryPoint",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backup.recoveryPointBasis",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": ["captured", "capture-window", "legacy-bound"]
+          },
+          "values": ["captured", "capture-window", "legacy-bound"]
+        },
+        {
+          "path": "backup.recoveryPointUncertain",
+          "type": "boolean",
           "optional": false,
           "nullable": true,
           "defaulted": false

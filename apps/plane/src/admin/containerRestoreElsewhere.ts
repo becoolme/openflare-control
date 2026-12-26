@@ -15,6 +15,7 @@ import type { ContainerMigrationJsonObject } from '../containerMigrationDriver.j
 import { newContainerMigrationId } from '../containerMigrationStore.js'
 import { CONTAINER_MIGRATION_SOURCE_RETENTION_HOURS_DEFAULT } from '../containerMigrationState.js'
 import { AGE_RECIPIENT_SHAPE, VOLUME_RESTORE_CAPABILITY } from '../volumeRestores.js'
+import { volumeBackupRecoveryPoint, type VolumeBackupRecoveryPoint } from '../volumeBackups.js'
 import { recordAudit, resolveAuditActor, type AuditActorKind } from '../audit.js'
 import {
   type AdminDeps,
@@ -38,6 +39,14 @@ import {
 } from './containerMigrations.js'
 import { assertMemberContainerDeployGrant } from './standaloneContainers.js'
 
+const restoreBackupExpectation = z
+  .object({
+    volumeId: z.string().regex(/^vol_[0-9a-z]{1,64}$/),
+    backupId: z.string().regex(/^vbk_[0-9a-z]{1,64}$/),
+    sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  })
+  .strict()
+
 export const restoreContainerElsewhereInput = z
   .object({
     targetCellId: cellId,
@@ -45,9 +54,25 @@ export const restoreContainerElsewhereInput = z
       .string()
       .regex(/^vbk_[0-9a-z]{1,64}$/)
       .optional(),
+    deploymentId: z.string().min(1).max(128),
     confirmDataLossSince: z.string().datetime({ offset: true }),
+    backups: z.array(restoreBackupExpectation).min(1).max(200),
   })
   .strict()
+  .superRefine((value, ctx) => {
+    const volumes = new Set<string>()
+    const backups = new Set<string>()
+    for (const item of value.backups) {
+      if (volumes.has(item.volumeId)) {
+        ctx.addIssue({ code: 'custom', message: 'backups must name each volume once' })
+      }
+      if (backups.has(item.backupId)) {
+        ctx.addIssue({ code: 'custom', message: 'backups must name each backup once' })
+      }
+      volumes.add(item.volumeId)
+      backups.add(item.backupId)
+    }
+  })
 export type RestoreContainerElsewhereInput = z.infer<typeof restoreContainerElsewhereInput>
 
 interface SelectedBackup {
@@ -56,7 +81,9 @@ interface SelectedBackup {
   mountPath: string
   backup: Row
   backupId: string
+  sha256: string
   finishedAt: Date
+  recoveryPoint: VolumeBackupRecoveryPoint
 }
 
 const containerNotFound = () =>
@@ -81,7 +108,8 @@ function restorableBackup(row: Row): boolean {
     Number(row.bytes) >= 0 &&
     typeof row.sha256 === 'string' &&
     /^[0-9a-f]{64}$/.test(row.sha256) &&
-    backupFinishedAt(row) !== null
+    backupFinishedAt(row) !== null &&
+    volumeBackupRecoveryPoint(row) !== null
   )
 }
 
@@ -185,14 +213,17 @@ async function selectRestoreBackups(
         : await newestRestorableBackup(deps, volumeId)
     if (!backup) throw backupMissing(volume.name)
     const finishedAt = backupFinishedAt(backup)
-    if (!finishedAt) throw backupMissing(volume.name)
+    const recoveryPoint = volumeBackupRecoveryPoint(backup)
+    if (!finishedAt || !recoveryPoint) throw backupMissing(volume.name)
     selected.push({
       volumeId,
       volumeName: volume.name,
       mountPath: volume.mountPath,
       backup,
       backupId: s(backup.id),
+      sha256: s(backup.sha256),
       finishedAt,
+      recoveryPoint,
     })
   }
   if (pinned && !selected.some((entry) => entry.backupId === s(pinned.id))) {
@@ -202,8 +233,47 @@ async function selectRestoreBackups(
       'OF_VOLUME_RESTORE_BACKUP_NOT_RESTORABLE'
     )
   }
-  const dataLossSince = new Date(Math.min(...selected.map((entry) => entry.finishedAt.getTime())))
+  const dataLossSince = new Date(
+    Math.min(...selected.map((entry) => entry.recoveryPoint.at.getTime()))
+  )
   return { selected, dataLossSince }
+}
+
+/** The operator's confirmation names the frozen deployment and the exact
+ * backup identity/digest selected for every volume. Comparing the submitted
+ * expectation with the selection computed now refuses a request that raced a
+ * newer backup of any volume (including a non-minimum one whose timestamp
+ * would not move the recovery point). */
+function assertSelectionBound(
+  body: RestoreContainerElsewhereInput,
+  frozen: { deploymentId: string },
+  chosen: { selected: SelectedBackup[]; dataLossSince: Date }
+): void {
+  if (body.deploymentId !== frozen.deploymentId) {
+    throw new OfControlError(
+      409,
+      'The active deployment changed since this restore was confirmed; fetch the latest container and backup state and confirm again',
+      'OF_CONTAINER_RESTORE_CONFIRMATION_STALE'
+    )
+  }
+  const expected = new Map(body.backups.map((item) => [item.volumeId, item]))
+  if (expected.size !== chosen.selected.length) {
+    throw new OfControlError(
+      409,
+      'The set of selected volume backups changed since this restore was confirmed; fetch the latest backup state and confirm again',
+      'OF_CONTAINER_RESTORE_CONFIRMATION_STALE'
+    )
+  }
+  for (const entry of chosen.selected) {
+    const item = expected.get(entry.volumeId)
+    if (!item || item.backupId !== entry.backupId || item.sha256 !== entry.sha256) {
+      throw new OfControlError(
+        409,
+        `The selected backup of volume ${entry.volumeName} changed since this restore was confirmed; fetch the latest backup state and confirm again`,
+        'OF_CONTAINER_RESTORE_CONFIRMATION_STALE'
+      )
+    }
+  }
 }
 
 function assertConfirmation(selected: { dataLossSince: Date; confirm: Date }): void {
@@ -256,6 +326,7 @@ export function registerContainerRestoreElsewhere(app: Hono, deps: AdminDeps): v
       )
     }
     const chosen = await selectRestoreBackups(deps, container, frozen.spec.volumes, body.backupId)
+    assertSelectionBound(body, frozen, chosen)
     assertConfirmation({
       dataLossSince: chosen.dataLossSince,
       confirm: new Date(body.confirmDataLossSince),
@@ -315,12 +386,15 @@ export function registerContainerRestoreElsewhere(app: Hono, deps: AdminDeps): v
         if (activeMigration) {
           const activeVolumes = await rows(
             db,
-            `select volume_id, backup_id from plane_container_migration_volumes
+            `select volume_id, backup_id, backup_sha256 from plane_container_migration_volumes
               where migration_id=$1`,
             [activeMigration.migration_id]
           )
           const activeBackups = new Map(
-            activeVolumes.map((row) => [s(row.volume_id), s(row.backup_id)])
+            activeVolumes.map((row) => [
+              s(row.volume_id),
+              { backupId: s(row.backup_id), sha256: s(row.backup_sha256) },
+            ])
           )
           const sameRestore =
             s(activeMigration.origin_kind) === 'lost-cell-restore' &&
@@ -328,7 +402,10 @@ export function registerContainerRestoreElsewhere(app: Hono, deps: AdminDeps): v
             s(activeMigration.target_cell_id) === body.targetCellId &&
             s(activeMigration.deployment_id) === frozen.deploymentId &&
             activeBackups.size === chosen.selected.length &&
-            chosen.selected.every((entry) => activeBackups.get(entry.volumeId) === entry.backupId)
+            chosen.selected.every((entry) => {
+              const active = activeBackups.get(entry.volumeId)
+              return active?.backupId === entry.backupId && active.sha256 === entry.sha256
+            })
           if (sameRestore) {
             resumed = true
             return activeMigration
@@ -514,7 +591,19 @@ export function registerContainerRestoreElsewhere(app: Hono, deps: AdminDeps): v
             )
           }
           const finishedAt = backupFinishedAt(lockedBackup)
-          if (!finishedAt || finishedAt.getTime() !== entry.finishedAt.getTime()) {
+          const recoveryPoint = volumeBackupRecoveryPoint(lockedBackup)
+          if (
+            !finishedAt ||
+            finishedAt.getTime() !== entry.finishedAt.getTime() ||
+            s(lockedBackup.sha256) !== entry.sha256 ||
+            s(lockedBackup.object_key) !== s(entry.backup.object_key) ||
+            Number(lockedBackup.bytes) !== Number(entry.backup.bytes) ||
+            !recoveryPoint ||
+            recoveryPoint.at.getTime() !== entry.recoveryPoint.at.getTime() ||
+            recoveryPoint.basis !== entry.recoveryPoint.basis ||
+            recoveryPoint.uncertain !== entry.recoveryPoint.uncertain ||
+            recoveryPoint.consistency !== entry.recoveryPoint.consistency
+          ) {
             throw new OfControlError(
               409,
               `The selected backup of volume ${entry.volumeName} changed while the restore was being created; confirm the recovery point again`,
@@ -601,11 +690,18 @@ export function registerContainerRestoreElsewhere(app: Hono, deps: AdminDeps): v
             created: true,
             originKind: 'lost-cell-restore',
             recoveryPoint: chosen.dataLossSince.toISOString(),
+            recoveryPointUncertain: chosen.selected.some((entry) => entry.recoveryPoint.uncertain),
             backups: chosen.selected.map((entry) => ({
               volumeId: entry.volumeId,
               volumeName: entry.volumeName,
               backupId: entry.backupId,
+              sha256: entry.sha256,
               finishedAt: entry.finishedAt.toISOString(),
+              recoveryPoint: entry.recoveryPoint.at.toISOString(),
+              recoveryPointBasis: entry.recoveryPoint.basis,
+              recoveryPointUncertain: entry.recoveryPoint.uncertain,
+              capturedAt: entry.recoveryPoint.capturedAt?.toISOString() ?? null,
+              capturedUntil: entry.recoveryPoint.capturedUntil?.toISOString() ?? null,
             })),
           },
           actor.kind,
@@ -624,11 +720,18 @@ export function registerContainerRestoreElsewhere(app: Hono, deps: AdminDeps): v
               targetCellId: body.targetCellId,
               migrationId,
               recoveryPoint: chosen.dataLossSince.toISOString(),
+              recoveryPointUncertain: chosen.selected.some(
+                (entry) => entry.recoveryPoint.uncertain
+              ),
               backups: chosen.selected.map((entry) => ({
                 volumeId: entry.volumeId,
                 volumeName: entry.volumeName,
                 backupId: entry.backupId,
+                sha256: entry.sha256,
                 finishedAt: entry.finishedAt.toISOString(),
+                recoveryPoint: entry.recoveryPoint.at.toISOString(),
+                recoveryPointBasis: entry.recoveryPoint.basis,
+                recoveryPointUncertain: entry.recoveryPoint.uncertain,
               })),
             },
           },
@@ -657,11 +760,19 @@ export function registerContainerRestoreElsewhere(app: Hono, deps: AdminDeps): v
         data: {
           migration: mapContainerMigration(record, containerName),
           recoveryPoint: chosen.dataLossSince.toISOString(),
+          recoveryPointUncertain: chosen.selected.some((entry) => entry.recoveryPoint.uncertain),
           volumes: chosen.selected.map((entry) => ({
             volumeId: entry.volumeId,
             volumeName: entry.volumeName,
             backupId: entry.backupId,
+            backupSha256: entry.sha256,
             backupFinishedAt: entry.finishedAt.toISOString(),
+            recoveryPoint: entry.recoveryPoint.at.toISOString(),
+            recoveryPointBasis: entry.recoveryPoint.basis,
+            recoveryPointUncertain: entry.recoveryPoint.uncertain,
+            capturedAt: entry.recoveryPoint.capturedAt?.toISOString() ?? null,
+            capturedUntil: entry.recoveryPoint.capturedUntil?.toISOString() ?? null,
+            captureConsistency: entry.recoveryPoint.consistency,
           })),
           ...(resumed ? { resumed: true } : {}),
         },

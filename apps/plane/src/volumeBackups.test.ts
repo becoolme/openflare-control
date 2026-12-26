@@ -7,6 +7,7 @@ import {
   parseAgeRecipients,
   partSizeFor,
   resolveRecordedDestination,
+  volumeBackupRecoveryPoint,
   volumeObjectKey,
   type LoadedDestination,
 } from './volumeBackups.js'
@@ -246,6 +247,91 @@ describe('volumeBackupDoneRef', () => {
     { ...ok, durationMs: undefined },
   ])('rejects %j', (value) => {
     expect(volumeBackupDoneRef(value)).toBeNull()
+  })
+})
+
+describe('volumeBackupDoneRef capture evidence', () => {
+  const ok = {
+    bytes: 10,
+    sha256: 'a'.repeat(64),
+    stoppedContainer: true,
+    durationMs: 5,
+  }
+  const capture = {
+    startedAtMs: 1_700_000_000_000,
+    finishedAtMs: 1_700_000_001_000,
+    consistency: 'offline',
+  }
+  it('accepts optional capture evidence and rejects malformed shapes', () => {
+    expect(volumeBackupDoneRef({ ...ok, capture })).toEqual({ ...ok, capture })
+    expect(
+      volumeBackupDoneRef({ ...ok, capture: { ...capture, finishedAtMs: capture.startedAtMs - 1 } })
+    ).toBeNull()
+    expect(
+      volumeBackupDoneRef({ ...ok, capture: { ...capture, consistency: 'online' } })
+    ).toBeNull()
+    expect(volumeBackupDoneRef({ ...ok, capture: { ...capture, extra: 1 } })).toBeNull()
+  })
+})
+
+describe('volumeBackupRecoveryPoint', () => {
+  const base = {
+    status: 'DONE',
+    created_at: '2026-01-01T00:00:00.000Z',
+    started_at: '2026-01-01T01:00:00.000Z',
+    finished_at: '2026-01-01T03:00:00.000Z',
+    stopped_container: true,
+  }
+  it('uses reported offline capture start as a reliable point', () => {
+    const recovery = volumeBackupRecoveryPoint({
+      ...base,
+      capture_started_at: '2026-01-01T02:00:00.000Z',
+      capture_finished_at: '2026-01-01T02:10:00.000Z',
+      capture_consistency: 'offline',
+      capture_reported: true,
+    })
+    expect(recovery).toMatchObject({
+      basis: 'captured',
+      uncertain: false,
+      consistency: 'offline',
+    })
+    expect(recovery?.at.toISOString()).toBe('2026-01-01T02:00:00.000Z')
+  })
+  it('keeps online or plane-bounded capture windows uncertain', () => {
+    expect(
+      volumeBackupRecoveryPoint({
+        ...base,
+        stopped_container: false,
+        capture_started_at: '2026-01-01T02:00:00.000Z',
+        capture_finished_at: '2026-01-01T02:10:00.000Z',
+        capture_consistency: 'crash-consistent',
+        capture_reported: true,
+      })
+    ).toMatchObject({ basis: 'captured', uncertain: true, consistency: 'crash-consistent' })
+    expect(
+      volumeBackupRecoveryPoint({
+        ...base,
+        capture_started_at: '2026-01-01T01:00:00.000Z',
+        capture_finished_at: '2026-01-01T02:00:00.000Z',
+        capture_reported: false,
+      })
+    ).toMatchObject({ basis: 'capture-window', uncertain: true })
+  })
+  it('falls back to the earliest known timestamp for legacy rows', () => {
+    const recovery = volumeBackupRecoveryPoint(base)
+    expect(recovery).toMatchObject({ basis: 'legacy-bound', uncertain: true })
+    expect(recovery?.at.toISOString()).toBe('2026-01-01T00:00:00.000Z')
+  })
+  it('ignores capture evidence that finishes after the observed completion', () => {
+    const recovery = volumeBackupRecoveryPoint({
+      ...base,
+      capture_started_at: '2026-01-01T02:30:00.000Z',
+      capture_finished_at: '2026-01-01T03:30:00.000Z',
+      capture_consistency: 'offline',
+      capture_reported: true,
+    })
+    expect(recovery).toMatchObject({ basis: 'legacy-bound', uncertain: true })
+    expect(recovery?.at.toISOString()).toBe('2026-01-01T00:00:00.000Z')
   })
 })
 

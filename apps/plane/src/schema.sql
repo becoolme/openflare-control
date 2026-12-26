@@ -5226,6 +5226,13 @@ create table if not exists plane_volume_backups (
   upload_completed_at timestamptz,
   bytes bigint check (bytes >= 0),
   sha256 text check (sha256 ~ '^[0-9a-f]{64}$'),
+  -- Capture evidence is recorded when the archive is produced, independently
+  -- of upload completion. `capture_reported` distinguishes the cell's own
+  -- capture interval from the plane's conservative upload-start bound.
+  capture_started_at timestamptz,
+  capture_finished_at timestamptz,
+  capture_consistency text check (capture_consistency in ('offline','crash-consistent')),
+  capture_reported boolean not null default false,
   stopped_container boolean,
   error text,
   created_at timestamptz not null default now(),
@@ -5249,6 +5256,22 @@ alter table plane_volume_backups add column if not exists declared_parts integer
 alter table plane_volume_backups add column if not exists destination_endpoint text;
 alter table plane_volume_backups add column if not exists destination_bucket text;
 alter table plane_volume_backups add column if not exists destination_region text;
+-- Capture/consistency evidence independent of upload completion (issue #2482).
+alter table plane_volume_backups add column if not exists capture_started_at timestamptz;
+alter table plane_volume_backups add column if not exists capture_finished_at timestamptz;
+alter table plane_volume_backups add column if not exists capture_consistency text;
+alter table plane_volume_backups add column if not exists capture_reported boolean not null default false;
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_volume_backups_capture_consistency_check'
+       and conrelid = 'plane_volume_backups'::regclass
+  ) then
+    alter table plane_volume_backups add constraint plane_volume_backups_capture_consistency_check
+      check (capture_consistency is null or capture_consistency in ('offline','crash-consistent'));
+  end if;
+end $$;
 -- Protected restore points (issue #363): retention never deletes a protected
 -- backup, and protecting/unprotecting is audited. `protected_by` is the
 -- audit actor string captured at the time of the change.

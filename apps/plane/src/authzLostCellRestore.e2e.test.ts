@@ -116,7 +116,9 @@ maybe('lost-cell restore authorization e2e', () => {
     const restorePath = `/api/v1/cells/${CELL}/teams/${team}/containers/migapp/restore-elsewhere`
     const restoreBody = {
       targetCellId: 'authz-other-cell',
+      deploymentId: 'cd_authz',
       confirmDataLossSince: '2026-01-01T00:00:00.000Z',
+      backups: [{ volumeId: 'vol_authz', backupId: 'vbk_authz', sha256: '0'.repeat(64) }],
     }
     const forbidden: [string, Headers][] = [
       ['deployer-other-team', deployerOtherTeam],
@@ -153,7 +155,9 @@ maybe('lost-cell restore authorization e2e', () => {
       (
         await call('POST', restorePath, await key(['containers:write']), {
           targetCellId: 'authz-other-cell',
+          deploymentId: 'cd_authz',
           confirmDataLossSince: '2026-01-01T00:00:00.000Z',
+          backups: [{ volumeId: 'vol_authz', backupId: 'vbk_authz', sha256: '0'.repeat(64) }],
         })
       ).status
     ).toBe(404)

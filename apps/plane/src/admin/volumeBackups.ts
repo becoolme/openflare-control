@@ -243,14 +243,14 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
         ? []
         : await rows(
             deps,
-            `select distinct on (volume_id) volume_id, finished_at from plane_volume_backups
+            `select distinct on (volume_id) * from plane_volume_backups
               where volume_id = any($1::text[]) and status='DONE' and deleted_at is null
                 and object_key is not null and destination_id is not null
                 and bytes is not null and sha256 is not null and finished_at is not null
               order by volume_id, finished_at desc, created_at desc, id desc`,
             [volumeIds]
           )
-    const doneByVolume = new Map(lastDone.map((r) => [String(r.volume_id), r.finished_at]))
+    const doneByVolume = new Map(lastDone.map((r) => [String(r.volume_id), r]))
     // Archives whose volume row is gone entirely (container hard-deleted)
     // stay listed from their denormalised names until retention removes them.
     // This listing is capped on its own so the response stays proportional to
@@ -258,11 +258,11 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
     const orphanArchives = await rows(
       deps,
       `select distinct on (b.volume_id) b.*,
-              (select d.finished_at from plane_volume_backups d
+              (select to_jsonb(d) from plane_volume_backups d
                 where d.volume_id=b.volume_id and d.status='DONE' and d.deleted_at is null
                   and d.object_key is not null and d.destination_id is not null
                   and d.bytes is not null and d.sha256 is not null and d.finished_at is not null
-                order by d.finished_at desc, d.created_at desc, d.id desc limit 1) as last_done_finished_at
+                order by d.finished_at desc, d.created_at desc, d.id desc limit 1) as last_done_backup
          from plane_volume_backups b
         where not (b.volume_id = any($1::text[]))
           and exists (select 1 from plane_volume_backups d
@@ -303,14 +303,18 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
         policy: r.p_enabled == null ? null : mapPolicy({ ...r, enabled: r.p_enabled }),
         lastBackup: last ? mapVolumeBackup(last) : null,
         lastSuccessAt: doneByVolume.has(id)
-          ? new Date(doneByVolume.get(id) as string).toISOString()
+          ? new Date(doneByVolume.get(id)!.finished_at as string).toISOString()
           : null,
+        lastSuccessBackup: doneByVolume.has(id) ? mapVolumeBackup(doneByVolume.get(id)!) : null,
         active: last ? ['PENDING', 'RUNNING', 'UPLOADING'].includes(String(last.status)) : false,
       }
     })
     for (const last of orphanArchives) {
       const id = String(last.volume_id)
       if (known.has(id)) continue
+      const lastSuccess = last.last_done_backup
+        ? mapVolumeBackup(last.last_done_backup as Row)
+        : null
       out.push({
         volumeId: id,
         teamId: String(last.team_id),
@@ -329,7 +333,8 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
         defaultStopContainer: false,
         policy: null,
         lastBackup: mapVolumeBackup(last),
-        lastSuccessAt: new Date(last.last_done_finished_at as string).toISOString(),
+        lastSuccessAt: lastSuccess?.finishedAt ?? null,
+        lastSuccessBackup: lastSuccess,
         active: false,
       })
     }

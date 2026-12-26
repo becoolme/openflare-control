@@ -10,11 +10,7 @@ import { createServer, type Server } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
-import {
-  canonicalControlPlaneSnapshotV2,
-  type BundleStore,
-  type SnapshotSigningContext,
-} from 'openflare-control'
+import { canonicalControlPlaneSnapshotV2, type SnapshotSigningContext } from 'openflare-control'
 import { createApp } from './routes.js'
 import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
@@ -31,6 +27,12 @@ import { createContainerMigrationTargetExecutors } from './containerMigrationTar
 import { createContainerMigrationCutoverExecutors } from './containerMigrationCutover.js'
 import { secretContexts } from './secretContexts.js'
 import { databaseNow } from './testing/databaseNow.js'
+import {
+  decodeArchive,
+  NoBundles,
+  RestoreBackupKit,
+  sha256,
+} from './testing/restoreElsewhereBackups.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -38,17 +40,6 @@ const TOKEN = 'container-restore-elsewhere-e2e-token'
 const DIGEST_HEX = 'c'.repeat(64)
 const DIGEST = `sha256:${DIGEST_HEX}`
 const RECIPIENT = 'age1' + 'q'.repeat(58)
-const sha256 = (value: Uint8Array | string) => createHash('sha256').update(value).digest('hex')
-
-class NoBundles implements BundleStore {
-  async put() {
-    return { key: 'x', sha256: 'f'.repeat(64) }
-  }
-  async get() {
-    return null
-  }
-}
-
 maybe('container restore elsewhere e2e', () => {
   let pool: Pool
   let app: ReturnType<typeof createApp>
@@ -62,9 +53,19 @@ maybe('container restore elsewhere e2e', () => {
   let serviceFixture: any
   let notLostFixture: any
   let notLostBackup: any
+  let stoppedBackup: any
+  let errorBackup: any
+  let serviceBackup: any
   let multiFixture: any
   let cacheBackup: any
   let dataBackup: any
+  let multiRaceFixture: any
+  let raceCacheBackup: any
+  let raceDataBackup: any
+  let legacyFixture: any
+  let legacyBackup: any
+  let onlineFixture: any
+  let onlineBackup: any
   let pinFixture: any
   let pinOlderBackup: any
   let pinNewerBackup: any
@@ -72,6 +73,8 @@ maybe('container restore elsewhere e2e', () => {
   let restoredBackup: any
   let rollbackFixture: any
   let rollbackBackup: any
+  let resumedWriteAtMs = 0
+  let uploadStartCaptureSnapshot: any
   let executors: ReturnType<typeof createContainerMigrationDataMoveExecutors> &
     ReturnType<typeof createContainerMigrationTargetExecutors> &
     ReturnType<typeof createContainerMigrationCutoverExecutors>
@@ -80,7 +83,6 @@ maybe('container restore elsewhere e2e', () => {
   const team = `restore-team-${suffix}`
   const source = `restore-src-${suffix}`
   const target = `restore-tgt-${suffix}`
-  let backupSequence = 0
   let s3Server: Server
   let s3Endpoint = ''
   const s3Objects = new Map<string, { bytes: Buffer; etag: string }>()
@@ -95,28 +97,10 @@ maybe('container restore elsewhere e2e', () => {
     'base/16384/2608': 'live row written after the backup\n',
     'base/16384/stale': 'live-only file that must not reach the target\n',
   }
-  let exactBackupId: string | null = null
+  const exactBackupIds = new Set<string>()
   let sourceVolumeFiles = new Map<string, string>()
   let stagedTargetVolumeFiles = new Map<string, string>()
   let targetVolumeFiles = new Map<string, string>()
-
-  const encodeArchive = (files: ReadonlyMap<string, string> | Record<string, string>) => {
-    const object = files instanceof Map ? Object.fromEntries(files) : files
-    return Buffer.from(
-      JSON.stringify({ format: 'openflare-e2e-volume-archive-v1', files: object }),
-      'utf8'
-    )
-  }
-
-  function decodeArchive(bytes: Buffer): Map<string, string> {
-    const parsed = JSON.parse(bytes.toString('utf8')) as {
-      format?: string
-      files?: Record<string, string>
-    }
-    if (parsed.format !== 'openflare-e2e-volume-archive-v1' || !parsed.files)
-      throw new Error('archive format is not the fake volume archive')
-    return new Map(Object.entries(parsed.files))
-  }
 
   async function call(method: string, path: string, body?: unknown) {
     const res = await app.request(path, {
@@ -127,6 +111,21 @@ maybe('container restore elsewhere e2e', () => {
     const text = await res.text()
     return { status: res.status, body: text ? (JSON.parse(text) as any) : null }
   }
+
+  const backupKit = new RestoreBackupKit({
+    get pool() {
+      return pool
+    },
+    call: (method, path, body) => call(method, path, body),
+    source,
+    target,
+    team,
+    suffix,
+    exactBackupIds,
+  })
+  const insertCompletedBackup = backupKit.insertCompletedBackup.bind(backupKit)
+  const createRealBackup = backupKit.createRealBackup.bind(backupKit)
+  const confirmedRestore = backupKit.confirmedRestore.bind(backupKit)
 
   async function drive(migrationId: string): Promise<ContainerMigrationDriveOutcome> {
     return driveContainerMigrationOnce(migrationStore, migrationId, executors, {
@@ -208,110 +207,6 @@ maybe('container restore elsewhere e2e', () => {
     }
   }
 
-  async function pendingBackupOp(volumeId: string, backupId: string) {
-    const deadline = Date.now() + 5_000
-    for (;;) {
-      const { rows } = await pool.query(
-        `select id, seq, payload from plane_cell_ops
-          where cell_id=$1 and resource_key=$2 and kind='CONTAINER_VOLUME_BACKUP'
-            and payload->>'backupId'=$3
-          order by seq desc limit 1`,
-        [source, volumeId, backupId]
-      )
-      if (rows[0]) return rows[0] as any
-      if (Date.now() > deadline) throw new Error('backup cell op was not minted')
-      await new Promise((resolve) => setTimeout(resolve, 25))
-    }
-  }
-
-  /** Execute the cell half of a real backup operation against the fake object
-   * store: start the multipart upload, PUT the genuine archive bytes through
-   * the presigned URL, complete it, then acknowledge the op. */
-  async function finishRealBackup(op: any, archive: Buffer) {
-    const bytes = archive.byteLength
-    const sha = sha256(archive)
-    const start = await call(
-      'POST',
-      `/api/internal/clusters/${source}/of/volume-backups/${op.id}/start`,
-      { bytes, sha256: sha, parts: 1 }
-    )
-    expect(start.status, JSON.stringify(start.body)).toBe(200)
-    const part = await call(
-      'POST',
-      `/api/internal/clusters/${source}/of/volume-backups/${op.id}/parts/1`,
-      {}
-    )
-    expect(part.status, JSON.stringify(part.body)).toBe(200)
-    expect(part.body.data.method).toBe('PUT')
-    const uploaded = await fetch(part.body.data.url, {
-      method: 'PUT',
-      body: new Uint8Array(archive),
-    })
-    expect(uploaded.status).toBe(200)
-    const etag = uploaded.headers.get('etag')
-    expect(etag).toBeTruthy()
-    const complete = await call(
-      'POST',
-      `/api/internal/clusters/${source}/of/volume-backups/${op.id}/complete`,
-      { parts: [{ n: 1, etag }], bytes, sha256: sha }
-    )
-    expect(complete.status, JSON.stringify(complete.body)).toBe(200)
-    const done = await call('POST', `/api/internal/clusters/${source}/of/cell-ops/ack`, {
-      acks: [
-        {
-          seq: Number(op.seq),
-          status: 'DONE',
-          result: { bytes, sha256: sha, stoppedContainer: false, durationMs: 5 },
-        },
-      ],
-    })
-    expect(done.status, JSON.stringify(done.body)).toBe(200)
-    expect(done.body.data).toEqual({ acked: 1, malformed: 0 })
-  }
-
-  async function createRealBackup(fixture: any, volume: any, files: Record<string, string>) {
-    sourceVolumeFiles = new Map(Object.entries(files))
-    const started = await call('POST', `/api/v1/backups/volumes/${volume.volume_id}/run`, {
-      stopContainer: false,
-    })
-    expect(started.status, JSON.stringify(started.body)).toBe(202)
-    const backupId = started.body.data.backup.id as string
-    await finishRealBackup(await pendingBackupOp(volume.volume_id, backupId), encodeArchive(files))
-    const history = await call('GET', `/api/v1/backups/volumes/${volume.volume_id}/history`)
-    expect(history.status).toBe(200)
-    const backup = history.body.data.backups.find((row: any) => row.id === backupId)
-    expect(backup).toMatchObject({ id: backupId, status: 'DONE' })
-    exactBackupId = backupId
-    return { id: backupId, finishedAt: backup.finishedAt as string }
-  }
-
-  async function insertCompletedBackup(fixture: any, volume: any, finishedAt: string) {
-    backupSequence += 1
-    const id = `vbk_${suffix}${backupSequence.toString(36)}`
-    await pool.query(
-      `insert into plane_volume_backups
-         (id, volume_id, team_id, cluster_id, container_id, volume_name, container_name,
-          kind, status, destination_id, object_key, upload_completed_at, bytes, sha256,
-          stopped_container, finished_at)
-       values ($1,$2,$3,$4,$5,$6,$7,'scheduled','DONE','backup-destination',
-               $8,$9,$10,$11,false,$9)`,
-      [
-        id,
-        volume.volume_id,
-        team,
-        source,
-        fixture.containerId,
-        volume.name,
-        fixture.name,
-        `volume-backups/${volume.volume_id}/${id}.tar.zst.age`,
-        finishedAt,
-        4096 + backupSequence,
-        sha256(`${fixture.containerId}:${volume.volume_id}:${id}`),
-      ]
-    )
-    return { id, finishedAt }
-  }
-
   async function declareSourceLost() {
     const declared = await call('POST', `/api/v1/cells/${source}/declare-lost`, {
       expectLastPollBefore: await databaseNow(pool),
@@ -357,7 +252,7 @@ maybe('container restore elsewhere e2e', () => {
     expect(JSON.stringify(op.payload)).not.toMatch(/http|objectKey/)
     let bytes = 4096
     let fileCount = 12
-    if (restore.backup_id === exactBackupId) {
+    if (exactBackupIds.has(String(restore.backup_id))) {
       // The target cell never receives object coordinates in its op. It opens
       // the authenticated internal download-url channel, validates the exact
       // byte count and digest the plane verified at backup completion, and only
@@ -402,7 +297,7 @@ maybe('container restore elsewhere e2e', () => {
     expect(op.payload.stageId).toBe(current.stage_id)
     let bytes = 4096
     let fileCount = 12
-    if (current.backup_id === exactBackupId) {
+    if (exactBackupIds.has(String(current.backup_id))) {
       // require-empty: the fake target refuses to overlay existing bytes. The
       // apply swaps in exactly what the validated prepare staged.
       expect(targetVolumeFiles.size).toBe(0)
@@ -745,7 +640,7 @@ maybe('container restore elsewhere e2e', () => {
     // Give lifecycle-state fixtures their own restorable backups so each
     // refusal below exercises exactly one cause: backup evidence selection
     // necessarily runs before the locked status re-check inside creation.
-    await insertCompletedBackup(
+    stoppedBackup = await insertCompletedBackup(
       stoppedFixture,
       stoppedFixture.volumes[0],
       '2026-01-02T03:04:05.000Z'
@@ -755,13 +650,17 @@ maybe('container restore elsewhere e2e', () => {
       'STOPPED',
     ])
     errorFixture = await createFixture(`error${suffix}`)
-    await insertCompletedBackup(errorFixture, errorFixture.volumes[0], '2026-01-02T03:04:05.000Z')
+    errorBackup = await insertCompletedBackup(
+      errorFixture,
+      errorFixture.volumes[0],
+      '2026-01-02T03:04:05.000Z'
+    )
     await pool.query('update plane_containers set status=$2 where container_id=$1', [
       errorFixture.containerId,
       'ERROR',
     ])
     serviceFixture = await createFixture(`svcbound${suffix}`)
-    await insertCompletedBackup(
+    serviceBackup = await insertCompletedBackup(
       serviceFixture,
       serviceFixture.volumes[0],
       '2026-01-02T03:04:05.000Z'
@@ -796,6 +695,58 @@ maybe('container restore elsewhere e2e', () => {
       pinFixture,
       pinFixture.volumes[0],
       '2026-01-05T07:08:09.456Z'
+    )
+    multiRaceFixture = await createFixture(`multirace${suffix}`, [
+      { name: 'cache', mountPath: '/cache', sizeGb: 1 },
+      { name: 'data', mountPath: '/data', sizeGb: 1 },
+    ])
+    raceCacheBackup = await insertCompletedBackup(
+      multiRaceFixture,
+      multiRaceFixture.volumes.find((volume: any) => volume.name === 'cache'),
+      '2026-01-08T04:05:06.000Z',
+      {
+        createdAt: '2026-01-08T04:00:00.000Z',
+        startedAt: '2026-01-08T04:00:05.000Z',
+        stoppedContainer: true,
+      }
+    )
+    raceDataBackup = await insertCompletedBackup(
+      multiRaceFixture,
+      multiRaceFixture.volumes.find((volume: any) => volume.name === 'data'),
+      '2026-01-08T05:06:07.000Z',
+      {
+        createdAt: '2026-01-08T05:00:00.000Z',
+        startedAt: '2026-01-08T05:00:05.000Z',
+        stoppedContainer: true,
+      }
+    )
+    legacyFixture = await createFixture(`legacy${suffix}`)
+    legacyBackup = await insertCompletedBackup(
+      legacyFixture,
+      legacyFixture.volumes[0],
+      '2026-01-09T03:04:05.000Z',
+      {
+        createdAt: '2026-01-09T01:00:00.000Z',
+        startedAt: '2026-01-09T02:00:00.000Z',
+        stoppedContainer: true,
+      }
+    )
+    onlineFixture = await createFixture(`online${suffix}`)
+    const onlineCaptureBase = Date.parse('2026-01-10T01:00:00.000Z')
+    onlineBackup = await insertCompletedBackup(
+      onlineFixture,
+      onlineFixture.volumes[0],
+      '2026-01-10T01:00:10.000Z',
+      {
+        createdAt: '2026-01-10T00:59:50.000Z',
+        stoppedContainer: false,
+        capture: {
+          startedAtMs: onlineCaptureBase,
+          finishedAtMs: onlineCaptureBase + 4000,
+          consistency: 'crash-consistent',
+        },
+        captureReported: true,
+      }
     )
     restoredFixture = await createFixture(
       `restored${suffix}`,
@@ -835,10 +786,41 @@ maybe('container restore elsewhere e2e', () => {
         }),
       ]
     )
+    const delayedCaptureBase = Date.now()
     restoredBackup = await createRealBackup(
       restoredFixture,
       restoredFixture.volumes[0],
-      EXACT_BACKUP_FILES
+      EXACT_BACKUP_FILES,
+      {
+        beforeRun: () => {
+          sourceVolumeFiles = new Map(Object.entries(EXACT_BACKUP_FILES))
+        },
+        capture: {
+          startedAtMs: delayedCaptureBase,
+          finishedAtMs: delayedCaptureBase + 10,
+          consistency: 'offline',
+        },
+        stoppedContainer: true,
+        uploadDelayMs: 750,
+        afterStart: async (op: any) => {
+          // The capture evidence is persisted when the upload starts, before
+          // any upload completion or DONE acknowledgement exists.
+          const row = await pool.query(
+            `select status, capture_started_at, capture_finished_at, capture_consistency,
+                    capture_reported
+               from plane_volume_backups where id=$1`,
+            [op.payload.backupId]
+          )
+          uploadStartCaptureSnapshot = row.rows[0]
+        },
+        afterCapture: () => {
+          // The runner resumed the workload after sealing the archive. This
+          // write is absent from the fixed archive and happens before the
+          // delayed upload completes.
+          resumedWriteAtMs = Date.now()
+          sourceVolumeFiles = new Map(Object.entries(EXACT_POST_BACKUP_FILES))
+        },
+      }
     )
     // These writes happen after the archived recovery point. They must remain
     // on the lost source for the operator and must never reach the target.
@@ -850,77 +832,89 @@ maybe('container restore elsewhere e2e', () => {
       '2026-01-06T07:08:09.000Z'
     )
 
-    const strict = await restoreElsewhere(notLostFixture.name, {
-      targetCellId: target,
-      confirmDataLossSince: notLostBackup.finishedAt,
-      unexpected: true,
-    })
+    const strict = await restoreElsewhere(
+      notLostFixture.name,
+      confirmedRestore(notLostFixture, notLostBackup.finishedAt, [notLostBackup], {
+        unexpected: true,
+      })
+    )
     expect(strict.status).toBe(400)
 
-    const sameCell = await restoreElsewhere(notLostFixture.name, {
-      targetCellId: source,
-      confirmDataLossSince: notLostBackup.finishedAt,
-    })
+    const sameCell = await restoreElsewhere(
+      notLostFixture.name,
+      confirmedRestore(notLostFixture, notLostBackup.finishedAt, [notLostBackup], {
+        targetCellId: source,
+      })
+    )
     expect(sameCell.status).toBe(400)
 
-    const sourceActive = await restoreElsewhere(notLostFixture.name, {
-      targetCellId: target,
-      confirmDataLossSince: notLostBackup.finishedAt,
-    })
+    const sourceActive = await restoreElsewhere(
+      notLostFixture.name,
+      confirmedRestore(notLostFixture, notLostBackup.finishedAt, [notLostBackup])
+    )
     expect(sourceActive.status).toBe(409)
     expect(sourceActive.body.error.code).toBe('OF_CONTAINER_RESTORE_SOURCE_NOT_LOST')
 
     await declareSourceLost()
 
-    const missing = await restoreElsewhere(missingBackupFixture.name, {
-      targetCellId: target,
-      confirmDataLossSince: '2026-01-02T03:04:05.000Z',
-    })
+    const missing = await restoreElsewhere(
+      missingBackupFixture.name,
+      confirmedRestore(missingBackupFixture, '2026-01-02T03:04:05.000Z', [
+        {
+          id: 'vbk_missing',
+          volumeId: missingBackupFixture.volumes[0].volume_id,
+          sha256: '0'.repeat(64),
+        },
+      ])
+    )
     expect(missing.status).toBe(409)
     expect(missing.body.error.code).toBe('OF_CONTAINER_RESTORE_BACKUP_MISSING')
     expect(missing.body.error.message).toContain('no completed restorable backup')
 
     const noVolumeRows = await restoreElsewhere(noVolumesFixture.name, {
       targetCellId: target,
+      deploymentId: noVolumesFixture.deploymentId,
       confirmDataLossSince: '2026-01-02T03:04:05.000Z',
+      backups: [{ volumeId: 'vol_none', backupId: 'vbk_missing', sha256: '0'.repeat(64) }],
     })
     expect(noVolumeRows.status).toBe(409)
     expect(noVolumeRows.body.error.code).toBe('OF_CONTAINER_RESTORE_NO_VOLUMES')
 
-    const stopped = await restoreElsewhere(stoppedFixture.name, {
-      targetCellId: target,
-      confirmDataLossSince: '2026-01-02T03:04:05.000Z',
-    })
+    const stopped = await restoreElsewhere(
+      stoppedFixture.name,
+      confirmedRestore(stoppedFixture, stoppedBackup.finishedAt, [stoppedBackup])
+    )
     expect(stopped.status).toBe(409)
     expect(stopped.body.error.code).toBe('OF_CONTAINER_STOPPED')
 
-    const errored = await restoreElsewhere(errorFixture.name, {
-      targetCellId: target,
-      confirmDataLossSince: '2026-01-02T03:04:05.000Z',
-    })
+    const errored = await restoreElsewhere(
+      errorFixture.name,
+      confirmedRestore(errorFixture, errorBackup.finishedAt, [errorBackup])
+    )
     expect(errored.status).toBe(409)
     expect(errored.body.error.code).toBe('OF_CONTAINER_NOT_ACTIVE')
 
-    const serviceBound = await restoreElsewhere(serviceFixture.name, {
-      targetCellId: target,
-      confirmDataLossSince: '2026-01-02T03:04:05.000Z',
-    })
+    const serviceBound = await restoreElsewhere(
+      serviceFixture.name,
+      confirmedRestore(serviceFixture, serviceBackup.finishedAt, [serviceBackup])
+    )
     expect(serviceBound.status).toBe(409)
     expect(serviceBound.body.error.code).toBe('OF_MIGRATION_SERVICE_CONSUMERS')
 
-    const stale = await restoreElsewhere(notLostFixture.name, {
-      targetCellId: target,
-      confirmDataLossSince: '2026-01-02T03:04:04.000Z',
-    })
+    const stale = await restoreElsewhere(
+      notLostFixture.name,
+      confirmedRestore(notLostFixture, '2026-01-02T03:04:04.000Z', [notLostBackup])
+    )
     expect(stale.status).toBe(409)
     expect(stale.body.error.code).toBe('OF_CONTAINER_RESTORE_CONFIRMATION_STALE')
     expect(stale.body.error.message).toContain('2026-01-02T03:04:05.000Z')
 
-    const foreignPinned = await restoreElsewhere(multiFixture.name, {
-      targetCellId: target,
-      backupId: notLostBackup.id,
-      confirmDataLossSince: cacheBackup.finishedAt,
-    })
+    const foreignPinned = await restoreElsewhere(
+      multiFixture.name,
+      confirmedRestore(multiFixture, cacheBackup.finishedAt, [cacheBackup, dataBackup], {
+        backupId: notLostBackup.id,
+      })
+    )
     expect(foreignPinned.status).toBe(404)
     expect(foreignPinned.body.error.code).toBe('OF_VOLUME_BACKUP_NOT_FOUND')
   })
@@ -983,24 +977,39 @@ maybe('container restore elsewhere e2e', () => {
         where id=$1`,
       [dataBackup.id]
     )
-    const wrong = await restoreElsewhere(multi.name, {
-      targetCellId: target,
-      confirmDataLossSince: dataBackup.finishedAt,
-    })
+    const wrong = await restoreElsewhere(
+      multi.name,
+      confirmedRestore(multi, dataBackup.finishedAt, [cacheBackup, dataBackup])
+    )
     expect(wrong.status).toBe(409)
     expect(wrong.body.error.code).toBe('OF_CONTAINER_RESTORE_CONFIRMATION_STALE')
 
-    const created = await restoreElsewhere(multi.name, {
-      targetCellId: target,
-      confirmDataLossSince: cacheBackup.finishedAt,
-    })
+    const created = await restoreElsewhere(
+      multi.name,
+      confirmedRestore(multi, cacheBackup.finishedAt, [cacheBackup, dataBackup])
+    )
     expect(created.status, JSON.stringify(created.body)).toBe(201)
     expect(created.body.data.recoveryPoint).toBe(cacheBackup.finishedAt)
+    expect(created.body.data.recoveryPointUncertain).toBe(true)
     expect(created.body.data.volumes).toHaveLength(2)
     expect(created.body.data.volumes).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ volumeName: 'cache', backupId: cacheBackup.id }),
-        expect.objectContaining({ volumeName: 'data', backupId: dataBackup.id }),
+        expect.objectContaining({
+          volumeName: 'cache',
+          backupId: cacheBackup.id,
+          backupSha256: cacheBackup.sha256,
+          recoveryPoint: cacheBackup.finishedAt,
+          recoveryPointBasis: 'legacy-bound',
+          recoveryPointUncertain: true,
+        }),
+        expect.objectContaining({
+          volumeName: 'data',
+          backupId: dataBackup.id,
+          backupSha256: dataBackup.sha256,
+          recoveryPoint: dataBackup.finishedAt,
+          recoveryPointBasis: 'legacy-bound',
+          recoveryPointUncertain: true,
+        }),
       ])
     )
     expect(created.body.data.migration).toMatchObject({
@@ -1038,20 +1047,139 @@ maybe('container restore elsewhere e2e', () => {
     })
   })
 
-  it('honours a pinned backupId instead of defaulting that volume to its newest backup', async () => {
-    const stale = await restoreElsewhere(pinFixture.name, {
-      targetCellId: target,
-      backupId: pinOlderBackup.id,
-      confirmDataLossSince: pinNewerBackup.finishedAt,
+  it('refuses a stale confirmation when a non-minimum volume gets a newer backup', async () => {
+    const fixture = multiRaceFixture
+    const recoveryPoint = '2026-01-08T04:00:00.000Z'
+    const original = confirmedRestore(fixture, recoveryPoint, [raceCacheBackup, raceDataBackup])
+    const wrongDeployment = await restoreElsewhere(fixture.name, {
+      ...original,
+      deploymentId: 'cd_differentdeployment',
     })
+    expect(wrongDeployment.status).toBe(409)
+    expect(wrongDeployment.body.error.code).toBe('OF_CONTAINER_RESTORE_CONFIRMATION_STALE')
+
+    // A newer backup of the newer (non-minimum) volume leaves the recovery
+    // point unchanged, but it is not the backup the operator confirmed.
+    const newerData = await insertCompletedBackup(
+      fixture,
+      fixture.volumes.find((volume: any) => volume.name === 'data'),
+      '2026-01-08T06:06:07.000Z',
+      { createdAt: '2026-01-08T06:00:00.000Z', stoppedContainer: true }
+    )
+    const stale = await restoreElsewhere(fixture.name, original)
+    expect(stale.status).toBe(409)
+    expect(stale.body.error.code).toBe('OF_CONTAINER_RESTORE_CONFIRMATION_STALE')
+    expect(stale.body.error.message).toContain('data')
+
+    const fresh = await restoreElsewhere(
+      fixture.name,
+      confirmedRestore(fixture, recoveryPoint, [raceCacheBackup, newerData])
+    )
+    expect(fresh.status, JSON.stringify(fresh.body)).toBe(201)
+    expect(fresh.body.data.recoveryPoint).toBe(recoveryPoint)
+    expect(fresh.body.data.volumes).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ volumeName: 'cache', backupId: raceCacheBackup.id }),
+        expect.objectContaining({ volumeName: 'data', backupId: newerData.id }),
+      ])
+    )
+    expect(
+      fresh.body.data.volumes.some((volume: any) => volume.backupId === raceDataBackup.id)
+    ).toBe(false)
+  })
+
+  it('surfaces conservative bounds for legacy and uncertain online backups', async () => {
+    // Legacy row: no capture columns exist. The earliest recorded timestamp
+    // is the only safe lower bound, and confirmation with finishedAt fails.
+    const legacyFinished = await restoreElsewhere(
+      legacyFixture.name,
+      confirmedRestore(legacyFixture, legacyBackup.finishedAt, [legacyBackup])
+    )
+    expect(legacyFinished.status).toBe(409)
+    expect(legacyFinished.body.error.code).toBe('OF_CONTAINER_RESTORE_CONFIRMATION_STALE')
+
+    const legacyCreated = await restoreElsewhere(
+      legacyFixture.name,
+      confirmedRestore(legacyFixture, '2026-01-09T01:00:00.000Z', [legacyBackup])
+    )
+    expect(legacyCreated.status, JSON.stringify(legacyCreated.body)).toBe(201)
+    expect(legacyCreated.body.data.recoveryPoint).toBe('2026-01-09T01:00:00.000Z')
+    expect(legacyCreated.body.data.recoveryPointUncertain).toBe(true)
+    expect(legacyCreated.body.data.volumes).toEqual([
+      expect.objectContaining({
+        backupId: legacyBackup.id,
+        recoveryPoint: '2026-01-09T01:00:00.000Z',
+        recoveryPointBasis: 'legacy-bound',
+        recoveryPointUncertain: true,
+        capturedAt: null,
+        capturedUntil: null,
+        captureConsistency: 'offline',
+      }),
+    ])
+    const listed = await call('GET', '/api/v1/backups/volumes')
+    expect(listed.status).toBe(200)
+    const legacyListing = listed.body.data.volumes.find(
+      (row: any) => row.volumeId === legacyFixture.volumes[0].volume_id
+    )
+    expect(legacyListing?.lastSuccessBackup).toMatchObject({
+      id: legacyBackup.id,
+      recoveryPoint: '2026-01-09T01:00:00.000Z',
+      recoveryPointBasis: 'legacy-bound',
+      recoveryPointUncertain: true,
+    })
+
+    // Online capture evidence has an instant, but a crash-consistent archive
+    // is still flagged uncertain and uses the capture start as its bound.
+    const captureStart = '2026-01-10T01:00:00.000Z'
+    const onlineFinished = await restoreElsewhere(
+      onlineFixture.name,
+      confirmedRestore(onlineFixture, onlineBackup.finishedAt, [onlineBackup])
+    )
+    expect(onlineFinished.status).toBe(409)
+    expect(onlineFinished.body.error.code).toBe('OF_CONTAINER_RESTORE_CONFIRMATION_STALE')
+    const wrongDigest = await restoreElsewhere(
+      onlineFixture.name,
+      confirmedRestore(onlineFixture, captureStart, [{ ...onlineBackup, sha256: 'e'.repeat(64) }])
+    )
+    expect(wrongDigest.status).toBe(409)
+    const onlineCreated = await restoreElsewhere(
+      onlineFixture.name,
+      confirmedRestore(onlineFixture, captureStart, [onlineBackup])
+    )
+    expect(onlineCreated.status, JSON.stringify(onlineCreated.body)).toBe(201)
+    expect(onlineCreated.body.data).toMatchObject({
+      recoveryPoint: captureStart,
+      recoveryPointUncertain: true,
+    })
+    expect(onlineCreated.body.data.volumes).toEqual([
+      expect.objectContaining({
+        backupId: onlineBackup.id,
+        recoveryPoint: captureStart,
+        recoveryPointBasis: 'captured',
+        recoveryPointUncertain: true,
+        capturedAt: captureStart,
+        capturedUntil: '2026-01-10T01:00:04.000Z',
+        captureConsistency: 'crash-consistent',
+      }),
+    ])
+  })
+
+  it('honours a pinned backupId instead of defaulting that volume to its newest backup', async () => {
+    const stale = await restoreElsewhere(
+      pinFixture.name,
+      confirmedRestore(pinFixture, pinNewerBackup.finishedAt, [pinNewerBackup], {
+        backupId: pinOlderBackup.id,
+      })
+    )
     expect(stale.status).toBe(409)
     expect(stale.body.error.code).toBe('OF_CONTAINER_RESTORE_CONFIRMATION_STALE')
 
-    const created = await restoreElsewhere(pinFixture.name, {
-      targetCellId: target,
-      backupId: pinOlderBackup.id,
-      confirmDataLossSince: pinOlderBackup.finishedAt,
-    })
+    const created = await restoreElsewhere(
+      pinFixture.name,
+      confirmedRestore(pinFixture, pinOlderBackup.finishedAt, [pinOlderBackup], {
+        backupId: pinOlderBackup.id,
+      })
+    )
     expect(created.status, JSON.stringify(created.body)).toBe(201)
     expect(created.body.data.recoveryPoint).toBe(pinOlderBackup.finishedAt)
     expect(created.body.data.volumes).toEqual([
@@ -1065,11 +1193,12 @@ maybe('container restore elsewhere e2e', () => {
     // Creation quiesced the control-plane row, so a naive retry would look
     // stopped. Repeating the exact confirmed request must instead return the
     // in-flight restore: this is the response-lost-after-commit retry path.
-    const retry = await restoreElsewhere(pinFixture.name, {
-      targetCellId: target,
-      backupId: pinOlderBackup.id,
-      confirmDataLossSince: pinOlderBackup.finishedAt,
-    })
+    const retry = await restoreElsewhere(
+      pinFixture.name,
+      confirmedRestore(pinFixture, pinOlderBackup.finishedAt, [pinOlderBackup], {
+        backupId: pinOlderBackup.id,
+      })
+    )
     expect(retry.status, JSON.stringify(retry.body)).toBe(200)
     expect(retry.body.data.resumed).toBe(true)
     expect(retry.body.data.migration.migrationId).toBe(created.body.data.migration.migrationId)
@@ -1081,34 +1210,55 @@ maybe('container restore elsewhere e2e', () => {
 
     // A retry that pins a different backup is not the same operation: it is
     // refused until the in-flight restore finishes or rolls back.
-    const conflicting = await restoreElsewhere(pinFixture.name, {
-      targetCellId: target,
-      backupId: pinNewerBackup.id,
-      confirmDataLossSince: pinNewerBackup.finishedAt,
-    })
+    const conflicting = await restoreElsewhere(
+      pinFixture.name,
+      confirmedRestore(pinFixture, pinNewerBackup.finishedAt, [pinNewerBackup], {
+        backupId: pinNewerBackup.id,
+      })
+    )
     expect(conflicting.status).toBe(409)
     expect(conflicting.body.error.code).toBe('OF_CONTAINER_MIGRATION_ACTIVE_EXISTS')
   })
 
-  it('restores the exact confirmed backup onto the target and retains the lost source shadow', async () => {
+  it('uses capture evidence for a delayed upload with resumed writes', async () => {
     const fixture = restoredFixture
-    const backupTime = restoredBackup.finishedAt
     const backup = restoredBackup
-    // Data written after this point is what the operator is explicitly giving
-    // up. The cell-side restore content is already covered by the staged
-    // restore e2e; here the migration must bind every operation to this exact
-    // backup identity and checksum.
-    const stale = await restoreElsewhere(fixture.name, {
-      targetCellId: target,
-      confirmDataLossSince: '2026-01-05T06:07:07.000Z',
+    const backupTime = backup.recoveryPoint
+    // Capture evidence was persisted at upload start, before the delayed
+    // upload completed or was acknowledged.
+    expect(uploadStartCaptureSnapshot).toMatchObject({
+      status: 'UPLOADING',
+      capture_consistency: 'offline',
+      capture_reported: true,
     })
-    expect(stale.status).toBe(409)
-    expect(stale.body.error.code).toBe('OF_CONTAINER_RESTORE_CONFIRMATION_STALE')
+    expect(new Date(uploadStartCaptureSnapshot.capture_started_at).toISOString()).toBe(backupTime)
+    expect(new Date(uploadStartCaptureSnapshot.capture_finished_at).toISOString()).toBe(
+      new Date(Date.parse(backupTime) + 10).toISOString()
+    )
+    // The write made after the runner resumed happened before the delayed
+    // upload was acknowledged, so the old finishedAt boundary would be later
+    // than that write and would falsely claim it was preserved.
+    expect(Date.parse(backupTime)).toBeLessThan(resumedWriteAtMs)
+    expect(resumedWriteAtMs).toBeLessThan(Date.parse(backup.finishedAt))
 
-    const created = await restoreElsewhere(fixture.name, {
-      targetCellId: target,
-      confirmDataLossSince: backup.finishedAt,
-    })
+    const wrongSet = await restoreElsewhere(
+      fixture.name,
+      confirmedRestore(fixture, backupTime, [{ ...backup, sha256: 'f'.repeat(64) }])
+    )
+    expect(wrongSet.status).toBe(409)
+    expect(wrongSet.body.error.code).toBe('OF_CONTAINER_RESTORE_CONFIRMATION_STALE')
+
+    const staleFinished = await restoreElsewhere(
+      fixture.name,
+      confirmedRestore(fixture, backup.finishedAt, [backup])
+    )
+    expect(staleFinished.status).toBe(409)
+    expect(staleFinished.body.error.code).toBe('OF_CONTAINER_RESTORE_CONFIRMATION_STALE')
+
+    const created = await restoreElsewhere(
+      fixture.name,
+      confirmedRestore(fixture, backupTime, [backup])
+    )
     expect(created.status, JSON.stringify(created.body)).toBe(201)
     const migration = created.body.data.migration
     expect(migration).toMatchObject({
@@ -1118,12 +1268,21 @@ maybe('container restore elsewhere e2e', () => {
       targetCellId: target,
       cutoverMode: 'automatic',
     })
-    expect(created.body.data).toMatchObject({ recoveryPoint: backupTime })
+    expect(created.body.data).toMatchObject({
+      recoveryPoint: backupTime,
+      recoveryPointUncertain: false,
+    })
     expect(created.body.data.volumes).toEqual([
       expect.objectContaining({
         volumeName: 'data',
         backupId: backup.id,
-        backupFinishedAt: backupTime,
+        backupSha256: backup.sha256,
+        backupFinishedAt: backup.finishedAt,
+        recoveryPoint: backupTime,
+        recoveryPointBasis: 'captured',
+        recoveryPointUncertain: false,
+        capturedAt: backupTime,
+        captureConsistency: 'offline',
       }),
     ])
     const stopped = await pool.query('select status from plane_containers where container_id=$1', [
@@ -1280,10 +1439,10 @@ maybe('container restore elsewhere e2e', () => {
     await declareSourceLost()
     const fixture = rollbackFixture
     const backup = rollbackBackup
-    const created = await restoreElsewhere(fixture.name, {
-      targetCellId: target,
-      confirmDataLossSince: backup.finishedAt,
-    })
+    const created = await restoreElsewhere(
+      fixture.name,
+      confirmedRestore(fixture, backup.finishedAt, [backup])
+    )
     expect(created.status, JSON.stringify(created.body)).toBe(201)
     const migrationId = created.body.data.migration.migrationId
     expect(await drive(migrationId)).toMatchObject({ kind: 'pending', stepKey: 'moving-data' })

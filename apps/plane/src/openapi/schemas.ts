@@ -263,6 +263,29 @@ export const VolumeBackup = named(
     objectKey: z.string().nullable(),
     bytes: z.number().int().nullable(),
     sha256: z.string().nullable(),
+    capturedAt: timestamp.describe(
+      'Lower bound of the archive capture window; null for legacy backups without capture evidence.'
+    ),
+    capturedUntil: timestamp.describe(
+      'Upper bound of the archive capture window; null for legacy backups without capture evidence.'
+    ),
+    captureConsistency: z
+      .enum(['offline', 'crash-consistent'])
+      .nullable()
+      .describe('Whether the workload was stopped for the whole capture or captured online.'),
+    recoveryPoint: timestamp.describe(
+      'Conservative data-loss boundary derived from capture evidence, independent of upload completion.'
+    ),
+    recoveryPointBasis: z
+      .enum(['captured', 'capture-window', 'legacy-bound'])
+      .nullable()
+      .describe('How the recovery point was established.'),
+    recoveryPointUncertain: z
+      .boolean()
+      .nullable()
+      .describe(
+        'True when the archive is not a proven point-in-time offline copy or only a conservative bound exists.'
+      ),
     stoppedContainer: z.boolean().nullable(),
     error: z.string().nullable(),
     errorCode: z
@@ -379,6 +402,9 @@ export const BackupableVolume = named(
     policy: VolumeBackupPolicy.nullable(),
     lastBackup: VolumeBackup.nullable(),
     lastSuccessAt: timestamp,
+    lastSuccessBackup: VolumeBackup.nullable().describe(
+      'Newest completed restorable backup and its capture-based recovery point.'
+    ),
     active: z.boolean(),
   }),
   'A container volume with its backup policy and latest backup.'

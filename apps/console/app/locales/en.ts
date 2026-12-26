@@ -7252,8 +7252,11 @@ export const en = {
     'This cell is lost. The app can be recreated on another cell only from completed volume backups. Data written after the recovery point is lost.',
   'appVolumes.lostRestore.loading': 'Loading backup evidence…',
   'appVolumes.lostRestore.backupsUnavailable': 'Backup evidence could not be loaded: {error}',
-  'appVolumes.lostRestore.backupAge': 'newest backup {time} ({age} old)',
+  'appVolumes.lostRestore.backupAge': 'backup recovery point {time} ({age} old)',
   'appVolumes.lostRestore.noBackup': 'no completed backup',
+  'appVolumes.lostRestore.uncertain': 'conservative bound',
+  'appVolumes.lostRestore.uncertainNote':
+    'At least one selected backup has no proven offline capture instant (it was captured online or predates capture evidence), so the recovery point is a conservative lower bound.',
   'appVolumes.lostRestore.recoveryPoint':
     'Recovery point — data written after this instant is lost:',
   'appVolumes.lostRestore.unavailable':

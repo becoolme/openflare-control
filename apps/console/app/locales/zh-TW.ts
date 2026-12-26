@@ -6898,8 +6898,11 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
     '此單元已遺失。應用程式只能透過已完成的磁碟區備份在另一個單元上重建。還原點之後寫入的資料會遺失。',
   'appVolumes.lostRestore.loading': '正在載入備份證據…',
   'appVolumes.lostRestore.backupsUnavailable': '無法載入備份證據：{error}',
-  'appVolumes.lostRestore.backupAge': '最新備份 {time}（{age} 前）',
+  'appVolumes.lostRestore.backupAge': '備份還原點 {time}（{age} 前）',
   'appVolumes.lostRestore.noBackup': '沒有已完成的備份',
+  'appVolumes.lostRestore.uncertain': '保守邊界',
+  'appVolumes.lostRestore.uncertainNote':
+    '至少一個選取的備份沒有經過驗證的離線擷取時刻（它是在線擷取的，或早於擷取證據記錄功能），因此還原點是保守下界。',
   'appVolumes.lostRestore.recoveryPoint': '還原點——此時間之後寫入的資料會遺失：',
   'appVolumes.lostRestore.unavailable': '無法還原：每個磁碟區都必須有已完成的備份。',
   'appVolumes.lostRestore.open': '在另一個單元上還原',
