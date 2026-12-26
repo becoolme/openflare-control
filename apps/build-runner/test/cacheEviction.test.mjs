@@ -1,6 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { stat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import {
+  link,
+  lstat,
+  stat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BuildCacheMetrics } from 'openflare-build-cache'
@@ -8,7 +18,11 @@ import {
   BuildCacheEvictionManager,
   DEFAULT_BUILD_CACHE_LEASE_GRACE_MS,
 } from '../lib/cacheEviction.mjs'
-import { ensureBuildCacheLayout, writeBuildCacheMetadataFile } from '../lib/cacheSlots.mjs'
+import {
+  ensureBuildCacheLayout,
+  measureBuildCacheStateSize,
+  writeBuildCacheMetadataFile,
+} from '../lib/cacheSlots.mjs'
 
 const START = Date.parse('2026-12-10T00:00:00.000Z')
 const HOUR = 3_600_000
@@ -182,6 +196,23 @@ async function metadataExists(cacheRoot, id) {
     () => true,
     () => false
   )
+}
+
+/**
+ * Measure one state with both the post-build slot walker and the eviction
+ * walker using the same entry budget.
+ *
+ * @param {string} cacheRoot
+ * @param {string} stateDirectory
+ * @param {string} metadataPath
+ * @param {number} maxEntries
+ */
+async function measureBoth(cacheRoot, stateDirectory, metadataPath, maxEntries) {
+  const { manager: eviction } = manager(cacheRoot, {}, { measureMaxEntries: maxEntries })
+  return {
+    slot: await measureBuildCacheStateSize(stateDirectory, { maxEntries }),
+    eviction: await eviction.measureState(stateDirectory, metadataPath),
+  }
 }
 
 test('the per-owner identity ceiling evicts the oldest identities of one owner', async () => {
@@ -586,6 +617,174 @@ test('size measurement stops at the entry cap inside one large directory', async
     // unmeasurable and eviction must never treat it as small.
     assert.equal(measurement.entryCount, 6)
     assert.equal(measurement.measurable, false)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('directory trees count toward the eviction walk entry budget', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'of-cache-evict-measure-dirs-'))
+  try {
+    const cacheRoot = join(root, 'cache')
+    const id = storageId('a')
+    await writeState(cacheRoot, { storageId: id })
+    const stateDirectory = join(cacheRoot, 'state', id)
+    const metadataPath = join(cacheRoot, 'meta', `${id}.json`)
+    for (let index = 0; index < 12; index += 1) {
+      await mkdir(join(stateDirectory, `dir-${index}`))
+    }
+    const nestedFile = join(stateDirectory, 'dir-0', 'nested')
+    await writeFile(nestedFile, Buffer.alloc(BLOCK, 2))
+
+    const small = await measureBoth(cacheRoot, stateDirectory, metadataPath, 5)
+    assert.equal(small.slot.measurable, false)
+    assert.equal(small.eviction.measurable, false)
+
+    const large = await measureBoth(cacheRoot, stateDirectory, metadataPath, 100)
+    assert.equal(large.slot.measurable, true)
+    assert.equal(large.eviction.measurable, true)
+    // Fourteen state entries (twelve directories, two files): the slot walker
+    // counts every visited child, and eviction also accounts metadata.
+    assert.equal(large.slot.entryCount, 14)
+    assert.equal(large.eviction.entryCount, 15)
+
+    const leadingFile = await lstat(join(stateDirectory, 'layer'))
+    const nested = await lstat(nestedFile)
+    const metadata = await lstat(metadataPath)
+    const fileBytes = (Number(leadingFile.blocks) + Number(nested.blocks)) * 512
+    const metadataBytes = Number(metadata.blocks) * 512
+    assert.equal(large.slot.sizeBytes, fileBytes)
+    assert.equal(large.eviction.sizeBytes, fileBytes + metadataBytes)
+    assert.equal(large.slot.uniqueCount, 2)
+    assert.equal(large.eviction.uniqueCount, 3)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('directory-only trees truncate at the same budget in both walkers', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'of-cache-evict-measure-dir-only-'))
+  try {
+    const cacheRoot = join(root, 'cache')
+    const id = storageId('a')
+    await writeState(cacheRoot, { storageId: id })
+    const stateDirectory = join(cacheRoot, 'state', id)
+    const metadataPath = join(cacheRoot, 'meta', `${id}.json`)
+    await rm(join(stateDirectory, 'layer'))
+    for (let group = 0; group < 3; group += 1) {
+      const groupDirectory = join(stateDirectory, `group-${group}`)
+      await mkdir(groupDirectory)
+      for (let child = 0; child < 3; child += 1) {
+        await mkdir(join(groupDirectory, `child-${child}`))
+      }
+    }
+
+    for (const limit of [5, 11, 12]) {
+      const { slot, eviction } = await measureBoth(cacheRoot, stateDirectory, metadataPath, limit)
+      const expectedMeasurable = limit >= 12
+      assert.equal(slot.measurable, expectedMeasurable, `slot limit ${limit}`)
+      assert.equal(eviction.measurable, expectedMeasurable, `eviction limit ${limit}`)
+      assert.equal(slot.measurable, eviction.measurable, `agreement at limit ${limit}`)
+      if (limit === 12) {
+        assert.equal(slot.entryCount, 12)
+        assert.equal(eviction.entryCount, 13)
+        const metadata = await lstat(metadataPath)
+        assert.equal(slot.sizeBytes, 0)
+        assert.equal(eviction.sizeBytes, Number(metadata.blocks) * 512)
+      }
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('nested trees truncate at the same budget in both walkers', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'of-cache-evict-measure-nested-'))
+  try {
+    const cacheRoot = join(root, 'cache')
+    const id = storageId('a')
+    await writeState(cacheRoot, { storageId: id })
+    const stateDirectory = join(cacheRoot, 'state', id)
+    const metadataPath = join(cacheRoot, 'meta', `${id}.json`)
+    await rm(join(stateDirectory, 'layer'))
+    let deepest = stateDirectory
+    for (let depth = 0; depth < 10; depth += 1) {
+      deepest = join(deepest, `level-${depth}`)
+      await mkdir(deepest)
+    }
+    const leaf = join(deepest, 'leaf')
+    await writeFile(leaf, Buffer.alloc(BLOCK, 3))
+
+    for (const limit of [5, 10, 11]) {
+      const { slot, eviction } = await measureBoth(cacheRoot, stateDirectory, metadataPath, limit)
+      const expectedMeasurable = limit >= 11
+      assert.equal(slot.measurable, expectedMeasurable, `slot limit ${limit}`)
+      assert.equal(eviction.measurable, expectedMeasurable, `eviction limit ${limit}`)
+      assert.equal(slot.measurable, eviction.measurable, `agreement at limit ${limit}`)
+      if (limit === 11) {
+        assert.equal(slot.entryCount, 11)
+        assert.equal(eviction.entryCount, 12)
+        const leafStat = await lstat(leaf)
+        const metadata = await lstat(metadataPath)
+        const leafBytes = Number(leafStat.blocks) * 512
+        assert.equal(slot.sizeBytes, leafBytes)
+        assert.equal(eviction.sizeBytes, leafBytes + Number(metadata.blocks) * 512)
+      }
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('mixed trees preserve hardlink and symlink accounting with a shared budget', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'of-cache-evict-measure-mixed-'))
+  try {
+    const cacheRoot = join(root, 'cache')
+    const id = storageId('a')
+    await writeState(cacheRoot, { storageId: id })
+    const stateDirectory = join(cacheRoot, 'state', id)
+    const metadataPath = join(cacheRoot, 'meta', `${id}.json`)
+    await rm(join(stateDirectory, 'layer'))
+    const original = join(stateDirectory, 'original')
+    const hardlink = join(stateDirectory, 'hardlink')
+    const symlinkPath = join(stateDirectory, 'symlink')
+    const nested = join(stateDirectory, 'nested')
+    const empty = join(stateDirectory, 'empty')
+    const child = join(nested, 'child')
+    await writeFile(original, Buffer.alloc(BLOCK, 4))
+    await link(original, hardlink)
+    await symlink('original', symlinkPath)
+    await mkdir(nested)
+    await mkdir(empty)
+    await writeFile(child, Buffer.alloc(BLOCK, 5))
+
+    const originalStat = await lstat(original)
+    const symlinkStat = await lstat(symlinkPath)
+    const childStat = await lstat(child)
+    const metadata = await lstat(metadataPath)
+    const originalBytes = Number(originalStat.blocks) * 512
+    const symlinkBytes = Number(symlinkStat.blocks) * 512
+    const childBytes = Number(childStat.blocks) * 512
+    assert.ok(originalBytes > 0, 'fixture original file must allocate blocks')
+
+    const small = await measureBoth(cacheRoot, stateDirectory, metadataPath, 5)
+    assert.equal(small.slot.measurable, false)
+    assert.equal(small.eviction.measurable, false)
+
+    const complete = await measureBoth(cacheRoot, stateDirectory, metadataPath, 6)
+    assert.equal(complete.slot.measurable, true)
+    assert.equal(complete.eviction.measurable, true)
+    assert.equal(complete.slot.entryCount, 6)
+    assert.equal(complete.eviction.entryCount, 7)
+    assert.equal(complete.slot.hardlinkSavingsBytes, originalBytes)
+    assert.equal(complete.eviction.hardlinkSavingsBytes, originalBytes)
+    assert.equal(complete.slot.uniqueCount, 3)
+    assert.equal(complete.eviction.uniqueCount, 4)
+    assert.equal(complete.slot.sizeBytes, originalBytes + symlinkBytes + childBytes)
+    assert.equal(
+      complete.eviction.sizeBytes,
+      originalBytes + symlinkBytes + childBytes + Number(metadata.blocks) * 512
+    )
   } finally {
     await rm(root, { recursive: true, force: true })
   }
