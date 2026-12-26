@@ -2740,12 +2740,37 @@ takeover keeps the promoted `epoch`/`lsn` (and records
 `D1_TAKEOVER_NAME_CONFLICT`) and reconciliation on status reads and sweeps
 retries the move and publication after the conflicting target database is
 renamed or deleted and the target is `ACTIVE`; duplicate acknowledgements never
-publish twice. A `FAILED` or `EXPIRED` op, or a stale epoch that loses the
-compare-and-set, marks the takeover `FAILED` and changes nothing; a retry
-starts a new takeover after the previous one is terminal. A Worker bound to a
-taken-over database may then be moved off the `LOST` source cell to the target
-cell while the target is `ACTIVE`; a binding to a database
-still on the lost cell keeps the `D1_CELL_LOCAL` blocker.
+publish twice.
+
+Expiry is not proof of non-execution after the target has pulled the op: the
+writer-side takeover job is asynchronous and can outlive the cell controller
+or its acknowledgement. Delivered takeover ops therefore remain redeliverable
+after their original deadline, with the deadline rolled forward on each offer,
+so a restarted controller can replay its durable outcome or safely resume the
+manifest-marked promotion. The job sweeper reconciles this in the background
+even when nobody reads the takeover status. It retains every op/result in the
+takeover chain until the takeover is terminal. A lost acknowledgement whose op
+is still pending is redelivered under the same op id; after an unknown terminal
+outcome it mints another `TAKEOVER` op with the same expected epoch. That
+consultation is the target/manifest check required
+before another promotion may be considered, so a fresh `callerKey` remains
+refused with `409 OF_D1_TAKEOVER_ACTIVE` while reconciliation is active. A
+retained well-formed `DONE` result is applied by the sweep through the same
+move-and-publish step as the acknowledgement, including the `ACTIVE` target
+rule and the late-conflict preservation above.
+
+A `FAILED` or `EXPIRED` outcome marks the takeover `FAILED` only when it
+proves no attempt in the chain started writer-side promotion work (for
+example the first op expired undelivered, the payload was refused before
+dispatch, or a fresh consultation found a manifest state incompatible with a
+promotion commit). A stale epoch that loses the control-plane compare-and-set
+also fails the takeover and changes nothing; a retry starts a new takeover
+after the previous one is terminal. Unknown outcomes — transport loss, a
+writer-side job lost across restart, a malformed/untrustworthy outcome body, a
+poll deadline, or a CAS/adoption error — stay `RUNNING` while reconciliation
+retries. A Worker bound to a taken-over database may then be moved off the
+`LOST` source cell to the target cell while the target is `ACTIVE`; a binding
+to a database still on the lost cell keeps the `D1_CELL_LOCAL` blocker.
 
 RPO: the target rebuilds from the object-store head, and every acknowledged
 writer commit is uploaded before the writer acknowledges it, so takeover

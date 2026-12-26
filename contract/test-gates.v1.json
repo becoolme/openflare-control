@@ -201,10 +201,10 @@
       "reason": "requires a real isolated Postgres database because signed publications, cell ops and failover rows are SQL transaction behavior; run with DATABASE_URL in CI or a disposable local container"
     },
     {
-      "file": "apps/plane/src/d1Takeover.e2e.test.ts",
+      "file": "apps/plane/src/testing/d1TakeoverE2e.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres",
-      "reason": "requires a real isolated Postgres database because D1 takeover ops, the database catalog move and the target publication are one SQL transaction; run with DATABASE_URL in CI or a disposable local container"
+      "reason": "shared fixture for the D1 takeover e2e suites; requires a real isolated Postgres database because D1 takeover ops, the database catalog move and the target publication are one SQL transaction; run with DATABASE_URL in CI or a disposable local container"
     },
     {
       "file": "apps/plane/src/installation.e2e.test.ts",

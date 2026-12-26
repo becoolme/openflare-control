@@ -1928,6 +1928,10 @@ create table if not exists plane_d1_ops (
   result jsonb,
   error text,
   expires_at timestamptz,
+  -- Owning D1 takeover attempt chain. Internal evidence only; never sent on
+  -- the cell wire. Retention uses it to keep every attempt/result while the
+  -- takeover is still reconciling.
+  takeover_id text,
   created_at timestamptz not null default now()
 );
 create index if not exists plane_d1_ops_status_created on plane_d1_ops (status, created_at);
@@ -1957,10 +1961,10 @@ create index if not exists plane_d1_ops_observability
 create index if not exists plane_d1_ops_team_created
   on plane_d1_ops (team_id, created_at desc, id desc) where team_id is not null;
 
--- D1 database takeover off a LOST cell (#2468). One durable row per attempt;
--- the TAKEOVER op rides plane_d1_ops on the target cell. The database moves to
--- the target cell only after a well-formed DONE ack commits its epoch/lsn CAS
--- and the target publication in the same transaction.
+-- D1 database takeover off a LOST cell (#2468). One durable row per takeover;
+-- op_id points at the current TAKEOVER consultation op on the target cell.
+-- The database moves to the target cell only after a well-formed DONE ack
+-- commits its epoch/lsn CAS and the target publication in the same transaction.
 create table if not exists plane_d1_takeovers (
   takeover_id text primary key,
   database_id text not null references plane_d1_databases(database_id) on delete cascade,
@@ -1973,6 +1977,10 @@ create table if not exists plane_d1_takeovers (
   source_cell_id text not null,
   target_cell_id text not null,
   op_id text not null unique,
+  -- Which consultation attempt op_id currently is. The first TAKEOVER op is
+  -- 1; every retry the plane mints after an unknown writer outcome increments
+  -- it. The count stays durable even if an old op row is missing.
+  op_attempt integer not null default 1 check (op_attempt >= 1),
   caller_key text not null check (length(caller_key) between 1 and 255),
   state text not null default 'PENDING'
     check (state in ('PENDING','RUNNING','DONE','FAILED')),
@@ -2053,6 +2061,20 @@ create index if not exists plane_d1_takeovers_state
 create index if not exists plane_d1_takeovers_target_active
   on plane_d1_takeovers(target_cell_id)
   where state in ('PENDING','RUNNING');
+
+-- Upgrade shape for installs that already had takeover rows: the operations
+-- table gains its chain/evidence owner and the takeover row gains the durable
+-- attempt counter. Then tag the op each existing takeover currently points
+-- at. Retry ops insert this ownership directly.
+alter table plane_d1_ops add column if not exists takeover_id text;
+alter table plane_d1_takeovers
+  add column if not exists op_attempt integer not null default 1 check (op_attempt >= 1);
+update plane_d1_ops o
+   set takeover_id=t.takeover_id
+  from plane_d1_takeovers t
+ where t.op_id=o.id and o.takeover_id is null;
+create index if not exists plane_d1_ops_takeover
+  on plane_d1_ops (takeover_id) where takeover_id is not null;
 
 create table if not exists plane_d1_migrations (
   id text primary key,

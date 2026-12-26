@@ -2,327 +2,50 @@
 /**
  * D1 database takeover off a LOST cell (#2468): guards, idempotent callerKey,
  * the TAKEOVER op payload, DONE moving the database and publishing the target
- * once, FAILED/EXPIRED leaving everything unchanged, stale-epoch CAS, worker
- * moves after takeover and API-key scopes. Cell ACKs are simulated over the
- * real internal endpoints.
+ * once, destination-name reservation, FAILED/EXPIRED leaving everything
+ * unchanged, stale-epoch CAS, drain reservation, worker moves after takeover
+ * and API-key scopes. Cell ACKs are simulated over the real internal
+ * endpoints. Background reconciliation lives in d1TakeoverReconcile.e2e.test.ts.
  */
-import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
-import { Pool } from 'pg'
-import {
-  OF_CELL_CAPABILITY_KEYS,
-  type BundleStore,
-  type SnapshotSigningContext,
-} from 'openflare-control'
-import { createApp } from './routes.js'
-import { createPlaneStore } from './store.js'
-import { resolvePlaneSigningKey } from './signing.js'
-import { createSecretsCipher } from './secretsCipher.js'
-import { testMetricsStore } from './metrics/testing.js'
+import { expect, it } from 'vitest'
 import { sweepStuckJobs } from './jobSweeper.js'
+import {
+  ALL_CAPS,
+  d1TakeoverDescribe,
+  WRITER_ADDR,
+  STORE_A,
+  useD1TakeoverHarness,
+} from './testing/d1TakeoverE2e.js'
 
-const url = process.env.DATABASE_URL
-const maybe = url ? describe : describe.skip
-const TOKEN = 'd1-takeover-e2e-token-0123456789abcdef'
-const WRITER_ADDR = 'http://target-d1-writer:8082'
-const sha256 = (value: Uint8Array | string) => createHash('sha256').update(value).digest('hex')
-
-class MemoryBundles implements BundleStore {
-  readonly objects = new Map<string, Uint8Array>()
-  async put(key: string, body: Uint8Array) {
-    const digest = sha256(body)
-    this.objects.set(key.slice(key.lastIndexOf('/') + 1), body)
-    return { key, sha256: digest }
-  }
-  async get(key: string) {
-    const body = this.objects.get(key.slice(key.lastIndexOf('/') + 1))
-    if (!body) return null
-    return {
-      stream: new ReadableStream<Uint8Array>({
-        start(controller) {
-          controller.enqueue(body)
-          controller.close()
-        },
-      }),
-      bytes: body.byteLength,
-    }
-  }
-  async has(key: string) {
-    return this.objects.has(key.slice(key.lastIndexOf('/') + 1))
-  }
-}
-
-const ALL_CAPS: Record<string, boolean> = Object.fromEntries(
-  OF_CELL_CAPABILITY_KEYS.map((key) => [key, true])
-)
-const STORE_A = 'a'.repeat(64)
-const STORE_B = 'b'.repeat(64)
-
-maybe('d1 database takeover e2e', () => {
-  let pool: Pool
-  let app: ReturnType<typeof createApp>
-  let signing: SnapshotSigningContext
-  const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
-  const team = `d1t-team-${suffix}`
-  const lost = `d1t-lost-${suffix}`
-  const target = `d1t-tgt-${suffix}`
-  const otherStore = `d1t-oth-${suffix}`
-  const noCap = `d1t-nocap-${suffix}`
-  const live = `d1t-live-${suffix}`
-  const auth = { authorization: `Bearer ${TOKEN}` }
-  const json = { ...auth, 'content-type': 'application/json' }
-
-  async function call(
-    method: string,
-    path: string,
-    body?: unknown,
-    headers: Record<string, string> = json
-  ): Promise<{ status: number; body: any }> {
-    const res = await app.request(path, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-    })
-    const text = await res.text()
-    return { status: res.status, body: text ? JSON.parse(text) : null }
-  }
-
-  async function provisionCell(cellId: string, capabilities: unknown, status = 'ACTIVE') {
-    await pool.query(
-      `insert into plane_cells (cell_id, cluster_id, capabilities, status)
-       values ($1,$1,$2::jsonb,$3)`,
-      [cellId, JSON.stringify(capabilities), status]
-    )
-    await pool.query(`insert into plane_cell_tokens (cell_id, token_hash) values ($1,$2)`, [
-      cellId,
-      sha256(TOKEN),
-    ])
-  }
-
-  const dbBase = (cellId: string) => `/api/v1/cells/${cellId}/d1/databases`
-
-  async function createDatabase(cellId: string, name: string): Promise<string> {
-    const created = await call('POST', dbBase(cellId), { teamId: team, name })
-    expect(created.status, JSON.stringify(created.body)).toBe(201)
-    return created.body.data.database.database_id as string
-  }
-
-  async function markLost(cellId: string) {
-    await pool.query(`update plane_cells set status='LOST' where cell_id=$1`, [cellId])
-  }
-
-  async function takeover(
-    sourceCell: string,
-    databaseId: string,
-    body: Record<string, unknown>,
-    headers: Record<string, string> = json
-  ) {
-    return call('POST', `${dbBase(sourceCell)}/${databaseId}/takeover`, body, headers)
-  }
-
-  async function status(takeoverId: string, headers: Record<string, string> = json) {
-    return call('GET', `/api/v1/d1-takeovers/${takeoverId}`, undefined, headers)
-  }
-
-  async function takeoverOp(databaseId: string, cellId = target) {
-    const { rows } = await pool.query(
-      `select id, seq, cell_id, kind, payload, status, expires_at
-         from plane_d1_ops
-        where database_id=$1 and cell_id=$2 and kind='TAKEOVER'
-        order by seq desc limit 1`,
-      [databaseId, cellId]
-    )
-    return rows[0]
-  }
-
-  async function pullOp(cellId: string, opId: string) {
-    const res = await call('GET', `/api/internal/clusters/${cellId}/of/d1-ops`, undefined, auth)
-    expect(res.status, JSON.stringify(res.body)).toBe(200)
-    return res.body.data.ops.find((op: any) => op.id === opId)
-  }
-
-  async function ackOp(
-    cellId: string,
-    seq: number,
-    ack: { status: string; result?: unknown; error?: string }
-  ) {
-    const res = await call('POST', `/api/internal/clusters/${cellId}/of/d1-ops/ack`, {
-      acks: [{ seq, ...ack }],
-    })
-    expect(res.status, JSON.stringify(res.body)).toBe(200)
-    return res.body.data
-  }
-
-  async function databaseRow(databaseId: string) {
-    const { rows } = await pool.query(
-      `select cluster_id, writer_epoch, writer_addr, writer_lsn, writer_updated_at
-         from plane_d1_databases where database_id=$1`,
-      [databaseId]
-    )
-    return rows[0]
-  }
-
-  async function publicationCount(cellId: string) {
-    const { rows } = await pool.query(
-      'select count(*)::int as n from plane_publications where cell_id=$1',
-      [cellId]
-    )
-    return Number(rows[0].n)
-  }
-
-  async function latestPublication(cellId: string) {
-    const { rows } = await pool.query(
-      `select revision, cause, envelope, payload_digest, envelope_digest
-         from plane_publications where cell_id=$1 order by revision desc limit 1`,
-      [cellId]
-    )
-    return rows[0] as
-      | {
-          revision: string | number
-          cause: string
-          envelope: any
-          payload_digest: string
-          envelope_digest: string
-        }
-      | undefined
-  }
-
-  function desiredWorker(envelope: any, workerId: string): any | null {
-    for (const tenant of envelope?.payload?.tenants ?? []) {
-      for (const worker of tenant.workers ?? []) {
-        if (worker.workerId === workerId) return worker
-      }
-    }
-    return null
-  }
-
-  function conflictDatabaseId(seed: string): string {
-    return sha256(`conflict:${seed}`).slice(0, 26)
-  }
-
-  async function startPending(databaseId: string, key: string, reason?: string) {
-    const started = await takeover(lost, databaseId, {
-      targetCellId: target,
-      callerKey: key,
-      ...(reason ? { reason } : {}),
-    })
-    expect(started.status, JSON.stringify(started.body)).toBe(200)
-    expect(started.body.data).toMatchObject({
-      databaseId,
-      sourceCellId: lost,
-      targetCellId: target,
-      state: 'PENDING',
-      epoch: null,
-      lsn: null,
-      errorCode: null,
-      errorMessage: null,
-    })
-    return started.body.data
-  }
-
-  async function deployD1Worker(cellId: string, name: string, databaseId: string) {
-    const created = await call('POST', `/api/v1/cells/${cellId}/workers`, { teamId: team, name })
-    expect(created.status, JSON.stringify(created.body)).toBe(201)
-    const bytes = new TextEncoder().encode(
-      `export default { fetch: () => new Response('${name}') }`
-    )
-    const digest = sha256(bytes)
-    const uploaded = await app.request(`/api/v1/cells/${cellId}/bundles/${digest}`, {
-      method: 'PUT',
-      headers: auth,
-      body: bytes,
-    })
-    expect(uploaded.status).toBe(201)
-    const deployed = await call(
-      'POST',
-      `/api/v1/cells/${cellId}/teams/${team}/workers/${name}/deploy`,
-      {
-        versionId: `v-${name}-${suffix}`,
-        bundleSha256: digest,
-        bundleBytes: bytes.byteLength,
-        compatibilityDate: '2025-01-01',
-        vars: {},
-        bindings: [
-          {
-            name: 'DB',
-            type: 'D1',
-            resourceId: databaseId,
-            permissionRead: true,
-            permissionWrite: true,
-          },
-        ],
-        crons: [],
-        activate: true,
-        publish: true,
-      }
-    )
-    expect(deployed.status, JSON.stringify(deployed.body)).toBe(201)
-  }
-
-  async function ackPublication(cellId: string, publication: any) {
-    const acked = await call('POST', `/api/internal/clusters/${cellId}/of/desired/ack`, {
-      revision: Number(publication.revision),
-      payloadDigest: publication.payload_digest,
-      envelopeDigest: publication.envelope_digest,
-      fenceRevision: Number(publication.revision),
-      status: 'APPLIED',
-    })
-    expect(acked.status, JSON.stringify(acked.body)).toBe(200)
-  }
-
-  beforeAll(async () => {
-    pool = new Pool({ connectionString: url })
-    await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
-    signing = resolvePlaneSigningKey('d1-takeover-signing-secret-0123456789abcdef')
-    app = createApp({
-      metrics: testMetricsStore(),
-      store: createPlaneStore(pool),
-      pool,
-      bundleStore: new MemoryBundles(),
-      adminToken: TOKEN,
-      signing,
-      secrets: createSecretsCipher('d1-takeover-secrets-key-00001'),
-      activationAckTimeoutMs: 0,
-    })
-    await provisionCell(lost, {
-      ...ALL_CAPS,
-      d1Store: { fingerprint: STORE_A, writerAddr: 'http://lost-d1-writer:8082' },
-    })
-    await provisionCell(target, {
-      ...ALL_CAPS,
-      d1Store: { fingerprint: STORE_A, writerAddr: WRITER_ADDR },
-    })
-    await provisionCell(otherStore, {
-      ...ALL_CAPS,
-      d1Store: { fingerprint: STORE_B, writerAddr: 'http://other-d1-writer:8082' },
-    })
-    await provisionCell(noCap, {
-      ...ALL_CAPS,
-      d1Takeover: false,
-      d1Store: { fingerprint: STORE_A },
-    })
-    await provisionCell(live, { ...ALL_CAPS, d1Store: { fingerprint: STORE_A } })
-    expect((await call('POST', '/api/v1/teams', { teamId: team, name: team })).status).toBe(201)
-  })
-
-  afterEach(async () => {
-    await pool.query(`update plane_cells set status='ACTIVE' where cell_id = any($1::text[])`, [
-      [lost, target],
-    ])
-    // Takeovers a test leaves active would reserve the shared target from
-    // draining in later tests; finish them so each test starts unreserved.
-    await pool.query(
-      `update plane_d1_takeovers
-          set state='FAILED', error_code='TEST_CLEANUP', updated_at=now()
-        where target_cell_id=$1 and state in ('PENDING','RUNNING')`,
-      [target]
-    )
-  })
-
-  afterAll(async () => {
-    await pool.end()
-  })
+d1TakeoverDescribe('d1 database takeover e2e', () => {
+  const h = useD1TakeoverHarness()
+  const {
+    suffix,
+    team,
+    lost,
+    target,
+    otherStore,
+    noCap,
+    live,
+    json,
+    call,
+    provisionCell,
+    dbBase,
+    createDatabase,
+    markLost,
+    takeover,
+    status,
+    takeoverOp,
+    pullOp,
+    ackOp,
+    takeoverRow,
+    takeoverOps,
+    databaseRow,
+    publicationCount,
+    startPending,
+    deployD1Worker,
+    ackPublication,
+  } = h
 
   it('refuses a takeover whose guards do not hold before issuing any op', async () => {
     const liveDb = await createDatabase(live, 'live-db')
@@ -373,7 +96,7 @@ maybe('d1 database takeover e2e', () => {
     expect(mismatch.body.error.code).toBe('OF_D1_STORE_MISMATCH')
 
     // Pending D1 work on the database blocks a takeover with the active code.
-    await pool.query(
+    await h.pool.query(
       `insert into plane_d1_ops (id, cell_id, database_id, kind, payload)
        values ($1,$2,$3,'EXECUTE',$4::jsonb)`,
       [`pending-${suffix}`, lost, dbId, JSON.stringify({ sql: 'select 1' })]
@@ -384,9 +107,10 @@ maybe('d1 database takeover e2e', () => {
     expect(await takeoverOp(dbId)).toBeUndefined()
     expect(
       (
-        await pool.query('select count(*)::int as n from plane_d1_takeovers where database_id=$1', [
-          dbId,
-        ])
+        await h.pool.query(
+          'select count(*)::int as n from plane_d1_takeovers where database_id=$1',
+          [dbId]
+        )
       ).rows[0].n
     ).toBe(0)
   })
@@ -424,8 +148,11 @@ maybe('d1 database takeover e2e', () => {
     expect(second.status).toBe(409)
     expect(second.body.error.code).toBe('OF_D1_TAKEOVER_ACTIVE')
     expect(
-      (await pool.query('select count(*)::int as n from plane_d1_ops where database_id=$1', [dbId]))
-        .rows[0].n
+      (
+        await h.pool.query('select count(*)::int as n from plane_d1_ops where database_id=$1', [
+          dbId,
+        ])
+      ).rows[0].n
     ).toBe(1)
 
     const pulled = await pullOp(target, op.id)
@@ -437,16 +164,35 @@ maybe('d1 database takeover e2e', () => {
     })
     expect((await status(takeoverId)).body.data.state).toBe('RUNNING')
 
-    // A malformed DONE is refused and leaves the op pending.
+    // A malformed DONE cannot prove either writer outcome. It is consumed as
+    // terminal op evidence, changes no database, and the background reconciler
+    // consults the target again instead of wedging behind a cell that already
+    // considers the acknowledgement posted.
     const malformed = await ackOp(target, Number(pulled.seq), {
       status: 'DONE',
       result: { epoch: 3, lsn: 7 },
     })
-    expect(malformed).toMatchObject({ acked: 0, malformed: 1, published: 0 })
-    expect((await takeoverOp(dbId)).status).toBe('PENDING')
+    expect(malformed).toMatchObject({ acked: 1, malformed: 0, published: 0 })
+    expect((await takeoverOp(dbId)).status).toBe('DONE')
+    expect(await databaseRow(dbId)).toMatchObject({ cluster_id: lost, writer_epoch: 1 })
     expect(await publicationCount(target)).toBe(publicationsBefore)
 
-    const done = await ackOp(target, Number(pulled.seq), {
+    const reconciled = await sweepStuckJobs(h.pool, { workerMoveSigning: h.signing })
+    expect(reconciled.d1Takeovers).toMatchObject({ retried: 1, done: 0, failed: 0 })
+    const retry = await takeoverOp(dbId)
+    expect(retry.id).not.toBe(op.id)
+    expect(retry.status).toBe('PENDING')
+    expect((await takeoverRow(takeoverId)).op_attempt).toBe(2)
+    expect((await takeoverOps(dbId)).map((row: any) => row.status)).toEqual(['DONE', 'PENDING'])
+
+    const retryPulled = await pullOp(target, retry.id)
+    expect(retryPulled).toMatchObject({
+      id: retry.id,
+      kind: 'TAKEOVER',
+      databaseId: dbId,
+      payload: { expectedEpoch: 1, writerAddr: WRITER_ADDR, reason: 'operator' },
+    })
+    const done = await ackOp(target, Number(retryPulled.seq), {
       status: 'DONE',
       result: { epoch: 2, lsn: 7 },
     })
@@ -471,14 +217,14 @@ maybe('d1 database takeover e2e', () => {
     })
     expect(doneView.updatedAt >= doneView.createdAt).toBe(true)
     expect(await publicationCount(target)).toBe(publicationsBefore + 1)
-    const { rows: pubs } = await pool.query(
+    const { rows: pubs } = await h.pool.query(
       `select cause from plane_publications where cell_id=$1 order by revision desc limit 1`,
       [target]
     )
     expect(pubs[0].cause).toBe('D1_TAKEOVER')
 
     // Replaying the same ack or same POST key does not publish or move twice.
-    const replayAck = await ackOp(target, Number(pulled.seq), {
+    const replayAck = await ackOp(target, Number(retryPulled.seq), {
       status: 'DONE',
       result: { epoch: 2, lsn: 7 },
     })
@@ -510,9 +256,10 @@ maybe('d1 database takeover e2e', () => {
     expect(await takeoverOp(dbId)).toBeUndefined()
     expect(
       (
-        await pool.query('select count(*)::int as n from plane_d1_takeovers where database_id=$1', [
-          dbId,
-        ])
+        await h.pool.query(
+          'select count(*)::int as n from plane_d1_takeovers where database_id=$1',
+          [dbId]
+        )
       ).rows[0].n
     ).toBe(0)
     expect(await publicationCount(target)).toBe(before)
@@ -599,304 +346,6 @@ maybe('d1 database takeover e2e', () => {
     }
   })
 
-  it('preserves a completed promotion through a late conflict and reconciles once it clears', async () => {
-    const name = `late-${suffix}`
-    const dbId = await createDatabase(lost, name)
-    const workerName = 'late-conflict-worker'
-    await deployD1Worker(lost, workerName, dbId)
-    await markLost(lost)
-
-    const before = await publicationCount(target)
-    const started = await startPending(dbId, 'late-conflict-key')
-    const takeoverId = started.takeoverId as string
-    const op = await takeoverOp(dbId)
-    const pulled = await pullOp(target, op.id)
-
-    // A conflicting target database appears after admission and before the
-    // target acknowledges the completed promotion.
-    const conflictId = conflictDatabaseId(`${suffix}${name}`)
-    await pool.query(
-      `insert into plane_d1_databases (database_id, team_id, cluster_id, name)
-       values ($1,$2,$3,$4)`,
-      [conflictId, team, target, name]
-    )
-
-    const acked = await ackOp(target, Number(pulled.seq), {
-      status: 'DONE',
-      result: { epoch: 2, lsn: 5 },
-    })
-    expect(acked).toMatchObject({ acked: 1, published: 0 })
-    const blocked = (await status(takeoverId)).body.data
-    expect(blocked).toMatchObject({
-      takeoverId,
-      state: 'RUNNING',
-      epoch: 2,
-      lsn: 5,
-      errorCode: 'D1_TAKEOVER_NAME_CONFLICT',
-    })
-    expect(blocked.errorMessage).toContain(name)
-    expect(await databaseRow(dbId)).toMatchObject({
-      cluster_id: lost,
-      writer_epoch: 1,
-      writer_addr: null,
-      writer_lsn: null,
-    })
-    expect(await publicationCount(target)).toBe(before)
-
-    // Duplicate acks keep the preserved promotion and publish nothing.
-    const duplicate = await ackOp(target, Number(pulled.seq), {
-      status: 'DONE',
-      result: { epoch: 2, lsn: 5 },
-    })
-    expect(duplicate).toMatchObject({ acked: 0, published: 0 })
-    const stillBlocked = (await status(takeoverId)).body.data
-    expect(stillBlocked).toMatchObject({
-      state: 'RUNNING',
-      epoch: 2,
-      lsn: 5,
-      errorCode: 'D1_TAKEOVER_NAME_CONFLICT',
-    })
-    expect(await publicationCount(target)).toBe(before)
-
-    // Clearing the late conflict lets reconciliation complete the move and
-    // publish the target desired state exactly once.
-    const renamedConflict = await call('PATCH', `${dbBase(target)}/${conflictId}`, {
-      name: `cleared-${suffix}`,
-    })
-    expect(renamedConflict.status, JSON.stringify(renamedConflict.body)).toBe(200)
-    const done = (await status(takeoverId)).body.data
-    expect(done).toMatchObject({
-      takeoverId,
-      state: 'DONE',
-      epoch: 2,
-      lsn: 5,
-      errorCode: null,
-      errorMessage: null,
-    })
-    expect(await databaseRow(dbId)).toMatchObject({
-      cluster_id: target,
-      writer_epoch: 2,
-      writer_addr: WRITER_ADDR,
-      writer_lsn: '5',
-    })
-    expect(await publicationCount(target)).toBe(before + 1)
-    expect((await latestPublication(target))?.cause).toBe('D1_TAKEOVER')
-
-    // Replaying the ack or reading status again stays DONE without a second
-    // publication.
-    const replayAck = await ackOp(target, Number(pulled.seq), {
-      status: 'DONE',
-      result: { epoch: 2, lsn: 5 },
-    })
-    expect(replayAck).toMatchObject({ acked: 0, published: 0 })
-    expect((await status(takeoverId)).body.data.state).toBe('DONE')
-    expect(await publicationCount(target)).toBe(before + 1)
-    expect(await databaseRow(dbId)).toMatchObject({
-      cluster_id: target,
-      writer_epoch: 2,
-      writer_addr: WRITER_ADDR,
-      writer_lsn: '5',
-    })
-
-    // Moving the bound Worker to the target publishes the same writer epoch
-    // and address into the signed desired state; a reconnect pull agrees.
-    const workerPath = `/api/v1/cells/${lost}/teams/${team}/workers/${workerName}`
-    const transferability = await call('GET', `${workerPath}/transferability?target=${target}`)
-    expect(transferability.status, JSON.stringify(transferability.body)).toBe(200)
-    expect(transferability.body.data.blockers).not.toContainEqual(
-      expect.objectContaining({ code: 'D1_CELL_LOCAL' })
-    )
-    const moved = await call('POST', `${workerPath}/move`, { targetCellId: target })
-    expect(moved.status, JSON.stringify(moved.body)).toBe(200)
-    const moveId = moved.body.data.moveId as string
-    const cutoverPublication = await latestPublication(target)
-    expect(cutoverPublication).toBeDefined()
-    await ackPublication(target, cutoverPublication)
-    const move = await call('GET', `/api/v1/worker-moves/${moveId}`)
-    expect(move.status).toBe(200)
-    expect(move.body.data.state).toBe('DONE')
-
-    const publication = await latestPublication(target)
-    const worker = desiredWorker(publication?.envelope, `${team}:${workerName}`)
-    expect(worker).not.toBeNull()
-    const binding = worker.bindings.find((entry: any) => entry.type === 'd1')
-    expect(binding).toMatchObject({
-      name: 'DB',
-      type: 'd1',
-      databaseId: dbId,
-      epoch: 2,
-      writerAddr: WRITER_ADDR,
-    })
-    const desired = await app.request(`/api/internal/clusters/${target}/of/desired`, {
-      headers: auth,
-    })
-    expect(desired.status).toBe(200)
-    const desiredBody = await desired.json()
-    expect(desiredBody?.payload?.tenants).toBeDefined()
-    expect(
-      desiredBody.payload.tenants.some((tenant: any) =>
-        (tenant.workers ?? []).some(
-          (entry: any) =>
-            entry.workerId === `${team}:${workerName}` &&
-            (entry.bindings ?? []).some(
-              (candidate: any) =>
-                candidate.type === 'd1' &&
-                candidate.databaseId === dbId &&
-                candidate.epoch === 2 &&
-                candidate.writerAddr === WRITER_ADDR
-            )
-        )
-      )
-    ).toBe(true)
-  })
-
-  it('keeps a preserved promotion off a non-ACTIVE target until it is reactivated', async () => {
-    const name = `late-drain-${suffix}`
-    const dbId = await createDatabase(lost, name)
-    await markLost(lost)
-
-    const before = await publicationCount(target)
-    const started = await startPending(dbId, 'late-drain-key')
-    const takeoverId = started.takeoverId as string
-    const op = await takeoverOp(dbId)
-    const pulled = await pullOp(target, op.id)
-
-    const conflictId = conflictDatabaseId(`${suffix}${name}`)
-    await pool.query(
-      `insert into plane_d1_databases (database_id, team_id, cluster_id, name)
-       values ($1,$2,$3,$4)`,
-      [conflictId, team, target, name]
-    )
-    const acked = await ackOp(target, Number(pulled.seq), {
-      status: 'DONE',
-      result: { epoch: 2, lsn: 5 },
-    })
-    expect(acked).toMatchObject({ acked: 1, published: 0 })
-
-    // A pre-upgrade drain leaves the target non-ACTIVE while the promotion is
-    // preserved. Clearing the conflict must not publish on that target.
-    await pool.query(`update plane_cells set status='DRAINING' where cell_id=$1`, [target])
-    await pool.query('update plane_d1_databases set name=$2 where database_id=$1', [
-      conflictId,
-      `cleared-drain-${suffix}`,
-    ])
-    expect((await status(takeoverId)).body.data).toMatchObject({
-      state: 'RUNNING',
-      epoch: 2,
-      lsn: 5,
-    })
-    expect(await databaseRow(dbId)).toMatchObject({ cluster_id: lost, writer_epoch: 1 })
-    expect(await publicationCount(target)).toBe(before)
-
-    // Reactivating the target lets reconciliation complete exactly once.
-    expect((await call('PUT', `/api/v1/cells/${target}/status`, { status: 'ACTIVE' })).status).toBe(
-      200
-    )
-    expect((await status(takeoverId)).body.data).toMatchObject({ state: 'DONE', epoch: 2, lsn: 5 })
-    expect(await databaseRow(dbId)).toMatchObject({
-      cluster_id: target,
-      writer_epoch: 2,
-      writer_addr: WRITER_ADDR,
-      writer_lsn: '5',
-    })
-    expect(await publicationCount(target)).toBe(before + 1)
-    expect((await status(takeoverId)).body.data.state).toBe('DONE')
-    expect(await publicationCount(target)).toBe(before + 1)
-  })
-
-  it('reconciles a preserved promotion when a duplicate DONE ack arrives after reconnect', async () => {
-    const name = `late-ack-${suffix}`
-    const dbId = await createDatabase(lost, name)
-    await markLost(lost)
-    const before = await publicationCount(target)
-    const started = await startPending(dbId, 'late-ack-key')
-    const op = await takeoverOp(dbId)
-    const pulled = await pullOp(target, op.id)
-    const conflictId = conflictDatabaseId(`${suffix}${name}ack`)
-    await pool.query(
-      `insert into plane_d1_databases (database_id, team_id, cluster_id, name)
-       values ($1,$2,$3,$4)`,
-      [conflictId, team, target, name]
-    )
-    expect(
-      await ackOp(target, Number(pulled.seq), { status: 'DONE', result: { epoch: 2, lsn: 9 } })
-    ).toMatchObject({ acked: 1, published: 0 })
-    expect((await status(started.takeoverId)).body.data).toMatchObject({
-      state: 'RUNNING',
-      epoch: 2,
-      lsn: 9,
-      errorCode: 'D1_TAKEOVER_NAME_CONFLICT',
-    })
-    const cleared = await call('PATCH', `${dbBase(target)}/${conflictId}`, {
-      name: `cleared-ack-${suffix}`,
-    })
-    expect(cleared.status, JSON.stringify(cleared.body)).toBe(200)
-
-    const duplicate = await ackOp(target, Number(pulled.seq), {
-      status: 'DONE',
-      result: { epoch: 2, lsn: 9 },
-    })
-    expect(duplicate).toMatchObject({ acked: 0, published: 1 })
-    expect(await publicationCount(target)).toBe(before + 1)
-    expect(await databaseRow(dbId)).toMatchObject({
-      cluster_id: target,
-      writer_epoch: 2,
-      writer_addr: WRITER_ADDR,
-      writer_lsn: '9',
-    })
-    const final = (await status(started.takeoverId)).body.data
-    expect(final).toMatchObject({ state: 'DONE', epoch: 2, lsn: 9, errorCode: null })
-    const replay = await ackOp(target, Number(pulled.seq), {
-      status: 'DONE',
-      result: { epoch: 2, lsn: 9 },
-    })
-    expect(replay).toMatchObject({ acked: 0, published: 0 })
-    expect(await publicationCount(target)).toBe(before + 1)
-  })
-
-  it('reconciles a preserved promotion before serving a reconnecting desired pull', async () => {
-    const name = `late-desired-${suffix}`
-    const dbId = await createDatabase(lost, name)
-    await markLost(lost)
-    const before = await publicationCount(target)
-    const started = await startPending(dbId, 'late-desired-key')
-    const op = await takeoverOp(dbId)
-    const pulled = await pullOp(target, op.id)
-    const conflictId = conflictDatabaseId(`${suffix}${name}desired`)
-    await pool.query(
-      `insert into plane_d1_databases (database_id, team_id, cluster_id, name)
-       values ($1,$2,$3,$4)`,
-      [conflictId, team, target, name]
-    )
-    expect(
-      await ackOp(target, Number(pulled.seq), { status: 'DONE', result: { epoch: 2, lsn: 11 } })
-    ).toMatchObject({ acked: 1, published: 0 })
-    const cleared = await call('PATCH', `${dbBase(target)}/${conflictId}`, {
-      name: `cleared-desired-${suffix}`,
-    })
-    expect(cleared.status, JSON.stringify(cleared.body)).toBe(200)
-
-    const desired = await app.request(`/api/internal/clusters/${target}/of/desired`, {
-      headers: auth,
-    })
-    expect(desired.status, await desired.clone().text()).toBe(200)
-    expect(await publicationCount(target)).toBe(before + 1)
-    expect((await latestPublication(target))?.cause).toBe('D1_TAKEOVER')
-    expect(await databaseRow(dbId)).toMatchObject({
-      cluster_id: target,
-      writer_epoch: 2,
-      writer_addr: WRITER_ADDR,
-      writer_lsn: '11',
-    })
-    expect((await status(started.takeoverId)).body.data).toMatchObject({
-      state: 'DONE',
-      epoch: 2,
-      lsn: 11,
-      errorCode: null,
-    })
-    expect(await publicationCount(target)).toBe(before + 1)
-  })
-
   it('marks a FAILED or expired op as failed without changing the database', async () => {
     const failedDb = await createDatabase(lost, 'failed-db')
     await markLost(lost)
@@ -907,7 +356,7 @@ maybe('d1 database takeover e2e', () => {
     const pulled = await pullOp(target, op.id)
     const acked = await ackOp(target, Number(pulled.seq), {
       status: 'FAILED',
-      error: 'store: object store unavailable',
+      error: 'manifest does not exist',
     })
     expect(acked).toMatchObject({ acked: 1, published: 0 })
     const failed = (await status(started.takeoverId)).body.data
@@ -917,7 +366,7 @@ maybe('d1 database takeover e2e', () => {
       lsn: null,
       errorCode: 'D1_TAKEOVER_FAILED',
     })
-    expect(failed.errorMessage).toContain('object store unavailable')
+    expect(failed.errorMessage).toContain('manifest does not exist')
     expect(await databaseRow(failedDb)).toMatchObject({
       cluster_id: lost,
       writer_epoch: 1,
@@ -929,11 +378,11 @@ maybe('d1 database takeover e2e', () => {
     // Once terminal, a new callerKey may start a new takeover.
     const retry = await startPending(failedDb, 'failed-key-2')
     const retryOp = await takeoverOp(failedDb)
-    await pool.query(
+    await h.pool.query(
       `update plane_d1_ops set expires_at = now() - interval '1 minute' where id=$1`,
       [retryOp.id]
     )
-    await sweepStuckJobs(pool, { workerMoveSigning: signing })
+    await sweepStuckJobs(h.pool, { workerMoveSigning: h.signing })
     const expired = (await status(retry.takeoverId)).body.data
     expect(expired).toMatchObject({
       state: 'FAILED',
@@ -965,7 +414,7 @@ maybe('d1 database takeover e2e', () => {
     await markLost(lost)
     const beforePublications = await publicationCount(target)
     const started = await startPending(dbId, 'stale-key')
-    await pool.query(
+    await h.pool.query(
       `update plane_d1_databases
           set writer_epoch=4, writer_addr='http://newer-writer:8082', writer_lsn=22
         where database_id=$1`,
@@ -1000,7 +449,7 @@ maybe('d1 database takeover e2e', () => {
     const started = await startPending(dbId, 'reactivated-key')
     const op = await takeoverOp(dbId)
     const pulled = await pullOp(target, op.id)
-    await pool.query(`update plane_cells set status='ACTIVE' where cell_id=$1`, [lost])
+    await h.pool.query(`update plane_cells set status='ACTIVE' where cell_id=$1`, [lost])
     const acked = await ackOp(target, Number(pulled.seq), {
       status: 'DONE',
       result: { epoch: 2, lsn: 5 },
@@ -1049,7 +498,7 @@ maybe('d1 database takeover e2e', () => {
     const moved = await call('POST', `${workerPath}/move`, { targetCellId: target })
     expect(moved.status, JSON.stringify(moved.body)).toBe(200)
     const moveId = moved.body.data.moveId as string
-    const { rows: targetPubs } = await pool.query(
+    const { rows: targetPubs } = await h.pool.query(
       `select revision, payload_digest, envelope_digest from plane_publications
         where cell_id=$1 order by revision desc limit 1`,
       [target]
@@ -1058,7 +507,7 @@ maybe('d1 database takeover e2e', () => {
     const move = await call('GET', `/api/v1/worker-moves/${moveId}`)
     expect(move.status).toBe(200)
     expect(move.body.data.state).toBe('DONE')
-    const { rows: workerRows } = await pool.query(
+    const { rows: workerRows } = await h.pool.query(
       'select cluster_id from plane_workers where id=$1',
       [`${team}:${name}`]
     )
@@ -1077,7 +526,7 @@ maybe('d1 database takeover e2e', () => {
     const statusEventCount = async () =>
       Number(
         (
-          await pool.query(
+          await h.pool.query(
             `select count(*)::int as n from plane_events
               where kind='cell.status.changed' and resource_id=$1`,
             [target]
@@ -1134,7 +583,7 @@ maybe('d1 database takeover e2e', () => {
 
     // A target left draining by a pre-upgrade overlap refuses DONE without
     // consuming the op, so the acknowledged promotion stays retryable.
-    await pool.query(`update plane_cells set status='DRAINING' where cell_id=$1`, [target])
+    await h.pool.query(`update plane_cells set status='DRAINING' where cell_id=$1`, [target])
     const refused = await ackOp(target, Number(pulled.seq), {
       status: 'DONE',
       result: { epoch: 2, lsn: 5 },
@@ -1211,7 +660,7 @@ maybe('d1 database takeover e2e', () => {
     const moved = await call('POST', `${workerPath}/move`, { targetCellId: target })
     expect(moved.status, JSON.stringify(moved.body)).toBe(200)
     const moveId = moved.body.data.moveId as string
-    const { rows: targetPubs } = await pool.query(
+    const { rows: targetPubs } = await h.pool.query(
       `select revision, payload_digest, envelope_digest from plane_publications
         where cell_id=$1 order by revision desc limit 1`,
       [target]
@@ -1220,7 +669,7 @@ maybe('d1 database takeover e2e', () => {
     const move = await call('GET', `/api/v1/worker-moves/${moveId}`)
     expect(move.status).toBe(200)
     expect(move.body.data.state).toBe('DONE')
-    const { rows: workerRows } = await pool.query(
+    const { rows: workerRows } = await h.pool.query(
       'select cluster_id from plane_workers where id=$1',
       [`${team}:${name}`]
     )
