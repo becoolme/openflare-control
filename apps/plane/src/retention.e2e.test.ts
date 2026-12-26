@@ -271,6 +271,20 @@ maybe('retention e2e', () => {
     await pool.query(`update plane_d1_takeovers set state='FAILED' where takeover_id=$1`, [
       takeoverId,
     ])
+    // With operation retention disabled the terminal chain is operator audit
+    // history like every other operation and must not disappear either.
+    const disabledPrune = await call('POST', '/api/v1/maintenance/prune', {
+      logRetentionDays: 7,
+      opsRetentionDays: 0,
+      keepPerCell: 20,
+    })
+    expect(disabledPrune.status).toBe(200)
+    const disabledRows = await pool.query(
+      'select count(*)::int as n from plane_d1_ops where id = any($1::text[])',
+      [[terminalOp, pendingOp]]
+    )
+    expect(disabledRows.rows[0].n).toBe(2)
+
     const terminalPrune = await prune()
     expect(terminalPrune.status).toBe(200)
     const remaining = await pool.query(

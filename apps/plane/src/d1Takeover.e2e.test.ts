@@ -759,6 +759,46 @@ maybe('d1 database takeover e2e', () => {
     expect(await publicationCount(target)).toBe(publicationsBefore + 1)
   })
 
+  it('consults the target when even first-attempt operation evidence is missing', async () => {
+    const dbId = await createDatabase(lost, 'missing-first-op-db')
+    await markLost(lost)
+    const publicationsBefore = await publicationCount(target)
+    const started = await startPending(dbId, 'missing-first-op-key')
+    const takeoverId = started.takeoverId as string
+    const op = await takeoverOp(dbId)
+
+    // The pre-fix retention predicate could delete the only durable delivery
+    // marker. Even though this attempt happens not to have been pulled, the
+    // plane must not use the missing row as proof either way: the consultation
+    // is the safe unexecuted-versus-committed test.
+    await pool.query('delete from plane_d1_ops where id=$1', [op.id])
+    const swept = await expireUndeliveredOps(pool)
+    expect(swept.d1Takeovers.errors).toEqual([])
+    expect(swept.d1Takeovers.retried).toBeGreaterThanOrEqual(1)
+    const row = await takeoverRow(takeoverId)
+    expect(row.state).toBe('RUNNING')
+    expect(Number(row.op_attempt)).toBe(2)
+    expect(row.op_id).not.toBe(op.id)
+
+    const blocked = await takeover(lost, dbId, { targetCellId: target, callerKey: 'fresh-key' })
+    expect(blocked.status).toBe(409)
+    const retryPull = await pullOp(target, row.op_id)
+    expect(retryPull).toBeTruthy()
+    const done = await ackOp(target, Number(retryPull.seq), {
+      status: 'DONE',
+      result: { epoch: 2, lsn: 16 },
+    })
+    expect(done).toMatchObject({ acked: 1, published: 1 })
+    expect((await takeoverRow(takeoverId)).state).toBe('DONE')
+    expect(await databaseRow(dbId)).toMatchObject({
+      cluster_id: target,
+      writer_epoch: 2,
+      writer_addr: WRITER_ADDR,
+      writer_lsn: '16',
+    })
+    expect(await publicationCount(target)).toBe(publicationsBefore + 1)
+  })
+
   it('reconciles a missing delivered op row in the background instead of unblocking retry', async () => {
     const dbId = await createDatabase(lost, 'missing-op-db')
     await markLost(lost)

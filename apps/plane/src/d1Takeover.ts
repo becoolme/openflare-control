@@ -378,16 +378,10 @@ export async function reconcileD1Takeover(
     )
     const op = rows[0] as Row | undefined
     if (!op) {
-      // A PENDING first attempt cannot have been delivered, so a missing row
-      // is still safe unexecuted work. A RUNNING row proves delivery happened;
-      // the missing evidence leaves the writer outcome unknown and only the
-      // sweep may mint the consultation retry.
-      if (row.state === 'PENDING' && row.opAttempt === 1) {
-        await markFailed(db, takeoverId, {
-          errorCode: 'D1_TAKEOVER_EXPIRED',
-          errorMessage: 'takeover operation no longer exists before the target cell received it',
-        })
-      }
+      // Missing evidence is never proof that the first attempt stayed
+      // undelivered: the delivery marker lived in the deleted row, and legacy
+      // retention could remove it before reconciliation ran. Only the sweep
+      // may mint the target consultation that distinguishes the outcomes.
     } else if (op.status === 'FAILED' || op.status === 'EXPIRED') {
       const status = op.status === 'EXPIRED' ? 'EXPIRED' : 'FAILED'
       if (
@@ -712,18 +706,9 @@ async function reconcileLockedTakeover(
   signing: SnapshotSigningContext | null | undefined
 ): Promise<D1TakeoverReconcileOutcome> {
   if (!op) {
-    if (row.state === 'PENDING' && row.opAttempt === 1) {
-      await markFailed(
-        client,
-        row.takeoverId,
-        {
-          errorCode: 'D1_TAKEOVER_EXPIRED',
-          errorMessage: 'takeover operation no longer exists before the target cell received it',
-        },
-        true
-      )
-      return 'failed'
-    }
+    // Even a first attempt is unknown once its op row is gone: the row was
+    // the only durable delivery marker. Ask the target instead of guessing in
+    // either direction; a truly undelivered chain simply executes this retry.
     return (await issueReconciliationOp(client, row)) ? 'retried' : 'active'
   }
 
