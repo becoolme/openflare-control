@@ -31,12 +31,7 @@ import { registerCellTelemetryRoutes } from './cellTelemetryRoutes.js'
 import { registerNodeUpdaterRoutes } from './nodeUpdaterRoutes.js'
 import { isD1SessionToken } from '../d1Session.js'
 import { runPlaneCellClientTransaction } from '../planeCellTx.js'
-import {
-  D1TakeoverRejected,
-  D1_TAKEOVER_OP_KIND,
-  applyD1TakeoverAck,
-  parseD1TakeoverDone,
-} from '../d1Takeover.js'
+import { D1TakeoverRejected, D1_TAKEOVER_OP_KIND, applyD1TakeoverAck } from '../d1Takeover.js'
 
 import type { AppDeps } from '../routes.js'
 
@@ -760,18 +755,10 @@ export function registerInternalCellRoutes(
             continue
           }
         }
-        if (pending?.kind === D1_TAKEOVER_OP_KIND && status === 'DONE') {
-          if (!signing) {
-            console.warn('[openflare-plane] TAKEOVER ack refused: signing is not configured')
-            malformed++
-            continue
-          }
-          const payload = pending.payload as { expectedEpoch?: unknown } | null
-          if (!parseD1TakeoverDone(payload?.expectedEpoch, ack.result)) {
-            console.warn('[openflare-plane] TAKEOVER acked without a valid writer result')
-            malformed++
-            continue
-          }
+        if (pending?.kind === D1_TAKEOVER_OP_KIND && status === 'DONE' && !signing) {
+          console.warn('[openflare-plane] TAKEOVER ack refused: signing is not configured')
+          malformed++
+          continue
         }
         let outcome: { acked: boolean; published: boolean }
         const ackError = typeof ack.error === 'string' ? ack.error.slice(0, 2048) : null

@@ -2729,14 +2729,14 @@ A `FAILED` or `EXPIRED` outcome marks the takeover `FAILED` only when it
 proves no attempt in the chain started writer-side promotion work (for
 example the first op expired undelivered, the payload was refused before
 dispatch, or a fresh consultation found a manifest state incompatible with a
-promotion commit). A
-stale epoch that loses the control-plane compare-and-set also fails the
-takeover and changes nothing; a retry starts a new takeover after the previous
-one is terminal. Unknown outcomes — transport loss, a writer-side job lost
-across restart, a poll deadline, or a CAS/adoption error — stay `RUNNING`
-while reconciliation retries. A Worker bound to a taken-over database may
-then be moved off the `LOST` source cell to the target cell; a binding to a
-database still on the lost cell keeps the `D1_CELL_LOCAL` blocker.
+promotion commit). A stale epoch that loses the control-plane compare-and-set
+also fails the takeover and changes nothing; a retry starts a new takeover
+after the previous one is terminal. Unknown outcomes — transport loss, a
+writer-side job lost across restart, a malformed/untrustworthy outcome body, a
+poll deadline, or a CAS/adoption error — stay `RUNNING` while reconciliation
+retries. A Worker bound to a taken-over database may then be moved off the
+`LOST` source cell to the target cell; a binding to a database still on the
+lost cell keeps the `D1_CELL_LOCAL` blocker.
 
 RPO: the target rebuilds from the object-store head, and every acknowledged
 writer commit is uploaded before the writer acknowledges it, so takeover

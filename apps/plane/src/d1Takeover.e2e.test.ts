@@ -417,16 +417,35 @@ maybe('d1 database takeover e2e', () => {
     })
     expect((await status(takeoverId)).body.data.state).toBe('RUNNING')
 
-    // A malformed DONE is refused and leaves the op pending.
+    // A malformed DONE cannot prove either writer outcome. It is consumed as
+    // terminal op evidence, changes no database, and the background reconciler
+    // consults the target again instead of wedging behind a cell that already
+    // considers the acknowledgement posted.
     const malformed = await ackOp(target, Number(pulled.seq), {
       status: 'DONE',
       result: { epoch: 3, lsn: 7 },
     })
-    expect(malformed).toMatchObject({ acked: 0, malformed: 1, published: 0 })
-    expect((await takeoverOp(dbId)).status).toBe('PENDING')
+    expect(malformed).toMatchObject({ acked: 1, malformed: 0, published: 0 })
+    expect((await takeoverOp(dbId)).status).toBe('DONE')
+    expect(await databaseRow(dbId)).toMatchObject({ cluster_id: lost, writer_epoch: 1 })
     expect(await publicationCount(target)).toBe(publicationsBefore)
 
-    const done = await ackOp(target, Number(pulled.seq), {
+    const reconciled = await sweepStuckJobs(pool, { workerMoveSigning: signing })
+    expect(reconciled.d1Takeovers).toMatchObject({ retried: 1, done: 0, failed: 0 })
+    const retry = await takeoverOp(dbId)
+    expect(retry.id).not.toBe(op.id)
+    expect(retry.status).toBe('PENDING')
+    expect((await takeoverRow(takeoverId)).op_attempt).toBe(2)
+    expect((await takeoverOps(dbId)).map((row: any) => row.status)).toEqual(['DONE', 'PENDING'])
+
+    const retryPulled = await pullOp(target, retry.id)
+    expect(retryPulled).toMatchObject({
+      id: retry.id,
+      kind: 'TAKEOVER',
+      databaseId: dbId,
+      payload: { expectedEpoch: 1, writerAddr: WRITER_ADDR, reason: 'operator' },
+    })
+    const done = await ackOp(target, Number(retryPulled.seq), {
       status: 'DONE',
       result: { epoch: 2, lsn: 7 },
     })
@@ -458,7 +477,7 @@ maybe('d1 database takeover e2e', () => {
     expect(pubs[0].cause).toBe('D1_TAKEOVER')
 
     // Replaying the same ack or same POST key does not publish or move twice.
-    const replayAck = await ackOp(target, Number(pulled.seq), {
+    const replayAck = await ackOp(target, Number(retryPulled.seq), {
       status: 'DONE',
       result: { epoch: 2, lsn: 7 },
     })

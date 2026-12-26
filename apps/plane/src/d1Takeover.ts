@@ -474,7 +474,18 @@ export async function applyD1TakeoverAck(
   }
 
   const done = parseD1TakeoverDone(row.expectedEpoch, input.result)
-  if (!done || !input.signing) throw new D1TakeoverRejected('invalid takeover result or no signing')
+  if (!done) {
+    // The cell considers a malformed DONE ack posted once the batch returns
+    // 200. Consuming it preserves the outcome as terminal evidence; the
+    // sweeper must consult the target/manifest again because the malformed
+    // body proves neither success nor non-execution.
+    await markRunning(client, row.takeoverId)
+    logPlaneEvent('warn', 'd1 database takeover outcome malformed; reconciliation required', {
+      details: { takeoverId: row.takeoverId, opId: row.opId, attempt: row.opAttempt },
+    })
+    return { published: false }
+  }
+  if (!input.signing) throw new D1TakeoverRejected('takeover signing is not configured')
 
   const { rows: dbRows } = await client.query(
     `select database_id, team_id, name, cluster_id, writer_epoch
@@ -818,7 +829,7 @@ export async function reconcileActiveD1Takeovers(
   const { rows } = await pool.query(
     `select takeover_id from plane_d1_takeovers
       where state in ('PENDING','RUNNING')
-      order by created_at, takeover_id limit $1`,
+      order by updated_at, takeover_id limit $1`,
     [limit]
   )
   const report: D1TakeoverReconcileReport = {
