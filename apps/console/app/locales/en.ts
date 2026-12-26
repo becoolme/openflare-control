@@ -5642,8 +5642,18 @@ export const en = {
   'kvDetail.error.bulkJson': 'Enter a valid JSON array.',
   'kvDetail.error.bulkNonempty': 'Enter a nonempty JSON array.',
   'kvDetail.error.bulkLimit': 'At most {count} entries per batch.',
+  'kvDetail.error.bulkEntryObject': 'Entry {index}: must be a JSON object.',
+  'kvDetail.error.bulkEntryUnknown': 'Entry {index}: unknown option "{option}".',
+  'kvDetail.error.bulkEntryAliasConflict':
+    'Entry {index}: choose expirationTtl or expiration_ttl, not both.',
+  'kvDetail.error.bulkEntryTtlConflict':
+    'Entry {index}: choose expiration or expirationTtl, not both.',
+  'kvDetail.error.bulkEntryTtl':
+    'Entry {index}: expirationTtl must be a whole number of seconds, at least 60.',
+  'kvDetail.error.bulkEntryExpiration':
+    'Entry {index}: expiration must be a whole Unix timestamp at least 60 seconds in the future.',
   'kvDetail.error.bulkBase64':
-    'Base64-encoded entries are not supported here; use UTF-8 text values.',
+    'Entry {index}: base64 encoding is not supported; use a UTF-8 text value.',
   'kvDetail.error.bulkKeyNames':
     'Keys to delete must be valid KV key names: non-empty strings up to 512 bytes, not "." or "..".',
   'kvDetail.error.bulkFileRead': 'Could not read the selected file.',
