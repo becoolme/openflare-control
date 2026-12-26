@@ -3,6 +3,8 @@ export type WorkerMoveState = (typeof WORKER_MOVE_STATES)[number]
 
 export const WORKER_MOVE_ACTIVE_STATES: readonly WorkerMoveState[] = ['PENDING', 'TARGET_APPLIED']
 export const WORKER_MOVE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+export const DO_FAILOVER_READMISSION_REASON =
+  'Source cell was readmitted before the failover completed'
 export const WORKER_MOVE_IDEMPOTENCY_KEY_MAX = 256
 
 export interface WorkerMoveBlocker {

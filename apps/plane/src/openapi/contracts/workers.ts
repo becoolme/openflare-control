@@ -251,7 +251,8 @@ export const workersContracts: Record<string, OperationContract> = {
       'the move. Fencing is evidence-based: only a `PARTIAL` acknowledgement of the signed publication whose ' +
       '`cause` is this move, reporting `launch-failed`/`do-placement-unavailable` for the moved Worker (or ' +
       "unattributed when it is the tenant's only Durable-Object Worker), can start it, and only while the " +
-      'source remains in the same loss generation the run captured. A fence the target refuses or never runs ' +
+      'source remains in the same loss generation the run captured; reconciliation withdraws the move and ' +
+      'fails a stale run. A fence the target refuses or never runs ' +
       'fails the move and ends the run `FAILED` with `failedClass` and a reason, and the Worker stays on the ' +
       'lost cell. Readmitting the source atomically withdraws the move and expires undelivered fences; while a ' +
       'delivered fence may still execute the transition is refused with 409 `OF_CELL_DO_FAILOVER_FENCE_ACTIVE`. ' +

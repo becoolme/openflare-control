@@ -42,6 +42,7 @@ import {
   publicationFailureReason,
 } from './workerMovePublications.js'
 import {
+  DO_FAILOVER_READMISSION_REASON,
   WORKER_MOVE_ACTIVE_STATES,
   type PlannedWorkerMovePublication,
   type WorkerMoveBlocker,
@@ -978,6 +979,9 @@ interface LockedMoveContext {
   move: WorkerMoveRow
   worker: Row | null
   cells: Map<string, Row>
+  /** Failover-owned moves are valid only inside the loss declaration their
+   * run captured. Ordinary moves do not use this gate and keep it true. */
+  doFailoverLossCurrent: boolean
 }
 
 async function lockMoveContext(
@@ -989,13 +993,32 @@ async function lockMoveContext(
   const cellIds = [...new Set([initial.sourceCellId, initial.targetCellId])].sort()
   const cellRows = await queryRows(
     client,
-    `select cell_id,cluster_id,status,capabilities
+    `select cell_id,cluster_id,status,capabilities,lost_generation
        from plane_cells where cluster_id = any($1::text[])
       order by cluster_id for update`,
     [cellIds]
   )
   const cells = new Map<string, Row>()
   for (const row of cellRows) cells.set(String(row.cluster_id), row)
+  let doFailoverLossCurrent = true
+  if (initial.doFailoverId != null) {
+    // Lock the failover after the cells and before the move, the same order
+    // readmission uses, then evaluate the declaration generation while all
+    // three rows are held.
+    const [failoverRow] = await queryRows(
+      client,
+      'select state, source_lost_generation from plane_do_failovers where failover_id=$1 for update',
+      [initial.doFailoverId]
+    )
+    const source = cells.get(initial.sourceCellId)
+    doFailoverLossCurrent =
+      failoverRow !== undefined &&
+      (failoverRow.state === 'MOVING' || failoverRow.state === 'FENCING') &&
+      source !== undefined &&
+      source.status === 'LOST' &&
+      failoverRow.source_lost_generation != null &&
+      String(failoverRow.source_lost_generation) === String(source.lost_generation)
+  }
   const [workerRow] = await queryRows(
     client,
     'select * from plane_workers where id=$1 for update',
@@ -1011,6 +1034,7 @@ async function lockMoveContext(
     move: parseMoveRow(moveRow),
     worker: workerRow ?? null,
     cells,
+    doFailoverLossCurrent,
   }
 }
 
@@ -1044,6 +1068,9 @@ async function reconcilePendingStep(
     if (!context) return null
     const move = context.move
     if (move.state !== 'PENDING') return move
+    if (move.doFailoverId != null && !context.doFailoverLossCurrent) {
+      return markMoveFailed(client, context, signing, DO_FAILOVER_READMISSION_REASON)
+    }
     const worker = context.worker
     if (!worker || String(worker.id) !== move.workerId) {
       return markMoveFailed(client, context, signing, 'Worker no longer exists in the source cell')
@@ -1183,6 +1210,9 @@ async function reconcileTargetAppliedStep(
     if (!context) return null
     const move = context.move
     if (move.state !== 'TARGET_APPLIED') return move
+    if (move.doFailoverId != null && !context.doFailoverLossCurrent) {
+      return markMoveFailed(client, context, signing, DO_FAILOVER_READMISSION_REASON)
+    }
     const worker = context.worker
     if (!worker || String(worker.id) !== move.workerId) {
       return markMoveFailed(client, context, signing, 'Worker no longer exists in the source cell')

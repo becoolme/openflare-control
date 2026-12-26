@@ -1293,7 +1293,8 @@ be recalled, so readmission is refused with
 `409 OF_CELL_DO_FAILOVER_FENCE_ACTIVE` until that operation's deadline plus its
 execution grace has passed or the target has answered it. Each loss declaration
 carries a monotonically increasing generation; a run admitted for an earlier
-declaration cannot fence after the cell is declared lost again.
+declaration cannot fence after the cell is declared lost again. Reconciliation
+withdraws the stale move and fails the run instead.
 
 Runs are idempotent through `Idempotency-Key` or body `failoverId`; reusing one
 with different inputs answers `409 OF_DO_FAILOVER_IDEMPOTENCY_CONFLICT`, and a

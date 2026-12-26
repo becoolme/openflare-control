@@ -36,6 +36,7 @@ import { OfControlError, validDoClassName, type SnapshotSigningContext } from 'o
 import { logPlaneEvent } from './observability.js'
 import type { Row } from './storeRows.js'
 import {
+  DO_FAILOVER_READMISSION_REASON,
   WORKER_MOVE_ID_RE,
   WorkerMoveBlockedError,
   WorkerMoveDoFailoverInactiveError,
@@ -70,8 +71,6 @@ export const DO_FAILOVER_IDEMPOTENCY_KEY_MAX = 256
 const DO_FAILOVER_DRIVER_ACTOR = { kind: 'system', id: 'do-failover-driver' }
 const REASON_MAX = 1024
 const FENCE_ERROR_MAX = 512
-export const DO_FAILOVER_READMISSION_REASON =
-  'Source cell was readmitted before the failover completed'
 export const DO_FAILOVER_FENCE_INVALIDATED =
   'invalidated: durable object failover ended before the fence completed'
 

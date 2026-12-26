@@ -613,22 +613,14 @@ maybe('durable object failover e2e', () => {
     await pool.query(`update plane_cells set status='ACTIVE' where cell_id=$1`, [lost])
     await markLost(lost)
 
-    expect((await status(started.failoverId)).state).toBe('MOVING')
+    const stale = await status(started.failoverId)
+    expect(stale.state).toBe('FAILED')
+    expect(stale.reason).toContain('Source cell was readmitted')
+    const move = await call('GET', `/api/v1/worker-moves/${started.moveId}`)
+    expect(move.body.data.state).toBe('FAILED')
     expect(await fenceOps(target, workerId)).toEqual([])
 
     await pool.query(`update plane_cells set status='ACTIVE' where cell_id=$1`, [lost])
-    await pool.query(
-      `update plane_do_failovers
-          set state='FAILED', finished_at=now(), updated_at=now()
-        where failover_id=$1`,
-      [started.failoverId]
-    )
-    await pool.query(
-      `update plane_worker_moves
-          set state='FAILED', finished_at=now(), updated_at=now()
-        where move_id=$1`,
-      [started.moveId]
-    )
   })
 
   it('blocks readmission while a delivered fence can execute, then permits a fresh loss', async () => {
