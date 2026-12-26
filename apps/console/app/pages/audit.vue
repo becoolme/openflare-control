@@ -1,8 +1,13 @@
 <script setup lang="ts">
+import { watch } from 'vue'
 import { formatDate } from '~/utils/format'
 import {
   AUDIT_OUTCOMES,
   auditActorLabel,
+  auditFiltersFromQuery,
+  auditRouteQuery,
+  auditSuggestions,
+  sameAuditQuery,
   auditOutcomeTone,
   auditQuery,
   auditResourceLabel,
@@ -22,18 +27,11 @@ const { t } = useI18n()
 const PAGE_SIZE = 100
 
 const route = useRoute()
-const queryValue = (key: string) =>
-  typeof route.query[key] === 'string' ? (route.query[key] as string) : ''
+const router = useRouter()
 
-const filters = reactive<AuditFilters>({
-  since: queryValue('since'),
-  until: queryValue('until'),
-  team: queryValue('team'),
-  action: queryValue('action'),
-  actor: queryValue('actor'),
-  resource: queryValue('resource'),
-  outcome: queryValue('outcome'),
-})
+// The filters live in the query string too: a reload, a shared link or
+// Back opens the same view.
+const filters = reactive<AuditFilters>(auditFiltersFromQuery(route.query))
 const events = ref<AuditEvent[]>([])
 const nextCursor = ref<string | null>(null)
 const pending = ref(false)
@@ -60,10 +58,41 @@ async function load(append = false) {
   }
 }
 
-function reset() {
-  for (const key of Object.keys(filters) as (keyof AuditFilters)[]) filters[key] = ''
+const currentQuery = () => {
+  const query: Record<string, string> = {}
+  for (const [key, value] of Object.entries(route.query))
+    if (typeof value === 'string') query[key] = value
+  return query
+}
+
+function syncUrl() {
+  const next = auditRouteQuery(filters)
+  if (sameAuditQuery(next, currentQuery())) return
+  void router.replace({ query: next })
+}
+
+function apply() {
+  syncUrl()
   void load()
 }
+
+function reset() {
+  for (const key of Object.keys(filters) as (keyof AuditFilters)[]) filters[key] = ''
+  apply()
+}
+
+// Back and Forward (or a link to this page) change the query: follow it.
+watch(
+  () => route.query,
+  (query) => {
+    const next = auditFiltersFromQuery(query)
+    if (sameAuditQuery(auditRouteQuery(next), auditRouteQuery(filters))) return
+    Object.assign(filters, next)
+    void load()
+  }
+)
+
+const suggestions = computed(() => auditSuggestions(events.value))
 
 const exportHref = (format: 'csv' | 'json') =>
   '/api/v1/audit-events' + auditQuery(filters, { format })
@@ -117,20 +146,25 @@ onMounted(() => load())
     />
 
     <section class="card pnl">
-      <form class="pnl-form pnl-grid audit-filters" @submit.prevent="load()">
+      <form class="pnl-form pnl-grid audit-filters" @submit.prevent="apply">
         <label class="control-field">{{ t('ops.since') }}<input v-model="filters.since" type="datetime-local" class="inp" name="since"></label>
         <label class="control-field">{{ t('ops.until') }}<input v-model="filters.until" type="datetime-local" class="inp" name="until"></label>
-        <label class="control-field">{{ t('audit.team') }}<input v-model="filters.team" class="inp" name="team" :placeholder="t('audit.teamIdPlaceholder')"></label>
+        <label class="control-field">{{ t('audit.team') }}<input v-model="filters.team" class="inp" name="team" list="audit-teams" :placeholder="t('audit.teamIdPlaceholder')"></label>
         <label class="control-field">{{ t('audit.action') }}<input v-model="filters.action" class="inp" name="action" list="audit-actions" :placeholder="t('audit.actionPlaceholder')"></label>
-        <datalist id="audit-actions">
-          <option value="security.*" />
-          <option value="cloudflare.*" />
-          <option value="cloudflare.token.*" />
-          <option value="cloudflare.zone.*" />
-          <option value="cloudflare.dns.*" />
+        <datalist id="audit-teams" data-test="audit-suggest-team">
+          <option v-for="value in suggestions.team" :key="value" :value="value" />
         </datalist>
-        <label class="control-field">{{ t('audit.actor') }}<input v-model="filters.actor" class="inp" name="actor" placeholder="member:alice, api_key, admin"></label>
-        <label class="control-field">{{ t('audit.resource') }}<input v-model="filters.resource" class="inp" name="resource" placeholder="mcp_access_request:…, worker:team:name"></label>
+        <datalist id="audit-actions" data-test="audit-suggest-action">
+          <option v-for="value in suggestions.action" :key="value" :value="value" />
+        </datalist>
+        <datalist id="audit-actors" data-test="audit-suggest-actor">
+          <option v-for="value in suggestions.actor" :key="value" :value="value" />
+        </datalist>
+        <datalist id="audit-resources" data-test="audit-suggest-resource">
+          <option v-for="value in suggestions.resource" :key="value" :value="value" />
+        </datalist>
+        <label class="control-field">{{ t('audit.actor') }}<input v-model="filters.actor" class="inp" name="actor" list="audit-actors" placeholder="member:alice, api_key, admin"></label>
+        <label class="control-field">{{ t('audit.resource') }}<input v-model="filters.resource" class="inp" name="resource" list="audit-resources" placeholder="mcp_access_request:…, worker:team:name"></label>
         <label class="control-field">{{ t('audit.outcome') }}
           <UiSelect v-model="filters.outcome" :aria-label="t('audit.outcome')">
             <option value="">{{ t('audit.anyOutcome') }}</option>

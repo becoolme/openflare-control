@@ -7283,6 +7283,22 @@ export const en = {
   'appVolumes.lostRestore.confirmAria': 'Confirm the data-loss recovery point',
   'appVolumes.lostRestore.starting': 'Starting…',
   'appVolumes.lostRestore.submit': 'Confirm restore',
+  'forgot.noEmail':
+    'This console cannot send email, so it cannot mail you a reset link. Ask an owner or admin to create one for you on the Users page.',
+  'notifications.editChannel': 'Edit {name}',
+  'notifications.editKeeps': "Saving keeps the channel's delivery history and its signing secret.",
+  'notifications.urlKeep':
+    'Leave empty to keep the current URL. The stored URL is never shown in full.',
+  'notifications.saveChannel': 'Save channel',
+  'notifications.channelSaved': '{name} saved',
+  'notifications.aria.test': 'Send a test to {name}',
+  'notifications.aria.history': 'Delivery history of {name}',
+  'notifications.aria.enable': 'Enable {name}',
+  'notifications.aria.disable': 'Disable {name}',
+  'notifications.aria.reveal': 'Reveal the secret of {name}',
+  'notifications.aria.rotate': 'Rotate the secret of {name}',
+  'notifications.aria.edit': 'Edit {name}',
+  'notifications.aria.delete': 'Delete {name}',
 } as const
 
 export type ConsoleMessages = typeof en

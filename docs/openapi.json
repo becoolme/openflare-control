@@ -56464,7 +56464,7 @@
       "get": {
         "operationId": "get_setup",
         "summary": "Whether first-run setup is open",
-        "description": "Unauthenticated. `required` is true while a setup token (OF_SETUP_TOKEN) is configured, no console password (CONSOLE_AUTH_PASSWORD) is, setup has never completed and no owner or admin has a password. The console sends every page to `/setup` while it is.",
+        "description": "Unauthenticated. `required` is true while a setup token (OF_SETUP_TOKEN) is configured, no console password (CONSOLE_AUTH_PASSWORD) is, setup has never completed and no owner or admin has a password. The console sends every page to `/setup` while it is. `emailDelivery` is true when SMTP and CONSOLE_PUBLIC_ORIGIN are configured, so `POST /api/v1/auth/password-reset` can email a link; without it a user asks an owner or admin for one.",
         "tags": [
           "management"
         ],
@@ -56481,10 +56481,14 @@
                       "properties": {
                         "required": {
                           "type": "boolean"
+                        },
+                        "emailDelivery": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
-                        "required"
+                        "required",
+                        "emailDelivery"
                       ]
                     }
                   },

@@ -447,12 +447,44 @@ describe('password reset pages', () => {
       status: 202,
       body: { data: { accepted: true } },
     }
+    replies['GET /api/v1/setup'] = {
+      status: 200,
+      body: { data: { required: false, emailDelivery: true } },
+    }
     const wrapper = await mountPage(import('~/pages/forgot-password.vue'))
     await wrapper.find('input[name="email"]').setValue(' someone@example.com ')
     await wrapper.find('form').trigger('submit')
     await flushPromises()
-    expect(calls[0]).toMatchObject({ body: { email: 'someone@example.com' } })
+    expect(calls.find((call) => call.method === 'POST')).toMatchObject({
+      path: '/api/v1/auth/password-reset',
+      body: { email: 'someone@example.com' },
+    })
     expect(wrapper.find('[data-test="forgot-sent"]').text()).toContain('If that email')
+  })
+
+  it('says up front when this install cannot email a link', async () => {
+    replies['GET /api/v1/setup'] = {
+      status: 200,
+      body: { data: { required: false, emailDelivery: false } },
+    }
+    const wrapper = await mountPage(import('~/pages/forgot-password.vue'))
+    expect(wrapper.find('form').exists()).toBe(false)
+    expect(wrapper.get('[data-test="forgot-no-email"]').text()).toContain('cannot send email')
+    expect(wrapper.find('a[href="/sign-in"]').exists()).toBe(true)
+    expect(calls.some((call) => call.method === 'POST')).toBe(false)
+  })
+
+  it('keeps the form when the plane does not say, and tells after submit', async () => {
+    replies['POST /api/v1/auth/password-reset'] = {
+      status: 202,
+      body: { data: { accepted: true, emailDelivery: false } },
+    }
+    const wrapper = await mountPage(import('~/pages/forgot-password.vue'))
+    await wrapper.find('input[name="email"]').setValue('someone@example.com')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.find('[data-test="forgot-sent"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="forgot-no-email"]').exists()).toBe(true)
   })
 
   it('sets the new password from the link', async () => {
