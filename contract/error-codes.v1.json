@@ -1035,6 +1035,11 @@
       "stability": "contract"
     },
     {
+      "code": "OF_D1_TAKEOVER_NAME_CONFLICT",
+      "meaning": "A D1 create, rename or takeover was refused because the destination cell already has that database name or an active takeover reserves it.",
+      "stability": "contract"
+    },
+    {
       "code": "OF_D1_TAKEOVER_NOT_FOUND",
       "meaning": "The named D1 database takeover does not exist.",
       "stability": "contract"

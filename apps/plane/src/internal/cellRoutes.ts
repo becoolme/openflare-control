@@ -36,6 +36,8 @@ import {
   D1_TAKEOVER_OP_KIND,
   applyD1TakeoverAck,
   parseD1TakeoverDone,
+  reconcileD1Takeover,
+  reconcilePromotedD1TakeoversForCell,
 } from '../d1Takeover.js'
 
 import type { AppDeps } from '../routes.js'
@@ -259,6 +261,7 @@ export function registerInternalCellRoutes(
   app.get('/api/internal/clusters/:clusterId/of/desired', async (c) => {
     try {
       const cellId = await authConverging(c, deps)
+      await reconcilePromotedD1TakeoversForCell(deps.pool, cellId, deps.signing)
       const ifNoneMatch = c.req.header('if-none-match')
       if (ifNoneMatch) {
         const latestRevision = await latestPublicationRevision(deps, cellId)
@@ -808,6 +811,30 @@ export function registerInternalCellRoutes(
         }
         if (outcome.acked) acked++
         if (outcome.published) published++
+        // A duplicate DONE ack for a takeover already consumed by the plane is
+        // still a cell reconnect signal: if the promotion was preserved behind
+        // a late name conflict, retry reconciliation now that the cell is back.
+        if (!outcome.acked && status === 'DONE' && signing) {
+          const { rows: reconcileRows } = await deps.pool.query(
+            `select t.takeover_id, t.state
+               from plane_d1_ops o
+               join plane_d1_takeovers t on t.op_id=o.id
+              where o.cell_id=$1 and o.seq=$2 and o.kind=$3 and o.status='DONE'
+                and t.state in ('PENDING','RUNNING')
+                and t.epoch is not null and t.lsn is not null
+              limit 1`,
+            [cellId, seq, D1_TAKEOVER_OP_KIND]
+          )
+          const candidate = reconcileRows[0] as { takeover_id: string; state: string } | undefined
+          if (candidate) {
+            const view = await reconcileD1Takeover(
+              deps.pool,
+              String(candidate.takeover_id),
+              signing
+            )
+            if (view?.state === 'DONE') published++
+          }
+        }
       }
       return c.json({ data: { acked, malformed, published } })
     } catch (error) {

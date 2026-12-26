@@ -20,6 +20,7 @@ import {
   withAdvisoryLocks,
 } from '../context.js'
 import { filterOpsForApiKey } from '../apiKeys.js'
+import { d1NameConflictError, d1NameLockKey } from '../../d1Names.js'
 import { enqueueOfSqlDrop } from './ofSqlDrop.js'
 import { cellCapabilityMissingError } from '../../capabilityMissing.js'
 import {
@@ -219,34 +220,68 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
     const cell = c.req.param('cellId')
     const body = parse(createD1DatabaseInput, await readJson(c))
     await requireTeam(deps, body.teamId)
-    const [existing] = await rows(
+    return withAdvisoryLocks(
       deps,
-      `select * from plane_d1_databases
-        where team_id=$1 and cluster_id=$2 and name=$3`,
-      [body.teamId, cell, body.name]
+      [d1NameLockKey(body.teamId, cell, body.name)],
+      async (lockClient) => {
+        await lockClient.query('begin')
+        try {
+          const [existing] = await rows(
+            lockClient,
+            `select * from plane_d1_databases
+              where team_id=$1 and cluster_id=$2 and name=$3`,
+            [body.teamId, cell, body.name]
+          )
+          if (existing) {
+            await lockClient.query('commit')
+            return c.json({ data: { database: existing } }, 200)
+          }
+          const [reserved] = await rows(
+            lockClient,
+            `select takeover_id from plane_d1_takeovers
+              where team_id=$1 and target_cell_id=$2 and database_name=$3
+                and state in ('PENDING','RUNNING')
+              limit 1`,
+            [body.teamId, cell, body.name]
+          )
+          if (reserved) {
+            throw d1NameConflictError(
+              `D1 database name ${body.name} is reserved by active takeover ${String(
+                reserved.takeover_id
+              )} on this cell`
+            )
+          }
+          // Random per-incarnation ids: delete + re-create must not reopen a
+          // dropped physical database while its purge is still converging.
+          const id = generatedId(
+            `${cell}:${body.teamId}:d1:${body.name}:${randomBytes(8).toString('hex')}`
+          )
+          const inserted = await lockClient.query(
+            `insert into plane_d1_databases (database_id, team_id, cluster_id, name)
+             values ($1,$2,$3,$4)
+             on conflict (team_id, cluster_id, name) do nothing
+             returning *`,
+            [id, body.teamId, cell, body.name]
+          )
+          if (inserted.rows.length > 0) {
+            await lockClient.query('commit')
+            return c.json({ data: { database: inserted.rows[0] } }, 201)
+          }
+          const [raced] = await rows(
+            lockClient,
+            `select * from plane_d1_databases
+              where team_id=$1 and cluster_id=$2 and name=$3`,
+            [body.teamId, cell, body.name]
+          )
+          if (!raced) throw new OfControlError(409, 'D1 database id collision; retry create')
+          await lockClient.query('commit')
+          return c.json({ data: { database: raced } }, 200)
+        } catch (error) {
+          await lockClient.query('rollback').catch(() => undefined)
+          throw error
+        }
+      }
     )
-    if (existing) return c.json({ data: { database: existing } }, 200)
-    // Random per-incarnation ids: delete + re-create must not reopen a
-    // dropped physical database while its purge is still converging.
-    const id = generatedId(
-      `${cell}:${body.teamId}:d1:${body.name}:${randomBytes(8).toString('hex')}`
-    )
-    const inserted = await deps.pool.query(
-      `insert into plane_d1_databases (database_id, team_id, cluster_id, name)
-       values ($1,$2,$3,$4)
-       on conflict (team_id, cluster_id, name) do nothing
-       returning *`,
-      [id, body.teamId, cell, body.name]
-    )
-    if (inserted.rows.length > 0) return c.json({ data: { database: inserted.rows[0] } }, 201)
-    const [raced] = await rows(
-      deps,
-      `select * from plane_d1_databases
-        where team_id=$1 and cluster_id=$2 and name=$3`,
-      [body.teamId, cell, body.name]
-    )
-    if (!raced) throw new OfControlError(409, 'D1 database id collision; retry create')
-    return c.json({ data: { database: raced } }, 200)
   })
 
   app.get('/api/v1/cells/:cellId/d1/databases/:databaseId', async (c) => {
@@ -267,46 +302,114 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
     const cell = c.req.param('cellId')
     const id = parse(databaseId, c.req.param('databaseId'))
     const body = parse(updateD1DatabaseInput, await readJson(c))
-    return withAdvisoryLocks(deps, [`d1:${id}`], async (lockClient) => {
-      const [database] = await rows(
-        lockClient,
-        'select * from plane_d1_databases where database_id=$1 and cluster_id=$2',
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const [pre] = await rows(
+        deps,
+        `select team_id, name from plane_d1_databases
+          where database_id=$1 and cluster_id=$2`,
         [id, cell]
       )
-      if (!database) throw new OfControlError(404, 'D1 database not found')
-      const [deleting] = await rows(
-        lockClient,
-        `select 1 from plane_cell_ops
-          where cell_id=$1 and kind='DROP' and status='PENDING' and resource_key=$2
-            and payload->>'kind'='d1'
-          limit 1`,
-        [cell, id]
+      if (!pre) throw new OfControlError(404, 'D1 database not found')
+      const oldKey = d1NameLockKey(String(pre.team_id), cell, String(pre.name))
+      const newKey = d1NameLockKey(String(pre.team_id), cell, body.name)
+      const outcome = await withAdvisoryLocks(
+        deps,
+        [`d1:${id}`, oldKey, newKey],
+        async (lockClient) => {
+          await lockClient.query('begin')
+          try {
+            const [database] = await rows(
+              lockClient,
+              'select * from plane_d1_databases where database_id=$1 and cluster_id=$2 for update',
+              [id, cell]
+            )
+            if (!database) throw new OfControlError(404, 'D1 database not found')
+            if (
+              String(database.team_id) !== String(pre.team_id) ||
+              String(database.name) !== String(pre.name)
+            ) {
+              await lockClient.query('rollback')
+              return { retry: true as const }
+            }
+            const [deleting] = await rows(
+              lockClient,
+              `select 1 from plane_cell_ops
+                where cell_id=$1 and kind='DROP' and status='PENDING' and resource_key=$2
+                  and payload->>'kind'='d1'
+                limit 1`,
+              [cell, id]
+            )
+            if (deleting) throw new OfControlError(409, 'D1 database deletion is pending')
+            if (database.name === body.name) {
+              await lockClient.query('commit')
+              return { retry: false as const, database }
+            }
+            const [takeover] = await rows(
+              lockClient,
+              `select takeover_id from plane_d1_takeovers
+                where database_id=$1 and state in ('PENDING','RUNNING') limit 1`,
+              [id]
+            )
+            if (takeover) {
+              throw new OfControlError(
+                409,
+                `D1 database has an active takeover: ${String(takeover.takeover_id)}`,
+                'OF_D1_TAKEOVER_ACTIVE'
+              )
+            }
+            const [collision] = await rows(
+              lockClient,
+              `select 1 from plane_d1_databases
+                where team_id=$1 and cluster_id=$2 and name=$3 and database_id<>$4 limit 1`,
+              [database.team_id, cell, body.name, id]
+            )
+            if (collision)
+              throw new OfControlError(409, 'D1 database name already exists in this team')
+            const [reserved] = await rows(
+              lockClient,
+              `select takeover_id from plane_d1_takeovers
+                where team_id=$1 and target_cell_id=$2 and database_name=$3
+                  and state in ('PENDING','RUNNING') and database_id<>$4
+                limit 1`,
+              [database.team_id, cell, body.name, id]
+            )
+            if (reserved) {
+              throw d1NameConflictError(
+                `D1 database name ${body.name} is reserved by active takeover ${String(
+                  reserved.takeover_id
+                )} on this cell`
+              )
+            }
+            try {
+              const [updated] = await rows(
+                lockClient,
+                `update plane_d1_databases set name=$3
+                  where database_id=$1 and cluster_id=$2 returning *`,
+                [id, cell, body.name]
+              )
+              await lockClient.query('commit')
+              return { retry: false as const, database: updated }
+            } catch (error) {
+              // A concurrent create/rename can win the (team, cell, name)
+              // unique index between the check above and the update.
+              if ((error as { code?: string }).code === '23505')
+                throw new OfControlError(409, 'D1 database name already exists in this team')
+              throw error
+            }
+          } catch (error) {
+            await lockClient.query('rollback').catch(() => undefined)
+            throw error
+          }
+        }
       )
-      if (deleting) throw new OfControlError(409, 'D1 database deletion is pending')
-      if (database.name === body.name) return c.json({ data: { database } })
-      const [collision] = await rows(
-        lockClient,
-        `select 1 from plane_d1_databases
-          where team_id=$1 and cluster_id=$2 and name=$3 and database_id<>$4 limit 1`,
-        [database.team_id, cell, body.name, id]
-      )
-      if (collision) throw new OfControlError(409, 'D1 database name already exists in this team')
-      try {
-        const [updated] = await rows(
-          lockClient,
-          `update plane_d1_databases set name=$3
-            where database_id=$1 and cluster_id=$2 returning *`,
-          [id, cell, body.name]
-        )
-        return c.json({ data: { database: updated } })
-      } catch (error) {
-        // A concurrent create/rename can win the (team, cell, name) unique
-        // index between the check above and the update.
-        if ((error as { code?: string }).code === '23505')
-          throw new OfControlError(409, 'D1 database name already exists in this team')
-        throw error
-      }
-    })
+      if (outcome.retry) continue
+      return c.json({ data: { database: outcome.database } })
+    }
+    throw new OfControlError(
+      503,
+      'D1 database changed repeatedly while renaming; retry shortly',
+      'OF_RESOURCE_BUSY'
+    )
   })
 
   app.delete('/api/v1/cells/:cellId/d1/databases/:databaseId', async (c) => {
@@ -333,6 +436,19 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
             [cell, id]
           )
           if (referenced) throw new OfControlError(409, 'D1 database is referenced by a version')
+          const [takeover] = await rows(
+            tx,
+            `select takeover_id from plane_d1_takeovers
+              where database_id=$1 and state in ('PENDING','RUNNING') limit 1`,
+            [id]
+          )
+          if (takeover) {
+            throw new OfControlError(
+              409,
+              `D1 database has an active takeover: ${String(takeover.takeover_id)}`,
+              'OF_D1_TAKEOVER_ACTIVE'
+            )
+          }
           return enqueueOfSqlDrop(
             deps,
             cell,
