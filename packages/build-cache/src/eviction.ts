@@ -51,8 +51,8 @@ function sumBytes(states: readonly State[]): number {
  *
  * Order: TTL-expired oldest-first, corrupt or unmeasurable idle states, the
  * optional per-owner byte and identity-count ceilings, then global LRU down to
- * the target. If protected state alone exceeds the hard cap, the plan refuses new
- * cache writes instead of deleting it.
+ * the target. If protected state alone exceeds the hard cap, the plan refuses
+ * new cache writes instead of deleting it.
  *
  * The measured size of an unmeasurable state is only a lower bound. When such
  * a state is retained (normally because it is protected), capacity and target

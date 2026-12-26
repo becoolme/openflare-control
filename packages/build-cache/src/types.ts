@@ -251,7 +251,10 @@ export interface BuildCacheEvictionEntry {
   readonly lastUsedAt: number
   /** False means the directory could not be fully measured. */
   readonly measurable?: boolean
-  /** True means the state is corrupt and eviction-eligible when idle, independent of size measurement. */
+  /**
+   * True means the state is corrupt and eviction-eligible when idle,
+   * independent of size measurement.
+   */
   readonly corrupt?: boolean
   readonly protected?: boolean
 }
@@ -285,14 +288,23 @@ export interface BuildCacheEvictionPlan {
   readonly evictions: readonly BuildCacheEviction[]
   readonly totalBytes: number
   readonly freedBytes: number
-  /** Measured bytes retained after the planned deletions; a lower bound while any retained state is unmeasurable. */
+  /**
+   * Measured bytes retained after the planned deletions; a lower bound while
+   * any retained state is unmeasurable.
+   */
   readonly remainingBytes: number
   readonly protectedBytes: number
   /** Number of retained states whose true size is unknown. */
   readonly unmeasurableRetainedCount: number
-  /** False when an unmeasurable retained state prevents proving capacity or target use. */
+  /**
+   * False when an unmeasurable retained state prevents proving capacity or
+   * target use.
+   */
   readonly capacityEstablished: boolean
-  /** Conservative capacity state: true when measured bytes exceed the cap or unknown retained bytes prevent proving otherwise. */
+  /**
+   * Conservative capacity state: true when measured bytes exceed the cap or
+   * unknown retained bytes prevent proving otherwise.
+   */
   readonly overCapacity: boolean
   readonly admitNewWrites: boolean
   readonly targetMet: boolean

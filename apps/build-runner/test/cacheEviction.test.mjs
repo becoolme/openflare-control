@@ -517,6 +517,7 @@ test('a scan failure closes admission until a complete scan succeeds', async () 
     const idle = storageId('a')
     await writeState(cacheRoot, { storageId: idle })
     const { manager: eviction } = manager(cacheRoot)
+    assert.equal(eviction.admitNewWrites(), false)
 
     const established = await eviction.run('manual')
     assert.equal(established.capacityEstablished, true)
