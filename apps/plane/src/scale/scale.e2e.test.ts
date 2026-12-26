@@ -9,9 +9,16 @@ import { createPlaneStore } from '../store.js'
 import { runTlsVerificationSweep } from '../tlsVerification.js'
 import { writeTableGrowth } from '../metrics/growth.js'
 import type { Point } from '../metrics/types.js'
+import { pruneTraffic } from '../traffic/store.js'
 import { seedScaleFixture, type SeededScale } from './fixture.js'
 import { explainJson, nestedSeqScans, seqScans } from './plans.js'
 import { resolveScaleProfile } from './profile.js'
+import {
+  trafficRetentionProbeHostname,
+  writeTrafficRetentionProbe,
+  type TrafficRetentionProbeGroup,
+  type TrafficRetentionProbeScenario,
+} from './trafficRetentionProbe.js'
 import {
   AUDIT_RETENTION_SELECT_SQL,
   CELL_OPS_RETENTION_SELECT_SQL,
@@ -350,6 +357,9 @@ maybe('seeded plane scale suite', () => {
         budgetMs: 0,
         keepPerCell: 20,
       }
+      const retentionReference = (
+        await pool.query<{ reference_time: Date }>('select now() as reference_time')
+      ).rows[0]!.reference_time
       const started = Date.now()
       const report = await pruneRetention(pool, store, cfg)
       const elapsed = Date.now() - started
@@ -357,25 +367,124 @@ maybe('seeded plane scale suite', () => {
       expect(report.d1OpsDeleted).toBe(seeded.counts.d1Ops)
       expect(report.cellOpsDeleted).toBe(seeded.counts.cellOps)
       expect(report.auditEventsDeleted).toBe(seeded.counts.auditEvents)
-      expect(report.trafficMinuteDeleted).toBeGreaterThanOrEqual(seeded.counts.oldTrafficRows)
+      const eligibleProbeRows = seeded.trafficProbe.minutes.filter(
+        (row) => row.group === 'eligible'
+      ).length
+      expect(report.trafficMinuteDeleted).toBeGreaterThanOrEqual(eligibleProbeRows)
       expect(report.publicationsDeleted).toBeGreaterThan(0)
       expect(report.truncated, `truncated tables: ${report.truncatedTables.join(', ')}`).toBe(false)
-      // The pass must leave nothing behind in the windows it just swept,
-      // independent of a bucket boundary crossing while the test ran.
+      // Use the pre-pass reference for both remaining-row checks. Eligibility
+      // only grows while the pass runs, while rows inside the protected UTC
+      // window, rows with dirty rollups and rows without a daily aggregate are
+      // deliberate survivors rather than backlog.
       const remaining = await Promise.all([
         pool.query(
           `select count(*)::int as n from plane_logs
-            where cell_id like $1 and created_at < now() - interval '7 days'`,
-          [`${seeded.prefix}-%`]
+            where cell_id like $1 and created_at < $2::timestamptz - ($3::int * interval '1 day')`,
+          [`${seeded.prefix}-%`, retentionReference, cfg.logRetentionDays]
         ),
         pool.query(
-          `select count(*)::int as n from plane_traffic_minute
-            where cell_id like $1 and bucket < now() - interval '48 hours'`,
-          [`${seeded.prefix}-%`]
+          `select count(*)::int as n from plane_traffic_minute m
+            where m.cell_id like $1
+              and m.bucket < $2::timestamptz - ($3::int * interval '1 hour')
+              and not exists (
+                select 1 from plane_traffic_rollup_dirty dirty
+                 where dirty.cell_id = m.cell_id and dirty.hostname = m.hostname
+                   and dirty.day = (m.bucket at time zone 'UTC')::date
+              )
+              and (m.bucket at time zone 'UTC')::date < (($2::timestamptz at time zone 'UTC')::date - 2)
+              and exists (
+                select 1 from plane_traffic_day d
+                 where d.cell_id = m.cell_id and d.hostname = m.hostname
+                   and d.day = (m.bucket at time zone 'UTC')::date
+              )`,
+          [`${seeded.prefix}-%`, retentionReference, cfg.trafficMinuteHours]
         ),
       ])
       expect(remaining.map((result) => result.rows[0]?.n)).toEqual([0, 0])
       expect(elapsed, `retention pass took ${elapsed}ms`).toBeLessThan(profile.budgets.retentionMs)
+    },
+    TEST_TIMEOUT
+  )
+
+  it(
+    'prunes only eligible traffic minutes on both sides of UTC midnight',
+    async () => {
+      const client = await pool.connect()
+      const scenarios: TrafficRetentionProbeScenario[] = ['beforeMidnight', 'afterMidnight']
+      const protectedGroups: TrafficRetentionProbeGroup[] = [
+        'utcProtected',
+        'dirty',
+        'missingAggregate',
+      ]
+      try {
+        await client.query('begin')
+        for (const scenario of scenarios) {
+          // The drain pass deliberately rolls up and prunes some probe rows;
+          // rewrite the tiny classified set so each reference-time scenario
+          // starts with all four safeguard groups in their seeded state.
+          await writeTrafficRetentionProbe(client, seeded.trafficProbe)
+          const host = (group: TrafficRetentionProbeGroup) =>
+            trafficRetentionProbeHostname(seeded.trafficProbe, scenario, group)
+          const hosts = (['eligible', ...protectedGroups] as TrafficRetentionProbeGroup[]).map(host)
+
+          const beforeCounts = await client.query<{ hostname: string; n: number }>(
+            `select hostname, count(*)::int as n from plane_traffic_minute
+              where hostname = any($1::text[]) group by hostname`,
+            [hosts]
+          )
+          const before = new Map(beforeCounts.rows.map((row) => [row.hostname, row.n]))
+          for (const hostname of hosts) {
+            expect(before.get(hostname)).toBe(seeded.trafficProbe.rowsPerGroup)
+          }
+          const aggregateCounts = await client.query<{ hostname: string; n: number }>(
+            `select hostname, count(*)::int as n from plane_traffic_day
+              where hostname = any($1::text[]) group by hostname`,
+            [hosts]
+          )
+          const aggregates = new Map(aggregateCounts.rows.map((row) => [row.hostname, row.n]))
+          expect(aggregates.get(host('eligible'))).toBe(1)
+          expect(aggregates.get(host('utcProtected'))).toBe(1)
+          expect(aggregates.get(host('dirty'))).toBe(1)
+          expect(aggregates.get(host('missingAggregate')) ?? 0).toBe(0)
+          const dirtyCounts = await client.query<{ hostname: string; n: number }>(
+            `select hostname, count(*)::int as n from plane_traffic_rollup_dirty
+              where hostname = any($1::text[]) group by hostname`,
+            [hosts]
+          )
+          const dirty = new Map(dirtyCounts.rows.map((row) => [row.hostname, row.n]))
+          expect(dirty.get(host('dirty'))).toBe(1)
+          expect(dirty.get(host('eligible')) ?? 0).toBe(0)
+          expect(dirty.get(host('utcProtected')) ?? 0).toBe(0)
+          expect(dirty.get(host('missingAggregate')) ?? 0).toBe(0)
+
+          const result = await pruneTraffic(client, 48, 400, {
+            budgetMs: 0,
+            referenceTime: seeded.trafficProbe.references[scenario],
+          })
+          expect(result.truncated).toBe(false)
+          expect(result.minuteDeleted).toBeGreaterThanOrEqual(seeded.trafficProbe.rowsPerGroup)
+
+          const afterCounts = await client.query<{ hostname: string; n: number }>(
+            `select hostname, count(*)::int as n from plane_traffic_minute
+              where hostname = any($1::text[]) group by hostname`,
+            [hosts]
+          )
+          const after = new Map(afterCounts.rows.map((row) => [row.hostname, row.n]))
+          expect(after.get(host('eligible')) ?? 0).toBe(0)
+          for (const group of protectedGroups) {
+            expect(after.get(host(group)), `${scenario}/${group} must be preserved`).toBe(
+              seeded.trafficProbe.rowsPerGroup
+            )
+          }
+        }
+        await client.query('rollback')
+      } catch (error) {
+        await client.query('rollback').catch(() => {})
+        throw error
+      } finally {
+        client.release()
+      }
     },
     TEST_TIMEOUT
   )
@@ -394,7 +503,7 @@ maybe('seeded plane scale suite', () => {
   it(
     'deletes old traffic minutes through the bucket index',
     async () => {
-      const plan = await explainJson(pool, TRAFFIC_RETENTION_SQL, [48])
+      const plan = await explainJson(pool, TRAFFIC_RETENTION_SQL, [48, 5_000, null])
       const scans = seqScans(plan).filter((scan) => scan.relation === 'plane_traffic_minute')
       expect(scans).toEqual([])
     },
