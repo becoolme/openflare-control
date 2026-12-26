@@ -89,6 +89,17 @@ describe('traffic retention scale probe', () => {
     expect(probe.dirtyMarkers).toHaveLength(2)
   })
 
+  it('places probe rows in the same cell as their hostname fixture row', () => {
+    const base = resolveScaleProfile('smoke')
+    const profile = { ...base, trafficHosts: base.trafficHosts + 1 }
+    const probe = buildTrafficRetentionProbe('scale', profile, new Date('2026-05-20T12:00:00.000Z'))
+    for (const row of probe.minutes) {
+      const hostNumber = Number(row.hostname.match(/^scale-(\d+)\.scale\.example$/)?.[1])
+      const cellNumber = ((hostNumber - 1) % profile.cells) + 1
+      expect(row.cellId).toBe(`scale-cell-${String(cellNumber).padStart(2, '0')}`)
+    }
+  })
+
   it('classifies every group for the pre-midnight reference', () => {
     const probe = buildTrafficRetentionProbe(
       'scale',

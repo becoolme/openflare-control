@@ -103,7 +103,7 @@ export function buildTrafficRetentionProbe(
 
   for (const [groupIndex, placement] of GROUPS.entries()) {
     const hostNumber = profile.trafficHosts + groupIndex + 1
-    const cellNumber = (groupIndex % profile.cells) + 1
+    const cellNumber = ((hostNumber - 1) % profile.cells) + 1
     const cellId = `${prefix}-cell-${pad(cellNumber, 2)}`
     const hostname = `${prefix}-${hostNumber}.scale.example`
     const claimId = `${prefix}-host-${pad(hostNumber, 6)}`

@@ -380,8 +380,8 @@ maybe('seeded plane scale suite', () => {
       const remaining = await Promise.all([
         pool.query(
           `select count(*)::int as n from plane_logs
-            where cell_id like $1 and created_at < $2::timestamptz - interval '7 days'`,
-          [`${seeded.prefix}-%`, retentionReference]
+            where cell_id like $1 and created_at < $2::timestamptz - ($3::int * interval '1 day')`,
+          [`${seeded.prefix}-%`, retentionReference, cfg.logRetentionDays]
         ),
         pool.query(
           `select count(*)::int as n from plane_traffic_minute m
@@ -398,7 +398,7 @@ maybe('seeded plane scale suite', () => {
                  where d.cell_id = m.cell_id and d.hostname = m.hostname
                    and d.day = (m.bucket at time zone 'UTC')::date
               )`,
-          [`${seeded.prefix}-%`, retentionReference, 48]
+          [`${seeded.prefix}-%`, retentionReference, cfg.trafficMinuteHours]
         ),
       ])
       expect(remaining.map((result) => result.rows[0]?.n)).toEqual([0, 0])
@@ -503,11 +503,7 @@ maybe('seeded plane scale suite', () => {
   it(
     'deletes old traffic minutes through the bucket index',
     async () => {
-      const plan = await explainJson(pool, TRAFFIC_RETENTION_SQL, [
-        48,
-        5_000,
-        seeded.trafficProbe.references.beforeMidnight,
-      ])
+      const plan = await explainJson(pool, TRAFFIC_RETENTION_SQL, [48, 5_000, null])
       const scans = seqScans(plan).filter((scan) => scan.relation === 'plane_traffic_minute')
       expect(scans).toEqual([])
     },
