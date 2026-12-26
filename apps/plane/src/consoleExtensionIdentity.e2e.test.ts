@@ -403,6 +403,94 @@ maybe('console extension pages e2e', () => {
     expect((await call('GET', '/api/v1/extensions/nav', extensionAuth())).status).toBe(403)
   })
 
+  it.each([199, 200] as const)(
+    'keeps a live extension visible behind %i explicitly offline and stale rows',
+    async (offlineCount) => {
+      const fillerPrefix = `0off-${suffix}-${offlineCount}-`
+      const fillerIds = Array.from(
+        { length: offlineCount },
+        (_, index) => `${fillerPrefix}${String(index + 1).padStart(3, '0')}`
+      )
+      const liveId = `1live-${suffix}-${offlineCount}`
+      const liveAuth = await provision(liveId)
+      expect(
+        (
+          await register(liveId, liveAuth, {
+            baseUrl: 'http://127.0.0.1:9/ext/navigation-cap',
+          })
+        ).status
+      ).toBe(200)
+      await heartbeat(liveAuth)
+      await pool.query(
+        `insert into plane_extensions
+           (id, display_name, version, extension_api_version, manifest, status, last_seen_at)
+         select id, 'Offline filler', '1.0.0', 1, '{"features":[],"navItems":[]}'::jsonb,
+           case when ordinality % 2 = 0 then 'offline' else 'healthy' end,
+           case when ordinality % 2 = 0 then now() else now() - interval '10 minutes' end
+         from unnest($1::text[]) with ordinality as fillers(id, ordinality)`,
+        [fillerIds]
+      )
+      try {
+        const memberSession = await signIn(member, memberCredential)
+        const nav = await call('GET', '/api/v1/extensions/nav', session(memberSession))
+        expect(nav.status, nav.text).toBe(200)
+        expect(nav.body.data.truncated).toBe(false)
+        expect(nav.body.data.extensions.find((item: any) => item.id === liveId)).toEqual({
+          id: liveId,
+          displayName: 'Console pages extension',
+          navItems: [{ id: 'home', label: 'Home', path: `/ext/${liveId}` }],
+        })
+      } finally {
+        await pool.query('delete from plane_extensions where id like $1', [`${fillerPrefix}%`])
+        await call('DELETE', `/api/v1/system/extensions/${liveId}`)
+      }
+    }
+  )
+
+  it('reports truncation when live navigation entries exceed the read cap', async () => {
+    const fillerPrefix = `0cap-${suffix}-`
+    const fillerIds = Array.from(
+      { length: 201 },
+      (_, index) => `${fillerPrefix}${String(index + 1).padStart(3, '0')}`
+    )
+    await pool.query(
+      `insert into plane_extensions
+         (id, display_name, version, extension_api_version, manifest, status, last_seen_at)
+       select id, 'Navigation filler', '1.0.0', 1,
+         jsonb_build_object(
+           'features', '[]'::jsonb,
+           'navItems', jsonb_build_array(jsonb_build_object(
+             'id', 'home',
+             'label', 'Home',
+             'path', '/ext/' || id
+           )),
+           'ui', jsonb_build_object(
+             'basePath', '/ext/' || id,
+             'baseUrl', 'http://127.0.0.1:9/ext/' || id || '/'
+           )
+         ),
+         'healthy', now()
+       from unnest($1::text[]) as fillers(id)`,
+      [fillerIds]
+    )
+    try {
+      const memberSession = await signIn(member, memberCredential)
+      const nav = await call('GET', '/api/v1/extensions/nav', session(memberSession))
+      expect(nav.status, nav.text).toBe(200)
+      expect(nav.body.data.truncated).toBe(true)
+      const fillerEntries = nav.body.data.extensions.filter((item: any) =>
+        String(item.id).startsWith(fillerPrefix)
+      )
+      expect(fillerEntries).toHaveLength(200)
+      expect(fillerEntries.at(-1)?.id).toBe(`${fillerPrefix}200`)
+      expect(nav.body.data.extensions.map((item: any) => item.id)).not.toContain(
+        `${fillerPrefix}201`
+      )
+    } finally {
+      await pool.query('delete from plane_extensions where id like $1', [`${fillerPrefix}%`])
+    }
+  })
+
   it('refuses offline, UI-less and deregistered extensions', async () => {
     const adminSession = await signIn('admin', PASSWORD)
     await pool.query(

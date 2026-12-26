@@ -226,7 +226,6 @@ add(COMPLETE, [
   '/api/v1/cells/:cellId/teams/:teamId/app-catalog',
   '/api/v1/cells/:cellId/teams/:teamId/container-templates',
   '/api/v1/features',
-  '/api/v1/extensions/nav',
   '/api/v1/teams/:teamId/features',
   '/api/v1/cells/:cellId/teams/:teamId/containers',
   '/api/v1/cells/:cellId/teams/:teamId/containers/:name/deploy-hooks',
@@ -386,6 +385,12 @@ capped(
   'truncated',
   'Newest-first extension credential inventory, revoked rows included, returns at most 200 rows; `truncated` is true when older credentials exist.',
   ['/api/v1/system/extensions/:id/credentials']
+)
+capped(
+  200,
+  'truncated',
+  'Extension navigation derives entries from at most 200 live registrations by ascending extension id and reads one further row as the truncation probe.',
+  ['/api/v1/extensions/nav']
 )
 capped(
   2000,

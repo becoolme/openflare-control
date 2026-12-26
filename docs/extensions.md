@@ -328,8 +328,13 @@ Console pages are owned by the core `extensions` feature, on by default.
   instead of redirects.
 
 The member-readable nav endpoint `GET /api/v1/extensions/nav` returns
-`{ extensions: [{ id, displayName, navItems }] }` with the gating above
-already applied. It never includes the base URL.
+`{ extensions: [{ id, displayName, navItems }], truncated }` with the gating
+above already applied. It never includes the base URL. The read is bounded to
+200 live registrations in ascending extension-id order; explicitly offline and
+stale rows are excluded before that cap. One further row is read only as the
+truncation probe, so `truncated` is true when another live registration exists
+beyond the window. In that case entries that would otherwise be visible can be
+omitted.
 
 ### The identity header
 
