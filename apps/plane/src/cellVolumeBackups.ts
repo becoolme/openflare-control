@@ -100,6 +100,12 @@ const s3Failure = (error: unknown) =>
 const isNoSuchUpload = (error: unknown) =>
   error instanceof S3RequestError && error.status === 404 && /NoSuchUpload/.test(error.message)
 
+const dateOrNull = (value: unknown): Date | null => {
+  if (value == null) return null
+  const date = value instanceof Date ? value : new Date(String(value))
+  return Number.isNaN(date.getTime()) ? null : date
+}
+
 /** The backup an op belongs to, checked against the calling cell. Missing
  * and foreign ops are the same 404 so cells cannot probe each other. */
 async function activeBackup(deps: VolumeBackupDeps, cellId: string, opId: string) {
@@ -346,12 +352,8 @@ export function registerCellVolumeBackupRoutes(
       // and this upload start; the archive was sealed before either upload
       // part could be sent, so this bound is independent of upload completion.
       const now = new Date()
-      let captureStartedAt: Date | null = row.capture_started_at
-        ? new Date(String(row.capture_started_at))
-        : null
-      let captureFinishedAt: Date | null = row.capture_finished_at
-        ? new Date(String(row.capture_finished_at))
-        : null
+      let captureStartedAt = dateOrNull(row.capture_started_at)
+      let captureFinishedAt = dateOrNull(row.capture_finished_at)
       let captureConsistency = (row.capture_consistency ?? null) as CaptureConsistency | null
       let captureReported = row.capture_reported === true
       const reported = body.capture
@@ -362,11 +364,7 @@ export function registerCellVolumeBackupRoutes(
         captureReported = true
       } else if (!captureReported) {
         if (!captureStartedAt) {
-          captureStartedAt = row.started_at
-            ? new Date(String(row.started_at))
-            : row.created_at
-              ? new Date(String(row.created_at))
-              : now
+          captureStartedAt = dateOrNull(row.started_at) ?? dateOrNull(row.created_at) ?? now
         }
         if (!captureFinishedAt) captureFinishedAt = now
       }
