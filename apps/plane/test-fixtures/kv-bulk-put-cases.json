@@ -1,0 +1,150 @@
+{
+  "accepted": [
+    {
+      "name": "snake_case expiration_ttl alias normalizes",
+      "entry": {
+        "key": "ttl",
+        "value": "dg==",
+        "expiration_ttl": 60
+      },
+      "normalized": {
+        "key": "ttl",
+        "value": "dg==",
+        "expirationTtl": 60
+      }
+    },
+    {
+      "name": "camelCase expirationTtl is preserved with metadata",
+      "entry": {
+        "key": "camel",
+        "value": "v",
+        "expirationTtl": 120,
+        "metadata": {
+          "m": 1
+        }
+      },
+      "normalized": {
+        "key": "camel",
+        "value": "v",
+        "expirationTtl": 120,
+        "metadata": {
+          "m": 1
+        }
+      }
+    },
+    {
+      "name": "absolute expiration is preserved",
+      "entry": {
+        "key": "absolute",
+        "value": "v",
+        "expiration": 4102444800
+      },
+      "normalized": {
+        "key": "absolute",
+        "value": "v",
+        "expiration": 4102444800
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "name": "snake_case TTL below minimum",
+      "index": 1,
+      "entry": {
+        "key": "bad",
+        "value": "v",
+        "expiration_ttl": 59
+      },
+      "mentions": ["60"]
+    },
+    {
+      "name": "snake_case TTL is not a number",
+      "index": 1,
+      "entry": {
+        "key": "bad",
+        "value": "v",
+        "expiration_ttl": "60"
+      },
+      "mentions": ["expirationTtl"]
+    },
+    {
+      "name": "conflicting TTL aliases",
+      "index": 1,
+      "entry": {
+        "key": "bad",
+        "value": "v",
+        "expiration_ttl": 60,
+        "expirationTtl": 60
+      },
+      "mentions": ["expirationTtl", "expiration_ttl"]
+    },
+    {
+      "name": "snake_case TTL and absolute expiration together",
+      "index": 1,
+      "entry": {
+        "key": "bad",
+        "value": "v",
+        "expiration_ttl": 60,
+        "expiration": 4102444800
+      },
+      "mentions": ["expiration", "expirationTtl"]
+    },
+    {
+      "name": "camelCase TTL and absolute expiration together",
+      "index": 1,
+      "entry": {
+        "key": "bad",
+        "value": "v",
+        "expiration": 4102444800,
+        "expirationTtl": 60
+      },
+      "mentions": ["expiration", "expirationTtl"]
+    },
+    {
+      "name": "unknown option",
+      "index": 0,
+      "entry": {
+        "key": "bad",
+        "value": "v",
+        "ttl": 60
+      },
+      "mentions": ["ttl"]
+    },
+    {
+      "name": "base64 encoding flag",
+      "index": 1,
+      "entry": {
+        "key": "bad",
+        "value": "dg==",
+        "base64": true
+      },
+      "mentions": ["base64"]
+    },
+    {
+      "name": "base64 encoding flag false",
+      "index": 1,
+      "entry": {
+        "key": "bad",
+        "value": "dg==",
+        "base64": false
+      },
+      "mentions": ["base64"]
+    },
+    {
+      "name": "expiration too soon",
+      "index": 1,
+      "entry": {
+        "key": "bad",
+        "value": "v",
+        "expiration": 1
+      },
+      "mentions": ["expiration", "60"]
+    },
+    {
+      "name": "entry is not an object",
+      "index": 1,
+      "entry": "not-an-object",
+      "mentions": []
+    }
+  ]
+}

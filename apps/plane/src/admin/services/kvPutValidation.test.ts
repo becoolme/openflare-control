@@ -3,6 +3,7 @@
  * boundary. The cell rejects bad options asynchronously with a FAILED op,
  * so accepting them here returns a 202 for work that can never succeed.
  */
+import { readFileSync } from 'node:fs'
 import { Hono } from 'hono'
 import { OfControlError } from 'openflare-control'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -13,6 +14,29 @@ const NAMESPACE_ID = 'a'.repeat(26)
 const CELL = 'cell-1'
 const PATH = `/api/v1/cells/${CELL}/kv/namespaces/${NAMESPACE_ID}/ops`
 const VALUE_BASE64 = Buffer.from('v', 'utf8').toString('base64')
+
+interface AcceptedPutCase {
+  name: string
+  entry: Record<string, unknown>
+  normalized: Record<string, unknown>
+}
+interface RejectedPutCase {
+  name: string
+  index: number
+  entry: unknown
+  mentions: string[]
+}
+const putCases = JSON.parse(
+  readFileSync(new URL('../../../test-fixtures/kv-bulk-put-cases.json', import.meta.url), 'utf8')
+) as { accepted: AcceptedPutCase[]; rejected: RejectedPutCase[] }
+
+function cellEntry(normalized: Record<string, unknown>): Record<string, unknown> {
+  const { value, ...options } = normalized
+  return {
+    ...options,
+    valueBase64: Buffer.from(String(value), 'utf8').toString('base64'),
+  }
+}
 
 function harness() {
   // Only op inserts are recorded; transaction control and the namespace
@@ -37,7 +61,7 @@ function harness() {
   return { app, queries }
 }
 
-const post = (kind: string, payload: Record<string, unknown>) => ({
+const post = (kind: string, payload: unknown) => ({
   method: 'POST',
   headers: { 'content-type': 'application/json' },
   body: JSON.stringify({ kind, payload }),
@@ -121,26 +145,63 @@ describe('KV_PUT expiration validation', () => {
       expiration,
     })
   })
+
+  for (const testCase of putCases.accepted) {
+    it(`normalizes KV_PUT options: ${testCase.name}`, async () => {
+      const { app, queries } = harness()
+      const res = await app.request(PATH, post('KV_PUT', testCase.entry))
+      expect(res.status).toBe(202)
+      expect(queuedPayload(queries)).toEqual(cellEntry(testCase.normalized))
+    })
+  }
+
+  for (const testCase of putCases.rejected) {
+    it(`rejects KV_PUT options: ${testCase.name}`, async () => {
+      const { app, queries } = harness()
+      const res = await app.request(PATH, post('KV_PUT', testCase.entry))
+      expect(res.status).toBe(400)
+      expect(queries).toEqual([])
+      const body = (await res.json()) as { error: { message: string } }
+      const message = body.error.message.toLowerCase()
+      for (const mention of testCase.mentions) {
+        expect(message).toContain(mention.toLowerCase())
+      }
+    })
+  }
 })
 
 describe('KV_BULK_PUT expiration validation', () => {
-  it('rejects the whole batch when any entry has invalid expiry options', async () => {
-    const expiration = Math.floor(Date.now() / 1000) + 3600
-    for (const badEntry of [
-      { key: 'bad', value: 'v', expirationTtl: 59 },
-      { key: 'bad', value: 'v', expiration: 1 },
-      { key: 'bad', value: 'v', expiration, expirationTtl: 60 },
-    ]) {
+  for (const testCase of putCases.rejected) {
+    it(`rejects the whole batch with the entry index: ${testCase.name}`, async () => {
       const { app, queries } = harness()
-      const res = await app.request(
-        PATH,
-        post('KV_BULK_PUT', {
-          entries: [{ key: 'good', value: 'v' }, badEntry],
-        })
-      )
+      const entries =
+        testCase.index === 0 ? [testCase.entry] : [{ key: 'good', value: 'v' }, testCase.entry]
+      const res = await app.request(PATH, post('KV_BULK_PUT', { entries }))
       expect(res.status).toBe(400)
       expect(queries).toEqual([])
-    }
+      const body = (await res.json()) as { error: { message: string } }
+      expect(body.error.message).toContain(`entries[${testCase.index}]`)
+      const message = body.error.message.toLowerCase()
+      for (const mention of testCase.mentions) {
+        expect(message).toContain(mention.toLowerCase())
+      }
+    })
+  }
+
+  it('normalizes aliases and preserves valid entries for the Cell', async () => {
+    const { app, queries } = harness()
+    const res = await app.request(
+      PATH,
+      post('KV_BULK_PUT', {
+        entries: putCases.accepted.map((testCase) => testCase.entry),
+      })
+    )
+    expect(res.status).toBe(202)
+    const payload = queuedPayload(queries)
+    expect(payload).toEqual({
+      entries: putCases.accepted.map((testCase) => cellEntry(testCase.normalized)),
+    })
+    expect(JSON.stringify(payload)).not.toContain('expiration_ttl')
   })
 
   it('forwards per-entry TTL options', async () => {
