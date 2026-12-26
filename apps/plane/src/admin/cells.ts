@@ -19,6 +19,7 @@ import { appendPlaneEvent } from '../planeEvents.js'
 import { recordAudit, resolveAuditActor } from '../audit.js'
 import { publishCellInTransaction } from '../publish.js'
 import { createPlaneCellTx } from '../planeCellTx.js'
+import { settleActiveDoFailoversForCellReadmission } from '../doFailover.js'
 import {
   type AdminDeps,
   cellId,
@@ -38,6 +39,11 @@ import {
 
 export const CELL_DELETE_LOCK_TIMEOUT_MS = 5_000
 export const CELL_DELETE_STATEMENT_TIMEOUT_MS = 30_000
+
+/** Internal retry signal: a failover target appeared after the readmission
+ * transaction chose the set of cell rows to lock in stable order. The
+ * transaction rolls back and retries with that target included. */
+class CellReadmissionLockRetry extends Error {}
 
 type BatchedCellDeleteTable =
   'plane_publications' | 'plane_d1_ops' | 'plane_cell_ops' | 'plane_logs'
@@ -265,80 +271,128 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
     const cell = c.req.param('cellId')
     parse(cellId, cell)
     const body = parse(cellStatusInput, await readJson(c))
-    const updated = await withTransaction(deps, async (db) => {
-      const [current] = await rows(
-        db,
-        `select status, lost_reason, lost_declared_by, lost_declared_at
-           from plane_cells where cell_id=$1 for update`,
-        [cell]
-      )
-      if (!current) return false
-      const previousStatus = String(current.status)
-      if (body.status === 'DRAINING' && previousStatus !== 'DRAINING') {
-        const blocking = await activeCellBlockingOperations(db, cell)
-        if (blocking.length > 0) throw new CellDrainBlockedError(cell, blocking)
-      }
-      const hadLossDeclaration =
-        previousStatus === 'LOST' ||
-        current.lost_reason != null ||
-        current.lost_declared_by != null ||
-        current.lost_declared_at != null
-      let publicationRevision: number | null = null
-      if (previousStatus !== body.status) {
-        await db.query(
-          `update plane_cells
-              set status=$2,
-                  lost_reason=case when $2='ACTIVE' then null else lost_reason end,
-                  lost_declared_by=case when $2='ACTIVE' then null else lost_declared_by end,
-                  lost_declared_at=case when $2='ACTIVE' then null else lost_declared_at end
-            where cell_id=$1`,
-          [cell, body.status]
+    const updateOnce = async () =>
+      withTransaction(deps, async (db) => {
+        // Failover admission and worker moves lock cell rows in cell-id order.
+        // Readmission must join that order before it can atomically settle an
+        // active failover and publish the target cleanup. The first target
+        // list is a pre-lock snapshot; after the source row is held no new
+        // failover can be admitted for it, so a newly visible target means a
+        // concurrently committing admission and is handled by one retry.
+        const candidates = await rows(
+          db,
+          `select target_cell_id from plane_do_failovers
+            where source_cell_id=$1 and state in ('MOVING','FENCING')`,
+          [cell]
         )
-        await appendPlaneEvent(db, {
-          kind: 'cell.status.changed',
-          resourceKind: 'cell',
-          resourceId: cell,
-          payload: {
-            cellId: cell,
-            status: body.status,
-            previousStatus,
-          },
-        })
-        // Leaving LOST must immediately republish the real projection. The
-        // newest envelope is otherwise the empty loss document even though
-        // the cell is accepted again.
-        if (previousStatus === 'LOST') {
-          if (!deps.signing) throw new OfControlError(501, 'Signing is not configured')
-          publicationRevision = await publishCellInTransaction(createPlaneCellTx(db, cell), {
-            cellId: cell,
-            signing: deps.signing,
-            cause: `CELL_STATUS_${body.status}`,
-          })
+        const lockIds = [
+          ...new Set([cell, ...candidates.map((row) => String(row.target_cell_id))]),
+        ].sort()
+        const cellRows = await rows(
+          db,
+          `select cell_id,status, lost_reason, lost_declared_by, lost_declared_at
+             from plane_cells where cell_id=any($1::text[]) order by cell_id for update`,
+          [lockIds]
+        )
+        const current = cellRows.find((row) => row.cell_id === cell)
+        if (!current) return false
+        const previousStatus = String(current.status)
+        if (body.status === 'DRAINING' && previousStatus !== 'DRAINING') {
+          const blocking = await activeCellBlockingOperations(db, cell)
+          if (blocking.length > 0) throw new CellDrainBlockedError(cell, blocking)
         }
-        if (body.status === 'ACTIVE' && hadLossDeclaration) {
-          await recordAudit(
-            c,
-            {
-              action: 'cell.clear_lost',
-              resourceKind: 'cell',
-              resourceId: cell,
-              details: {
-                reason: current.lost_reason == null ? null : s(current.lost_reason),
-                lostDeclaredBy:
-                  current.lost_declared_by == null ? null : s(current.lost_declared_by),
-                lostDeclaredAt:
-                  current.lost_declared_at instanceof Date
-                    ? current.lost_declared_at.toISOString()
-                    : iso(current.lost_declared_at),
-                publicationRevision,
-              },
+        const hadLossDeclaration =
+          previousStatus === 'LOST' ||
+          current.lost_reason != null ||
+          current.lost_declared_by != null ||
+          current.lost_declared_at != null
+        let publicationRevision: number | null = null
+        let doFailovers: { failoverId: string; state: string; reason: string | null }[] = []
+        if (previousStatus !== body.status) {
+          if (previousStatus === 'LOST') {
+            if (!deps.signing) throw new OfControlError(501, 'Signing is not configured')
+            const activeTargets = await rows(
+              db,
+              `select target_cell_id from plane_do_failovers
+                where source_cell_id=$1 and state in ('MOVING','FENCING')`,
+              [cell]
+            )
+            if (activeTargets.some((row) => !lockIds.includes(String(row.target_cell_id)))) {
+              throw new CellReadmissionLockRetry()
+            }
+            doFailovers = await settleActiveDoFailoversForCellReadmission(db, deps.signing, cell)
+          }
+          await db.query(
+            `update plane_cells
+                set status=$2,
+                    lost_reason=case when $2='ACTIVE' then null else lost_reason end,
+                    lost_declared_by=case when $2='ACTIVE' then null else lost_declared_by end,
+                    lost_declared_at=case when $2='ACTIVE' then null else lost_declared_at end
+              where cell_id=$1`,
+            [cell, body.status]
+          )
+          await appendPlaneEvent(db, {
+            kind: 'cell.status.changed',
+            resourceKind: 'cell',
+            resourceId: cell,
+            payload: {
+              cellId: cell,
+              status: body.status,
+              previousStatus,
             },
-            db
+          })
+          // Leaving LOST must immediately republish the real projection. The
+          // newest envelope is otherwise the empty loss document even though
+          // the cell is accepted again.
+          if (previousStatus === 'LOST') {
+            publicationRevision = await publishCellInTransaction(createPlaneCellTx(db, cell), {
+              cellId: cell,
+              signing: deps.signing!,
+              cause: `CELL_STATUS_${body.status}`,
+            })
+          }
+          if (body.status === 'ACTIVE' && hadLossDeclaration) {
+            await recordAudit(
+              c,
+              {
+                action: 'cell.clear_lost',
+                resourceKind: 'cell',
+                resourceId: cell,
+                details: {
+                  reason: current.lost_reason == null ? null : s(current.lost_reason),
+                  lostDeclaredBy:
+                    current.lost_declared_by == null ? null : s(current.lost_declared_by),
+                  lostDeclaredAt:
+                    current.lost_declared_at instanceof Date
+                      ? current.lost_declared_at.toISOString()
+                      : iso(current.lost_declared_at),
+                  publicationRevision,
+                  ...(doFailovers.length > 0 ? { doFailovers } : {}),
+                },
+              },
+              db
+            )
+          }
+        }
+        return { publicationRevision }
+      })
+
+    let updated: false | { publicationRevision: number | null } | undefined
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      try {
+        updated = await updateOnce()
+        break
+      } catch (error) {
+        if (!(error instanceof CellReadmissionLockRetry)) throw error
+        if (attempt === 3) {
+          throw new OfControlError(
+            503,
+            'Cell status update could not acquire a consistent failover lock; retry shortly',
+            'OF_RESOURCE_BUSY'
           )
         }
       }
-      return { publicationRevision }
-    })
+    }
     if (!updated) {
       throw new OfControlError(404, 'Cell not found', 'OF_CELL_NOT_FOUND')
     }
@@ -405,7 +459,8 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
       const declaredBy = `${actor.kind}:${actor.id}`
       await db.query(
         `update plane_cells
-            set status='LOST', lost_reason=$2, lost_declared_by=$3, lost_declared_at=now()
+            set status='LOST', lost_reason=$2, lost_declared_by=$3, lost_declared_at=now(),
+                lost_generation=lost_generation+1
           where cell_id=$1`,
         [cell, body.reason, declaredBy]
       )

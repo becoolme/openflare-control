@@ -115,7 +115,7 @@ export function registerDoFailoverRoutes(app: Hono, deps: AdminDeps): void {
       // cannot interleave with the checks.
       const cellRows = await rows(
         client,
-        `select cell_id,status,capabilities from plane_cells
+        `select cell_id,status,capabilities,lost_generation from plane_cells
           where cell_id = any($1::text[]) order by cell_id for update`,
         [[sourceCell, body.targetCellId]]
       )
@@ -206,8 +206,8 @@ export function registerDoFailoverRoutes(app: Hono, deps: AdminDeps): void {
         `insert into plane_do_failovers
            (failover_id, worker_id, team_id, worker_name, source_cell_id, target_cell_id,
             move_id, idempotency_key, actor_kind, actor_id,
-            submitter_kind, submitter_id, submitter_label)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+            submitter_kind, submitter_id, submitter_label, source_lost_generation)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
         [
           failoverId,
           workerId,
@@ -220,6 +220,7 @@ export function registerDoFailoverRoutes(app: Hono, deps: AdminDeps): void {
           actor.kind,
           actor.id,
           ...opSubmitterValues(opSubmitter(c)),
+          source.lost_generation == null ? null : Number(source.lost_generation),
         ]
       )
       await recordAudit(

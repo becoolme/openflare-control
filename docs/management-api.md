@@ -1267,14 +1267,21 @@ The run then drives an ordinary [worker move](#worker-moves-between-cells)
    leases expire, the target acquires every class, restores its committed
    state and acknowledges the publication `APPLIED`; the move cuts over and
    the run ends `DONE` with no fence.
-2. `FENCING`: if the target acknowledges `PARTIAL` instead (a lease is still
-   being renewed, for example by a lost cell that is only partitioned), the
-   plane sends one `DO_FAILOVER_FENCE` cell op per class to the target. The
-   target fences the lost cell's lease in the shared store, so the old holder
-   cannot renew it, and reserves the next epoch for itself; it then takes the
-   classes over and re-acknowledges `APPLIED`, and the run ends `DONE`. A fence
-   answered `precondition: record is held by another cell` means the target
-   already holds that class and does not fail the run.
+2. `FENCING`: if the target acknowledges the failover's own move-target
+   publication `PARTIAL` because a Durable Object placement lease is still
+   unavailable, the plane sends one `DO_FAILOVER_FENCE` cell op per class in
+   that signed publication to the target. The evidence must be a
+   `launch-failed` tenant failure whose detail is exactly
+   `do-placement-unavailable` and must be attributable to the moved Worker
+   (either its `workerIds` names the Worker, or the publication has only one
+   Durable Object owning Worker in the tenant). A `PARTIAL` acknowledgement of
+   an unrelated or newer publication, a generic tenant failure, or an
+   unattributed failure when several sibling Workers own classes does not
+   create fences. The target fences the lost cell's lease in the shared store,
+   so the old holder cannot renew it, and reserves the next epoch for itself;
+   it then takes the classes over and re-acknowledges `APPLIED`, and the run
+   ends `DONE`. A fence answered `precondition: record is held by another cell`
+   means the target already holds that class and does not fail the run.
 3. `FAILED`: the move failed, or a fence was refused or not run before it
    expired. A failed fence also fails the move (its cleanup publication drops
    the Worker from the target), sets `failedClass` and `reason`, and leaves
@@ -1284,6 +1291,18 @@ The fence does not shorten the wait for the old lease to expire; it only stops
 a lost cell that can still reach the store from keeping its leases. Each entry
 of `classes` reports one fence: `opId`, `status`, `fencedEpoch`, `targetEpoch`,
 `alreadyFenced`, `noRecord` and `error`.
+
+Readmitting the source cell is serialized with the run. Setting the source
+`ACTIVE` or `DRAINING` atomically withdraws an active failover move, publishes
+the target cleanup revision, expires undelivered fence operations and ends the
+run (normally `FAILED` with `Source cell was readmitted before the failover
+completed`). A copy of a fence operation already delivered to the target cannot
+be recalled, so readmission is refused with
+`409 OF_CELL_DO_FAILOVER_FENCE_ACTIVE` until that operation's deadline plus its
+execution grace has passed or the target has answered it. Each loss declaration
+carries a monotonically increasing generation; a run admitted for an earlier
+declaration cannot fence after the cell is declared lost again. Reconciliation
+withdraws the stale move and fails the run instead.
 
 Runs are idempotent through `Idempotency-Key` or body `failoverId`; reusing one
 with different inputs answers `409 OF_DO_FAILOVER_IDEMPOTENCY_CONFLICT`, and a

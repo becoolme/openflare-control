@@ -6,6 +6,14 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { crumbDisplayLabel, type Crumb } from '../../utils/nav'
 import { consoleRouteFeatureIds, ownedConsoleFeatures } from '~/utils/features'
+import {
+  paletteTerms,
+  rankMatches,
+  visibleCommands,
+  visiblePages,
+  type PaletteAccess,
+  type PaletteCommandId,
+} from '~/utils/palette'
 import { statusLabel } from '~/utils/statusLabel'
 import LanguageSwitcher from './LanguageSwitcher.vue'
 import ShellLogo from './Logo.vue'
@@ -151,7 +159,8 @@ async function enforceCurrentFeatureRoute() {
   await router.replace('/not-found')
 }
 
-const paletteOpen = ref(false)
+// Shared so dead-end pages can open the palette from their own Search button.
+const paletteOpen = useState('command-palette-open', () => false)
 const paletteQuery = ref('')
 const paletteInput = ref<HTMLInputElement | null>(null)
 const paletteDialog = ref<HTMLElement | null>(null)
@@ -254,54 +263,124 @@ watch(paletteQuery, () => {
   paletteActive.value = 0
 })
 
-const PAGES = computed(() => {
-  const pages = [
-    { kind: t('topbar.kind.page'), label: t('topbar.pages.workers'), to: '/workers' },
-    { kind: t('topbar.kind.page'), label: t('nav.Apps'), to: '/apps' },
-    { kind: t('topbar.kind.page'), label: t('nav.Projects'), to: '/projects' },
-    { kind: t('topbar.kind.page'), label: t('topbar.pages.d1'), to: '/d1' },
-    { kind: t('topbar.kind.page'), label: t('topbar.pages.kv'), to: '/kv' },
-    { kind: t('topbar.kind.page'), label: t('topbar.pages.r2'), to: '/r2' },
-    { kind: t('topbar.kind.page'), label: t('topbar.pages.queues'), to: '/queues' },
-    {
-      kind: t('topbar.kind.page'),
-      label: t('topbar.pages.durableObjects'),
-      to: '/durable-objects',
-    },
-    { kind: t('topbar.kind.page'), label: t('topbar.pages.workflows'), to: '/workflows' },
-    { kind: t('topbar.kind.page'), label: t('nav.BrowserRun'), to: '/browser-run' },
-    { kind: t('topbar.kind.page'), label: t('topbar.pages.hyperdrive'), to: '/hyperdrive' },
-    { kind: t('topbar.kind.page'), label: t('nav.Analytics'), to: '/observability/analytics' },
-    { kind: t('topbar.kind.page'), label: t('topbar.pages.storage'), to: '/storage' },
-  ]
-  return pages.filter((page) =>
-    consoleRouteFeatureIds(page.to).every((feature) => features.on(feature))
+const { toggleTheme } = useTheme()
+const isAdmin = computed(
+  () => auth.legacyBasicAuth.value === true || auth.principal.value?.kind === 'admin'
+)
+const paletteAccess = computed<PaletteAccess>(() => ({
+  featureOn: (id) => features.on(id),
+  routeFeatures: consoleRouteFeatureIds,
+  admin: isAdmin.value,
+  principal: Boolean(auth.principal.value),
+}))
+/** Workers listed while the query is empty, and the most a search shows. */
+const PALETTE_WORKERS_IDLE = 8
+const PALETTE_WORKERS_MAX = 50
+
+interface PaletteEntry {
+  key: string
+  label: string
+  hint: string
+  to?: string
+  run?: () => void
+}
+interface PaletteGroup {
+  id: 'commands' | 'pages' | 'workers'
+  heading: string
+  items: (PaletteEntry & { index: number })[]
+  /** Matches left out of a capped group. */
+  hidden: number
+}
+
+function runCommand(id: PaletteCommandId) {
+  if (id === 'toggleTheme') toggleTheme()
+  else if (id === 'signOut') void signOut()
+}
+
+const paletteGroups = computed<PaletteGroup[]>(() => {
+  const terms = paletteTerms(paletteQuery.value)
+  const access = paletteAccess.value
+  const commands: PaletteEntry[] = rankMatches(
+    visibleCommands(access).map((command) => ({
+      key: `command:${command.id}`,
+      label: t(`palette.command.${command.id}`),
+      hint: t(`palette.commandHint.${command.id}`),
+      ...(command.to ? { to: command.to } : { run: () => runCommand(command.id) }),
+    })),
+    terms,
+    (entry) => ({ label: entry.label, extra: entry.hint })
   )
-})
-const paletteItems = computed(() => {
-  const q = paletteQuery.value.trim().toLowerCase()
+  const pages: PaletteEntry[] = rankMatches(
+    visiblePages(access).map((page) => ({
+      key: `page:${page.to}`,
+      label: t(page.labelKey),
+      hint: t(page.sectionKey),
+      to: page.to,
+      keywords: page.keywords ?? '',
+    })),
+    terms,
+    (entry) => ({
+      label: entry.label,
+      extra: `${entry.hint} ${entry.to} ${entry.keywords}`,
+    })
+  )
   // Key the cached workers by cell: never offer another cell's workers,
   // even if a stale list somehow survived a switch.
   const cellWorkers =
     paletteWorkersCell.value !== null && paletteWorkersCell.value === activeCell.value
       ? paletteWorkers.value
       : []
-  const workerEntries = cellWorkers.map((w) => ({
-    kind: t('topbar.kind.worker'),
-    label: `${teamName(w.teamId)} / ${w.name}`,
-    to: workerPath(w),
-  }))
-  const all = [...PAGES.value, ...workerEntries]
-  if (!q) return all.slice(0, 12)
-  return all.filter((i) => i.label.toLowerCase().includes(q)).slice(0, 12)
+  const workerMatches: PaletteEntry[] = rankMatches(
+    cellWorkers.map((w) => ({
+      key: `worker:${w.teamId}/${w.name}`,
+      label: `${teamName(w.teamId)} / ${w.name}`,
+      hint: t('topbar.kind.worker'),
+      to: workerPath(w),
+    })),
+    terms,
+    (entry) => ({ label: entry.label })
+  )
+  const workerCap = terms.length ? PALETTE_WORKERS_MAX : PALETTE_WORKERS_IDLE
+  const raw: { id: PaletteGroup['id']; heading: string; entries: PaletteEntry[]; cap?: number }[] =
+    [
+      { id: 'commands', heading: t('palette.group.commands'), entries: commands },
+      { id: 'pages', heading: t('palette.group.pages'), entries: pages },
+      {
+        id: 'workers',
+        heading: t('palette.group.workers'),
+        entries: workerMatches,
+        cap: workerCap,
+      },
+    ]
+  let index = 0
+  return raw
+    .filter((group) => group.entries.length > 0)
+    .map((group) => {
+      const shown = group.cap === undefined ? group.entries : group.entries.slice(0, group.cap)
+      return {
+        id: group.id,
+        heading: group.heading,
+        items: shown.map((entry) => ({ ...entry, index: index++ })),
+        hidden: group.entries.length - shown.length,
+      }
+    })
 })
+const paletteItems = computed(() => paletteGroups.value.flatMap((group) => group.items))
 function go(to: string) {
   paletteOpen.value = false
   void router.push(to)
 }
+function activate(item: PaletteEntry) {
+  if (item.to) {
+    go(item.to)
+    return
+  }
+  paletteOpen.value = false
+  item.run?.()
+}
 function goActive() {
   const item = paletteItems.value[paletteActive.value] ?? paletteItems.value[0]
-  if (item) go(item.to)
+  if (item) activate(item)
 }
 function onPaletteEnter(event: KeyboardEvent) {
   // An Enter that confirms an IME composition belongs to the input method,
@@ -556,7 +635,7 @@ function onPaletteKeydown(event: KeyboardEvent) {
             ref="paletteInput"
             v-model="paletteQuery"
             type="text"
-            :placeholder="t('topbar.jumpPlaceholder')"
+            :placeholder="t('palette.placeholder')"
             :aria-label="t('common.search')"
             style="
               width: 100%;
@@ -572,27 +651,33 @@ function onPaletteKeydown(event: KeyboardEvent) {
             "
             @keydown.enter="onPaletteEnter"
           />
-          <div style="max-height: 300px; overflow-y: auto; padding: 6px">
-            <a
-              v-for="(item, index) in paletteItems"
-              :key="item.to"
-              :href="item.to"
-              class="pal-item"
-              :class="{ 'is-active': index === paletteActive }"
-              style="
-                display: flex;
-                gap: 10px;
-                align-items: center;
-                padding: 9px 10px;
-                border-radius: 6px;
-              "
-              @mouseenter="paletteActive = index"
-              @click.prevent="go(item.to)"
+          <div style="max-height: 360px; overflow-y: auto; padding: 6px">
+            <div
+              v-for="group in paletteGroups"
+              :key="group.id"
+              role="group"
+              :aria-labelledby="`pal-group-${group.id}`"
+              :data-test="`palette-group-${group.id}`"
             >
-              <span class="kind mono" style="font-size: 11px; min-width: 64px">{{
-                item.kind
-              }}</span>{{ item.label }}
-            </a>
+              <div :id="`pal-group-${group.id}`" class="pal-heading">{{ group.heading }}</div>
+              <component
+                :is="item.to ? 'a' : 'button'"
+                v-for="item in group.items"
+                :key="item.key"
+                :href="item.to"
+                :type="item.to ? undefined : 'button'"
+                class="pal-item"
+                :class="{ 'is-active': item.index === paletteActive }"
+                @mouseenter="paletteActive = item.index"
+                @click.prevent="activate(item)"
+              >
+                <span class="pal-label">{{ item.label }}</span>
+                <span class="pal-hint">{{ item.hint }}</span>
+              </component>
+              <div v-if="group.hidden > 0" class="muted pal-more" data-test="palette-more">{{
+                t('palette.moreMatches', { count: group.hidden })
+              }}</div>
+            </div>
             <div
               v-if="paletteLoading"
               class="muted"
@@ -659,8 +744,41 @@ function onPaletteKeydown(event: KeyboardEvent) {
   background: var(--b1);
   outline: none;
 }
-.pal-item .kind {
+.pal-item {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+}
+.pal-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pal-hint {
+  flex: none;
+  font-size: 11.5px;
   color: var(--t3);
-  opacity: 0.7;
+}
+.pal-heading {
+  padding: 8px 10px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--t3);
+}
+.pal-more {
+  padding: 4px 10px 8px;
+  font-size: 12px;
 }
 </style>

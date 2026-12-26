@@ -681,7 +681,7 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
 
       await search.click()
       await palette.waitFor()
-      await palette.getByRole('link', { name: /KV namespaces/ }).click()
+      await palette.getByRole('link', { name: /^KV\b/ }).click()
       await page.waitForURL((u) => u.pathname === '/kv')
       await palette.waitFor({ state: 'detached' })
 

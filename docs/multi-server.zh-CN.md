@@ -193,7 +193,12 @@ publication 并 ack；只有目标 ack 后才在同一个事务里切换
 `plane_workers.cluster_id`、写源 cell removal 和目标 cell cutover publication。
 状态机从不等待源 cell 的 removal ack——源已经丢失，这个 ack 可能永远不存在。
 迁移完成后路由与后续管理路径都指向目标 cell；如果丢失主机后来又上线，它
-仍只会收敛到空的 loss projection，直到运维明确 reactivate。
+仍只会收敛到空的 loss projection，直到运维明确 reactivate。将 `LOST`
+cell 置回 `ACTIVE` 或 `DRAINING` 时，控制面会在同一事务里撤回仍在进行的
+Durable Object failover，并让尚未投递的 fence 操作过期；若已投递到目标
+cell 的 fence 副本仍可能执行，这次状态转换会暂时以
+`409 OF_CELL_DO_FAILOVER_FENCE_ACTIVE` 拒绝。两种恢复方式都不会自动把
+已切走的负载迁回。
 
 `LOST` 不绕过状态亲和性：KV/D1/R2/queue/DO/Workflow/container/volume 等
 cell-local 绑定依旧让 transferability 失败。对有状态负载必须使用相应恢复

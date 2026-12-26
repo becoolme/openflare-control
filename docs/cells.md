@@ -201,9 +201,13 @@ with the principal, original loss reason and publication revision. Setting a
 `LOST` cell `DRAINING` also republishes that projection but refuses new
 placement and keeps the last loss metadata as diagnosis; a later `ACTIVE`
 transition clears that metadata and records the same audit, but needs no new
-revision because the projection is already real. Containers whose
-restore already cut over remain stopped source shadows on the returned cell;
-they do not move back automatically.
+revision because the projection is already real. Either transition out of
+`LOST` withdraws an active Durable Object failover move and expires its
+undelivered fence operations in the same transaction. If a fence operation was
+already delivered to the target, the transition is refused with
+`409 OF_CELL_DO_FAILOVER_FENCE_ACTIVE` until that delivered copy cannot still
+execute. Containers whose restore already cut over remain stopped source
+shadows on the returned cell; they do not move back automatically.
 
 ## Remove a cell
 

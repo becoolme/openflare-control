@@ -102,9 +102,12 @@ event carrying the principal, original loss reason and publication revision.
 Setting it `DRAINING` instead also republishes the real projection but keeps
 the loss metadata for diagnosis and continues to refuse new placement;
 activating it later clears the metadata and records the same audit without a
-new publication. Neither transition automatically moves workloads back; moved
-or restored workloads remain where they cut over unless the operator moves
-them again.
+new publication. Either transition out of `LOST` withdraws any active Durable
+Object failover and expires undelivered fence operations; it is temporarily
+refused with `409 OF_CELL_DO_FAILOVER_FENCE_ACTIVE` if a fence copy already
+delivered to a target could still execute. Neither transition automatically
+moves workloads back; moved or restored workloads remain where they cut over
+unless the operator moves them again.
 
 The detailed operator procedure, including container volume restore elsewhere,
 is in [Declare a cell lost and restore containers elsewhere](cells.md#declare-a-cell-lost-and-restore-containers-elsewhere).

@@ -283,6 +283,7 @@ describe('dirty guard in the shell context selectors', () => {
     }))
     vi.stubGlobal('useConsoleAuth', () => ({
       principal: ref(null),
+      legacyBasicAuth: ref(false),
       refresh: vi.fn(),
       signOut: vi.fn(),
     }))

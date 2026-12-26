@@ -41,60 +41,22 @@ import {
   publicationExpired,
   publicationFailureReason,
 } from './workerMovePublications.js'
+import {
+  DO_FAILOVER_READMISSION_REASON,
+  WORKER_MOVE_ACTIVE_STATES,
+  type PlannedWorkerMovePublication,
+  type WorkerMoveBlocker,
+  type WorkerMoveRow,
+  type WorkerMoveState,
+  type WorkerMoveView,
+  type WorkerTransferabilityReport,
+} from './workerMoveTypes.js'
+
+export * from './workerMoveTypes.js'
 
 type Queryable = Pool | PoolClient
 
-export const WORKER_MOVE_STATES = ['PENDING', 'TARGET_APPLIED', 'DONE', 'FAILED'] as const
-export type WorkerMoveState = (typeof WORKER_MOVE_STATES)[number]
-
-export const WORKER_MOVE_ACTIVE_STATES: readonly WorkerMoveState[] = ['PENDING', 'TARGET_APPLIED']
-export const WORKER_MOVE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
-export const WORKER_MOVE_IDEMPOTENCY_KEY_MAX = 256
 const WORKER_MOVE_DRIVER_ACTOR = 'system:worker-move-driver'
-
-export interface WorkerMoveBlocker {
-  code: string
-  binding?: string
-  detail: string
-}
-
-export interface WorkerTransferabilityReport {
-  transferable: boolean
-  blockers: WorkerMoveBlocker[]
-}
-
-export interface WorkerMoveView {
-  moveId: string
-  state: WorkerMoveState
-  sourceCellId: string
-  targetCellId: string
-  reason: string | null
-}
-
-export interface PlannedWorkerMovePublication {
-  phase: 'TARGET_OVERLAP' | 'SOURCE_REMOVAL' | 'TARGET_CUTOVER'
-  cellId: string
-  cause: string
-  includesWorker: boolean
-  cronsEnabled: boolean
-}
-
-export interface WorkerMoveRow extends WorkerMoveView {
-  workerId: string
-  teamId: string
-  workerName: string
-  idempotencyKey: string | null
-  targetPublicationRevision: number | null
-  sourcePublicationRevision: number | null
-  actorKind: string | null
-  actorId: string | null
-  report: WorkerTransferabilityReport | null
-  /** Set when a Durable Object failover run started this move. */
-  doFailoverId: string | null
-  createdAt: Date
-  updatedAt: Date
-  finishedAt: Date | null
-}
 
 /** 409 with machine-readable blockers in the error envelope. */
 export class WorkerMoveBlockedError extends OfControlError {
@@ -124,6 +86,15 @@ export function workerMoveSigningUnavailable(): OfControlError {
     'Worker moves require a configured snapshot signing key to publish desired state',
     'OF_WORKER_MOVE_SIGNING_UNAVAILABLE'
   )
+}
+
+/** Internal guard against starting a failover-owned move after the failover
+ * was settled concurrently (for example by source-cell readmission). */
+export class WorkerMoveDoFailoverInactiveError extends Error {
+  constructor() {
+    super('Durable Object failover is no longer moving')
+    this.name = 'WorkerMoveDoFailoverInactiveError'
+  }
 }
 
 export function workerMoveNotFound(): OfControlError {
@@ -884,6 +855,24 @@ export async function startWorkerMove(
       const raced = await findExistingMove(client, input)
       if (raced) return { created: false, move: raced }
 
+      if (input.doFailoverId != null) {
+        const failoverGuard = await client.query(
+          `select d.state,
+                  (c.status='LOST' and d.source_lost_generation is not null and
+                   c.lost_generation=d.source_lost_generation) as loss_current
+             from plane_do_failovers d
+             join plane_cells c on c.cell_id=d.source_cell_id
+            where d.failover_id=$1 and d.worker_id=$2 and d.source_cell_id=$3 and d.target_cell_id=$4
+            for update of d`,
+          [input.doFailoverId, workerId, input.sourceCellId, input.targetCellId]
+        )
+        const guard = failoverGuard.rows[0] as
+          { state?: unknown; loss_current?: unknown } | undefined
+        if (!guard || guard.state !== 'MOVING' || guard.loss_current !== true) {
+          throw new WorkerMoveDoFailoverInactiveError()
+        }
+      }
+
       const workerResult = await client.query(
         'select * from plane_workers where id=$1 and cluster_id=$2 for update',
         [workerId, input.sourceCellId]
@@ -990,6 +979,9 @@ interface LockedMoveContext {
   move: WorkerMoveRow
   worker: Row | null
   cells: Map<string, Row>
+  /** Failover-owned moves are valid only inside the loss declaration their
+   * run captured. Ordinary moves do not use this gate and keep it true. */
+  doFailoverLossCurrent: boolean
 }
 
 async function lockMoveContext(
@@ -1001,13 +993,32 @@ async function lockMoveContext(
   const cellIds = [...new Set([initial.sourceCellId, initial.targetCellId])].sort()
   const cellRows = await queryRows(
     client,
-    `select cell_id,cluster_id,status,capabilities
+    `select cell_id,cluster_id,status,capabilities,lost_generation
        from plane_cells where cluster_id = any($1::text[])
       order by cluster_id for update`,
     [cellIds]
   )
   const cells = new Map<string, Row>()
   for (const row of cellRows) cells.set(String(row.cluster_id), row)
+  let doFailoverLossCurrent = true
+  if (initial.doFailoverId != null) {
+    // Lock the failover after the cells and before the move, the same order
+    // readmission uses, then evaluate the declaration generation while all
+    // three rows are held.
+    const [failoverRow] = await queryRows(
+      client,
+      'select state, source_lost_generation from plane_do_failovers where failover_id=$1 for update',
+      [initial.doFailoverId]
+    )
+    const source = cells.get(initial.sourceCellId)
+    doFailoverLossCurrent =
+      failoverRow !== undefined &&
+      (failoverRow.state === 'MOVING' || failoverRow.state === 'FENCING') &&
+      source !== undefined &&
+      source.status === 'LOST' &&
+      failoverRow.source_lost_generation != null &&
+      String(failoverRow.source_lost_generation) === String(source.lost_generation)
+  }
   const [workerRow] = await queryRows(
     client,
     'select * from plane_workers where id=$1 for update',
@@ -1023,6 +1034,7 @@ async function lockMoveContext(
     move: parseMoveRow(moveRow),
     worker: workerRow ?? null,
     cells,
+    doFailoverLossCurrent,
   }
 }
 
@@ -1056,6 +1068,9 @@ async function reconcilePendingStep(
     if (!context) return null
     const move = context.move
     if (move.state !== 'PENDING') return move
+    if (move.doFailoverId != null && !context.doFailoverLossCurrent) {
+      return markMoveFailed(client, context, signing, DO_FAILOVER_READMISSION_REASON)
+    }
     const worker = context.worker
     if (!worker || String(worker.id) !== move.workerId) {
       return markMoveFailed(client, context, signing, 'Worker no longer exists in the source cell')
@@ -1195,6 +1210,9 @@ async function reconcileTargetAppliedStep(
     if (!context) return null
     const move = context.move
     if (move.state !== 'TARGET_APPLIED') return move
+    if (move.doFailoverId != null && !context.doFailoverLossCurrent) {
+      return markMoveFailed(client, context, signing, DO_FAILOVER_READMISSION_REASON)
+    }
     const worker = context.worker
     if (!worker || String(worker.id) !== move.workerId) {
       return markMoveFailed(client, context, signing, 'Worker no longer exists in the source cell')
@@ -1386,6 +1404,22 @@ export async function reconcileWorkerMove(
   return mapWorkerMove(row)
 }
 
+/** Transaction-scoped form of failWorkerMove. Callers that already hold the
+ * move's source and target cell rows in stable order use this to make the
+ * failure, target cleanup publication and their own state change commit
+ * atomically. */
+export async function failWorkerMoveInTransaction(
+  client: PoolClient,
+  signing: SnapshotSigningContext | null | undefined,
+  moveId: string,
+  reason: string
+): Promise<WorkerMoveRow | null> {
+  const context = await lockMoveContext(client, moveId)
+  if (!context) return null
+  if (!WORKER_MOVE_ACTIVE_STATES.includes(context.move.state)) return context.move
+  return markMoveFailed(client, context, signing, reason)
+}
+
 /** Fail an active move for the Durable Object failover run that owns it, and
  * publish the target cleanup revision. Without signing the move stays active
  * (the cleanup cannot publish); the caller retries. */
@@ -1395,12 +1429,9 @@ export async function failWorkerMove(
   moveId: string,
   reason: string
 ): Promise<WorkerMoveView | null> {
-  const row = await withTransaction(pool, async (client) => {
-    const context = await lockMoveContext(client, moveId)
-    if (!context) return null
-    if (!WORKER_MOVE_ACTIVE_STATES.includes(context.move.state)) return context.move
-    return markMoveFailed(client, context, signing, reason)
-  })
+  const row = await withTransaction(pool, async (client) =>
+    failWorkerMoveInTransaction(client, signing, moveId, reason)
+  )
   return row ? mapWorkerMove(row) : null
 }
 
