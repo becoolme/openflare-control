@@ -270,7 +270,7 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
       JSON.stringify([
         { key: 'user:1', value: 'ada' },
         { key: 'user:2', value: 'grace' },
-        { key: 'cfg:theme', value: 'dark' },
+        { key: 'cfg:theme', value: 'dark', expiration_ttl: 3600 },
       ])
     )
     await dlg.getByRole('button', { name: 'Write keys' }).click()
@@ -283,11 +283,16 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
       entries: [
         { key: 'user:1', valueBase64: Buffer.from('ada').toString('base64') },
         { key: 'user:2', valueBase64: Buffer.from('grace').toString('base64') },
-        { key: 'cfg:theme', valueBase64: Buffer.from('dark').toString('base64') },
+        {
+          key: 'cfg:theme',
+          valueBase64: Buffer.from('dark').toString('base64'),
+          expirationTtl: 3600,
+        },
       ],
       tenantId: team,
       namespaceId: physical,
     })
+    expect(kvStore(physical).get('cfg:theme')?.expirationTtl).toBe(3600)
 
     // prefix filter (Enter in the prefix box)
     const prefix = page.getByLabel('Filter keys by prefix')

@@ -34,12 +34,19 @@ import { execText as defaultExecText } from './proc.mjs'
 import { sleep as defaultSleep } from './timers.mjs'
 
 export const NODE_UPGRADE_OP_KIND = 'NODE_UPGRADE'
+// Dependency order for both upgrade and rollback. `of-provider` and
+// `cell-controller` join `of-host`'s network namespace
+// (`network_mode: service:of-host`); recreating them before of-host leaves
+// them in the replaced host's old namespace while every container reports
+// healthy. They must follow of-host and be forced so an unchanged config
+// still rebinds to the replacement host container.
 export const NODE_UPGRADE_SERVICES = Object.freeze([
   'of-sql',
-  'of-provider',
   'of-host',
+  'of-provider',
   'cell-controller',
 ])
+const NODE_UPGRADE_HOST_NETNS_DEPENDENTS = new Set(['of-provider', 'cell-controller'])
 // Images pulled and digest-verified before the rollout. The updater image is
 // verified and pulled so the node's compose pin never points at an
 // unverified first-party image on the next operator `compose up`, but the
@@ -360,14 +367,27 @@ export function nodeComposeArgs(project, nodeRoot, ...args) {
   ]
 }
 
-async function recreateNodeServices({ project, nodeRoot, env, execTextImpl, log, step, target }) {
+/** Recreate the node cell services in dependency order for both upgrade and
+ * rollback. Services sharing `of-host`'s network namespace are forced after
+ * `of-host` so they join the replacement host container's namespace. */
+export async function recreateNodeServices({
+  project,
+  nodeRoot,
+  env,
+  execTextImpl,
+  log = async () => {},
+  step,
+  target,
+}) {
   for (const service of NODE_UPGRADE_SERVICES) {
     await log(`${step}: ${service} -> ${target}`)
-    await execTextImpl(
-      'docker',
-      nodeComposeArgs(project, nodeRoot, 'up', '-d', '--wait', '--no-deps', service),
-      { env, timeoutMs: COMPOSE_UP_TIMEOUT_MS }
-    )
+    const args = ['up', '-d', '--wait', '--no-deps']
+    if (NODE_UPGRADE_HOST_NETNS_DEPENDENTS.has(service)) args.push('--force-recreate')
+    args.push(service)
+    await execTextImpl('docker', nodeComposeArgs(project, nodeRoot, ...args), {
+      env,
+      timeoutMs: COMPOSE_UP_TIMEOUT_MS,
+    })
   }
 }
 

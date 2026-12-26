@@ -5332,7 +5332,16 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'kvDetail.error.bulkJson': '輸入有效的 JSON 陣列。',
   'kvDetail.error.bulkNonempty': '輸入非空 JSON 陣列。',
   'kvDetail.error.bulkLimit': '每批最多 {count} 個條目。',
-  'kvDetail.error.bulkBase64': '此處不支援 Base64 編碼條目；請使用 UTF-8 文字值。',
+  'kvDetail.error.bulkEntryObject': '條目 {index}：必須是 JSON 物件。',
+  'kvDetail.error.bulkEntryUnknown': '條目 {index}：未知選項「{option}」。',
+  'kvDetail.error.bulkEntryAliasConflict':
+    '條目 {index}：請選擇 expirationTtl 或 expiration_ttl 之一，不能同時選擇。',
+  'kvDetail.error.bulkEntryTtlConflict':
+    '條目 {index}：請選擇 expiration 或 expirationTtl 之一，不能同時選擇。',
+  'kvDetail.error.bulkEntryTtl': '條目 {index}：expirationTtl 必須是整數秒，且至少為 60。',
+  'kvDetail.error.bulkEntryExpiration':
+    '條目 {index}：expiration 必須是整數 Unix 時間戳，且至少在未來 60 秒之後。',
+  'kvDetail.error.bulkBase64': '條目 {index}：此處不支援 base64 編碼；請使用 UTF-8 文字值。',
   'kvDetail.error.bulkKeyNames':
     '要刪除的鍵必須是有效的 KV 鍵名：非空字串，最長 512 位元組，且不能為「.」或「..」。',
   'kvDetail.error.bulkFileRead': '無法讀取所選檔案。',

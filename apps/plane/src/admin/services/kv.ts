@@ -16,6 +16,7 @@ import {
   resourceId,
   rows,
   teamId,
+  validationIssueDetail,
 } from '../context.js'
 import { filterOpsForApiKey, requireApiKeyOp } from '../apiKeys.js'
 import { enqueueStoragePurge } from './storagePurge.js'
@@ -50,29 +51,91 @@ const kvKey = z
   .min(1)
   .refine((key) => key !== '.' && key !== '..' && Buffer.byteLength(key, 'utf8') <= 512)
 
+const KV_PUT_OPTIONS = new Set([
+  'key',
+  'value',
+  'expiration',
+  'expirationTtl',
+  'expiration_ttl',
+  'metadata',
+])
+
+const kvPutEntryInput = z
+  .object({
+    key: kvKey,
+    value: z.string(),
+    expiration: z.number().optional(),
+    expirationTtl: z.number().optional(),
+    metadata: z.unknown().optional(),
+  })
+  .strict()
+
 function kvPutEntry(input: unknown, label = 'entry'): Record<string, unknown> {
-  const entry = parse(
-    z.object({
-      key: kvKey,
-      value: z.string(),
-      expiration: z.number().int().positive().safe().optional(),
-      expirationTtl: z.number().int().min(60).safe().optional(),
-      metadata: z.unknown().optional(),
-    }),
-    input
-  )
-  if (entry.expiration !== undefined && entry.expirationTtl !== undefined) {
-    throw new OfControlError(400, `${label}: choose expiration or expirationTtl`)
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) {
+    throw new OfControlError(400, `${label}: must be an object`)
+  }
+  const raw = input as Record<string, unknown>
+  for (const option of Object.keys(raw)) {
+    // `base64: false` (the default in Cloudflare bulk files and accepted by
+    // the CLI) is a no-op and is dropped; any other value asks for an
+    // encoding the op channel does not support.
+    if (option === 'base64') {
+      if (raw.base64 === false) continue
+      throw new OfControlError(
+        400,
+        `${label}: base64 encoding is not supported; use a UTF-8 text value`
+      )
+    }
+    if (!KV_PUT_OPTIONS.has(option)) {
+      throw new OfControlError(400, `${label}: unknown option ${JSON.stringify(option)}`)
+    }
+  }
+  const normalized: Record<string, unknown> = { ...raw }
+  delete normalized.base64
+  if (Object.hasOwn(normalized, 'expiration_ttl')) {
+    if (Object.hasOwn(normalized, 'expirationTtl')) {
+      throw new OfControlError(400, `${label}: choose expirationTtl or expiration_ttl, not both`)
+    }
+    normalized.expirationTtl = normalized.expiration_ttl
+    delete normalized.expiration_ttl
+  }
+  const rawExpiration = normalized.expiration
+  const rawExpirationTtl = normalized.expirationTtl
+  if (rawExpiration !== undefined && rawExpirationTtl !== undefined) {
+    throw new OfControlError(400, `${label}: choose expiration or expirationTtl, not both`)
+  }
+  if (rawExpirationTtl !== undefined) {
+    if (
+      typeof rawExpirationTtl !== 'number' ||
+      !Number.isSafeInteger(rawExpirationTtl) ||
+      rawExpirationTtl < 60
+    ) {
+      throw new OfControlError(
+        400,
+        `${label}: expirationTtl must be a whole number of seconds, at least 60`
+      )
+    }
   }
   // The cell also enforces this floor when the op executes; rejecting here
   // gives the caller a synchronous 400 instead of a dead queued op.
-  if (
-    entry.expiration !== undefined &&
-    entry.expiration < Math.ceil((Date.now() + 60_000) / 1000)
-  ) {
-    throw new OfControlError(400, `${label}: expiration must be at least 60 seconds in the future`)
+  if (rawExpiration !== undefined) {
+    if (
+      typeof rawExpiration !== 'number' ||
+      !Number.isSafeInteger(rawExpiration) ||
+      rawExpiration <= 0 ||
+      rawExpiration < Math.ceil((Date.now() + 60_000) / 1000)
+    ) {
+      throw new OfControlError(
+        400,
+        `${label}: expiration must be a whole Unix timestamp at least 60 seconds in the future`
+      )
+    }
   }
-  const { value, ...options } = entry
+  const parsed = kvPutEntryInput.safeParse(normalized)
+  if (!parsed.success) {
+    throw new OfControlError(400, `${label}: ${validationIssueDetail(parsed.error.issues[0])}`)
+  }
+  const { value, ...options } = parsed.data
   return { ...options, valueBase64: Buffer.from(value, 'utf8').toString('base64') }
 }
 

@@ -72,20 +72,19 @@ maybe('kv/r2 op payload translation', () => {
     return r.rows[0].payload as Record<string, unknown>
   }
 
-  it('KV_PUT translates text value to valueBase64 and drops stray fields', async () => {
+  it('KV_PUT translates text value to valueBase64', async () => {
     const ns = await call('POST', `${base}/kv/namespaces`, { teamId: team, title: `kv-${suffix}` })
     expect(ns.status).toBe(201)
     const nsId = ns.body.data.namespace.namespaceId
     const res = await call('POST', `${base}/kv/namespaces/${nsId}/ops`, {
       kind: 'KV_PUT',
-      payload: { key: 'k', value: 'hello', strayField: 'must-not-cross-the-wire' },
+      payload: { key: 'k', value: 'hello' },
     })
     expect(res.status).toBe(202)
     const payload = await lastPayload('KV_PUT')
     expect(payload.key).toBe('k')
     expect(payload.valueBase64).toBe(Buffer.from('hello', 'utf8').toString('base64'))
     expect(payload.value).toBeUndefined()
-    expect(payload.strayField).toBeUndefined()
     expect(payload.tenantId).toBe(team)
     // No client expiry: the op must still carry a bounded default, or a
     // PENDING row for an offline cell can never be reaped.
@@ -96,6 +95,24 @@ maybe('kv/r2 op payload translation', () => {
     const ttlMs = new Date(expiryRows[0].expires_at).getTime() - Date.now()
     expect(ttlMs).toBeGreaterThan(50 * 60_000)
     expect(ttlMs).toBeLessThanOrEqual(61 * 60_000)
+  })
+
+  it('KV_PUT rejects unknown options and base64 encoding before enqueueing', async () => {
+    const ns = await call('POST', `${base}/kv/namespaces`, { teamId: team, title: `kv3-${suffix}` })
+    expect(ns.status).toBe(201)
+    const nsId = ns.body.data.namespace.namespaceId
+    const path = `${base}/kv/namespaces/${nsId}/ops`
+    for (const payload of [
+      { key: 'rejected', value: 'hello', strayField: 'must-not-cross-the-wire' },
+      { key: 'rejected', value: 'aGVsbG8=', base64: true },
+    ]) {
+      const res = await call('POST', path, { kind: 'KV_PUT', payload })
+      expect(res.status).toBe(400)
+    }
+    const { rows } = await pool.query(
+      "select id from plane_cell_ops where kind='KV_PUT' and payload->>'key'='rejected'"
+    )
+    expect(rows).toHaveLength(0)
   })
 
   it('KV_PUT rejects a missing value', async () => {
