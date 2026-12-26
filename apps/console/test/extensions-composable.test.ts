@@ -26,6 +26,7 @@ async function importUseExtensions(states: Partial<Record<OfFeatureId, boolean>>
 }
 
 const payload = {
+  truncated: false,
   extensions: [
     {
       id: 'hello',

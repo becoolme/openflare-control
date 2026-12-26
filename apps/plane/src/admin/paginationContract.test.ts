@@ -18,6 +18,7 @@ import { registerBrowserRun } from './browserRun.js'
 import { registerStandaloneContainers } from './standaloneContainers.js'
 import { registerVolumeBackups } from './volumeBackups.js'
 import { registerWorkers } from './workers.js'
+import { registerExtensions } from './extensions.js'
 
 type QueryHandler = (sql: string, values: unknown[]) => unknown[] | undefined
 
@@ -66,6 +67,42 @@ const opRow = (i: number) => ({
 
 const rowsOf = (count: number, row: (i: number) => unknown) =>
   Array.from({ length: count }, (_, index) => row(index + 1))
+
+const navRow = (i: number) => {
+  const id = `nav-${String(i).padStart(3, '0')}`
+  return {
+    id,
+    display_name: 'Navigation extension',
+    manifest: {
+      features: [],
+      navItems: [{ id: 'home', label: 'Home', path: `/ext/${id}` }],
+      ui: { basePath: `/ext/${id}`, baseUrl: `http://127.0.0.1/ext/${id}/` },
+    },
+  }
+}
+
+describe('capped extension navigation carries truncated', () => {
+  it('marks navigation truncated only past 200 live rows', async () => {
+    for (const [count, expected] of [
+      [200, false],
+      [201, true],
+    ] as const) {
+      const { app, queries } = harness(registerExtensions, (sql) =>
+        sql.includes('from plane_extensions') ? rowsOf(count, navRow) : undefined
+      )
+      const res = await app.request('/api/v1/extensions/nav')
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as {
+        data: { extensions: Array<{ id: string }>; truncated: boolean }
+      }
+      expect(body.data.extensions).toHaveLength(200)
+      expect(body.data.truncated, `${count} live rows`).toBe(expected)
+      expect(body.data.extensions.map((item) => item.id)).not.toContain('nav-201')
+      const listQuery = queries.find((q) => q.sql.includes('from plane_extensions'))
+      expect(listQuery?.values).toContain(201)
+    }
+  })
+})
 
 describe('capped operation lists carry truncated', () => {
   it('marks cell-ops and d1-ops truncated only past 200 rows', async () => {

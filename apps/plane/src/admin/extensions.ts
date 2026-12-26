@@ -209,7 +209,7 @@ const mapExtension = (
  * the inventory read is capped and signals truncation. */
 export const EXTENSION_CREDENTIAL_LIST_CAP = 200
 
-/** Console navigation reads at most this many registered extensions. */
+/** Console navigation derives entries from at most this many live registered extensions. */
 export const EXTENSION_NAV_LIST_CAP = 200
 
 const extensionLockKey = (extensionId: string) => `plane-extension:${extensionId}`
@@ -394,16 +394,17 @@ export function registerExtensions(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/extensions/nav', async (c) => {
     const list = await rows(
       deps,
-      `select id, display_name, status, manifest,
-              (last_seen_at is null or last_seen_at < now() - make_interval(secs => $1::double precision)) as offline
+      `select id, display_name, manifest
          from plane_extensions
+        where status <> 'offline'
+          and last_seen_at is not null
+          and last_seen_at >= now() - make_interval(secs => $1::double precision)
         order by id asc
         limit $2`,
-      [EXTENSION_OFFLINE_AFTER_MS / 1000, EXTENSION_NAV_LIST_CAP]
+      [EXTENSION_OFFLINE_AFTER_MS / 1000, EXTENSION_NAV_LIST_CAP + 1]
     )
     const featureOn = (id: string) => deps.featureFlags?.isOn(id) === true
-    const extensions = list.flatMap((row) => {
-      if (row.offline === true || row.status === 'offline') return []
+    const extensions = list.slice(0, EXTENSION_NAV_LIST_CAP).flatMap((row) => {
       const parsed = ofExtensionManifestInput.safeParse(row.manifest)
       if (!parsed.success || !storedExtensionUiBaseUrl(parsed.data)) return []
       const id = String(row.id)
@@ -427,7 +428,7 @@ export function registerExtensions(app: Hono, deps: AdminDeps): void {
       if (navItems.length === 0) return []
       return [{ id, displayName: String(row.display_name), navItems }]
     })
-    return c.json({ data: { extensions } })
+    return c.json({ data: { extensions, truncated: list.length > EXTENSION_NAV_LIST_CAP } })
   })
 
   // The inventory and credential lifecycle are installation governance. The
