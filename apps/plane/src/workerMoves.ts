@@ -87,6 +87,15 @@ export function workerMoveSigningUnavailable(): OfControlError {
   )
 }
 
+/** Internal guard against starting a failover-owned move after the failover
+ * was settled concurrently (for example by source-cell readmission). */
+export class WorkerMoveDoFailoverInactiveError extends Error {
+  constructor() {
+    super('Durable Object failover is no longer moving')
+    this.name = 'WorkerMoveDoFailoverInactiveError'
+  }
+}
+
 export function workerMoveNotFound(): OfControlError {
   return new OfControlError(404, 'Worker move not found', 'OF_WORKER_MOVE_NOT_FOUND')
 }
@@ -844,6 +853,19 @@ export async function startWorkerMove(
 
       const raced = await findExistingMove(client, input)
       if (raced) return { created: false, move: raced }
+
+      if (input.doFailoverId != null) {
+        const failoverGuard = await client.query(
+          `select state from plane_do_failovers
+            where failover_id=$1 and worker_id=$2 and source_cell_id=$3 and target_cell_id=$4
+            for update`,
+          [input.doFailoverId, workerId, input.sourceCellId, input.targetCellId]
+        )
+        const failoverState = failoverGuard.rows[0]?.state
+        if (failoverGuard.rowCount !== 1 || failoverState !== 'MOVING') {
+          throw new WorkerMoveDoFailoverInactiveError()
+        }
+      }
 
       const workerResult = await client.query(
         'select * from plane_workers where id=$1 and cluster_id=$2 for update',

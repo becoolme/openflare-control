@@ -38,6 +38,7 @@ import type { Row } from './storeRows.js'
 import {
   WORKER_MOVE_ID_RE,
   WorkerMoveBlockedError,
+  WorkerMoveDoFailoverInactiveError,
   failWorkerMove,
   failWorkerMoveInTransaction,
   getWorkerMoveRow,
@@ -729,6 +730,7 @@ async function startDoFailoverMove(
       }
     )
   } catch (error) {
+    if (error instanceof WorkerMoveDoFailoverInactiveError) return
     if (error instanceof WorkerMoveBlockedError || error instanceof OfControlError) {
       const status = (error as OfControlError).status
       if (status === undefined || status < 500) {

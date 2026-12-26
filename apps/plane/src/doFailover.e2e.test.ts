@@ -23,6 +23,7 @@ import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
 import { sweepStuckJobs } from './jobSweeper.js'
+import { WorkerMoveDoFailoverInactiveError, startWorkerMove } from './workerMoves.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -396,6 +397,37 @@ maybe('durable object failover e2e', () => {
         )
       ).rows[0].n
     ).toBe(0)
+  })
+
+  it('does not start a move after its failover has been settled', async () => {
+    const workerId = await deployDoWorker(lost, 'settled-start', ['Room'])
+    await markLost(lost)
+    const failoverId = `dof_settled_${suffix}`
+    const moveId = `wmv_settled_${suffix}`
+    await pool.query(
+      `insert into plane_do_failovers
+         (failover_id, worker_id, team_id, worker_name, source_cell_id, target_cell_id,
+          state, source_lost_generation, finished_at)
+       values ($1,$2,$3,$4,$5,$6,'FAILED',1,now())`,
+      [failoverId, workerId, team, 'settled-start', lost, target]
+    )
+
+    await expect(
+      startWorkerMove(
+        { pool, signing },
+        {
+          sourceCellId: lost,
+          targetCellId: target,
+          teamId: team,
+          name: 'settled-start',
+          moveId,
+          idempotencyKey: `settled-${suffix}`,
+          actor: { kind: 'system', id: 'test' },
+          doFailoverId: failoverId,
+        }
+      )
+    ).rejects.toBeInstanceOf(WorkerMoveDoFailoverInactiveError)
+    expect(await moveCount(workerId)).toBe(0)
   })
 
   it('moves the Worker at once and finishes without fences when the target takes over', async () => {
