@@ -134,7 +134,12 @@ export async function expireUndeliveredOps(
          where status='PENDING' and expires_at is not null and expires_at <= now()
            and delivered_at is null
          order by expires_at limit $1
-      )`,
+      )
+        -- Re-check after waiting for the row lock: a racing pull may have
+        -- delivered the op or rolled a redeliverable TAKEOVER deadline forward
+        -- after the candidate subquery chose it.
+        and status='PENDING' and expires_at is not null and expires_at <= now()
+        and delivered_at is null`,
     [OP_EXPIRY_BATCH]
   )
   // An op that expired before delivery never reaches the ack path that

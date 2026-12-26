@@ -21,6 +21,7 @@ import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
 import { expireUndeliveredOps, sweepStuckJobs } from './jobSweeper.js'
+import { reconcileActiveD1Takeovers } from './d1Takeover.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -586,6 +587,64 @@ maybe('d1 database takeover e2e', () => {
     }
   })
 
+  it('does not expire a takeover op delivered while the expiry update waits', async () => {
+    const dbId = await createDatabase(lost, 'expiry-delivery-race-db')
+    await markLost(lost)
+    const started = await startPending(dbId, 'expiry-delivery-race-key')
+    const takeoverId = started.takeoverId as string
+    const op = await takeoverOp(dbId)
+    await pool.query(
+      `update plane_d1_ops set expires_at = now() - interval '1 minute' where id=$1`,
+      [op.id]
+    )
+
+    const client = await pool.connect()
+    let transactionOpen = false
+    try {
+      // Force the expiry update to choose the row and wait for its lock, then
+      // commit the state a racing pull would write: first delivery plus a
+      // rolled-forward takeover deadline. Once the lock is released the row
+      // must be re-checked instead of being expired from the stale candidate.
+      await client.query('begin')
+      transactionOpen = true
+      await client.query('select id from plane_d1_ops where id=$1 for update', [op.id])
+      const expiryPromise = expireUndeliveredOps(pool)
+      let blocked = false
+      for (let attempt = 0; attempt < 100 && !blocked; attempt += 1) {
+        const { rows } = await pool.query(
+          `select count(*)::int as n from pg_stat_activity
+            where wait_event_type='Lock'
+              and query ilike '%update plane_d1_ops%expired%'`
+        )
+        blocked = Number(rows[0].n) > 0
+        if (!blocked) await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+      expect(blocked).toBe(true)
+      await client.query(
+        `update plane_d1_ops
+            set delivered_at=now(), expires_at=now() + interval '1 hour'
+          where id=$1`,
+        [op.id]
+      )
+      await client.query('commit')
+      transactionOpen = false
+      const swept = await expiryPromise
+      expect(swept.d1Takeovers.errors).toEqual([])
+      expect(swept.d1Takeovers.failed).toBe(0)
+      expect(swept.d1Takeovers.retried).toBe(0)
+      expect((await takeoverOp(dbId)).status).toBe('PENDING')
+      expect((await takeoverRow(takeoverId)).op_id).toBe(op.id)
+    } finally {
+      if (transactionOpen) await client.query('rollback')
+      client.release()
+      await pool.query(
+        `update plane_d1_takeovers set state='FAILED'
+          where takeover_id=$1 and state in ('PENDING','RUNNING')`,
+        [takeoverId]
+      )
+    }
+  })
+
   it('reconciles an unknown terminal outcome through a fresh target consultation', async () => {
     const dbId = await createDatabase(lost, 'unknown-outcome-db')
     await markLost(lost)
@@ -714,6 +773,15 @@ maybe('d1 database takeover e2e', () => {
     // delivery. This is legacy evidence loss the background reconciler must
     // survive; new retention rules separately prevent it from recurring.
     await pool.query('delete from plane_d1_ops where id=$1', [op.id])
+    // Losing the row must not recreate the old read-time failure transition:
+    // the delivery marker is gone, so even a status read cannot prove whether
+    // the first attempt ran.
+    expect((await status(takeoverId)).body.data.state).toBe('RUNNING')
+    const blockedBeforeSweep = await takeover(lost, dbId, {
+      targetCellId: target,
+      callerKey: 'fresh-key-before-sweep',
+    })
+    expect(blockedBeforeSweep.status).toBe(409)
     // The isolated recovery entry point from the reproduction must perform
     // the same takeover reconciliation as the full periodic sweep.
     const swept = await expireUndeliveredOps(pool)
@@ -776,6 +844,61 @@ maybe('d1 database takeover e2e', () => {
       writer_lsn: '14',
     })
     expect(await publicationCount(target)).toBe(publicationsBefore + 1)
+  })
+
+  it('locks the target cell before applying retained DONE evidence', async () => {
+    const dbId = await createDatabase(lost, 'done-lock-order-db')
+    await markLost(lost)
+    const started = await startPending(dbId, 'done-lock-order-key')
+    const takeoverId = started.takeoverId as string
+    const op = await takeoverOp(dbId)
+    const pulled = await pullOp(target, op.id)
+    expect(pulled).toBeTruthy()
+    await pool.query(
+      `update plane_d1_ops
+          set status='DONE', result=$2::jsonb, finished_at=clock_timestamp()
+        where id=$1`,
+      [op.id, JSON.stringify({ epoch: 2, lsn: 17 })]
+    )
+
+    const client = await pool.connect()
+    let transactionOpen = false
+    try {
+      // The acknowledgement path takes the target cell lock before touching
+      // op/takeover/database rows. Hold that lock and verify reconciliation
+      // waits there instead of taking the same rows in the opposite order
+      // while it prepares the atomic database move plus publication.
+      await client.query('begin')
+      transactionOpen = true
+      await client.query('select 1 from plane_cells where cluster_id=$1 for update', [target])
+      const reconcilePromise = reconcileActiveD1Takeovers(pool, signing)
+      let blocked = false
+      for (let attempt = 0; attempt < 100 && !blocked; attempt += 1) {
+        const { rows } = await pool.query(
+          `select count(*)::int as n from pg_stat_activity
+            where wait_event_type='Lock'
+              and query ilike '%plane_cells%cluster_id%for update%'`
+        )
+        blocked = Number(rows[0].n) > 0
+        if (!blocked) await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+      expect(blocked).toBe(true)
+      await client.query('commit')
+      transactionOpen = false
+      const reconciled = await reconcilePromise
+      expect(reconciled.errors).toEqual([])
+      expect(reconciled.done).toBeGreaterThanOrEqual(1)
+      expect((await takeoverRow(takeoverId)).state).toBe('DONE')
+      expect(await databaseRow(dbId)).toMatchObject({ cluster_id: target, writer_epoch: 2 })
+    } finally {
+      if (transactionOpen) await client.query('rollback')
+      client.release()
+      await pool.query(
+        `update plane_d1_takeovers set state='FAILED'
+          where takeover_id=$1 and state in ('PENDING','RUNNING')`,
+        [takeoverId]
+      )
+    }
   })
 
   it('marks a FAILED or expired op as failed without changing the database', async () => {

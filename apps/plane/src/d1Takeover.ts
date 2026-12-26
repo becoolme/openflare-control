@@ -794,8 +794,12 @@ async function reconcileTakeoverForSweep(
     const first = await getRow(client, takeoverId)
     if (!first || (first.state !== 'PENDING' && first.state !== 'RUNNING')) return 'active'
 
-    // Lock rows in the same order as the ack path (op first, takeover second)
-    // so a sweep cannot deadlock against an acknowledgement transaction.
+    // Lock rows in the same order as the ack path (cell, op, takeover,
+    // database) so a sweep applying a retained DONE cannot deadlock against
+    // an acknowledgement transaction while publishing the target cell.
+    await client.query('select 1 from plane_cells where cluster_id=$1 for update', [
+      first.targetCellId,
+    ])
     const { rows: opRows } = await client.query(
       `select id, status, result, error, delivered_at,
               (expires_at is not null and expires_at <= now()) as expired

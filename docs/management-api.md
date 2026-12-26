@@ -2719,9 +2719,10 @@ after their original deadline, with the deadline rolled forward on each offer,
 so a restarted controller can replay its durable outcome or safely resume the
 manifest-marked promotion. The job sweeper reconciles this in the background
 even when nobody reads the takeover status. It retains every op/result in the
-takeover chain until the takeover is terminal; after a lost acknowledgement or
-an unknown terminal outcome it mints another `TAKEOVER` op with the same
-expected epoch. That consultation is the target/manifest check required
+takeover chain until the takeover is terminal. A lost acknowledgement whose op
+is still pending is redelivered under the same op id; after an unknown terminal
+outcome it mints another `TAKEOVER` op with the same expected epoch. That
+consultation is the target/manifest check required
 before another promotion may be considered, so a fresh `callerKey` remains
 refused with `409 OF_D1_TAKEOVER_ACTIVE` while reconciliation is active.
 
