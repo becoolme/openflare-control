@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { resolveScaleProfile } from './profile.js'
+import { SCALE_TRAFFIC_PROBE_HOSTS, resolveScaleProfile } from './profile.js'
 import {
   buildTrafficRetentionProbe,
   trafficRetentionProbeReferences,
@@ -54,12 +54,12 @@ function expectScenarioShape(
 
   for (const group of ['eligible', 'utcProtected', 'dirty'] as const) {
     expect(
-      probe.days.filter((row) => row.scenario === scenario && row.group === group),
+      probe.aggregates.filter((row) => row.scenario === scenario && row.group === group),
       `${scenario}/${group} needs its daily aggregate`
     ).toHaveLength(1)
   }
   expect(
-    probe.days.filter((row) => row.scenario === scenario && row.group === 'missingAggregate'),
+    probe.aggregates.filter((row) => row.scenario === scenario && row.group === 'missingAggregate'),
     `${scenario}/missingAggregate must not have a daily aggregate`
   ).toHaveLength(0)
 
@@ -84,8 +84,8 @@ describe('traffic retention scale probe', () => {
       expect(hostNumber).toBeGreaterThan(profile.trafficHosts)
       expect(hostNumber).toBeLessThanOrEqual(profile.hostnames)
     }
-    expect(probe.minutes).toHaveLength(8 * probe.rowsPerGroup)
-    expect(probe.days).toHaveLength(6)
+    expect(probe.minutes).toHaveLength(SCALE_TRAFFIC_PROBE_HOSTS * probe.rowsPerGroup)
+    expect(probe.aggregates).toHaveLength(6)
     expect(probe.dirtyMarkers).toHaveLength(2)
   })
 

@@ -273,7 +273,9 @@ describe('pruneTraffic', () => {
     expect(queries).toHaveLength(6)
     for (const q of queries) expect(q.text).toContain('limit $2')
     expect(queries[0]?.text).toContain('(cell_id, hostname, bucket) in')
-    expect(queries[0]?.text).toContain("::date < (($3::timestamptz at time zone 'UTC')::date - 2")
+    expect(queries[0]?.text).toContain(
+      "::date < ((coalesce($3::timestamptz, now()) at time zone 'UTC')::date - 2"
+    )
     expect(queries[0]?.text).toContain('plane_traffic_day d')
     expect(queries[0]?.text).toContain('plane_traffic_rollup_dirty dirty')
     expect(queries[0]?.values).toEqual([48, 5, referenceTime])
@@ -305,26 +307,23 @@ describe('pruneTraffic', () => {
     expect(result.dayDeleted).toBe(45)
   })
 
-  it('reads the database clock once when no reference time is injected', async () => {
-    const referenceTime = new Date('2026-01-06T00:30:00.000Z')
+  it('passes a null reference so production keeps using the database clock', async () => {
     const queries: Array<{ text: string; values?: unknown[] }> = []
     const rowCounts = [0, 0, 0, 0]
     const pool = {
       query: vi.fn(async (text: string, values?: unknown[]) => {
         queries.push({ text, values })
-        if (queries.length === 1) return { rows: [{ reference_time: referenceTime }], rowCount: 0 }
         return { rows: [], rowCount: rowCounts.shift() ?? 0 }
       }),
     } as unknown as Pool
 
     await pruneTraffic(pool, 48, 400, { batchSize: 5, budgetMs: 0 })
 
-    expect(queries[0]?.text).toBe('select now() as reference_time')
-    expect(queries).toHaveLength(5)
-    expect(queries[1]?.values).toEqual([48, 5, referenceTime])
-    expect(queries[2]?.values).toEqual([400, 5, referenceTime])
-    expect(queries[3]?.values).toEqual([400, 5, referenceTime])
-    expect(queries[4]?.values).toEqual([400, 5, referenceTime])
+    expect(queries).toHaveLength(4)
+    expect(queries[0]?.values).toEqual([48, 5, null])
+    expect(queries[1]?.values).toEqual([400, 5, null])
+    expect(queries[2]?.values).toEqual([400, 5, null])
+    expect(queries[3]?.values).toEqual([400, 5, null])
   })
 
   it('rejects an invalid injected reference time', async () => {

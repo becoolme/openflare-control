@@ -367,9 +367,10 @@ maybe('seeded plane scale suite', () => {
       expect(report.d1OpsDeleted).toBe(seeded.counts.d1Ops)
       expect(report.cellOpsDeleted).toBe(seeded.counts.cellOps)
       expect(report.auditEventsDeleted).toBe(seeded.counts.auditEvents)
-      expect(report.trafficMinuteDeleted).toBeGreaterThanOrEqual(
-        seeded.trafficProbe.rowsPerGroup * 2
-      )
+      const eligibleProbeRows = seeded.trafficProbe.minutes.filter(
+        (row) => row.group === 'eligible'
+      ).length
+      expect(report.trafficMinuteDeleted).toBeGreaterThanOrEqual(eligibleProbeRows)
       expect(report.publicationsDeleted).toBeGreaterThan(0)
       expect(report.truncated, `truncated tables: ${report.truncatedTables.join(', ')}`).toBe(false)
       // Use the pre-pass reference for both remaining-row checks. Eligibility
@@ -454,6 +455,8 @@ maybe('seeded plane scale suite', () => {
           const dirty = new Map(dirtyCounts.rows.map((row) => [row.hostname, row.n]))
           expect(dirty.get(host('dirty'))).toBe(1)
           expect(dirty.get(host('eligible')) ?? 0).toBe(0)
+          expect(dirty.get(host('utcProtected')) ?? 0).toBe(0)
+          expect(dirty.get(host('missingAggregate')) ?? 0).toBe(0)
 
           const result = await pruneTraffic(client, 48, 400, {
             budgetMs: 0,

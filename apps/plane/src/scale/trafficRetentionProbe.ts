@@ -35,7 +35,7 @@ export interface TrafficRetentionProbeDay {
 export interface TrafficRetentionProbe {
   references: Record<TrafficRetentionProbeScenario, Date>
   minutes: TrafficRetentionProbeMinute[]
-  days: TrafficRetentionProbeDay[]
+  aggregates: TrafficRetentionProbeDay[]
   dirtyMarkers: TrafficRetentionProbeDay[]
   hostnames: string[]
   rowsPerGroup: number
@@ -76,9 +76,9 @@ function utcDayString(ms: number): string {
   return new Date(utcDayStart(ms)).toISOString().slice(0, 10)
 }
 
-/** References 30 minutes before and after the UTC midnight at the start of `now`'s day.
- * They are probe inputs, not the wall clock: every expectation uses one of
- * these fixed values. */
+/** References 30 minutes before and after the UTC midnight at the start of
+ * `now`'s day. They are probe inputs, not the wall clock: every expectation
+ * uses one of these fixed values. */
 export function trafficRetentionProbeReferences(
   now = new Date()
 ): Record<TrafficRetentionProbeScenario, Date> {
@@ -97,7 +97,7 @@ export function buildTrafficRetentionProbe(
   const references = trafficRetentionProbeReferences(now)
   const rowsPerGroup = TRAFFIC_RETENTION_PROBE_ROWS_PER_GROUP
   const minutes: TrafficRetentionProbeMinute[] = []
-  const days: TrafficRetentionProbeDay[] = []
+  const aggregates: TrafficRetentionProbeDay[] = []
   const dirtyMarkers: TrafficRetentionProbeDay[] = []
   const hostnames: string[] = []
 
@@ -142,7 +142,7 @@ export function buildTrafficRetentionProbe(
 
     if (placement.group !== 'missingAggregate') {
       const day = utcDayString(buckets[0]!)
-      days.push({
+      aggregates.push({
         scenario: placement.scenario,
         group: placement.group,
         cellId,
@@ -163,7 +163,7 @@ export function buildTrafficRetentionProbe(
     }
   }
 
-  return { references, minutes, days, dirtyMarkers, hostnames, rowsPerGroup }
+  return { references, minutes, aggregates, dirtyMarkers, hostnames, rowsPerGroup }
 }
 
 /** Replace only the probe rows. The retention pass rolls up and prunes some
@@ -210,10 +210,10 @@ export async function writeTrafficRetentionProbe(
        from unnest($1::text[], $2::text[], $3::date[], $4::text[])
          as d(cell_id, hostname, day, claim_id)`,
     [
-      probe.days.map((row) => row.cellId),
-      probe.days.map((row) => row.hostname),
-      probe.days.map((row) => row.day),
-      probe.days.map((row) => row.claimId),
+      probe.aggregates.map((row) => row.cellId),
+      probe.aggregates.map((row) => row.hostname),
+      probe.aggregates.map((row) => row.day),
+      probe.aggregates.map((row) => row.claimId),
     ]
   )
   await client.query(

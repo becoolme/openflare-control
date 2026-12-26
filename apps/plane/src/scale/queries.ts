@@ -156,13 +156,13 @@ export const AUDIT_RETENTION_SELECT_SQL = `
 export const TRAFFIC_RETENTION_SQL = `
   delete from plane_traffic_minute where (cell_id, hostname, bucket) in (
     select cell_id, hostname, bucket from plane_traffic_minute m
-     where bucket < $3::timestamptz - ($1::int * interval '1 hour')
+     where bucket < coalesce($3::timestamptz, now()) - ($1::int * interval '1 hour')
        and not exists (
          select 1 from plane_traffic_rollup_dirty dirty
           where dirty.cell_id = m.cell_id and dirty.hostname = m.hostname
             and dirty.day = (m.bucket at time zone 'UTC')::date
        )
-       and (m.bucket at time zone 'UTC')::date < (($3::timestamptz at time zone 'UTC')::date - 2)
+       and (m.bucket at time zone 'UTC')::date < ((coalesce($3::timestamptz, now()) at time zone 'UTC')::date - 2)
        and exists (
          select 1 from plane_traffic_day d
           where d.cell_id = m.cell_id and d.hostname = m.hostname

@@ -669,8 +669,8 @@ export interface TrafficPruneOptions {
   budgetMs?: number
   /** Clock seam for the budget in tests; defaults to Date.now. */
   now?: () => number
-  /** Fixed retention cutoff for tests. Production reads the database clock
-   * once per prune so every batch and table uses the same reference. */
+  /** Fixed retention cutoff for tests. Production leaves this unset, in
+   * which case each statement uses the database clock as before. */
   referenceTime?: Date
 }
 
@@ -707,17 +707,6 @@ function validTrafficReferenceTime(value: unknown): Date {
     throw new Error('traffic prune referenceTime must be a valid Date')
   }
   return reference
-}
-
-async function resolveTrafficReferenceTime(
-  pool: Pool | PoolClient,
-  explicit: Date | undefined
-): Promise<Date> {
-  if (explicit !== undefined) return validTrafficReferenceTime(explicit)
-  const { rows } = await pool.query<{ reference_time: Date | string }>(
-    'select now() as reference_time'
-  )
-  return validTrafficReferenceTime(rows[0]?.reference_time)
 }
 
 /** Delete in bounded batches until no rows qualify or this table's time
@@ -766,7 +755,8 @@ export async function pruneTraffic(
   const resolved = resolveTrafficPruneOptions(opts)
   const empty = { minuteDeleted: 0, dayDeleted: 0, truncated: false, truncatedTables: [] }
   if (minuteHours <= 0 && dayDays <= 0) return empty
-  const referenceTime = await resolveTrafficReferenceTime(pool, opts.referenceTime)
+  const referenceTime =
+    opts.referenceTime === undefined ? null : validTrafficReferenceTime(opts.referenceTime)
   const truncatedTables: string[] = []
   let minuteDeleted = 0
   if (minuteHours > 0) {
@@ -775,7 +765,7 @@ export async function pruneTraffic(
       (limit) => ({
         text: `delete from plane_traffic_minute where (cell_id, hostname, bucket) in (
            select cell_id, hostname, bucket from plane_traffic_minute m
-            where bucket < $3::timestamptz - ($1::int * interval '1 hour')
+            where bucket < coalesce($3::timestamptz, now()) - ($1::int * interval '1 hour')
               and not exists (
                 select 1 from plane_traffic_rollup_dirty dirty
                  where dirty.cell_id = m.cell_id and dirty.hostname = m.hostname
@@ -786,7 +776,7 @@ export async function pruneTraffic(
               -- for yesterday trigger a recompute. The extra day is margin
               -- for an ingest batch that started while that day was still
               -- accepted but commits just after the UTC midnight boundary.
-              and (m.bucket at time zone 'UTC')::date < (($3::timestamptz at time zone 'UTC')::date - 2)
+              and (m.bucket at time zone 'UTC')::date < ((coalesce($3::timestamptz, now()) at time zone 'UTC')::date - 2)
               and exists (
                 select 1 from plane_traffic_day d
                  where d.cell_id = m.cell_id and d.hostname = m.hostname
@@ -808,7 +798,7 @@ export async function pruneTraffic(
         (limit) => ({
           text: `delete from ${table} where (${keys}) in (
              select ${keys} from ${table}
-              where day < ($3::timestamptz - ($1::int * interval '1 day'))::date
+              where day < (coalesce($3::timestamptz, now()) - ($1::int * interval '1 day'))::date
               order by day limit $2)`,
           values: [dayDays, limit, referenceTime],
         }),
