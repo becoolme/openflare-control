@@ -7130,6 +7130,24 @@ export const en = {
     'Prefer the GitHub App flow above: it creates or connects the App and stores its credentials for you. Add a manual installation only when you manage its credentials yourself.',
   'gitInstallations.secretRefHint':
     'A secret reference names a server-side file (file:/path) or an environment-sourced file (env-file:NAME) that holds the credential; never paste the secret itself.',
+  'gitProviders.title': 'Git providers',
+  'gitProviders.subtitle':
+    'Connect GitHub through a GitHub App, or add a self-hosted GitLab or Gitea forge. Workers and containers bind repositories through these providers.',
+  'gitProviders.advanced': 'Advanced',
+  'gitProviders.manualInstallationHint':
+    'Register an installation by hand only when the GitHub App install callback cannot reach this control plane.',
+  'gitProviders.deleteConnectionAria': 'Delete connection {name}',
+  'gitProviders.deleteInstallationAria': 'Delete installation {name}',
+  'gitProviders.removeDialogLabel': 'Delete Git provider',
+  'gitProviders.removeConnectionTitle': 'Delete connection {name}?',
+  'gitProviders.removeInstallationTitle': 'Delete installation {name}?',
+  'gitProviders.removeBody':
+    'It leaves this list and can no longer back new repository bindings. Past deployments keep their history.',
+  'gitProviders.removeBlockedOne':
+    '1 repository binding still uses it. Disconnect that binding before deleting.',
+  'gitProviders.removeBlockedMany':
+    '{count} repository bindings still use it. Disconnect them before deleting.',
+  'gitProviders.removed': 'Deleted {name}',
   'workers.templateUnavailableAdmin': 'Cell {cell} lacks {missing}.',
   'containerMigration.timestampsWithTerminal':
     'created {created} · updated {updated} · terminal {at}',
@@ -7271,24 +7289,6 @@ export const en = {
   'appVolumes.lostRestore.confirmAria': 'Confirm the data-loss recovery point',
   'appVolumes.lostRestore.starting': 'Starting…',
   'appVolumes.lostRestore.submit': 'Confirm restore',
-  'gitProviders.title': 'Git providers',
-  'gitProviders.subtitle':
-    'Connect GitHub through a GitHub App, or add a self-hosted GitLab or Gitea forge. Workers and containers bind repositories through these providers.',
-  'gitProviders.advanced': 'Advanced',
-  'gitProviders.manualInstallationHint':
-    'Register an installation by hand only when the GitHub App install callback cannot reach this control plane.',
-  'gitProviders.deleteConnectionAria': 'Delete connection {name}',
-  'gitProviders.deleteInstallationAria': 'Delete installation {name}',
-  'gitProviders.removeDialogLabel': 'Delete Git provider',
-  'gitProviders.removeConnectionTitle': 'Delete connection {name}?',
-  'gitProviders.removeInstallationTitle': 'Delete installation {name}?',
-  'gitProviders.removeBody':
-    'It leaves this list and can no longer back new repository bindings. Past deployments keep their history.',
-  'gitProviders.removeBlockedOne':
-    '1 repository binding still uses it. Disconnect that binding before deleting.',
-  'gitProviders.removeBlockedMany':
-    '{count} repository bindings still use it. Disconnect them before deleting.',
-  'gitProviders.removed': 'Deleted {name}',
   'palette.placeholder': 'Search pages, Workers and commands…',
   'palette.group.commands': 'Commands',
   'palette.group.pages': 'Console pages',
