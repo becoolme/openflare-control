@@ -9176,7 +9176,7 @@
             "apps/plane/src/consoleExtensionIdentity.e2e.test.ts",
             "apps/console/test/e2e.extensions.test.ts"
           ],
-          "description": "Member-readable console navigation for registered extension UIs. Lists only extensions that are not offline and registered a ui.baseUrl, and only nav items whose owning and route-gating features are on; never includes the internal base URL. Owned by the core extensions feature."
+          "description": "Member-readable console navigation for registered extension UIs. Lists only extensions that are not offline and registered a ui.baseUrl, and only nav items whose owning and route-gating features are on; never includes the internal base URL. Explicitly offline and stale rows are excluded before the bounded read. Entries come from at most 200 live registrations in extension-id order, with up to one further row read only as the truncation probe reported by truncated. Owned by the core extensions feature."
         }
       ],
       "inputCoverage": [
@@ -9476,13 +9476,14 @@
             "extensions[].navItems[].icon",
             "extensions[].navItems[].id",
             "extensions[].navItems[].label",
-            "extensions[].navItems[].path"
+            "extensions[].navItems[].path",
+            "truncated"
           ],
           "owner": "extensions",
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "The nav handler in apps/plane/src/admin/extensions.ts derives entries from the stored manifest and feature state; the typed ExtensionNav contract in apps/plane/src/openapi/contracts/platform.ts models exactly this shape. apps/plane/src/consoleExtensionIdentity.e2e.test.ts asserts member access, feature filtering and the absence of the base URL."
+          "evidence": "The nav handler in apps/plane/src/admin/extensions.ts derives entries from the stored manifest and feature state after excluding explicitly offline and stale rows from the bounded read; the typed ExtensionNav contract in apps/plane/src/openapi/contracts/platform.ts models exactly this shape. apps/plane/src/consoleExtensionIdentity.e2e.test.ts asserts member access, feature filtering, the absence of the base URL, the 199/200 offline-row boundary and truncation at 200 live entries."
         }
       ],
       "file": "extensions.v1.json"
@@ -23827,7 +23828,7 @@
         "apps/plane/src/consoleExtensionIdentity.e2e.test.ts",
         "apps/console/test/e2e.extensions.test.ts"
       ],
-      "description": "Member-readable console navigation for registered extension UIs. Lists only extensions that are not offline and registered a ui.baseUrl, and only nav items whose owning and route-gating features are on; never includes the internal base URL. Owned by the core extensions feature."
+      "description": "Member-readable console navigation for registered extension UIs. Lists only extensions that are not offline and registered a ui.baseUrl, and only nav items whose owning and route-gating features are on; never includes the internal base URL. Explicitly offline and stale rows are excluded before the bounded read. Entries come from at most 200 live registrations in extension-id order, with up to one further row read only as the truncation probe reported by truncated. Owned by the core extensions feature."
     },
     {
       "id": "system.features.get",

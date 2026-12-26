@@ -18,6 +18,7 @@ interface ExtensionNavWire {
 
 interface ExtensionNavResponse {
   extensions: ExtensionNavWire[]
+  truncated: boolean
 }
 
 const EXTENSION_ID = /^[a-z0-9][a-z0-9-]{0,62}$/
