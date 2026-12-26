@@ -220,6 +220,11 @@ maybe('lost cells e2e', () => {
       lostDeclaredBy: 'admin:master',
     })
     expect(declared.body.data.publicationRevision).toEqual(expect.any(Number))
+    const firstGeneration = await pool.query(
+      'select lost_generation from plane_cells where cluster_id=$1',
+      [cell]
+    )
+    expect(Number(firstGeneration.rows[0].lost_generation)).toBe(1)
 
     const lossPublication = await latestPublication(cell)
     expect(Number(lossPublication.revision)).toBe(declared.body.data.publicationRevision)
@@ -355,6 +360,11 @@ maybe('lost cells e2e', () => {
       reason: 'second destruction during reactivation test',
     })
     expect(relost.status, JSON.stringify(relost.body)).toBe(200)
+    const secondGeneration = await pool.query(
+      'select lost_generation from plane_cells where cluster_id=$1',
+      [cell]
+    )
+    expect(Number(secondGeneration.rows[0].lost_generation)).toBe(2)
     const draining = await call('PUT', `/api/v1/cells/${cell}/status`, { status: 'DRAINING' })
     expect(draining.status, JSON.stringify(draining.body)).toBe(200)
     const drainingPublication = await latestPublication(cell)

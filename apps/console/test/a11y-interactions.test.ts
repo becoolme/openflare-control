@@ -680,6 +680,7 @@ describe('command palette keyboard interaction', () => {
     vi.stubGlobal('useTeamSelection', () => teamRefs)
     vi.stubGlobal('useConsoleAuth', () => ({
       principal: ref(null),
+      legacyBasicAuth: ref(false),
       refresh: vi.fn(),
       signOut: vi.fn(),
     }))
@@ -976,7 +977,8 @@ describe('command palette keyboard interaction', () => {
 
     keydown(input, 'Enter')
     await flushPromises()
-    expect(routerPush).toHaveBeenCalledWith('/workers')
+    // Commands lead the list; the first one opens the app deploy flow.
+    expect(routerPush).toHaveBeenCalledWith('/apps/new')
     expect(document.body.querySelector('.dlg')).toBeNull()
     expect(document.activeElement).toBe(search.element)
     w.unmount()
