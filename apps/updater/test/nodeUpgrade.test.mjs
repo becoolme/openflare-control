@@ -509,6 +509,45 @@ test('an unready controller response rolls back even when the tenant listener an
   }
 })
 
+test('a probe subprocess timeout is reported without inline script noise', async () => {
+  const { root, envFile, originalEnv } = await makeNodeRoot()
+  const { execTextImpl } = makeExec({
+    onDockerRun: async ({ deployedTags }) => {
+      if (deployedTags['cell-controller'] !== TARGET) return
+      const error = new Error('docker run timed out')
+      error.code = 'EXEC_TIMEOUT'
+      error.timeoutMs = 10_000
+      throw error
+    },
+  })
+  try {
+    await assert.rejects(
+      performNodeUpgrade({
+        version: TARGET,
+        nodeRoot: root,
+        env: NODE_ENV,
+        sigstore: { allowUnsignedReleaseAssets: true },
+        fetchImpl: makeFetch(),
+        execTextImpl,
+        readyTimeoutMs: 1,
+        readyPollMs: 1,
+        sleepImpl: async () => {},
+      }),
+      (error) => {
+        assert.ok(error instanceof NodeUpgradeFailed)
+        assert.equal(error.step, 'readyz')
+        assert.equal(error.rolledBack, true)
+        assert.match(error.message, /probe execution timed out after 10000ms/)
+        assert.doesNotMatch(error.message, /const main/)
+        return true
+      }
+    )
+    assert.equal(await readFile(envFile, 'utf8'), originalEnv)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('rollback verification does not re-resolve a retargeted previous-release tag', async () => {
   const { root, envFile, originalEnv } = await makeNodeRoot()
   let harness

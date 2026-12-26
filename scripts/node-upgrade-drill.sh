@@ -109,7 +109,7 @@ process.on('SIGINT', () => process.exit(0))
 
 const role = process.env.ROLE
 const version = readFileSync('/fixture-version', 'utf8').trim()
-const controllerReady = readFileSync('/fixture-controller-ready', 'utf8').trim() === '1'
+const controllerMode = readFileSync('/fixture-controller-mode', 'utf8').trim()
 
 function send(response, status, body, type = 'text/plain') {
   response.writeHead(status, { 'content-type': type })
@@ -143,8 +143,10 @@ if (role === 'of-host') {
     const path = new URL(request.url, 'http://fixture').pathname
     if (path === '/healthz') return health(response)
     if (path === '/readyz/converged') {
-      const body = JSON.stringify({ status: controllerReady ? 'ready' : 'not-ready' })
-      return send(response, controllerReady ? 200 : 503, body, 'application/json')
+      const ready = controllerMode === 'ready'
+      const body = JSON.stringify({ status: ready ? 'ready' : 'not-ready' })
+      const status = ready || controllerMode === 'unready-200' ? 200 : 503
+      return send(response, status, body, 'application/json')
     }
     return send(response, 404, 'not found')
   })
@@ -162,10 +164,10 @@ cat > Dockerfile.fixture <<'EOF_DOCKERFILE'
 FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
 ARG VERSION
 ARG ROLE
-ARG CONTROLLER_READY=1
+ARG CONTROLLER_MODE=ready
 COPY fixture-server.js /fixture/server.js
 RUN printf '%s\n' "$VERSION" > /fixture-version \
-    && printf '%s\n' "$CONTROLLER_READY" > /fixture-controller-ready \
+    && printf '%s\n' "$CONTROLLER_MODE" > /fixture-controller-mode \
     && printf '%s\n' "$ROLE" > /fixture-role
 CMD ["node", "/fixture/server.js"]
 EOF_DOCKERFILE
@@ -195,18 +197,19 @@ registry_manifest_digest() {
   printf '%s' "$digest"
 }
 
-# v1 is the healthy previous release. v2.0.0 is the healthy target, while
-# v2.0.1/v2.0.2 have controllers that listen but never report convergence.
-for spec in 'v1.0.0 1' 'v2.0.0 1' 'v2.0.1 0' 'v2.0.2 0'; do
+# v1 is the healthy previous release. v2.0.0 is the healthy target. v2.0.1
+# answers 503, while v2.0.2 answers HTTP 200 with a non-ready controller body:
+# accepting status alone must still fail the rollout.
+for spec in 'v1.0.0 ready' 'v2.0.0 ready' 'v2.0.1 unready' 'v2.0.2 unready-200'; do
   set -- $spec
   version=$1
-  controller_ready=$2
+  controller_mode=$2
   for role in host provider sql cell-controller; do
     docker build -q \
       -f Dockerfile.fixture \
       --build-arg "VERSION=$version" \
       --build-arg "ROLE=of-$role" \
-      --build-arg "CONTROLLER_READY=$controller_ready" \
+      --build-arg "CONTROLLER_MODE=$controller_mode" \
       -t "${REGISTRY}/openflare-${role}:${version}" \
       . >/dev/null
     docker push -q "${REGISTRY}/openflare-${role}:${version}" >/dev/null
@@ -221,7 +224,7 @@ docker pull -q "${REGISTRY}/openflare-host:v1.0.0" >/dev/null \
   || fail "daemon cannot pull from localhost:${REGISTRY_PORT}"
 
 mkdir -p "$DRILL_ROOT/evidence"
-for spec in 'v1.0.0 1' 'v2.0.0 1' 'v2.0.1 0' 'v2.0.2 0'; do
+for spec in 'v1.0.0 ready' 'v2.0.0 ready' 'v2.0.1 unready' 'v2.0.2 unready-200'; do
   set -- $spec
   version=$1
   evidence="$DRILL_ROOT/evidence/${version}.txt"

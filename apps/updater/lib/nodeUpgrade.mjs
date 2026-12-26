@@ -616,11 +616,17 @@ async function probeControllerConvergence({ project, nodeRoot, env, execTextImpl
       { env, timeoutMs: CONTROLLER_PROBE_TIMEOUT_MS }
     )
   } catch (error) {
-    const detail = String(error?.stderr || error?.stdout || messageOf(error))
-      .trim()
-      .split('\n')
-      .filter(Boolean)
-      .at(-1)
+    // ExecTimeoutError's message embeds the whole docker argv, including this
+    // multiline probe script; its last line is useless as operator evidence.
+    // Timeouts are already concise, bounded facts, so report them directly.
+    const detail =
+      error?.code === 'EXEC_TIMEOUT'
+        ? `probe execution timed out after ${error.timeoutMs ?? CONTROLLER_PROBE_TIMEOUT_MS}ms`
+        : String(error?.stderr || error?.stdout || messageOf(error))
+            .trim()
+            .split('\n')
+            .filter(Boolean)
+            .at(-1)
     throw new Error(`controller probe in the of-host network namespace failed: ${detail}`, {
       cause: error,
     })
