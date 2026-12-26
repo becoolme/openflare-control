@@ -132,13 +132,14 @@ export function planBuildCacheEviction(input: BuildCacheEvictionInput): BuildCac
     for (const key of [...groups.keys()].sort()) {
       const group = groups.get(key)
       if (!group) continue
+      const ordered = group.filter((state) => !state.deleted && !state.protected).sort(olderFirst)
+      let nextVictim = 0
       if (perOwnerMaxBytes > 0) {
         let total = sumBytes(group.filter((state) => !state.deleted))
-        while (total > perOwnerMaxBytes) {
-          const victim = group
-            .filter((state) => !state.deleted && !state.protected)
-            .sort(olderFirst)[0]
+        while (total > perOwnerMaxBytes && nextVictim < ordered.length) {
+          const victim = ordered[nextVictim]
           if (!victim) break
+          nextVictim += 1
           evict(victim, 'lru')
           total -= victim.entry.sizeBytes
         }
@@ -148,14 +149,12 @@ export function planBuildCacheEviction(input: BuildCacheEvictionInput): BuildCac
       // Protected state counts as retained but is never selected.
       if (perOwnerMaxEntries > 0) {
         let retained = group.filter((state) => !state.deleted).length
-        if (retained > perOwnerMaxEntries) {
-          for (const victim of group
-            .filter((state) => !state.deleted && !state.protected)
-            .sort(olderFirst)) {
-            if (retained <= perOwnerMaxEntries) break
-            evict(victim, 'lru')
-            retained -= 1
-          }
+        while (retained > perOwnerMaxEntries && nextVictim < ordered.length) {
+          const victim = ordered[nextVictim]
+          if (!victim) break
+          nextVictim += 1
+          evict(victim, 'lru')
+          retained -= 1
         }
       }
     }
