@@ -141,6 +141,87 @@ describe('eviction planning', () => {
     expect(() => plan([entry(1)], { perOwnerMaxEntries: 1.5 })).toThrow(BuildCachePolicyError)
   })
 
+  it('selects the same ordered victims for byte, count and combined per-owner limits', () => {
+    const count = 64
+    const entries = Array.from({ length: count }, (_, index) =>
+      entry(index, { sizeBytes: 100, lastUsedAt: (index * 7919) % count })
+    )
+    const limits = {
+      capBytes: 1_000_000_000,
+      targetBytes: 1_000_000_000,
+      ttlMs: 30_000,
+      now: 20_000,
+    }
+    const byteOnly = plan(entries, { ...limits, perOwnerMaxBytes: 100 })
+    const countOnly = plan(entries, { ...limits, perOwnerMaxEntries: 1 })
+    const combined = plan(entries, {
+      ...limits,
+      perOwnerMaxBytes: 100,
+      perOwnerMaxEntries: 1,
+    })
+    const victims = (result: typeof byteOnly) =>
+      result.evictions.map((item) => [item.storageId, item.reason])
+    const expected = victims(byteOnly)
+    expect(expected).toHaveLength(count - 1)
+    expect(expected.every(([, reason]) => reason === 'lru')).toBe(true)
+    expect(victims(countOnly)).toEqual(expected)
+    expect(victims(combined)).toEqual(expected)
+  })
+
+  it('keeps timestamp and storage ID tie breaks and protected state for combined limits', () => {
+    const entries = [
+      entry(5, { sizeBytes: 100, lastUsedAt: NOW - 5 * HOUR }),
+      entry(0, { sizeBytes: 100, lastUsedAt: NOW - 4 * HOUR }),
+      entry(4, { sizeBytes: 100, lastUsedAt: NOW - 5 * HOUR }),
+      entry(2, { sizeBytes: 100, lastUsedAt: NOW - 4 * HOUR }),
+      entry(1, { sizeBytes: 100, lastUsedAt: NOW - 4 * HOUR, protected: true }),
+      entry(3, { sizeBytes: 100, lastUsedAt: NOW - 5 * HOUR }),
+    ]
+    const expected = [id(3), id(4), id(5), id(0)]
+    for (const overrides of [
+      { perOwnerMaxBytes: 200 },
+      { perOwnerMaxEntries: 2 },
+      { perOwnerMaxBytes: 200, perOwnerMaxEntries: 2 },
+      { perOwnerMaxBytes: 300, perOwnerMaxEntries: 2 },
+    ]) {
+      const result = plan(entries, overrides)
+      expect(result.evictions.map((item) => item.storageId)).toEqual(expected)
+      expect(result.evictions.every((item) => item.reason === 'lru')).toBe(true)
+      expect(result.evictions.map((item) => item.storageId)).not.toContain(id(1))
+      expect(result.remainingBytes).toBe(200)
+    }
+  })
+
+  it('orders a large per-owner group without quadratic comparator work', () => {
+    const readsFor = (size: number): number => {
+      let reads = 0
+      const entries: BuildCacheEvictionEntry[] = Array.from({ length: size }, (_, index) => ({
+        storageId: id(index),
+        owner: OWNER,
+        sizeBytes: 100,
+        measurable: true,
+        get lastUsedAt() {
+          reads += 1
+          return (index * 7919) % size
+        },
+      }))
+      const result = plan(entries, {
+        perOwnerMaxBytes: 100,
+        capBytes: 1_000_000_000,
+        targetBytes: 1_000_000_000,
+        ttlMs: 30_000,
+        now: 20_000,
+      })
+      expect(result.evictions).toHaveLength(size - 1)
+      return reads
+    }
+    const small = readsFor(256)
+    const large = readsFor(1024)
+    expect(small).toBeGreaterThan(0)
+    // Four times the entries should stay near n log n, not grow quadratically.
+    expect(large).toBeLessThan(small * 9)
+  })
+
   it('treats an unmeasurable idle state as corrupt and evictable', () => {
     const result = plan([
       entry(1, { measurable: false, lastUsedAt: NOW - HOUR }),
