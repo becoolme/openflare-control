@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  doFailoverFenceClassesFromPublication,
   doFailoverFenceFailure,
   doFailoverIdForIdempotencyKey,
   doFailoverMoveId,
@@ -74,6 +75,141 @@ describe('doFailoverFenceFailure', () => {
     expect(doFailoverFenceFailure({ status: 'FAILED', error: null })).toBe('internal: fence failed')
     const long = doFailoverFenceFailure({ status: 'FAILED', error: 'x'.repeat(5000) })
     expect(long.length).toBeLessThanOrEqual('rejected: '.length + 512)
+  })
+})
+
+describe('doFailoverFenceClassesFromPublication', () => {
+  const classes = [
+    { className: 'Lobby', uniqueKey: 'a'.repeat(64) },
+    { className: 'Room', uniqueKey: 'b'.repeat(64) },
+  ]
+  const envelope = {
+    payload: {
+      tenants: [
+        {
+          tenantId: 'team',
+          workers: [
+            { workerId: 'team:api', durableObjectClasses: classes },
+            { workerId: 'team:web' },
+          ],
+        },
+      ],
+    },
+  }
+  const input = {
+    cause: 'WORKER_MOVE_TARGET:wmv_one',
+    expectedCause: 'WORKER_MOVE_TARGET:wmv_one',
+    ackStatus: 'PARTIAL',
+    ackReason: 'tenant-failed',
+    ackTenantFailures: [
+      { tenant: 'team', code: 'launch-failed', detail: 'do-placement-unavailable' },
+    ],
+    envelope,
+    teamId: 'team',
+    workerId: 'team:api',
+  }
+
+  it('returns the classes in the intended publication for an attributed lease wait', () => {
+    expect(doFailoverFenceClassesFromPublication(input)).toEqual(classes)
+    expect(
+      doFailoverFenceClassesFromPublication({
+        ...input,
+        ackTenantFailures: [
+          {
+            tenant: 'team',
+            workerIds: ['team:api'],
+            code: 'launch-failed',
+            detail: 'do-placement-unavailable',
+          },
+        ],
+      })
+    ).toEqual(classes)
+  })
+
+  it('ignores partials and failures that are not tied to the intended publication and worker', () => {
+    const variations = [
+      { ...input, cause: 'DEPLOY' },
+      { ...input, ackStatus: 'APPLIED' },
+      { ...input, ackReason: 'pods-not-applied:pod-1' },
+      {
+        ...input,
+        ackTenantFailures: [
+          { tenant: 'team', code: 'bundle-unavailable', detail: 'do-placement-unavailable' },
+        ],
+      },
+      {
+        ...input,
+        ackTenantFailures: [{ tenant: 'team', code: 'launch-failed', detail: 'lease held' }],
+      },
+      {
+        ...input,
+        ackTenantFailures: [
+          {
+            tenant: 'team',
+            workerIds: ['team:api'],
+            code: 'launch-failed',
+            detail: ' do-placement-unavailable ',
+          },
+        ],
+      },
+      {
+        ...input,
+        ackTenantFailures: [
+          { tenant: 'other', code: 'launch-failed', detail: 'do-placement-unavailable' },
+        ],
+      },
+      {
+        ...input,
+        ackTenantFailures: [
+          {
+            tenant: 'team',
+            workerIds: ['team:other'],
+            code: 'launch-failed',
+            detail: 'do-placement-unavailable',
+          },
+        ],
+      },
+      { ...input, workerId: 'team:web' },
+    ]
+    for (const variation of variations) {
+      expect(doFailoverFenceClassesFromPublication(variation), JSON.stringify(variation)).toEqual(
+        []
+      )
+    }
+  })
+
+  it('fails closed for an unattributed tenant-wide failure when several workers own classes', () => {
+    const ambiguous = {
+      payload: {
+        tenants: [
+          {
+            tenantId: 'team',
+            workers: [
+              { workerId: 'team:api', durableObjectClasses: classes },
+              {
+                workerId: 'team:other',
+                durableObjectClasses: [{ className: 'Other', uniqueKey: 'c'.repeat(64) }],
+              },
+            ],
+          },
+        ],
+      },
+    }
+    expect(doFailoverFenceClassesFromPublication({ ...input, envelope: ambiguous })).toEqual([])
+    expect(
+      doFailoverFenceClassesFromPublication({
+        ...input,
+        envelope: ambiguous,
+        ackTenantFailures: [
+          {
+            tenant: 'team',
+            workerIds: ['team:api'],
+            code: 'launch-failed',
+            detail: 'do-placement-unavailable',
+          },
+        ],
+      })
+    ).toEqual(classes)
   })
 })
 

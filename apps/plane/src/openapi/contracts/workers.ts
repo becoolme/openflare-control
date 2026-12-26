@@ -248,8 +248,14 @@ export const workersContracts: Record<string, OperationContract> = {
       'run ends `DONE`. If the target applies it only partially (a lease is still renewed, for example by a ' +
       'partitioned lost cell), the run sends one `DO_FAILOVER_FENCE` op per class to the target (`FENCING`), ' +
       'which stops the lost cell renewing and reserves the next epoch for the target; the run then ends with ' +
-      'the move. A fence the target refuses or never runs fails the move and ends the run `FAILED` with ' +
-      '`failedClass` and a reason, and the Worker stays on the lost cell. Idempotent through `Idempotency-Key` or body `failoverId`; reuse with different inputs ' +
+      'the move. Fencing is evidence-based: only a `PARTIAL` acknowledgement of the signed publication whose ' +
+      '`cause` is this move, reporting `launch-failed`/`do-placement-unavailable` for the moved Worker (or ' +
+      "unattributed when it is the tenant's only Durable-Object Worker), can start it, and only while the " +
+      'source remains in the same loss generation the run captured. A fence the target refuses or never runs ' +
+      'fails the move and ends the run `FAILED` with `failedClass` and a reason, and the Worker stays on the ' +
+      'lost cell. Readmitting the source atomically withdraws the move and expires undelivered fences; while a ' +
+      'delivered fence may still execute the transition is refused with 409 `OF_CELL_DO_FAILOVER_FENCE_ACTIVE`. ' +
+      'Idempotent through `Idempotency-Key` or body `failoverId`; reuse with different inputs ' +
       'answers 409 `OF_DO_FAILOVER_IDEMPOTENCY_CONFLICT`. One run per Worker may be active ' +
       '(409 `OF_DO_FAILOVER_ACTIVE`). Requires `workers:write`.',
     body: doFailoverInput,
@@ -659,7 +665,7 @@ export const workersContracts: Record<string, OperationContract> = {
   'PUT /api/v1/cells/:cellId/status': {
     summary: 'Set the placement lifecycle status of a cell',
     description:
-      '`DRAINING` refuses new Worker placement while existing workers keep publishing; evacuation is an operator workflow rather than automatic migration.',
+      '`DRAINING` refuses new Worker placement while existing workers keep publishing; evacuation is an operator workflow rather than automatic migration. Leaving `LOST` atomically withdraws any active Durable Object failover move and invalidates undelivered failover fences. If a fence was already delivered to the target, the transition is refused with 409 `OF_CELL_DO_FAILOVER_FENCE_ACTIVE` until that operation cannot still execute.',
     body: cellStatusInput,
     response: z.looseObject({
       cellId: z.string(),

@@ -41,60 +41,21 @@ import {
   publicationExpired,
   publicationFailureReason,
 } from './workerMovePublications.js'
+import {
+  WORKER_MOVE_ACTIVE_STATES,
+  type PlannedWorkerMovePublication,
+  type WorkerMoveBlocker,
+  type WorkerMoveRow,
+  type WorkerMoveState,
+  type WorkerMoveView,
+  type WorkerTransferabilityReport,
+} from './workerMoveTypes.js'
+
+export * from './workerMoveTypes.js'
 
 type Queryable = Pool | PoolClient
 
-export const WORKER_MOVE_STATES = ['PENDING', 'TARGET_APPLIED', 'DONE', 'FAILED'] as const
-export type WorkerMoveState = (typeof WORKER_MOVE_STATES)[number]
-
-export const WORKER_MOVE_ACTIVE_STATES: readonly WorkerMoveState[] = ['PENDING', 'TARGET_APPLIED']
-export const WORKER_MOVE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
-export const WORKER_MOVE_IDEMPOTENCY_KEY_MAX = 256
 const WORKER_MOVE_DRIVER_ACTOR = 'system:worker-move-driver'
-
-export interface WorkerMoveBlocker {
-  code: string
-  binding?: string
-  detail: string
-}
-
-export interface WorkerTransferabilityReport {
-  transferable: boolean
-  blockers: WorkerMoveBlocker[]
-}
-
-export interface WorkerMoveView {
-  moveId: string
-  state: WorkerMoveState
-  sourceCellId: string
-  targetCellId: string
-  reason: string | null
-}
-
-export interface PlannedWorkerMovePublication {
-  phase: 'TARGET_OVERLAP' | 'SOURCE_REMOVAL' | 'TARGET_CUTOVER'
-  cellId: string
-  cause: string
-  includesWorker: boolean
-  cronsEnabled: boolean
-}
-
-export interface WorkerMoveRow extends WorkerMoveView {
-  workerId: string
-  teamId: string
-  workerName: string
-  idempotencyKey: string | null
-  targetPublicationRevision: number | null
-  sourcePublicationRevision: number | null
-  actorKind: string | null
-  actorId: string | null
-  report: WorkerTransferabilityReport | null
-  /** Set when a Durable Object failover run started this move. */
-  doFailoverId: string | null
-  createdAt: Date
-  updatedAt: Date
-  finishedAt: Date | null
-}
 
 /** 409 with machine-readable blockers in the error envelope. */
 export class WorkerMoveBlockedError extends OfControlError {
@@ -1386,6 +1347,22 @@ export async function reconcileWorkerMove(
   return mapWorkerMove(row)
 }
 
+/** Transaction-scoped form of failWorkerMove. Callers that already hold the
+ * move's source and target cell rows in stable order use this to make the
+ * failure, target cleanup publication and their own state change commit
+ * atomically. */
+export async function failWorkerMoveInTransaction(
+  client: PoolClient,
+  signing: SnapshotSigningContext | null | undefined,
+  moveId: string,
+  reason: string
+): Promise<WorkerMoveRow | null> {
+  const context = await lockMoveContext(client, moveId)
+  if (!context) return null
+  if (!WORKER_MOVE_ACTIVE_STATES.includes(context.move.state)) return context.move
+  return markMoveFailed(client, context, signing, reason)
+}
+
 /** Fail an active move for the Durable Object failover run that owns it, and
  * publish the target cleanup revision. Without signing the move stays active
  * (the cleanup cannot publish); the caller retries. */
@@ -1395,12 +1372,9 @@ export async function failWorkerMove(
   moveId: string,
   reason: string
 ): Promise<WorkerMoveView | null> {
-  const row = await withTransaction(pool, async (client) => {
-    const context = await lockMoveContext(client, moveId)
-    if (!context) return null
-    if (!WORKER_MOVE_ACTIVE_STATES.includes(context.move.state)) return context.move
-    return markMoveFailed(client, context, signing, reason)
-  })
+  const row = await withTransaction(pool, async (client) =>
+    failWorkerMoveInTransaction(client, signing, moveId, reason)
+  )
   return row ? mapWorkerMove(row) : null
 }
 

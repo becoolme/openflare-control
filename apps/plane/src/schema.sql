@@ -37,6 +37,14 @@ alter table plane_cells
 alter table plane_cells add column if not exists lost_reason text;
 alter table plane_cells add column if not exists lost_declared_by text;
 alter table plane_cells add column if not exists lost_declared_at timestamptz;
+-- Monotone identity of the cell's loss declarations. Each transition into
+-- LOST increments it; failover runs capture it so a later loss of the same
+-- cell can never satisfy work admitted for an earlier declaration. Existing
+-- rows start at zero; the first declaration after this upgrade becomes one.
+alter table plane_cells add column if not exists lost_generation bigint;
+update plane_cells set lost_generation=0 where lost_generation is null;
+alter table plane_cells alter column lost_generation set default 0;
+alter table plane_cells alter column lost_generation set not null;
 
 -- Last successful authenticated desired-state poll by the cell controller,
 -- whether it received the signed envelope (200) or a not-modified response
@@ -2487,7 +2495,8 @@ alter table plane_worker_moves add column if not exists do_failover_id text;
 -- Durable Object worker failover off a LOST cell (#2444). One run starts an
 -- ordinary worker move to the target cell (plane_worker_moves.do_failover_id).
 -- Once the target cell has installed the Worker but cannot take its classes
--- over (publication PARTIAL), the run fences every class on the target through
+-- over (a PARTIAL acknowledgement tied to the move publication and Worker),
+-- the run fences every class in that signed publication on the target through
 -- the placement store the two cells share (one DO_FAILOVER_FENCE cell op per
 -- class, rows in plane_do_failover_fences). The run ends with the move.
 create table if not exists plane_do_failovers (
@@ -2508,10 +2517,29 @@ create table if not exists plane_do_failovers (
   submitter_kind text,
   submitter_id text,
   submitter_label text,
+  source_lost_generation bigint,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   finished_at timestamptz
 );
+-- Installations that already have the table gain the generation identity
+-- here. It is nullable for rows admitted before the column existed; new runs
+-- always capture the source cell's current declaration generation.
+alter table plane_do_failovers add column if not exists source_lost_generation bigint;
+-- Rows already active when the identity was introduced predate monotonic
+-- generation increments. Keep one only when the current loss declaration is
+-- known to precede its admission; a cell readmitted before this upgrade may
+-- have been declared lost again without any generation being recorded, so an
+-- unprovable row stays NULL and fails closed instead of fencing a later loss.
+update plane_do_failovers f
+   set source_lost_generation=(
+     select c.lost_generation from plane_cells c
+      where c.cell_id=f.source_cell_id
+        and c.status='LOST'
+        and c.lost_declared_at is not null
+        and c.lost_declared_at <= f.created_at
+   )
+ where f.source_lost_generation is null;
 create unique index if not exists plane_do_failovers_one_active
   on plane_do_failovers (worker_id) where state in ('FENCING','MOVING');
 create unique index if not exists plane_do_failovers_worker_idempotency
