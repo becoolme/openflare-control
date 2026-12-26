@@ -20,7 +20,7 @@ import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
-import { sweepStuckJobs } from './jobSweeper.js'
+import { expireUndeliveredOps, sweepStuckJobs } from './jobSweeper.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -695,7 +695,9 @@ maybe('d1 database takeover e2e', () => {
     // delivery. This is legacy evidence loss the background reconciler must
     // survive; new retention rules separately prevent it from recurring.
     await pool.query('delete from plane_d1_ops where id=$1', [op.id])
-    const swept = await sweepStuckJobs(pool, { workerMoveSigning: signing })
+    // The isolated recovery entry point from the reproduction must perform
+    // the same takeover reconciliation as the full periodic sweep.
+    const swept = await expireUndeliveredOps(pool)
     expect(swept.d1Takeovers.errors).toEqual([])
     expect(swept.d1Takeovers.retried).toBeGreaterThanOrEqual(1)
     const row = await takeoverRow(takeoverId)
