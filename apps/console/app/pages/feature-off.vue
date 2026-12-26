@@ -1,15 +1,17 @@
 <script setup lang="ts">
 import { useI18n } from '~/composables/useI18n'
 import { isKnownFeatureId } from '~/utils/features'
+import WayForward from '~/components/shell/WayForward.vue'
 
 const route = useRoute()
 const { t } = useI18n()
-const feature = computed(() => {
+const featureId = computed(() => {
   const value = route.query.feature
-  return typeof value === 'string' && isKnownFeatureId(value)
-    ? value
-    : t('featureOff.unknownFeature')
+  return typeof value === 'string' && isKnownFeatureId(value) ? value : null
 })
+const feature = computed(() =>
+  featureId.value ? t(`feature.${featureId.value}.name`) : t('featureOff.unknownFeature')
+)
 </script>
 
 <template>
@@ -18,9 +20,9 @@ const feature = computed(() => {
     <p class="muted" style="margin: 0 0 16px; font-size: 13.5px">
       {{ t('featureOff.body', { feature }) }}
     </p>
-    <div style="display: flex; gap: 14px; align-items: center; flex-wrap: wrap">
+    <p style="margin: 0 0 20px; font-size: 13.5px">
       <NuxtLink class="lnk" to="/settings/features">{{ t('featureOff.openSettings') }}</NuxtLink>
-      <NuxtLink class="lnk" to="/workers">{{ t('featureOff.back') }}</NuxtLink>
-    </div>
+    </p>
+    <WayForward :path="featureId ?? ''" />
   </section>
 </template>
