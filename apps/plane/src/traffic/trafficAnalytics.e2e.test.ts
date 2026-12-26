@@ -491,9 +491,8 @@ maybe('traffic analytics e2e', () => {
 
     expect(await query(minuteQuery)).toEqual(beforeMinute)
     expect(await query(hourQuery)).toEqual(beforeHour)
-    const wholeDay = await query(
-      `hostname=${partialHost}&from=${Date.UTC(2026, 3, 12)}&to=${Date.UTC(2026, 3, 13)}&granularity=day&top=5`
-    )
+    const wholeDayQuery = `hostname=${partialHost}&from=${Date.UTC(2026, 3, 12)}&to=${Date.UTC(2026, 3, 13)}&granularity=day&top=5`
+    const wholeDay = await query(wholeDayQuery)
     expect(wholeDay.totals).toMatchObject({ requests: 20, visitors: 3 })
     expect(wholeDay.hosts).toEqual([
       {
@@ -504,6 +503,20 @@ maybe('traffic analytics e2e', () => {
         visitors: 3,
         approximate: false,
       },
+    ])
+
+    await pool.query('delete from plane_traffic_minute where hostname=$1', [partialHost])
+    const prunedDay = await query(wholeDayQuery)
+    expect(prunedDay.totals).toMatchObject({ requests: 20, visitors: 3 })
+    expect(prunedDay.hosts).toEqual(wholeDay.hosts)
+    expect(prunedDay.topPaths).toEqual([
+      { path: '/users/:id', requests: 14, bytesOut: 3_600 },
+      { path: '/', requests: 6, bytesOut: 400 },
+    ])
+    expect(prunedDay.topCountries).toEqual([
+      { country: 'US', requests: 14 },
+      { country: 'DE', requests: 4 },
+      { country: 'unknown', requests: 2 },
     ])
   })
 
