@@ -103,13 +103,14 @@ describe('retry affordances: app volumes forced failure', () => {
     // retry call succeeds.
     let appCalls = 0
     const api = vi.fn((path: string) => {
-      if (path === '/api/v1/backups/volumes') return Promise.resolve({ volumes: [] })
+      if (path === '/api/v1/backups/volumes?volumeIds=vol_1')
+        return Promise.resolve({ volumes: [] })
       appCalls += 1
       if (appCalls === 1) return first.promise
       return Promise.resolve({
         volumes: [
           {
-            volumeId: 'v1',
+            volumeId: 'vol_1',
             name: 'data',
             mountPath: '/data',
             sizeGb: 1,
