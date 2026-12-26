@@ -364,17 +364,34 @@ maybe('watch endpoint e2e', () => {
 
     const rolledBackKind = `test.rollback.${suffix}`
     const rolledBackId = `rolled-back-${randomUUID()}`
+    const keptId = `kept-${randomUUID()}`
     const c = await pool.connect()
+    const d = await pool.connect()
     try {
+      // An uncommitted event on C must not hold back D's committed event, and
+      // rolling C back must leave the cursor chain unchanged.
       await c.query('begin')
       await appendPlaneEvent(c, {
         kind: rolledBackKind,
         resourceKind: 'test',
         resourceId: rolledBackId,
       })
+      await appendPlaneEvent(d, {
+        kind: rolledBackKind,
+        resourceKind: 'test',
+        resourceId: keptId,
+      })
+      const committed = await watch(`kinds=${rolledBackKind}&since=${since}`)
+      expect(committed.status, JSON.stringify(committed.body)).toBe(200)
+      expect(committed.body.data.events.map((event: any) => event.resourceId)).toEqual([keptId])
       await c.query('rollback')
+      const afterRollback = await watch(`kinds=${rolledBackKind}&since=${since}`)
+      expect(afterRollback.status, JSON.stringify(afterRollback.body)).toBe(200)
+      expect(afterRollback.body.data.events.map((event: any) => event.resourceId)).toEqual([keptId])
     } finally {
+      await c.query('rollback').catch(() => undefined)
       c.release()
+      d.release()
     }
 
     const gapKind = `test.gap.${suffix}`
@@ -424,9 +441,6 @@ maybe('watch endpoint e2e', () => {
     expect(gapEvents.status, JSON.stringify(gapEvents.body)).toBe(200)
     expect(gapEvents.body.data.events.map((event: any) => event.resourceId)).toEqual([goodId])
     expect(gapEvents.body.data.events[0].seq).toBeGreaterThanOrEqual(Number(before.max_seq) + 2)
-
-    const rolledBack = await watch(`kinds=${rolledBackKind}&since=${since}`)
-    expect(rolledBack.body.data.events).toEqual([])
   })
 
   it('emits cell status and capability changes only when the value changes', async () => {
