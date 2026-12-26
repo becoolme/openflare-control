@@ -1,4 +1,4 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import AuditPage from '~/pages/audit.vue'
@@ -6,10 +6,21 @@ import UiBadge from '~/components/ui/Badge.vue'
 import UiButton from '~/components/ui/Button.vue'
 import UiErrorState from '~/components/ui/ErrorState.vue'
 import UiErrorInline from '~/components/ui/ErrorInline.vue'
-import { auditActorLabel, auditOutcomeTone, auditQuery, auditResourceLabel } from '~/utils/audit'
+import {
+  auditActorLabel,
+  auditFiltersFromQuery,
+  auditOutcomeTone,
+  auditQuery,
+  auditResourceLabel,
+  auditRouteQuery,
+  auditSuggestions,
+} from '~/utils/audit'
 import type { AuditEvent } from '~/utils/audit'
 import { NAV_SETTINGS } from '~/utils/nav'
 import { ALL_NAV_ICONS } from '~/utils/localIcons'
+
+// Pages from earlier tests would otherwise follow the shared route stub.
+enableAutoUnmount(afterEach)
 
 const event = (id: string, overrides: Partial<AuditEvent> = {}): AuditEvent => ({
   id,
@@ -59,6 +70,48 @@ describe('audit utils', () => {
     expect(auditOutcomeTone('failed')).toBe('err')
   })
 
+  it('round-trips filters through the page query string', () => {
+    expect(auditRouteQuery({ team: ' acme ', action: '', outcome: 'denied' })).toEqual({
+      team: 'acme',
+      outcome: 'denied',
+    })
+    expect(auditFiltersFromQuery({ team: 'acme', actor: ['a', 'b'], other: 'x' })).toEqual({
+      since: '',
+      until: '',
+      team: 'acme',
+      action: '',
+      actor: '',
+      resource: '',
+      outcome: '',
+    })
+  })
+
+  it('suggests filter values from the patterns and the loaded events', () => {
+    const s = auditSuggestions([
+      event('1'),
+      event('2', {
+        teamId: null,
+        actor: { kind: 'api_key', id: 'k1' },
+        action: 'api_key.create',
+        resource: { kind: 'api_key', id: '' },
+      }),
+    ])
+    expect(s.team).toEqual(['acme'])
+    expect(s.action).toEqual(
+      expect.arrayContaining([
+        'security.*',
+        'worker.*',
+        'worker.secret.*',
+        'worker.secret.set',
+        'api_key.*',
+        'api_key.create',
+      ])
+    )
+    expect(s.actor).toEqual(expect.arrayContaining(['member', 'member:alice', 'api_key:k1']))
+    expect(s.resource).toEqual(['api_key', 'worker.secret', 'worker.secret:cell-1/app/API_TOKEN'])
+    expect(auditSuggestions([], 2).action).toHaveLength(2)
+  })
+
   it('has a footer nav entry with an icon', () => {
     expect(NAV_SETTINGS.find((item) => item.key === 'Audit')).toMatchObject({ to: '/audit' })
     expect(ALL_NAV_ICONS.Audit).toBeTruthy()
@@ -68,9 +121,17 @@ describe('audit utils', () => {
 describe('audit page', () => {
   const api = vi.fn()
   const download = vi.fn()
+  // The route the page reads and the router it writes to share one query,
+  // as in the app: replace() changes what route.query returns.
+  const route = reactive<{ query: Record<string, unknown> }>({ query: {} })
+  const replaceRoute = vi.fn(async ({ query }: { query: Record<string, string> }) => {
+    route.query = query
+  })
   beforeEach(() => {
     api.mockReset()
     download.mockReset()
+    replaceRoute.mockClear()
+    route.query = {}
     for (const [name, value] of Object.entries({
       computed,
       ref,
@@ -78,7 +139,8 @@ describe('audit page', () => {
       onMounted,
       definePageMeta: () => undefined,
       consoleApi: api,
-      useRoute: () => ({ query: {} }),
+      useRoute: () => route,
+      useRouter: () => ({ replace: replaceRoute }),
       stepUpDownload: download,
     }))
       vi.stubGlobal(name, value)
@@ -184,9 +246,10 @@ describe('audit page', () => {
   })
 
   it('starts from review-link query parameters', async () => {
-    vi.stubGlobal('useRoute', () => ({
-      query: { action: 'mcp.access_request', resource: 'mcp_access_request:0123456789abcdef' },
-    }))
+    route.query = {
+      action: 'mcp.access_request',
+      resource: 'mcp_access_request:0123456789abcdef',
+    }
     api.mockResolvedValue({ events: [], nextCursor: null })
     const page = mountPage()
     await flushPromises()
@@ -236,6 +299,60 @@ describe('audit page', () => {
     pending[2]!.resolve({ events: [event('older')], nextCursor: null })
     await flushPromises()
     expect(page.findAll('.audit-row')).toHaveLength(2)
+  })
+
+  it('keeps the filters in the URL and follows Back', async () => {
+    api.mockResolvedValue({ events: [event('9')], nextCursor: null })
+    const page = mountPage()
+    await flushPromises()
+    expect(replaceRoute).not.toHaveBeenCalled()
+    await page.find('input[name="action"]').setValue(' worker.* ')
+    await page.find('form').trigger('submit')
+    await flushPromises()
+    expect(replaceRoute).toHaveBeenLastCalledWith({ query: { action: 'worker.*' } })
+    // The URL change the page made itself does not load a second time.
+    expect(api).toHaveBeenCalledTimes(2)
+
+    // Back to the unfiltered URL: the form follows and the list reloads.
+    route.query = {}
+    await flushPromises()
+    expect((page.find('input[name="action"]').element as HTMLInputElement).value).toBe('')
+    expect(api).toHaveBeenCalledTimes(3)
+    expect(api).toHaveBeenLastCalledWith('/api/v1/audit-events?limit=100')
+
+    await page.find('input[name="team"]').setValue('acme')
+    const clear = page.findAll('button').find((b) => b.text() === 'Clear')!
+    await clear.trigger('click')
+    await flushPromises()
+    expect(replaceRoute).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers values from the loaded events in the filter fields', async () => {
+    api.mockResolvedValue({ events: [event('9')], nextCursor: null })
+    const page = mountPage()
+    await flushPromises()
+    const options = (list: string) =>
+      page.findAll(`[data-test="audit-suggest-${list}"] option`).map((o) => o.attributes('value'))
+    expect(page.find('input[name="team"]').attributes('list')).toBe('audit-teams')
+    expect(options('team')).toEqual(['acme'])
+    expect(options('action')).toContain('worker.secret.*')
+    expect(options('actor')).toContain('member:alice')
+    expect(options('resource')).toContain('worker.secret:cell-1/app/API_TOKEN')
+  })
+
+  it('retries a first load that failed', async () => {
+    api
+      .mockRejectedValueOnce(new Error('plane down'))
+      .mockResolvedValueOnce({ events: [event('9')], nextCursor: null })
+    const page = mountPage()
+    await flushPromises()
+    expect(page.text()).toContain('plane down')
+    await page
+      .findAll('button')
+      .find((b) => b.text() === 'Retry')!
+      .trigger('click')
+    await flushPromises()
+    expect(page.findAll('.audit-row')).toHaveLength(1)
   })
 
   it('shows the plane error (non-master access is refused)', async () => {

@@ -334,6 +334,9 @@ maybe('invites and password resets e2e', () => {
     })
     expect(unknown.status).toBe(202)
     expect(unknown.body.data).toEqual({ accepted: true, emailDelivery: true })
+    // The sign-in pages learn the same thing before anyone submits.
+    const setup = await call('GET', '/api/v1/setup', anon)
+    expect(setup.body.data.emailDelivery).toBe(true)
 
     const before = session(await token(newMember, PASSWORD))
     // An `ofp_` key does not derive from the credential; the reset ends it.

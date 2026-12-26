@@ -93,3 +93,79 @@ export function auditResourceLabel(event: AuditEvent): string {
 export function auditOutcomeTone(outcome: string): 'ok' | 'warn' | 'err' {
   return outcome === 'success' ? 'ok' : outcome === 'denied' ? 'warn' : 'err'
 }
+
+export const AUDIT_FILTER_KEYS = [
+  'since',
+  'until',
+  'team',
+  'action',
+  'actor',
+  'resource',
+  'outcome',
+] as const satisfies readonly (keyof AuditFilters)[]
+
+/** Filters as the page's own query string: the values as typed, blanks
+ *  dropped, so a link or a reload opens the same view. */
+export function auditRouteQuery(filters: AuditFilters): Record<string, string> {
+  const query: Record<string, string> = {}
+  for (const key of AUDIT_FILTER_KEYS) {
+    const value = filters[key]?.trim()
+    if (value) query[key] = value
+  }
+  return query
+}
+
+/** The page's query string back into filters; anything but a string is blank. */
+export function auditFiltersFromQuery(query: Record<string, unknown>): Required<AuditFilters> {
+  const filters = {} as Required<AuditFilters>
+  for (const key of AUDIT_FILTER_KEYS) {
+    const value = query[key]
+    filters[key] = typeof value === 'string' ? value : ''
+  }
+  return filters
+}
+
+export const sameAuditQuery = (a: Record<string, string>, b: Record<string, string>) =>
+  AUDIT_FILTER_KEYS.every((key) => (a[key] ?? '') === (b[key] ?? ''))
+
+/** Action patterns every installation has, offered before any event loads. */
+const AUDIT_ACTION_PATTERNS = [
+  'security.*',
+  'cloudflare.*',
+  'cloudflare.token.*',
+  'cloudflare.zone.*',
+  'cloudflare.dns.*',
+]
+
+export interface AuditSuggestions {
+  team: string[]
+  action: string[]
+  actor: string[]
+  resource: string[]
+}
+
+/** Values to offer in the filter fields: the known patterns and actor kinds,
+ *  plus what the loaded events contain (each action's `prefix.*` patterns,
+ *  `kind:id` actors and resources, team ids). Each list is sorted, without
+ *  duplicates, and capped at `limit`. */
+export function auditSuggestions(events: readonly AuditEvent[], limit = 50): AuditSuggestions {
+  const team = new Set<string>()
+  const action = new Set<string>(AUDIT_ACTION_PATTERNS)
+  const actor = new Set<string>(AUDIT_ACTOR_KINDS)
+  const resource = new Set<string>()
+  for (const event of events) {
+    if (event.teamId) team.add(event.teamId)
+    if (event.action) {
+      action.add(event.action)
+      const parts = event.action.split('.')
+      for (let end = 1; end < parts.length; end++) action.add(`${parts.slice(0, end).join('.')}.*`)
+    }
+    if (event.actor.kind) actor.add(auditActorLabel(event.actor))
+    if (event.resource.kind) {
+      resource.add(event.resource.kind)
+      if (event.resource.id) resource.add(`${event.resource.kind}:${event.resource.id}`)
+    }
+  }
+  const list = (values: Set<string>) => [...values].sort().slice(0, limit)
+  return { team: list(team), action: list(action), actor: list(actor), resource: list(resource) }
+}

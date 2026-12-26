@@ -1,7 +1,10 @@
 <script setup lang="ts">
 /** Ask for a password reset link. The plane answers the same way whether or
- *  not the email has an account, so this page never says which. */
-import { ref } from 'vue'
+ *  not the email has an account, so this page never says which. Without
+ *  outgoing mail (`emailDelivery` on `GET /api/v1/setup`) no link can be
+ *  mailed, so the page says who can create one instead of offering the form.
+ *  A plane that does not report it keeps the form. */
+import { onMounted, ref } from 'vue'
 import AccountCard from '~/components/account/AccountCard.vue'
 import { useI18n } from '~/composables/useI18n'
 import { accountCall, accountError } from '~/utils/accountLinks'
@@ -13,21 +16,42 @@ const email = ref('')
 const pending = ref(false)
 const error = ref<string | null>(null)
 const sent = ref(false)
+/** null until known, or when the plane does not say. */
+const emailDelivery = ref<boolean | null>(null)
+const checking = ref(true)
+
+onMounted(async () => {
+  const result = await accountCall<{ emailDelivery?: unknown }>('/api/v1/setup')
+  const reported = result.data?.emailDelivery
+  emailDelivery.value = typeof reported === 'boolean' ? reported : null
+  checking.value = false
+})
 
 async function submit() {
   if (pending.value) return
   pending.value = true
   error.value = null
-  const result = await accountCall('/api/v1/auth/password-reset', { email: email.value.trim() })
+  const result = await accountCall<{ emailDelivery?: unknown }>('/api/v1/auth/password-reset', {
+    email: email.value.trim(),
+  })
   pending.value = false
-  if (result.ok) sent.value = true
-  else error.value = accountError(result, t)
+  if (!result.ok) {
+    error.value = accountError(result, t)
+    return
+  }
+  if (result.data?.emailDelivery === false) emailDelivery.value = false
+  else sent.value = true
 }
 </script>
 
 <template>
   <AccountCard :title="t('forgot.title')">
-    <template v-if="sent">
+    <UiSkeleton v-if="checking" :lines="3" />
+    <template v-else-if="emailDelivery === false">
+      <p class="muted account-hint" data-test="forgot-no-email">{{ t('forgot.noEmail') }}</p>
+      <a class="account-link" href="/sign-in">{{ t('account.backToSignIn') }}</a>
+    </template>
+    <template v-else-if="sent">
       <p class="muted account-hint" data-test="forgot-sent">{{ t('forgot.sent') }}</p>
       <a class="account-link" href="/sign-in">{{ t('account.goToSignIn') }}</a>
     </template>

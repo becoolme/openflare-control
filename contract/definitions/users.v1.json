@@ -773,7 +773,7 @@
       "operation": "setup.status",
       "method": "GET",
       "path": "/api/v1/setup",
-      "fields": ["required"],
+      "fields": ["emailDelivery", "required"],
       "owner": "users",
       "basis": {
         "kind": "status-quo"

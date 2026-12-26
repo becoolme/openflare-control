@@ -14,7 +14,7 @@ import {
 } from './context.js'
 import { hashPassword, passwordProblem } from '../auth/password.js'
 import { principalActor } from './authSessions.js'
-import { auditPublic, linkRateLimited } from './accountLinks.js'
+import { auditPublic, emailDeliveryAvailable, linkRateLimited } from './accountLinks.js'
 import { displayNameSchema, emailSchema, loadUser, mapUser, passwordSchema } from './users.js'
 
 /**
@@ -148,7 +148,12 @@ async function withSetupToken<T>(
 export function registerSetup(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/setup', async (c) => {
     c.set('auditHandled', true)
-    return c.json({ data: { required: await setupOpen(deps) } })
+    // emailDelivery: whether self-service password reset can email a link.
+    // The public reset request already answers it; the sign-in pages read it
+    // here to choose their copy before anyone submits an address.
+    return c.json({
+      data: { required: await setupOpen(deps), emailDelivery: emailDeliveryAvailable(deps) },
+    })
   })
 
   app.post('/api/v1/setup/verify', async (c) => {

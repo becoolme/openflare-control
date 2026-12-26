@@ -80,6 +80,7 @@ const base = computed(() =>
  * on other channels would vanish silently. Row buttons also disable
  * while their own kind — or any action for their channel — is busy. */
 const createAction = useAction()
+const editAction = useAction()
 const testAction = useAction()
 const toggleAction = useAction()
 const rotateAction = useAction()
@@ -116,21 +117,37 @@ const eventTypes = computed(() =>
 )
 
 const showCreate = ref(false)
+/** The channel the form edits, or null when it creates one. */
+const editing = ref<Channel | null>(null)
 const kind = ref<Channel['kind']>('webhook')
 const name = ref('')
 const url = ref('')
 const recipients = ref('')
 const picked = reactive<Record<string, boolean>>({})
 const createError = ref<string | null>(null)
-const createDirty = computed(
-  () =>
-    showCreate.value &&
-    (kind.value !== 'webhook' ||
-      name.value !== '' ||
-      url.value !== '' ||
-      recipients.value !== '' ||
-      Object.values(picked).some(Boolean))
-)
+const pickedEvents = () => Object.keys(picked).filter((key) => picked[key])
+const splitRecipients = (text: string) =>
+  text
+    .split(/[\s,;]+/)
+    .map((r) => r.trim())
+    .filter(Boolean)
+const editDirty = (channel: Channel) =>
+  name.value !== channel.name ||
+  url.value !== '' ||
+  (channel.kind === 'email' &&
+    splitRecipients(recipients.value).join(',') !== (channel.recipients ?? []).join(',')) ||
+  pickedEvents().sort().join(' ') !== channel.events.slice().sort().join(' ')
+const createDirty = computed(() => {
+  if (!showCreate.value) return false
+  if (editing.value) return editDirty(editing.value)
+  return (
+    kind.value !== 'webhook' ||
+    name.value !== '' ||
+    url.value !== '' ||
+    recipients.value !== '' ||
+    Object.values(picked).some(Boolean)
+  )
+})
 useDirtyGuard(createDirty, { contextSensitive: false })
 const revealed = ref<{ name: string; secret: string } | null>(null)
 
@@ -153,6 +170,8 @@ const urlHint = computed(() =>
 )
 
 function resetForm() {
+  editing.value = null
+  kind.value = 'webhook'
   name.value = ''
   url.value = ''
   recipients.value = ''
@@ -160,18 +179,66 @@ function resetForm() {
   createError.value = null
 }
 
+function openCreate() {
+  resetForm()
+  showCreate.value = true
+}
+
+function closeForm() {
+  showCreate.value = false
+  resetForm()
+}
+
+/** Edit a channel in place: its id, delivery history and signing secret
+ *  stay. The plane never returns a stored URL in full, so the URL field
+ *  starts empty and is sent only when filled in. */
+function startEdit(channel: Channel) {
+  if (channelBusy(channel)) return
+  resetForm()
+  editing.value = channel
+  kind.value = channel.kind
+  name.value = channel.name
+  recipients.value = (channel.recipients ?? []).join(', ')
+  for (const event of channel.events) picked[event] = true
+  showCreate.value = true
+}
+
+function submitChannel() {
+  return editing.value ? saveChannel(editing.value) : createChannel()
+}
+
+async function saveChannel(channel: Channel) {
+  createError.value = null
+  const body: Record<string, unknown> = { name: name.value, events: pickedEvents() }
+  if (channel.kind === 'email') body.recipients = splitRecipients(recipients.value)
+  else if (url.value.trim()) body.url = url.value.trim()
+  const saved = await withChannelBusy(channel, () =>
+    editAction.run(
+      () =>
+        consoleApi<Channel>(channelPath(channel), {
+          method: 'PATCH',
+          body: JSON.stringify(body),
+        }),
+      { success: t('notifications.channelSaved', { name: name.value }) }
+    )
+  )
+  if (saved === undefined) {
+    createError.value = editAction.error.value
+    return
+  }
+  closeForm()
+  await refresh()
+}
+
 async function createChannel() {
   createError.value = null
-  const events = Object.keys(picked).filter((key) => picked[key])
+  const events = pickedEvents()
   const body =
     kind.value === 'email'
       ? {
           kind: 'email',
           name: name.value,
-          recipients: recipients.value
-            .split(/[\s,;]+/)
-            .map((r) => r.trim())
-            .filter(Boolean),
+          recipients: splitRecipients(recipients.value),
           events,
         }
       : { kind: kind.value, name: name.value, url: url.value, events }
@@ -188,8 +255,7 @@ async function createChannel() {
     return
   }
   if (created.secret) revealed.value = { name: created.name, secret: created.secret }
-  showCreate.value = false
-  resetForm()
+  closeForm()
   await refresh()
 }
 
@@ -306,6 +372,7 @@ async function confirmChannelAction() {
   if (done === undefined) return
   channelConfirm.value = null
   if (openDeliveries.value === channel.id) openDeliveries.value = null
+  if (editing.value?.id === channel.id) closeForm()
   await refresh()
 }
 
@@ -357,7 +424,7 @@ async function copySecret(secret: string) {
           {{ t('notifications.subtitle') }}
         </p>
       </div>
-      <UiButton v-if="!showCreate" variant="primary" @click="showCreate = true">
+      <UiButton v-if="!showCreate" variant="primary" @click="openCreate">
         <UiIcon name="plus" />{{ t('notifications.addChannel') }}
       </UiButton>
     </div>
@@ -389,10 +456,13 @@ async function copySecret(secret: string) {
     </section>
 
     <section v-if="showCreate" class="card pnl">
-      <header class="pnl-h"><h2 class="pnl-t">{{ t('notifications.newChannel') }}</h2></header>
-      <form class="pnl-form pnl-grid" @submit.prevent="createChannel">
+      <header class="pnl-h">
+        <h2 class="pnl-t">{{ editing ? t('notifications.editChannel', { name: editing.name }) : t('notifications.newChannel') }}</h2>
+        <p v-if="editing" class="muted sm" style="margin: 4px 0 0" data-test="notification-edit-keeps">{{ t('notifications.editKeeps') }}</p>
+      </header>
+      <form class="pnl-form pnl-grid" data-test="notification-channel-form" @submit.prevent="submitChannel">
         <label class="control-field">{{ t('notifications.type') }}
-          <UiSelect v-model="kind" :aria-label="t('notifications.typeAria')">
+          <UiSelect v-model="kind" :aria-label="t('notifications.typeAria')" :disabled="!!editing">
             <option value="webhook">Webhook</option>
             <option value="slack">Slack</option>
             <option value="discord">Discord</option>
@@ -411,8 +481,8 @@ async function copySecret(secret: string) {
         </label>
         <label class="control-field">{{ t('common.name') }}<input v-model="name" required maxlength="80" class="inp" placeholder="ops-alerts"></label>
         <label v-if="kind !== 'email'" class="control-field span-all">{{ t('notifications.urlLabel') }}
-          <input v-model="url" required type="url" class="inp" :placeholder="urlPlaceholder">
-          <span class="csf-hint">{{ urlHint }}</span>
+          <input v-model="url" :required="!editing" type="url" class="inp" name="url" :placeholder="editing ? editing.url : urlPlaceholder">
+          <span class="csf-hint">{{ editing ? t('notifications.urlKeep') : urlHint }}</span>
         </label>
         <label v-else class="control-field span-all">{{ t('notifications.recipientsLabel') }}
           <input v-model="recipients" required class="inp" placeholder="oncall@example.com, ops@example.com">
@@ -431,8 +501,9 @@ async function copySecret(secret: string) {
 
         <div class="pnl-form-acts span-all">
           <span v-if="createError" role="alert">{{ createError }}</span>
-          <UiButton size="sm" @click="showCreate = false; resetForm()">{{ t('common.cancel') }}</UiButton>
-          <UiButton variant="primary" size="sm" type="submit" :disabled="createAction.pending.value || !!catalogError || (catalogPending && !catalog)">{{ t('notifications.createChannel') }}</UiButton>
+          <UiButton size="sm" @click="closeForm">{{ t('common.cancel') }}</UiButton>
+          <UiButton v-if="editing" variant="primary" size="sm" type="submit" data-test="notification-save" :disabled="!!catalogError || (catalogPending && !catalog) || channelBusy(editing)" :loading="editAction.pending.value">{{ t('notifications.saveChannel') }}</UiButton>
+          <UiButton v-else variant="primary" size="sm" type="submit" :disabled="createAction.pending.value || !!catalogError || (catalogPending && !catalog)">{{ t('notifications.createChannel') }}</UiButton>
         </div>
       </form>
     </section>
@@ -444,7 +515,7 @@ async function copySecret(secret: string) {
         </thead>
         <tbody v-if="(pending && !data) || error || channels.length === 0">
           <UiSkeletonRows v-if="pending && !data" :cols="5" />
-          <tr v-else-if="error"><td colspan="5" style="padding: 18px; color: var(--err)">{{ error.message }}<UiButton size="sm" style="margin-left: 10px" @click="refresh()">{{ t('common.retry') }}</UiButton></td></tr>
+          <tr v-else-if="error"><td colspan="5" style="padding: 18px; color: var(--err)"><div role="alert" data-test="notification-channels-error">{{ error.message }}<UiButton size="sm" style="margin-left: 10px" @click="refresh()">{{ t('common.retry') }}</UiButton></div></td></tr>
           <tr v-else-if="channels.length === 0">
             <td colspan="5" class="muted" style="padding: 18px">{{ t('notifications.empty') }}</td>
           </tr>
@@ -477,12 +548,13 @@ async function copySecret(secret: string) {
                 <span v-else class="muted">—</span>
               </td>
               <td><div class="tbl-acts">
-                <UiButton size="sm" :disabled="channelBusy(channel) || testAction.pending.value" :loading="channelBusy(channel) && testAction.pending.value" @click="sendTest(channel)">{{ t('notifications.sendTest') }}</UiButton>
-                <UiButton size="sm" :disabled="channelBusy(channel) || deliveriesAction.pending.value" :loading="channelBusy(channel) && deliveriesAction.pending.value" @click="showDeliveries(channel)">{{ t('notifications.history') }}</UiButton>
-                <UiButton size="sm" :disabled="channelBusy(channel) || toggleAction.pending.value" :loading="channelBusy(channel) && toggleAction.pending.value" @click="toggle(channel)">{{ channel.enabled ? t('common.disable') : t('common.enable') }}</UiButton>
-                <UiButton v-if="channel.kind === 'webhook'" size="sm" :disabled="channelBusy(channel) || revealAction.pending.value" :loading="channelBusy(channel) && revealAction.pending.value" @click="revealSecret(channel)">{{ t('notifications.revealSecret') }}</UiButton>
-                <UiButton v-if="channel.kind === 'webhook'" size="sm" :disabled="channelBusy(channel) || rotateAction.pending.value" :loading="channelBusy(channel) && rotateAction.pending.value" @click="requestRotate(channel)">{{ t('notifications.rotateSecret') }}</UiButton>
-                <UiButton size="sm" class="danger" :disabled="channelBusy(channel) || removeAction.pending.value" :loading="channelBusy(channel) && removeAction.pending.value" @click="requestRemove(channel)">{{ t('common.delete') }}</UiButton>
+                <UiButton size="sm" :disabled="channelBusy(channel) || testAction.pending.value" :loading="channelBusy(channel) && testAction.pending.value" @click="sendTest(channel)" :aria-label="t('notifications.aria.test', { name: channel.name })">{{ t('notifications.sendTest') }}</UiButton>
+                <UiButton size="sm" :disabled="channelBusy(channel) || deliveriesAction.pending.value" :loading="channelBusy(channel) && deliveriesAction.pending.value" @click="showDeliveries(channel)" :aria-label="t('notifications.aria.history', { name: channel.name })" :aria-expanded="openDeliveries === channel.id">{{ t('notifications.history') }}</UiButton>
+                <UiButton size="sm" :disabled="channelBusy(channel) || toggleAction.pending.value" :loading="channelBusy(channel) && toggleAction.pending.value" @click="toggle(channel)" :aria-label="channel.enabled ? t('notifications.aria.disable', { name: channel.name }) : t('notifications.aria.enable', { name: channel.name })">{{ channel.enabled ? t('common.disable') : t('common.enable') }}</UiButton>
+                <UiButton v-if="channel.kind === 'webhook'" size="sm" :disabled="channelBusy(channel) || revealAction.pending.value" :loading="channelBusy(channel) && revealAction.pending.value" @click="revealSecret(channel)" :aria-label="t('notifications.aria.reveal', { name: channel.name })">{{ t('notifications.revealSecret') }}</UiButton>
+                <UiButton v-if="channel.kind === 'webhook'" size="sm" :disabled="channelBusy(channel) || rotateAction.pending.value" :loading="channelBusy(channel) && rotateAction.pending.value" @click="requestRotate(channel)" :aria-label="t('notifications.aria.rotate', { name: channel.name })">{{ t('notifications.rotateSecret') }}</UiButton>
+                <UiButton size="sm" data-test="notification-edit" :disabled="channelBusy(channel) || editAction.pending.value" :aria-label="t('notifications.aria.edit', { name: channel.name })" @click="startEdit(channel)">{{ t('common.edit') }}</UiButton>
+                <UiButton size="sm" class="danger" :aria-label="t('notifications.aria.delete', { name: channel.name })" :disabled="channelBusy(channel) || removeAction.pending.value" :loading="channelBusy(channel) && removeAction.pending.value" @click="requestRemove(channel)">{{ t('common.delete') }}</UiButton>
               </div></td>
             </tr>
             <tr v-if="openDeliveries === channel.id" class="tbl-sub">

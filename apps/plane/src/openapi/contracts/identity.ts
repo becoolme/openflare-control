@@ -626,9 +626,9 @@ export const identityContracts: Record<string, OperationContract> = {
   'GET /api/v1/setup': {
     summary: 'Whether first-run setup is open',
     description:
-      'Unauthenticated. `required` is true while a setup token (OF_SETUP_TOKEN) is configured, no console password (CONSOLE_AUTH_PASSWORD) is, setup has never completed and no owner or admin has a password. The console sends every page to `/setup` while it is.',
+      'Unauthenticated. `required` is true while a setup token (OF_SETUP_TOKEN) is configured, no console password (CONSOLE_AUTH_PASSWORD) is, setup has never completed and no owner or admin has a password. The console sends every page to `/setup` while it is. `emailDelivery` is true when SMTP and CONSOLE_PUBLIC_ORIGIN are configured, so `POST /api/v1/auth/password-reset` can email a link; without it a user asks an owner or admin for one.',
     public: true,
-    response: z.looseObject({ required: z.boolean() }),
+    response: z.looseObject({ required: z.boolean(), emailDelivery: z.boolean() }),
   },
   'POST /api/v1/setup/verify': {
     summary: 'Check a first-run setup token',

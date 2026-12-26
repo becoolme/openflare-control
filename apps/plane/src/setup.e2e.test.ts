@@ -108,7 +108,7 @@ maybe('first-run setup e2e', () => {
       const { call } = await install(options)
       const status = await call('GET', '/api/v1/setup')
       expect(status.status).toBe(200)
-      expect(status.body.data).toEqual({ required: false })
+      expect(status.body.data).toEqual({ required: false, emailDelivery: false })
       const verify = await call('POST', '/api/v1/setup/verify', { token: SETUP_TOKEN })
       expect(verify.status).toBe(404)
       expect(verify.body.error.code).toBe('OF_SETUP_CLOSED')
@@ -144,7 +144,10 @@ maybe('first-run setup e2e', () => {
 
   it('sets up the owner and the first team, then closes for good', async () => {
     const { pool, call } = await install({ setupToken: SETUP_TOKEN })
-    expect((await call('GET', '/api/v1/setup')).body.data).toEqual({ required: true })
+    expect((await call('GET', '/api/v1/setup')).body.data).toEqual({
+      required: true,
+      emailDelivery: false,
+    })
     // The owner cannot sign in before setup: it has no password.
     expect(
       (await call('POST', '/api/v1/auth/sign-in', { login: 'admin', password: PASSWORD })).status
@@ -164,7 +167,10 @@ maybe('first-run setup e2e', () => {
     })
     expect(done.body.data.team).toMatchObject({ teamId: 'acme', name: 'Acme' })
 
-    expect((await call('GET', '/api/v1/setup')).body.data).toEqual({ required: false })
+    expect((await call('GET', '/api/v1/setup')).body.data).toEqual({
+      required: false,
+      emailDelivery: false,
+    })
     for (const [path, body] of [
       ['/api/v1/setup/verify', { token: SETUP_TOKEN }],
       ['/api/v1/setup/complete', complete()],
@@ -277,7 +283,10 @@ maybe('first-run setup e2e', () => {
   it('does not open setup once an owner or admin has a password', async () => {
     const { pool, call } = await install({ setupToken: SETUP_TOKEN })
     await pool.query(`update plane_users set password_hash='x' where login='admin'`)
-    expect((await call('GET', '/api/v1/setup')).body.data).toEqual({ required: false })
+    expect((await call('GET', '/api/v1/setup')).body.data).toEqual({
+      required: false,
+      emailDelivery: false,
+    })
     expect((await call('POST', '/api/v1/setup/verify', { token: SETUP_TOKEN })).status).toBe(404)
   })
 })
