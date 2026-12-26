@@ -403,34 +403,39 @@ maybe('console extension pages e2e', () => {
     expect((await call('GET', '/api/v1/extensions/nav', extensionAuth())).status).toBe(403)
   })
 
-  it.each([199, 200] as const)(
-    'keeps a live extension visible behind %i explicitly offline and stale rows',
-    async (offlineCount) => {
-      const fillerPrefix = `0off-${suffix}-${offlineCount}-`
+  it.each([
+    [199, 'explicit-offline'],
+    [200, 'explicit-offline'],
+    [199, 'stale'],
+    [200, 'stale'],
+  ] as const)(
+    'keeps a live extension visible behind %i %s rows',
+    async (offlineCount, offlineKind) => {
+      const fillerPrefix = `0off-${suffix}-${offlineKind}-${offlineCount}-`
       const fillerIds = Array.from(
         { length: offlineCount },
         (_, index) => `${fillerPrefix}${String(index + 1).padStart(3, '0')}`
       )
-      const liveId = `1live-${suffix}-${offlineCount}`
+      const liveId = `1live-${suffix}-${offlineKind}-${offlineCount}`
       const liveAuth = await provision(liveId)
-      expect(
-        (
-          await register(liveId, liveAuth, {
-            baseUrl: 'http://127.0.0.1:9/ext/navigation-cap',
-          })
-        ).status
-      ).toBe(200)
-      await heartbeat(liveAuth)
-      await pool.query(
-        `insert into plane_extensions
-           (id, display_name, version, extension_api_version, manifest, status, last_seen_at)
-         select id, 'Offline filler', '1.0.0', 1, '{"features":[],"navItems":[]}'::jsonb,
-           case when ordinality % 2 = 0 then 'offline' else 'healthy' end,
-           case when ordinality % 2 = 0 then now() else now() - interval '10 minutes' end
-         from unnest($1::text[]) with ordinality as fillers(id, ordinality)`,
-        [fillerIds]
-      )
       try {
+        expect(
+          (
+            await register(liveId, liveAuth, {
+              baseUrl: 'http://127.0.0.1:9/ext/navigation-cap',
+            })
+          ).status
+        ).toBe(200)
+        await heartbeat(liveAuth)
+        await pool.query(
+          `insert into plane_extensions
+             (id, display_name, version, extension_api_version, manifest, status, last_seen_at)
+           select id, 'Offline filler', '1.0.0', 1, '{"features":[],"navItems":[]}'::jsonb,
+             case when $2 = 'explicit-offline' then 'offline' else 'healthy' end,
+             case when $2 = 'explicit-offline' then now() else now() - interval '10 minutes' end
+           from unnest($1::text[]) as fillers(id)`,
+          [fillerIds, offlineKind]
+        )
         const memberSession = await signIn(member, memberCredential)
         const nav = await call('GET', '/api/v1/extensions/nav', session(memberSession))
         expect(nav.status, nav.text).toBe(200)
