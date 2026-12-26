@@ -129,3 +129,217 @@ describe('dialog dismissal while a mutation is in flight', () => {
     wrapper.unmount()
   })
 })
+
+const kvComponents = {
+  UiBadge: Badge,
+  UiBanner: Banner,
+  UiButton: Button,
+  UiIcon: Icon,
+  UiNum: Num,
+  UiSelect: { template: '<select><slot /></select>' },
+  UiIconButton: IconButton,
+  UiSkeleton: Skeleton,
+  UiDialog: Dialog,
+}
+
+function mountKv() {
+  return mount(KvPage, {
+    global: { components: kvComponents, stubs: { teleport: true } },
+  })
+}
+
+const kvButton = (wrapper: ReturnType<typeof mount>, text: string) =>
+  wrapper.findAll('button').find((b) => b.text() === text)
+
+const bulkDeleteOps = () =>
+  api.mock.calls.filter(
+    ([, o]) => (o as { body?: { kind?: string } } | undefined)?.body?.kind === 'KV_BULK_DELETE'
+  )
+
+async function selectBulkFile(
+  wrapper: ReturnType<typeof mount>,
+  file: { name: string; text: () => Promise<string> }
+) {
+  const input = wrapper.get('input[type="file"]')
+  Object.defineProperty(input.element, 'files', { value: [file], configurable: true })
+  await input.trigger('change')
+}
+
+describe('KV bulk delete replacement file reads', () => {
+  beforeEach(() => {
+    vi.stubGlobal('waitForOp', async (_cell: string, opId: string) =>
+      opId === 'KV_LIST'
+        ? { status: 'DONE', result: { keys: [], complete: true } }
+        : { status: 'DONE', result: { deleted: 1 } }
+    )
+    api.mockImplementation(
+      async (path: string, options: { method?: string; body?: { kind?: string } } = {}) => {
+        if (path.endsWith('/kv/namespaces'))
+          return {
+            namespaces: [{ namespaceId: 'ns1', title: 'ns1', createdAt: '2026-01-01T00:00:00Z' }],
+          }
+        if (options.method === 'POST') return { opId: options.body?.kind ?? 'op' }
+        return {}
+      }
+    )
+  })
+
+  async function openBulkDelete(wrapper: ReturnType<typeof mount>) {
+    await kvButton(wrapper, 'Bulk delete')!.trigger('click')
+    await flushPromises()
+  }
+  const bulkForm = (wrapper: ReturnType<typeof mount>) =>
+    wrapper.findAll('form').find((f) => f.text().includes('Keys to delete (JSON)'))!
+
+  it('holds preview and submit while a replacement file is read, then requires a fresh preview for the new keys', async () => {
+    let resolveReplacement: (text: string) => void = () => {}
+    const replacement = new Promise<string>((resolve) => {
+      resolveReplacement = resolve
+    })
+    const wrapper = mountKv()
+    await flushPromises()
+    await openBulkDelete(wrapper)
+    await wrapper.get('textarea').setValue('["old"]')
+    await bulkForm(wrapper).trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Delete 1 key?')
+    expect(bulkDeleteOps()).toHaveLength(0)
+
+    await selectBulkFile(wrapper, { name: 'new.json', text: () => replacement })
+    await flushPromises()
+    // The old confirmation is disarmed and the form cannot preview or submit
+    // until the replacement read settles.
+    expect(wrapper.text()).not.toContain('Delete 1 key?')
+    expect(wrapper.get('textarea').attributes('disabled')).toBeDefined()
+    expect(kvButton(wrapper, 'Delete keys')!.attributes('disabled')).toBeDefined()
+    await bulkForm(wrapper).trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('Delete 1 key?')
+    expect(bulkDeleteOps()).toHaveLength(0)
+
+    resolveReplacement('["new"]')
+    await flushPromises()
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('["new"]')
+    // A programmatic content change must not inherit the old confirmation,
+    // even though both lists have one key.
+    expect(wrapper.text()).not.toContain('Delete 1 key?')
+    expect(kvButton(wrapper, 'Confirm delete')).toBeUndefined()
+    expect(kvButton(wrapper, 'Delete keys')!.attributes('disabled')).toBeUndefined()
+    expect(bulkDeleteOps()).toHaveLength(0)
+
+    await bulkForm(wrapper).trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Delete 1 key?')
+    expect(bulkDeleteOps()).toHaveLength(0)
+    const confirmDelete = kvButton(wrapper, 'Confirm delete')!
+    expect(confirmDelete.attributes('disabled')).toBeUndefined()
+    await bulkForm(wrapper).trigger('submit')
+    await flushPromises()
+    expect(bulkDeleteOps()).toHaveLength(1)
+    expect(
+      (bulkDeleteOps()[0]![1] as { body: { payload: { keys: string[] } } }).body.payload.keys
+    ).toEqual(['new'])
+    wrapper.unmount()
+  })
+
+  it('clears an armed confirmation when the replacement file fails to read', async () => {
+    const wrapper = mountKv()
+    await flushPromises()
+    await openBulkDelete(wrapper)
+    await wrapper.get('textarea').setValue('["old"]')
+    await bulkForm(wrapper).trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Delete 1 key?')
+
+    await selectBulkFile(wrapper, {
+      name: 'broken.json',
+      text: () => Promise.reject(new Error('read failed')),
+    })
+    await flushPromises()
+    expect(wrapper.text()).toContain('Could not read the selected file.')
+    expect(wrapper.text()).not.toContain('Delete 1 key?')
+    expect(kvButton(wrapper, 'Confirm delete')).toBeUndefined()
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('["old"]')
+    expect(bulkDeleteOps()).toHaveLength(0)
+    // The old text is still shown, but it needs a new preview before confirming.
+    await bulkForm(wrapper).trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Delete 1 key?')
+    expect(bulkDeleteOps()).toHaveLength(0)
+    wrapper.unmount()
+  })
+
+  it('ignores late successful and failed reads after a newer selection', async () => {
+    let resolveSlow: (text: string) => void = () => {}
+    let rejectSlow: (error: Error) => void = () => {}
+    const slowSuccess = new Promise<string>((resolve) => {
+      resolveSlow = resolve
+    })
+    const slowFailure = new Promise<string>((_resolve, reject) => {
+      rejectSlow = reject
+    })
+    const wrapper = mountKv()
+    await flushPromises()
+    await openBulkDelete(wrapper)
+    await selectBulkFile(wrapper, { name: 'stale-ok.json', text: () => slowSuccess })
+    await selectBulkFile(wrapper, { name: 'stale-err.json', text: () => slowFailure })
+    await selectBulkFile(wrapper, {
+      name: 'final.json',
+      text: () => Promise.resolve('["final"]'),
+    })
+    await flushPromises()
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('["final"]')
+
+    resolveSlow('["stale"]')
+    rejectSlow(new Error('late read failed'))
+    await flushPromises()
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('["final"]')
+    expect(wrapper.text()).not.toContain('Could not read the selected file.')
+    expect(wrapper.text()).not.toContain('Delete 1 key?')
+    expect(kvButton(wrapper, 'Confirm delete')).toBeUndefined()
+    expect(bulkDeleteOps()).toHaveLength(0)
+    wrapper.unmount()
+  })
+
+  it('ignores a late read after the dialog is closed and reopened', async () => {
+    let resolveRead: (text: string) => void = () => {}
+    const read = new Promise<string>((resolve) => {
+      resolveRead = resolve
+    })
+    const wrapper = mountKv()
+    await flushPromises()
+    await openBulkDelete(wrapper)
+    await selectBulkFile(wrapper, { name: 'late.json', text: () => read })
+    await kvButton(wrapper, 'Cancel')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('textarea').exists()).toBe(false)
+    await openBulkDelete(wrapper)
+    resolveRead('["late"]')
+    await flushPromises()
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('')
+    expect(bulkDeleteOps()).toHaveLength(0)
+    wrapper.unmount()
+  })
+
+  it('ignores a late read after switching cell scope', async () => {
+    const activeCell = ref('cell-1')
+    vi.stubGlobal('useCellSelection', () => ({ activeCell }))
+    let resolveRead: (text: string) => void = () => {}
+    const read = new Promise<string>((resolve) => {
+      resolveRead = resolve
+    })
+    const wrapper = mountKv()
+    await flushPromises()
+    await openBulkDelete(wrapper)
+    await selectBulkFile(wrapper, { name: 'late.json', text: () => read })
+    activeCell.value = 'cell-2'
+    await flushPromises()
+    expect(wrapper.find('textarea').exists()).toBe(false)
+    await openBulkDelete(wrapper)
+    resolveRead('["late"]')
+    await flushPromises()
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('')
+    expect(bulkDeleteOps()).toHaveLength(0)
+    wrapper.unmount()
+  })
+})

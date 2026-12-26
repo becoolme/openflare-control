@@ -5335,6 +5335,7 @@ export const zhTW: Record<ConsoleMessageKey, string> = {
   'kvDetail.error.bulkBase64': '此處不支援 Base64 編碼條目；請使用 UTF-8 文字值。',
   'kvDetail.error.bulkKeyNames':
     '要刪除的鍵必須是有效的 KV 鍵名：非空字串，最長 512 位元組，且不能為「.」或「..」。',
+  'kvDetail.error.bulkFileRead': '無法讀取所選檔案。',
   'kvDetail.keyWritten': '鍵 {key} 已寫入',
   'kvDetail.keyDeleted': '鍵 {key} 已刪除',
 

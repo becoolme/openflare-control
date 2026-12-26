@@ -5354,6 +5354,7 @@ export const zhCN: Record<ConsoleMessageKey, string> = {
   'kvDetail.error.bulkBase64': '此处不支持 Base64 编码条目；请使用 UTF-8 文本值。',
   'kvDetail.error.bulkKeyNames':
     '要删除的键必须是有效的 KV 键名：非空字符串，最长 512 字节，且不能为“.”或“..”。',
+  'kvDetail.error.bulkFileRead': '无法读取所选文件。',
   'kvDetail.keyWritten': '键 {key} 已写入',
   'kvDetail.keyDeleted': '键 {key} 已删除',
 
