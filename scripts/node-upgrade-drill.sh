@@ -375,8 +375,15 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ${OPENFLARE_NODE_ROOT}:/node
+    # A trivial passing check instead of `disable: true`: older Compose
+    # releases (the CI runner's) reject `up --wait` for a container whose
+    # image healthcheck was disabled ("has no healthcheck configured").
     healthcheck:
-      disable: true
+      test: ['CMD', 'node', '-e', '']
+      interval: 1s
+      timeout: 2s
+      retries: 20
+      start_period: 1s
 EOF_COMPOSE
 }
 
