@@ -741,6 +741,7 @@ export async function performNodeUpgrade({
   let probeImage
   let targetImageIds
   let rollbackImageIds
+  let rollbackUnavailable = false
   try {
     assertReleaseVersion(version)
     const sigstoreConfig = sigstore ?? sigstoreConfigFromEnv(env)
@@ -768,6 +769,7 @@ export async function performNodeUpgrade({
       composeMutated = snapshot.composeText !== composeText
       rollbackImageIds = snapshotImageIds(snapshot.imageIds)
       if (!rollbackImageIds) {
+        rollbackUnavailable = true
         throw new Error(
           'interrupted upgrade snapshot is missing the recorded previous-release image identities; refusing to mutate the node again'
         )
@@ -927,7 +929,7 @@ export async function performNodeUpgrade({
       error instanceof NodeUpgradeFailed
         ? error
         : new NodeUpgradeFailed(failedStep, messageOf(error), { cause: error })
-    if (!mutated) throw wrapped
+    if (!mutated || rollbackUnavailable) throw wrapped
 
     // Roll back the env pin and recreate the previous release. Previous
     // images stay local, so the daemon selects the old release by tag after

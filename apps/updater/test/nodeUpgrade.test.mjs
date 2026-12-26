@@ -6,7 +6,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   NODE_REQUIRED_IMAGES,
-  NODE_UPGRADE_SERVICES,
   NodeUpgradeFailed,
   detectNodeVersion,
   nodeComposeArgs,
@@ -304,7 +303,7 @@ test('happy path pulls every node image first, recreates in order, and waits for
     const ups = calls.filter((call) => call.args[0] === 'compose' && call.args.includes('up'))
     assert.deepEqual(
       ups.map((call) => call.args.at(-1)),
-      [...NODE_UPGRADE_SERVICES]
+      ['of-sql', 'of-host', 'of-provider', 'cell-controller']
     )
     const hostUpIndex = calls.findIndex(
       (call) =>
@@ -621,7 +620,7 @@ test('failure while recreating of-host rolls back the env pin and previous relea
     const ups = calls.filter((call) => call.args[0] === 'compose' && call.args.includes('up'))
     assert.deepEqual(
       ups.map((call) => call.args.at(-1)),
-      ['of-sql', 'of-host', ...NODE_UPGRADE_SERVICES]
+      ['of-sql', 'of-host', 'of-sql', 'of-host', 'of-provider', 'cell-controller']
     )
     // Rollback recreates go through the same pinned project as the rollout.
     for (const up of ups) {
@@ -926,6 +925,54 @@ test('a redelivered upgrade after a crash rolls back to the release before the f
     assert.ok(composeCalls.length > 0)
     for (const call of composeCalls)
       assert.deepEqual(call.args.slice(0, 3), ['compose', '-p', PROJECT])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('an interrupted snapshot without rollback image identities refuses further mutation', async () => {
+  const { root, envFile, originalEnv } = await makeNodeRoot()
+  const snapshotFile = join(root, 'rollback.json')
+  const interruptedEnv = originalEnv.replace(
+    `OPENFLARE_IMAGE_TAG=${PREVIOUS}`,
+    `OPENFLARE_IMAGE_TAG=${TARGET}`
+  )
+  const composeText = await readFile(join(root, 'docker-compose.yml'), 'utf8')
+  const { calls, execTextImpl } = makeExec()
+  try {
+    await writeFile(envFile, interruptedEnv, { mode: 0o600 })
+    await writeFile(
+      snapshotFile,
+      `${JSON.stringify({
+        version: TARGET,
+        previousVersion: PREVIOUS,
+        envText: originalEnv,
+        composeText,
+      })}\n`,
+      { mode: 0o600 }
+    )
+    await assert.rejects(
+      performNodeUpgrade({
+        version: TARGET,
+        nodeRoot: root,
+        env: NODE_ENV,
+        snapshotFile,
+        sigstore: { allowUnsignedReleaseAssets: true },
+        fetchImpl: makeFetch(),
+        execTextImpl,
+        sleepImpl: async () => {},
+      }),
+      (error) => {
+        assert.ok(error instanceof NodeUpgradeFailed)
+        assert.equal(error.step, 'preflight')
+        assert.equal(error.rolledBack, false)
+        assert.match(error.message, /refusing to mutate the node again/)
+        return true
+      }
+    )
+    assert.equal(calls.filter((call) => call.args[0] === 'pull').length, 0)
+    assert.equal(calls.filter((call) => call.args[0] === 'compose').length, 0)
+    assert.equal(await readFile(envFile, 'utf8'), interruptedEnv)
   } finally {
     await rm(root, { recursive: true, force: true })
   }

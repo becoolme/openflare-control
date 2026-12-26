@@ -107,7 +107,7 @@ const { readFileSync } = require('node:fs')
 process.on('SIGTERM', () => process.exit(0))
 process.on('SIGINT', () => process.exit(0))
 
-const role = process.env.ROLE
+const role = process.env.ROLE || readFileSync('/fixture-role', 'utf8').trim()
 const version = readFileSync('/fixture-version', 'utf8').trim()
 const controllerMode = readFileSync('/fixture-controller-mode', 'utf8').trim()
 
@@ -178,7 +178,7 @@ if ! docker image inspect "$FIXTURE_BASE_IMAGE" >/dev/null 2>&1; then
 fi
 
 say "starting local registry on :${REGISTRY_PORT}"
-docker run -d --name node-upgrade-drill-registry -p "${REGISTRY_PORT}:5000" \
+docker run -d --name node-upgrade-drill-registry -p "127.0.0.1:${REGISTRY_PORT}:5000" \
   registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373 >/dev/null
 for i in $(seq 1 30); do
   curl -sf "http://localhost:${REGISTRY_PORT}/v2/" >/dev/null 2>&1 && break
@@ -205,10 +205,14 @@ for spec in 'v1.0.0 ready' 'v2.0.0 ready' 'v2.0.1 unready' 'v2.0.2 unready-200';
   version=$1
   controller_mode=$2
   for role in host provider sql cell-controller; do
+    fixture_role="of-$role"
+    if [ "$role" = cell-controller ]; then
+      fixture_role=cell-controller
+    fi
     docker build -q \
       -f Dockerfile.fixture \
       --build-arg "VERSION=$version" \
-      --build-arg "ROLE=of-$role" \
+      --build-arg "ROLE=$fixture_role" \
       --build-arg "CONTROLLER_MODE=$controller_mode" \
       -t "${REGISTRY}/openflare-${role}:${version}" \
       . >/dev/null
@@ -477,4 +481,4 @@ echo "false-positive guard ok: tenant 200 never substitutes for the loopback con
 say "NODE UPGRADE DRILL PASSED"
 echo "scenario 1: healthy rollout succeeded through the shared network namespace probe"
 echo "scenario 2: unready target controller rolled back to the verified previous release"
-echo "scenario 3: tenant HTTP 200 with unready controller still failed and rolled back"
+echo "scenario 3: tenant HTTP 200 and a non-ready controller body still failed and rolled back"
