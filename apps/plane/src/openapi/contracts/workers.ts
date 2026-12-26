@@ -198,6 +198,7 @@ export const workersContracts: Record<string, OperationContract> = {
     description:
       'Computes blockers from the active version (every traffic split member) and the optional target cell. ' +
       'Without `target`, returns only target-independent blockers. Target blockers are `TARGET_NOT_ACTIVE`, ' +
+      '`TARGET_VERSION_SKEW` (using the same version-skew placement decision as Worker creation), ' +
       '`TARGET_CAPABILITY_MISSING` (using the same capability requirements as version creation) and `NAME_TAKEN`. ' +
       'Cell-local resource bindings block with codes such as `KV_CELL_LOCAL`, `D1_CELL_LOCAL`, `R2_CELL_LOCAL`, ' +
       '`QUEUE_CELL_LOCAL`, `DO_CELL_LOCAL`, `CONTAINER_CELL_LOCAL`, `VOLUME_CELL_LOCAL`, `SERVICE_CELL_LOCAL`, ' +
@@ -218,7 +219,8 @@ export const workersContracts: Record<string, OperationContract> = {
       'inputs answers 409 `OF_WORKER_MOVE_IDEMPOTENCY_CONFLICT`. During overlap the target runs the Worker with ' +
       'cron triggers suppressed; routing stays on the source until the target acknowledges the publication as ' +
       '`APPLIED`. Cutover then moves placement/routing, republishes target cron triggers, and publishes source ' +
-      'removal. A target rejection or expiry ends `FAILED` without moving routing. The old cell path answers ' +
+      'removal. A target rejection, expiry, or later target version-skew failure ends `FAILED` without moving ' +
+      'routing and publishes a target cleanup revision. The old cell path answers ' +
       '404 after cutover; poll `GET /api/v1/worker-moves/{moveId}`. Requires `workers:write` for the Worker ' +
       'resource scope.',
     body: workerMoveInput,

@@ -27,6 +27,7 @@ import { databaseNow } from './testing/databaseNow.js'
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
 const TOKEN = 'worker-moves-e2e-token-0123456789abcdef'
+const PLANE_VERSION = 'v2.2.0'
 const EDGE_TOKEN = 'worker-moves-edge-token-0123456789abcdef'
 const sha256 = (value: Uint8Array | string) => createHash('sha256').update(value).digest('hex')
 
@@ -72,6 +73,7 @@ maybe('worker moves between cells e2e', () => {
   const cellLostSource = `wm-lost-${suffix}`
   const auth = { authorization: `Bearer ${TOKEN}` }
   const json = { ...auth, 'content-type': 'application/json' }
+  let previousVersion: string | undefined
 
   async function call(
     method: string,
@@ -86,6 +88,13 @@ maybe('worker moves between cells e2e', () => {
     })
     const text = await res.text()
     return { status: res.status, body: text ? JSON.parse(text) : null }
+  }
+
+  async function setTrainVersion(cellId: string, trainVersion: string) {
+    await pool.query(`update plane_cells set capabilities=$2::jsonb where cell_id=$1`, [
+      cellId,
+      JSON.stringify({ ...ALL_CAPS, trainVersion }),
+    ])
   }
 
   async function provisionCell(cellId: string, capabilities: unknown, status = 'ACTIVE') {
@@ -255,6 +264,8 @@ maybe('worker moves between cells e2e', () => {
   }
 
   beforeAll(async () => {
+    previousVersion = process.env.OPENFLARE_VERSION
+    process.env.OPENFLARE_VERSION = PLANE_VERSION
     pool = new Pool({ connectionString: url })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
     signing = resolvePlaneSigningKey('worker-moves-signing-secret-0123456789abcdef')
@@ -282,6 +293,8 @@ maybe('worker moves between cells e2e', () => {
   })
 
   afterAll(async () => {
+    if (previousVersion === undefined) delete process.env.OPENFLARE_VERSION
+    else process.env.OPENFLARE_VERSION = previousVersion
     await pool.end()
   })
 
@@ -390,6 +403,172 @@ maybe('worker moves between cells e2e', () => {
       expect.objectContaining({ code: 'NO_ACTIVE_VERSION' })
     )
     expect(await moveRowCount(noVersion)).toBe(0)
+  })
+
+  it('enforces the cell version gate on creation, transferability, dry run and move admission', async () => {
+    const cellAhead = `wm-ahead-${suffix}`
+    const cellBehind = `wm-behind-${suffix}`
+    const cellWithin = `wm-within-${suffix}`
+    const cellMissingVersion = `wm-noversion-${suffix}`
+    await provisionCell(cellAhead, { ...ALL_CAPS, trainVersion: 'v2.3.0' })
+    await provisionCell(cellBehind, { ...ALL_CAPS, trainVersion: 'v2.0.0' })
+    await provisionCell(cellWithin, { ...ALL_CAPS, trainVersion: 'v2.1.9' })
+    await provisionCell(cellMissingVersion, ALL_CAPS)
+
+    const name = 'version-gate'
+    const workerId = await createWorker(cellA, name)
+    await deployWorker(cellA, name)
+    const workerPath = `/api/v1/cells/${cellA}/teams/${team}/workers/${name}`
+
+    for (const [cellId, pattern] of [
+      [cellAhead, /ahead of the plane/],
+      [cellBehind, /more than one minor version behind/],
+    ] as const) {
+      const created = await call('POST', `/api/v1/cells/${cellId}/workers`, {
+        teamId: team,
+        name: `blocked-${cellId}`,
+      })
+      expect(created.status).toBe(409)
+      expect(created.body.error.code).toBe('OF_CELL_VERSION_SKEW')
+      expect(created.body.error.message).toMatch(pattern)
+
+      const report = await call('GET', `${workerPath}/transferability?target=${cellId}`)
+      expect(report.status).toBe(200)
+      expect(report.body.data.transferable).toBe(false)
+      expect(report.body.data.blockers).toContainEqual(
+        expect.objectContaining({
+          code: 'TARGET_VERSION_SKEW',
+          detail: expect.stringMatching(pattern),
+        })
+      )
+
+      const dryRun = await call('POST', `${workerPath}/move`, {
+        targetCellId: cellId,
+        dryRun: true,
+      })
+      expect(dryRun.status).toBe(409)
+      expect(dryRun.body.error.code).toBe('OF_WORKER_MOVE_BLOCKED')
+      expect(dryRun.body.error.blockers).toContainEqual(
+        expect.objectContaining({ code: 'TARGET_VERSION_SKEW' })
+      )
+
+      const move = await call('POST', `${workerPath}/move`, { targetCellId: cellId })
+      expect(move.status).toBe(409)
+      expect(move.body.error.code).toBe('OF_WORKER_MOVE_BLOCKED')
+      expect(move.body.error.blockers).toContainEqual(
+        expect.objectContaining({ code: 'TARGET_VERSION_SKEW' })
+      )
+      expect(await moveRowCount(workerId)).toBe(0)
+    }
+
+    for (const cellId of [cellWithin, cellMissingVersion]) {
+      const report = await call('GET', `${workerPath}/transferability?target=${cellId}`)
+      expect(report.body.data).toEqual({ transferable: true, blockers: [] })
+      const dryRun = await call('POST', `${workerPath}/move`, {
+        targetCellId: cellId,
+        dryRun: true,
+      })
+      expect(dryRun.status, JSON.stringify(dryRun.body)).toBe(200)
+      expect(dryRun.body.data.report).toEqual({ transferable: true, blockers: [] })
+      const created = await call('POST', `/api/v1/cells/${cellId}/workers`, {
+        teamId: team,
+        name: `allowed-${cellId}`,
+      })
+      expect(created.status, JSON.stringify(created.body)).toBe(201)
+    }
+
+    // Move admission and completion also accept a target inside the window.
+    const admitted = await call('POST', `${workerPath}/move`, { targetCellId: cellWithin })
+    expect(admitted.status, JSON.stringify(admitted.body)).toBe(200)
+    const admittedMoveId = admitted.body.data.moveId as string
+    expect(admitted.body.data.state).toBe('PENDING')
+    const admittedTarget = await latestPublication(cellWithin)
+    expect(admittedTarget.cause).toBe(`WORKER_MOVE_TARGET:${admittedMoveId}`)
+    await ackPublication(cellWithin, admittedTarget, 'APPLIED')
+    const admittedDone = await call('GET', `/api/v1/worker-moves/${admittedMoveId}`)
+    expect(admittedDone.status, JSON.stringify(admittedDone.body)).toBe(200)
+    expect(admittedDone.body.data.state).toBe('DONE')
+    expect(
+      (await pool.query('select cluster_id from plane_workers where id=$1', [workerId])).rows[0]
+        .cluster_id
+    ).toBe(cellWithin)
+  })
+
+  it('fails moves and cleans up target publications when target eligibility changes during a move', async () => {
+    const pendingCell = `wm-pending-skew-${suffix}`
+    const appliedCell = `wm-applied-skew-${suffix}`
+    await provisionCell(pendingCell, { ...ALL_CAPS, trainVersion: 'v2.2.0' })
+    await provisionCell(appliedCell, { ...ALL_CAPS, trainVersion: 'v2.2.0' })
+
+    // Version changes while the move is PENDING and its target publication is
+    // not acknowledged yet: reconciling fails the move and publishes cleanup.
+    const pendingName = 'version-change-pending'
+    const pendingId = await createWorker(cellA, pendingName)
+    const pendingHost = `version-pending-${suffix}.example.test`
+    await addVerifiedHostname(cellA, pendingName, pendingHost)
+    await deployWorker(cellA, pendingName, {
+      crons: [{ scheduleId: 'every-5', expression: '*/5 * * * *' }],
+    })
+    const pendingPath = `/api/v1/cells/${cellA}/teams/${team}/workers/${pendingName}`
+    const pendingStarted = await call('POST', `${pendingPath}/move`, {
+      targetCellId: pendingCell,
+    })
+    expect(pendingStarted.status, JSON.stringify(pendingStarted.body)).toBe(200)
+    const pendingMoveId = pendingStarted.body.data.moveId as string
+    const pendingOverlap = await latestPublication(pendingCell)
+    expect(pendingOverlap.cause).toBe(`WORKER_MOVE_TARGET:${pendingMoveId}`)
+    expect(desiredWorkerFromEnvelope(pendingOverlap.envelope, pendingId)).not.toBeNull()
+
+    await setTrainVersion(pendingCell, 'v2.3.0')
+    const pendingFailed = await call('GET', `/api/v1/worker-moves/${pendingMoveId}`)
+    expect(pendingFailed.status, JSON.stringify(pendingFailed.body)).toBe(200)
+    expect(pendingFailed.body.data.state).toBe('FAILED')
+    expect(pendingFailed.body.data.reason).toContain('TARGET_VERSION_SKEW')
+    expect(
+      (await pool.query('select cluster_id from plane_workers where id=$1', [pendingId])).rows[0]
+        .cluster_id
+    ).toBe(cellA)
+    expect(await routeIndexCell(pendingHost)).toBe(cellA)
+    const pendingCleanup = await latestPublication(pendingCell)
+    expect(pendingCleanup.cause).toBe(`WORKER_MOVE_ABORT:${pendingMoveId}`)
+    expect(desiredWorkerFromEnvelope(pendingCleanup.envelope, pendingId)).toBeNull()
+
+    // Version changes after the target publication was acknowledged and the
+    // move reached TARGET_APPLIED: the final eligibility check fails the move
+    // and reconciles the already-applied publication with a cleanup revision.
+    const appliedName = 'version-change-applied'
+    const appliedId = await createWorker(cellA, appliedName)
+    const appliedHost = `version-applied-${suffix}.example.test`
+    await addVerifiedHostname(cellA, appliedName, appliedHost)
+    await deployWorker(cellA, appliedName)
+    const appliedPath = `/api/v1/cells/${cellA}/teams/${team}/workers/${appliedName}`
+    const appliedStarted = await call('POST', `${appliedPath}/move`, {
+      targetCellId: appliedCell,
+    })
+    expect(appliedStarted.status, JSON.stringify(appliedStarted.body)).toBe(200)
+    const appliedMoveId = appliedStarted.body.data.moveId as string
+    const appliedOverlap = await latestPublication(appliedCell)
+    expect(appliedOverlap.cause).toBe(`WORKER_MOVE_TARGET:${appliedMoveId}`)
+    await ackPublication(appliedCell, appliedOverlap, 'APPLIED')
+    await sweepStuckJobs(pool)
+    expect(
+      (await pool.query('select state from plane_worker_moves where move_id=$1', [appliedMoveId]))
+        .rows[0].state
+    ).toBe('TARGET_APPLIED')
+
+    await setTrainVersion(appliedCell, 'v2.0.0')
+    const appliedFailed = await call('GET', `/api/v1/worker-moves/${appliedMoveId}`)
+    expect(appliedFailed.status, JSON.stringify(appliedFailed.body)).toBe(200)
+    expect(appliedFailed.body.data.state).toBe('FAILED')
+    expect(appliedFailed.body.data.reason).toContain('TARGET_VERSION_SKEW')
+    expect(
+      (await pool.query('select cluster_id from plane_workers where id=$1', [appliedId])).rows[0]
+        .cluster_id
+    ).toBe(cellA)
+    expect(await routeIndexCell(appliedHost)).toBe(cellA)
+    const appliedCleanup = await latestPublication(appliedCell)
+    expect(appliedCleanup.cause).toBe(`WORKER_MOVE_ABORT:${appliedMoveId}`)
+    expect(desiredWorkerFromEnvelope(appliedCleanup.envelope, appliedId)).toBeNull()
   })
 
   it('moves a stateless worker make-before-break with hostname, secrets, vars and crons', async () => {

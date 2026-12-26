@@ -23,8 +23,9 @@ and cron ownership.
 Cell-local state does not move through that API. KV, D1, R2, queues, Durable
 Objects, workflows, containers, volumes, service bindings and the other
 cell-scoped blockers reported by the transferability endpoint still require an
-application-specific migration or the appropriate restore workflow. See
-[Worker moves between cells](management-api.md#worker-moves-between-cells).
+application-specific migration or the appropriate restore workflow. The target
+cell must also pass the same version-skew placement gate as new Worker creation.
+See [Worker moves between cells](management-api.md#worker-moves-between-cells).
 
 For planned maintenance, mark the source cell `DRAINING`, inspect each
 worker's transferability, move the stateless workers one at a time, and only
