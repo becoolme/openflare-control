@@ -66,6 +66,11 @@ const FILES = [
   'volume-restore-ack-prepare-done.json',
   'volume-restore-ack-apply-done.json',
   'volume-restore-ack-failed.json',
+  // CONTAINER_MIGRATION_PREPARE: the plane-facing terminal acks. The
+  // controller<->runner request and result files stay in the runtime
+  // repository because the plane never parses them.
+  'migration-prepare-ack-done.json',
+  'migration-prepare-ack-failed.json',
   // Durable Object pre-deploy snapshots: the op payloads and terminal DONE
   // results the plane mints and parses through the cell-operation channel.
   'do-pre-deploy-list-op-payload.json',
