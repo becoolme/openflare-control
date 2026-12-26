@@ -31,6 +31,7 @@ import { createLogExportInput, patchLogExportInput } from '../../logExport/confi
 import {
   backupSettingsInput,
   volumeBackupHistoryQuery,
+  volumeBackupListQuery,
   volumeBackupPolicyDeleteInput,
   volumeBackupPolicyInput,
   volumeBackupProtectionInput,
@@ -415,7 +416,8 @@ export const platformContracts: Record<string, OperationContract> = {
   'GET /api/v1/backups/volumes': {
     summary: 'List container volumes with backup policy and latest backup',
     description:
-      'Includes deleted volumes that still have archives. `readiness` reports whether age recipients and an enabled S3 destination are configured. The volume list and orphan-archive list are each capped at 2000 rows; `truncated` is true when either cap hid rows.',
+      'Includes deleted volumes that still have archives. `readiness` reports whether age recipients and an enabled S3 destination are configured. The volume list and orphan-archive list are each capped at 2000 rows; `truncated` is true when either cap hid rows. `volumeIds` is a comma-separated exact lookup of at most 200 volumes that is not displaced by the global cap.',
+    query: volumeBackupListQuery,
     response: z.looseObject({
       volumes: z.array(BackupableVolume),
       truncated: z.boolean(),

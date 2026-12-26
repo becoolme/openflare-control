@@ -1278,7 +1278,7 @@ describe('container volumes page', () => {
 
   function mockVolumePage(backups: BackupableVolume[]) {
     api.mockImplementation(async (path: string, opts?: { method?: string }) => {
-      if (path === '/api/v1/backups/volumes') return listing(backups)
+      if (path === '/api/v1/backups/volumes?volumeIds=vol_pg,vol_x') return listing(backups)
       if (path.endsWith('/restore-elsewhere') && opts?.method === 'POST') {
         return { migration: { migrationId: 'cmig_restore' }, recoveryPoint: null, volumes: [] }
       }
@@ -1290,7 +1290,7 @@ describe('container volumes page', () => {
     route.params = { name: 'db' }
     route.query = { team: 'team-1' }
     api.mockImplementation(async (path: string) =>
-      path === '/api/v1/backups/volumes'
+      path === '/api/v1/backups/volumes?volumeIds=vol_pg,vol_x'
         ? listing([volume({ policy, lastBackup: backup() })])
         : {
             volumes: [
@@ -1458,5 +1458,35 @@ describe('container volumes page', () => {
     expect(w.get('[data-restore-recovery-point]').text()).toBe(point)
     expect(w.find('[data-restore-entry-uncertain]').exists()).toBe(true)
     expect(w.get('[data-restore-uncertain-note]').text()).toContain('conservative lower bound')
+  })
+
+  it('batches exact backup lookups for apps with more than 200 volumes', async () => {
+    route.params = { name: 'db' }
+    route.query = { team: 'team-1' }
+    const manyVolumes = Array.from({ length: 201 }, (_, i) => ({
+      volumeId: `vol_${String(i).padStart(3, '0')}`,
+      name: `v${i}`,
+      mountPath: `/v/${i}`,
+      sizeGb: 1,
+      readOnly: false,
+    }))
+    api.mockImplementation(async (path: string) => {
+      if (path.startsWith('/api/v1/backups/volumes?volumeIds=')) return listing([])
+      return { volumes: manyVolumes }
+    })
+    mountIt(VolumesPage)
+    await flushPromises()
+
+    const lookups = api.mock.calls
+      .map(([path]) => String(path))
+      .filter((path) => path.startsWith('/api/v1/backups/volumes?volumeIds='))
+    expect(lookups).toHaveLength(2)
+    expect(lookups[0]).toBe(
+      `/api/v1/backups/volumes?volumeIds=${manyVolumes
+        .slice(0, 200)
+        .map((v) => v.volumeId)
+        .join(',')}`
+    )
+    expect(lookups[1]).toBe('/api/v1/backups/volumes?volumeIds=vol_200')
   })
 })

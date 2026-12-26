@@ -5100,9 +5100,20 @@
       "get": {
         "operationId": "get_backups_volumes",
         "summary": "List container volumes with backup policy and latest backup",
-        "description": "Includes deleted volumes that still have archives. `readiness` reports whether age recipients and an enabled S3 destination are configured. The volume list and orphan-archive list are each capped at 2000 rows; `truncated` is true when either cap hid rows.",
+        "description": "Includes deleted volumes that still have archives. `readiness` reports whether age recipients and an enabled S3 destination are configured. The volume list and orphan-archive list are each capped at 2000 rows; `truncated` is true when either cap hid rows. `volumeIds` is a comma-separated exact lookup of at most 200 volumes that is not displaced by the global cap.",
         "tags": [
           "backups"
+        ],
+        "parameters": [
+          {
+            "name": "volumeIds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^vol_[0-9a-z]{1,64}(?:,vol_[0-9a-z]{1,64}){0,199}$"
+            }
+          }
         ],
         "responses": {
           "200": {

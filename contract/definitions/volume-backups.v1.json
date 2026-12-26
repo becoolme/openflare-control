@@ -199,6 +199,18 @@
       "evidence": "Production strict zod body schema in admin/volumeBackups.ts (registered in the OpenAPI registry); src/volumeBackups.e2e.test.ts covers accepted bodies and 400s for out-of-range/unknown fields."
     },
     {
+      "operation": "backups.volumes.list",
+      "method": "GET",
+      "path": "/api/v1/backups/volumes",
+      "io": "query",
+      "fields": ["volumeIds"],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod query schema in admin/volumeBackups.ts (registered in the OpenAPI registry); src/volumeBackupInventory.e2e.test.ts covers exact lookups beyond the inventory cap, malformed lists and live rows sharing a sort key."
+    },
+    {
       "operation": "backups.volumes.policies.put",
       "method": "PUT",
       "path": "/api/v1/backups/volumes/policies",
