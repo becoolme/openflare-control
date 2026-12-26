@@ -530,6 +530,10 @@ misconfiguration from allowing unbounded growth.
 - Sizes are refreshed at the end of every build and during each eviction pass.
 - Traversal is bounded by time and entry count. If a directory cannot be
   measured, it is treated as eviction-eligible and is never assumed to be small.
+  The observed prefix is only a lower bound. When that state is retained
+  because it is attached, leased or queued, capacity and target use cannot be
+  established from the lower bound, so new cache writes stay disabled until a
+  later complete scan shows headroom or the state is deleted.
 - Directory sizes are necessarily retrospective and cannot see space held only
   through an open unlinked file. While a cache-enabled build runs, the runner
   therefore also samples filesystem free space beneath the state mount. It
@@ -565,8 +569,14 @@ An eviction pass is single-flight per runner:
    least-recently-used order until the target is met.
 7. If the protected set alone exceeds the hard cap, stop admitting new cache
    writes, keep existing attached caches, and report `cache_over_capacity`.
-   Never evict an attached cache to satisfy the cap.
-8. Recompute sizes after deletions and emit eviction counters.
+   Never evict an attached cache to satisfy the cap. Treat an unmeasurable
+   retained state as unknown rather than small: while one remains, capacity is
+   unestablished, the conservative capacity state is over capacity, and new
+   writes stay disabled even when the measured lower bound is below the cap.
+8. Recompute sizes after deletions and emit eviction counters. If deletion of
+   an unmeasurable idle state does not complete, keep it in the retained set
+   and keep writes disabled; a later pass may delete it or measure it
+   completely.
 
 Deletion of one owner state:
 
@@ -613,10 +623,11 @@ released. Protection is per `storageId`, not per owner name.
 - If the cache cannot be written (disk full, quota exceeded), the build fails
   with `BUILD_CACHE_DISK_LIMIT` before producing a partial cache entry. It may
   retry uncached once, subject to the per-build scratch limit.
-- If eviction cannot bring the protected set under the cap, new cache writes
-  are refused but running builds are not killed. The runner reports the
-  condition as a metric and an operator alert; it does not exceed the cap by
-  deleting protected data.
+- If eviction cannot bring the protected set under the cap, or a retained
+  state's size cannot be fully measured, new cache writes are refused but
+  running builds are not killed. The runner reports the condition as a metric
+  and an operator alert; it does not exceed the cap by deleting protected
+  data. Admission resumes only after a pass establishes measured headroom.
 - A runner restart runs a startup sweep: remove temporary eviction directories,
   stale sockets and abandoned work dirs; clear only expired leases; keep valid
   state and metadata. The sweep is best-effort: an entry that cannot be removed
@@ -772,7 +783,8 @@ If progress parsing fails, the build still succeeds but reports
 - Metadata validation rejects a foreign owner, a mismatched storage id, a
   missing scope, a malformed lease and a quarantined state.
 - Eviction planner honours TTL first, then LRU, never selects a protected
-  entry, reaches the target cap, and leaves host paths untouched.
+  entry, reaches the target cap, fails closed while a retained measurement is
+  incomplete, and leaves host paths untouched.
 - Size accounting deduplicates hardlinks and treats unmeasurable directories as
   eviction-eligible.
 - Progress parser counts hits and misses from a raw JSON fixture and returns no
