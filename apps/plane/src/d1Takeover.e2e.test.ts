@@ -717,6 +717,115 @@ maybe('d1 database takeover e2e', () => {
     expect(await publicationCount(target)).toBe(publicationsBefore + 1)
   })
 
+  it('keeps an adopted pending consultation in the retry chain', async () => {
+    const dbId = await createDatabase(lost, 'adopted-consultation-db')
+    await markLost(lost)
+    const started = await startPending(dbId, 'adopted-consultation-key')
+    const takeoverId = started.takeoverId as string
+    const first = await takeoverOp(dbId)
+    const firstPull = await pullOp(target, first.id)
+    const lostJob = await ackOp(target, Number(firstPull.seq), {
+      status: 'FAILED',
+      error:
+        'takeover job lost writer-side (OF_TAKEOVER_UNKNOWN_JOB: unknown takeoverId); retry the op to resume',
+    })
+    expect(lostJob).toMatchObject({ acked: 1, published: 0 })
+
+    // Simulate the crash/inconsistency the adoption branch exists for: a next
+    // consultation op is already pending in the chain, but the durable
+    // takeover row still points at the terminal first op. Adopting it must
+    // advance the attempt count too; otherwise expiry of this undelivered
+    // retry would be misread as proof that the original delivered attempt
+    // never ran.
+    const adoptedId = `d1t-op-adopted-${suffix}`
+    await pool.query(
+      `insert into plane_d1_ops
+         (id, cell_id, database_id, kind, payload, expires_at, team_id, takeover_id)
+       values ($1,$2,$3,'TAKEOVER',$4::jsonb,now()+interval '1 hour',$5,$6)`,
+      [
+        adoptedId,
+        target,
+        dbId,
+        JSON.stringify({ expectedEpoch: 1, writerAddr: WRITER_ADDR }),
+        team,
+        takeoverId,
+      ]
+    )
+    const adopted = await sweepStuckJobs(pool, { workerMoveSigning: signing })
+    expect(adopted.d1Takeovers.errors).toEqual([])
+    let row = await takeoverRow(takeoverId)
+    expect(row).toMatchObject({ state: 'RUNNING', op_id: adoptedId })
+    expect(Number(row.op_attempt)).toBe(2)
+    expect(await takeoverOps(dbId)).toHaveLength(2)
+
+    await pool.query(
+      `update plane_d1_ops set expires_at = now() - interval '1 minute' where id=$1`,
+      [adoptedId]
+    )
+    const retried = await sweepStuckJobs(pool, { workerMoveSigning: signing })
+    expect(retried.d1Takeovers.errors).toEqual([])
+    row = await takeoverRow(takeoverId)
+    expect(row.state).toBe('RUNNING')
+    expect(Number(row.op_attempt)).toBe(3)
+    expect(row.op_id).not.toBe(adoptedId)
+    const ops = await takeoverOps(dbId)
+    expect(ops).toHaveLength(3)
+    expect(ops.map((op: any) => op.status)).toEqual(['FAILED', 'EXPIRED', 'PENDING'])
+
+    await pool.query(
+      `update plane_d1_takeovers set state='FAILED'
+        where takeover_id=$1 and state in ('PENDING','RUNNING')`,
+      [takeoverId]
+    )
+  })
+
+  it('does not invent takeover work for a deleted target cell', async () => {
+    const dbId = await createDatabase(lost, 'deleted-target-db')
+    await markLost(lost)
+    const deletedTarget = `d1t-del-${suffix}`
+    await provisionCell(deletedTarget, {
+      ...ALL_CAPS,
+      d1Store: { fingerprint: STORE_A, writerAddr: 'http://deleted-d1-writer:8082' },
+    })
+    const started = await takeover(lost, dbId, {
+      targetCellId: deletedTarget,
+      callerKey: 'deleted-target-key',
+    })
+    expect(started.status, JSON.stringify(started.body)).toBe(200)
+    const takeoverId = started.body.data.takeoverId as string
+
+    // Cell deletion removes the target row and its per-cell operation ledger.
+    // Reconciliation must wait for a real target incarnation instead of
+    // manufacturing operations for a cell id that a later enrollment could
+    // inherit.
+    await pool.query('delete from plane_d1_ops where cell_id=$1', [deletedTarget])
+    await pool.query('delete from plane_cells where cell_id=$1', [deletedTarget])
+    const before = await pool.query(
+      `select count(*)::int as n from plane_d1_ops
+        where takeover_id=$1 and cell_id=$2 and kind='TAKEOVER'`,
+      [takeoverId, deletedTarget]
+    )
+    const swept = await reconcileActiveD1Takeovers(pool, signing)
+    expect(swept.errors).toEqual([])
+    const after = await pool.query(
+      `select count(*)::int as n from plane_d1_ops
+        where takeover_id=$1 and cell_id=$2 and kind='TAKEOVER'`,
+      [takeoverId, deletedTarget]
+    )
+    expect(after.rows[0].n).toBe(before.rows[0].n)
+    const resurrected = await pool.query('select 1 from plane_cells where cell_id=$1', [
+      deletedTarget,
+    ])
+    expect(resurrected.rowCount).toBe(0)
+    expect((await takeoverRow(takeoverId)).state).toBe('PENDING')
+
+    await pool.query(
+      `update plane_d1_takeovers set state='FAILED'
+        where takeover_id=$1 and state in ('PENDING','RUNNING')`,
+      [takeoverId]
+    )
+  })
+
   it('fails after a fresh consultation proves the chain never promoted', async () => {
     const dbId = await createDatabase(lost, 'chain-unexecuted-db')
     await markLost(lost)

@@ -260,6 +260,15 @@ maybe('retention e2e', () => {
         opsRetentionDays: 30,
         keepPerCell: 20,
       })
+    // Disabled operation retention is the trivially safe configuration, but
+    // pin it explicitly while the takeover is still active: the reconciler
+    // must not depend on a particular retention mode to keep its evidence.
+    const disabledActivePrune = await call('POST', '/api/v1/maintenance/prune', {
+      logRetentionDays: 7,
+      opsRetentionDays: 0,
+      keepPerCell: 20,
+    })
+    expect(disabledActivePrune.status).toBe(200)
     const activePrune = await prune()
     expect(activePrune.status).toBe(200)
     const activeRows = await pool.query(

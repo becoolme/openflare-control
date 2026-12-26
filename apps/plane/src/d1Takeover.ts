@@ -651,7 +651,7 @@ async function issueReconciliationOp(client: PoolClient, row: D1TakeoverRow): Pr
     if (String(pending.id) !== row.opId) {
       await client.query(
         `update plane_d1_takeovers
-            set op_id=$2, updated_at=now()
+            set op_id=$2, op_attempt=op_attempt+1, state='RUNNING', updated_at=now()
           where takeover_id=$1 and state in ('PENDING','RUNNING')`,
         [row.takeoverId, String(pending.id)]
       )
@@ -782,9 +782,11 @@ async function reconcileTakeoverForSweep(
     // Lock rows in the same order as the ack path (cell, op, takeover,
     // database) so a sweep applying a retained DONE cannot deadlock against
     // an acknowledgement transaction while publishing the target cell.
-    await client.query('select 1 from plane_cells where cluster_id=$1 for update', [
-      first.targetCellId,
-    ])
+    const targetLock = await client.query(
+      'select 1 from plane_cells where cluster_id=$1 for update',
+      [first.targetCellId]
+    )
+    if ((targetLock.rowCount ?? 0) === 0) return 'active'
     const { rows: opRows } = await client.query(
       `select id, status, result, error, delivered_at,
               (expires_at is not null and expires_at <= now()) as expired
@@ -816,8 +818,9 @@ export async function reconcileActiveD1Takeovers(
   limit = 500
 ): Promise<D1TakeoverReconcileReport> {
   const { rows } = await pool.query(
-    `select takeover_id from plane_d1_takeovers
+    `select takeover_id from plane_d1_takeovers t
       where state in ('PENDING','RUNNING')
+        and exists(select 1 from plane_cells c where c.cluster_id=t.target_cell_id)
       order by updated_at, takeover_id limit $1`,
     [limit]
   )
