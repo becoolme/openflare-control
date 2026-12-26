@@ -549,6 +549,11 @@
       "stability": "contract"
     },
     {
+      "code": "OF_CELL_DO_FAILOVER_FENCE_ACTIVE",
+      "meaning": "Readmission of a lost cell is temporarily refused because a Durable Object failover fence operation was already delivered to the target cell and could still execute; retry after its expiry and grace window.",
+      "stability": "contract"
+    },
+    {
       "code": "OF_CELL_DRAINING",
       "meaning": "",
       "stability": "undecided",
