@@ -347,6 +347,11 @@ export async function buildPlaneCellView(
       ),
       hostnames,
       crons: r.moving_to_cell === true && String(r.cluster_id) !== clusterId ? [] : version.crons,
+      // Older cells reject the unknown field and refuse the whole snapshot,
+      // so the generation is only rendered for cells that claim it.
+      ...((r.capabilities as OfCellCapabilities | null)?.placementGeneration === true
+        ? { placementGeneration: Number(r.placement_generation ?? 0) }
+        : {}),
       queueConsumers: version.queueConsumers ?? [],
       workflows: workflows.map((w) => ({
         name: String(w.name),

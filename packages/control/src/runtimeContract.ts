@@ -173,6 +173,14 @@ export const OF_PENDING_RUNTIME_CAPABILITIES: readonly OfPendingRuntimeCapabilit
     issue: 'becoolme/openflare#1396',
   },
   {
+    // `WorkerDesired.placementGeneration` exists in the pinned runtime but no
+    // ACK bit advertises it yet (becoolme/openflare#1401). Older cells reject
+    // the unknown field, so until a pin bump reports the bit the plane omits
+    // the generation and Cron lease handover falls back to lease expiry.
+    name: 'placementGeneration',
+    issue: 'becoolme/openflare#1401',
+  },
+  {
     // The opt-in node updater container reports this bit along with
     // trainVersion once its runtime-facing integration lands; the plane
     // already refuses NODE_UPGRADE ops unless the cell reports it.
@@ -193,11 +201,11 @@ export const OF_PENDING_RUNTIME_CAPABILITIES: readonly OfPendingRuntimeCapabilit
 /**
  * Runtime ACK capabilities that are real but not plain booleans in
  * `OF_CELL_CAPABILITY_KEYS`; the control plane reads them through a dedicated
- * accessor instead. `storageDomain` (becoolme/openflare#1383) and
- * `doPlacementStore` join this list once the pinned runtime reports them: the
- * runtime-capability classification test fails on that pin bump until they are
- * added here.
+ * accessor instead. `doPlacementStore` joins this list once the pinned
+ * runtime reports it: the runtime-capability classification test fails on
+ * that pin bump until it is added here.
  */
 export const OF_NON_BOOLEAN_RUNTIME_CAPABILITIES: readonly string[] = [
   'standaloneContainersPublicTcp',
+  'storageDomain',
 ]

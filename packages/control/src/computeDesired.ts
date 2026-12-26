@@ -158,6 +158,9 @@ export interface TenantDesired {
 export interface WorkerDesired {
   readonly workerId: string
   readonly name: string
+  /** Cross-cell placement fencing generation. Omitted at zero so unmoved
+   * workers keep byte-identical snapshots for cells that deny unknown fields. */
+  readonly placementGeneration?: number
   /** Project-environment network the worker joins (omitted for legacy
    * project-less workers and for environments without containers). */
   readonly networkId?: string
@@ -801,6 +804,12 @@ export function buildComputeDesiredPayload(input: {
         }
         if (!validOfWorkerName(worker.name)) throw invalid('worker name')
         if (workerNames.has(worker.name)) throw invalid('duplicate workerName')
+        if (
+          worker.placementGeneration !== undefined &&
+          (!Number.isSafeInteger(worker.placementGeneration) || worker.placementGeneration < 0)
+        ) {
+          throw invalid('placementGeneration')
+        }
 
         if (!validOfIdentifier(worker.versionId)) throw invalid('activeVersion.versionId')
         if (!isLowerHex(worker.artifactDigest)) throw invalid('activeVersion.artifactDigest')
@@ -1113,6 +1122,9 @@ export function buildComputeDesiredPayload(input: {
         workers.push({
           workerId: worker.workerId,
           name: worker.name,
+          ...(worker.placementGeneration
+            ? { placementGeneration: worker.placementGeneration }
+            : {}),
           ...(networkId !== undefined && tenantNetworkIds.has(networkId) ? { networkId } : {}),
           activeVersion: {
             versionId: worker.versionId,

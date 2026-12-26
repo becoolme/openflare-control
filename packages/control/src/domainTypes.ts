@@ -211,6 +211,9 @@ export interface OfCellWorkerView {
   readonly bindings: readonly OfBindingRecord[]
   readonly hostnames: readonly string[]
   readonly crons: readonly OfCronRecord[]
+  /** Cross-cell placement fencing generation. Zero/absent is omitted from
+   * the wire so unmoved workers keep byte-identical snapshots. */
+  readonly placementGeneration?: number
   /** T37b: consumers declared by the serving version (rows from
    * `of_queue_consumers`); absent/empty ⇒ nothing dispatched. */
   readonly queueConsumers?: readonly OfQueueConsumerView[]
