@@ -2050,6 +2050,9 @@ create unique index if not exists plane_d1_takeovers_target_name
 create index if not exists plane_d1_takeovers_state
   on plane_d1_takeovers(state, updated_at)
   where state in ('PENDING','RUNNING');
+create index if not exists plane_d1_takeovers_target_active
+  on plane_d1_takeovers(target_cell_id)
+  where state in ('PENDING','RUNNING');
 
 create table if not exists plane_d1_migrations (
   id text primary key,

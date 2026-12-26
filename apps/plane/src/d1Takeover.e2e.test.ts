@@ -307,7 +307,17 @@ maybe('d1 database takeover e2e', () => {
   })
 
   afterEach(async () => {
-    await pool.query(`update plane_cells set status='ACTIVE' where cell_id=$1`, [lost])
+    await pool.query(`update plane_cells set status='ACTIVE' where cell_id = any($1::text[])`, [
+      [lost, target],
+    ])
+    // Takeovers a test leaves active would reserve the shared target from
+    // draining in later tests; finish them so each test starts unreserved.
+    await pool.query(
+      `update plane_d1_takeovers
+          set state='FAILED', error_code='TEST_CLEANUP', updated_at=now()
+        where target_cell_id=$1 and state in ('PENDING','RUNNING')`,
+      [target]
+    )
   })
 
   afterAll(async () => {
@@ -740,6 +750,60 @@ maybe('d1 database takeover e2e', () => {
     ).toBe(true)
   })
 
+  it('keeps a preserved promotion off a non-ACTIVE target until it is reactivated', async () => {
+    const name = `late-drain-${suffix}`
+    const dbId = await createDatabase(lost, name)
+    await markLost(lost)
+
+    const before = await publicationCount(target)
+    const started = await startPending(dbId, 'late-drain-key')
+    const takeoverId = started.takeoverId as string
+    const op = await takeoverOp(dbId)
+    const pulled = await pullOp(target, op.id)
+
+    const conflictId = conflictDatabaseId(`${suffix}${name}`)
+    await pool.query(
+      `insert into plane_d1_databases (database_id, team_id, cluster_id, name)
+       values ($1,$2,$3,$4)`,
+      [conflictId, team, target, name]
+    )
+    const acked = await ackOp(target, Number(pulled.seq), {
+      status: 'DONE',
+      result: { epoch: 2, lsn: 5 },
+    })
+    expect(acked).toMatchObject({ acked: 1, published: 0 })
+
+    // A pre-upgrade drain leaves the target non-ACTIVE while the promotion is
+    // preserved. Clearing the conflict must not publish on that target.
+    await pool.query(`update plane_cells set status='DRAINING' where cell_id=$1`, [target])
+    await pool.query('update plane_d1_databases set name=$2 where database_id=$1', [
+      conflictId,
+      `cleared-drain-${suffix}`,
+    ])
+    expect((await status(takeoverId)).body.data).toMatchObject({
+      state: 'RUNNING',
+      epoch: 2,
+      lsn: 5,
+    })
+    expect(await databaseRow(dbId)).toMatchObject({ cluster_id: lost, writer_epoch: 1 })
+    expect(await publicationCount(target)).toBe(before)
+
+    // Reactivating the target lets reconciliation complete exactly once.
+    expect((await call('PUT', `/api/v1/cells/${target}/status`, { status: 'ACTIVE' })).status).toBe(
+      200
+    )
+    expect((await status(takeoverId)).body.data).toMatchObject({ state: 'DONE', epoch: 2, lsn: 5 })
+    expect(await databaseRow(dbId)).toMatchObject({
+      cluster_id: target,
+      writer_epoch: 2,
+      writer_addr: WRITER_ADDR,
+      writer_lsn: '5',
+    })
+    expect(await publicationCount(target)).toBe(before + 1)
+    expect((await status(takeoverId)).body.data.state).toBe('DONE')
+    expect(await publicationCount(target)).toBe(before + 1)
+  })
+
   it('reconciles a preserved promotion when a duplicate DONE ack arrives after reconnect', async () => {
     const name = `late-ack-${suffix}`
     const dbId = await createDatabase(lost, name)
@@ -884,6 +948,16 @@ maybe('d1 database takeover e2e', () => {
       writer_lsn: null,
     })
     expect(await publicationCount(target)).toBe(beforePublications)
+
+    // A terminal takeover releases the target reservation for draining.
+    const drained = await call('PUT', `/api/v1/cells/${target}/status`, {
+      status: 'DRAINING',
+    })
+    expect(drained.status, JSON.stringify(drained.body)).toBe(200)
+    const reactivated = await call('PUT', `/api/v1/cells/${target}/status`, {
+      status: 'ACTIVE',
+    })
+    expect(reactivated.status, JSON.stringify(reactivated.body)).toBe(200)
   })
 
   it('fails the takeover when the writer epoch CAS is stale', async () => {
@@ -972,6 +1046,168 @@ maybe('d1 database takeover e2e', () => {
     expect(after.body.data.blockers).not.toContainEqual(
       expect.objectContaining({ code: 'D1_CELL_LOCAL' })
     )
+    const moved = await call('POST', `${workerPath}/move`, { targetCellId: target })
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200)
+    const moveId = moved.body.data.moveId as string
+    const { rows: targetPubs } = await pool.query(
+      `select revision, payload_digest, envelope_digest from plane_publications
+        where cell_id=$1 order by revision desc limit 1`,
+      [target]
+    )
+    await ackPublication(target, targetPubs[0])
+    const move = await call('GET', `/api/v1/worker-moves/${moveId}`)
+    expect(move.status).toBe(200)
+    expect(move.body.data.state).toBe('DONE')
+    const { rows: workerRows } = await pool.query(
+      'select cluster_id from plane_workers where id=$1',
+      [`${team}:${name}`]
+    )
+    expect(workerRows[0].cluster_id).toBe(target)
+  })
+
+  it('reserves the target from draining until the takeover is published and keeps the move recoverable', async () => {
+    const dbId = await createDatabase(lost, 'drain-db')
+    const name = 'd1-drain-bound'
+    await deployD1Worker(lost, name, dbId)
+    const workerPath = `/api/v1/cells/${lost}/teams/${team}/workers/${name}`
+    await markLost(lost)
+    const beforePublications = await publicationCount(target)
+    const started = await startPending(dbId, 'drain-key')
+    const takeoverId = started.takeoverId as string
+    const statusEventCount = async () =>
+      Number(
+        (
+          await pool.query(
+            `select count(*)::int as n from plane_events
+              where kind='cell.status.changed' and resource_id=$1`,
+            [target]
+          )
+        ).rows[0].n
+      )
+    const eventsBefore = await statusEventCount()
+
+    // Before delivery: PENDING reserves the target.
+    const beforeDelivery = await call('PUT', `/api/v1/cells/${target}/status`, {
+      status: 'DRAINING',
+    })
+    expect(beforeDelivery.status).toBe(409)
+    expect(beforeDelivery.body.error).toMatchObject({
+      code: 'OF_CELL_DRAIN_BLOCKED',
+      blockingOperations: [
+        {
+          kind: 'D1_TAKEOVER',
+          takeoverId,
+          databaseId: dbId,
+          sourceCellId: lost,
+          state: 'PENDING',
+        },
+      ],
+    })
+    expect((await call('GET', `/api/v1/cells/${target}`)).body.data.status).toBe('ACTIVE')
+    expect(await publicationCount(target)).toBe(beforePublications)
+    expect(await statusEventCount()).toBe(eventsBefore)
+
+    // After delivery: RUNNING still reserves the target.
+    const op = await takeoverOp(dbId)
+    const pulled = await pullOp(target, op.id)
+    expect((await status(takeoverId)).body.data.state).toBe('RUNNING')
+    const afterDelivery = await call('PUT', `/api/v1/cells/${target}/status`, {
+      status: 'DRAINING',
+    })
+    expect(afterDelivery.status).toBe(409)
+    expect(afterDelivery.body.error).toMatchObject({
+      code: 'OF_CELL_DRAIN_BLOCKED',
+      blockingOperations: [
+        expect.objectContaining({ takeoverId, kind: 'D1_TAKEOVER', state: 'RUNNING' }),
+      ],
+    })
+    expect((await call('GET', `/api/v1/cells/${target}`)).body.data.status).toBe('ACTIVE')
+    expect(await publicationCount(target)).toBe(beforePublications)
+    expect(await statusEventCount()).toBe(eventsBefore)
+
+    // The reservation is scoped to the takeover target: an unrelated cell
+    // can still drain and reactivate while the takeover is active.
+    const otherDrain = await call('PUT', `/api/v1/cells/${live}/status`, { status: 'DRAINING' })
+    expect(otherDrain.status, JSON.stringify(otherDrain.body)).toBe(200)
+    const otherActivate = await call('PUT', `/api/v1/cells/${live}/status`, { status: 'ACTIVE' })
+    expect(otherActivate.status, JSON.stringify(otherActivate.body)).toBe(200)
+
+    // A target left draining by a pre-upgrade overlap refuses DONE without
+    // consuming the op, so the acknowledged promotion stays retryable.
+    await pool.query(`update plane_cells set status='DRAINING' where cell_id=$1`, [target])
+    const refused = await ackOp(target, Number(pulled.seq), {
+      status: 'DONE',
+      result: { epoch: 2, lsn: 5 },
+    })
+    expect(refused).toMatchObject({ acked: 0, malformed: 1, published: 0 })
+    expect((await takeoverOp(dbId)).status).toBe('PENDING')
+    expect(await databaseRow(dbId)).toMatchObject({
+      cluster_id: lost,
+      writer_epoch: 1,
+      writer_addr: null,
+      writer_lsn: null,
+    })
+    expect(await publicationCount(target)).toBe(beforePublications)
+    expect((await status(takeoverId)).body.data.state).toBe('RUNNING')
+    expect((await call('PUT', `/api/v1/cells/${target}/status`, { status: 'ACTIVE' })).status).toBe(
+      200
+    )
+
+    const done = await ackOp(target, Number(pulled.seq), {
+      status: 'DONE',
+      result: { epoch: 2, lsn: 5 },
+    })
+    expect(done).toMatchObject({ acked: 1, published: 1 })
+    expect((await status(takeoverId)).body.data.state).toBe('DONE')
+    expect(await databaseRow(dbId)).toMatchObject({
+      cluster_id: target,
+      writer_epoch: 2,
+      writer_addr: WRITER_ADDR,
+      writer_lsn: '5',
+    })
+    const publishedCount = await publicationCount(target)
+    expect(publishedCount).toBe(beforePublications + 1)
+
+    // After publication the committed promotion survives draining. The
+    // dependent Worker is blocked only by the draining target and recovers
+    // as soon as the target is activated again.
+    const afterPublication = await call('PUT', `/api/v1/cells/${target}/status`, {
+      status: 'DRAINING',
+    })
+    expect(afterPublication.status, JSON.stringify(afterPublication.body)).toBe(200)
+    expect(afterPublication.body.data).toMatchObject({
+      cellId: target,
+      status: 'DRAINING',
+      publicationRevision: null,
+    })
+    expect(await publicationCount(target)).toBe(publishedCount)
+    expect((await status(takeoverId)).body.data).toMatchObject({
+      state: 'DONE',
+      epoch: 2,
+      lsn: 5,
+    })
+    expect(await databaseRow(dbId)).toMatchObject({ cluster_id: target, writer_epoch: 2 })
+
+    const drainingReport = await call('GET', `${workerPath}/transferability?target=${target}`)
+    expect(drainingReport.status).toBe(200)
+    expect(drainingReport.body.data.transferable).toBe(false)
+    expect(drainingReport.body.data.blockers).toContainEqual(
+      expect.objectContaining({ code: 'TARGET_NOT_ACTIVE' })
+    )
+    expect(drainingReport.body.data.blockers).not.toContainEqual(
+      expect.objectContaining({ code: 'D1_CELL_LOCAL' })
+    )
+    const blockedMove = await call('POST', `${workerPath}/move`, { targetCellId: target })
+    expect(blockedMove.status).toBe(409)
+    expect(blockedMove.body.error).toMatchObject({
+      code: 'OF_WORKER_MOVE_BLOCKED',
+      blockers: [expect.objectContaining({ code: 'TARGET_NOT_ACTIVE' })],
+    })
+
+    const reactivated = await call('PUT', `/api/v1/cells/${target}/status`, {
+      status: 'ACTIVE',
+    })
+    expect(reactivated.status, JSON.stringify(reactivated.body)).toBe(200)
     const moved = await call('POST', `${workerPath}/move`, { targetCellId: target })
     expect(moved.status, JSON.stringify(moved.body)).toBe(200)
     const moveId = moved.body.data.moveId as string

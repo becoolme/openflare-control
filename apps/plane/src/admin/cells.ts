@@ -11,6 +11,7 @@ import { collectRenderInputs } from '../renderInputs.js'
 import { auditHint } from '../audit.js'
 import { cellCapabilityMissingError } from '../capabilityMissing.js'
 import { evaluateCellVersionGate, planeReleaseVersion } from '../cellVersionGate.js'
+import { CellDrainBlockedError, activeCellBlockingOperations } from '../d1Takeover.js'
 import { deleteBatched, RETENTION_DELETE_BATCH_SIZE } from '../retentionBatch.js'
 import { validateCellEndpoints } from '../cellEndpoints.js'
 import { cellLiveness } from '../metrics/cellLiveness.js'
@@ -273,6 +274,10 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
       )
       if (!current) return false
       const previousStatus = String(current.status)
+      if (body.status === 'DRAINING' && previousStatus !== 'DRAINING') {
+        const blocking = await activeCellBlockingOperations(db, cell)
+        if (blocking.length > 0) throw new CellDrainBlockedError(cell, blocking)
+      }
       const hadLossDeclaration =
         previousStatus === 'LOST' ||
         current.lost_reason != null ||

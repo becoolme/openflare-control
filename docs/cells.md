@@ -223,7 +223,12 @@ uninstall Docker or erase the node state root on the machine.
    ```
 
    Draining only refuses new worker placement. Existing workers keep
-   publishing and serving.
+   publishing and serving. While an active D1 takeover targets the cell, the
+   drain request is refused with `409 OF_CELL_DRAIN_BLOCKED` and
+   `error.blockingOperations` names the blocking takeover. Drain the cell
+   again after the takeover finishes, fails or expires. Draining after a
+   takeover is `DONE` keeps the committed database and publication on the
+   cell; set the cell `ACTIVE` again before moving dependent workers to it.
 
 2. Evacuate or retire the workloads deliberately. Stateless workers can be
    moved with the [worker move API](management-api.md#worker-moves-between-cells).
