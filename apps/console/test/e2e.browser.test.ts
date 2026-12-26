@@ -1601,6 +1601,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
     expect(cardTop).toBeGreaterThanOrEqual(0)
     expect(cardTop).toBeLessThan(720)
     await waitText(page, '#github', /No installations/i)
+    await card.locator('[data-test="git-installations-advanced"] summary').click()
     await card.getByRole('button', { name: /^add installation$/i }).click()
     await visible(page, '.dlg')
     const dialog = page.locator('.dlg').first()
