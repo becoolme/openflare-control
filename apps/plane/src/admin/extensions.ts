@@ -209,7 +209,7 @@ const mapExtension = (
  * the inventory read is capped and signals truncation. */
 export const EXTENSION_CREDENTIAL_LIST_CAP = 200
 
-/** Console navigation reads at most this many live registered extensions. */
+/** Console navigation derives entries from at most this many live registered extensions. */
 export const EXTENSION_NAV_LIST_CAP = 200
 
 const extensionLockKey = (extensionId: string) => `plane-extension:${extensionId}`

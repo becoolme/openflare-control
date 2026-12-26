@@ -16507,7 +16507,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "description": "Member-readable console navigation for registered extension UIs. Lists only extensions that are not offline and registered a ui.baseUrl, and only nav items whose owning and route-gating features are on; never includes the internal base URL. Explicitly offline and stale rows are excluded before the bounded read. Entries come from at most 200 live registrations in extension-id order, with one further row read only as the truncation probe reported by truncated. Owned by the core extensions feature.",
+          "description": "Member-readable console navigation for registered extension UIs. Lists only extensions that are not offline and registered a ui.baseUrl, and only nav items whose owning and route-gating features are on; never includes the internal base URL. Explicitly offline and stale rows are excluded before the bounded read. Entries come from at most 200 live registrations in extension-id order, with up to one further row read only as the truncation probe reported by truncated. Owned by the core extensions feature.",
           "evidence": [
             "apps/plane/src/consoleExtensionIdentity.e2e.test.ts",
             "apps/console/test/e2e.extensions.test.ts"
@@ -31385,7 +31385,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "description": "Member-readable console navigation for registered extension UIs. Lists only extensions that are not offline and registered a ui.baseUrl, and only nav items whose owning and route-gating features are on; never includes the internal base URL. Explicitly offline and stale rows are excluded before the bounded read. Entries come from at most 200 live registrations in extension-id order, with one further row read only as the truncation probe reported by truncated. Owned by the core extensions feature.",
+      "description": "Member-readable console navigation for registered extension UIs. Lists only extensions that are not offline and registered a ui.baseUrl, and only nav items whose owning and route-gating features are on; never includes the internal base URL. Explicitly offline and stale rows are excluded before the bounded read. Entries come from at most 200 live registrations in extension-id order, with up to one further row read only as the truncation probe reported by truncated. Owned by the core extensions feature.",
       "evidence": [
         "apps/plane/src/consoleExtensionIdentity.e2e.test.ts",
         "apps/console/test/e2e.extensions.test.ts"

@@ -389,7 +389,7 @@ capped(
 capped(
   200,
   'truncated',
-  'Extension navigation derives entries from at most 200 live registrations by ascending extension id and reads one further row as the truncation probe.',
+  'Extension navigation derives entries from at most 200 live registrations by ascending extension id and reads up to one further row as the truncation probe.',
   ['/api/v1/extensions/nav']
 )
 capped(
