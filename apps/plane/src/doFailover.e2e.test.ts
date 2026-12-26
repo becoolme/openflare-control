@@ -427,7 +427,49 @@ maybe('durable object failover e2e', () => {
         }
       )
     ).rejects.toBeInstanceOf(WorkerMoveDoFailoverInactiveError)
+
+    const generation = await pool.query(
+      'select lost_generation from plane_cells where cell_id=$1',
+      [lost]
+    )
+    const staleFailoverId = `dof_stale_${suffix}`
+    await pool.query(
+      `insert into plane_do_failovers
+         (failover_id, worker_id, team_id, worker_name, source_cell_id, target_cell_id,
+          state, source_lost_generation)
+       values ($1,$2,$3,$4,$5,$6,'MOVING',$7)`,
+      [
+        staleFailoverId,
+        workerId,
+        team,
+        'settled-start',
+        lost,
+        target,
+        Number(generation.rows[0].lost_generation) - 1,
+      ]
+    )
+    await expect(
+      startWorkerMove(
+        { pool, signing },
+        {
+          sourceCellId: lost,
+          targetCellId: target,
+          teamId: team,
+          name: 'settled-start',
+          moveId: `wmv_stale_${suffix}`,
+          idempotencyKey: `stale-${suffix}`,
+          actor: { kind: 'system', id: 'test' },
+          doFailoverId: staleFailoverId,
+        }
+      )
+    ).rejects.toBeInstanceOf(WorkerMoveDoFailoverInactiveError)
     expect(await moveCount(workerId)).toBe(0)
+    await pool.query(
+      `update plane_do_failovers
+          set state='FAILED', finished_at=now(), updated_at=now()
+        where failover_id=$1`,
+      [staleFailoverId]
+    )
   })
 
   it('moves the Worker at once and finishes without fences when the target takes over', async () => {

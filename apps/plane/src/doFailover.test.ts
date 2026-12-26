@@ -178,6 +178,35 @@ describe('doFailoverFenceClassesFromPublication', () => {
     }
   })
 
+  it('fails closed for malformed or ambiguous class evidence in the signed publication', () => {
+    const withClasses = (value: unknown) => ({
+      payload: {
+        tenants: [
+          {
+            tenantId: 'team',
+            workers: [{ workerId: 'team:api', durableObjectClasses: value }],
+          },
+        ],
+      },
+    })
+    for (const value of [
+      [{ className: 'Lobby', uniqueKey: 'a'.repeat(63) }],
+      [
+        { className: 'Lobby', uniqueKey: 'a'.repeat(64) },
+        { className: 'Lobby', uniqueKey: 'b'.repeat(64) },
+      ],
+      [
+        { className: 'Lobby', uniqueKey: 'a'.repeat(64) },
+        { className: 'Room', uniqueKey: 'a'.repeat(64) },
+      ],
+    ]) {
+      expect(
+        doFailoverFenceClassesFromPublication({ ...input, envelope: withClasses(value) }),
+        JSON.stringify(value)
+      ).toEqual([])
+    }
+  })
+
   it('fails closed for an unattributed tenant-wide failure when several workers own classes', () => {
     const ambiguous = {
       payload: {

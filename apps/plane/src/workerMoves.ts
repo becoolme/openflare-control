@@ -856,13 +856,18 @@ export async function startWorkerMove(
 
       if (input.doFailoverId != null) {
         const failoverGuard = await client.query(
-          `select state from plane_do_failovers
-            where failover_id=$1 and worker_id=$2 and source_cell_id=$3 and target_cell_id=$4
-            for update`,
+          `select d.state,
+                  (c.status='LOST' and d.source_lost_generation is not null and
+                   c.lost_generation=d.source_lost_generation) as loss_current
+             from plane_do_failovers d
+             join plane_cells c on c.cell_id=d.source_cell_id
+            where d.failover_id=$1 and d.worker_id=$2 and d.source_cell_id=$3 and d.target_cell_id=$4
+            for update of d`,
           [input.doFailoverId, workerId, input.sourceCellId, input.targetCellId]
         )
-        const failoverState = failoverGuard.rows[0]?.state
-        if (failoverGuard.rowCount !== 1 || failoverState !== 'MOVING') {
+        const guard = failoverGuard.rows[0] as
+          { state?: unknown; loss_current?: unknown } | undefined
+        if (!guard || guard.state !== 'MOVING' || guard.loss_current !== true) {
           throw new WorkerMoveDoFailoverInactiveError()
         }
       }

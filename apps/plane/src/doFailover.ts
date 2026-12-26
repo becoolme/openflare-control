@@ -197,18 +197,21 @@ function publicationDoOwners(
       }
       const classes: DoFailoverFenceClassEvidence[] = []
       const seen = new Set<string>()
+      const seenKeys = new Set<string>()
       for (const rawClass of worker.durableObjectClasses) {
         const cls = asRecord(rawClass)
         const className = typeof cls?.className === 'string' ? cls.className : ''
         const uniqueKey = typeof cls?.uniqueKey === 'string' ? cls.uniqueKey : ''
         if (
           !validDoClassName(className) ||
-          !/^[0-9a-f]{1,64}$/.test(uniqueKey) ||
-          seen.has(className)
+          !/^[0-9a-f]{64}$/.test(uniqueKey) ||
+          seen.has(className) ||
+          seenKeys.has(uniqueKey)
         ) {
           return null
         }
         seen.add(className)
+        seenKeys.add(uniqueKey)
         classes.push({ className, uniqueKey })
       }
       if (classes.length > 0) owners.set(workerId, classes)
