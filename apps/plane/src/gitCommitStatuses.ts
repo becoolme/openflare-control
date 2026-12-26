@@ -336,6 +336,7 @@ export async function enqueueGitCommitStatus(
        status = 'pending',
        attempts = 0,
        next_attempt_at = now(),
+       pending_since = now(),
        lease_expires_at = null,
        runner_id = null,
        last_error = null,
@@ -674,7 +675,7 @@ export async function sweepGitCommitStatusOutbox(db: Queryable): Promise<CommitS
             last_error = 'expired: not delivered within ${sqlFragment(COMMIT_STATUS_DELIVERY_DEADLINE_HOURS)}h'
                          || coalesce(' (last error: ' || last_error || ')', '')
       where status = 'pending'
-        and created_at < now() - interval '${sqlFragment(COMMIT_STATUS_DELIVERY_DEADLINE_HOURS)} hours'`
+        and pending_since < now() - interval '${sqlFragment(COMMIT_STATUS_DELIVERY_DEADLINE_HOURS)} hours'`
   )
   const pruned = await db.query(
     `delete from plane_git_commit_statuses

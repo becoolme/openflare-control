@@ -4992,6 +4992,7 @@ create table if not exists plane_git_commit_statuses (
   attempts integer not null default 0 check (attempts >= 0),
   max_attempts integer not null default 8 check (max_attempts between 1 and 100),
   next_attempt_at timestamptz not null default now(),
+  pending_since timestamptz not null default now(),
   lease_expires_at timestamptz,
   runner_id text check (runner_id is null or length(runner_id) <= 128),
   last_error text check (last_error is null or length(last_error) <= 1000),
@@ -5000,6 +5001,20 @@ create table if not exists plane_git_commit_statuses (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+-- The delivery-deadline start was added after rows already existed. An
+-- unattempted pending row's updated_at is still its enqueue/replacement time;
+-- for every other row created_at is the only conservative evidence that does
+-- not grant a fresh 24-hour window at upgrade. Backfill before enforcing the
+-- same shape a fresh install gets.
+alter table plane_git_commit_statuses add column if not exists pending_since timestamptz;
+update plane_git_commit_statuses
+   set pending_since = case
+     when status = 'pending' and attempts = 0 then updated_at
+     else created_at
+   end
+ where pending_since is null;
+alter table plane_git_commit_statuses alter column pending_since set default now();
+alter table plane_git_commit_statuses alter column pending_since set not null;
 create index if not exists plane_git_commit_statuses_due
   on plane_git_commit_statuses (status, next_attempt_at);
 create index if not exists plane_git_commit_statuses_deployment
