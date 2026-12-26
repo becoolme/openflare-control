@@ -257,10 +257,12 @@ describe('pruneTraffic', () => {
         return { rowCount: counts.shift() ?? 0 }
       }),
     } as unknown as Pool
+    const referenceTime = new Date('2026-01-06T00:30:00.000Z')
     const result = await pruneTraffic(pool, 48, 400, {
       batchSize: 5,
       budgetMs: 30_000,
       now: () => 0,
+      referenceTime,
     })
     expect(result).toEqual({
       minuteDeleted: 7,
@@ -271,12 +273,12 @@ describe('pruneTraffic', () => {
     expect(queries).toHaveLength(6)
     for (const q of queries) expect(q.text).toContain('limit $2')
     expect(queries[0]?.text).toContain('(cell_id, hostname, bucket) in')
-    expect(queries[0]?.text).toContain("::date < ((now() at time zone 'UTC')::date - 2")
+    expect(queries[0]?.text).toContain("::date < (($3::timestamptz at time zone 'UTC')::date - 2")
     expect(queries[0]?.text).toContain('plane_traffic_day d')
     expect(queries[0]?.text).toContain('plane_traffic_rollup_dirty dirty')
-    expect(queries[0]?.values).toEqual([48, 5])
+    expect(queries[0]?.values).toEqual([48, 5, referenceTime])
     expect(queries[2]?.text).toContain('delete from plane_traffic_day where')
-    expect(queries[2]?.values).toEqual([400, 5])
+    expect(queries[2]?.values).toEqual([400, 5, referenceTime])
     // The day table needed two batches, so path/country start at index 4.
     expect(queries[3]?.text).toContain('delete from plane_traffic_day where')
     expect(queries[4]?.text).toContain('plane_traffic_path_day')
@@ -295,11 +297,43 @@ describe('pruneTraffic', () => {
       batchSize: 5,
       budgetMs: 25_000,
       now: () => t,
+      referenceTime: new Date('2026-01-06T00:30:00.000Z'),
     })
     expect(result.truncated).toBe(true)
     expect(result.truncatedTables).toContain('plane_traffic_minute')
     expect(result.minuteDeleted).toBe(15)
     expect(result.dayDeleted).toBe(45)
+  })
+
+  it('reads the database clock once when no reference time is injected', async () => {
+    const referenceTime = new Date('2026-01-06T00:30:00.000Z')
+    const queries: Array<{ text: string; values?: unknown[] }> = []
+    const rowCounts = [0, 0, 0, 0]
+    const pool = {
+      query: vi.fn(async (text: string, values?: unknown[]) => {
+        queries.push({ text, values })
+        if (queries.length === 1) return { rows: [{ reference_time: referenceTime }], rowCount: 0 }
+        return { rows: [], rowCount: rowCounts.shift() ?? 0 }
+      }),
+    } as unknown as Pool
+
+    await pruneTraffic(pool, 48, 400, { batchSize: 5, budgetMs: 0 })
+
+    expect(queries[0]?.text).toBe('select now() as reference_time')
+    expect(queries).toHaveLength(5)
+    expect(queries[1]?.values).toEqual([48, 5, referenceTime])
+    expect(queries[2]?.values).toEqual([400, 5, referenceTime])
+    expect(queries[3]?.values).toEqual([400, 5, referenceTime])
+    expect(queries[4]?.values).toEqual([400, 5, referenceTime])
+  })
+
+  it('rejects an invalid injected reference time', async () => {
+    const query = vi.fn(async () => ({ rowCount: 0 }))
+    const pool = { query } as unknown as Pool
+    await expect(
+      pruneTraffic(pool, 48, 400, { referenceTime: new Date(Number.NaN) })
+    ).rejects.toThrow('referenceTime')
+    expect(query).not.toHaveBeenCalled()
   })
 
   it('runs no statements when both windows keep rows forever', async () => {

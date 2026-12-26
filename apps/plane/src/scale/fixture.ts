@@ -1,5 +1,10 @@
 import type { Pool, PoolClient } from 'pg'
 import { type ScaleProfile, validateScaleProfile } from './profile.js'
+import {
+  buildTrafficRetentionProbe,
+  writeTrafficRetentionProbe,
+  type TrafficRetentionProbe,
+} from './trafficRetentionProbe.js'
 
 /**
  * Deterministic bulk fixture for the plane scale suite.
@@ -21,6 +26,7 @@ export interface SeededScale {
   /** A verified worker with at least one hostname. */
   sampleWorkerId: string
   sampleHostname: string
+  trafficProbe: TrafficRetentionProbe
   counts: {
     cells: number
     teams: number
@@ -32,7 +38,6 @@ export interface SeededScale {
     cellOps: number
     auditEvents: number
     trafficRows: number
-    oldTrafficRows: number
     meterBatches: number
     publications: number
     webhookDeliveries: number
@@ -181,6 +186,14 @@ export async function seedScaleFixture(
       ]
     )
 
+    // The volume rows are deliberately clock-relative. The small probe set is
+    // instead classified against fixed reference instants, so the retention
+    // assertions can distinguish eligible rows from rows protected by the UTC
+    // rollup window, a dirty marker or a missing daily aggregate.
+    const trafficProbe = buildTrafficRetentionProbe(prefix, profile)
+    progress('traffic retention probes')
+    await writeTrafficRetentionProbe(client, trafficProbe)
+
     const meterBatches = profile.cells * profile.meterBatchesPerCell
     progress(`meter batches (${meterBatches} batches)`)
     await client.query(
@@ -306,6 +319,7 @@ export async function seedScaleFixture(
       dueCellId,
       sampleWorkerId: `${prefix}-w-000001`,
       sampleHostname: `${prefix}-1.scale.example`,
+      trafficProbe,
       counts,
     }
   } catch (error) {
@@ -352,11 +366,6 @@ async function readSeedCounts(
       'select count(*)::text as n from plane_traffic_minute where cell_id like $1',
       [`${prefix}-%`]
     ),
-    oldTrafficRows: await one(
-      `select count(*)::text as n from plane_traffic_minute
-        where cell_id like $1 and bucket < now() - interval '48 hours'`,
-      [`${prefix}-%`]
-    ),
     meterBatches: await one(
       'select count(*)::text as n from plane_meter_batches where cell_id like $1',
       [`${prefix}-%`]
@@ -387,6 +396,10 @@ export async function resetScaleFixture(pool: Pool, prefix = SCALE_PREFIX): Prom
     await client.query('delete from plane_git_webhook_deliveries where delivery_id like $1', [like])
     await client.query('delete from plane_publications where cell_id like $1', [like])
     await client.query('delete from plane_meter_batches where cell_id like $1', [like])
+    await client.query('delete from plane_traffic_rollup_dirty where cell_id like $1', [like])
+    await client.query('delete from plane_traffic_path_day where cell_id like $1', [like])
+    await client.query('delete from plane_traffic_country_day where cell_id like $1', [like])
+    await client.query('delete from plane_traffic_day where cell_id like $1', [like])
     await client.query('delete from plane_traffic_minute where cell_id like $1', [like])
     await client.query('delete from plane_logs where cell_id like $1', [like])
     await client.query('delete from plane_d1_ops where cell_id like $1', [like])
