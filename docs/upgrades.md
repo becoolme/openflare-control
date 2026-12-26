@@ -79,8 +79,10 @@ entries for all five node images (`openflare-host`, `openflare-provider`,
 `openflare-sql`, `openflare-cell-controller`, `openflare-updater`) and checks
 every pulled image's digest against that evidence. A missing entry, tampered or unsigned evidence,
 or a digest mismatch fails the op before any rollout. It then recreates
-`of-sql`, `of-provider`, `of-host` and `cell-controller` in that order with
-`docker compose up -d --wait --no-deps`, waits for `/readyz/converged`, and
+`of-sql`, `of-host`, `of-provider` and `cell-controller` in that order with
+`docker compose up -d --wait --no-deps`, force-recreating `of-provider` and
+`cell-controller` after the replacement of-host so both rejoin its new network
+namespace, waits for `/readyz/converged`, and
 reports the result through the op ACK (`DONE` with the new `trainVersion`, or
 `FAILED` with the failing step). On any failure after it changed the release
 pin, it restores the previous pin and recreates the previous release, then
