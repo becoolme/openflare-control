@@ -711,27 +711,32 @@ const matchText = (rule: AlertRule) =>
       </header>
       <table class="tbl">
         <thead>
-          <tr><th>{{ t('alerts.col.rule') }}</th><th>{{ t('alerts.scope') }}</th><th>{{ t('alerts.col.condition') }}</th><th>{{ t('alerts.bucket') }}</th><th>{{ t('alerts.col.notifies') }}</th><th>{{ t('common.status') }}</th><th style="text-align: right"></th></tr>
+          <tr><th>{{ t('alerts.col.rule') }}</th><th>{{ t('alerts.scope') }}</th><th>{{ t('alerts.col.condition') }}</th><th>{{ t('alerts.bucket') }}</th><th>{{ t('common.status') }}</th><th style="text-align: right"></th></tr>
         </thead>
         <tbody>
-          <UiSkeletonRows v-if="rulesPending && !ruleData" :cols="7" />
+          <UiSkeletonRows v-if="rulesPending && !ruleData" :cols="6" />
           <tr v-else-if="rulesError">
-            <td colspan="7" style="padding: 12px 14px">
+            <td colspan="6" style="padding: 12px 14px">
               <UiErrorState :error="rulesError" :retry="refreshRules" />
             </td>
           </tr>
           <tr v-else-if="rules.length === 0">
-            <td colspan="7" class="muted" style="padding: 18px">{{ t('alerts.emptyRules') }}</td>
+            <td colspan="6" class="muted" style="padding: 18px">{{ t('alerts.emptyRules') }}</td>
           </tr>
           <tr v-for="r in rules" v-else :key="r.ruleId" data-rule-row>
-            <td style="font-weight: 500; min-width: 160px">{{ r.name }}</td>
+            <td style="min-width: 160px">
+              <div style="font-weight: 500">{{ r.name }}</div>
+              <div class="rule-rcp">
+                <span class="muted sm">{{ t('alerts.col.notifies') }}</span>
+                <AlertRecipients :recipients="ruleRecipients(r)" />
+              </div>
+            </td>
             <td>{{ teamName(r.teamId) }}</td>
             <td class="sm mono">
               <div>{{ describe(r) }}</div>
               <div v-if="matchText(r)" class="muted">{{ t('alerts.where', { match: matchText(r) }) }}</div>
             </td>
             <td class="sm mono">{{ r.bucket }}</td>
-            <td><AlertRecipients :recipients="ruleRecipients(r)" /></td>
             <td><UiBadge :tone="r.enabled ? 'ok' : 'neu'" dot>{{ r.enabled ? t('alerts.enabled') : t('alerts.disabled') }}</UiBadge></td>
             <td><div class="tbl-acts">
               <UiButton size="sm" :disabled="action.pending.value" :aria-label="t('alerts.editAria', { name: r.name })" @click="openEdit(r)">{{ t('common.edit') }}</UiButton>
@@ -788,6 +793,13 @@ const matchText = (rule: AlertRule) =>
   gap: 10px;
   padding: 10px 16px;
   border-top: 1px solid var(--b1);
+}
+.rule-rcp {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
 }
 .al-sub {
   margin-top: 2px;
