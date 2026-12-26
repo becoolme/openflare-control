@@ -2,26 +2,85 @@
 // apply is an explicit second phase that snapshots the target first and rolls
 // back on failure, and only one apply per volume can run. docker/age/zstd are
 // PATH doubles that keep fake volumes in a temp directory, so the test needs
-// neither a real daemon nor real keys.
+// neither a real daemon nor real keys. The fixture PATH also contains only a
+// fixed allowlist of system commands, so host age/zstd cannot leak in.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import {
+  accessSync,
   chmodSync,
+  constants as fsConstants,
   existsSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
   readdirSync,
   rmSync,
+  statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 
 const root = new URL('../..', import.meta.url).pathname
 const script = join(root, 'scripts/restore-volume.sh')
+
+// The fixtures replace docker and, when testing host tools, age/zstd. Link
+// only the system commands the script and stubs need so host-installed age or
+// zstd can never leak into a test that expects them to be absent.
+const systemTools = [
+  'awk',
+  'basename',
+  'bash',
+  'cat',
+  'chmod',
+  'cp',
+  'cut',
+  'date',
+  'dirname',
+  'env',
+  'find',
+  'grep',
+  'head',
+  'id',
+  'ln',
+  'ls',
+  'mkdir',
+  'mktemp',
+  'mv',
+  'python3',
+  'rm',
+  'rmdir',
+  'sed',
+  'sha256sum',
+  'sh',
+  'shasum',
+  'stat',
+  'tar',
+  'touch',
+  'tr',
+  'wc',
+]
+
+function linkSystemTools(target, hostPath) {
+  const directories = (hostPath ?? '').split(delimiter).filter(Boolean)
+  for (const name of systemTools) {
+    const source = directories
+      .map((directory) => resolve(directory, name))
+      .find((candidate) => {
+        try {
+          accessSync(candidate, fsConstants.X_OK)
+          return statSync(candidate).isFile()
+        } catch {
+          return false
+        }
+      })
+    if (source) symlinkSync(source, join(target, name))
+  }
+}
 
 function writeOctal(header, value, offset, length) {
   const text = value.toString(8).padStart(length - 1, '0')
@@ -125,6 +184,9 @@ const benignTarEntry = { name: 'volume/payload.txt', content: 'payload' }
 function fixture({ volumes = 'ofv-t-vol_1', inUse = '', targetData = true } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'restore-volume-test-'))
   const bin = join(dir, 'bin')
+  const sysbin = join(dir, 'sysbin')
+  mkdirSync(sysbin, { recursive: true })
+  linkSystemTools(sysbin, process.env.PATH)
   const log = join(dir, 'calls.log')
   const state = join(dir, 'volumes')
   const plan = join(dir, 'plan.json')
@@ -294,7 +356,7 @@ fi`
       encoding: 'utf8',
       env: {
         ...process.env,
-        PATH: `${bin}:${process.env.PATH}`,
+        PATH: `${bin}:${sysbin}`,
         TMPDIR: dir,
         OPENFLARE_RESTORE_LOCK_DIR: lockDir,
         ...env,
@@ -612,13 +674,30 @@ test('prepare rejects a non-regular entry produced at extraction time', () => {
 })
 
 test('the container tool fallback installs packages without the identity and decrypts without network or the restore mount', () => {
-  const f = fixture()
+  // Simulate a host that has both tools installed: the fixture PATH must not
+  // resolve them once the fixture stubs are removed.
+  const hostTools = mkdtempSync(join(tmpdir(), 'restore-volume-host-'))
+  const originalPath = process.env.PATH
+  let f
   try {
+    for (const name of ['age', 'zstd']) {
+      writeFileSync(
+        join(hostTools, name),
+        `#!/bin/sh\necho "host ${name} must not run" >&2\nexit 1\n`
+      )
+      chmodSync(join(hostTools, name), 0o755)
+    }
+    process.env.PATH = `${hostTools}${delimiter}${originalPath ?? ''}`
+    f = fixture()
     rmSync(join(f.bin, 'age'))
     rmSync(join(f.bin, 'zstd'))
     const r = f.run(f.prepareArgs())
     assert.equal(r.status, 0, r.stderr)
+    assert.doesNotMatch(r.stderr, /host (?:age|zstd) must not run/)
+    assert.match(r.stderr, /host lacks age\/zstd/)
+    assert.doesNotMatch(r.calls, /^(?:age|zstd) /m)
     const lines = r.calls.trim().split('\n')
+
     const builds = lines.filter((line) =>
       line.includes('docker run --name openflare-restore-toolbuild-')
     )
@@ -653,7 +732,10 @@ test('the container tool fallback installs packages without the identity and dec
     assert.doesNotMatch(extracts[0], /identity/)
     assert.match(r.calls, /docker image rm -f openflare-restore-tools:/)
   } finally {
-    f.cleanup()
+    if (originalPath === undefined) delete process.env.PATH
+    else process.env.PATH = originalPath
+    f?.cleanup()
+    rmSync(hostTools, { recursive: true, force: true })
   }
 })
 

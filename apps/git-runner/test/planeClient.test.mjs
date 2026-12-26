@@ -680,3 +680,32 @@ test('stage log failures that are not plane 5xx or network errors are not replay
   )
   assert.equal(attempts, 1)
 })
+
+test('finishCommitStatus sends the claim identity with the result', async () => {
+  /** @type {{ url: string, init: Record<string, unknown> }[]} */
+  const calls = []
+  const client = new PlaneClient({
+    baseUrl: 'http://plane.test',
+    token: testToken,
+    timeoutMs: 1000,
+    fetchImpl: async (url, init) => {
+      calls.push({ url: String(url), init: /** @type {Record<string, unknown>} */ (init) })
+      return jsonResponse(200, { data: { status: 'delivered', recorded: true } })
+    },
+  })
+  await client.finishCommitStatus(
+    'cs0123456789abcdef01234567',
+    'cl0123456789abcdef0123456789abcdef',
+    'runner-test',
+    { delivered: true }
+  )
+  assert.equal(
+    calls[0]?.url,
+    'http://plane.test/api/internal/git-deploy/commit-statuses/cs0123456789abcdef01234567/result'
+  )
+  assert.deepEqual(JSON.parse(String(calls[0]?.init.body)), {
+    claimId: 'cl0123456789abcdef0123456789abcdef',
+    runnerId: 'runner-test',
+    delivered: true,
+  })
+})

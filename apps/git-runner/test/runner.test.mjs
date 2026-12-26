@@ -79,11 +79,12 @@ function planeMock(options = {}) {
     },
     /**
      * @param {string} statusId
+     * @param {string} claimId
      * @param {string} runnerId
      * @param {Record<string, unknown>} result
      */
-    async finishCommitStatus(statusId, runnerId, result) {
-      calls.push({ type: 'finishCommitStatus', statusId, runnerId, result })
+    async finishCommitStatus(statusId, claimId, runnerId, result) {
+      calls.push({ type: 'finishCommitStatus', statusId, claimId, runnerId, result })
       if (options.finishCommitStatusThrows) {
         throw new RunnerError('PLANE_API_ERROR', 'plane unavailable', { step: 'commit-status' })
       }
@@ -531,6 +532,7 @@ test('continuous poll loop logs claim failures and backs off instead of tight-lo
 test('commit status delivery claims one outbox row and writes the exact payload', async () => {
   const delivery = {
     statusId: 'cs0123456789abcdef01234567',
+    claimId: 'cl0123456789abcdef0123456789abcdef',
     provider: 'github',
     installationId: '123456',
     repoOwner: 'octo-org',
@@ -559,6 +561,7 @@ test('commit status delivery claims one outbox row and writes the exact payload'
     fixture.plane.calls.find((call) => call.type === 'finishCommitStatus')
   )
   assert.equal(finish?.result?.delivered, true)
+  assert.equal(finish?.claimId, delivery.claimId)
   // The delivery's credential is dropped again when the delivery ends.
   assert.deepEqual([...fixture.redactor.secrets], [testToken])
 })
@@ -569,6 +572,7 @@ test('keyless commit status delivery scopes the plane token to the delivery, not
   // delivery instead of the deployment job.
   const delivery = {
     statusId: 'cs0123456789abcdef01234567',
+    claimId: 'cl0123456789abcdef0123456789abcdef',
     deploymentId: 'gd0123456789abcdef01234567',
     provider: 'github',
     installationId: '123456',
@@ -619,6 +623,7 @@ test('keyless runner delivers a commit status through a real token-only GitHub c
   // GITHUB_APP_CREDENTIALS_UNAVAILABLE and no status ever reached GitHub.
   const delivery = {
     statusId: 'cs0123456789abcdef01234567',
+    claimId: 'cl0123456789abcdef0123456789abcdef',
     deploymentId: 'gd0123456789abcdef01234567',
     provider: 'github',
     installationId: '123456',
@@ -663,6 +668,7 @@ test('keyless runner delivers a commit status through a real token-only GitHub c
 test('commit status delivery failures are reported for retry, redacted, and never throw', async () => {
   const delivery = {
     statusId: 'cs0123456789abcdef01234567',
+    claimId: 'cl0123456789abcdef0123456789abcdef',
     provider: 'github',
     installationId: '123456',
     repoOwner: 'octo-org',
@@ -708,6 +714,7 @@ test('repeated commit status deliveries do not accumulate credentials in the red
   })
   const delivery = {
     statusId: 'cs0123456789abcdef01234567',
+    claimId: 'cl0123456789abcdef0123456789abcdef',
     provider: 'github',
     installationId: '123456',
     repoOwner: 'octo-org',
@@ -735,6 +742,7 @@ test('repeated commit status deliveries do not accumulate credentials in the red
 test('commit status delivery with an invalid repository shape fails permanently before minting a token', async () => {
   const delivery = {
     statusId: 'cs0123456789abcdef01234567',
+    claimId: 'cl0123456789abcdef0123456789abcdef',
     provider: 'github',
     installationId: null,
     repoOwner: 'octo-org',
@@ -760,6 +768,7 @@ test('commit status delivery with an invalid repository shape fails permanently 
 test('a failed permanent commit-status finish is logged instead of silently swallowed', async () => {
   const delivery = {
     statusId: 'cs0123456789abcdef01234567',
+    claimId: 'cl0123456789abcdef0123456789abcdef',
     provider: 'github',
     installationId: null,
     repoOwner: 'octo-org',
@@ -809,6 +818,7 @@ test('commit status delivery uses the connection token handed out for a forge', 
   })
   const delivery = {
     statusId: 'cs0123456789abcdef01234567',
+    claimId: 'cl0123456789abcdef0123456789abcdef',
     provider: 'fakeforge',
     repoOwner: 'group/sub',
     repoName: 'app',

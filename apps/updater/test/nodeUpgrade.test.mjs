@@ -10,6 +10,7 @@ import {
   NodeUpgradeFailed,
   detectNodeVersion,
   nodeComposeArgs,
+  nodeDeploymentImages,
   nodeRegistry,
   nodeTargetImages,
   parseNodeControllerConfig,
@@ -88,38 +89,113 @@ services:
 
 function makeExec({
   onComposeUp = null,
+  onDockerRun = null,
   pulledDigest = (name) => digestOf(name),
   selfProjectLabel = null,
+  staleServices = [],
 } = {}) {
   const calls = []
+  const serviceImage = {
+    'of-sql': 'openflare-sql',
+    'of-provider': 'openflare-provider',
+    'of-host': 'openflare-host',
+    'cell-controller': 'openflare-cell-controller',
+  }
+  const deployedTags = Object.fromEntries(
+    Object.keys(serviceImage).map((service) => [service, PREVIOUS])
+  )
+  const imageParts = (image) => {
+    const tagged = image.split('@')[0]
+    const base = tagged.split('/').pop()
+    const tagAt = base.lastIndexOf(':')
+    return { name: base.slice(0, tagAt), tag: base.slice(tagAt + 1) }
+  }
+  const imageIdFor = (name, tag) =>
+    `sha256:${createHash('sha256').update(`image-id:${name}:${tag}`).digest('hex')}`
+  const localImageIds = new Map()
+  const localImageIdFor = (name, tag) =>
+    localImageIds.get(`${name}:${tag}`) ?? imageIdFor(name, tag)
+  const deployedImageIds = {}
+  const containerIdFor = (service) =>
+    createHash('sha256').update(`container:${service}`).digest('hex')
+  const composeFileValue = (args, flag) => args[args.indexOf(flag) + 1]
   const execTextImpl = async (cmd, args, options = {}) => {
     calls.push({ cmd, args: [...args], options })
     if (cmd === 'docker' && args[0] === 'inspect') {
-      if (args.at(-1) !== SELF_CONTAINER || selfProjectLabel === null) {
-        throw new Error(`Error: No such object: ${args.at(-1)}`)
+      const format = args[args.indexOf('--format') + 1]
+      if (format?.includes('.Config.Labels')) {
+        if (args.at(-1) !== SELF_CONTAINER || selfProjectLabel === null) {
+          throw new Error(`Error: No such object: ${args.at(-1)}`)
+        }
+        return { stdout: `${selfProjectLabel}\n`, stderr: '' }
       }
-      return { stdout: `${selfProjectLabel}\n`, stderr: '' }
+      if (format === '{{.Image}} {{.State.Status}}') {
+        const service = Object.keys(serviceImage).find(
+          (name) => containerIdFor(name) === args.at(-1)
+        )
+        if (!service) throw new Error(`Error: No such object: ${args.at(-1)}`)
+        const imageId =
+          deployedImageIds[service] ?? localImageIdFor(serviceImage[service], deployedTags[service])
+        return {
+          stdout: `${imageId} running\n`,
+          stderr: '',
+        }
+      }
+      throw new Error(`unexpected docker inspect format: ${format}`)
     }
     if (cmd === 'docker' && args[0] === 'pull') {
       return { stdout: `pulled ${args[1]}\n`, stderr: '' }
     }
     if (cmd === 'docker' && args[0] === 'image' && args[1] === 'inspect') {
       const image = args[2]
-      const name = image.split('/').pop().split(':')[0]
-      const repository = image.split('/').slice(0, -1).join('/') + '/' + name
-      return {
-        stdout: `${JSON.stringify([`${repository}@sha256:${pulledDigest(name)}`])}\n`,
-        stderr: '',
+      const format = args[args.indexOf('--format') + 1]
+      const { name, tag } = imageParts(image)
+      if (format === '{{.Id}}') {
+        return { stdout: `${localImageIdFor(name, tag)}\n`, stderr: '' }
       }
+      if (format === '{{.Os}}/{{.Architecture}} {{.Id}}') {
+        return {
+          stdout: `linux/arm64 ${localImageIdFor(name, tag)}\n`,
+          stderr: '',
+        }
+      }
+      if (format === '{{json .RepoDigests}}') {
+        const repository = image.split('@')[0].split('/').slice(0, -1).join('/') + '/' + name
+        const repositoryDigest = `${repository}@sha256:${pulledDigest(name)}`
+        return {
+          stdout: `${JSON.stringify([repositoryDigest])}\n`,
+          stderr: '',
+        }
+      }
+      throw new Error(`unexpected docker image inspect format: ${format}`)
+    }
+    if (cmd === 'docker' && args[0] === 'run') {
+      if (onDockerRun) await onDockerRun({ args, options, deployedTags })
+      return { stdout: '', stderr: '' }
     }
     if (cmd === 'docker' && args[0] === 'compose') {
       const service = args[args.length - 1]
-      if (args.includes('up') && onComposeUp) await onComposeUp({ args, service, options })
+      if (args.includes('ps')) {
+        return { stdout: `${containerIdFor(service)}\n`, stderr: '' }
+      }
+      if (args.includes('up')) {
+        const envText = await readFile(composeFileValue(args, '--env-file'), 'utf8')
+        const composeText = await readFile(composeFileValue(args, '-f'), 'utf8')
+        const tag =
+          pinnedComposeVersion(composeText) ??
+          /(?:^|\n)OPENFLARE_IMAGE_TAG=([^\s]+)/.exec(envText)?.[1] ??
+          PREVIOUS
+        if (onComposeUp) await onComposeUp({ args, service, options })
+        if (!staleServices.includes(service)) {
+          deployedTags[service] = tag
+          deployedImageIds[service] = localImageIdFor(serviceImage[service], tag)
+        }
+      }
       return { stdout: '', stderr: '' }
     }
     throw new Error(`unexpected command: ${cmd} ${args.join(' ')}`)
   }
-  return { calls, execTextImpl }
+  return { calls, execTextImpl, deployedTags, containerIdFor, localImageIds }
 }
 
 test('node config/version/image derivation rejects malformed plane URLs and pins', () => {
@@ -144,8 +220,8 @@ test('node config/version/image derivation rejects malformed plane URLs and pins
     nodeTargetImages('localhost:5000', 'v2.0.0').map((item) => item.image),
     [
       'localhost:5000/openflare-sql:v2.0.0',
-      'localhost:5000/openflare-provider:v2.0.0',
       'localhost:5000/openflare-host:v2.0.0',
+      'localhost:5000/openflare-provider:v2.0.0',
       'localhost:5000/openflare-cell-controller:v2.0.0',
       'localhost:5000/openflare-updater:v2.0.0',
     ]
@@ -203,7 +279,7 @@ test('tampered release evidence fails signature verification before any pull', a
 
 test('happy path pulls every node image first, recreates in order, and waits for converged', async () => {
   const { root, envFile } = await makeNodeRoot()
-  const { calls, execTextImpl } = makeExec()
+  const { calls, execTextImpl, containerIdFor } = makeExec()
   const fetchCalls = []
   const fetchImpl = makeFetch()
   const wrappedFetch = async (url, init) => {
@@ -218,7 +294,6 @@ test('happy path pulls every node image first, recreates in order, and waits for
       sigstore: { allowUnsignedReleaseAssets: true },
       fetchImpl: wrappedFetch,
       execTextImpl,
-      readyzUrl: 'http://of-host:8080/readyz/converged',
       sleepImpl: async () => {},
     })
     assert.equal(result.version, TARGET)
@@ -229,13 +304,40 @@ test('happy path pulls every node image first, recreates in order, and waits for
     const ups = calls.filter((call) => call.args[0] === 'compose' && call.args.includes('up'))
     assert.deepEqual(
       ups.map((call) => call.args.at(-1)),
-      [...NODE_UPGRADE_SERVICES]
+      ['of-sql', 'of-host', 'of-provider', 'cell-controller']
     )
+    const hostUpIndex = calls.findIndex(
+      (call) =>
+        call.args[0] === 'compose' && call.args.includes('up') && call.args.at(-1) === 'of-host'
+    )
+    for (const dependent of ['cell-controller', 'of-provider']) {
+      const stopIndex = calls.findIndex(
+        (call) =>
+          call.args[0] === 'compose' && call.args.includes('stop') && call.args.at(-1) === dependent
+      )
+      assert.ok(stopIndex >= 0, `${dependent} is stopped before the namespace owner is recreated`)
+      assert.ok(stopIndex < hostUpIndex, `${dependent} stop precedes the of-host recreate`)
+    }
     for (const up of ups) {
       assert.ok(up.args.includes('--wait'))
       assert.ok(up.args.includes('--no-deps'))
+      assert.equal(up.args[up.args.indexOf('--pull') + 1], 'never')
       assert.deepEqual(up.args.slice(0, 3), ['compose', '-p', PROJECT])
       assert.ok(!up.args.includes('node'), 'the /node mount basename is never a project name')
+    }
+    // of-host must be recreated before the services sharing its network
+    // namespace, and those dependents must be force-recreated after it so
+    // they bind to the replacement host container.
+    const services = ups.map((call) => call.args.at(-1))
+    assert.ok(services.indexOf('of-host') < services.indexOf('of-provider'))
+    assert.ok(services.indexOf('of-host') < services.indexOf('cell-controller'))
+    for (const service of ['of-provider', 'cell-controller']) {
+      const up = ups.find((call) => call.args.at(-1) === service)
+      assert.ok(up.args.includes('--force-recreate'), service)
+    }
+    for (const service of ['of-sql', 'of-host']) {
+      const up = ups.find((call) => call.args.at(-1) === service)
+      assert.ok(!up.args.includes('--force-recreate'), service)
     }
     // Pulls precede every recreate.
     const firstUpIndex = calls.findIndex((call) => call.args.includes('up'))
@@ -244,7 +346,38 @@ test('happy path pulls every node image first, recreates in order, and waits for
     )
     assert.ok(lastPullIndex < firstUpIndex)
     assert.ok(fetchCalls.some((url) => url.endsWith('image-digests.txt')))
-    assert.ok(fetchCalls.some((url) => url.endsWith('/readyz/converged')))
+    assert.ok(
+      !fetchCalls.some((url) => url.endsWith('/readyz/converged')),
+      'convergence is never inferred from a direct tenant-ingress fetch'
+    )
+    const probeCalls = calls.filter((call) => call.args[0] === 'run')
+    assert.equal(probeCalls.length, 1)
+    const probeArgs = probeCalls[0].args
+    assert.equal(
+      probeArgs[probeArgs.indexOf('--network') + 1],
+      `container:${containerIdFor('of-host')}`
+    )
+    assert.equal(probeArgs[probeArgs.indexOf('--pull') + 1], 'never')
+    assert.equal(probeArgs[probeArgs.indexOf('--user') + 1], '1000:1000')
+    assert.ok(probeArgs.includes('--read-only'))
+    const expectedProbeImageId = `sha256:${createHash('sha256')
+      .update(`image-id:openflare-updater:${TARGET}`)
+      .digest('hex')}`
+    assert.ok(
+      probeArgs.includes(expectedProbeImageId),
+      'the probe runs the exact updater image identity admitted during release verification'
+    )
+    assert.ok(
+      probeArgs.some((arg) =>
+        arg.includes('OF_NODE_CONTROLLER_READY_URL=http://127.0.0.1:9090/readyz/converged')
+      ),
+      'the probe targets the controller loopback listener inside the shared namespace'
+    )
+    assert.ok(
+      probeArgs.at(-1).includes(`body.status !== 'ready'`),
+      'the probe validates the controller JSON rather than accepting any HTTP 200'
+    )
+    assert.ok(!probeArgs.join(' ').includes('of-host:8080'))
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -274,6 +407,194 @@ test('pull digest mismatch fails before env mutation and does not recreate anyth
       }
     )
     assert.equal(calls.filter((call) => call.args.includes('up')).length, 0)
+    assert.equal(await readFile(envFile, 'utf8'), originalEnv)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a stale recreated container fails deployment verification and rolls back', async () => {
+  const { root, envFile, originalEnv } = await makeNodeRoot()
+  const { execTextImpl } = makeExec({ staleServices: ['of-host'] })
+  try {
+    await assert.rejects(
+      performNodeUpgrade({
+        version: TARGET,
+        nodeRoot: root,
+        env: NODE_ENV,
+        sigstore: { allowUnsignedReleaseAssets: true },
+        fetchImpl: makeFetch(),
+        execTextImpl,
+        sleepImpl: async () => {},
+      }),
+      (error) => {
+        assert.ok(error instanceof NodeUpgradeFailed)
+        assert.equal(error.step, 'verify-deployment')
+        assert.equal(error.rolledBack, true)
+        assert.match(error.message, /of-host is running image/)
+        return true
+      }
+    )
+    assert.equal(await readFile(envFile, 'utf8'), originalEnv)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a locally retargeted mutable tag cannot hide a wrong recreated image', async () => {
+  const { root, envFile, originalEnv } = await makeNodeRoot()
+  let harness
+  let retargeted = false
+  harness = makeExec({
+    onComposeUp: async ({ service }) => {
+      if (service !== 'of-sql' || retargeted) return
+      retargeted = true
+      // The verified target tag is re-pointed locally after the post-pull
+      // admission check but before Compose creates of-sql. Deployment
+      // verification must compare the container with the identity admitted
+      // during verification, not with whatever the tag names now.
+      harness.localImageIds.set(`openflare-sql:${TARGET}`, `sha256:${'e'.repeat(64)}`)
+    },
+  })
+  try {
+    await assert.rejects(
+      performNodeUpgrade({
+        version: TARGET,
+        nodeRoot: root,
+        env: NODE_ENV,
+        sigstore: { allowUnsignedReleaseAssets: true },
+        fetchImpl: makeFetch(),
+        execTextImpl: harness.execTextImpl,
+        sleepImpl: async () => {},
+      }),
+      (error) => {
+        assert.ok(error instanceof NodeUpgradeFailed)
+        assert.equal(error.step, 'verify-deployment')
+        assert.equal(error.rolledBack, true)
+        assert.match(error.message, /of-sql is running image/)
+        return true
+      }
+    )
+    assert.equal(await readFile(envFile, 'utf8'), originalEnv)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('an unready controller response rolls back even when the tenant listener answers 200', async () => {
+  const { root, envFile, originalEnv } = await makeNodeRoot()
+  const { calls, execTextImpl } = makeExec({
+    onDockerRun: async ({ deployedTags }) => {
+      if (deployedTags['cell-controller'] === TARGET) {
+        const error = new Error('probe failed')
+        error.stderr = 'HTTP 503\n'
+        throw error
+      }
+    },
+  })
+  try {
+    await assert.rejects(
+      performNodeUpgrade({
+        version: TARGET,
+        nodeRoot: root,
+        env: NODE_ENV,
+        sigstore: { allowUnsignedReleaseAssets: true },
+        fetchImpl: makeFetch(),
+        execTextImpl,
+        readyTimeoutMs: 1,
+        readyPollMs: 1,
+        sleepImpl: async () => {},
+      }),
+      (error) => {
+        assert.ok(error instanceof NodeUpgradeFailed)
+        assert.equal(error.step, 'readyz')
+        assert.equal(error.rolledBack, true)
+        assert.match(error.message, /cell-controller did not report/)
+        return true
+      }
+    )
+    assert.equal(await readFile(envFile, 'utf8'), originalEnv)
+    assert.ok(
+      calls.filter((call) => call.args[0] === 'run').length >= 2,
+      'the rollback path probes the controller again after restoring the previous release'
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a probe subprocess timeout is reported without inline script noise', async () => {
+  const { root, envFile, originalEnv } = await makeNodeRoot()
+  const { execTextImpl } = makeExec({
+    onDockerRun: async ({ deployedTags }) => {
+      if (deployedTags['cell-controller'] !== TARGET) return
+      const error = new Error('docker run timed out')
+      error.code = 'EXEC_TIMEOUT'
+      error.timeoutMs = 10_000
+      throw error
+    },
+  })
+  try {
+    await assert.rejects(
+      performNodeUpgrade({
+        version: TARGET,
+        nodeRoot: root,
+        env: NODE_ENV,
+        sigstore: { allowUnsignedReleaseAssets: true },
+        fetchImpl: makeFetch(),
+        execTextImpl,
+        readyTimeoutMs: 1,
+        readyPollMs: 1,
+        sleepImpl: async () => {},
+      }),
+      (error) => {
+        assert.ok(error instanceof NodeUpgradeFailed)
+        assert.equal(error.step, 'readyz')
+        assert.equal(error.rolledBack, true)
+        assert.match(error.message, /probe execution timed out after 10000ms/)
+        assert.doesNotMatch(error.message, /const main/)
+        return true
+      }
+    )
+    assert.equal(await readFile(envFile, 'utf8'), originalEnv)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('rollback verification does not re-resolve a retargeted previous-release tag', async () => {
+  const { root, envFile, originalEnv } = await makeNodeRoot()
+  let harness
+  harness = makeExec({
+    onDockerRun: async ({ deployedTags }) => {
+      if (deployedTags['cell-controller'] !== TARGET) return
+      harness.localImageIds.set(`openflare-sql:${PREVIOUS}`, `sha256:${'f'.repeat(64)}`)
+      const error = new Error('probe failed')
+      error.stderr = 'HTTP 503\n'
+      throw error
+    },
+  })
+  try {
+    await assert.rejects(
+      performNodeUpgrade({
+        version: TARGET,
+        nodeRoot: root,
+        env: NODE_ENV,
+        sigstore: { allowUnsignedReleaseAssets: true },
+        fetchImpl: makeFetch(),
+        execTextImpl: harness.execTextImpl,
+        readyTimeoutMs: 1,
+        readyPollMs: 1,
+        sleepImpl: async () => {},
+      }),
+      (error) => {
+        assert.ok(error instanceof NodeUpgradeFailed)
+        assert.equal(error.step, 'readyz')
+        assert.equal(error.rolledBack, false)
+        assert.match(error.rollbackError, /of-sql is running image/)
+        return true
+      }
+    )
     assert.equal(await readFile(envFile, 'utf8'), originalEnv)
   } finally {
     await rm(root, { recursive: true, force: true })
@@ -312,13 +633,86 @@ test('failure while recreating of-host rolls back the env pin and previous relea
     )
     assert.equal(await readFile(envFile, 'utf8'), originalEnv)
     const ups = calls.filter((call) => call.args[0] === 'compose' && call.args.includes('up'))
+    // The upgrade fails at of-host after of-sql and of-host; rollback then
+    // recreates the full release in the same host-first order.
     assert.deepEqual(
       ups.map((call) => call.args.at(-1)),
-      ['of-sql', 'of-provider', 'of-host', ...NODE_UPGRADE_SERVICES]
+      ['of-sql', 'of-host', ...NODE_UPGRADE_SERVICES]
     )
-    // Rollback recreates go through the same pinned project as the rollout.
+    // Rollback recreates go through the same pinned project as the rollout,
+    // and every recreate forces host-dependent services after of-host.
     for (const up of ups) {
       assert.deepEqual(up.args.slice(0, 3), ['compose', '-p', PROJECT])
+      const service = up.args.at(-1)
+      assert.equal(
+        up.args.includes('--force-recreate'),
+        service === 'of-provider' || service === 'cell-controller',
+        `${service} recreate flags`
+      )
+    }
+    const rollbackServices = ups
+      .slice(-NODE_UPGRADE_SERVICES.length)
+      .map((call) => call.args.at(-1))
+    assert.ok(rollbackServices.indexOf('of-host') < rollbackServices.indexOf('of-provider'))
+    assert.ok(rollbackServices.indexOf('of-host') < rollbackServices.indexOf('cell-controller'))
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('failure after the full recreate rollback also rebinds host-dependent services', async () => {
+  const { root, envFile, originalEnv } = await makeNodeRoot()
+  // The in-namespace probe fails for the new release only, so the upgrade
+  // reaches readyz, rolls back, and the restored release probes ready.
+  const { calls, execTextImpl } = makeExec({
+    onDockerRun: async ({ deployedTags }) => {
+      if (deployedTags['cell-controller'] === TARGET) {
+        const error = new Error('probe failed')
+        error.stderr = 'HTTP 503\n'
+        throw error
+      }
+    },
+  })
+  try {
+    await assert.rejects(
+      performNodeUpgrade({
+        version: TARGET,
+        nodeRoot: root,
+        env: NODE_ENV,
+        sigstore: { allowUnsignedReleaseAssets: true },
+        fetchImpl: makeFetch(),
+        execTextImpl,
+        readyTimeoutMs: 1,
+        readyPollMs: 1,
+        sleepImpl: async () => {},
+      }),
+      (error) => {
+        assert.ok(error instanceof NodeUpgradeFailed)
+        assert.equal(error.step, 'readyz')
+        assert.equal(error.rolledBack, true)
+        return true
+      }
+    )
+    assert.equal(await readFile(envFile, 'utf8'), originalEnv)
+    const ups = calls.filter((call) => call.args[0] === 'compose' && call.args.includes('up'))
+    assert.deepEqual(
+      ups.map((call) => call.args.at(-1)),
+      [...NODE_UPGRADE_SERVICES, ...NODE_UPGRADE_SERVICES]
+    )
+    for (const up of ups) {
+      const service = up.args.at(-1)
+      assert.equal(
+        up.args.includes('--force-recreate'),
+        service === 'of-provider' || service === 'cell-controller',
+        `${service} recreate flags`
+      )
+    }
+    for (const phase of [0, 1]) {
+      const phaseServices = ups
+        .slice(phase * NODE_UPGRADE_SERVICES.length, (phase + 1) * NODE_UPGRADE_SERVICES.length)
+        .map((call) => call.args.at(-1))
+      assert.ok(phaseServices.indexOf('of-host') < phaseServices.indexOf('of-provider'))
+      assert.ok(phaseServices.indexOf('of-host') < phaseServices.indexOf('cell-controller'))
     }
   } finally {
     await rm(root, { recursive: true, force: true })
@@ -473,6 +867,15 @@ test('an installer-pinned node project reports its pinned release', async () => 
       pinnedComposeVersion('image: ghcr.io/becoolme/openflare-host:${OPENFLARE_IMAGE_TAG:-v1.0.0}'),
       null
     )
+    assert.deepEqual(
+      nodeDeploymentImages('ghcr.io/becoolme', PREVIOUS, compose).map((image) => image.image),
+      [
+        `ghcr.io/becoolme/openflare-sql:${PREVIOUS}@sha256:${previousDigestOf('openflare-sql')}`,
+        `ghcr.io/becoolme/openflare-host:${PREVIOUS}@sha256:${previousDigestOf('openflare-host')}`,
+        `ghcr.io/becoolme/openflare-provider:${PREVIOUS}@sha256:${previousDigestOf('openflare-provider')}`,
+        `ghcr.io/becoolme/openflare-cell-controller:${PREVIOUS}@sha256:${previousDigestOf('openflare-cell-controller')}`,
+      ]
+    )
     const mixed = compose.replace(`openflare-sql:${PREVIOUS}@`, 'openflare-sql:v1.5.0@')
     assert.throws(() => pinnedComposeVersion(mixed), /mixed release tags/)
   } finally {
@@ -544,8 +947,13 @@ test('a redelivered upgrade after a crash rolls back to the release before the f
   const snapshotFile = join(root, 'state', 'rollback.json')
   // First attempt: the process dies right after re-pinning (first recreate).
   const crash = makeExec({
-    onComposeUp: async () => {
-      throw Object.assign(new Error('updater killed'), { killed: true })
+    onComposeUp: async ({ service }) => {
+      // Die after part of the rollout, so the redelivered attempt cannot
+      // inspect the mutated node as a substitute for the durable pre-mutation
+      // rollback identities; it must use the snapshot written before mutation.
+      if (service === 'of-provider') {
+        throw Object.assign(new Error('updater killed'), { killed: true })
+      }
     },
   })
   const writes = []
@@ -566,7 +974,9 @@ test('a redelivered upgrade after a crash rolls back to the release before the f
     sleepImpl: async () => {},
   }).catch(() => {})
   assert.ok((await readFile(composeFile, 'utf8')).includes(`:${TARGET}@`))
-  assert.ok(JSON.parse(await readFile(snapshotFile, 'utf8')).previousVersion === PREVIOUS)
+  const durableSnapshot = JSON.parse(await readFile(snapshotFile, 'utf8'))
+  assert.equal(durableSnapshot.previousVersion, PREVIOUS)
+  assert.match(durableSnapshot.imageIds?.['of-sql'] ?? '', /^sha256:[0-9a-f]{64}$/)
 
   // Redelivery: the node now looks like the target, but a failure must still
   // restore the original release.
@@ -603,6 +1013,54 @@ test('a redelivered upgrade after a crash rolls back to the release before the f
     assert.ok(composeCalls.length > 0)
     for (const call of composeCalls)
       assert.deepEqual(call.args.slice(0, 3), ['compose', '-p', PROJECT])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('an interrupted snapshot without rollback image identities refuses further mutation', async () => {
+  const { root, envFile, originalEnv } = await makeNodeRoot()
+  const snapshotFile = join(root, 'rollback.json')
+  const interruptedEnv = originalEnv.replace(
+    `OPENFLARE_IMAGE_TAG=${PREVIOUS}`,
+    `OPENFLARE_IMAGE_TAG=${TARGET}`
+  )
+  const composeText = await readFile(join(root, 'docker-compose.yml'), 'utf8')
+  const { calls, execTextImpl } = makeExec()
+  try {
+    await writeFile(envFile, interruptedEnv, { mode: 0o600 })
+    await writeFile(
+      snapshotFile,
+      `${JSON.stringify({
+        version: TARGET,
+        previousVersion: PREVIOUS,
+        envText: originalEnv,
+        composeText,
+      })}\n`,
+      { mode: 0o600 }
+    )
+    await assert.rejects(
+      performNodeUpgrade({
+        version: TARGET,
+        nodeRoot: root,
+        env: NODE_ENV,
+        snapshotFile,
+        sigstore: { allowUnsignedReleaseAssets: true },
+        fetchImpl: makeFetch(),
+        execTextImpl,
+        sleepImpl: async () => {},
+      }),
+      (error) => {
+        assert.ok(error instanceof NodeUpgradeFailed)
+        assert.equal(error.step, 'preflight')
+        assert.equal(error.rolledBack, false)
+        assert.match(error.message, /refusing to mutate the node again/)
+        return true
+      }
+    )
+    assert.equal(calls.filter((call) => call.args[0] === 'pull').length, 0)
+    assert.equal(calls.filter((call) => call.args[0] === 'compose').length, 0)
+    assert.equal(await readFile(envFile, 'utf8'), interruptedEnv)
   } finally {
     await rm(root, { recursive: true, force: true })
   }

@@ -233,10 +233,11 @@ maybe('retention e2e', () => {
       'insert into plane_teams (team_id, name) values ($1,$1) on conflict do nothing',
       [teamId]
     )
+    const databaseName = `ret-takeover-${suffix}`.slice(0, 63)
     await pool.query(
       `insert into plane_d1_databases (database_id, team_id, cluster_id, name)
        values ($1,$2,$3,$4)`,
-      [databaseId, teamId, `${cell}-src`, `ret-takeover-${suffix}`.slice(0, 63)]
+      [databaseId, teamId, `${cell}-src`, databaseName]
     )
     await pool.query(
       `insert into plane_d1_ops
@@ -249,9 +250,9 @@ maybe('retention e2e', () => {
     await pool.query(
       `insert into plane_d1_takeovers
          (takeover_id, database_id, team_id, source_cell_id, target_cell_id,
-          op_id, caller_key, state, expected_epoch)
-       values ($1,$2,$3,$4,$5,$6,'retention-key','RUNNING',1)`,
-      [takeoverId, databaseId, teamId, `${cell}-src`, `${cell}-tgt`, pendingOp]
+          op_id, caller_key, state, expected_epoch, database_name)
+       values ($1,$2,$3,$4,$5,$6,'retention-key','RUNNING',1,$7)`,
+      [takeoverId, databaseId, teamId, `${cell}-src`, `${cell}-tgt`, pendingOp, databaseName]
     )
 
     const prune = () =>

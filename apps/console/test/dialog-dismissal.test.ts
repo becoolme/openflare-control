@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { flushPromises, mount } from '@vue/test-utils'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -342,4 +344,105 @@ describe('KV bulk delete replacement file reads', () => {
     expect(bulkDeleteOps()).toHaveLength(0)
     wrapper.unmount()
   })
+})
+
+interface AcceptedBulkPutCase {
+  name: string
+  entry: unknown
+  normalized: Record<string, unknown>
+}
+interface RejectedBulkPutCase {
+  name: string
+  index: number
+  entry: unknown
+  mentions: string[]
+}
+const bulkPutCases = JSON.parse(
+  readFileSync(join(process.cwd(), '../plane/test-fixtures/kv-bulk-put-cases.json'), 'utf8')
+) as { accepted: AcceptedBulkPutCase[]; rejected: RejectedBulkPutCase[] }
+
+describe('KV bulk write option validation', () => {
+  beforeEach(() => {
+    vi.stubGlobal('waitForOp', async (_cell: string, opId: string) =>
+      opId === 'KV_LIST'
+        ? { status: 'DONE', result: { keys: [], complete: true } }
+        : { status: 'DONE', result: { stored: 1 } }
+    )
+    api.mockImplementation(
+      async (path: string, options: { method?: string; body?: { kind?: string } } = {}) => {
+        if (path.endsWith('/kv/namespaces'))
+          return {
+            namespaces: [{ namespaceId: 'ns1', title: 'ns1', createdAt: '2026-01-01T00:00:00Z' }],
+          }
+        if (options.method === 'POST') return { opId: options.body?.kind ?? 'op' }
+        return {}
+      }
+    )
+  })
+
+  const bulkPutOps = () =>
+    api.mock.calls.filter(
+      ([, o]) => (o as { body?: { kind?: string } } | undefined)?.body?.kind === 'KV_BULK_PUT'
+    )
+  const postedEntries = () =>
+    (bulkPutOps()[0]![1] as { body: { payload: { entries: unknown } } }).body.payload.entries
+  const openBulkWrite = async (wrapper: ReturnType<typeof mount>) => {
+    await kvButton(wrapper, 'Bulk write')!.trigger('click')
+    await flushPromises()
+  }
+  const bulkWriteForm = (wrapper: ReturnType<typeof mount>) =>
+    wrapper.findAll('form').find((f) => f.text().includes('Entries (JSON)'))!
+
+  it('normalizes supported TTL options in bulk write JSON before posting', async () => {
+    const wrapper = mountKv()
+    await flushPromises()
+    await openBulkWrite(wrapper)
+    await wrapper
+      .get('textarea')
+      .setValue(JSON.stringify(bulkPutCases.accepted.map((testCase) => testCase.entry)))
+    await bulkWriteForm(wrapper).trigger('submit')
+    await flushPromises()
+    expect(bulkPutOps()).toHaveLength(1)
+    expect(postedEntries()).toEqual(bulkPutCases.accepted.map((testCase) => testCase.normalized))
+    wrapper.unmount()
+  })
+
+  it('normalizes supported TTL options from an imported bulk write file', async () => {
+    const wrapper = mountKv()
+    await flushPromises()
+    await openBulkWrite(wrapper)
+    await selectBulkFile(wrapper, {
+      name: 'keys.json',
+      text: () =>
+        Promise.resolve(JSON.stringify(bulkPutCases.accepted.map((testCase) => testCase.entry))),
+    })
+    await flushPromises()
+    await bulkWriteForm(wrapper).trigger('submit')
+    await flushPromises()
+    expect(bulkPutOps()).toHaveLength(1)
+    expect(postedEntries()).toEqual(bulkPutCases.accepted.map((testCase) => testCase.normalized))
+    wrapper.unmount()
+  })
+
+  for (const testCase of bulkPutCases.rejected) {
+    it(`rejects unsupported bulk write options before posting: ${testCase.name}`, async () => {
+      const wrapper = mountKv()
+      await flushPromises()
+      await openBulkWrite(wrapper)
+      const entries =
+        testCase.index === 0 ? [testCase.entry] : [{ key: 'good', value: 'v' }, testCase.entry]
+      const text = JSON.stringify(entries)
+      await wrapper.get('textarea').setValue(text)
+      await bulkWriteForm(wrapper).trigger('submit')
+      await flushPromises()
+      expect(bulkPutOps()).toHaveLength(0)
+      expect(bulkWriteForm(wrapper).text()).toContain(`Entry ${testCase.index}`)
+      const message = bulkWriteForm(wrapper).text().toLowerCase()
+      for (const mention of testCase.mentions) {
+        expect(message).toContain(mention.toLowerCase())
+      }
+      expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe(text)
+      wrapper.unmount()
+    })
+  }
 })

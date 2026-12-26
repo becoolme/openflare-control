@@ -12,6 +12,10 @@
  */
 export type ScaleProfileName = 'smoke' | 'nightly'
 
+/** Spare host rows after the bulk traffic hosts, reserved for the explicitly
+ * classified retention-probe groups. */
+export const SCALE_TRAFFIC_PROBE_HOSTS = 8
+
 export interface ScaleProfile {
   name: ScaleProfileName
   cells: number
@@ -20,7 +24,7 @@ export interface ScaleProfile {
   hostnames: number
   logDays: number
   logsPerCellHour: number
-  /** Hosts with traffic rows; must be <= hostnames. */
+  /** Bulk-traffic hosts; the probe reserve must remain after them within hostnames. */
   trafficHosts: number
   trafficHours: number
   /** Minute buckets per host per hour; must divide 60. */
@@ -128,6 +132,11 @@ export function validateScaleProfile(profile: ScaleProfile): void {
   }
   if (profile.trafficHosts > profile.hostnames) {
     throw new Error('scale profile trafficHosts must not exceed hostnames')
+  }
+  if (profile.trafficHosts + SCALE_TRAFFIC_PROBE_HOSTS > profile.hostnames) {
+    throw new Error(
+      `scale profile trafficHosts must leave ${SCALE_TRAFFIC_PROBE_HOSTS} spare hostnames for retention probes`
+    )
   }
   if (60 % profile.trafficMinutesPerHour !== 0) {
     throw new Error('scale profile trafficMinutesPerHour must divide 60')

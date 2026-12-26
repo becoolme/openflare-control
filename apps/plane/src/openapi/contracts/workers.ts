@@ -659,7 +659,7 @@ export const workersContracts: Record<string, OperationContract> = {
   'PUT /api/v1/cells/:cellId/status': {
     summary: 'Set the placement lifecycle status of a cell',
     description:
-      '`DRAINING` refuses new Worker placement while existing workers keep publishing; evacuation is an operator workflow rather than automatic migration.',
+      '`DRAINING` refuses new Worker placement while existing workers keep publishing; evacuation is an operator workflow rather than automatic migration. While an active D1 takeover targets the cell, changing it to `DRAINING` is refused with 409 `OF_CELL_DRAIN_BLOCKED` and the blocking operations are reported in `error.blockingOperations`.',
     body: cellStatusInput,
     response: z.looseObject({
       cellId: z.string(),

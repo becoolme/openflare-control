@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
-import { appendPlaneEvent, mapPlaneEvent, type PlaneEventQueryable } from './planeEvents.js'
+import {
+  appendPlaneEvent,
+  mapPlaneEvent,
+  planeEventHead,
+  type PlaneEventQueryable,
+} from './planeEvents.js'
 import { parseWatchKinds, parseWatchWaitSeconds, watchQuery } from './admin/watch.js'
 
 describe('appendPlaneEvent', () => {
@@ -39,6 +44,15 @@ describe('appendPlaneEvent', () => {
     )
     const [, params] = query.mock.calls[0] as unknown as [string, unknown[]]
     expect(params).toEqual(['cell.status.changed', 'cell', 'cell-b', null, '{}'])
+  })
+})
+
+describe('planeEventHead', () => {
+  it('keeps the head at least at the retention floor boundary', () => {
+    expect(planeEventHead(1, 0)).toEqual({ head: 0, floor: 1 })
+    expect(planeEventHead(null, null)).toEqual({ head: 0, floor: 1 })
+    expect(planeEventHead(5, 12)).toEqual({ head: 12, floor: 5 })
+    expect(planeEventHead(10, 7)).toEqual({ head: 9, floor: 10 })
   })
 })
 

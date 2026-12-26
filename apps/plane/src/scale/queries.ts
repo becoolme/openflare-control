@@ -152,10 +152,23 @@ export const AUDIT_RETENTION_SELECT_SQL = `
    where occurred_at < now() - ($1::int * interval '1 day')
    order by id limit $2`
 
-/** traffic/store.ts: minute-bucket retention delete. */
+/** traffic/store.ts: batched minute-bucket retention delete selection. */
 export const TRAFFIC_RETENTION_SQL = `
-  delete from plane_traffic_minute
-   where bucket < now() - ($1::int * interval '1 hour')`
+  delete from plane_traffic_minute where (cell_id, hostname, bucket) in (
+    select cell_id, hostname, bucket from plane_traffic_minute m
+     where bucket < coalesce($3::timestamptz, now()) - ($1::int * interval '1 hour')
+       and not exists (
+         select 1 from plane_traffic_rollup_dirty dirty
+          where dirty.cell_id = m.cell_id and dirty.hostname = m.hostname
+            and dirty.day = (m.bucket at time zone 'UTC')::date
+       )
+       and (m.bucket at time zone 'UTC')::date < ((coalesce($3::timestamptz, now()) at time zone 'UTC')::date - 2)
+       and exists (
+         select 1 from plane_traffic_day d
+          where d.cell_id = m.cell_id and d.hostname = m.hostname
+            and d.day = (m.bucket at time zone 'UTC')::date
+       )
+     order by bucket limit $2)`
 
 /** jobSweeper.ts: expire unacknowledged publications. */
 export const PUBLICATION_EXPIRY_SQL = `

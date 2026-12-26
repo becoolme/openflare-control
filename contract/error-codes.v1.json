@@ -555,6 +555,11 @@
       "grandfathered": true
     },
     {
+      "code": "OF_CELL_DRAIN_BLOCKED",
+      "meaning": "A cell status change to DRAINING was refused because active target operations, such as a D1 takeover, reserve the cell as their destination. The error object lists them in `blockingOperations`; the drain can be retried after they finish, fail or expire.",
+      "stability": "contract"
+    },
+    {
       "code": "OF_CELL_ID",
       "meaning": "",
       "stability": "undecided",
@@ -1032,6 +1037,11 @@
     {
       "code": "OF_D1_TAKEOVER_ACTIVE",
       "meaning": "D1 takeover was refused because the database already has pending D1 work or another active takeover.",
+      "stability": "contract"
+    },
+    {
+      "code": "OF_D1_TAKEOVER_NAME_CONFLICT",
+      "meaning": "A D1 create, rename or takeover was refused because the destination cell already has that database name or an active takeover reserves it.",
       "stability": "contract"
     },
     {
@@ -1655,6 +1665,11 @@
       "meaning": "",
       "stability": "undecided",
       "grandfathered": true
+    },
+    {
+      "code": "OF_GIT_STATUS_CLAIM_REJECTED",
+      "meaning": "Commit status result was refused because its claim is superseded, expired, or held by another runner.",
+      "stability": "contract"
     },
     {
       "code": "OF_GIT_STATUS_NOT_CLAIMED",

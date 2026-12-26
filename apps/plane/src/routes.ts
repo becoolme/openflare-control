@@ -58,6 +58,7 @@ import { FeatureDisabledError, featureMiddleware } from './featureGates.js'
 import { isDatabaseBusyError } from './dbPool.js'
 import { WatchCursorExpiredError } from './admin/watch.js'
 import { WorkerMoveBlockedError } from './workerMoves.js'
+import { CellDrainBlockedError } from './d1Takeover.js'
 
 export interface AppDeps {
   runtimeSettings?: import('./runtimeSettings.js').RuntimeSettings
@@ -271,6 +272,7 @@ export function errorResponse(c: Context, error: unknown, exporter?: ErrorExport
           ...(error instanceof ExtensionApiUnsupportedError ? error.responseFields : {}),
           ...(error instanceof WatchCursorExpiredError ? error.responseFields : {}),
           ...(error instanceof WorkerMoveBlockedError ? error.responseFields : {}),
+          ...(error instanceof CellDrainBlockedError ? error.responseFields : {}),
         },
         errorId: report.errorId,
       },

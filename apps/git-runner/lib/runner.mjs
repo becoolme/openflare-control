@@ -193,6 +193,7 @@ export class GitRunnerService {
     )
     if (!delivery) return { claimed: false }
     const statusId = String(delivery.statusId)
+    const claimId = String(delivery.claimId)
     // The provider contract only needs repository scope plus its credential
     // source; the delivery row carries exactly those fields.
     const job =
@@ -225,7 +226,7 @@ export class GitRunnerService {
     } catch (error) {
       const message = conciseText(this.formatErrorForLog(error), 500)
       await this.planeClient
-        .finishCommitStatus(statusId, this.config.runnerId, {
+        .finishCommitStatus(statusId, claimId, this.config.runnerId, {
           delivered: false,
           error: message,
           permanent: true,
@@ -258,14 +259,14 @@ export class GitRunnerService {
         context: String(delivery.context),
         targetUrl: typeof delivery.targetUrl === 'string' ? delivery.targetUrl : null,
       })
-      await this.planeClient.finishCommitStatus(statusId, this.config.runnerId, {
+      await this.planeClient.finishCommitStatus(statusId, claimId, this.config.runnerId, {
         delivered: true,
       })
       return { claimed: true, delivered: true, statusId }
     } catch (error) {
       const message = conciseText(this.formatErrorForLog(error), 500)
       try {
-        await this.planeClient.finishCommitStatus(statusId, this.config.runnerId, {
+        await this.planeClient.finishCommitStatus(statusId, claimId, this.config.runnerId, {
           delivered: false,
           error: message,
         })

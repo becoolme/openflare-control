@@ -381,14 +381,15 @@ export class PlaneClient {
 
   /**
    * @param {string} statusId
+   * @param {string} claimId
    * @param {string} runnerId
    * @param {{ delivered: boolean, error?: string | null, statusCode?: number | null, permanent?: boolean }} result
    */
-  async finishCommitStatus(statusId, runnerId, result) {
+  async finishCommitStatus(statusId, claimId, runnerId, result) {
     const payload = await this.request(
       'POST',
       `/api/internal/git-deploy/commit-statuses/${encodeURIComponent(statusId)}/result`,
-      { runnerId, ...result },
+      { claimId, runnerId, ...result },
       'commit-status'
     )
     return this.dataObject(payload, 'commit-status')

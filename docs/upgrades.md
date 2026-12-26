@@ -78,10 +78,15 @@ pinned verifier and fail-closed checks as the management-node updater, requires
 entries for all five node images (`openflare-host`, `openflare-provider`,
 `openflare-sql`, `openflare-cell-controller`, `openflare-updater`) and checks
 every pulled image's digest against that evidence. A missing entry, tampered or unsigned evidence,
-or a digest mismatch fails the op before any rollout. It then recreates
-`of-sql`, `of-provider`, `of-host` and `cell-controller` in that order with
-`docker compose up -d --wait --no-deps`, waits for `/readyz/converged`, and
-reports the result through the op ACK (`DONE` with the new `trainVersion`, or
+or a digest mismatch fails the op before any rollout. Because `of-provider` and
+`cell-controller` share `of-host`'s network namespace, the updater stops those two
+dependents before replacing `of-host`, then recreates `of-sql`, `of-host`,
+`of-provider` and `cell-controller` in that dependency order with
+`docker compose up -d --wait --no-deps --pull never`, always force-recreating
+`of-provider` and `cell-controller` after of-host so they join its current network
+namespace, verifies the running image identities, waits for the cell-controller's
+loopback `/readyz/converged` inside the shared network namespace, and reports the
+result through the op ACK (`DONE` with the new `trainVersion`, or
 `FAILED` with the failing step). On any failure after it changed the release
 pin, it restores the previous pin and recreates the previous release, then
 reports the rollback outcome.

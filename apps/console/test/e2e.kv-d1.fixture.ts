@@ -78,11 +78,18 @@ export function createKvD1Fixture() {
     KV_BULK_PUT: (op) => {
       const p = op.payload as {
         namespaceId: string
-        entries: { key: string; valueBase64: string }[]
+        entries: {
+          key: string
+          valueBase64: string
+          expirationTtl?: number
+          metadata?: unknown
+        }[]
       }
       for (const e of p.entries)
         kvStore(p.namespaceId).set(e.key, {
           value: Buffer.from(e.valueBase64, 'base64').toString('utf8'),
+          metadata: e.metadata,
+          expirationTtl: e.expirationTtl,
         })
       return { status: 'DONE', result: { stored: p.entries.length } }
     },

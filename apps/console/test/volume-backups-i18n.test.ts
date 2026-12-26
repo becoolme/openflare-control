@@ -338,7 +338,7 @@ describe('volume backups localization', () => {
   it('renders app volume backup details in the active locale', async () => {
     useI18n().setLocale('zh-CN')
     api.mockImplementation(async (path: string) =>
-      path === '/api/v1/backups/volumes'
+      path === '/api/v1/backups/volumes?volumeIds=vol_pg,vol_x'
         ? listing([volume({ policy, lastBackup: backup({ status: 'UPLOADING' }) })])
         : {
             volumes: [
@@ -374,7 +374,8 @@ describe('volume backups localization', () => {
   it('renders unavailable backup columns in the active locale when the backup read fails', async () => {
     useI18n().setLocale('zh-CN')
     api.mockImplementation(async (path: string) => {
-      if (path === '/api/v1/backups/volumes') throw new Error('backup scope denied')
+      if (path === '/api/v1/backups/volumes?volumeIds=vol_pg')
+        throw new Error('backup scope denied')
       return {
         volumes: [
           {
