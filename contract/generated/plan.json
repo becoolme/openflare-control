@@ -20818,6 +20818,7 @@
           "method": "GET",
           "path": "/api/v1/setup",
           "fields": [
+            "emailDelivery",
             "required"
           ],
           "owner": "users",

@@ -32448,6 +32448,13 @@
       "queryFields": [],
       "responseFields": [
         {
+          "path": "emailDelivery",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "required",
           "type": "boolean",
           "optional": false,

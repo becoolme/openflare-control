@@ -28086,6 +28086,7 @@
           },
           "evidence": "Registered response schema in openapi/registry.ts; src/setup.e2e.test.ts asserts the response.",
           "fields": [
+            "emailDelivery",
             "required"
           ],
           "method": "GET",
