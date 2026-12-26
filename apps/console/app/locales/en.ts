@@ -7283,6 +7283,33 @@ export const en = {
   'appVolumes.lostRestore.confirmAria': 'Confirm the data-loss recovery point',
   'appVolumes.lostRestore.starting': 'Starting…',
   'appVolumes.lostRestore.submit': 'Confirm restore',
+  'alerts.col.notifies': 'Notifies',
+  'alerts.presets': 'Start from a preset',
+  'alerts.preset.containerMemory': 'Container memory high',
+  'alerts.preset.containerCpu': 'Container CPU busy',
+  'alerts.preset.tenantMemory': 'Tenant memory high',
+  'alerts.preset.hostCpu': 'Host CPU busy',
+  'alerts.preset.workerErrors': 'Worker server errors',
+  'alerts.recipients.nobody': 'Nobody is notified',
+  'alerts.recipients.addChannel': 'Add a channel',
+  'alerts.recipients.unknown': 'Unknown',
+  'alerts.recipients.unknownHint':
+    'Some channel lists could not be read. Platform-wide channels are visible to platform admins only.',
+  'alerts.recipients.more': '+{count} more',
+  'alerts.builtIn.title': 'Built-in rules',
+  'alerts.builtIn.subtitle': 'Always on. Their events go to platform-wide channels only.',
+  'alerts.builtIn.changeThresholds': 'Change thresholds',
+  'alerts.builtIn.thresholdsAdminOnly':
+    'Thresholds are platform settings that platform admins manage.',
+  'alerts.builtIn.checks': 'Checks',
+  'alerts.builtIn.checks.diskFull': 'Used disk space on a host stays high',
+  'alerts.builtIn.checks.diskCritical': 'Used disk space on a host reaches the critical level',
+  'alerts.builtIn.checks.memLow': 'Available memory on a host stays low',
+  'alerts.builtIn.checks.cellSilent': 'A cell stops sending metric reports',
+  'alerts.builtIn.checks.containerMem': "A container's memory use stays near its limit",
+  'alerts.builtIn.ratioFor': '{cmp} {ratio} for {minutes} min',
+  'alerts.builtIn.missedReports': '{count} missed reports',
+  'alerts.builtIn.pageOnly': 'This page only',
 } as const
 
 export type ConsoleMessages = typeof en
