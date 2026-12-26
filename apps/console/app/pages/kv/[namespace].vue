@@ -594,7 +594,9 @@ function normalizeBulkWriteEntries(
     }
     const raw = item as Record<string, unknown>
     for (const option of Object.keys(raw)) {
+      // `base64: false` is a no-op (Cloudflare bulk files, CLI); drop it.
       if (option === 'base64') {
+        if (raw.base64 === false) continue
         return { error: t('kvDetail.error.bulkBase64', { index }) }
       }
       if (!BULK_WRITE_OPTIONS.has(option)) {
@@ -602,6 +604,7 @@ function normalizeBulkWriteEntries(
       }
     }
     const entry: Record<string, unknown> = { ...raw }
+    delete entry.base64
     if (Object.hasOwn(entry, 'expiration_ttl')) {
       if (Object.hasOwn(entry, 'expirationTtl')) {
         return { error: t('kvDetail.error.bulkEntryAliasConflict', { index }) }

@@ -76,7 +76,11 @@ function kvPutEntry(input: unknown, label = 'entry'): Record<string, unknown> {
   }
   const raw = input as Record<string, unknown>
   for (const option of Object.keys(raw)) {
+    // `base64: false` (the default in Cloudflare bulk files and accepted by
+    // the CLI) is a no-op and is dropped; any other value asks for an
+    // encoding the op channel does not support.
     if (option === 'base64') {
+      if (raw.base64 === false) continue
       throw new OfControlError(
         400,
         `${label}: base64 encoding is not supported; use a UTF-8 text value`
@@ -87,6 +91,7 @@ function kvPutEntry(input: unknown, label = 'entry'): Record<string, unknown> {
     }
   }
   const normalized: Record<string, unknown> = { ...raw }
+  delete normalized.base64
   if (Object.hasOwn(normalized, 'expiration_ttl')) {
     if (Object.hasOwn(normalized, 'expirationTtl')) {
       throw new OfControlError(400, `${label}: choose expirationTtl or expiration_ttl, not both`)

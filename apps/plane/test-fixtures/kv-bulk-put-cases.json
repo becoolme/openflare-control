@@ -44,6 +44,18 @@
         "value": "v",
         "expiration": 4102444800
       }
+    },
+    {
+      "name": "base64 false is a no-op and is dropped",
+      "entry": {
+        "key": "plain",
+        "value": "v",
+        "base64": false
+      },
+      "normalized": {
+        "key": "plain",
+        "value": "v"
+      }
     }
   ],
   "rejected": [
@@ -131,12 +143,12 @@
       "mentions": ["base64"]
     },
     {
-      "name": "base64 encoding flag false",
+      "name": "base64 flag that is not a boolean",
       "index": 1,
       "entry": {
         "key": "bad",
         "value": "dg==",
-        "base64": false
+        "base64": "false"
       },
       "mentions": ["base64"]
     },
